@@ -1,0 +1,24 @@
+{
+  "id": "HB-0362",
+  "summary": "A click while the big map was open left the left button held; the player auto-walked ~100 tiles",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T19:29:07Z",
+  "updated": "2026-10-05T20:24:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0236",
+      "HB-0319"
+    ]
+  },
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nSeen in the 2026-10-01 batch run: a click made while the big map was open left the left mouse button held, and the player auto-walked about 100 tiles until `hb_mouse_up`. Cause unknown - bridge injection or the big-map dialog swallowing the release. Reproduce first (bridge `hb_mouse_down` / `hb_mouse_up` and a real click), then fix."
+}

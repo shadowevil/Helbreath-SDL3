@@ -55,20 +55,10 @@ def _session(args):
 def _proof_around(args, action):
 	"""Run `action(sess)` with a world-log watch marked first; when --proof-file is given, wait for the
 	character's logout save and write the proof there."""
-	watch = server_logs.log_watch(common.world_log_path) if args.proof_file else None
-	with _session(args) as sess:
-		result = action(sess)
-	if args.proof_file:
-		if not args.name:
-			raise common.flow_error("--proof-file needs --name (the character logging out)")
-		common.require_scratch_path(args.proof_file, "proof file")
-		row = player_db.character_row(player_db.db_connection(args.db_config), args.name)
-		if row is None:
-			raise common.flow_error("no character {!r} in hb_player".format(args.name))
-		proof = server_logs.wait_logout_saved(watch, row["id"], args.save_timeout)
-		common.write_json_file(args.proof_file, proof)
-		result["logout_proof"] = proof
-	return result
+	def run():
+		with _session(args) as sess:
+			return action(sess)
+	return player_db.logout_proof_around(run, args.proof_file, args.name, args.save_timeout, args.db_config)
 
 
 # --- one function per flow -------------------------------------------------------------------------

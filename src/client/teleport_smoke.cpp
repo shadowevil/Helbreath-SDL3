@@ -317,8 +317,47 @@ namespace hb::client
 		group.world_y = (min_y - margin_tiles) * hb::shared::game::tile_pixels;
 		group.texels_wide = (max_x - min_x + 1 + 2 * margin_tiles) * texels_per_tile;
 		group.texels_high = (max_y - min_y + 1 + 2 * margin_tiles) * texels_per_tile;
-		const int origin_tile_x = min_x - margin_tiles;
-		const int origin_tile_y = min_y - margin_tiles;
+		return bake_fields(target, group, group.keys, group.haze, group.glow);
+	}
+
+	const teleport_smoke::front_fields* teleport_smoke::front_for(renderer& target, field_group& group,
+	                                                              std::span<const std::uint32_t> keys) const
+	{
+		const auto found = std::ranges::find_if(group.fronts, [keys](const front_fields& front)
+		                                        { return std::ranges::equal(front.keys, keys); });
+		if (found != group.fronts.end())
+		{
+			return &*found;
+		}
+		if (group.fronts.size() >= max_fronts)
+		{
+			group.fronts.clear();
+		}
+		// HB-0355: the first time one object puts exactly these tiles in front - once per (group, tile set), never per
+		// frame; objects that agree share it
+		const auto started = std::chrono::steady_clock::now();
+		front_fields front;
+		front.keys.assign(keys.begin(), keys.end());
+		if (!bake_fields(target, group, front.keys, front.haze, front.glow))
+		{
+			return nullptr;
+		}
+		group.fronts.push_back(std::move(front));
+		const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - started;
+		// the cost of a derived bake (ui-kit.md sect. 14), as it happens
+		const std::size_t texels = static_cast<std::size_t>(group.texels_wide) * group.texels_high * fields_per_group;
+		log::info("teleport smoke: front fields for {} of {} tile(s) at ({}, {}) - {} kept for the group; {} texel(s), "
+		          "{:.2f} ms, {} byte(s)",
+		          keys.size(), group.keys.size(), key_x(group.keys.front()), key_y(group.keys.front()),
+		          group.fronts.size(), texels, spent.count(), texels * rgba_channels);
+		return &group.fronts.back();
+	}
+
+	bool teleport_smoke::bake_fields(renderer& target, const field_group& group, std::span<const std::uint32_t> keys,
+	                                 std::unique_ptr<texture>& haze_out, std::unique_ptr<texture>& glow_out) const
+	{
+		const int origin_tile_x = group.world_x / hb::shared::game::tile_pixels;
+		const int origin_tile_y = group.world_y / hb::shared::game::tile_pixels;
 
 		// Each tile adds a ROUND soft disc, combined by max; the sample point is domain-warped by world-anchored noise
 		// first, so the outline wanders organically and no straight edge or corner of the grid survives.
@@ -346,7 +385,7 @@ namespace hb::client
 					              * warp;
 				// the nearest tile centre decides: max over discs is the smallest distance
 				double nearest = reach;
-				for (const std::uint32_t key : group.keys)
+				for (const std::uint32_t key : keys)
 				{
 					const double dx = warped_x - (key_x(key) + tile_centre);
 					const double dy = warped_y - (key_y(key) + tile_centre);
@@ -370,8 +409,8 @@ namespace hb::client
 		try
 		{
 			// scale-ok: generated density fields sampled LINEAR - smooth data, not art (sharp-art rule, HB-0348)
-			group.haze = target.create_texture(haze_pixels.data(), group.texels_wide, group.texels_high, true);
-			group.glow = target.create_texture(glow_pixels.data(), group.texels_wide, group.texels_high, true);
+			haze_out = target.create_texture(haze_pixels.data(), group.texels_wide, group.texels_high, true);
+			glow_out = target.create_texture(glow_pixels.data(), group.texels_wide, group.texels_high, true);
 		}
 		catch (const std::exception& error)
 		{
@@ -437,7 +476,6 @@ namespace hb::client
 
 		const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - started;
 		// the cost of a derived bake, every time (ui-kit.md sect. 14): two fields' texels, wall time, texture bytes
-		constexpr std::size_t fields_per_group = 2;
 		log::info("teleport smoke: {} tile(s) in {} group(s) - {} built, {} kept; {} texel(s), {:.2f} ms, {} byte(s)",
 		          tiles.size(), m_groups.size(), cost.built, cost.reused, cost.texels * fields_per_group,
 		          spent.count(), cost.texels * fields_per_group * rgba_channels);
@@ -620,62 +658,140 @@ namespace hb::client
 		m_mote_bloom = make_glow(target, mote_glow_texture_size, 0.0, mote_bloom_falloff_power);
 	}
 
-	std::size_t teleport_smoke::draw_glow_fields(renderer& target, int origin_x, int origin_y, int view_width,
-	                                             int view_height, const color& tint) const
+	teleport_smoke::scope_opened teleport_smoke::open_scope(renderer& target, const smoke_noise* noise,
+	                                                        const ground_depth* depth)
 	{
-		// the shader erodes and mottles the glow with slow drifting noise, so its rim breathes and bright patches wander
-		const bool shaded = target.begin_smoke(noise_for(m_glow_drift, m_tuning.tile_glow_noise_tiles,
-		                                                 m_tuning.tile_glow_shimmer, m_tuning.tile_glow_edge_motion,
-		                                                 origin_x, origin_y));
-		color drawn = tint;
-		if (!shaded)
+		if (depth != nullptr)
 		{
-			drawn.a = unit_channel(tint.a / static_cast<double>(channel_full) * fallback_breath());
+			if (target.begin_smoke_depth(noise, *depth))
+			{
+				return scope_opened::shader;
+			}
+			// untested, an over-art draw would paint the whole object: it draws nothing instead
+			if (depth->cover == ground_cover::over_art)
+			{
+				return scope_opened::refused;
+			}
 		}
-		std::size_t count = 0;
-		for (const field_group& group : m_groups)
+		if (noise != nullptr && target.begin_smoke(*noise))
 		{
-			if (!group_in_view(group, origin_x, origin_y, view_width, view_height, 0))
+			return scope_opened::shader;
+		}
+		return scope_opened::plain;
+	}
+
+	bool teleport_smoke::within_owner(const ground_depth* depth, const rect& area)
+	{
+		if (depth == nullptr || depth->cover != ground_cover::over_art)
+		{
+			return true;
+		}
+		const rect& art = depth->owner_art;
+		return area.x < art.x + art.width && art.x < area.x + area.width && area.y < art.y + art.height
+		       && art.y < area.y + area.height;
+	}
+
+	rect teleport_smoke::group_rect(const field_group& group, int origin_x, int origin_y)
+	{
+		return rect{origin_x + group.world_x, origin_y + group.world_y, group.texels_wide * texel_pixels,
+		            group.texels_high * texel_pixels};
+	}
+
+	void teleport_smoke::cull_groups(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+	                                 const ground_depth* depth, const object_front_rows* front)
+	{
+		m_visible.clear();
+		for (field_group& group : m_groups)
+		{
+			if (!group_in_view(group, origin_x, origin_y, view_width, view_height, 0)
+			    || !within_owner(depth, group_rect(group, origin_x, origin_y)))
 			{
 				continue;
 			}
-			target.draw_tinted_scaled_additive(*group.glow, rect{0, 0, group.texels_wide, group.texels_high},
+			visible_field field{&group, group.haze.get(), group.glow.get()};
+			// HB-0355: over an object, only the tiles in front of it in their own column; all of them = the whole group,
+			// none = nothing, some = that tile set's own fields
+			if (front != nullptr)
+			{
+				m_front_keys.clear();
+				for (const std::uint32_t key : group.keys)
+				{
+					if (front->in_front(key_x(key), key_y(key)))
+					{
+						m_front_keys.push_back(key);
+					}
+				}
+				if (m_front_keys.empty())
+				{
+					continue;
+				}
+				if (m_front_keys.size() < group.keys.size())
+				{
+					const front_fields* fields = front_for(target, group, m_front_keys);
+					if (fields == nullptr)
+					{
+						continue;
+					}
+					field.haze = fields->haze.get();
+					field.glow = fields->glow.get();
+				}
+			}
+			m_visible.push_back(field);
+		}
+	}
+
+	std::size_t teleport_smoke::draw_glow_fields(renderer& target, int origin_x, int origin_y, const color& tint,
+	                                             const ground_depth* depth) const
+	{
+		if (m_visible.empty())
+		{
+			return 0;
+		}
+		// the shader erodes and mottles the glow with slow drifting noise, so its rim breathes and bright patches wander
+		const smoke_noise noise = noise_for(m_glow_drift, m_tuning.tile_glow_noise_tiles, m_tuning.tile_glow_shimmer,
+		                                    m_tuning.tile_glow_edge_motion, origin_x, origin_y);
+		const scope_opened scope = open_scope(target, &noise, depth);
+		if (scope == scope_opened::refused)
+		{
+			return 0;
+		}
+		color drawn = tint;
+		if (scope != scope_opened::shader)
+		{
+			drawn.a = unit_channel(tint.a / static_cast<double>(channel_full) * fallback_breath());
+		}
+		for (const visible_field& field : m_visible)
+		{
+			const field_group& group = *field.group;
+			target.draw_tinted_scaled_additive(*field.glow, rect{0, 0, group.texels_wide, group.texels_high},
 			                                   static_cast<float>(origin_x + group.world_x),
 			                                   static_cast<float>(origin_y + group.world_y),
 			                                   static_cast<float>(group.texels_wide * texel_pixels),
 			                                   static_cast<float>(group.texels_high * texel_pixels), drawn);
-			++count;
 		}
-		if (shaded)
+		if (scope == scope_opened::shader)
 		{
 			target.end_smoke();
 		}
-		return count;
+		return m_visible.size();
 	}
 
-	void teleport_smoke::draw_haze(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
+	teleport_smoke::pass_drawn teleport_smoke::draw_haze(renderer& target, int origin_x, int origin_y,
+	                                                     const ground_depth* depth) const
 	{
-		m_groups_drawn = 0;
-		m_shader_drawn = false;
-		if (m_tuning.haze_strength <= 0.0)
+		// culled first (m_visible), so the shader scope opens only when a field will actually draw
+		if (m_tuning.haze_strength <= 0.0 || m_visible.empty())
 		{
-			return;
+			return {};
 		}
-		// cull first, so the shader scope opens only when a field will actually draw
-		m_visible.clear();
-		for (const field_group& group : m_groups)
+		const smoke_noise noise =
+			noise_for(m_haze_drift, m_tuning.haze_noise_tiles, m_tuning.haze_noise, 0.0, origin_x, origin_y);
+		const scope_opened scope = open_scope(target, &noise, depth);
+		if (scope == scope_opened::refused)
 		{
-			if (group_in_view(group, origin_x, origin_y, view_width, view_height, 0))
-			{
-				m_visible.push_back(&group);
-			}
+			return {};
 		}
-		if (m_visible.empty())
-		{
-			return;
-		}
-		const bool shaded = target.begin_smoke(noise_for(m_haze_drift, m_tuning.haze_noise_tiles, m_tuning.haze_noise,
-		                                                 0.0, origin_x, origin_y));
+		const bool shaded = scope == scope_opened::shader;
 		double alpha = m_tuning.haze_strength;
 		if (!shaded)
 		{
@@ -686,32 +802,41 @@ namespace hb::client
 		{ return static_cast<std::uint8_t>(std::lround(from + (toward - from) * haze_mist_mix)); };
 		const color tint{mix(m_tuning.tint.r, haze_mist.r), mix(m_tuning.tint.g, haze_mist.g),
 		                 mix(m_tuning.tint.b, haze_mist.b), unit_channel(alpha)};
-		for (const field_group* group : m_visible)
+		for (const visible_field& field : m_visible)
 		{
-			target.draw_tinted_scaled(*group->haze, rect{0, 0, group->texels_wide, group->texels_high},
-			                          static_cast<float>(origin_x + group->world_x),
-			                          static_cast<float>(origin_y + group->world_y),
-			                          static_cast<float>(group->texels_wide * texel_pixels),
-			                          static_cast<float>(group->texels_high * texel_pixels), tint);
+			const field_group& group = *field.group;
+			target.draw_tinted_scaled(*field.haze, rect{0, 0, group.texels_wide, group.texels_high},
+			                          static_cast<float>(origin_x + group.world_x),
+			                          static_cast<float>(origin_y + group.world_y),
+			                          static_cast<float>(group.texels_wide * texel_pixels),
+			                          static_cast<float>(group.texels_high * texel_pixels), tint);
 		}
 		if (shaded)
 		{
 			target.end_smoke();
 		}
-		m_groups_drawn = m_visible.size();
-		m_shader_drawn = shaded;
+		return {m_visible.size(), shaded};
 	}
 
-	void teleport_smoke::draw_blooms(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
+	std::size_t teleport_smoke::draw_blooms(renderer& target, int origin_x, int origin_y, int view_width,
+	                                        int view_height, const ground_depth* depth,
+	                                        const object_front_rows* front) const
 	{
-		m_blooms_drawn = 0;
 		if (m_tuning.mote_bloom_strength <= 0.0 || m_tuning.mote_bloom_radius <= 0.0)
 		{
-			return;
+			return 0;
 		}
 		const rect source{0, 0, mote_glow_texture_size, mote_glow_texture_size};
+		std::size_t count = 0;
+		scope_opened scope = scope_opened::plain;
+		bool opened = false;
 		for (const mote& firefly : m_motes)
 		{
+			// HB-0355: a bloom keeps its home tile's depth, wherever on the ground it lies
+			if (front != nullptr && !front->in_front(key_x(firefly.home), key_y(firefly.home)))
+			{
+				continue;
+			}
 			const double x = origin_x + firefly.ground_x;
 			const double y = origin_y + firefly.ground_y;
 			if (!on_screen(x, y, view_width, view_height))
@@ -729,12 +854,38 @@ namespace hb::client
 			const double radius =
 				m_tuning.mote_bloom_radius * std::lerp(mote_bloom_min_scale, 1.0, state.growth);
 			const double radius_y = radius * mote_bloom_aspect;
+			const rect area{static_cast<int>(std::floor(x - radius)), static_cast<int>(std::floor(y - radius_y)),
+			                static_cast<int>(std::ceil(2.0 * radius)), static_cast<int>(std::ceil(2.0 * radius_y))};
+			if (!within_owner(depth, area))
+			{
+				continue;
+			}
+			// the scope opens at the first bloom that draws: a plain texture under the occluder mask
+			if (!opened)
+			{
+				opened = true;
+				scope = open_scope(target, nullptr, depth);
+			}
+			if (scope == scope_opened::refused)
+			{
+				return 0;
+			}
 			target.draw_tinted_scaled_additive(*m_mote_bloom, source, static_cast<float>(x - radius),
 			                                   static_cast<float>(y - radius_y), static_cast<float>(2.0 * radius),
 			                                   static_cast<float>(2.0 * radius_y),
 			                                   color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b, alpha});
-			++m_blooms_drawn;
+			++count;
 		}
+		if (scope == scope_opened::shader)
+		{
+			target.end_smoke();
+		}
+		return count;
+	}
+
+	color teleport_smoke::glow_tint(double strength) const
+	{
+		return color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b, unit_channel(strength)};
 	}
 
 	void teleport_smoke::draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
@@ -742,33 +893,68 @@ namespace hb::client
 		m_groups_drawn = 0;
 		m_shader_drawn = false;
 		m_blooms_drawn = 0;
+		m_repaints = 0;
 		if (!m_tuning.enabled || m_groups.empty())
 		{
 			return;
 		}
 		ensure_sprites(target);
-		draw_haze(target, origin_x, origin_y, view_width, view_height);
+		cull_groups(target, origin_x, origin_y, view_width, view_height, nullptr, nullptr);
+		const pass_drawn haze = draw_haze(target, origin_x, origin_y, nullptr);
+		m_groups_drawn = haze.count;
+		m_shader_drawn = haze.shaded;
 		// the drawn glow shows by day, when the light layer is already near full and extra light shows nothing
 		if (m_tuning.tile_glow_emissive > 0.0)
 		{
-			draw_glow_fields(target, origin_x, origin_y, view_width, view_height,
-			                 color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b,
-			                       unit_channel(m_tuning.tile_glow_emissive)});
+			draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_emissive), nullptr);
 		}
-		draw_blooms(target, origin_x, origin_y, view_width, view_height);
+		m_blooms_drawn = draw_blooms(target, origin_x, origin_y, view_width, view_height, nullptr, nullptr);
+	}
+
+	void teleport_smoke::draw_over_art(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+	                                   const ground_depth& depth, const object_front_rows& front)
+	{
+		if (!m_tuning.enabled || m_groups.empty() || depth.cover != ground_cover::over_art)
+		{
+			return;
+		}
+		// only what reaches the object's art from tiles in front of it in their column: most objects cost nothing
+		cull_groups(target, origin_x, origin_y, view_width, view_height, &depth, &front);
+		std::size_t drawn = draw_haze(target, origin_x, origin_y, &depth).count;
+		if (m_tuning.tile_glow_emissive > 0.0)
+		{
+			drawn += draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_emissive), &depth);
+		}
+		drawn += draw_blooms(target, origin_x, origin_y, view_width, view_height, &depth, &front);
+		if (drawn > 0)
+		{
+			++m_repaints;
+		}
 	}
 
 	void teleport_smoke::draw_light_glow(renderer& target, int origin_x, int origin_y, int view_width,
-	                                     int view_height)
+	                                     int view_height, const ground_depth* depth)
 	{
 		m_glows_drawn = 0;
 		if (!m_tuning.enabled || m_groups.empty() || m_tuning.tile_glow_strength <= 0.0)
 		{
 			return;
 		}
-		m_glows_drawn = draw_glow_fields(target, origin_x, origin_y, view_width, view_height,
-		                                 color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b,
-		                                       unit_channel(m_tuning.tile_glow_strength)});
+		cull_groups(target, origin_x, origin_y, view_width, view_height, depth, nullptr);
+		m_glows_drawn = draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), depth);
+	}
+
+	void teleport_smoke::draw_light_glow_over(renderer& target, int origin_x, int origin_y, int view_width,
+	                                          int view_height, const ground_depth& depth, const object_front_rows& front)
+	{
+		if (!m_tuning.enabled || m_groups.empty() || m_tuning.tile_glow_strength <= 0.0
+		    || depth.cover != ground_cover::over_art)
+		{
+			return;
+		}
+		cull_groups(target, origin_x, origin_y, view_width, view_height, &depth, &front);
+		m_glows_drawn +=
+			draw_glow_fields(target, origin_x, origin_y, glow_tint(m_tuning.tile_glow_strength), &depth);
 	}
 
 	void teleport_smoke::gather_lights(light_controller& lights, int origin_x, int origin_y, int view_width,

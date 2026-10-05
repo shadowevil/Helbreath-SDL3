@@ -1,0 +1,24 @@
+{
+  "id": "HB-0357",
+  "summary": "Raw wire test client with a chat subcommand (server chat filter is unreachable from the bridge)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "test"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T19:29:05Z",
+  "updated": "2026-10-05T19:29:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0236",
+      "HB-0319"
+    ]
+  },
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nThe client text box drops non-printable characters, so the server-side chat filter cannot be exercised over the bridge. A test agent's scratch raw wire client did the login / enter / chat-send handshake. Make it a tracked tool with a `chat` subcommand whose string writer can send raw bytes (its `write_string` hard-coded `.encode('ascii')`)."
+}

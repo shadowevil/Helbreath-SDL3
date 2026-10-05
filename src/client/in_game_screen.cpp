@@ -1538,6 +1538,7 @@ namespace hb::client
 			items.push_back(d);
 		}
 
+		raise_over_large_objects(items);
 		// layer_order keeps co-located spell layers in authored order; draw_band outranks the row (corpses behind).
 		std::ranges::stable_sort(items, [](const draw_item& a, const draw_item& b)
 		{
@@ -2321,7 +2322,7 @@ namespace hb::client
 			{
 				const walk_behind_occluder& occluder =
 					m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)];
-				if (begin_object_columns(target, occluder, view_tile_y))
+				if (target.begin_column_depth(object_column_rows(occluder, view_tile_y)))
 				{
 					// white: the shader writes the rows; the tint carries only the coverage
 					stamp_caster_silhouette(target, item, extra_seconds, {}, untinted_color);
@@ -2512,7 +2513,7 @@ namespace hb::client
 		const int view_tile_y = depth_view_tile_y();
 		for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
 		{
-			if (!begin_object_columns(target, occluder, view_tile_y))
+			if (!target.begin_column_depth(object_column_rows(occluder, view_tile_y)))
 			{
 				return; // an incomplete stamp: m_walk_behind_live stays false, so nothing tests against it
 			}
@@ -2523,7 +2524,7 @@ namespace hb::client
 		m_walk_behind_live = true;
 	}
 
-	bool in_game_screen::begin_object_columns(renderer& target, const walk_behind_occluder& occluder, int view_tile_y)
+	column_depth_rows in_game_screen::object_column_rows(const walk_behind_occluder& occluder, int view_tile_y)
 	{
 		const std::vector<int>& front_dy = occluder.columns->front_dy;
 		const std::size_t count = std::min(front_dy.size(), m_column_rows.size());
@@ -2533,10 +2534,43 @@ namespace hb::client
 			m_column_rows[column] = static_cast<float>(depth_row_biased(row, view_tile_y));
 		}
 		const int first_tile_x = occluder.object->tile_x + occluder.columns->first_dx;
-		const column_depth_rows rows{static_cast<float>(m_camera.origin_x() + first_tile_x * tile_pixels),
-		                             static_cast<float>(tile_pixels),
-		                             std::span<const float>(m_column_rows.data(), count)};
-		return target.begin_column_depth(rows);
+		return column_depth_rows{static_cast<float>(m_camera.origin_x() + first_tile_x * tile_pixels),
+		                         static_cast<float>(tile_pixels), std::span<const float>(m_column_rows.data(), count)};
+	}
+
+	object_front_rows in_game_screen::front_rows_of(const map_object& object, const object_depth_columns& columns)
+	{
+		return object_front_rows{object.tile_x + columns.first_dx, object.tile_y,
+		                         std::span<const int>(columns.front_dy)};
+	}
+
+	void in_game_screen::raise_over_large_objects(std::vector<draw_item>& items)
+	{
+		for (const draw_item& large : items)
+		{
+			if (large.depth_columns == nullptr || large.depth_columns->front_dy.empty())
+			{
+				continue;
+			}
+			const object_front_rows front = front_rows_of(*large.object, *large.depth_columns);
+			// the columns a renderable's art can reach this object from
+			const int reach_first = front.first_tile_x - walk_behind_subject_reach_tiles;
+			const int reach_last = front.first_tile_x + static_cast<int>(front.front_dy.size()) - 1
+			                       + walk_behind_subject_reach_tiles;
+			for (draw_item& item : items)
+			{
+				// only what would draw BEFORE the object (an earlier row, or the same row further west) is moved
+				const bool sorts_before = item.tile_y < large.tile_y
+				                          || (item.tile_y == large.tile_y && item.tile_x < large.tile_x);
+				if (item.object != nullptr || item.draw_band != large.draw_band || !sorts_before
+				    || item.tile_x < reach_first || item.tile_x > reach_last || !front.in_front(item.tile_x, item.tile_y))
+				{
+					continue;
+				}
+				item.tile_y = large.tile_y;
+				item.tile_x = large.tile_x;
+			}
+		}
 	}
 
 	bool in_game_screen::begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
@@ -2886,6 +2920,26 @@ namespace hb::client
 		{
 			walk["stamp"] = nullptr; // nothing large here, or no stamp this frame
 		}
+		// HB-0355: where the local player sorts - its draw key, and every large object drawn after it (whose art covers
+		// it whole, untested)
+		const auto player_item = std::ranges::find_if(m_draw_items, [this](const draw_item& item)
+		                                              { return item.entity == &m_player; });
+		if (player_item != m_draw_items.end())
+		{
+			const auto player_index = static_cast<std::size_t>(player_item - m_draw_items.begin());
+			nlohmann::json covering = nlohmann::json::array();
+			for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
+			{
+				if (occluder.item_index > player_index)
+				{
+					covering.push_back({occluder.object->tile_x, occluder.object->tile_y});
+				}
+			}
+			walk["player_sort"] = {{"tile", {m_player.tile_x(), m_player.tile_y()}},
+			                       {"key", {player_item->tile_y, player_item->tile_x}},
+			                       {"index", player_index},
+			                       {"large_drawn_after", covering}};
+		}
 		// The CPU's account of the same pixel: which large object's column, by art rect (not coverage).
 		int column = 0;
 		if (const walk_behind_occluder* front =
@@ -3120,6 +3174,12 @@ namespace hb::client
 				else
 				{
 					draw_faded(draw_static_art);
+				}
+				// HB-0355: the teleport smoke this object is level with or behind, over it, before anything nearer
+				if (item.occluder_index >= 0)
+				{
+					draw_teleport_smoke_over(
+						target, m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)], false);
 				}
 			}
 			else
@@ -5905,7 +5965,7 @@ namespace hb::client
 		return game::tile_coord{player_x + (player_x - goal.x), player_y + (player_y - goal.y)};
 	}
 
-	void in_game_screen::draw_teleport_smoke(renderer& target, double frame_seconds)
+	void in_game_screen::update_teleport_smoke(renderer& target, double frame_seconds)
 	{
 		if (m_teleport_smoke.needs_rebuild())
 		{
@@ -5921,8 +5981,41 @@ namespace hb::client
 		}
 		m_teleport_smoke.advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
 		                         m_camera.view_height());
-		m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
-		                             m_camera.view_height());
+	}
+
+	bool in_game_screen::teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const
+	{
+		// only against an occluder stamp drawn this frame; otherwise the smoke draws unmasked, as before HB-0355
+		if (!m_teleport_smoke_tested || !target.ground_depth_available())
+		{
+			return false;
+		}
+		depth = ground_depth{};
+		depth.cover = cover;
+		return true;
+	}
+
+	void in_game_screen::draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder,
+	                                              bool light_layer)
+	{
+		ground_depth depth;
+		if (!teleport_ground_depth(target, ground_cover::over_art, depth))
+		{
+			return;
+		}
+		// the stamped rows only say which pixels are this object's; the depth is each tile against its column's front
+		const column_depth_rows rows = object_column_rows(occluder, depth_view_tile_y());
+		depth.owner = &rows;
+		depth.owner_art = occluder.art;
+		const object_front_rows front = front_rows_of(*occluder.object, *occluder.columns);
+		if (light_layer)
+		{
+			m_teleport_smoke.draw_light_glow_over(target, m_camera.origin_x(), m_camera.origin_y(),
+			                                      m_camera.view_width(), m_camera.view_height(), depth, front);
+			return;
+		}
+		m_teleport_smoke.draw_over_art(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+		                               m_camera.view_height(), depth, front);
 	}
 
 	void in_game_screen::issue_move_to(int tile_x, int tile_y)
@@ -10862,10 +10955,10 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_map);
 #endif
-				// HB-0348: the teleport haze, glow and mote blooms on the ground, beneath every object and character
+				// HB-0348: the teleport smoke's field and motes move on here; it draws once the occluder stamp exists
 				if (m_map_ready)
 				{
-					draw_teleport_smoke(target, frame_seconds);
+					update_teleport_smoke(target, frame_seconds);
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_smoke);
@@ -11080,6 +11173,18 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_depth);
 #endif
+				// HB-0348: the teleport haze, glow and mote blooms on the ground, beneath every object and character.
+				// HB-0355: each large object then has the tiles on or in front of its anchor row drawn again over its
+				// own art, straight after it in the sorted pass (draw_teleport_smoke_over).
+				m_teleport_smoke_tested = m_walk_behind_live && target.ground_depth_available();
+				if (m_map_ready)
+				{
+					m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
+					                             m_camera.view_width(), m_camera.view_height());
+				}
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_smoke);
+#endif
 				draw_world_sprites(target, extra_seconds);
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_sprites);
@@ -11269,11 +11374,23 @@ namespace hb::client
 						}
 					}
 				}
-				// HB-0348: the teleport patch's own soft, moving glow, added into the light layer for the night
+				// HB-0348: the teleport patch's own soft, moving glow, added into the light layer for the night.
+				// HB-0355: the open ground takes it all; a large object only the light of the tiles on or in front of
+				// its anchor row, over its own art.
 				if (m_map_ready)
 				{
+					ground_depth open;
+					const bool masked = teleport_ground_depth(target, ground_cover::open, open);
 					m_teleport_smoke.draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
-					                                 m_camera.view_width(), m_camera.view_height());
+					                                 m_camera.view_width(), m_camera.view_height(),
+					                                 masked ? &open : nullptr);
+					if (masked)
+					{
+						for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
+						{
+							draw_teleport_smoke_over(target, occluder, true);
+						}
+					}
 				}
 				// Per-pixel effect light: each lit effect's lightmap, plus its art additively so night can't dim it.
 				// Only the lightmap is depth-compared (the art's blend may not be additive): a known residual.
@@ -12118,7 +12235,9 @@ namespace hb::client
 		                           {"motes_drawn", m_teleport_smoke.motes_drawn()},
 		                           {"blooms_drawn", m_teleport_smoke.blooms_drawn()},
 		                           {"mote_lights", m_teleport_smoke.lights_declared()},
-		                           {"glows_drawn", m_teleport_smoke.glows_drawn()}};
+		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
+		                           {"depth_tested", m_teleport_smoke_tested},
+		                           {"repaints", m_teleport_smoke.repaints()}};
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
 		// TRUE means protected (4.58).
 		probe["safe_attack"] = melee_safe_attack_armed();

@@ -626,6 +626,7 @@ namespace hb::client
 		// samplers belong to the device
 		destroy_stamp_reader(m_depth_state);
 		destroy_stamp_reader(m_walk_state);
+		destroy_stamp_reader(m_smoke_depth_state);
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -666,6 +667,10 @@ namespace hb::client
 			if (m_smoke_shader != nullptr)
 			{
 				SDL_ReleaseGPUShader(device, m_smoke_shader);
+			}
+			if (m_smoke_depth_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_smoke_depth_shader);
 			}
 			if (m_point_sampler != nullptr)
 			{
@@ -959,7 +964,8 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		return begin_stamp(m_depth, m_depth_state, "depth stamp");
+		const std::array readers{&m_depth_state};
+		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
 	void sdl_renderer::end_depth_stamp()
@@ -969,7 +975,9 @@ namespace hb::client
 
 	bool sdl_renderer::begin_occluder_stamp()
 	{
-		return begin_stamp(m_occluder, m_walk_state, "occluder stamp");
+		// the walk-behind test and the ground-depth smoke (HB-0355) both bind it
+		const std::array readers{&m_walk_state, &m_smoke_depth_state};
+		return begin_stamp(m_occluder, readers, "occluder stamp");
 	}
 
 	void sdl_renderer::end_occluder_stamp()
@@ -987,7 +995,8 @@ namespace hb::client
 		reader = nullptr;
 	}
 
-	bool sdl_renderer::begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what)
+	bool sdl_renderer::begin_stamp(stamp_target& stamp, std::span<SDL_GPURenderState** const> readers,
+	                               std::string_view what)
 	{
 		if (m_world_target == nullptr)
 		{
@@ -997,9 +1006,12 @@ namespace hb::client
 		}
 		if (stamp.texture == nullptr || stamp.width != m_world_target_w || stamp.height != m_world_target_h)
 		{
-			// the reader binds this texture: drop it here, BEFORE the destroy, so a failed create can never
+			// the readers bind this texture: drop them here, BEFORE the destroy, so a failed create can never
 			// leave a state holding a freed handle
-			destroy_stamp_reader(reader);
+			for (SDL_GPURenderState** const reader : readers)
+			{
+				destroy_stamp_reader(*reader);
+			}
 			// the replacement has not been cleared yet, and everything from here to the clear below can fail
 			stamp.valid = false;
 			if (stamp.texture != nullptr)
@@ -1496,21 +1508,103 @@ namespace hb::client
 				return false;
 			}
 		}
+		// once per frame, before the state's first use, so the field draws inside the scope cost no flush
+		const std::array<float, smoke_uniform_floats> params = smoke_noise_uniforms(noise);
+		if (!bind_render_state(m_smoke_state, params, "teleport smoke"))
+		{
+			m_smoke_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	std::array<float, sdl_renderer::smoke_uniform_floats> sdl_renderer::smoke_noise_uniforms(
+		const smoke_noise& noise) const
+	{
 		// the shader reads fragment positions, which are TARGET pixels: carry this target's render scale over
 		float scale_x = 1.0f;
 		float scale_y = 1.0f;
 		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
-		// once per frame, before the state's first use, so the field draws inside the scope cost no flush
-		const std::array<float, smoke_uniform_floats> params{
-			1.0f / (scale_x * noise.cell_pixels), 1.0f / (scale_y * noise.cell_pixels),
-			noise.origin_x / noise.cell_pixels,   noise.origin_y / noise.cell_pixels,
-			noise.broad_drift_x,                  noise.broad_drift_y,
-			noise.fine_drift_x,                   noise.fine_drift_y,
-			noise.period_cells,                   noise.fine_scale,
-			noise.contrast,                       noise.erosion};
-		if (!bind_render_state(m_smoke_state, params, "teleport smoke"))
+		return {1.0f / (scale_x * noise.cell_pixels), 1.0f / (scale_y * noise.cell_pixels),
+		        noise.origin_x / noise.cell_pixels,   noise.origin_y / noise.cell_pixels,
+		        noise.broad_drift_x,                  noise.broad_drift_y,
+		        noise.fine_drift_x,                   noise.fine_drift_y,
+		        noise.period_cells,                   noise.fine_scale,
+		        noise.contrast,                       noise.erosion};
+	}
+
+	bool sdl_renderer::ground_depth_available() const
+	{
+		return !m_smoke_depth_failed && walk_behind_available();
+	}
+
+	bool sdl_renderer::begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth)
+	{
+		// only against an occluder stamp cleared this frame, as the walk-behind test
+		if (!ground_depth_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
+		    || m_custom_state_bound || (noise != nullptr && noise->cell_pixels <= 0.0f))
 		{
-			m_smoke_failed = true;
+			return false;
+		}
+		const bool owned = depth.cover == ground_cover::over_art;
+		if (owned
+		    && (depth.owner == nullptr || depth.owner->rows.empty() || depth.owner->rows.size() > column_depth_max_columns
+		        || depth.owner->column_width <= 0.0f))
+		{
+			return false; // an over-art draw without its owner would paint every object
+		}
+		if (m_smoke_depth_state == nullptr)
+		{
+			if (m_smoke_depth_shader == nullptr)
+			{
+				m_smoke_depth_shader = create_fragment_shader(teleport_smoke_depth_blobs, smoke_depth_shader_samplers,
+				                                              depth_shader_uniform_buffers, "teleport smoke depth");
+			}
+			if (m_smoke_depth_shader == nullptr || !ensure_point_sampler("teleport smoke depth"))
+			{
+				m_smoke_depth_failed = true;
+				return false;
+			}
+			m_smoke_depth_state = create_render_state(m_smoke_depth_shader, m_occluder.texture, "teleport smoke depth");
+			if (m_smoke_depth_state == nullptr)
+			{
+				log::warning("teleport smoke depth off: its render state could not be built");
+				m_smoke_depth_failed = true;
+				return false;
+			}
+		}
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		std::array<float, smoke_depth_uniform_floats> params{};
+		if (noise != nullptr)
+		{
+			std::ranges::copy(smoke_noise_uniforms(*noise), params.begin());
+		}
+		const std::size_t columns = owned ? depth.owner->rows.size() : 0;
+		const float column_origin = owned ? depth.owner->origin_x * scale_x : 0.0f;
+		const float column_width = owned ? depth.owner->column_width * scale_x : 0.0f;
+		const std::array<float, smoke_depth_line_floats> lines{
+			1.0f / static_cast<float>(m_occluder.width),
+			1.0f / static_cast<float>(m_occluder.height),
+			walk_behind_coverage_cut,
+			owned ? ground_dropped : ground_kept, // open ground: the open draw only
+			static_cast<float>(depth.owner_art.x) * scale_x,
+			static_cast<float>(depth.owner_art.y) * scale_y,
+			static_cast<float>(depth.owner_art.x + depth.owner_art.width) * scale_x,
+			static_cast<float>(depth.owner_art.y + depth.owner_art.height) * scale_y,
+			column_origin,
+			column_width,
+			static_cast<float>(columns),
+			noise == nullptr ? smoke_plain : smoke_noised};
+		std::ranges::copy(lines, params.begin() + smoke_uniform_floats);
+		if (owned)
+		{
+			std::ranges::copy(depth.owner->rows, params.begin() + smoke_uniform_floats + smoke_depth_line_floats);
+		}
+		if (!bind_render_state(m_smoke_depth_state, params, "teleport smoke depth"))
+		{
+			m_smoke_depth_failed = true;
 			return false;
 		}
 		return true;

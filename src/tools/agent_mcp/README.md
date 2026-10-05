@@ -40,7 +40,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_get_state` | active screen id, transition flag, cursor, mouse position; in the world also `character`, `object_id`, `spawned`, `sky_time01`, `sky_time_override`, `map {id,name,light,weather}`, `map_id`, `modal_open`, `windows[]`, and two one-line summaries: `audio:` (master muted/playing, the three volumes) and `memory:` (working set, commit, clip / tile-sheet / minimap caches in MB). `raw:true` returns the client's whole JSON instead |
 | `hb_probe` `{x,y,space?,frame_times?}` | diagnostic: resolve a point -> logical coord + (in-world) world tile, attackable creature, player tile/stance, HUD/stance-button hit-test. Compact: one JSON line without the verbose blocks (`bubble`, `teleport_smoke`, `minimap_view`, `walk_behind`, `ground_fields`) or the frame-time report - `full:true` / `frame_times:true` bring them back; a point another surface takes from the world adds a `COVERED` line (`front` / `covered_by`) |
 | `hb_widgets` | list every clickable widget on screen - stable id, label, logical bounds, enabled - so a button is found by NAME instead of a remembered pixel. Rows carry what their kind adds: an inventory / character-sheet slot (`inventory.slot0..N`, `character_sheet.slot0..10`) shows `slot N item #id xQty` or `empty`; a Settings slider (`settings.sound_<master\|ambiance\|effect\|music\|ui>_volume`) its `track` / `thumb` and readout, its checkbox `..._enabled`; a dropdown its `options` and `selected` (and, open, the option rows). A row scrolled out of its window's viewport is flagged `[HIDDEN - scrolled out of view]` |
-| `hb_screenshot` `{name?,path?,region?,scale?,format?,quality?,inline?}` | capture the current frame: returned inline **and** auto-saved to `build/screenshots`. `region {x,y,w,h}` (output pixels), `scale` (0.05-1, Lanczos), `format` png/jpg, `quality`, `path` (exact file, inside the repo) and `inline:false` - see "Screenshots" |
+| `hb_screenshot` `{name?,path?,region?,scale?,format?,quality?,inline?,burst?,interval_ms?}` | capture the current frame: returned inline **and** auto-saved to `build/screenshots`. `region {x,y,w,h}` (output pixels), `scale` (0.05-1, Lanczos), `format` png/jpg, `quality`, `path` (exact file, inside the repo) and `inline:false`; `burst` N (2..30) + `interval_ms` takes N captures in a row, every file saved, at most 4 images returned, the 20 MB cap enforced - see "Screenshots" |
 | `hb_mouse_move` `{x,y,space?}` | move the cursor |
 | `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack). The reply ends `-> consumed by <kind> <owner>` when the client reports what took the click (world, screen, window, modal, minimap, big_map, action_bar, npc_bar, shop_lock, dead, widget) |
 | `hb_click_widget` `{id,right?,shift?,ctrl?}` | click a widget BY NAME (id from `hb_widgets`); resolved and clicked in the same frame, so the coordinate can never be stale. An unknown or disabled id is refused, and so is a `[HIDDEN]` one (`widget is scrolled out of view: <id>`), with a hint to scroll the list (`hb_wheel`) first |
@@ -53,7 +53,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_wheel` `{x,y,space?,notches}` | scroll the mouse wheel (minimap / camera zoom in-world) |
 | `hb_wait` `{ms}` | let an animation/transition settle (server-side sleep) |
 | `hb_batch` `{steps:[{tool,arguments}]}` | run a SEQUENCE in one call; stops at the first failure. A screenshot step returns its image (at most 4 per batch); `hb_flow` is a valid step |
-| `hb_wait_for` `{conditions,timeout_ms,since?,trail?}` | block until the game says it is ready, instead of guessing a sleep. Lists the last 10 trail events by default; `trail` true = all, false = none, N = last N. An event condition also takes `object_id` and `message_contains` (matched by the client) |
+| `hb_wait_for` `{conditions,timeout_ms,since?,trail?,max_events?}` | block until the game says it is ready, instead of guessing a sleep. Lists the last 10 trail events by default; `trail` true = all, false = none, N = last N. An event condition also takes `object_id` and `message_contains` (matched by the client). `max_events` N (1..500) keeps waiting for N matching events and returns ALL of them (oldest first, each with its condition index; `k of N` on a timeout) instead of stopping on the first: the first match returns from the client's wait at once and the rest are read from the journal after it, so none is lost between calls. Event conditions only |
 | `hb_journal_drain` `{channels?,types?,exclude_types?,max?,from_ms?,to_ms?,after_seq?,before_seq?,object_id?,message_contains?}` | read the event log newest-first: live with no window, history with one; consumes nothing. Any other key is an error naming the valid ones |
 | `hb_journal_config` `{channels?,capacity?}` | enable/disable event classes, resize the ring |
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
@@ -65,6 +65,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_tile_to_screen` `{x,y,raw?}` | where a map TILE is on screen (window + logical pixel), what a click there resolves to (`round_trip`), what is in front of it and whether it is the player's own sprite - the inverse of `hb_probe` |
 | `hb_walk_to` `{x,y,wait?,timeout_ms?}` | walk to a tile by the client's own pathing (no pixel, any tile, even off screen or north of you). `wait:true` blocks for this goal's `walk_arrived` / `walk_stopped` and says how it ended. Refused with the client's reason (dead, teleporting, shop open, casting, only a teleport leads there) |
 | `hb_set_time_of_day` `{t01}` | hold the client's sky clock at `t01` (0..1, 0.5 = noon) or `"off"` for the server's; client-side only |
+| `hb_cast_at` `{object_id,spell?,timeout_ms?}` | cast a spell AT an entity by id: arm `spell` through the spell book (opens it, pages the circle tabs, clicks the row, closes it) or use the armed one when `hb_get_state` reports `armed_spell`, resolve the entity's current point through `entities`, click it, wait for the cast. Reports whether the arm was confirmed (`spell_cast_begin`, `cast_ms`), `consumed_by`, and the cast's journal events (`spell_release_sent`, `spell_cast_resolved`, `spell_hit` = LANDED, `spell_cast_cancelled`, `cast_click_ignored`, the server's notice). A refusal or timeout is a result; an unreachable target is refused BEFORE arming |
 | `hb_set_audio` `{master_muted?,master?,music?,effects?,persist?}` | set the client's audio live on ANY screen, in the world included: `master_muted` (bool), volumes as whole numbers 0..100, `persist:true` also saves them to `client.json` (default: lasts until exit). No arguments reads back. Replies with what is now set; `hb_get_state` carries the same as `audio:`. Batchable. This is the in-world mute (`hb_flow` `mute` / `unmute` use it when the client is logged in) |
 | `hb_clients` `{action?,client?,port?,host?,ports?}` | list / discover / register / forget clients, or set which one an omitted selector means. Forgetting or discovering the last client leaves nothing registered; `register` names who holds a port that does not answer |
 | `hb_parallel` `{groups}` or `{clients,steps}` | release several clients from one barrier so they act at the same moment |
@@ -108,7 +109,10 @@ with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client.ex
 `python src/tools/agent_mcp/hb_flow.py --help` lists the CLI flows. Every state that must outlive one
 CLI call lives in a file under `working/`: the identity, the pid file, the client-file backup and the
 logout proof. Path arguments (`--backup-dir`, `--pid-file`, `--proof-file`, `--identity`, `--file`) may be
-relative: they resolve against the repo root, not the cwd. Over MCP, `hb_flow` takes its arguments
+relative: they resolve against the repo root, not the cwd. Over MCP, the `switch` and `logout` flows take
+`proof_file` (a path under `working/`, relative = from the repo root), `name` (default: the character being played)
+and `save_timeout` to write the same logout-save proof - the world-log lines proving the save committed - and return
+it as `logout_proof` / `logout_proof_file`; a bad path is refused before the logout runs. Over MCP, `hb_flow` takes its arguments
 top-level and refuses a key the flow does not take (an `args:{...}` wrapper, a stray `x` on `step`) with the
 list of keys it does take. Tests:
 - `python src/tools/agent_mcp/hb_driver_selftest.py` runs the library against an in-process fake client;
@@ -351,3 +355,12 @@ you keep:
 - Inside `hb_batch` / `hb_parallel` a screenshot step's image comes back with the reply, at most 4 images per
   call (a later step still saves its file and says it was not attached).
 - The client always captures the whole output; a crop is made here, never in the client.
+- **Bursts.** `hb_screenshot {burst: N, interval_ms}` (N 2..30, `interval_ms` 0..10000, default 250) takes N
+  captures with every option applied (`jpg`, `scale`, `region`, `quality`), each saved as `<name>_01`, `_02`, ... and
+  listed with its offset in ms. At most 4 images come back (the first, the last and evenly spaced ones; the reply
+  names the frames) and `inline:false` returns none; every file is saved either way. `interval_ms` is the
+  start-to-start gap and a FLOOR: the Debug client takes about 1.75 s to write one full-window PNG, so frames land
+  about 2 s apart however small the interval (the reply shows the real offsets). The folder cap is enforced:
+  a burst is REFUSED up front when `build/screenshots` has no room for one raw capture (6 MB headroom under the
+  20 MB cap), and REFUSED after the first frame when N frames of that size would not fit - the frame it took is
+  removed. Use `format jpg` with `scale` or `region` (a 0.4 scale jpg is ~55 KB) for long bursts.

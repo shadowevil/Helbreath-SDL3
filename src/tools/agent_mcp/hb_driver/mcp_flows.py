@@ -12,10 +12,14 @@ never silently dropped (an `args:{...}` wrapper used to be ignored and surface a
 "needs identity_file"). Flow names accept hyphens (`click-tile`) as well as underscores.
 """
 
+import os
+
 from . import bridge
 from . import common
 from . import flows
 from . import identity
+from . import player_db
+from . import server_logs
 from . import world
 
 flow_names = ("main_menu", "mute", "unmute", "create_account", "login", "create_character", "select", "enter",
@@ -36,8 +40,8 @@ flow_keys = {
 	"create_character": ("identity_file", "name", "preset", "appearance"),
 	"select": ("name",),
 	"enter": ("name",),
-	"switch": (),
-	"logout": (),
+	"switch": ("proof_file", "name", "save_timeout"),
+	"logout": ("proof_file", "name", "save_timeout"),
 	"delete_character": ("identity_file", "name"),
 	"player_tile": ("recalibrate",),
 	"step": ("direction", "walk_fallback", "recalibrate"),
@@ -61,7 +65,7 @@ key_hints = {
 	"args": "arguments go top-level (e.g. {flow:'click_tile', x:1, y:2}), not inside an 'args' object",
 	"identity": "the key is identity_file (an absolute path under working/)",
 	"dir": "the key is direction (n ne e se s sw w nw)",
-	"proof_file": "logout proofs are written by the hb_flow.py CLI (--proof-file), not by this tool",
+	"proof": "the key is proof_file (a path under working/); only the logout and switch flows write one",
 }
 # The cache key on the borrowed transport: one measured view per client connection.
 calibration_attribute = "hb_view_calibration"
@@ -155,10 +159,9 @@ def run_flow(flow, arguments, sess):
 		return flows.select_character(sess, _name(arguments), timeout_s)
 	if flow == "enter":
 		return flows.enter_world(sess, _name(arguments, False))
-	if flow == "switch":
-		return flows.switch_character(sess, timeout_s)
-	if flow == "logout":
-		return flows.log_out(sess, timeout_s)
+	if flow in ("switch", "logout"):
+		return _with_proof(sess, arguments, lambda: flows.switch_character(sess, timeout_s) if flow == "switch"
+		                   else flows.log_out(sess, timeout_s))
 	if flow == "delete_character":
 		return flows.delete_character(sess, _ident(arguments), _name(arguments), timeout_s=timeout_s)
 	if flow == "player_tile":
@@ -170,6 +173,19 @@ def run_flow(flow, arguments, sess):
 	if flow == "time_entry":
 		return world.time_entry(sess, _name(arguments, False), capture_logs=arguments.get("capture_logs", True))
 	return sess.wait_screen(str(arguments.get("screen") or ""), timeout_s)
+
+
+def _with_proof(sess, arguments, action):
+	"""A logout or switch; with proof_file, also wait for the character's logout save and write the proof there
+	(the character defaults to the one being played)."""
+	proof_file = arguments.get("proof_file")
+	if proof_file and not os.path.isabs(str(proof_file)):
+		proof_file = os.path.normpath(os.path.join(common.repo_root, str(proof_file)))  # relative = from the repo root
+	name = arguments.get("name")
+	if proof_file and not name:
+		name = sess.state().get("character")
+	timeout = float(arguments.get("save_timeout") or server_logs.logout_save_wait_s)
+	return player_db.logout_proof_around(action, proof_file, name, timeout)
 
 
 def _fallback(arguments):

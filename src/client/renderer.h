@@ -110,6 +110,22 @@ namespace hb::client
 		float erosion = 0.0f;       // how much of the thin edge the noise may eat
 	};
 
+	// Which pixels of a ground-level draw the occluder stamp lets through (HB-0355). The stamp only says which large
+	// object owns a pixel; whether the ground draws in front of that object is decided per source tile by the caller.
+	enum class ground_cover
+	{
+		open,     // only where no large object stands; each object then gets its own draw
+		over_art, // only the owner's pixels: the draw made for one large object
+	};
+
+	// A ground-level draw's mask from the occluder stamp (HB-0355), in draw space.
+	struct ground_depth
+	{
+		ground_cover cover = ground_cover::open;
+		const column_depth_rows* owner = nullptr; // over_art: the object, its stamped rows per tile column
+		rect owner_art{};                         // over_art: that object's art rect
+	};
+
 	// How a character hidden behind a nearer column shows inside the bubble.
 	enum class bubble_reveal
 	{
@@ -345,6 +361,11 @@ namespace hb::client
 		// False = draw the field plainly. Must balance, and wraps the field draws only.
 		[[nodiscard]] virtual bool begin_smoke(const smoke_noise& noise) = 0;
 		virtual void end_smoke() = 0;
+		// Whether ground draws can be masked by the occluder stamp (HB-0355); false = they draw unmasked.
+		[[nodiscard]] virtual bool ground_depth_available() const = 0;
+		// begin_smoke under the occluder mask; a null `noise` draws the texture plainly (sprite x tint). False =
+		// nothing is masked (no stamp this frame, or no shader). Closed by end_smoke.
+		[[nodiscard]] virtual bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) = 0;
 
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.

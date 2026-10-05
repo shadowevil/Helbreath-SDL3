@@ -1,0 +1,24 @@
+{
+  "id": "HB-0361",
+  "summary": "Bridge leftovers: player hp/mana/armed spell, status countdowns, dialogue widget ids, journal floods",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "bridge"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T19:29:06Z",
+  "updated": "2026-10-05T20:24:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0236",
+      "HB-0319"
+    ]
+  },
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nNot covered by bridge batches 1-4:\n- The probe / get_state has no player hp, mana or armed-spell state.\n- No journal event or widget for status-icon countdowns (the agent read a tooltip off a screenshot).\n- Widget ids shift per dialogue node: `npc_dialogue.choice0` becomes the back button on an answer node, and `npc_dialogue.back` does not exist there.\n- `client.warnings` `sound_refused ... out_of_range` floods the journal (5-10/s with 40 slimes).\n- `pending_object_use` is a probe field only, with no journal record.\n- MCP `logout` flow ignored `proof_file` (returned ok, wrote no file) - harness.\n- Wanted: `hb_wait_for max_events`, burst screenshots, cast-at-entity-id (3 of 22 tile-aimed casts landed) - harness.\n- The loading screen is unreachable: the bridge starts only after `assets_ready` (may be wont_do).\n\n2026-10-05 harness half delivered (`src/tools/agent_mcp/`): logout/switch `proof_file`, `hb_wait_for max_events`, `hb_screenshot burst`, `hb_cast_at`; selftest 139 and smoke 198 pass, all four run live on Pool01. LANDED cast not shown live (kit has no attack spell, noted on HB-0356). Client half queued behind HB-0355 and HB-0362.\n\n2026-10-05: the client half was not started (its agent was stood down by the user). Back to open until it is re-dispatched.\n"
+}

@@ -192,6 +192,9 @@ class fake_bridge(threading.Thread):
         self.listener.bind(("127.0.0.1", port))
         self.listener.listen(1)
         self.seen = []
+        self.book_open = False   # the spell book dialog (hb_cast_at opens and closes it)
+        self.circle = 0          # its circle page
+        self.cast_outcome = "resolved"   # what a cast's aim ends in: resolved | refused | timeout
 
     def run(self):
         conn, _ = self.listener.accept()
@@ -217,6 +220,31 @@ class fake_bridge(threading.Thread):
         rid = request.get("id")
         if cmd == "ping":
             return {"id": rid, "ok": True, "result": {"build": "0.0.1-alpha:TEST"}}
+        if cmd == "journal_query" and (request.get("args") or {}).get("channels") == ["state.multi"]:
+            after = (request.get("args") or {}).get("after_seq") or 0
+            events = [{"seq": seq, "t_ms": seq, "frame": seq, "channel": "state.multi", "type": "tick", "data": {"k": seq % 2}}
+                      for seq in range(105, after, -1)]
+            return {"id": rid, "ok": True, "result": {"live": False, "newest_seq": 105, "events": events, "more_older": False}}
+        if cmd == "journal_query" and (request.get("args") or {}).get("channels") == ["state.few"]:
+            after = (request.get("args") or {}).get("after_seq") or 0
+            events = [{"seq": 202, "t_ms": 202, "frame": 202, "channel": "state.few", "type": "tick", "data": {}}] if after < 202 else []
+            return {"id": rid, "ok": True, "result": {"live": False, "newest_seq": 202, "events": events, "more_older": False}}
+        if cmd == "journal_query" and (request.get("args") or {}).get("types") and (request.get("args") or {}).get("after_seq") is not None \
+                and "spell_cast_resolved" in ((request.get("args") or {}).get("types") or []):
+            return {"id": rid, "ok": True, "result": {"live": False, "newest_seq": 904, "more_older": False, "events": [
+                {"seq": 903, "t_ms": 3000, "frame": 90, "channel": "visual.effect", "type": "spell_cast_resolved",
+                 "data": {"cast": 5, "caster": 33, "spell": 1, "beats": 2}},
+                {"seq": 902, "t_ms": 2000, "frame": 80, "channel": "visual.effect", "type": "spell_release_sent",
+                 "data": {"target_id": 19, "spell": "heal", "on_self": False}},
+                {"seq": 901, "t_ms": 1000, "frame": 70, "channel": "visual.effect", "type": "spell_cast_begin",
+                 "data": {"caster": 33, "spell": 1, "cast_ms": 1280}}]}}
+        if cmd == "journal_query" and (request.get("args") or {}).get("types") and (request.get("args") or {}).get("after_seq") is not None \
+                and "spell_hit" in ((request.get("args") or {}).get("types") or []):
+            return {"id": rid, "ok": True, "result": {"live": False, "newest_seq": 904, "more_older": False, "events": [
+                {"seq": 904, "t_ms": 3100, "frame": 91, "channel": "visual.damage", "type": "spell_hit",
+                 "data": {"cast": 5, "caster": 33, "target": 19, "spell": 1, "amount": 12, "killed": False}}]}}
+        if cmd == "journal_query" and (request.get("args") or {}).get("types") and (request.get("args") or {}).get("after_seq") is not None:
+            return {"id": rid, "ok": True, "result": {"live": False, "newest_seq": 904, "more_older": False, "events": []}}
         if cmd == "journal_query":
             return {"id": rid, "ok": True, "result": {
                 "live": True, "window": {}, "now_ms": 1200, "newest_seq": 41,
@@ -231,6 +259,39 @@ class fake_bridge(threading.Thread):
         if cmd == "wait_for":
             conditions = (request.get("args") or {}).get("conditions") or []
             first = conditions[0] if conditions else {}
+            if first.get("channel") == "state.multi":
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": True, "matched": {"index": 0, "condition": first, "event": {
+                        "seq": 101, "t_ms": 101, "frame": 101, "channel": "state.multi", "type": "tick", "data": {"k": 1}}},
+                    "state": {"screen": "in_game_screen"}, "cursor": 106, "dropped": 0, "events": []}}
+            if first.get("channel") == "state.few":
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": True, "matched": {"index": 0, "condition": first, "event": {
+                        "seq": 201, "t_ms": 201, "frame": 201, "channel": "state.few", "type": "tick", "data": {}}},
+                    "state": {"screen": "in_game_screen"}, "cursor": 202, "dropped": 0, "events": []}}
+            if first.get("type") == "spell_cast_begin":
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": True, "matched": {"index": 0, "condition": first, "event": {
+                        "seq": 901, "t_ms": 1000, "frame": 70, "channel": "visual.effect", "type": "spell_cast_begin",
+                        "data": {"caster": 33, "spell": 1, "cast_ms": 1280}}},
+                    "state": {}, "cursor": 902, "dropped": 0, "events": []}}
+            if first.get("type") == "spell_cast_resolved":
+                if self.cast_outcome == "refused":
+                    return {"id": rid, "ok": True, "result": {
+                        "satisfied": True, "matched": {"index": 3, "condition": conditions[3], "event": {
+                            "seq": 903, "t_ms": 3000, "frame": 90, "channel": "net.packet", "type": "packet_in",
+                            "data": {"message": "action_notice"}}}, "state": {}, "cursor": 904, "dropped": 0, "events": []}}
+                if self.cast_outcome == "timeout":
+                    return {"id": rid, "ok": True, "result": {"satisfied": False, "state": {}, "cursor": 904,
+                                                              "dropped": 0, "events": []}}
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": True, "matched": {"index": 0, "condition": first, "event": {
+                        "seq": 903, "t_ms": 3000, "frame": 90, "channel": "visual.effect", "type": "spell_cast_resolved",
+                        "data": {"cast": 5, "caster": 33, "spell": 1, "beats": 2}}}, "state": {}, "cursor": 904,
+                    "dropped": 0, "events": []}}
+            if first.get("type") == "spell_hit":
+                return {"id": rid, "ok": True, "result": {"satisfied": True, "matched": {"index": 0, "condition": first},
+                                                          "state": {}, "cursor": 905, "dropped": 0, "events": []}}
             if first.get("state"):
                 # a STATE condition reports what was observed
                 return {"id": rid, "ok": True, "result": {
@@ -290,6 +351,18 @@ class fake_bridge(threading.Thread):
                 "master_muted": args.get("master_muted", False), "master": args.get("master", 100),
                 "music": args.get("music", 80), "effects": args.get("effects", 70),
                 "persisted": bool(args.get("persist"))}}
+        if cmd == "widgets" and self.book_open:
+            rows = [{"id": "spell_book.title", "kind": "grip", "label": "Spells", "owner": "dialog:spell_book",
+                     "x": 315, "y": 72, "w": 222, "h": 34, "enabled": True}]
+            if self.circle == 1:
+                rows.append({"id": "spell_book.spell_energy_bolt", "kind": "list_item", "label": "Energy Bolt",
+                             "owner": "dialog:spell_book", "x": 327, "y": 117, "w": 199, "h": 29, "enabled": True, "value": "off"})
+            else:
+                rows.append({"id": "spell_book.spell_heal", "kind": "list_item", "label": "Heal",
+                             "owner": "dialog:spell_book", "x": 327, "y": 117, "w": 199, "h": 29, "enabled": True, "value": "off"})
+                rows.append({"id": "spell_book.spell_recall", "kind": "list_item", "label": "Recall",
+                             "owner": "dialog:spell_book", "x": 327, "y": 146, "w": 199, "h": 29, "enabled": False, "value": "off"})
+            return {"id": rid, "ok": True, "result": {"ui_width": 853, "ui_height": 480, "widgets": rows}}
         if cmd == "widgets":
             return {"id": rid, "ok": True, "result": {"ui_width": 853, "ui_height": 480, "widgets": [
                 {"id": "inventory.slot0", "kind": "slot", "label": "", "owner": "dialog:inventory", "x": 10, "y": 20,
@@ -308,6 +381,11 @@ class fake_bridge(threading.Thread):
             args = request.get("args") or {}
             if args.get("id") == "inventory.slot30":
                 return {"id": rid, "ok": False, "error": "widget is scrolled out of view: inventory.slot30"}
+            if args.get("id") == "hud.spellbook":
+                self.book_open = not self.book_open
+                self.circle = 0
+            if str(args.get("id", "")).startswith("spell_book.circle"):
+                self.circle = int(args["id"][len("spell_book.circle"):])
             return {"id": rid, "ok": True, "result": {"id": args.get("id"), "x": 1, "y": 2}}
         if cmd == "screenshot":
             path = (request.get("args") or {}).get("path")
@@ -825,6 +903,177 @@ walk_flow = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "walk_to
 text = walk_flow["result"]["content"][0]["text"]
 check("hb_flow walk_to is gone and the error names the tool", walk_flow["result"].get("isError") is True
       and "hb_walk_to" in text, text)
+
+print("  -- hb_wait_for max_events (HB-0361) --")
+many = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.multi"}], "timeout_ms": 1000, "max_events": 4}})
+text = many["result"]["content"][0]["text"]
+check("max_events collects the first match from the wait and the rest from the journal after it",
+      "SATISFIED: 4 of 4 matching event(s)" in text and "#101 " in text and "#104 " in text and "#105" not in text
+      and "journal read through seq 105" in text, text)
+queried = [r["args"] for r in bridge.seen if r["cmd"] == "journal_query" and (r["args"].get("channels") == ["state.multi"])]
+check("the journal is read AFTER the first match (none can be lost between calls)", queried and queried[0]["after_seq"] == 101,
+      queried)
+filtered_many = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.multi", "match": {"k": 1}}], "timeout_ms": 1000, "max_events": 3}})
+text = filtered_many["result"]["content"][0]["text"]
+check("a match filter is applied to the journal's events too (only odd seqs: 101, 103, 105)",
+      "SATISFIED: 3 of 3" in text and "#101 " in text and "#103 " in text and "#105 " in text and "#102 " not in text, text)
+short = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.few"}], "timeout_ms": 600, "max_events": 4}})
+text = short["result"]["content"][0]["text"]
+check("fewer matches than asked is a timeout result that lists what happened",
+      not short["result"].get("isError") and "TIMED OUT with 2 of 4 matching event(s)" in text
+      and "#201 " in text and "#202 " in text, text)
+none = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "chat.message", "message_contains": "nothing"}], "timeout_ms": 500, "max_events": 2}})
+check("no match at all says 0 of N", "TIMED OUT with 0 of 2" in none["result"]["content"][0]["text"], none)
+for bad_arguments, why in (({"conditions": [{"state": "screen", "equals": "x"}], "max_events": 2}, "a state condition"),
+                           ({"conditions": [{"channel": "a"}], "max_events": 0}, "zero"),
+                           ({"conditions": [{"channel": "a"}], "max_events": 9999}, "too many"),
+                           ({"conditions": [{"channel": "a"}], "max_events": "two"}, "a word")):
+    refused_many = rpc("tools/call", {"name": "hb_wait_for", "arguments": dict(bad_arguments, timeout_ms=500)})
+    check("max_events with {} is refused".format(why), refused_many["result"].get("isError") is True, refused_many)
+single = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.multi"}], "timeout_ms": 500, "max_events": 1}})
+check("max_events 1 is the ordinary first-hit wait", "SATISFIED by condition 0" in single["result"]["content"][0]["text"], single)
+badbatch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_wait_for", "arguments": {"conditions": [{"channel": "a"}], "timeout_ms": 100, "max_events": -1}}]}})
+check("a bad max_events is caught before a batch runs", badbatch["result"].get("isError") is True, badbatch)
+
+print("  -- hb_cast_at (HB-0361) --")
+cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "heal"}})
+text = cast["result"]["content"][0]["text"]
+clicks = [r["args"] for r in bridge.seen if r["cmd"] == "click"][-1]
+check("hb_cast_at arms the spell, clicks the entity's window point and reports the cast",
+      not cast["result"].get("isError") and "armed heal: spell_cast_begin seen (cast_ms 1280)" in text
+      and clicks == {"x": 1060, "y": 480, "space": "window"} and "-> consumed by window inventory" in text
+      and "outcome RESOLVED - LANDED on #19 (1 hit event(s))" in text and "spell_release_sent" in text
+      and "spell_hit" in text and "spell book was opened for the arm and closed again" in text, text)
+check("the book is closed again afterwards (it would cover the aim point)", not bridge.book_open)
+check("a client without armed_spell is said to be judged by the journal only", "reports no armed spell" in text, text)
+bridge.cast_outcome = "refused"
+refused_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "Heal"}})
+text = refused_cast["result"]["content"][0]["text"]
+check("a refused aim is a result (REFUSED), the label works as the spell name",
+      not refused_cast["result"].get("isError") and "outcome REFUSED (server notice)" in text, text)
+bridge.cast_outcome = "timeout"
+timed_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "heal", "timeout_ms": 700}})
+check("no end event is TIMED OUT, named with the wait", "outcome TIMED OUT after 700 ms" in
+      timed_cast["result"]["content"][0]["text"], timed_cast)
+bridge.cast_outcome = "resolved"
+paged = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "energy_bolt"}})
+check("a spell on another circle page is found by paging the circle tabs",
+      not paged["result"].get("isError") and "armed energy_bolt" in paged["result"]["content"][0]["text"], paged)
+unknown_spell = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "fireball"}})
+text = unknown_spell["result"]["content"][0]["text"]
+check("an unknown spell names the rows seen", unknown_spell["result"].get("isError") is True
+      and "no row for 'fireball'" in text and "Heal" in text and "Recall" in text, text)
+check("...and the book is closed again after that failure too", not bridge.book_open)
+locked = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19, "spell": "recall"}})
+check("a disabled (locked) spell row is refused", locked["result"].get("isError") is True
+      and "disabled" in locked["result"]["content"][0]["text"], locked)
+blocked_cast = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 44, "spell": "heal"}})
+check("an entity that is not clickable is refused naming blocked_by",
+      blocked_cast["result"].get("isError") is True and "blocked_by off_screen" in blocked_cast["result"]["content"][0]["text"],
+      blocked_cast)
+nospell = rpc("tools/call", {"name": "hb_cast_at", "arguments": {"object_id": 19}})
+check("without spell on a client that does not report the armed one, it says so",
+      nospell["result"].get("isError") is True and "does not report the armed spell" in nospell["result"]["content"][0]["text"],
+      nospell)
+for bad_cast in ({"spell": "heal"}, {"object_id": "x"}, {"object_id": 1, "spell": " "}, {"object_id": 1, "timeout_ms": 0},
+                 {"object_id": 1, "target": 2}):
+    refused_args = rpc("tools/call", {"name": "hb_cast_at", "arguments": bad_cast})
+    check("hb_cast_at refuses {}".format(bad_cast), refused_args["result"].get("isError") is True, refused_args)
+check("armed_spell reading: absent, empty, named, nested", agent_mcp.armed_spell({}) == (False, "")
+      and agent_mcp.armed_spell({"armed_spell": None}) == (True, "")
+      and agent_mcp.armed_spell({"armed_spell": "Heal"}) == (True, "heal")
+      and agent_mcp.armed_spell({"spell_armed": {"name": "spell_Energy Bolt"}}) == (True, "energy_bolt"))
+inbatch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_cast_at", "arguments": {"object_id": 19, "spell": "heal"}}]}})
+check("hb_cast_at is a batch step", not inbatch["result"].get("isError")
+      and "step 0 [hb_cast_at]: ok" in inbatch["result"]["content"][0]["text"], inbatch["result"]["content"][0]["text"])
+
+print("  -- hb_screenshot burst (HB-0361) --")
+burst = rpc("tools/call", {"name": "hb_screenshot", "arguments": {"burst": 6, "interval_ms": 20, "name": "smoke_burst"}})
+content = burst["result"]["content"]
+files = sorted(name for name in os.listdir(SHOT_DIR) if name.startswith("smoke_burst_"))
+check("a burst saves every frame as <name>_01.._06", files == ["smoke_burst_0{}.png".format(n) for n in range(1, 7)], files)
+check("a burst returns at most 4 images (first, last, evenly spaced) and says which",
+      [block["type"] for block in content].count("image") == 4 and "returning 4 of 6 images: frames 1, 3, 4, 6" in content[0]["text"]
+      and "burst of 6: 6 files" in content[0]["text"], content[0]["text"])
+quiet = rpc("tools/call", {"name": "hb_screenshot", "arguments": {"burst": 3, "interval_ms": 0, "inline": False, "name": "smoke_quiet"}})
+check("inline:false saves the burst and returns no image", len(quiet["result"]["content"]) == 1
+      and len([n for n in os.listdir(SHOT_DIR) if n.startswith("smoke_quiet_")]) == 3, quiet)
+if pil_image is not None:
+    jpg_burst = rpc("tools/call", {"name": "hb_screenshot", "arguments": {
+        "burst": 2, "interval_ms": 0, "format": "jpg", "scale": 0.5, "name": "smoke_bjpg"}})
+    check("jpg and scale apply to every frame of a burst", [n for n in sorted(os.listdir(SHOT_DIR)) if n.startswith("smoke_bjpg_")]
+          == ["smoke_bjpg_01.jpg", "smoke_bjpg_02.jpg"] and jpg_burst["result"]["content"][1]["mimeType"] == "image/jpeg"
+          and "192x108 -> 96x54 jpg" in jpg_burst["result"]["content"][0]["text"], jpg_burst)
+for bad_burst, why in (({"burst": 99}, "99 frames"), ({"burst": 0}, "0 frames"), ({"burst": "many"}, "a word"),
+                       ({"interval_ms": 100}, "an interval without a burst"), ({"burst": 3, "interval_ms": -1}, "a negative gap"),
+                       ({"burst": 3, "interval_ms": 99999}, "a huge gap")):
+    refused_burst = rpc("tools/call", {"name": "hb_screenshot", "arguments": bad_burst})
+    check("burst: {} is refused".format(why), refused_burst["result"].get("isError") is True, refused_burst)
+check("pick_burst_images: all when few, first/last/even when many",
+      agent_mcp.pick_burst_images(3) == [0, 1, 2] and agent_mcp.pick_burst_images(4) == [0, 1, 2, 3]
+      and agent_mcp.pick_burst_images(30) == [0, 10, 19, 29] and agent_mcp.pick_burst_images(5, 1) == [0])
+
+
+class stub_bridge:
+    """A bridge that only knows screenshot: writes the fake PNG, for the in-process cap tests."""
+    def request(self, cmd, args=None, timeout=None):
+        write_png(args["path"], 192, 108)
+        return {"ok": True, "result": {"path": args["path"]}}
+
+
+class stub_target:
+    handle = "c1"
+    bridge = stub_bridge()
+
+    def address(self):
+        return "stub"
+
+
+cap_dir = os.path.join(REPO, "working", ".claude-working", "agent_mcp_smoke_cap")
+shutil.rmtree(cap_dir, ignore_errors=True)
+os.makedirs(cap_dir)
+frame = os.path.join(cap_dir, "probe.png")
+write_png(frame, 192, 108)
+frame_bytes = os.path.getsize(frame)
+os.remove(frame)
+real_cap = os.environ.get("HB_SCREENSHOT_CAP_BYTES")
+
+
+def burst_in_cap_dir(count, cap):
+    os.environ["HB_SCREENSHOT_CAP_BYTES"] = str(cap)
+    options, problem = agent_mcp.parse_screenshot_options({"burst": count, "interval_ms": 0})
+    return agent_mcp.capture_burst(stub_target, options, os.path.join(cap_dir, "capped.png"), cap_dir)
+
+
+try:
+    roomy = burst_in_cap_dir(3, agent_mcp.SCREENSHOT_RAW_HEADROOM_BYTES + frame_bytes * 3 + 100)
+    check("a burst that fits under the cap is kept", not roomy.get("isError")
+          and len(os.listdir(cap_dir)) == 3 and "now holds" in roomy["content"][0]["text"], roomy)
+    for name in os.listdir(cap_dir):
+        os.remove(os.path.join(cap_dir, name))
+    tight = burst_in_cap_dir(5, agent_mcp.SCREENSHOT_RAW_HEADROOM_BYTES + frame_bytes * 3)
+    check("a burst whose frames would not fit is REFUSED after the first frame and keeps nothing",
+          tight.get("isError") is True and "REFUSED" in tight["content"][0]["text"] and "would need" in tight["content"][0]["text"]
+          and os.listdir(cap_dir) == [], (tight, os.listdir(cap_dir)))
+    with open(os.path.join(cap_dir, "old.bin"), "wb") as handle:
+        handle.write(b"x" * (frame_bytes * 4))
+    full = burst_in_cap_dir(2, agent_mcp.SCREENSHOT_RAW_HEADROOM_BYTES + frame_bytes * 2)
+    check("a folder with no room for a raw capture is refused before any capture",
+          full.get("isError") is True and "no room for a capture" in full["content"][0]["text"]
+          and os.listdir(cap_dir) == ["old.bin"], (full, os.listdir(cap_dir)))
+finally:
+    if real_cap is None:
+        os.environ.pop("HB_SCREENSHOT_CAP_BYTES", None)
+    else:
+        os.environ["HB_SCREENSHOT_CAP_BYTES"] = real_cap
+    shutil.rmtree(cap_dir, ignore_errors=True)
 
 print("  -- hb_clients --")
 dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})

@@ -1,0 +1,23 @@
+{
+  "id": "HB-0358",
+  "summary": "Every hb_world.spells.cooldown_ms is 0, so spell cooldown timing is untestable",
+  "status": "wont_do",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "test"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T19:29:06Z",
+  "updated": "2026-10-05T19:32:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0236",
+      "HB-0319"
+    ]
+  },
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nAll spells carry `cooldown_ms = 0`. Question for the user/design: is that intended (1999 had no per-spell cooldown?) or missing data? If cooldowns are wanted, the values come from design, then a migration.\n\n### Closed (user, 2026-10-05)\n\"At this time spells do not have cooldowns.\" cooldown_ms = 0 is intended; cooldown timing has nothing to test until cooldowns are designed.\n"
+}

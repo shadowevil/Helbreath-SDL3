@@ -5,6 +5,7 @@
 #include "shared/game/pathfinding.h" // tile_coord
 #include "shared/game/tile_geometry.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,6 +18,33 @@ namespace hb::client
 
 	class asset_archives;
 	class light_controller;
+
+	// A large object's front tile row per tile column - the walk-behind columns (HB-0341). HB-0355: the ONE per-tile
+	// depth comparison, shared by the smoke and the draw sort: a tile on or in front of its column's front row draws
+	// over the object.
+	struct object_front_rows
+	{
+		int first_tile_x = 0;          // the world tile x of column 0
+		int anchor_row = 0;            // the object's tile row; a column's front row is this plus its offset
+		std::span<const int> front_dy; // per column, the front-most footprint row's offset from the anchor
+
+		// The front row of the column over `tile_x`, clamped to the columns the object has (the stamp's rule).
+		[[nodiscard]] int front_row_at(int tile_x) const
+		{
+			if (front_dy.empty())
+			{
+				return anchor_row;
+			}
+			const auto last = static_cast<int>(front_dy.size()) - 1;
+			return anchor_row + front_dy[static_cast<std::size_t>(std::clamp(tile_x - first_tile_x, 0, last))];
+		}
+
+		// Whether the tile draws over the object; a tie with the front row goes in front.
+		[[nodiscard]] bool in_front(int tile_x, int tile_y) const
+		{
+			return tile_y >= front_row_at(tile_x);
+		}
+	};
 
 	// The look over teleport tiles (HB-0348): a soft glowing patch, a faint haze, and motes that bloom on the ground
 	// and float away. The game never shows its tile grid, so neither does this: each tile contributes a ROUND soft
@@ -54,11 +82,22 @@ namespace hb::client
 		// The ground pass, beneath every object and character: the haze, the drawn glow and the motes' blooms.
 		void draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
 
+		// HB-0355: the same three again, straight after one large object, over that object's own pixels (`depth`,
+		// over_art) - only the tiles on or in front of the object's front row in their own column, so depth is per
+		// source tile. Draws nothing when the object's art reaches no such tile, or the mask cannot run.
+		void draw_over_art(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                   const ground_depth& depth, const object_front_rows& front);
+
 		// Each live mote's ground light, declared to the frame's light list.
 		void gather_lights(light_controller& lights, int origin_x, int origin_y, int view_width, int view_height);
 
-		// The patch's own light, added into the light layer (between begin_light_layer and end_light_layer).
-		void draw_light_glow(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
+		// The patch's own light, added into the light layer (between begin_light_layer and end_light_layer). With a
+		// `depth` (open) it lights only ground no large object stands on; each object then takes draw_light_glow_over.
+		void draw_light_glow(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                     const ground_depth* depth);
+		// The light of the tiles in front of one large object, over that object's own pixels (HB-0355).
+		void draw_light_glow_over(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                          const ground_depth& depth, const object_front_rows& front);
 
 		// The motes themselves, additively over the lit world (after the light layer, so night cannot dim them).
 		void draw_motes(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
@@ -111,6 +150,12 @@ namespace hb::client
 			return m_glows_drawn;
 		}
 
+		// large objects the smoke was repainted over this frame (HB-0355)
+		[[nodiscard]] std::size_t repaints() const
+		{
+			return m_repaints;
+		}
+
 	private:
 		// The data file's values; every one has a default, so an absent file still draws sensibly.
 		struct tuning
@@ -143,6 +188,16 @@ namespace hb::client
 			double max_motes = 160.0;             // the live cap, whatever the density
 		};
 
+		// One group's fields baked from only the tiles in front of one large object (HB-0355): what shows over it.
+		// Max-combined exactly as the whole group is, so where every tile counts it is the same. Objects that put the
+		// same tiles in front share one.
+		struct front_fields
+		{
+			std::vector<std::uint32_t> keys; // the tiles in front, sorted as the group's
+			std::unique_ptr<texture> haze;
+			std::unique_ptr<texture> glow;
+		};
+
 		// Tiles whose patches overlap, with their two field textures and their spawn credit.
 		struct field_group
 		{
@@ -153,7 +208,16 @@ namespace hb::client
 			int texels_high = 0;
 			std::unique_ptr<texture> haze;   // alpha = the haze's density
 			std::unique_ptr<texture> glow;   // alpha = the glow's density (spills further)
+			std::vector<front_fields> fronts; // per distinct front tile set, baked on first use (at most max_fronts)
 			double spawn_credit = 0.0;       // fractional motes owed to this group
+		};
+
+		// A group this draw reaches, with the two fields it draws (the whole group, or one of its fronts).
+		struct visible_field
+		{
+			const field_group* group = nullptr;
+			const texture* haze = nullptr;
+			const texture* glow = nullptr;
 		};
 
 		// A two-layer noise lookup's position, in noise cells, each wrapped to the period.
@@ -190,6 +254,21 @@ namespace hb::client
 			double rise = 0.0;       // 0..1 through the rise stage (0 while on the ground)
 		};
 
+		// How one ground draw's shader scope opened.
+		enum class scope_opened
+		{
+			plain,   // no shader: drawn as before
+			shader,  // a shader is bound: closed with end_smoke
+			refused, // an over-art draw that could not be tested: nothing is drawn
+		};
+
+		// What one field pass drew.
+		struct pass_drawn
+		{
+			std::size_t count = 0;
+			bool shaded = false;
+		};
+
 		// The cost of one rebuild, logged at info (the derived-bake rule, ui-kit.md sect. 14).
 		struct rebuild_cost
 		{
@@ -205,6 +284,10 @@ namespace hb::client
 		static constexpr double texel_centre = 0.5;   // a texel's sample point in texel units
 		static constexpr double unit_midpoint = 0.5;  // random_unit's and a sine wave's 0..1 midpoint
 		static constexpr int rgba_channels = 4;
+		static constexpr std::size_t fields_per_group = 2; // a haze and a glow
+		// HB-0355: the most front-field pairs a group keeps; a view with more distinct objects over one group starts
+		// the cache again rather than growing without bound
+		static constexpr std::size_t max_fronts = 8;
 		static constexpr std::uint8_t channel_full = 255;
 		// each tile's core: a disc a little wider than the inscribed one, so a 2x2 block has no dip at its middle
 		static constexpr double tile_core_radius = 0.6;
@@ -287,14 +370,33 @@ namespace hb::client
 			std::span<const hb::shared::game::tile_coord> tiles) const;
 		// One group's haze and glow fields, uploaded; false when a texture could not be made.
 		[[nodiscard]] bool build_fields(renderer& target, field_group& group) const;
+		// HB-0355: the group's fields for exactly `keys` in front, baked the first time they are asked for (logs the
+		// cost); null when they could not be made.
+		[[nodiscard]] const front_fields* front_for(renderer& target, field_group& group,
+		                                            std::span<const std::uint32_t> keys) const;
+		// The two fields of `keys` (a group's tiles, or some of them) on the group's texel grid; false on failure.
+		[[nodiscard]] bool bake_fields(renderer& target, const field_group& group, std::span<const std::uint32_t> keys,
+		                               std::unique_ptr<texture>& haze, std::unique_ptr<texture>& glow) const;
 		// Whether a group's fields reach into the view (draw = origin + world px), with a margin.
 		[[nodiscard]] bool group_in_view(const field_group& group, int origin_x, int origin_y, int view_width,
 		                                 int view_height, int margin) const;
-		// The groups' glow field drawn additively at one tint; returns how many drew.
-		std::size_t draw_glow_fields(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
-		                             const color& tint) const;
-		void draw_haze(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
-		void draw_blooms(renderer& target, int origin_x, int origin_y, int view_width, int view_height);
+		// Opens one ground draw's shader: the noise (null = a plain texture) under the depth test (null = untested).
+		[[nodiscard]] static scope_opened open_scope(renderer& target, const smoke_noise* noise,
+		                                             const ground_depth* depth);
+		// Whether a draw-space rect reaches the owner's art; always true unless `depth` is an over-art draw.
+		[[nodiscard]] static bool within_owner(const ground_depth* depth, const rect& area);
+		[[nodiscard]] static rect group_rect(const field_group& group, int origin_x, int origin_y);
+		// The groups this draw reaches (the view, and an over-art draw's owner), into m_visible, each with the fields
+		// of its tiles in front of `front` (null = every tile).
+		void cull_groups(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                 const ground_depth* depth, const object_front_rows* front);
+		// The culled groups' glow field drawn additively at one tint; returns how many drew.
+		std::size_t draw_glow_fields(renderer& target, int origin_x, int origin_y, const color& tint,
+		                             const ground_depth* depth) const;
+		[[nodiscard]] pass_drawn draw_haze(renderer& target, int origin_x, int origin_y, const ground_depth* depth) const;
+		std::size_t draw_blooms(renderer& target, int origin_x, int origin_y, int view_width, int view_height,
+		                        const ground_depth* depth, const object_front_rows* front) const;
+		[[nodiscard]] color glow_tint(double strength) const;
 		void ensure_sprites(renderer& target);
 		void spawn_mote(const field_group& group);
 		[[nodiscard]] mote_state state_of(const mote& firefly) const;
@@ -318,7 +420,8 @@ namespace hb::client
 
 		tuning m_tuning{};
 		std::vector<field_group> m_groups;
-		std::vector<const field_group*> m_visible; // this frame's culled groups; kept so a frame allocates nothing
+		std::vector<visible_field> m_visible;      // this draw's culled groups; kept so a frame allocates nothing
+		std::vector<std::uint32_t> m_front_keys;   // one group's tiles in front of one object; likewise kept
 		std::vector<mote> m_motes;                 // reserved to the cap at load: swap-removed, never reallocated
 		std::unique_ptr<texture> m_mote_glow;      // the mote's soft glow, made on the first draw
 		std::unique_ptr<texture> m_mote_core;      // the bright point, likewise
@@ -333,6 +436,7 @@ namespace hb::client
 		std::size_t m_blooms_drawn = 0;
 		std::size_t m_lights_declared = 0;
 		std::size_t m_glows_drawn = 0;
+		std::size_t m_repaints = 0;
 		bool m_shader_drawn = false;
 	};
 

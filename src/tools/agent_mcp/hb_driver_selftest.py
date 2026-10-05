@@ -905,8 +905,11 @@ def test_mcp_flow_arguments():
 		{"flow": "step", "direction": "n", "x": 1}), "direction")
 	expect_error("a missing required key is named", lambda: mcp_flows.check_arguments({"flow": "click_tile", "x": 1}), "needs y")
 	expect_error("an unknown flow lists the flows", lambda: mcp_flows.check_arguments({"flow": "nope"}), "main_menu")
-	expect_error("logout does not take a proof_file here", lambda: mcp_flows.check_arguments(
-		{"flow": "logout", "proof_file": "x"}), "CLI")
+	check("logout and switch take a proof_file (name and save_timeout too)",
+	      mcp_flows.check_arguments({"flow": "logout", "proof_file": "x"}) == "logout"
+	      and mcp_flows.check_arguments({"flow": "switch", "proof_file": "x", "name": "N", "save_timeout": 3}) == "switch")
+	expect_error("other flows still refuse a proof_file", lambda: mcp_flows.check_arguments(
+		{"flow": "enter", "proof_file": "x"}), "does not take")
 
 
 def test_flows():
@@ -1234,7 +1237,35 @@ def test_flows():
 		      and timing["spans_ms"]["start_to_world_ready"] == points["world_ready"] - points["A_start_click"]
 		      and timing["spans_ms"]["world_ready_to_move_request"] is not None, timing)
 
-		flows.log_out(sess)
+		# the MCP logout / switch flows write the logout-save proof when given a proof_file (HB-0361)
+		proof_path = os.path.join(scratch, "mcp_logout_proof.json")
+		real_hooks = (common.world_log_path, player_db.db_connection, player_db.character_row)
+		common.world_log_path = game.world_log
+		player_db.db_connection = lambda config=None: None
+		player_db.character_row = lambda db, who: {"id": game.character_ids[who], "account_id": 1, "account": "a"}
+		try:
+			game.character = name
+			expect_error("a proof_file outside working/ is refused before the logout runs",
+			             lambda: mcp_flows.run_flow("logout", {"flow": "logout", "proof_file": "C:/nowhere/p.json"}, sess),
+			             "must live under")
+			check("...and the client is still in the world", sess.screen() == "in_game_screen")
+			result = mcp_flows.run_flow("logout", {"flow": "logout", "proof_file": proof_path}, sess)
+			written = common.read_json_file(proof_path)
+			check("the MCP logout flow writes the proof (the character defaults to the one played)",
+			      result["logout_proof"] == written and result["logout_proof_file"] == proof_path
+			      and written["x"] == game.player[0] and sess.screen() == "main_menu_screen", (result, written))
+			flows.log_in(sess, ident)
+			flows.enter_world(sess, name)
+			relative = os.path.join("working", ".claude-working", "hb_driver_selftest", "mcp_switch_proof.json")
+			switched = mcp_flows.run_flow("switch", {"flow": "switch", "proof_file": relative, "name": name,
+			                                          "save_timeout": 3}, sess)
+			check("switch takes a repo-relative proof_file and an explicit name",
+			      os.path.isfile(os.path.join(common.repo_root, relative)) and "logout_proof" in switched
+			      and switched["screen"] == "character_select_screen", switched)
+			plain = mcp_flows.run_flow("logout", {"flow": "logout"}, sess)
+			check("without proof_file the flow writes none and adds nothing", "logout_proof" not in plain, plain)
+		finally:
+			common.world_log_path, player_db.db_connection, player_db.character_row = real_hooks
 		check("log_out from the world reaches the main menu", sess.screen() == "main_menu_screen")
 		flows.log_in(sess, ident)
 		deleted = flows.delete_character(sess, ident, second)

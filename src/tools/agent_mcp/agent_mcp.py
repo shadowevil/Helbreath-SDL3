@@ -71,6 +71,12 @@ WAIT_FOR_MAX_MS = 60000
 WAIT_FOR_SLACK_SECONDS = 5.0
 
 # The client rejects more than this outright; enforced here too so the error names the cap.
+# hb_wait_for max_events: the most matches one call collects, and how often the journal is polled for the rest.
+WAIT_FOR_MAX_EVENTS = 500
+WAIT_MANY_POLL_SECONDS = 0.05
+WAIT_MANY_PAGE = 200
+# hb_cast_at: how long to wait for the cast to resolve after the aim (a wind-up is ~1.3 s plus the server's answer).
+CAST_WAIT_DEFAULT_MS = 6000
 WAIT_FOR_MAX_CONDITIONS = 16
 
 # hb_wait_for lists this many of the MOST RECENT trail events by default; `trail` overrides (true = all,
@@ -124,6 +130,14 @@ SCREENSHOT_JPEG_QUALITY = 85
 SCREENSHOT_MIN_SCALE = 0.05
 SCREENSHOT_FORMATS = {"png": ("png", "image/png"), "jpg": ("jpg", "image/jpeg"), "jpeg": ("jpg", "image/jpeg")}
 SCREENSHOT_RAW_PREFIX = ".raw_"
+# hb_screenshot burst: the most frames one call takes, the default and the longest gap between two, the cap on
+# the screenshots folder (user rule: 20 MB, hard; HB_SCREENSHOT_CAP_BYTES lowers it for tests) and the room
+# one raw capture needs while it is being processed (a full-window PNG is 3.4-5.7 MB).
+SCREENSHOT_BURST_MAX = 30
+SCREENSHOT_BURST_INTERVAL_MS = 250
+SCREENSHOT_BURST_INTERVAL_MAX_MS = 10000
+SCREENSHOT_DIR_CAP_BYTES = 20 * 1024 * 1024
+SCREENSHOT_RAW_HEADROOM_BYTES = 6 * 1024 * 1024
 
 
 def repo_root():
@@ -988,7 +1002,14 @@ TOOLS = [
 		               "it with a Lanczos filter, after the crop; 'format' png (default) or jpg; 'quality' "
 		               "1-95 for jpg (default 85); 'inline' false saves without returning the image. "
 		               "region / scale / format / quality need the Pillow package on the MCP host: without "
-		               "it they return an error and a plain capture still works.",
+		               "it they return an error and a plain capture still works. 'burst' N (2..30) with "
+		               "'interval_ms' takes N captures back to back with every option applied, saves EVERY file "
+		               "as <name>_01, _02, ... and returns at most %d images (the first, the last and evenly "
+		               "spaced ones between; inline false returns none), listing each file with its offset in "
+		               "ms. The folder is capped at 20 MB: a burst is REFUSED up front when the folder has no "
+		               "room for a raw capture, and refused after the first frame when N frames of that size "
+		               "would not fit (its file is removed) - use jpg, scale or region to make frames "
+		               "small." % BATCH_MAX_IMAGES,
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1002,6 +1023,12 @@ TOOLS = [
 				"format": {"type": "string", "enum": ["png", "jpg"], "description": "default png"},
 				"quality": {"type": "integer", "description": "jpg quality 1-95 (default 85)"},
 				"inline": {"type": "boolean", "description": "return the image in the reply (default true)"},
+				"burst": {"type": "integer", "description": "take this many captures in a row (2..{}); see the "
+				                                           "description".format(SCREENSHOT_BURST_MAX)},
+				"interval_ms": {"type": "integer", "description": "burst: start-to-start gap between captures "
+				                                                  "(default {}, 0..{}); a capture slower than "
+				                                                  "this goes back to back".format(
+					SCREENSHOT_BURST_INTERVAL_MS, SCREENSHOT_BURST_INTERVAL_MAX_MS)},
 			},
 		},
 	},
@@ -1188,7 +1215,12 @@ TOOLS = [
 		               "only the last 10 events of the trail by default (the event that fired is always shown); "
 		               "'trail' widens it (true = every event, N = the last N) or silences it (false). An EVENT condition also "
 			               "takes object_id (an entity id) and message_contains (text) beside channel / type / match, "
-			               "matched by the client: {channel:'chat.message', message_contains:'hello'}.",
+			               "matched by the client: {channel:'chat.message', message_contains:'hello'}. "
+			               "max_events:N turns it into a COUNT: the reply lists every matching event seen (up to "
+			               "N, oldest first, with the condition that matched each) and says N of N or k of N on a "
+			               "timeout - no more first-hit-only waits to re-issue. It needs event conditions only "
+			               "(a state condition is refused); the first match returns at once and later ones are "
+			               "read from the journal, so none is missed between calls.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1204,6 +1236,10 @@ TOOLS = [
 				                         "hb_journal_drain, plus one); omit to start at the wait itself"},
 				"trail": {"description": "trail events to list: false = none, true = all, an integer N = the "
 				                         "last N (default 10)"},
+				"max_events": {"type": "integer",
+				               "description": "keep waiting until this many matching events have happened (or "
+				                              "timeout_ms is up) and return ALL of them, instead of stopping on "
+				                              "the first (1..{}; 1 or omitted = the first)".format(WAIT_FOR_MAX_EVENTS)},
 			},
 			"required": ["conditions", "timeout_ms"],
 		},
@@ -1459,6 +1495,34 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_cast_at",
+		"description": "Cast a spell AT AN ENTITY by id (from hb_entities) - the two clicks of a cast without aiming "
+		               "a tile: arm the spell, resolve the entity's CURRENT window point through `entities`, click it "
+		               "(refused naming blocked_by when it is not clickable), then wait for the cast to resolve. "
+		               "'spell' is the spell book row - its internal name ('heal', 'energy_bolt'), 'spell_heal' or "
+		               "the label ('Heal'); the book is opened, the right circle page found, the row clicked and the "
+		               "book closed again (it would otherwise cover the aim point). Omit 'spell' to use the spell "
+		               "already armed, but only when hb_get_state reports it (armed_spell); a client that does not "
+		               "say cannot be asked, so pass 'spell' there. Do not pass 'spell' for one that is already "
+		               "armed: a second click on its row may disarm it. The reply names whether the arm was "
+		               "confirmed (visual.effect spell_cast_begin and its cast_ms), what consumed the aim click, and "
+		               "the cast's journal events: spell_release_sent, spell_cast_resolved, spell_hit on the target "
+		               "(LANDED), spell_cast_cancelled, cast_click_ignored, the server's notice (a refused aim - "
+		               "out of range, no valid target - leaves the spell armed). A refusal or a timeout is a "
+		               "result, not an error.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"object_id": {"type": "integer", "description": "the target entity (hb_entities)"},
+				"spell": {"type": "string", "description": "spell book row to arm (omit to use the armed one)"},
+				"timeout_ms": {"type": "integer", "description": "how long to wait for the cast to resolve after the "
+				                                                 "aim (default {}, max {})".format(
+					CAST_WAIT_DEFAULT_MS, WAIT_FOR_MAX_MS)},
+			},
+			"required": ["object_id"],
+		},
+	},
+	{
 		"name": "hb_set_audio",
 		"description": "Set the client's audio live, in the world or on any screen: master_muted (bool), master / "
 		               "music / effects (whole numbers 0..100). With NO arguments it reads back. persist:true also "
@@ -1487,7 +1551,10 @@ TOOLS = [
 		               "logout; leave_session logs out and uses Settings), "
 		               "create_account / login / create_character / delete_character (need identity_file: an "
 		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
-		               "never appears in a reply), select / enter (name), switch, logout, player_tile, step "
+		               "never appears in a reply), select / enter (name), switch, logout (both take proof_file, a path under "
+		               "working/, to also wait for the character's logout save in the world log and write that "
+		               "proof there - the returned logout_proof / logout_proof_file; name defaults to the character "
+		               "being played), player_tile, step "
 		               "(direction n..nw; a real click - only the tile north of you, under the click-on-self box, falls "
 		               "back to walking, say via walk_to; walk_fallback:true forces the fallback for any failure, "
 		               "false never), click_tile (x, y), time_entry (Start -> first confirmed move, from "
@@ -1519,6 +1586,10 @@ TOOLS = [
 				"leave_session": {"type": "boolean", "description": "mute/unmute: log out first if logged in"},
 				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
 				                                                   "(default true)"},
+				"proof_file": {"type": "string", "description": "switch / logout: write the logout-save proof here "
+				                                                "(under working/; relative = from the repo root)"},
+				"save_timeout": {"type": "number", "description": "switch / logout with proof_file: how long to "
+				                                                  "wait for the save (default 15 s)"},
 				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},
 				"recalibrate": {"type": "boolean", "description": "player_tile / step / click_tile: re-measure "
 				                                                  "the view first (after a camera zoom)"},
@@ -1741,6 +1812,106 @@ def format_journal(result):
 		lines.append("OLDER EVENTS EXIST: page with before_seq={} (keep the same filters).".format(
 			result.get("older_before_seq")))
 	return "\n".join(lines)
+
+
+def condition_query(condition, after_seq):
+	"""The journal_query arguments that find events a wait_for EVENT condition would match."""
+	args = {"after_seq": after_seq, "max": WAIT_MANY_PAGE}
+	if condition.get("channel"):
+		args["channels"] = [str(condition["channel"])]
+	if condition.get("type"):
+		args["types"] = [str(condition["type"])]
+	if condition.get("object_id") is not None:
+		args["object_id"] = int(condition["object_id"])
+	if condition.get("message_contains"):
+		args["message_contains"] = str(condition["message_contains"])
+	return args
+
+
+def condition_accepts(condition, event):
+	"""The part of a condition the journal query cannot filter: every `match` key equals the event's data."""
+	data = event.get("data") or {}
+	return all(data.get(key) == value for key, value in (condition.get("match") or {}).items())
+
+
+def collect_matches(target, conditions, after_seq):
+	"""Events after `after_seq` that match any condition, oldest first, as (condition index, event); and the
+	newest seq the journal had when asked (everything up to it was seen). (None, error) on a bridge error."""
+	found = {}
+	newest = after_seq
+	for index, condition in enumerate(conditions):
+		before = None
+		while True:
+			args = condition_query(condition, after_seq)
+			if before is not None:
+				args["before_seq"] = before
+			result, error = require_bridge(target, "journal_query", args)
+			if error:
+				return None, error
+			newest = max(newest, int(result.get("newest_seq") or 0))
+			for event in result.get("events") or []:
+				if condition_accepts(condition, event) and event.get("seq") not in found:
+					found[event.get("seq")] = (index, event)
+			if not result.get("more_older"):
+				break
+			before = result.get("older_before_seq")
+	return ([found[seq] for seq in sorted(found)], newest), None
+
+
+def run_wait_many(arguments, args, target, requested_ms):
+	"""hb_wait_for with max_events > 1. The client's wait_for answers the FIRST match at once (so nothing is
+	missed to a polling gap); the rest are read from the non-consuming journal after that event until N are
+	counted or the time is up. A run of identical events the client folded into one row counts as its `count`."""
+	wanted = parse_int(arguments["max_events"])
+	started = time.monotonic()
+	first, error = require_bridge(target, "wait_for", args,
+	                              timeout=(requested_ms / 1000.0) + WAIT_FOR_SLACK_SECONDS)
+	if error:
+		return tool_error(error)
+	if not first.get("satisfied"):
+		return {"content": text_content(headed(target, "TIMED OUT with 0 of {} matching event(s) - none matched "
+		                                                "within {} ms. This is a result, not an error.\n"
+		                                                "state at settle: {}".format(
+			wanted, requested_ms, json.dumps(first.get("state"), separators=(",", ":")))))}
+	matched = first.get("matched") or {}
+	rows = [(matched.get("index", 0), matched.get("event") or {})]
+	# read on from the first match itself: events that landed in the same frame are in the journal, not lost
+	seen = int(rows[0][1].get("seq_last") or rows[0][1].get("seq") or (int(first.get("cursor") or 1) - 1))
+	counted = rows[0][1].get("count") or 1
+	dropped = int(first.get("dropped") or 0)
+	deadline = started + requested_ms / 1000.0
+	conditions = args["conditions"]
+	while counted < wanted:
+		collected, error = collect_matches(target, conditions, seen)
+		if error:
+			return tool_error(error)
+		more, newest = collected
+		for index, event in more:
+			if counted >= wanted:
+				break
+			rows.append((index, event))
+			counted += event.get("count") or 1
+		seen = newest
+		if counted >= wanted or time.monotonic() >= deadline:
+			break
+		time.sleep(WAIT_MANY_POLL_SECONDS)
+	took_ms = int((time.monotonic() - started) * 1000)
+	lines = []
+	if counted >= wanted:
+		lines.append("SATISFIED: {} of {} matching event(s) in {} ms".format(counted, wanted, took_ms))
+	else:
+		lines.append("TIMED OUT with {} of {} matching event(s) after {} ms - the {} below are what happened. This is "
+		             "a result, not an error.".format(counted, wanted, requested_ms, counted))
+	for index, event in rows:
+		span = "#{}".format(event.get("seq", "?")) if event.get("seq_last") is None else "#{}-{}".format(
+			event["seq"], event["seq_last"])
+		lines.append("  [condition {}] {} {}".format(index, span, format_event(event)))
+	if first.get("state") is not None:
+		lines.append("state at the first match: " + json.dumps(first["state"], separators=(",", ":")))
+	if dropped:
+		lines.append("WARNING: {} event(s) evicted unread while waiting.".format(dropped))
+	lines.append("journal read through seq {}".format(seen))
+	return {"content": text_content(headed(target, "\n".join(lines)))}
 
 
 def trail_limit(arguments):
@@ -2122,6 +2293,22 @@ def parse_screenshot_options(arguments):
 	options["processed"] = bool(needs)
 	if needs and Image is None:
 		return None, pillow_problem(" / ".join(needs))
+	options["burst"] = 1
+	options["interval_ms"] = SCREENSHOT_BURST_INTERVAL_MS
+	if arguments.get("burst") is not None:
+		count = parse_int(arguments["burst"])
+		if count is None or not 1 <= count <= SCREENSHOT_BURST_MAX:
+			return None, "hb_screenshot 'burst' must be a whole number 1..{} (got {!r})".format(
+				SCREENSHOT_BURST_MAX, arguments["burst"])
+		options["burst"] = count
+	if arguments.get("interval_ms") is not None:
+		gap = parse_int(arguments["interval_ms"])
+		if gap is None or not 0 <= gap <= SCREENSHOT_BURST_INTERVAL_MAX_MS:
+			return None, "hb_screenshot 'interval_ms' must be a whole number 0..{} (got {!r})".format(
+				SCREENSHOT_BURST_INTERVAL_MAX_MS, arguments["interval_ms"])
+		if options["burst"] < 2:
+			return None, "hb_screenshot 'interval_ms' only applies with a 'burst' of 2 or more"
+		options["interval_ms"] = gap
 	return options, None
 
 
@@ -2166,6 +2353,142 @@ def process_capture(raw_path, out_path, options):
 		os.path.getsize(out_path) / 1024.0), None
 
 
+def capture_one(target, options, shot_path):
+	"""One capture saved at `shot_path` with the options applied. Returns (saved path, ' [summary]', error)."""
+	raw_path = shot_path
+	if options["processed"]:
+		raw_path = os.path.join(os.path.dirname(shot_path), "{}{}_{}.png".format(
+			SCREENSHOT_RAW_PREFIX, os.getpid(), time.time_ns()))
+	summary = ""
+	try:
+		result, error = require_bridge(target, "screenshot", {"path": raw_path})
+		if error:
+			return None, "", error
+		saved = shot_path if options["processed"] else result.get("path", shot_path)
+		if options["processed"]:
+			detail, problem = process_capture(raw_path, shot_path, options)
+			if problem:
+				return None, "", problem
+			summary = " [{}]".format(detail)
+	finally:
+		if raw_path != shot_path:
+			try:
+				os.remove(raw_path)
+			except OSError:
+				pass
+	return saved, summary, None
+
+
+def folder_bytes(folder):
+	"""Total size of every file under `folder` (0 when it does not exist)."""
+	total = 0
+	for base, _dirs, names in os.walk(folder):
+		for name in names:
+			try:
+				total += os.path.getsize(os.path.join(base, name))
+			except OSError:
+				pass
+	return total
+
+
+def screenshot_cap_bytes():
+	try:
+		return int(os.environ.get("HB_SCREENSHOT_CAP_BYTES") or SCREENSHOT_DIR_CAP_BYTES)
+	except ValueError:
+		return SCREENSHOT_DIR_CAP_BYTES
+
+
+def burst_paths(shot_path, count):
+	"""The N files of a burst: the chosen path or name with _01, _02, ... before the extension (none existing)."""
+	stem, extension = os.path.splitext(shot_path)
+	paths = []
+	for number in range(1, count + 1):
+		candidate = "{}_{:02d}{}".format(stem, number, extension)
+		suffix = 1
+		while os.path.exists(candidate) or candidate in paths:
+			candidate = "{}_{:02d}_{}{}".format(stem, number, suffix, extension)
+			suffix += 1
+		paths.append(candidate)
+	return paths
+
+
+def pick_burst_images(count, limit=BATCH_MAX_IMAGES):
+	"""Which 0-based frames of a burst are returned as images: the first, the last and evenly spaced ones."""
+	if count <= limit:
+		return list(range(count))
+	if limit <= 1:
+		return [0]
+	return sorted({int(round(index * (count - 1) / float(limit - 1))) for index in range(limit)})
+
+
+def capture_burst(target, options, shot_path, shot_dir):
+	"""hb_screenshot burst: N captures start-to-start `interval_ms` apart, each saved, the folder cap honoured.
+
+	The cap (build/screenshots, 20 MB) is checked before the first capture (room for a raw one) and after it
+	(N frames of the first one's size must fit); a refusal removes what the burst wrote. Returns the tool result."""
+	count = options["burst"]
+	folder = os.path.dirname(shot_path)
+	capped = inside_any(folder, [shot_dir])
+	cap = screenshot_cap_bytes()
+	used = folder_bytes(shot_dir) if capped else 0
+	if capped and used + SCREENSHOT_RAW_HEADROOM_BYTES > cap:
+		return tool_error("hb_screenshot burst REFUSED: {} holds {:.1f} MB of its {:.0f} MB cap, with no room for a "
+		                  "capture - prune it (only your own shots) first".format(shot_dir, used / 1048576.0, cap / 1048576.0))
+	paths = burst_paths(shot_path, count)
+	started = time.monotonic()
+	rows = []
+	written = 0
+	for index, path in enumerate(paths):
+		due = started + index * options["interval_ms"] / 1000.0
+		wait = due - time.monotonic()
+		if wait > 0:
+			time.sleep(wait)
+		offset_ms = int((time.monotonic() - started) * 1000)
+		saved, summary, error = capture_one(target, options, path)
+		if error:
+			text = "burst stopped at frame {} of {}: {}".format(index + 1, count, error)
+			return {"content": text_content(label(target) + text + ("\n" + burst_listing(rows) if rows else "")),
+			        "isError": True}
+		size = os.path.getsize(saved)
+		written += size
+		rows.append({"path": saved, "summary": summary, "offset_ms": offset_ms, "size": size})
+		if capped and index == 0 and used + size * count + SCREENSHOT_RAW_HEADROOM_BYTES > cap:
+			try:
+				os.remove(saved)
+			except OSError:
+				pass
+			return tool_error("hb_screenshot burst REFUSED: {} frames of {:.2f} MB would need {:.1f} MB and {} holds "
+			                  "{:.1f} of its {:.0f} MB cap. Use format jpg, a scale or a region, or fewer frames. "
+			                  "(Nothing was kept.)".format(count, size / 1048576.0, size * count / 1048576.0, shot_dir,
+			                                                used / 1048576.0, cap / 1048576.0))
+	took_ms = int((time.monotonic() - started) * 1000)
+	text = "{}burst of {}: {} files, {:.2f} MB, {} ms (interval {} ms)\n{}".format(
+		label(target), count, len(rows), written / 1048576.0, took_ms, options["interval_ms"], burst_listing(rows))
+	if capped:
+		text += "\n{} now holds {:.1f} of {:.0f} MB".format(shot_dir, folder_bytes(shot_dir) / 1048576.0, cap / 1048576.0)
+	if not options["inline"]:
+		return {"content": text_content(text + "\n(images not returned: inline false)")}
+	picked = pick_burst_images(count)
+	if len(picked) < count:
+		text += "\n(returning {} of {} images: frames {}; every file is saved)".format(
+			len(picked), count, ", ".join(str(index + 1) for index in picked))
+	blocks = text_content(text)
+	mime_type = SCREENSHOT_FORMATS[options["format"]][1]
+	for index in picked:
+		try:
+			with open(rows[index]["path"], "rb") as handle:
+				data = base64.b64encode(handle.read()).decode("ascii")
+		except OSError:
+			continue
+		blocks.append({"type": "image", "data": data, "mimeType": mime_type})
+	return {"content": blocks}
+
+
+def burst_listing(rows):
+	return "\n".join("  {:>2}. +{}ms {}{}".format(number, row["offset_ms"], row["path"], row["summary"])
+	                  for number, row in enumerate(rows, 1))
+
+
 def capture_screenshot(target, arguments):
 	"""hb_screenshot: capture, optionally crop / shrink / re-encode, save, and return the image."""
 	options, problem = parse_screenshot_options(arguments)
@@ -2200,27 +2523,11 @@ def capture_screenshot(target, arguments):
 		os.makedirs(os.path.dirname(shot_path), exist_ok=True)
 	except OSError as make_error:
 		return tool_error("could not create screenshot dir {}: {}".format(os.path.dirname(shot_path), make_error))
-	raw_path = shot_path
-	if options["processed"]:
-		raw_path = os.path.join(os.path.dirname(shot_path), "{}{}_{}.png".format(
-			SCREENSHOT_RAW_PREFIX, os.getpid(), time.time_ns()))
-	summary = ""
-	try:
-		result, error = require_bridge(target, "screenshot", {"path": raw_path})
-		if error:
-			return tool_error(error)
-		saved = shot_path if options["processed"] else result.get("path", shot_path)
-		if options["processed"]:
-			detail, problem = process_capture(raw_path, shot_path, options)
-			if problem:
-				return tool_error(problem)
-			summary = " [{}]".format(detail)
-	finally:
-		if raw_path != shot_path:
-			try:
-				os.remove(raw_path)
-			except OSError:
-				pass
+	if options["burst"] > 1:
+		return capture_burst(target, options, shot_path, shot_dir)
+	saved, summary, error = capture_one(target, options, shot_path)
+	if error:
+		return tool_error(error)
 	text = "{}saved: {}{}".format(label(target), saved, summary)
 	if not options["inline"]:
 		return {"content": text_content(text + " (image not returned: inline false)")}
@@ -2267,6 +2574,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
+	"hb_cast_at",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2285,12 +2593,28 @@ WORLD_TOOL_KEYS = {
 	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
+	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
 }
 AUDIO_VOLUME_KEYS = ("master", "music", "effects")
 ENTITY_KINDS = ("player", "npc", "creature", "item")
 # hb_entities replies at most this many rows unless `max` says otherwise (a busy map lists hundreds).
 ENTITIES_DEFAULT_MAX = 25
 WALK_WAIT_DEFAULT_MS = 15000
+# hb_cast_at: the wait for the spell_cast_begin, the extra look for the hit after the resolve, and the circle pages of the book.
+CAST_ARM_WAIT_MS = 3000
+CAST_HIT_WAIT_MS = 1500
+SPELL_BOOK_CIRCLES = 10
+SPELL_BOOK_OPEN_WAIT_S = 2.0
+# get_state keys a client may carry the armed spell under (HB-0361: not there yet; asked in this order).
+ARMED_SPELL_KEYS = ("armed_spell", "spell_armed", "armed_spell_id")
+# the journal events a cast leaves, listed in hb_cast_at's reply.
+CAST_EVENT_FILTERS = (
+	("visual.effect", ("spell_cast_begin", "spell_release_sent", "spell_cast_resolved", "spell_cast_cancelled",
+	                   "spell_cancel_sent")),
+	("visual.damage", ("spell_hit",)),
+	("client.warnings", ("cast_click_ignored",)),
+	("net.packet", ("action_notice",)),
+)
 
 
 def unknown_keys_problem(tool, arguments, allowed, hints=None):
@@ -2322,6 +2646,7 @@ def step_argument_problem(tool, arguments):
 			trail_limit(arguments)
 		except ValueError as error:
 			return str(error)
+		return max_events_problem(arguments)
 	if tool == "hb_screenshot":
 		return parse_screenshot_options(arguments)[1]
 	if tool == "hb_flow":
@@ -2335,14 +2660,33 @@ def step_argument_problem(tool, arguments):
 	return None
 
 
+def max_events_problem(arguments):
+	"""hb_wait_for's max_events argument: None when absent or valid, else what is wrong with it."""
+	if arguments.get("max_events") is None:
+		return None
+	count = parse_int(arguments["max_events"])
+	if count is None or not 1 <= count <= WAIT_FOR_MAX_EVENTS:
+		return "hb_wait_for max_events must be a whole number 1..{} (got {!r})".format(
+			WAIT_FOR_MAX_EVENTS, arguments["max_events"])
+	if count > 1 and any(not isinstance(item, dict) or "state" in item for item in arguments.get("conditions") or []):
+		return "hb_wait_for max_events counts EVENTS: every condition must be an event condition, not a state one"
+	return None
+
+
 def world_tool_problem(tool, arguments):
 	"""Argument values a world tool cannot run without, checked before a batch starts. None when fine."""
 	if tool in ("hb_walk_to", "hb_tile_to_screen"):
 		for key in ("x", "y"):
 			if parse_int(arguments.get(key)) is None:
 				return "{} needs integer tile coordinates x and y (got {}={!r})".format(tool, key, arguments.get(key))
-	if tool == "hb_click_entity" and parse_int(arguments.get("object_id")) is None:
-		return "hb_click_entity needs an integer object_id (from hb_entities)"
+	if tool in ("hb_click_entity", "hb_cast_at") and parse_int(arguments.get("object_id")) is None:
+		return "{} needs an integer object_id (from hb_entities)".format(tool)
+	if tool == "hb_cast_at":
+		if arguments.get("spell") is not None and not str(arguments["spell"]).strip():
+			return "hb_cast_at 'spell' is empty"
+		timeout = parse_int(arguments.get("timeout_ms"))
+		if arguments.get("timeout_ms") is not None and (timeout is None or not 0 < timeout <= WAIT_FOR_MAX_MS):
+			return "hb_cast_at timeout_ms must be 1..{}".format(WAIT_FOR_MAX_MS)
 	if tool == "hb_entities":
 		kinds = arguments.get("kinds")
 		if kinds is not None and (not isinstance(kinds, list) or any(kind not in ENTITY_KINDS for kind in kinds)):
@@ -3020,6 +3364,9 @@ def run_world_tool(name, arguments, target):
 	if name == "hb_walk_to":
 		return run_walk_to(arguments, target)
 
+	if name == "hb_cast_at":
+		return run_cast_at(arguments, target)
+
 	return run_click_entity(arguments, target)
 
 
@@ -3036,27 +3383,37 @@ def entities_args(arguments):
 	return args
 
 
-def run_click_entity(arguments, target):
-	"""Resolve an entity's click point through `entities`, refuse a blocked one, click its window pixel."""
-	object_id = parse_int(arguments.get("object_id"))
+def find_clickable_entity(target, object_id):
+	"""The entity row for `object_id` with a click point. Returns (entity, described, None) or
+	(None, None, a tool_error result): unknown, a ground item, blocked, or no point."""
 	result, error = require_bridge(target, "entities", {})
 	if error:
-		return tool_error(error)
+		return None, None, tool_error(error)
 	entity = next((row for row in result.get("entities") or [] if row.get("object_id") == object_id), None)
 	if entity is None:
-		return tool_error("{}no entity with object_id {} is known to the client right now ({} listed) - "
-		                  "hb_entities shows what is around".format(label(target), object_id, result.get("total", 0)))
+		return None, None, tool_error("{}no entity with object_id {} is known to the client right now ({} listed) - "
+		                              "hb_entities shows what is around".format(label(target), object_id,
+		                                                                        result.get("total", 0)))
 	described = "#{} ({} {})".format(object_id, entity.get("kind"), entity.get("name"))
 	if not entity.get("clickable"):
 		if entity.get("kind") == "item":
-			return tool_error("{}entity {} is a ground item: pick it up by standing on its tile {} "
-			                  "(hb_walk_to) and clicking the player's own sprite".format(
-				                  label(target), described, tuple(entity.get("tile") or ())))
-		return tool_error("{}entity {} is not clickable: blocked_by {} (distance {}, on_screen {})".format(
+			return None, None, tool_error("{}entity {} is a ground item: pick it up by standing on its tile {} "
+			                              "(hb_walk_to) and clicking the player's own sprite".format(
+				                              label(target), described, tuple(entity.get("tile") or ())))
+		return None, None, tool_error("{}entity {} is not clickable: blocked_by {} (distance {}, on_screen {})".format(
 			label(target), described, entity.get("blocked_by", "?"), entity.get("distance"), entity.get("on_screen")))
-	window = (entity.get("point") or {}).get("window")
-	if not window:
-		return tool_error("{}entity {} reported no window point".format(label(target), described))
+	if not (entity.get("point") or {}).get("window"):
+		return None, None, tool_error("{}entity {} reported no window point".format(label(target), described))
+	return entity, described, None
+
+
+def run_click_entity(arguments, target):
+	"""Resolve an entity's click point through `entities`, refuse a blocked one, click its window pixel."""
+	object_id = parse_int(arguments.get("object_id"))
+	entity, described, refusal = find_clickable_entity(target, object_id)
+	if refusal:
+		return refusal
+	window = entity["point"]["window"]
 	args = {"x": int(window[0]), "y": int(window[1]), "space": "window",
 	        "right": bool(arguments.get("right", False)), "shift": bool(arguments.get("shift", False)),
 	        "ctrl": bool(arguments.get("ctrl", False))}
@@ -3067,6 +3424,213 @@ def run_click_entity(arguments, target):
 	return {"content": text_content("{}{}-clicked entity {} at window ({},{}) - expected {}{}".format(
 		label(target), button, described, args["x"], args["y"], entity.get("click_action", "click"),
 		format_consumed(clicked)))}
+
+
+def normalize_spell(value):
+	"""A spell name in one form: lower case, spaces as underscores, the book's `spell_` / `spell_book.spell_` stripped."""
+	text = str(value or "").strip().lower().replace(" ", "_")
+	for prefix in ("spell_book.", "spell_"):
+		if text.startswith(prefix):
+			text = text[len(prefix):]
+	return text
+
+
+def armed_spell(state):
+	"""(reported, name) from get_state: whether the client reports an armed spell at all, and which ('' = none).
+	HB-0361 may add the field; a client without it reports (False, '')."""
+	for key in ARMED_SPELL_KEYS:
+		if key in state:
+			value = state[key]
+			if isinstance(value, dict):
+				value = value.get("name") or value.get("id") or value.get("spell")
+			return True, normalize_spell(value) if value not in (None, False, 0, "") else ""
+	return False, ""
+
+
+def spell_row(widgets, spell):
+	"""The spell book row widget for `spell` (internal name or label), or None."""
+	wanted = normalize_spell(spell)
+	for widget in widgets:
+		identifier = str(widget.get("id", ""))
+		if ".spell_" not in identifier and not identifier.startswith("spell_"):
+			continue
+		if normalize_spell(identifier) == wanted or normalize_spell(widget.get("label")) == wanted:
+			return widget
+	return None
+
+
+def journal_newest_seq(target):
+	result, error = require_bridge(target, "journal_query", {"max": 1})
+	return 0 if error else int(result.get("newest_seq") or 0)
+
+
+def submit_wait(target, conditions, timeout_ms):
+	"""A wait_for sent now and collected later with settle_wait (so it is registered BEFORE the trigger)."""
+	try:
+		return target.bridge.submit("wait_for", {"conditions": conditions, "timeout_ms": timeout_ms}), None
+	except RuntimeError as error:
+		return None, "Client '{}' not reachable at {} ({})".format(target.handle, target.address(), error)
+
+
+def settle_wait(pending, timeout_ms):
+	"""The result dict of a submitted wait ({} when the wait failed)."""
+	try:
+		return (pending.wait(timeout_ms / 1000.0 + WAIT_FOR_SLACK_SECONDS).get("result")) or {}
+	except RuntimeError:
+		return {}
+
+
+def arm_spell(target, spell, lines):
+	"""Arm `spell` through the spell book: open it, find the row (paging the circle tabs), click it, close the
+	book again. Returns (armed confirmed, cast_ms, error text). `lines` collects what was done."""
+	listing, error = require_bridge(target, "widgets")
+	if error:
+		return False, None, error
+	opened = False
+	if not any(str(item.get("id", "")).startswith("spell_book.") for item in listing.get("widgets") or []):
+		_, error = require_bridge(target, "widget_click", {"id": "hud.spellbook", "right": False, "shift": False,
+		                                                  "ctrl": False})
+		if error:
+			return False, None, "could not open the spell book (hud.spellbook): {}".format(error)
+		opened = True
+		deadline = time.monotonic() + SPELL_BOOK_OPEN_WAIT_S
+		while time.monotonic() < deadline:
+			listing, error = require_bridge(target, "widgets")
+			if error:
+				return False, None, error
+			if any(str(item.get("id", "")).startswith("spell_book.") for item in listing.get("widgets") or []):
+				break
+			time.sleep(0.1)
+	row = spell_row(listing.get("widgets") or [], spell)
+	seen = {str(item.get("label") or item.get("id")) for item in listing.get("widgets") or []
+	        if ".spell_" in str(item.get("id", ""))}
+	circle = 0
+	while row is None and circle < SPELL_BOOK_CIRCLES:
+		_, error = require_bridge(target, "widget_click", {"id": "spell_book.circle{}".format(circle),
+		                                                  "right": False, "shift": False, "ctrl": False})
+		circle += 1
+		if error:
+			continue
+		time.sleep(0.2)
+		listing, error = require_bridge(target, "widgets")
+		if error:
+			break
+		row = spell_row(listing.get("widgets") or [], spell)
+		seen |= {str(item.get("label") or item.get("id")) for item in listing.get("widgets") or []
+		         if ".spell_" in str(item.get("id", ""))}
+	confirmed, cast_ms, problem = False, None, None
+	if row is None:
+		problem = "the spell book has no row for {!r} (rows seen: {})".format(spell, ", ".join(sorted(seen)) or "none")
+	elif not row.get("enabled", True):
+		problem = "the spell row {} is disabled (locked or not learned)".format(row.get("id"))
+	else:
+		pending, error = submit_wait(target, [{"channel": "visual.effect", "type": "spell_cast_begin"}], CAST_ARM_WAIT_MS)
+		if error:
+			problem = error
+		else:
+			_, error = require_bridge(target, "widget_click", {"id": row["id"], "right": False, "shift": False,
+			                                                  "ctrl": False})
+			if error:
+				problem = "could not click the spell row {}: {}".format(row["id"], with_scroll_hint(error))
+			settled = settle_wait(pending, CAST_ARM_WAIT_MS)
+			if settled.get("satisfied"):
+				confirmed = True
+				cast_ms = ((settled.get("matched") or {}).get("event") or {}).get("data", {}).get("cast_ms")
+	if opened:
+		require_bridge(target, "widget_click", {"id": "hud.spellbook", "right": False, "shift": False, "ctrl": False})
+		lines.append("spell book was opened for the arm and closed again")
+	return confirmed, cast_ms, problem
+
+
+def cast_events(target, after_seq):
+	"""The cast's journal events after `after_seq`, oldest first, as (event, formatted line)."""
+	events = {}
+	for channel, types in CAST_EVENT_FILTERS:
+		result, error = require_bridge(target, "journal_query", {"after_seq": after_seq, "channels": [channel],
+		                                                          "types": list(types), "max": 100})
+		if error:
+			continue
+		for event in result.get("events") or []:
+			events[event.get("seq")] = event
+	return [events[seq] for seq in sorted(events)]
+
+
+def run_cast_at(arguments, target):
+	"""Arm a spell (or use the armed one), click an entity by id, and report the cast from the journal."""
+	object_id = parse_int(arguments["object_id"])
+	spell = str(arguments["spell"]).strip() if arguments.get("spell") is not None else None
+	timeout_ms = parse_int(arguments.get("timeout_ms")) or CAST_WAIT_DEFAULT_MS
+	state, error = require_bridge(target, "get_state")
+	if error:
+		return tool_error(error)
+	reported, armed = armed_spell(state)
+	lines = []
+	armed_note = ""
+	if spell is None:
+		if not reported:
+			return tool_error("{}hb_cast_at needs 'spell': this client does not report the armed spell in "
+			                  "hb_get_state, so none can be assumed".format(label(target)))
+		if not armed:
+			return tool_error("{}no spell is armed (hb_get_state armed_spell is empty): pass 'spell'".format(label(target)))
+		armed_note = "using the armed spell {}".format(armed)
+	# refuse an unreachable target BEFORE arming (an armed spell is a state the next click inherits)
+	_, _, refusal = find_clickable_entity(target, object_id)
+	if refusal:
+		return refusal
+	seq0 = journal_newest_seq(target)
+	if spell is not None:
+		if reported and armed and armed == normalize_spell(spell):
+			armed_note = "{} was already armed".format(armed)
+		else:
+			confirmed, cast_ms, problem = arm_spell(target, spell, lines)
+			if problem:
+				return tool_error("{}arming {!r} failed: {}".format(label(target), spell, problem))
+			armed_note = "armed {}: {}".format(spell, "spell_cast_begin seen (cast_ms {})".format(cast_ms) if confirmed
+			                                   else "NO spell_cast_begin within {} ms - the arm is unconfirmed".format(
+				                                   CAST_ARM_WAIT_MS))
+	entity, described, refusal = find_clickable_entity(target, object_id)
+	if refusal:
+		return refusal
+	window = entity["point"]["window"]
+	conditions = [{"channel": "visual.effect", "type": "spell_cast_resolved"},
+	              {"channel": "visual.effect", "type": "spell_cast_cancelled"},
+	              {"channel": "client.warnings", "type": "cast_click_ignored"},
+	              {"channel": "net.packet", "type": "packet_in", "match": {"message": "action_notice"}}]
+	pending, error = submit_wait(target, conditions, timeout_ms)
+	if error:
+		return tool_error(error)
+	started = time.monotonic()
+	clicked, error = require_bridge(target, "click", {"x": int(window[0]), "y": int(window[1]), "space": "window"})
+	if error:
+		settle_wait(pending, timeout_ms)
+		return tool_error(error)
+	settled = settle_wait(pending, timeout_ms)
+	took_ms = int((time.monotonic() - started) * 1000)
+	ender = ((settled.get("matched") or {}).get("event") or {}) if settled.get("satisfied") else {}
+	outcome = {"spell_cast_resolved": "RESOLVED", "spell_cast_cancelled": "CANCELLED",
+	           "cast_click_ignored": "AIM IGNORED", "packet_in": "REFUSED (server notice)"}.get(ender.get("type"), "TIMED OUT")
+	if outcome == "RESOLVED":
+		hit, _ = submit_wait(target, [{"channel": "visual.damage", "type": "spell_hit", "match": {"target": object_id}}],
+		                     CAST_HIT_WAIT_MS)
+		if hit is not None:
+			settle_wait(hit, CAST_HIT_WAIT_MS)
+	events = cast_events(target, seq0)
+	hits = [event for event in events if event.get("type") == "spell_hit"
+	        and (event.get("data") or {}).get("target") == object_id]
+	if outcome == "RESOLVED":
+		outcome += " - LANDED on #{} ({} hit event(s))".format(object_id, len(hits)) if hits else " - no spell_hit on #{} seen".format(object_id)
+	if outcome == "TIMED OUT":
+		outcome += " after {} ms with no resolve, refusal or ignored-click event".format(timeout_ms)
+	head = "{}cast at {}: {}; aim click at window ({},{}){}; outcome {} ({} ms)".format(
+		label(target), described, armed_note, window[0], window[1], format_consumed(clicked), outcome, took_ms)
+	if not reported:
+		head += "\n(this client reports no armed spell in hb_get_state, so the arm is judged by the journal only)"
+	body = [head] + ["  " + line for line in lines]
+	for event in events:
+		body.append("  #{} {}".format(event.get("seq"), format_event(event)))
+	if not events:
+		body.append("  (no cast events in the journal since the arm)")
+	return {"content": text_content("\n".join(body))}
 
 
 def run_walk_to(arguments, target):
@@ -3241,9 +3805,14 @@ def dispatch_tool(name, arguments, target=None):
 			trail = trail_limit(arguments)
 		except ValueError as error:
 			return tool_error("hb_wait_for: {}".format(error))
+		problem = max_events_problem(arguments)
+		if problem:
+			return tool_error(problem)
 		args = {"conditions": conditions, "timeout_ms": requested_ms}
 		if arguments.get("since") is not None:
 			args["since"] = int(arguments["since"])
+		if (parse_int(arguments.get("max_events")) or 1) > 1:
+			return run_wait_many(arguments, args, target, requested_ms)
 		# The client answers its own timeout, so allow slack beyond it before calling the transport
 		# dead - otherwise a wait that legitimately ran its full course reads as a broken bridge.
 		result, error = require_bridge(

@@ -622,6 +622,8 @@ namespace hb::client
 		static constexpr int walk_behind_subject_half_width = 3 * tile_pixels;
 		static constexpr int walk_behind_subject_height = 6 * tile_pixels;
 		static constexpr int walk_behind_subject_depth = tile_pixels; // below the foot point
+		// HB-0355: the tile columns either side of a character its art can reach - the subject box's half width
+		static constexpr int walk_behind_subject_reach_tiles = walk_behind_subject_half_width / tile_pixels;
 
 		// HB-0342 see-through bubble, an oval (user, 2026-10-04): whole fade out to 32 px past the model, then a gentle
 		// ease out over the feather beyond it. Art px, so it scales with the zoom like the art does.
@@ -1221,9 +1223,14 @@ namespace hb::client
 		void collect_walk_behind_occluders();
 		// The occluder stamp: every large object in view, its whole silhouette, each column at its own row.
 		void draw_world_occluders(renderer& target);
-		// Opens the column scope for one large object's silhouette; false = stamp its single row as before.
-		[[nodiscard]] bool begin_object_columns(renderer& target, const walk_behind_occluder& occluder,
-		                                        int view_tile_y);
+		// One large object's rows per tile column, in stamp units, for the column stamp and the smoke repaint. The
+		// span is m_column_rows: valid until the next call.
+		[[nodiscard]] column_depth_rows object_column_rows(const walk_behind_occluder& occluder, int view_tile_y);
+		// HB-0355: a large object's front row per world tile column - the one comparison the sort and the smoke share.
+		[[nodiscard]] static object_front_rows front_rows_of(const map_object& object, const object_depth_columns& columns);
+		// HB-0355: everything on a tile in front of a large object's column (the object sorts on its anchor row) moves
+		// to just after that object, so the walk-behind test decides it; run on the list before the sort.
+		static void raise_over_large_objects(std::vector<draw_item>& items);
 		// Opens the walk-behind test for a character whose art can meet a nearer column; false = draw as before.
 		// `item_index` is its slot in m_draw_items; `bubble` false keeps the old discard (the depth stamp).
 		[[nodiscard]] bool begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
@@ -1491,8 +1498,13 @@ namespace hb::client
 		// Reset the session-only dev view-state and run latch on a fresh enter; the perf overlay persists.
 		void reset_session_view_state();
 
-		// The teleport smoke on the ground (HB-0348): rebuilds its field when the teleport set changed, then draws.
-		void draw_teleport_smoke(renderer& target, double frame_seconds);
+		// The teleport smoke (HB-0348): rebuilds its field when the teleport set changed, then advances its clocks.
+		void update_teleport_smoke(renderer& target, double frame_seconds);
+		// The smoke's mask from the occluder stamp this frame (HB-0355); false = no stamp, so it draws unmasked.
+		[[nodiscard]] bool teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const;
+		// The smoke of the tiles on or in front of one large object's anchor row, over that object's own art (HB-0355):
+		// the drawn smoke straight after the object, or its light in the light layer.
+		void draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder, bool light_layer);
 
 #ifdef DEF_CLAUDE_TESTING
 		// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
@@ -1694,6 +1706,8 @@ namespace hb::client
 		std::array<float, column_depth_max_columns> m_column_rows{};
 		// the occluder stamp was drawn this frame, so characters may be tested against it
 		bool m_walk_behind_live = false;
+		// HB-0355: the smoke's ground pass was tested this frame, so each large object repaints it over its own art
+		bool m_teleport_smoke_tested = false;
 
 		// HB-0342: the local player's last drawn box (relative to its foot) and the box the bubble eases toward it
 		bubble_extent m_bubble_measured{};

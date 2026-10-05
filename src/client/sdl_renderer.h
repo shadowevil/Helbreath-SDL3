@@ -91,6 +91,8 @@ namespace hb::client
 		[[nodiscard]] bool smoke_available() const override;
 		[[nodiscard]] bool begin_smoke(const smoke_noise& noise) override;
 		void end_smoke() override;
+		[[nodiscard]] bool ground_depth_available() const override;
+		[[nodiscard]] bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) override;
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -211,6 +213,15 @@ namespace hb::client
 		// the teleport smoke (HB-0348): the shader reads only its density field; the noise is computed, not sampled
 		static constexpr std::uint32_t smoke_shader_samplers = 1;         // the field at t0
 		static constexpr std::size_t smoke_uniform_floats = 12;           // world map, drift, shape: three float4 lines
+		// its ground-depth build (HB-0355) also reads the occluder stamp, and adds four lines and the owner's rows
+		static constexpr std::uint32_t smoke_depth_shader_samplers = 2;   // the field at t0, the occluder at t1
+		static constexpr std::size_t smoke_depth_line_floats = 12;        // ground, owner rect, owner columns
+		static constexpr std::size_t smoke_depth_uniform_floats =
+			smoke_uniform_floats + smoke_depth_line_floats + column_depth_max_columns;
+		static constexpr float ground_kept = 1.0f;    // the shader's keep flags: this part of the draw survives
+		static constexpr float ground_dropped = 0.0f; // and this part is discarded
+		static constexpr float smoke_plain = 1.0f;    // the shader's plain flag: the texture as drawn, no noise
+		static constexpr float smoke_noised = 0.0f;   // the field broken up by the noise
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -272,9 +283,10 @@ namespace hb::client
 			bool valid = false;              // set only by a successful clear; a failed bind leaves undefined VRAM
 		};
 
-		// The shared body of begin_depth_stamp and begin_occluder_stamp. `reader` is the render state that binds
-		// this texture; it is dropped BEFORE any recreate, so a failed create never leaves it holding a freed handle.
-		[[nodiscard]] bool begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what);
+		// The shared body of begin_depth_stamp and begin_occluder_stamp. `readers` are the render states that bind
+		// this texture; they are dropped BEFORE any recreate, so a failed create never leaves one holding a freed handle.
+		[[nodiscard]] bool begin_stamp(stamp_target& stamp, std::span<SDL_GPURenderState** const> readers,
+		                               std::string_view what);
 		void end_stamp(stamp_target& stamp, std::string_view what);
 		void destroy_stamp_reader(SDL_GPURenderState*& reader);
 
@@ -289,6 +301,9 @@ namespace hb::client
 		// Pushes `params` at the uniform slot and binds the state; false on failure.
 		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
 		                                     std::string_view what);
+
+		// The smoke noise's three uniform lines in target pixels (the render scale applied).
+		[[nodiscard]] std::array<float, smoke_uniform_floats> smoke_noise_uniforms(const smoke_noise& noise) const;
 
 		// The bubble's uniform lines in target pixels (the render scale applied), `whole` in the last float.
 		[[nodiscard]] std::array<float, bubble_uniform_floats> bubble_uniforms(float reveal, float whole) const;
@@ -363,6 +378,10 @@ namespace hb::client
 		SDL_GPUShader* m_smoke_shader = nullptr;
 		SDL_GPURenderState* m_smoke_state = nullptr;
 		bool m_smoke_failed = false;
+		// its ground-depth build (HB-0355): the state binds the occluder stamp, so it is dropped wherever that is recreated
+		SDL_GPUShader* m_smoke_depth_shader = nullptr;
+		SDL_GPURenderState* m_smoke_depth_state = nullptr;
+		bool m_smoke_depth_failed = false;
 
 		// the draw-bounds capture (begin_draw_bounds): the union so far, in draw space
 		bool m_bounds_open = false;
