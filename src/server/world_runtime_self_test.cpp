@@ -10057,6 +10057,145 @@ namespace hb::server
 		      "preload: a character still in the world on another session is refused as already_in_game");
 		return check.ok();
 	}
+
+	bool world_runtime::self_test_post_action_move_hold(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		using reason = net::move_reject_reason;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t player_id = 74;
+		constexpr std::int64_t player_character = 174;
+		constexpr std::uint32_t dummy_guid = creature_guid_base + 74;
+		constexpr int player_hp = 100;
+		constexpr int west = -1;
+		constexpr int east = 1;
+		constexpr double scene_gap = 10.0;     // far past every hold and the movement budget between scenes
+		constexpr double just_inside = 0.001;  // a millisecond short of a boundary
+		constexpr double hit_after_swing = 0.1; // a blow landing early in a swing
+		constexpr double mid_flinch = 0.1;
+		constexpr int light_blow = -1;           // a surviving hit: the flinch without the death
+		const double hold = game::post_action_move_hold_seconds;
+		const double tolerance = move_hold_skew_tolerance_seconds;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "move hold: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = found_field->centre;
+		const double swing = static_cast<double>(sim.m_combat.attack_swing_ms) / hb::shared::units::milliseconds_per_second;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		player.max_hp = player_hp;
+		player.current_hp = player_hp;
+		// A peace-stance swing target beside the player: animation-only, so it never dies or bleeds.
+		npc rolled = self_test_creature(dummy_guid, found_field->identity.id, centre.x + east, centre.y);
+		rolled.map_name = found_field->identity.name;
+		rolled.entity.set_faction(game::faction::enemy);
+		npc& dummy = sim.add_npc(std::move(rolled), 0.0);
+
+		std::uint16_t sequence = 0;
+		// One step along the row: its refusal reason, or nullopt when it was confirmed.
+		const auto step = [&sim, &player, &sequence](int dx, double at) -> std::optional<reason>
+		{
+			net::move_request request;
+			request.sequence = ++sequence;
+			request.from_x = player.entity.tile_x();
+			request.from_y = player.entity.tile_y();
+			request.to_x = static_cast<std::int16_t>(request.from_x + dx);
+			request.to_y = request.from_y;
+			request.direction = static_cast<std::uint8_t>(game::direction_from_delta(dx, 0));
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_move(player, request, at);
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				const std::optional<net::move_reject> refused = net::move_reject::deserialize(sent);
+				if (refused.has_value() && refused->sequence == request.sequence)
+				{
+					return refused->reason;
+				}
+			}
+			return std::nullopt;
+		};
+		const auto swing_at = [&sim, &player, &dummy](double at)
+		{
+			net::attack_request request;
+			request.target_id = dummy.entity.id();
+			request.attack_type = attack_type_basic;
+			request.stance = stance_peace;
+			sim.handle_attack(player, request, at);
+		};
+		const auto stands_at = [&player, &centre](int east_of_centre)
+		{ return player.entity.tile_x() == centre.x + east_of_centre && player.entity.tile_y() == centre.y; };
+
+		// 1. A SWING holds steps through the swing and the hold after it, less the tolerance.
+		double at = 1000.0;
+		swing_at(at);
+		check(player.last_attack_seconds == at, "move hold: the test swing is accepted");
+		const double swing_end = at + swing;
+		check(step(west, at + swing / 2.0) == reason::action_recovery, "move hold: a step mid-swing is refused");
+		check(step(west, swing_end + hold - tolerance - just_inside) == reason::action_recovery,
+		      "move hold: a step inside hold - tolerance after the swing is refused as action_recovery");
+		// 2. A HELD ATTACK is not slowed: the next swing on the beat lands while steps are still held.
+		swing_at(swing_end);
+		check(player.last_attack_seconds == swing_end, "move hold: swing after swing is accepted on the swing's beat");
+		const double second_release = swing_end + swing + hold - tolerance;
+		check(step(west, second_release - just_inside) == reason::action_recovery,
+		      "move hold: the second swing starts its own hold");
+		check(!step(west, second_release).has_value() && stands_at(west),
+		      "move hold: a step at swing end + hold - tolerance is accepted");
+
+		// 3. A CANCEL starts the hold; a cancel with nothing armed does not.
+		at += scene_gap;
+		player.cast_armed = true;
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		check(!player.cast_armed, "move hold: the cancel ends the cast");
+		check(step(east, at + hold - tolerance - just_inside) == reason::action_recovery,
+		      "move hold: a step inside the hold after a cast cancel is refused");
+		check(!step(east, at + hold - tolerance).has_value() && stands_at(0),
+		      "move hold: a step at cancel + hold - tolerance is accepted");
+		at += scene_gap;
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		check(!step(west, at).has_value() && stands_at(west), "move hold: a cancel with nothing armed holds nothing");
+
+		// 4. A STEP MID-CAST cancels the cast and is itself refused by the hold the cancel starts.
+		at += scene_gap;
+		player.cast_armed = true;
+		check(step(east, at) == reason::action_recovery && !player.cast_armed,
+		      "move hold: a step mid-cast cancels the cast and is refused as action_recovery");
+		check(!step(east, at + hold - tolerance).has_value() && stands_at(0),
+		      "move hold: the step after the cancel's hold is accepted");
+
+		// 5. THE STAGGER is unchanged: a bare hit staggers with its own reason and starts no hold.
+		at += scene_gap;
+		const double hold_before_hit = player.move_hold_until;
+		static_cast<void>(sim.apply_health_delta(player, light_blow, struck_by(dummy), nullptr, at));
+		check(player.flinch_until > at && player.move_hold_until == hold_before_hit,
+		      "move hold: a hit with no cast flinches and starts no hold");
+		check(step(west, at + mid_flinch) == reason::staggered, "move hold: a flinching step is refused as staggered");
+		check(!step(west, player.flinch_until).has_value() && stands_at(west),
+		      "move hold: the step as the flinch ends is accepted - a hit alone adds no hold");
+		// A hit early in a swing: the stagger reason while it plays, then the hold's own, then free.
+		at += scene_gap;
+		sim.self_test_place(player, centre.x, centre.y);
+		swing_at(at);
+		static_cast<void>(sim.apply_health_delta(player, light_blow, struck_by(dummy), nullptr, at + hit_after_swing));
+		check(step(west, at + hit_after_swing + mid_flinch) == reason::staggered,
+		      "move hold: the stagger wins while both run");
+		check(player.flinch_until < at + swing + hold - tolerance &&
+		          step(west, player.flinch_until) == reason::action_recovery,
+		      "move hold: once the flinch ends the swing's hold still refuses, as action_recovery");
+		check(!step(west, at + swing + hold - tolerance).has_value() && stands_at(west),
+		      "move hold: the step after the swing's hold is accepted");
+		return check.ok();
+	}
 #endif
 
 } // namespace hb::server

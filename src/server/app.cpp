@@ -397,6 +397,7 @@ namespace hb::server
 			      "spawn tile pick: a walled rectangle still yields its one usable tile, a full one yields none");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
 			      "preload: a character still in the world is refused as already_in_game");
+			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 

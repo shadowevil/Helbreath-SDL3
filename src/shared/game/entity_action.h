@@ -47,6 +47,11 @@ namespace hb::shared::game
 		{80, 8, false},  // dying (one-shot animations hold their final frame)
 	}};
 
+	// The post-action movement hold (HB-0354): after a swing ends, or a cast resolves or is cancelled, no step for
+	// this long. THE single place to change it - the client gates its input on it and the server refuses steps
+	// inside it, so one edit and a rebuild retune both.
+	constexpr double post_action_move_hold_seconds = 0.25;
+
 	constexpr const action_timing& timing_of(entity_action action)
 	{
 		return action_timings[static_cast<std::size_t>(action)];

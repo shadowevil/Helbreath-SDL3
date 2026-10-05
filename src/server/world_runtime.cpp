@@ -1161,6 +1161,26 @@ namespace hb::server
 		return arrival_grace_active(session.arrival_grace_until, session.dead, now);
 	}
 
+	void world_runtime::hold_movement_after(client_session& session, double action_end)
+	{
+		session.move_hold_until =
+			std::max(session.move_hold_until, action_end + hb::shared::game::post_action_move_hold_seconds);
+	}
+
+	std::optional<hb::shared::net::move_reject_reason> world_runtime::recovery_refusal(const client_session& session,
+	                                                                                  double now)
+	{
+		if (now < session.flinch_until)
+		{
+			return hb::shared::net::move_reject_reason::staggered;
+		}
+		if (now < session.move_hold_until - move_hold_skew_tolerance_seconds)
+		{
+			return hb::shared::net::move_reject_reason::action_recovery;
+		}
+		return std::nullopt;
+	}
+
 	void world_runtime::begin_arrival_grace(client_session& session, double now)
 	{
 		session.arrival_grace_until = now + m_player_tuning.arrival_grace_seconds;
@@ -1342,7 +1362,7 @@ namespace hb::server
 			route_timed_request<spell_release_request, &world_runtime::handle_spell_release>(session, incoming, now);
 			break;
 		case message_id::spell_cancel_request:
-			route_request<spell_cancel_request, &world_runtime::handle_spell_cancel>(session, incoming);
+			route_timed_request<spell_cancel_request, &world_runtime::handle_spell_cancel>(session, incoming, now);
 			break;
 		case message_id::server_time_request:
 			route_request<server_time_request, &world_runtime::handle_server_time>(session, incoming);
@@ -1526,17 +1546,18 @@ namespace hb::server
 			return;
 		}
 
-		// 0b. staggered: its own reason, since a stagger clears itself and the client may retry rather than
-		//     abandon the journey.
-		if (now < session.flinch_until)
+		// 0b. Moving cancels the cast (spells.md 4.35b), on the request's arrival - the client has already let the
+		//     cast go. No mana refund: none was spent. The cancel starts the move hold, so 0c refuses this step.
+		//     Ahead of the stagger, which changes nothing: a hit cancels before it flinches.
+		cancel_cast(session, std::nullopt, now);
+
+		// 0c. Recovery: a stagger, then the post-action hold (HB-0354). Each its own reason, since both clear
+		//     themselves and the client may retry rather than abandon the journey.
+		if (const auto recovering = recovery_refusal(session, now))
 		{
-			reject(hb::shared::net::move_reject_reason::staggered);
+			reject(*recovering);
 			return;
 		}
-
-		// 0c. Moving cancels the cast (spells.md 4.35b), on the request's arrival, so even a refused step ends
-		//     it - the client has already let the cast go. No mana refund: none was spent.
-		cancel_cast(session, std::nullopt);
 
 		// 0d. a status that blocks movement (a paralyze); the server refuses regardless of what the client shows.
 		const status_gates move_gates = gates_of(session.statuses);
@@ -2295,7 +2316,7 @@ namespace hb::server
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
 		// And any wind-up, or it would land on the map just left; with a notice, since the player did not ask
 		// (spells.md 4.35f).
-		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, m_now_seconds);
 
 		// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
 		announce_leave(session);
@@ -3998,7 +4019,7 @@ namespace hb::server
 			end_npc_interaction(victim, true); // a blow ends any conversation
 			// Every blow funnels through here, so being hit breaks the cast once, here (spells.md 4.35a2), with a
 			// notice (4.35f), and before the health lands so a lethal blow cancels exactly once.
-			cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted);
+			cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted, now);
 
 			// Holds that break on damage (Hold Person; spells.md 4.50 item 15), broadcast at once so they drop
 			// in step with the hp bar.
@@ -4359,6 +4380,11 @@ namespace hb::server
 		}
 
 		session.last_attack_seconds = now;
+		// The swing ends one full swing after this arrival (the length the client retimes its swing to), and the
+		// move hold runs from there (HB-0354). Unslowed, as the client plays it; a dash's client-only impact hold is
+		// left out, so the server releases a dash a frame early (lenient by agreement).
+		hold_movement_after(session,
+		                    now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second);
 		// The attacker's output factor (Berserk, spells.md 4.50 item 18), read before the break below, under the
 		// statuses on at commit; the swing carries {melee, physical} (spells.md 4.73b).
 		const double attacker_output_scale =
@@ -4848,7 +4874,7 @@ namespace hb::server
 		session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
 		// The cast (with its notice, 4.35f) and the statuses end before the broadcast below; only statuses
 		// flagged persists_through_death survive (spells.md 4.79). The one place a player's death sheds them.
-		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
 		const auto status_of = [this](int status_effect_id)
 		{
@@ -6270,7 +6296,7 @@ namespace hb::server
 		// an anti-cheat one is dropped silently; mana is spent at resolution, and a refusal arms nothing.
 
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
-		cancel_cast(session, std::nullopt);
+		cancel_cast(session, std::nullopt, now);
 
 		// 1. alive, entered, not flinching - and not gated by a status
 		if (session.dead || now < session.flinch_until)
@@ -6505,7 +6531,7 @@ namespace hb::server
 		if (spell == nullptr)
 		{
 			// the catalog changed under a live wind-up (a cache force-push after a content edit)
-			cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+			cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
 			return;
 		}
 
@@ -6719,7 +6745,7 @@ namespace hb::server
 		{
 			log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",
 			           session.entity.id(), spell->spell_name, success_chance);
-			cancel_cast(session, hb::shared::net::notice_code::cast_failed);
+			cancel_cast(session, hb::shared::net::notice_code::cast_failed, now);
 			return;
 		}
 
@@ -6745,23 +6771,35 @@ namespace hb::server
 		           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * units::milliseconds_per_second));
 	}
 
-	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&)
+	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&,
+	                                        double now)
 	{
-		cancel_cast(session, std::nullopt);
+		cancel_cast(session, std::nullopt, now);
 	}
 
-	void world_runtime::cancel_cast(client_session& session,
-	                                std::optional<hb::shared::net::notice_code> reason)
+	bool world_runtime::end_cast(client_session& session, double now)
 	{
 		if (!session.cast_armed)
 		{
-			return;
+			return false;
 		}
 		session.cast_armed = false;
 		session.cast_released = false;
 		session.cast_spell_id = 0;
 		session.cast_target_id = 0;
 		session.cast_id = 0;
+		// Any cancel, by any route, starts the post-action move hold (HB-0354).
+		hold_movement_after(session, now);
+		return true;
+	}
+
+	void world_runtime::cancel_cast(client_session& session,
+	                                std::optional<hb::shared::net::notice_code> reason, double now)
+	{
+		if (!end_cast(session, now))
+		{
+			return;
+		}
 		if (!session.entered)
 		{
 			return;
@@ -6799,11 +6837,13 @@ namespace hb::server
 			if (spell == nullptr)
 			{
 				// the catalog changed under a live wind-up (a cache force-push after a content edit)
-				cancel_cast(session, hb::shared::net::notice_code::cast_interrupted);
+				cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
 				continue;
 			}
 			session.cast_armed = false;
 			session.cast_released = false;
+			// Resolved at this poll, the moment spell_cast_resolved goes out: the hold's cast anchor (HB-0354).
+			hold_movement_after(session, now);
 			resolve_spell_cast(session, *spell, now);
 		}
 		// Then drain the scheduled beats (spells.md 4.4a), on the same poll so t = 0 beats land this pass.

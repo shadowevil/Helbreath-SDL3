@@ -12,10 +12,13 @@
 **Added**
 - A `gameobjects` content-reload group (`gameobjects`, `gameobject_use_rules`, `gameobject_dialog`, `gameobject_footprints`): a live edit re-applies footprints on every map, rebuilds region maps only where blocking moved, re-streams re-skinned objects and ends object windows whose type stopped being usable; it is refused when it would drop a placed type or block a teleport source or spawn point (HB-0330, HB-0334).
 - Self-tests for the reload group, the login refusal mapping, the spawn fallback and the config diff.
+- The world server refuses a step inside the post-action move hold with `move_reject_reason::action_recovery` (10); the hold runs from a swing's end (accepted attack arrival + `attack_swing_ms`), a cast resolving, or any cast cancel (hit, fizzle, request, re-arm, warp, death), with a 50 ms skew tolerance (`move_hold_skew_tolerance_seconds`, sized from 989 measured steps); self-test `self_test_post_action_move_hold` (19 checks) (HB-0354).
+- Shared: `post_action_move_hold_seconds = 0.25` in `entity_action.h`, the one constant client and server read for the hold (HB-0354).
 
 **Changed**
 - Cache resources 7 and 8 are built from the server's applied object catalog (`cache_service::supply_structure`) and pushed after each swap, instead of a second database read, so the client always matches the server's blocking (HB-0334).
 - The game-object type catalog moved from `map_service` into a new `gameobject_catalog` class.
+- `handle_move` cancels an armed cast before the stagger check, so a step sent mid-cast cancels it and is refused by the hold it starts; `cancel_cast` / `handle_spell_cancel` take the request time (HB-0354).
 
 ### Client
 
@@ -38,6 +41,9 @@
 - Teleport haze, glow and mote blooms over a large object follow the same per-tile column-front-row rule (ties in front) on the day pass and the night light layer, so the Blacksmith's door glow shows in front of it (HB-0355).
 - A left or right release clears the world's held-button state before any window can consume it (`in_game_screen::release_held_button`), so a press whose release a window took no longer leaves the player auto-walking toward the cursor (HB-0362).
 - The big map consumes a left release only when it owned the press (close X held or a pan), instead of every release on screen (HB-0362).
+- One movement gate (cast, swing, hit reaction, post-action hold) sits before the only `send_move_request`, so every step waits; a ground click during a swing, a cast or a hit reaction is ignored instead of walking mid-swing or replacing the path (HB-0354).
+- After a swing ends or a cast resolves or is cancelled, no step is sent for `game::post_action_move_hold_seconds`; a button held through the action (aim and charging presses count) walks once the hold passes, and a held attack keeps its 600 ms cadence (HB-0354).
+- The client stagger is timed from the hit packet instead of the visual impact, and a `staggered` or `action_recovery` reject keeps the goal and re-paths once the timer clears (3 retries in a row, reset on a confirm) instead of ending the walk (HB-0354).
 
 **Added**
 - The new-account screen states the password length limit (`account.password_hint`) (HB-0107).
@@ -66,6 +72,7 @@
 - The packet message-name table moved from `world_connection` into a shared `packet_journal` module; `process_memory` reads process memory (testing builds only).
 - `has_server_ping` is cleared when the world connection is closed on purpose (logout, character switch, leave to menu), so Settings no longer shows a stale ping.
 - `object_front_rows::in_front`, the one per-tile depth comparison shared by the draw sort (`in_game_screen::raise_over_large_objects`) and the teleport smoke; a group straddling a column front bakes subset fields once (cap 8 per group, cost logged) (HB-0355).
+- Journal `state.player` `move_gated {reason, remaining_ms, source}` and `move_hold_started {after, hold_ms}` (testing builds only, HB-0354).
 - Probe `walk_behind.player_sort`: the local player's draw key, its index and the large objects drawn after it (testing builds only, HB-0355).
 - Bridge `get_state` reports `hp`, `hp_max`, `mp`, `mp_max` and `armed_spell` {id, name, display_id, state}; `state.player` journals `status_started` / `status_refreshed` / `status_ended` (remaining_ms, duration_s) and `object_use_pending` / `object_use_pending_cleared` with the reason, through one `set_pending_object_use` setter (testing builds only, HB-0361).
 - An NPC answer node's authored back choice reports as widget `npc_dialogue.back`, never `npc_dialogue.choiceN`; `sound_refused out_of_range` folds per sound id into one event per second carrying `count` and `window_ms`, the first still journalled at once (testing builds only, HB-0361).
@@ -83,6 +90,7 @@
 
 **Fixed**
 - `gen_object_tree_table.ps1` and `gen_object_shadow_table.ps1` read `working/reference/analysis/map_data/object_registry.json`; the old `reference/` path no longer exists (HB-0323).
+- `load_probe` sizes its reject counters through `move_reject_reason::action_recovery`, so the new reason is no longer counted as `map_unavailable` (HB-0354).
 - `dialog-base-and-routing.md` names `inventory_panel::render_item_tooltip` (HB-0194).
 - `.claude/agents/test.md` says Alt is injected with `hb_modifiers {alt:true}` (HB-0347), and the playbook's character-created step uses `hb_click_widget overlay.ok` (HB-0102 leftover).
 

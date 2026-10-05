@@ -252,6 +252,10 @@ namespace hb::server
 		static constexpr int hand_melee_reach_tiles = 1;
 		static constexpr int dash_distance_tiles = 2;
 		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
+		// HB-0354: the post-action hold refuses a step only inside (hold - this). Sized to the measured arrival skew
+		// between two client packets (dev log 2026-10-05, steady walk: earliest 41 ms ahead of pace, p1 30 ms), so an
+		// honest client is never refused; a modified one gains at most this much of the hold.
+		static constexpr double move_hold_skew_tolerance_seconds = 0.05;
 		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; no per-step flicker
 		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
 		static constexpr std::uint8_t attack_type_dash = 1;
@@ -456,6 +460,9 @@ namespace hb::server
 			// remote stopping mid-journey keeps walking on other screens (1999's DEF_OBJECTSTOP).
 			bool moving_streamed = false;
 			double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
+			// HB-0354: the post-action hold - no step before this (less the skew tolerance); set by a swing, a cast
+			// resolving or a cast cancelled, and read only through recovery_refusal.
+			double move_hold_until = 0.0;
 			// Arrival grace deadline (HB-0151), 0 when none: set on world entry and on a map change, cleared by
 			// the player's first input. Read only through arrival_protected.
 			double arrival_grace_until = 0.0;
@@ -814,6 +821,13 @@ namespace hb::server
 		// Validates a one-tile step (origin, adjacency, standable, unoccupied, the anti-speedhack budget) and
 		// queues a confirm or a snap-back. `now` is when the request arrived.
 		void handle_move(client_session& session, const hb::shared::net::move_request& request, double now);
+		// HB-0354: starts (or extends) the post-action move hold from `action_end` - a swing's end, a cast's
+		// resolve or cancel. Never shortens one already running.
+		static void hold_movement_after(client_session& session, double action_end);
+		// The recovery refusals in their order: a running stagger first, then the post-action hold (refused only
+		// inside hold - move_hold_skew_tolerance_seconds); nullopt when neither holds the step.
+		[[nodiscard]] static std::optional<hb::shared::net::move_reject_reason>
+		recovery_refusal(const client_session& session, double now);
 		// This session's movement floor right now: the base floor stretched by any slowing status. One place,
 		// because the budget test, the budget stamp and the revive/resurrect reset must all use the same number.
 		[[nodiscard]] double move_floor_of(const client_session& session) const;
@@ -1665,10 +1679,14 @@ namespace hb::server
 		void resolve_pending_casts(double now);
 		// The one way a cast ends without firing: clears it and sends spell_cast_cancelled to the begin's audience.
 		// `reason` only for world causes (4.35f: cast_interrupted); a no-op with nothing armed.
-		void cancel_cast(client_session& session, std::optional<hb::shared::net::notice_code> reason);
+		void cancel_cast(client_session& session, std::optional<hb::shared::net::notice_code> reason, double now);
+		// cancel_cast's state half: clears an armed cast and starts the post-action move hold at `now`. False (and
+		// nothing touched) with nothing armed, so a re-arm over an empty slot starts no hold.
+		static bool end_cast(client_session& session, double now);
 		// The player let go of the aim (spell_cancel_request): cancels whatever THIS caster has armed, as a player
 		// route (no notice). Nothing armed is a no-op, not an error - a right-click racing the resolution is innocent.
-		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request);
+		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request,
+		                         double now);
 		// The resolution: spends mana and cooldown once, turns the outcome set into a beat SCHEDULE and sends one
 		// spell_cast_resolved. Nothing is applied here (4.4a) but retarget_each_tick = 0 casts, drained at once.
 		void resolve_spell_cast(client_session& session, const spell_definition& spell, double now);
@@ -2149,6 +2167,10 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps);
 		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
 		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
+		// HB-0354: the post-action move hold through the real handlers - a step inside it is refused as
+		// action_recovery, one from hold - tolerance is accepted, a cancel starts it (an empty one does not), a held
+		// attack is not slowed, and the stagger refusal is unchanged.
+		[[nodiscard]] static bool self_test_post_action_move_hold(hb::shared::db::database& world, map_service& maps);
 		// HB-0265, pure: the sight floor lifts an aggressive creature's aggro radius and no other's, at spawn and
 		// on a content reload.
 		[[nodiscard]] static bool self_test_creature_sight_floor();

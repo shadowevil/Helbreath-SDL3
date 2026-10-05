@@ -2326,6 +2326,41 @@ namespace hb::client
 		double m_player_flinch_seconds = 0.0;
 		// A local-only cast's hold: the caster stands still until it counts down. 0 = free to move.
 		double m_cast_lock_seconds = 0.0;
+
+		// --- movement input rules (HB-0354, user rules 2026-10-05) ---
+		// After a swing or a cast ends (resolved, or cancelled by any means) movement waits
+		// game::post_action_move_hold_seconds (shared/game/entity_action.h, the server's too); a button held through it
+		// then moves the player with no second click.
+		// consecutive staggered / action_recovery move rejects that re-path before the walk is given up (a refusal
+		// cannot loop)
+		static constexpr int max_timed_reject_retries = 3;
+		// what stops a move order or a step right now, in priority order; none = free to move
+		enum class move_gate : std::uint8_t
+		{
+			none,
+			cast,         // armed, winding up, or the aim is on the wire
+			swing,        // a swing animation is playing
+			hit_reaction, // the server's stagger or the visual hit flinch
+			hold,         // game::post_action_move_hold_seconds after a swing or a cast
+		};
+		[[nodiscard]] move_gate movement_gate() const;
+		[[nodiscard]] bool swing_playing() const;
+		[[nodiscard]] bool cast_in_progress() const { return has_cancellable_cast() || m_cast_lock_seconds > 0.0; }
+		// a surviving harmful hit on the local player: the server refuses steps for action_duration(hit) from it
+		void note_local_stagger();
+		// ages the hold and the stagger, and starts the hold on the falling edge of a swing or a cast
+		void update_move_hold(double step_seconds);
+		// the server's stagger window, timed from the hit packet (the visual flinch starts later, at the impact)
+		double m_server_stagger_seconds = 0.0;
+		double m_move_hold_seconds = 0.0;
+		move_gate m_last_action_gate = move_gate::none; // swing or cast on the previous update, for the edge
+		int m_timed_reject_retries = 0;
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] static std::string_view move_gate_name(move_gate gate);
+		[[nodiscard]] double move_gate_remaining_seconds(move_gate gate) const;
+		// an ignored move order: state.player move_gated {reason, remaining_ms, source}
+		void journal_move_gated(move_gate gate, std::string_view source) const;
+#endif
 		// --- the wind-up (the server's, and the only one there is) ---
 		// The hb_world spell id behind the armed display id (0 = a local-only arm; nothing is sent).
 		std::uint16_t m_cast_spell_row_id = 0;

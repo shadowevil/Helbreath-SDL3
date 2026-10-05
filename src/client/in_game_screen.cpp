@@ -32,6 +32,7 @@
 #include "shared/game/creature.h"
 #include "shared/game/day_cycle.h" // the day-night clock contract the server paces its pushes against
 #include "shared/game/dialogue.h"
+#include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
 #include "shared/game/entity_registry.h"
 #include "shared/game/item.h"
 #include "shared/game/relationship.h"
@@ -4033,6 +4034,109 @@ namespace hb::client
 		return !m_cast_spell_id.empty() || is_charging_spell();
 	}
 
+	//=============================================================================
+	// Movement input rules (HB-0354): a swing or a cast holds movement until it ends, then for
+	// game::post_action_move_hold_seconds (the server refuses steps inside it too); a hit holds the player on the
+	// tile until the reaction has played.
+	// The hold gates movement only - attacks and casts never wait for it.
+	//=============================================================================
+
+	bool in_game_screen::swing_playing() const
+	{
+		// the busy window is shared with the flinch and the pickup; only an attack pose is a swing
+		const auto act = static_cast<game::entity_action>(m_player.action());
+		return m_swing_busy_seconds > 0.0
+		       && (act == game::entity_action::attack_peace || act == game::entity_action::attack_combat);
+	}
+
+	in_game_screen::move_gate in_game_screen::movement_gate() const
+	{
+		if (cast_in_progress())
+		{
+			return move_gate::cast;
+		}
+		if (swing_playing())
+		{
+			return move_gate::swing;
+		}
+		if (m_server_stagger_seconds > 0.0 || m_player_flinch_seconds > 0.0)
+		{
+			return move_gate::hit_reaction;
+		}
+		if (m_move_hold_seconds > 0.0)
+		{
+			return move_gate::hold;
+		}
+		return move_gate::none;
+	}
+
+	void in_game_screen::note_local_stagger()
+	{
+		// the server's flinch_until: the hit animation's length from the hit itself, not from our visual impact
+		m_server_stagger_seconds = std::max(
+			m_server_stagger_seconds, m_player.action_duration(static_cast<std::uint8_t>(game::entity_action::hit)));
+	}
+
+	void in_game_screen::update_move_hold(double step_seconds)
+	{
+		m_server_stagger_seconds = std::max(0.0, m_server_stagger_seconds - step_seconds);
+		m_move_hold_seconds = std::max(0.0, m_move_hold_seconds - step_seconds);
+		const move_gate action = cast_in_progress() ? move_gate::cast
+		                         : swing_playing()  ? move_gate::swing
+		                                            : move_gate::none;
+		// the falling edge catches every way a swing or a cast ends: resolved, refused, cancelled or interrupted
+		if (m_last_action_gate != move_gate::none && action == move_gate::none)
+		{
+			m_move_hold_seconds = game::post_action_move_hold_seconds;
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::state_player, "move_hold_started", [&](journal_fields& fields)
+			{
+				const int hold_ms =
+					static_cast<int>(game::post_action_move_hold_seconds * units::milliseconds_per_second);
+				fields.add("after", move_gate_name(m_last_action_gate)).add("hold_ms", hold_ms);
+			});
+#endif
+		}
+		m_last_action_gate = action;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	std::string_view in_game_screen::move_gate_name(move_gate gate)
+	{
+		switch (gate)
+		{
+		case move_gate::cast: return "cast";
+		case move_gate::swing: return "swing";
+		case move_gate::hit_reaction: return "hit_reaction";
+		case move_gate::hold: return "hold";
+		case move_gate::none:
+		default: return "none";
+		}
+	}
+
+	double in_game_screen::move_gate_remaining_seconds(move_gate gate) const
+	{
+		switch (gate)
+		{
+		case move_gate::cast: return m_server_cast_seconds; // the wind-up; an aim in flight waits on the server
+		case move_gate::swing: return m_swing_busy_seconds;
+		case move_gate::hit_reaction: return std::max(m_server_stagger_seconds, m_player_flinch_seconds);
+		case move_gate::hold: return m_move_hold_seconds;
+		case move_gate::none:
+		default: return 0.0;
+		}
+	}
+
+	void in_game_screen::journal_move_gated(move_gate gate, std::string_view source) const
+	{
+		const int remaining_ms = static_cast<int>(move_gate_remaining_seconds(gate) * units::milliseconds_per_second);
+		journal_record(journal_channel::state_player, "move_gated", [&](journal_fields& fields)
+		{
+			fields.add("reason", move_gate_name(gate)).add("remaining_ms", remaining_ms).add("source", source);
+		});
+	}
+#endif
+
 	void in_game_screen::cancel_armed_cast()
 	{
 		// The player gave the cast up (right-click or a step): tell the server (4.35c); local arms need nothing.
@@ -4532,6 +4636,11 @@ namespace hb::client
 		}
 		// Only a blow the local player dealt or took reads out; the flinch is not gated.
 		const bool local_is_involved = hit.caster_id == m_player.id() || hit.target_id == m_player.id();
+		// HB-0354: surviving damage staggers us on the server from now (a heal is a negative amount)
+		if (hit.target_id == m_player.id() && hit.amount > 0 && hit.killed == 0)
+		{
+			note_local_stagger();
+		}
 		pending_impact impact;
 		impact.target_id = hit.target_id;
 		impact.remaining_seconds = delay;
@@ -6214,6 +6323,12 @@ namespace hb::client
 		{
 			return;
 		}
+		// HB-0354: no new step while a swing plays, the server's stagger runs, or the post-action hold counts down;
+		// the path is kept, so the walk resumes on this tile once the gate clears
+		if (movement_gate() != move_gate::none)
+		{
+			return;
+		}
 		// The original's right-click stop: halt at this tile boundary while the right button is held.
 		if (m_right_held)
 		{
@@ -6503,6 +6618,12 @@ namespace hb::client
 	void in_game_screen::update_held_left_action()
 	{
 		// Re-select the held-left action from what is under the cursor now; the update blocks do the work.
+		// Not while a swing, a cast or a hit reaction plays (HB-0354): the button is re-read once it ends. The
+		// post-action hold does not pause it, since it gates movement only (the repath waits it out).
+		if (const move_gate gate = movement_gate(); gate != move_gate::none && gate != move_gate::hold)
+		{
+			return;
+		}
 		bool on_self = false;
 		bool on_enemy = false;
 		std::uint32_t enemy_id = 0;
@@ -6995,6 +7116,11 @@ namespace hb::client
 		using reject_reason = hb::shared::net::move_reject_reason;
 		const bool occupancy_loss =
 			reason == reject_reason::blocked_entity || reason == reject_reason::blocked_terrain;
+		// HB-0354: a stagger or an action recovery expires on its own, so the walk is kept and resumes after it - a
+		// bounded number of times, so a server that keeps refusing cannot loop the client
+		const bool timed_reject = reason == reject_reason::staggered || reason == reject_reason::action_recovery;
+		const bool timed_retry = timed_reject && m_has_move_goal && m_timed_reject_retries < max_timed_reject_retries;
+		m_timed_reject_retries = timed_retry ? m_timed_reject_retries + 1 : 0;
 #ifdef DEF_CLAUDE_TESTING
 		const int rejected_from_x = m_player.tile_x();
 		const int rejected_from_y = m_player.tile_y();
@@ -7030,6 +7156,22 @@ namespace hb::client
 			const game::tile_coord goal = m_move_goal;
 			issue_move_to(goal.x, goal.y);
 		}
+		else if (timed_retry)
+		{
+			// wait the server's timer out from now, so the next step cannot beat it: a stagger whose hit was not seen
+			// yet holds one hit animation, a recovery the server still runs holds a full post-action hold; the
+			// movement gate keeps the re-planned path waiting until then
+			if (reason == reject_reason::action_recovery)
+			{
+				m_move_hold_seconds = std::max(m_move_hold_seconds, game::post_action_move_hold_seconds);
+			}
+			else if (m_server_stagger_seconds <= 0.0)
+			{
+				note_local_stagger();
+			}
+			const game::tile_coord goal = m_move_goal;
+			issue_move_to(goal.x, goal.y);
+		}
 		else
 		{
 			m_has_move_goal = false;
@@ -7038,7 +7180,7 @@ namespace hb::client
 #endif
 		}
 		hb::log::info("move rejected by server (reason {}) - authoritative tile ({},{}){}",
-		              static_cast<int>(reason), x, y, occupancy_loss ? ", re-pathing" : "");
+		              static_cast<int>(reason), x, y, (occupancy_loss || timed_retry) ? ", re-pathing" : "");
 #ifdef DEF_CLAUDE_TESTING
 		// the same event type as a predicted step, flagged so an agent can tell a snap from a walk
 		journal_record(journal_channel::state_player, "player_moved", [&](journal_fields& fields)
@@ -7052,7 +7194,7 @@ namespace hb::client
 				.add("predicted", false)
 				.add("reason", "move_reject")
 				.add("reject_reason", static_cast<int>(reason))
-				.add("repathed", occupancy_loss && m_has_move_goal)
+				.add("repathed", (occupancy_loss || timed_retry) && m_has_move_goal)
 				.add("glided", glide);
 		});
 #endif
@@ -8194,6 +8336,10 @@ namespace hb::client
 		m_attack_target_id = 0;
 		m_swing_busy_seconds = 0.0;
 		m_player_flinch_seconds = 0.0;
+		m_server_stagger_seconds = 0.0; // ...and no movement hold outlives the body (HB-0354)
+		m_move_hold_seconds = 0.0;
+		m_last_action_gate = move_gate::none;
+		m_timed_reject_retries = 0;
 		// Dying breaks the wind-up (IS-0011); dropped inline so the dying pose is not overwritten.
 		m_server_cast_seconds = 0.0;
 		m_cast_lock_seconds = 0.0;
@@ -8875,8 +9021,8 @@ namespace hb::client
 			return;
 		}
 
-		// a full-screen window (the big map) covers the play field: swallow world move/attack/face clicks while it
-		// is up (the action bar above still works - it is handled before this point). Closing it restores play.
+		// a window that blocks world input swallows world move/attack/face clicks while it is up (the action bar
+		// above still works). None does today: the big map leaves the world clickable beside it (HB-0362).
 		if (m_dialogs.blocks_world_input())
 		{
 			return;
@@ -8892,9 +9038,11 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			// A spell-book cast consumes the click (user directive: no move while casting); this is the aim click,
-			// never gated on the wind-up.
+			// never gated on the wind-up. The button still counts as held: kept down through the cast, it moves the
+			// player once the post-action hold has passed (HB-0354).
 			if (!m_cast_spell_id.empty())
 			{
+				m_left_held = true;
 				if (m_cast_arm == spell_arm_state::released)
 				{
 #ifdef DEF_CLAUDE_TESTING
@@ -8908,6 +9056,7 @@ namespace hb::client
 			}
 			if (is_charging_spell())
 			{
+				m_left_held = true;
 #ifdef DEF_CLAUDE_TESTING
 				// Winding up with nothing armed: the server still roots the caster, so the click cannot be a move.
 				journal_cast_click_ignored(incoming.x, incoming.y, cast_ignored_charging);
@@ -8973,6 +9122,16 @@ namespace hb::client
 			// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
 			const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
 			m_mouse_held = true;
+			// HB-0354: a move click during a swing, a cast, a hit reaction or the post-action hold is ignored; the
+			// button still counts as held, so the repath walks to the cursor once the gate clears
+			if (const move_gate gate = movement_gate(); gate != move_gate::none)
+			{
+				m_repath_timer_seconds = repath_interval_seconds;
+#ifdef DEF_CLAUDE_TESTING
+				journal_move_gated(gate, "click");
+#endif
+				return;
+			}
 			m_repath_timer_seconds = 0.0;
 			issue_move_to(target.x, target.y);
 		}
@@ -9785,13 +9944,19 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		agent_walk_watch(); // before this frame's step, so it settles what the last one left (a warp fade included)
 #endif
+		update_move_hold(step_seconds); // HB-0354: this frame's swing / cast edge, before any step is decided
 		if (m_phase == phase::entered && m_warp_fade == warp_fade::none)
 		{
 			advance_along_path();
 
+			// a held button waits out a gated stretch, then re-paths at once (no second click, HB-0354)
+			if (m_mouse_held && !m_right_held && movement_gate() != move_gate::none)
+			{
+				m_repath_timer_seconds = repath_interval_seconds;
+			}
 			// continuous move while the LEFT button is held - but a held right button (a stop command) wins,
 			// so we never re-issue movement while the player is being told to stop/turn.
-			if (m_mouse_held && !m_right_held)
+			else if (m_mouse_held && !m_right_held)
 			{
 				m_repath_timer_seconds += step_seconds;
 				if (m_repath_timer_seconds >= repath_interval_seconds)
@@ -9954,6 +10119,7 @@ namespace hb::client
 					{
 						--m_unconfirmed_moves; // the prediction held; retire one in-flight step
 					}
+					m_timed_reject_retries = 0; // a step got through: the timed-reject retry budget starts over
 				}
 				else if (id == hb::shared::net::message_id::move_reject)
 				{
@@ -10281,6 +10447,11 @@ namespace hb::client
 						// the swing, the impact and the victim's voice - all bound in data, all positional so
 						// the mixer pans them against the camera-centre listener
 						play_attack_sounds(*event, attacker, target, attacker_remote, target_remote);
+						// HB-0354: a surviving blow with damage staggers us on the server from now, ahead of the impact
+						if (event->target_id == m_player.id() && event->damage > 0 && event->killed == 0)
+						{
+							note_local_stagger();
+						}
 
 						// The damage number appears at the strike's impact, and only when the local player dealt or
 						// took it; the impact is still queued for others, since the same queue plays the flinch.
@@ -12465,7 +12636,7 @@ namespace hb::client
 		}
 		if (const dialog* blocker = m_dialogs.agent_world_blocker(); blocker != nullptr)
 		{
-			return agent_front_of_window(*blocker); // the big map: it swallows world clicks outside its own rect
+			return agent_front_of_window(*blocker); // a window that blocks world input (none does today, HB-0362)
 		}
 		if (m_npc_bar.active())
 		{

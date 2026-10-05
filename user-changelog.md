@@ -19,6 +19,7 @@
 - The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
 - Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
 - Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
+- Getting hit while walking now pauses you briefly and then carries on to where you clicked, instead of stopping the walk.
 
 **Added**
 - Teleport spots now shimmer with a soft, drifting glow and firefly lights that bloom on the ground and float away, visible by day and night.
@@ -28,5 +29,6 @@
 **Changed**
 - The level-too-low message no longer talks about casting when you try to use an object.
 - Sharper level badge, minimap player marker and info panel trim.
+- Clicking to move during a swing, a spell cast or a hit reaction is ignored, and after a swing or cast there is a short pause before you can move; hold the mouse button and you set off on your own once it passes.
 
-Summary: A sweep through the bug list plus new teleport visuals: teleport spots glow with drifting firefly lights and click-to-move steers around them, every popup sits dead centre, sharper HUD art and version text, clearer shop and login messages, fuller dungeons, and a round of character select, settings, bag and map fixes. (2026-10-05)
+Summary: A sweep through the bug list plus new teleport visuals: teleport spots glow with drifting firefly lights and click-to-move steers around them, every popup sits dead centre, sharper HUD art and version text, clearer shop and login messages, steadier movement around swings, casts and hits, fuller dungeons, and a round of character select, settings, bag and map fixes. (2026-10-05)
