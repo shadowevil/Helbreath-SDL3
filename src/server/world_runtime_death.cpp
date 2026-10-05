@@ -1,0 +1,366 @@
+#include "world_runtime.h"
+
+#include "shared/game/spawn.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// The world runtime's player death: kill, revive, recall and resurrection.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace units = hb::shared::units;
+
+	void world_runtime::kill_player(client_session& session, double now)
+	{
+		namespace game = hb::shared::game;
+		// Dead where it fell until a revive or a disconnect; the pose goes to dying for later observers.
+		session.dead = true;
+		sync_tile(session); // a corpse holds no tile
+		session.current_hp = 0;
+		session.teleport_pending = false; // a pending teleport is void once dead
+		session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
+		// The cast (with its notice, 4.35f) and the statuses end before the broadcast below; only statuses
+		// flagged persists_through_death survive (spells.md 4.79). The one place a player's death sheds them.
+		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
+		const auto status_of = [this](int status_effect_id)
+		{
+			return m_spells.status_of(status_effect_id);
+		};
+		if (shed_statuses_at_death(session.statuses, status_of))
+		{
+			broadcast_status_effects(session.entity.id(), session.statuses, now);
+		}
+		session.entity.start_action(game::entity_action::dying);
+		// The criminal counter's only decay, one count per death as in 1999 (see decisions/server-tuning.md);
+		// applied before the broadcast so one message carries the death and the count.
+		if (m_combat.criminal.decay_on_death && session.entity.is_criminal())
+		{
+			session.entity.set_criminal_count(session.entity.get_criminal_count() - 1);
+			log::info("player {} ({}) died a criminal - count now {}", session.entity.id(), session.name,
+			          session.entity.get_criminal_count());
+			// Banked now, like the brand: a crash must not reinstate a count already paid for.
+			save_player(session);
+		}
+		// To every observer: the killing blow only reached those who could see the attacker.
+		broadcast_status(session);
+		log::info("player {} ({}) was killed and awaits revive", session.entity.id(), session.name);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void world_runtime::handle_debug_kill(client_session& session, const hb::shared::net::debug_kill_request&,
+	                                      double now)
+	{
+		if (session.dead)
+		{
+			return; // a corpse asking to die again is ignored
+		}
+		// Debug death on request, through the same health path as a real blow; no attacker, so no swing plays.
+		constexpr std::uint32_t attacker_none = 0;
+		constexpr std::uint8_t flag_yes = 1; // attack_event's hit flag (killed is stamped by the health path)
+
+		const int damage = session.current_hp; // the blow takes exactly what is left, so the number adds up
+
+		hb::shared::net::attack_event event;
+		event.attacker_id = attacker_none;
+		event.target_id = session.entity.id();
+		event.attack_type = attack_type_basic;
+		event.hit = flag_yes;
+
+		// Logged, or a death with nothing nearby is unexplainable.
+		log::debug("testing kill honoured for player {} ('{}') on request - no attacker, {} hp removed",
+		           session.entity.id(), session.name, damage);
+		apply_health_delta(session, -damage, health_source{}, &event, now);
+	}
+#endif
+
+	map_teleport world_runtime::revive_destination(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		// The faction-home town's initial point; a traveler, or an unloaded home map, falls back to the start map.
+		std::string home_map(game::starting_map_name);
+		switch (session.entity.get_faction())
+		{
+		case game::faction::aresden: home_map = aresden_home_map; break;
+		case game::faction::elvine: home_map = elvine_home_map; break;
+		case game::faction::traveler:
+		case game::faction::neutral:
+		case game::faction::enemy:
+		default: break; // traveler (and any non-town faction): the starting map
+		}
+		if (!m_maps.is_active(home_map))
+		{
+			home_map = std::string(game::starting_map_name); // unknown/unloaded home: fall back to the start map
+		}
+		map_teleport home{};
+		home.dest_map = home_map;
+		home.dest_x = game::position_use_initial_point;
+		home.dest_y = game::position_use_initial_point;
+		return home;
+	}
+
+	void world_runtime::handle_revive(client_session& session, const hb::shared::net::revive_request&, double now)
+	{
+		if (session.dead)
+		{
+			revive_player(session, now);
+		}
+	}
+
+	int world_runtime::revive_hp_of(int max_hp, double fraction)
+	{
+		// never past the maximum, and never a corpse standing up at 0
+		return std::clamp(static_cast<int>(std::floor(static_cast<double>(max_hp) * fraction)), 1, std::max(1, max_hp));
+	}
+
+	void world_runtime::revive_player(client_session& session, double now)
+	{
+		// combat.death.revive_hp_fraction of max hp (full as seeded) and a warp home; dead is cleared first so the
+		// re-stream shows a live player, and restored if the warp aborts so Revive can be retried.
+		session.current_hp = revive_hp_of(session.max_hp, m_combat.revive_hp_fraction);
+		session.dead = false;
+		const map_teleport home = revive_destination(session);
+		if (!perform_warp(session, home))
+		{
+			session.dead = true;    // no valid home spawn: remain a corpse, Revive stays available
+			sync_tile(session);
+			session.current_hp = 0;
+			log::error("revive: home spawn for player {} ('{}') did not resolve - staying dead",
+			           session.entity.id(), session.name);
+			return;
+		}
+		// A revive resets the movement budget to one floor from now: no free burst, no throttled first step.
+		session.move_ready_at_seconds = now + move_floor_of(session);
+		session.last_move_seconds = now;
+		session.settled_at_seconds = now;
+		// A resurrection offer dies with the corpse it was made to, or a second death could accept it. Silent.
+		session.resurrect_offer_caster_id = 0;
+		session.resurrect_offer_expires_seconds = 0.0;
+		session.resurrect_offer_caster_name.clear();
+
+		broadcast_entity_hp(session); // perform_warp does not touch hp
+		// Alive again, to every observer: the warp only re-streams those at the destination.
+		broadcast_status(session);
+
+		log::info("player {} ({}) revived at the '{}' initial point", session.entity.id(), session.name,
+		          home.dest_map);
+	}
+
+	void world_runtime::recall_player(client_session& session)
+	{
+		// Recall (spells.md 4.50 item 6): warp a live player to a random spawn point of their home town.
+		map_teleport dest = revive_destination(session); // the faction-home map, initial-point sentinel by default
+		const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map);
+		if (!points.empty())
+		{
+			const int pick = m_roll.range(0, static_cast<int>(points.size()) - 1);
+			dest.dest_x = points[static_cast<std::size_t>(pick)].x;
+			dest.dest_y = points[static_cast<std::size_t>(pick)].y;
+		}
+		if (!perform_warp(session, dest))
+		{
+			log::error("recall: town spawn for player {} ('{}') did not resolve on '{}'", session.entity.id(),
+			           session.name, dest.dest_map);
+			return;
+		}
+		log::info("player {} ({}) recalled to a '{}' spawn ({},{})", session.entity.id(), session.name,
+		          dest.dest_map, dest.dest_x, dest.dest_y);
+	}
+
+	// --- RESURRECTION (#94; .claude/design/plans/spells.md 4.50 item 8) ---
+
+	bool world_runtime::may_resurrect(std::uint32_t caster_id, const std::string& caster_map,
+	                                  std::uint32_t target_id, const std::string& target_map, bool target_dead,
+	                                  bool target_entered)
+	{
+		// Entered, dead, not self, same map - and deliberately no faction term: the target is asked, not forced.
+		return target_entered && target_dead && target_id != caster_id && target_id != 0 && caster_id != 0 &&
+		       caster_map == target_map;
+	}
+
+	void world_runtime::offer_resurrection(client_session& target, const client_session& caster, double now)
+	{
+		// A second offer replaces the first, or one cast could lock a body against every other caster.
+		const bool replaced = target.resurrect_offer_caster_id != 0 &&
+		                      now < target.resurrect_offer_expires_seconds;
+		const int offer_ms = m_combat.spells.resurrect_offer_ms;
+		const double offer_seconds = static_cast<double>(offer_ms) / units::milliseconds_per_second;
+		target.resurrect_offer_caster_id = caster.entity.id();
+		target.resurrect_offer_caster_name = caster.name;
+		target.resurrect_offer_expires_seconds = now + offer_seconds;
+
+		// The prompt goes to the dead player only (user: a request, not a forced revive; 1999's own flow); the
+		// caster is told nothing, and the name rides raw.
+		hb::shared::net::resurrect_offer prompt;
+		prompt.caster_id = caster.entity.id();
+		prompt.caster_name = caster.name;
+		prompt.expires_ms = static_cast<std::uint32_t>(offer_ms);
+		target.conn.queue_message(prompt.serialize());
+
+		log::info("resurrect: player {} ('{}') offers to raise player {} ('{}') at '{}' ({},{}) - {:.0f}s to "
+		          "answer{}",
+		          caster.entity.id(), caster.name, target.entity.id(), target.name, target.map_name,
+		          target.entity.tile_x(), target.entity.tile_y(), offer_seconds,
+		          replaced ? " (replaces a standing offer)" : "");
+	}
+
+	void world_runtime::handle_resurrect_answer(client_session& target,
+	                                            const hb::shared::net::resurrect_answer& answer, double now)
+	{
+		// The offer is checked before the answer is read, so a forged "no" cannot probe for one (silent drop).
+		if (target.resurrect_offer_caster_id == 0)
+		{
+			log::debug("resurrect answer dropped: player {} answered with no standing offer", target.entity.id());
+			return;
+		}
+		if (answer.accept != 0)
+		{
+			// accept_resurrection re-validates everything: any of it can lapse between prompt and click.
+			accept_resurrection(target, now);
+			return;
+		}
+		// A refusal clears the offer, so the next caster may offer at once.
+		log::info("resurrect: player {} ('{}') declined player {}'s resurrection", target.entity.id(),
+		          target.name, target.resurrect_offer_caster_id);
+		target.resurrect_offer_caster_id = 0;
+		target.resurrect_offer_expires_seconds = 0.0;
+		target.resurrect_offer_caster_name.clear();
+	}
+
+	bool world_runtime::accept_resurrection(client_session& target, double now)
+	{
+		// The offer is re-validated, never trusted: a stale or forged reply is dropped silently (1999 disconnected).
+		if (target.resurrect_offer_caster_id == 0)
+		{
+			log::debug("resurrect accept dropped: player {} has no standing offer", target.entity.id());
+			return false;
+		}
+		if (now >= target.resurrect_offer_expires_seconds)
+		{
+			log::debug("resurrect accept dropped: player {} answered a lapsed offer", target.entity.id());
+			target.resurrect_offer_caster_id = 0;
+			return false;
+		}
+		if (!target.dead)
+		{
+			// Revived by their own hand while the prompt was up: not a hack, the offer just lapses.
+			log::debug("resurrect accept ignored: player {} is already alive", target.entity.id());
+			target.resurrect_offer_caster_id = 0;
+			return false;
+		}
+		const std::uint32_t by = target.resurrect_offer_caster_id;
+		const std::string by_name = target.resurrect_offer_caster_name;
+		target.resurrect_offer_caster_id = 0;
+		target.resurrect_offer_expires_seconds = 0.0;
+		target.resurrect_offer_caster_name.clear();
+		// The offer is spent either way; if no tile is free the body stays down and Revive remains.
+		if (!revive_player_in_place(target, now))
+		{
+			log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection but could not "
+			          "stand up - no free tile near '{}' ({},{})",
+			          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+			          target.entity.tile_y());
+			return false;
+		}
+		log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection and stood up at '{}' "
+		          "({},{}) with {}/{} hp",
+		          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+		          target.entity.tile_y(), target.current_hp, target.max_hp);
+		return true;
+	}
+
+	bool world_runtime::revive_player_in_place(client_session& session, double now)
+	{
+		// Revive where they fell (user), no warp. Half hp by default (see decisions/server-tuning.md,
+		// resurrect_hp_fraction); occupancy is checked now, since a corpse does not hold its tile.
+		const int death_x = session.entity.tile_x();
+		const int death_y = session.entity.tile_y();
+		const hb::shared::game::map_data* map = m_maps.map_of(session.map_name);
+		int stand_x = death_x;
+		int stand_y = death_y;
+		const bool landed =
+			map != nullptr &&
+			resolve_landing_tile(
+				death_x, death_y, tile_recovery_radius_tiles,
+				[this, map, &session](int x, int y)
+				{ return map->is_passable(x, y) && !tile_occupied(session.map_name, x, y, session.entity.id()); },
+				stand_x, stand_y);
+		if (!landed)
+		{
+			log::warning("resurrect in place refused: no free tile within {} of the death tile ({},{}) on "
+			             "'{}' for player {} ('{}') - staying dead",
+			             tile_recovery_radius_tiles, death_x, death_y, session.map_name, session.entity.id(),
+			             session.name);
+			return false;
+		}
+
+		// Floored, as the old integer division was.
+		session.current_hp = std::max(
+			1, static_cast<int>(std::floor(static_cast<double>(session.max_hp) *
+			                               m_combat.spells.resurrect_hp_fraction)));
+		session.dead = false;
+		sync_tile(session);
+		// Alive again where they fell: what a corpse let sleep wakes.
+		wake_creatures_near(session, now);
+		// The same movement-budget reset revive_player does.
+		session.move_ready_at_seconds = now + move_floor_of(session);
+		session.last_move_seconds = now;
+		session.settled_at_seconds = now;
+		if (stand_x != death_x || stand_y != death_y)
+		{
+			// The death tile was taken: perform_warp repositions and tells the owning client (a same-map warp).
+			map_teleport nudge{};
+			nudge.dest_map = session.map_name;
+			nudge.dest_x = stand_x;
+			nudge.dest_y = stand_y;
+			if (!perform_warp(session, nudge))
+			{
+				// Unreachable after a fresh check on a single-threaded tick; undone like revive_player's guard.
+				session.dead = true;
+				sync_tile(session);
+				session.current_hp = 0;
+				log::error("resurrect in place: nudge to ({},{}) on '{}' failed unexpectedly for player {} "
+				           "('{}') - staying dead",
+				           stand_x, stand_y, session.map_name, session.entity.id(), session.name);
+				return false;
+			}
+			log::info("resurrect in place: death tile ({},{}) on '{}' was occupied - player {} ('{}') stood "
+			          "up at ({},{}) instead",
+			          death_x, death_y, session.map_name, session.entity.id(), session.name, stand_x, stand_y);
+		}
+		else
+		{
+			session.entity.start_rest();
+		}
+		// The two broadcasts revive_player sends, for its reasons.
+		broadcast_entity_hp(session);
+		broadcast_status(session);
+		return true;
+	}
+
+	void world_runtime::expire_resurrect_offers(double now)
+	{
+		for (client_session& session : m_clients)
+		{
+			if (session.resurrect_offer_caster_id == 0 || now < session.resurrect_offer_expires_seconds)
+			{
+				continue;
+			}
+			// Silent to both sides: the body not standing up is the whole of the information.
+			log::debug("resurrect: player {}'s offer from player {} lapsed unanswered", session.entity.id(),
+			           session.resurrect_offer_caster_id);
+			session.resurrect_offer_caster_id = 0;
+			session.resurrect_offer_expires_seconds = 0.0;
+			session.resurrect_offer_caster_name.clear();
+		}
+	}
+} // namespace hb::server

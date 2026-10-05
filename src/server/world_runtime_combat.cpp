@@ -1,0 +1,831 @@
+#include "world_runtime.h"
+
+#include "shared/game/item.h"
+#include "shared/game/relationship.h"
+#include "shared/game/spell.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+
+// The world runtime's combat: mitigation, aggression and PK rules, health deltas, attacks, creature kills.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace units = hb::shared::units;
+
+	int world_runtime::mitigated_damage(int raw, int defense) const
+	{
+		if (raw <= 0)
+		{
+			return 0;
+		}
+		if (defense <= 0)
+		{
+			return std::max(1, raw); // no defense (or none yet, e.g. players pre-armor) - full damage, floored at 1
+		}
+		// Defense removes a capped fraction, min(cap, def/(def+k)): tanky but never immune.
+		const double mitigation =
+			std::min(m_combat.defense_cap, static_cast<double>(defense) / (defense + m_combat.defense_k));
+		return std::max(1, static_cast<int>(std::lround(raw * (1.0 - mitigation))));
+	}
+
+	int world_runtime::player_defense(const client_session& session) const
+	{
+		int defense = 0;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			// A broken piece protects nobody (user, 2026-09-08): this line is the rule, the auto-unequip the tidiness.
+			if (item.max_durability > 0 && item.current_durability == 0)
+			{
+				continue;
+			}
+			// Only armor carries defense (item_service enforces it).
+			if (const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id)))
+			{
+				defense += def->defense;
+			}
+		}
+		// Plus any status bonus, folded in here so defence has one definition; floored at 0 against a debuff.
+		return std::max(0, defense + status_defense_bonus(session.statuses));
+	}
+
+	bool world_runtime::is_retaliating_against(client_session& subject, std::uint32_t aggressor_id, double now)
+	{
+		// Answers and prunes expired marks in one walk. Object ids are never reused in a run, so a departed
+		// player's mark matches nobody and ages out.
+		bool retaliating = false;
+		auto keep = subject.aggressors.begin();
+		for (auto mark = subject.aggressors.begin(); mark != subject.aggressors.end(); ++mark)
+		{
+			if (mark->expires_at_seconds <= now)
+			{
+				continue; // the window closed: forget it
+			}
+			if (mark->aggressor_id == aggressor_id)
+			{
+				retaliating = true;
+			}
+			*keep = *mark;
+			++keep;
+		}
+		subject.aggressors.erase(keep, subject.aggressors.end());
+		return retaliating;
+	}
+
+	void world_runtime::note_pvp_aggression(client_session& victim, client_session& aggressor, double window_seconds,
+	                                        double now)
+	{
+		if (window_seconds <= 0.0)
+		{
+			return; // the window is configured off: nobody is ever exempt, so there is nothing worth recording
+		}
+		const double expiry = now + window_seconds;
+
+		// Retaliation refreshes the striker's own exemption instead of marking them, or both sides of every
+		// exchange would end up exempt.
+		if (is_retaliating_against(aggressor, victim.entity.id(), now))
+		{
+			for (aggression_mark& mark : aggressor.aggressors)
+			{
+				if (mark.aggressor_id == victim.entity.id())
+				{
+					mark.expires_at_seconds = expiry;
+					break;
+				}
+			}
+			return;
+		}
+
+		// Unprovoked: the striker is (still) the aggressor of record and each blow extends the window. Recorded
+		// for any PvP damage, not only same-faction, so lifting a PvP gate keeps the exemption correct.
+		std::erase_if(victim.aggressors,
+		              [now](const aggression_mark& mark) { return mark.expires_at_seconds <= now; });
+		for (aggression_mark& mark : victim.aggressors)
+		{
+			if (mark.aggressor_id == aggressor.entity.id())
+			{
+				mark.expires_at_seconds = expiry;
+				return;
+			}
+		}
+		victim.aggressors.push_back(aggression_mark{aggressor.entity.id(), expiry});
+		log::debug("pvp aggression: player {} struck player {} unprovoked - {} may answer for {:.0f}s with no brand",
+		           aggressor.entity.id(), victim.entity.id(), victim.entity.id(), window_seconds);
+	}
+
+	bool world_runtime::harm_is_self_inflicted(const health_source& source, std::uint32_t victim_id)
+	{
+		// By id, not pointer: a causer that is gone has no session. Id 0 is "nothing caused this".
+		return source.id != 0 && source.id == victim_id;
+	}
+
+	void world_runtime::note_harm_aggression(client_session& victim, const health_source& source, bool harmed,
+	                                         double window_seconds, double now)
+	{
+		// Recorded on harm, not on the swing, and read only by judge_player_kill; a source with no live session
+		// (a creature, a logged-out player) marks nobody.
+		if (!harmed || source.player == nullptr || harm_is_self_inflicted(source, victim.entity.id()))
+		{
+			return;
+		}
+		note_pvp_aggression(victim, *source.player, window_seconds, now);
+	}
+
+	void world_runtime::note_status_aggression(client_session& victim, client_session* author,
+	                                           const status_source& source, bool affliction, bool applied,
+	                                           double window_seconds, double now)
+	{
+		// A harmful status is an attack (user, 2026-09-10; spells.md 4.77), judged by the blow's own rule: the
+		// author is the source, and only an affliction that actually changed the victim counts.
+		note_harm_aggression(victim, health_source{author, source.caster_id}, affliction && applied, window_seconds,
+		                     now);
+	}
+
+	void world_runtime::judge_player_kill(client_session& killer, client_session& victim, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// 1999's ClientKilledHandler routing (brand / bounty / war kill); the retaliation exemption is ours, from
+		// the user's rule "the first attacker is the criminal" (combat_design.md fork 1).
+		if (victim.entity.is_criminal())
+		{
+			return; // hunting a branded player is sanctioned, never murder (the original pays a bounty here)
+		}
+		if (victim.entity.get_faction() == game::faction::traveler)
+		{
+			return; // a traveler is not a protected citizen - the original's ApplyPKpenalty refuses this too
+		}
+		if (is_retaliating_against(killer, victim.entity.id(), now))
+		{
+			// Self-defense: the victim opened the fight, so the brand is theirs.
+			log::info("pvp kill: player {} ({}) killed player {} ({}) inside the mutual-combat window - no brand",
+			          killer.entity.id(), killer.name, victim.entity.id(), victim.name);
+			return;
+		}
+		// The brand (combat_design.md sect. 1): a same-faction victim, or one who never opted into PvP.
+		const bool same_faction = killer.entity.get_faction() == victim.entity.get_faction();
+		const bool victim_opted_out = victim.entity.get_engagement() == game::engagement::civilian;
+		if (!same_faction && !victim_opted_out)
+		{
+			return; // an enemy-faction combatant: a legitimate war kill (the original's EnemyKillRewardHandler)
+		}
+
+		killer.entity.set_criminal_count(killer.entity.get_criminal_count() +
+		                                 m_combat.criminal.brand_per_kill);
+		broadcast_status(killer); // the killer and every observer: a brand nobody can see is no punishment
+		// Banked now: losing a brand to a crash would be a fairness fault.
+		save_player(killer);
+		log::info("pvp kill: player {} ({}) murdered player {} ({}) - criminal count now {}", killer.entity.id(),
+		          killer.name, victim.entity.id(), victim.name, killer.entity.get_criminal_count());
+	}
+
+	world_runtime::health_source world_runtime::struck_by(client_session& attacker)
+	{
+		return health_source{&attacker, attacker.entity.id()};
+	}
+
+	world_runtime::health_source world_runtime::struck_by(const npc& attacker)
+	{
+		// A creature contributes only its id: no experience, no murder judgement.
+		return health_source{nullptr, attacker.entity.id()};
+	}
+
+	bool world_runtime::apply_health_delta(client_session& victim, int delta, const health_source& source,
+	                                       const hb::shared::net::attack_event* swing, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// Arrival grace (HB-0151): a blow on a player still loading the map lands as zero, exactly like a
+		// no-damage-zone swing - announced, but with no harm, stagger, aggression or kill.
+		if (delta < 0 && arrival_protected(victim, now))
+		{
+			log::debug("arrival grace: {} damage from {} to '{}' refused", -delta, source.id, victim.name);
+			delta = 0;
+		}
+		// Zero is neither harmful nor restorative: a peace-stance or no-damage-zone swing still announces itself.
+		const bool harmful = delta < 0;
+		const bool restorative = delta > 0;
+
+		if (harmful)
+		{
+			end_npc_interaction(victim, true); // a blow ends any conversation
+			// Every blow funnels through here, so being hit breaks the cast once, here (spells.md 4.35a2), with a
+			// notice (4.35f), and before the health lands so a lethal blow cancels exactly once.
+			cancel_cast(victim, hb::shared::net::notice_code::cast_interrupted, now);
+
+			// Holds that break on damage (Hold Person; spells.md 4.50 item 15), broadcast at once so they drop
+			// in step with the hp bar.
+			if (break_statuses_on_damage(victim.statuses, delta))
+			{
+				// Logged with the causer: a silent break once left a concealment's end unexplained in the log.
+				log::debug("statuses: player {} broke a status by taking {} damage from {}", victim.entity.id(),
+				           -delta, source.id);
+				broadcast_status_effects(victim.entity.id(), victim.statuses, now);
+			}
+		}
+
+		const int hp_before = victim.current_hp;
+		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
+		if (harmful)
+		{
+			// HB-0255: a creature's blow left no line, so a real loss read as a fault in the log.
+			log::debug("damage: player {} '{}' took {} from {} - hp {} -> {}", victim.entity.id(), victim.name, -delta,
+			           source.id, hp_before, victim.current_hp);
+		}
+		// Only a non-restoring change can kill, so a heal at 0 hp is never a death.
+		const bool killed = !restorative && victim.current_hp <= 0;
+
+		// Self-damage (your own field or spell) is not PvP: it never enters the aggression record or a murder trial.
+		const bool self_inflicted = harm_is_self_inflicted(source, victim.entity.id());
+		// The mutual-combat window, by the rule a harmful status shares (spells.md 4.77).
+		note_harm_aggression(victim, source, harmful, m_combat.criminal.mutual_combat_window_seconds, now);
+		if (harmful && !killed)
+		{
+			// A surviving hit staggers the player for the hit animation's length.
+			victim.flinch_until =
+				now + victim.entity.action_duration(static_cast<std::uint8_t>(game::entity_action::hit));
+		}
+		// Target inheritance (user, 2026-09-08; see decisions/server-tuning.md, summon_defends_summoner): the
+		// attacker's summons take the victim, the victim's defend them; self-harm fires neither.
+		if (harmful && !killed && !self_inflicted)
+		{
+			if (source.player != nullptr)
+			{
+				summons_engage(*source.player, victim.entity.id(), false, now);
+			}
+			if (source.id != 0)
+			{
+				summons_engage(victim, source.id, true, now);
+			}
+		}
+
+		// Announce, then the bar, then die: the killed flag rides the motion, so the swing precedes the corpse.
+		if (swing != nullptr)
+		{
+			hb::shared::net::attack_event event = *swing;
+			event.damage = harmful ? -delta : 0; // the damage dealt: overkill reports in full
+			event.killed = killed ? 1 : 0;
+			broadcast_attack(event);
+		}
+		broadcast_entity_hp(victim); // every call, blow or not
+
+		if (killed)
+		{
+			if (source.player != nullptr && !self_inflicted)
+			{
+				// Judged before kill_player sheds a count, or a criminal's last count turns a bounty into murder.
+				judge_player_kill(*source.player, victim, now);
+			}
+			kill_player(victim, now);
+		}
+		return killed;
+	}
+
+	bool world_runtime::apply_health_delta(npc& victim, int delta, const health_source& source,
+	                                       const hb::shared::net::attack_event* swing, double now)
+	{
+		namespace game = hb::shared::game;
+
+		const bool harmful = delta < 0;
+		const bool restorative = delta > 0;
+
+		// Struck or healed from out of every player's range (a guard's blow, a field): it wakes to answer.
+		wake_creature(victim, now);
+
+		// Heading back after a leash pull it evades a blow from outside its spawn leash (user, 2026-10-01):
+		// nothing below happens. The spell paths ask first, so only a swing reaches here evaded.
+		if (harmful && strike_evaded(victim, source.id))
+		{
+			if (swing != nullptr)
+			{
+				hb::shared::net::attack_event event = *swing;
+				event.hit = hb::shared::net::attack_hit_evaded;
+				event.damage = 0;
+				event.killed = 0;
+				broadcast_attack(event);
+			}
+			return false;
+		}
+
+		// A creature's hold breaks on the same signal a player's does (spells.md 4.50 item 15).
+		if (harmful && break_statuses_on_damage(victim.statuses, delta))
+		{
+			log::debug("statuses: creature {} broke a status by taking {} damage from {}", victim.entity.id(),
+			           -delta, source.id);
+			broadcast_status_effects(victim.entity.id(), victim.statuses, now);
+		}
+
+		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
+		const bool killed = !restorative && victim.current_hp <= 0;
+		if (regen_clock_restarts(harmful, victim.target_id != 0))
+		{
+			restart_regen_clock(victim, now);
+		}
+
+		if (harmful && !killed)
+		{
+			// A surviving hit staggers the creature for its hit animation's length.
+			victim.flinch_until =
+				now + victim.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::hit));
+			// Retaliation (combat_design sect. 10): an untargeted creature that can wander or is aggressive turns
+			// on its attacker; a summon never on its own summoner (their splash lands beside them). A blow that
+			// lands on a leash-pulled creature came from inside its spawn leash, and ends the pull (take_target).
+			const bool struck_by_own_summoner =
+				victim.is_summon() && source.player != nullptr &&
+				source.player->character_id == victim.summoner_character_id;
+			if (source.id != 0 && !struck_by_own_summoner && victim.target_id == 0 &&
+			    victim.state != npc::ai_state::chase && (victim.wander_radius > 0 || victim.is_aggressive))
+			{
+				take_target(victim, source.id);
+				victim.next_decision_time = now; // re-plan toward the attacker immediately
+				log::debug("npc {} turns on its attacker {} at {},{}", victim.entity.id(), source.id,
+				           victim.entity.tile_x(), victim.entity.tile_y());
+			}
+		}
+		// Target inheritance, offensive half: in the damage funnel so spells count, never on the killing blow.
+		if (harmful && !killed && source.player != nullptr)
+		{
+			summons_engage(*source.player, victim.entity.id(), false, now);
+		}
+
+		if (swing != nullptr)
+		{
+			hb::shared::net::attack_event event = *swing;
+			event.damage = harmful ? -delta : 0;
+			event.killed = killed ? 1 : 0;
+			broadcast_attack(event);
+		}
+		// No entity_hp for a creature: its hp has never been streamed.
+
+		if (killed)
+		{
+			if (source.player != nullptr)
+			{
+				// Experience only for now (authored gold drops are not granted yet).
+				const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
+				if (tmpl != nullptr)
+				{
+					grant_experience(*source.player, creature_experience_award(victim, *tmpl));
+				}
+			}
+			kill_creature(victim, now);
+		}
+		return killed;
+	}
+
+	int world_runtime::apply_pool_delta(client_session& subject, hb::shared::game::stat_pool pool, int delta)
+	{
+		namespace game = hb::shared::game;
+
+		// HP is refused here: it belongs to apply_health_delta, the one HP path.
+		int* current = nullptr;
+		int maximum = 0;
+		switch (pool)
+		{
+		case game::stat_pool::mp:
+			current = &subject.current_mp;
+			maximum = subject.max_mp;
+			break;
+		case game::stat_pool::sp:
+			current = &subject.current_sp;
+			maximum = subject.max_sp;
+			break;
+		case game::stat_pool::hp:
+			log::warning("pools: player {} - an hp change reached apply_pool_delta; hp belongs to "
+			             "apply_health_delta and nothing was applied",
+			             subject.entity.id());
+			return 0;
+		case game::stat_pool::none:
+			return 0;
+		}
+
+		// Returns what was actually applied, so the log and the player's bar agree.
+		const int before = *current;
+		*current = std::clamp(before + delta, 0, maximum);
+		const int applied = *current - before;
+		if (applied != 0)
+		{
+			send_player_vitals(subject); // MP and SP are owner-private: no observer half
+		}
+		return applied;
+	}
+
+	int world_runtime::apply_pool_delta(npc& subject, hb::shared::game::stat_pool pool, int delta)
+	{
+		namespace game = hb::shared::game;
+
+		// A creature has mp and no sp: an sp change applies nothing and the caller reports the miss.
+		if (pool != game::stat_pool::mp)
+		{
+			return 0;
+		}
+		const int before = subject.current_mp;
+		subject.current_mp = std::clamp(before + delta, 0, subject.max_mp);
+		return subject.current_mp - before; // no stream: a creature's mp has never been on the wire
+	}
+
+	void world_runtime::handle_attack(client_session& session, const hb::shared::net::attack_request& request,
+	                                  double now)
+	{
+		namespace game = hb::shared::game;
+
+		// dead: a killed player cannot swing until they revive (the client locks input; enforced here too)
+		if (session.dead)
+		{
+			return;
+		}
+
+		// An armed cast is not interrupted by the caster's own swing: the request is dropped.
+		if (session.cast_armed)
+		{
+			return;
+		}
+		// A status that blocks attacking answers with status_forbids; the two refusals above stay silent,
+		// since the client already renders those states.
+		const status_gates attack_gates = gates_of(session.statuses);
+		if (attack_gates.blocks_attack)
+		{
+			log::debug("attack refused: player {} is gated by a status", session.entity.id());
+			send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+			return;
+		}
+
+		// Swing floor: the swing duration less a grace, so a client-paced swing always lands (600 - 150 = 450 ms,
+		// the 1999 floor); a slowing status stretches it. Too soon is dropped silently.
+		const double swing_floor_seconds =
+			std::max(0.0, static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second -
+			                  attack_swing_grace_seconds) *
+			attack_gates.speed_scale;
+		if (now - session.last_attack_seconds < swing_floor_seconds)
+		{
+			return;
+		}
+
+		// The per-swing stance latch, a safety net for a lost stance_change_request. After the swing floor (which
+		// bounds its broadcasts), before the target checks (the stance is real either way).
+		adopt_combat_stance(session, request.stance != stance_peace);
+
+		// A creature first, else another player - never the attacker itself.
+		npc* target_npc = find_npc(request.target_id);
+		client_session* target_player = nullptr;
+		if (target_npc == nullptr && request.target_id != session.entity.id())
+		{
+			target_player = find_session(request.target_id);
+		}
+		if (target_npc == nullptr && target_player == nullptr)
+		{
+			// Logged: a silent drop once made a player swing look like a client bug.
+			log::debug("attack dropped: player {} named unresolvable target {}", session.entity.id(),
+			           request.target_id);
+			return;
+		}
+
+		// One flattened view of either kind, so every gate is written once; only the damage branches on kind.
+		const bool target_is_player = target_player != nullptr;
+		const game::entity& target_entity =
+			target_is_player ? static_cast<const game::entity&>(target_player->entity) : target_npc->entity;
+		const std::string& target_map = target_is_player ? target_player->map_name : target_npc->map_name;
+		const bool target_dead = target_is_player ? target_player->dead : target_npc->dead;
+		// Defense read before the blow lands, so the armour and shields actually on mitigate it.
+		const int target_defense =
+			target_is_player ? player_defense(*target_player)
+			                 : std::max(0, target_npc->defense + status_defense_bonus(target_npc->statuses));
+
+		// a corpse is not a target, and neither is anything standing on another map
+		if (target_dead || target_map != session.map_name)
+		{
+			return;
+		}
+
+		// Permission, shared with the client's cursor (relationship.h); this side is the authority.
+		const game::attack_permission permission = game::attack_permission_of(
+			game::identity_of_player(session.entity),
+			target_is_player ? game::identity_of_player(target_player->entity)
+			                 : game::identity_of_creature(target_npc->entity),
+			m_combat.pvp);
+		if (permission == game::attack_permission::forbidden)
+		{
+			log::debug("attack refused: player {} may not damage target {} (permission gate)", session.entity.id(),
+			           request.target_id);
+			return;
+		}
+		// Safe attack mode (spells.md 4.58): 1 protects (the old ctrl_attack inverted), as the cast path reads it.
+		if (permission == game::attack_permission::needs_force && request.safe_attack != 0)
+		{
+			return; // a neutral/friendly target is protected while safe mode is on; the swing is dropped
+		}
+
+		// dealing combat ends any open NPC conversation (the keeper stops talking to a brawler)
+		end_npc_interaction(session, true);
+
+		// Reach by attack type (no skill-mastery gate yet): a dash lunges one tile from exactly the dash distance
+		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
+		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+		                                     target_entity.tile_x(), target_entity.tile_y());
+		if (request.attack_type == attack_type_dash)
+		{
+			if (reach != dash_distance_tiles)
+			{
+				return; // a dash is exactly a two-tile lunge; any other distance is not a valid dash
+			}
+			const int dx = (target_entity.tile_x() > session.entity.tile_x()) -
+			               (target_entity.tile_x() < session.entity.tile_x());
+			const int dy = (target_entity.tile_y() > session.entity.tile_y()) -
+			               (target_entity.tile_y() < session.entity.tile_y());
+			const int step_x = session.entity.tile_x() + dx;
+			const int step_y = session.entity.tile_y() + dy;
+			const game::map_data* map = m_maps.map_of(session.map_name);
+			if (map == nullptr || !map->is_passable(step_x, step_y) ||
+			    tile_occupied(session.map_name, step_x, step_y, session.entity.id()))
+			{
+				// Lunge tile blocked: snap back as unspecified, never blocked_*, which would license a re-path.
+				hb::shared::net::move_reject snap;
+				snap.sequence = 0;
+				snap.x = session.entity.tile_x();
+				snap.y = session.entity.tile_y();
+				snap.direction = session.entity.facing();
+				snap.reason = hb::shared::net::move_reject_reason::unspecified;
+				session.conn.queue_message(snap.serialize());
+				return;
+			}
+			// the lunge is a real one-tile step, so it records its origin exactly as a walk does (spells.md 4.4b)
+			session.step_from_x = session.entity.tile_x();
+			session.step_from_y = session.entity.tile_y();
+			session.entity.start_move(game::direction_from_delta(dx, dy), false);
+			sync_tile(session);
+			// Charged to the movement budget like any tile, or a dash chain is a speedhack; logged for the same reason.
+			spend_move_budget(session, now, move_floor_of(session));
+			log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
+			// Still arriving for the swing's duration, so creatures cannot strike it mid-lunge.
+			session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
+			broadcast_move(session);
+			reach = hand_melee_reach_tiles; // now adjacent to the target
+		}
+		else
+		{
+			const int max_reach = (request.attack_type == attack_type_critical) ? m_combat.crit_attack_range
+			                                                                     : hand_melee_reach_tiles;
+			if (reach < hand_melee_reach_tiles || reach > max_reach)
+			{
+				return;
+			}
+		}
+
+		session.last_attack_seconds = now;
+		// The swing ends one full swing after this arrival (the length the client retimes its swing to), and the
+		// move hold runs from there (HB-0354). Unslowed, as the client plays it; a dash's client-only impact hold is
+		// left out, so the server releases a dash a frame early (lenient by agreement).
+		hold_movement_after(session,
+		                    now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second);
+		// The attacker's output factor (Berserk, spells.md 4.50 item 18), read before the break below, under the
+		// statuses on at commit; the swing carries {melee, physical} (spells.md 4.73b).
+		const double attacker_output_scale =
+			catalog_damage_output_scale(m_spells, session.statuses, game::melee_pass_aspects());
+		// The swing is committed (a peace or no-damage swing too), so it breaks a concealment - before the blow,
+		// so an enemy is shown the attacker before watching them swing.
+		if (break_statuses_on_attack(session.statuses))
+		{
+			log::debug("statuses: player {} broke a status by attacking target {}", session.entity.id(),
+			           request.target_id);
+			broadcast_status_effects(session.entity.id(), session.statuses, now);
+		}
+		// face the target so the swing animation points the right way (recomputed after a possible dash step)
+		const game::direction face = game::direction_from_delta(
+			target_entity.tile_x() - session.entity.tile_x(), target_entity.tile_y() - session.entity.tile_y());
+		session.entity.set_direction(static_cast<std::uint8_t>(face));
+
+		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
+		const bool peace_attack = request.stance == stance_peace;
+
+		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
+		const game::map_data* attack_map = m_maps.map_of(session.map_name);
+		const bool zone_blocks =
+			!m_maps.damage_allowed(session.map_name) ||
+			(attack_map != nullptr &&
+			 (attack_map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
+			  attack_map->is_nodamage(target_entity.tile_x(), target_entity.tile_y())));
+		const bool no_damage = peace_attack || zone_blocks;
+
+		int damage = 0;
+		if (!no_damage)
+		{
+			// The worn weapon's range replaces the bare-hand range (not additive).
+			int dmg_min = m_combat.hand_damage_min;
+			int dmg_max = m_combat.hand_damage_max;
+			for (const hb::shared::net::inventory_item& worn : session.inventory)
+			{
+				if (worn.location != location_equipped)
+				{
+					continue;
+				}
+				// A broken weapon swings as a bare hand (the rule player_defense states).
+				if (worn.max_durability > 0 && worn.current_durability == 0)
+				{
+					continue;
+				}
+				const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
+				if (weapon_def != nullptr &&
+				    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
+				    weapon_def->damage_max > 0)
+				{
+					dmg_min = weapon_def->damage_min;
+					dmg_max = weapon_def->damage_max;
+					break;
+				}
+			}
+			// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash/critical
+			// bonus. No hit roll yet: that belongs to the skills effort.
+			const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
+			int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
+			if (request.attack_type == attack_type_dash)
+				total += m_combat.dash_flat_bonus;
+			else if (request.attack_type == attack_type_critical)
+				total += m_combat.critical_flat_bonus;
+			// Berserk scales the raw total, flat bonuses included, before mitigation - a boon, not armour-piercing.
+			total = scale_damage_output(total, attacker_output_scale);
+			damage = mitigated_damage(total, target_defense);
+
+			// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
+			if (target_is_player)
+			{
+				apply_armor_wear(*target_player);
+			}
+			apply_weapon_wear(session); // plans/completed/shop-dialog.md phase 2a
+		}
+
+		// The motion; apply_health_delta stamps damage and killed from what it applied.
+		hb::shared::net::attack_event event;
+		event.attacker_id = session.entity.id();
+		event.target_id = target_entity.id();
+		event.attack_type = request.attack_type;
+		// peace basic / no-damage zone: no landed hit -> no damage number
+		event.hit = no_damage ? hb::shared::net::attack_hit_missed : hb::shared::net::attack_hit_landed;
+		event.stance = request.stance; // which motion played, not whether it harmed
+
+		// The one health path (plans/spells.md sect. 5); a no-damage swing is the same call with a zero delta.
+		if (target_is_player)
+		{
+			apply_health_delta(*target_player, -damage, struck_by(session), &event, now);
+		}
+		else
+		{
+			apply_health_delta(*target_npc, -damage, struck_by(session), &event, now);
+		}
+	}
+
+	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double min_rest_seconds,
+	                                                  double speed_scale)
+	{
+		const double varied_ms = static_cast<double>(attack_delay_ms) - variance_ms;
+		return std::max(min_rest_seconds, varied_ms / units::milliseconds_per_second) * speed_scale;
+	}
+
+	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// Cadence: a slowing status stretches it exactly as it stretches a player's floors.
+		const int variance_ms = m_roll.range(0, m_creature_tuning.attack_variance_ms);
+		subject.next_attack_time =
+			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms,
+			                                  m_creature_tuning.attack_min_seconds,
+			                                  gates_of(subject.statuses).speed_scale);
+		subject.chase_progress_time = std::max(subject.chase_progress_time, now); // a strike attempted is progress
+		// face the victim so the swing reads correctly on observers
+		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
+		                                                        victim.tile_y() - subject.entity.tile_y());
+		subject.entity.set_direction(static_cast<std::uint8_t>(face));
+	}
+
+	int world_runtime::scaled_creature_damage(int rolled, double damage_factor)
+	{
+		return static_cast<int>(std::lround(static_cast<double>(rolled) * damage_factor));
+	}
+
+	int world_runtime::roll_creature_damage(const npc& subject)
+	{
+		return scaled_creature_damage(m_roll.range(subject.damage_min, subject.damage_max),
+		                              m_creature_tuning.damage_factor);
+	}
+
+	void world_runtime::creature_attack(npc& subject, client_session& target, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// A target still loading the map is not swung at (HB-0151): no blow, no armour wear; the next decision
+		// drops it.
+		if (arrival_protected(target, now))
+		{
+			return;
+		}
+		// charge the cadence and turn to face: identical whether the victim is a player or another creature
+		begin_creature_swing(subject, target.entity, now);
+
+		// The template roll, scaled like every melee site ({melee, physical}), mitigated by the player's defense.
+		const int damage = mitigated_damage(
+			scale_damage_output(roll_creature_damage(subject),
+			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
+			player_defense(target));
+		apply_armor_wear(target); // outside the health path, as in handle_attack
+
+		hb::shared::net::attack_event event;
+		event.attacker_id = subject.entity.id();
+		event.target_id = target.entity.id();
+		event.attack_type = attack_type_basic;
+		event.hit = hb::shared::net::attack_hit_landed;
+		apply_health_delta(target, -damage, struck_by(subject), &event, now);
+	}
+
+	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// same attack cadence and facing as a strike against a player (begin_creature_swing)
+		begin_creature_swing(subject, victim.entity, now);
+
+		// Mitigated by the victim creature's defense, status bonus included.
+		const int damage = mitigated_damage(
+			scale_damage_output(roll_creature_damage(subject),
+			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
+			std::max(0, victim.defense + status_defense_bonus(victim.statuses)));
+
+		hb::shared::net::attack_event event;
+		event.attacker_id = subject.entity.id();
+		event.target_id = victim.entity.id();
+		event.attack_type = attack_type_basic;
+		event.hit = hb::shared::net::attack_hit_landed;
+		apply_health_delta(victim, -damage, struck_by(subject), &event, now); // the victim retaliates in there
+	}
+
+	void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event)
+	{
+		// The union of two streamed sets, not a geometric test, so no observer hears of an attacker it never saw.
+		const hb::shared::net::message serialized = event.serialize();
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			// Participants by identity (not in their own known_ids); attacker 0 reaches the target's observers.
+			const std::uint32_t self = observer.entity.id();
+			const bool sees = self == event.attacker_id || self == event.target_id ||
+			                  known_contains(observer.known_ids, event.attacker_id) ||
+			                  known_contains(observer.known_ids, event.target_id);
+			if (sees)
+			{
+				observer.conn.queue_message(serialized);
+			}
+		}
+	}
+
+	void world_runtime::kill_creature(npc& subject, double now)
+	{
+		// Stop the AI and pose it dying; the corpse stays streamed until reap_dead_creatures retires it.
+		// Off the awake list and onto the corpses'; its spawn is one short from now, not from the reaping.
+		if (!subject.dead)
+		{
+			m_activity.mark_dead(subject);
+			if (!subject.is_summon())
+			{
+				--m_alive_per_spawn[subject.spawn_id];
+			}
+		}
+		subject.dead = true;
+		sync_tile(subject); // a corpse holds no tile
+		subject.dead_since = now;
+		subject.target_id = 0;
+		subject.leash_pulled = false;
+		subject.ignored_target_id = 0;
+		subject.ignore_ends_at_home = false;
+		subject.evade_logged_ids.clear();
+		subject.state = npc::ai_state::wander;
+		subject.path.clear();
+		subject.path_index = 0;
+		subject.moving_streamed = false;
+		subject.entity.start_action(hb::shared::game::creature_action::dying);
+		// Statuses die with it, except those flagged persists_through_death (spells.md 4.79) - the same shed
+		// kill_player makes. Broadcast only when the set changed.
+		const auto status_of = [this](int status_effect_id)
+		{
+			return m_spells.status_of(status_effect_id);
+		};
+		if (shed_statuses_at_death(subject.statuses, status_of))
+		{
+			broadcast_status_effects(subject.entity.id(), subject.statuses, now);
+		}
+		// a dead NPC stops mid-sentence: force-end every conversation held with it
+		end_npc_interactions_with(subject.entity.id());
+		log::debug("creature {} killed", subject.entity.id());
+	}
+} // namespace hb::server

@@ -1,0 +1,385 @@
+#include "world_runtime.h"
+
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+
+// The world runtime's progression: experience, levels, stat allocation and player regeneration.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace units = hb::shared::units;
+
+	std::uint64_t world_runtime::creature_experience_award(const npc& subject, const creature_template& tmpl) const
+	{
+		// An authored experience_max of 0 grants nothing (bugs/0018): it returns before the floor of 1 below.
+		if (tmpl.experience_max == 0)
+		{
+			return 0;
+		}
+
+		// Only hp and defense roll per instance, so difficulty is effective hp, placed in the template's band.
+		const auto effective_hp = [softness = m_leveling.creature_defense_softness](double hp, double defense)
+		{
+			return std::max(1.0, hp) * (1.0 + std::max(0.0, defense) / softness);
+		};
+		const double ehp = effective_hp(subject.max_hp, subject.defense);
+		const double ehp_min = effective_hp(tmpl.hp_min, tmpl.defense_min);
+		const double ehp_max = effective_hp(tmpl.hp_max, tmpl.defense_max);
+
+		// Position in [0,1] (a zero-width band is its floor), mapped into the band, scaled; at least 1.
+		double position = 0.0;
+		if (ehp_max > ehp_min)
+			position = std::clamp((ehp - ehp_min) / (ehp_max - ehp_min), 0.0, 1.0);
+		const double span = static_cast<double>(std::max(0, tmpl.experience_max - tmpl.experience_min));
+		const double base = static_cast<double>(tmpl.experience_min) + position * span;
+		const std::int64_t award = std::llround(base * m_leveling.gained_factor);
+		return static_cast<std::uint64_t>(std::max<std::int64_t>(1, award));
+	}
+
+	void world_runtime::recompute_max_pools(client_session& session)
+	{
+		session.max_hp = m_combat.max_hp.evaluate(session.stats);
+		session.max_mp = m_combat.max_mp.evaluate(session.stats);
+		session.max_sp = m_combat.max_sp.evaluate(session.stats);
+	}
+
+	void world_runtime::grant_experience(client_session& session, std::uint64_t amount)
+	{
+		const bool leveled = advance_experience(session, amount);
+		// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
+		send_experience(session);
+		// The unspent pool is not on the exp message, so a level-up also pushes the stats.
+		if (leveled)
+		{
+			send_stats_updated(session);
+		}
+	}
+
+	world_runtime::stat_check world_runtime::check_entry_stats(stat_block& stats, int stat_cap_per,
+	                                                           int points_per_level)
+	{
+		namespace net = hb::shared::net;
+		stat_check result;
+		result.earned = net::character_creation_points + points_per_level * std::max(0, stats.level - 1);
+		const std::array<int*, net::character_stat_count> fields = {&stats.strength, &stats.vitality,
+		                                                            &stats.dexterity, &stats.intelligence,
+		                                                            &stats.magic,    &stats.spirit,
+		                                                            &stats.agility};
+		bool over_cap = false;
+		bool under_base = false;
+		int sum = 0;
+		for (const int* field : fields)
+		{
+			over_cap = over_cap || *field > stat_cap_per;
+			under_base = under_base || *field < net::character_stat_base;
+			sum += *field;
+		}
+		result.allocated = sum - stat_base_total;
+		const bool over_spent = result.allocated > result.earned;
+		const auto note = [&result](bool failed, std::string_view reason)
+		{
+			if (failed)
+			{
+				result.reasons += result.reasons.empty() ? std::string(reason) : ", " + std::string(reason);
+			}
+		};
+		note(over_cap, std::format("a stat over the cap {}", stat_cap_per));
+		note(under_base, std::format("a stat under the base {}", net::character_stat_base));
+		note(over_spent, std::format("{} point(s) spent of {} earned", result.allocated, result.earned));
+		if (!result.reasons.empty())
+		{
+			for (int* field : fields)
+			{
+				*field = net::character_stat_base;
+			}
+			result.allocated = 0;
+		}
+		result.unspent = std::max(0, result.earned - result.allocated);
+		return result;
+	}
+
+	bool world_runtime::settle_level(client_session& session)
+	{
+		// Below the cap only: at it, advance_experience drops the experience held into the level.
+		if (session.stats.level >= m_levels.max_level())
+		{
+			return false;
+		}
+		return advance_experience(session, 0);
+	}
+
+	bool world_runtime::advance_experience(client_session& session, std::uint64_t amount)
+	{
+		const int old_level = session.stats.level;
+		int level = session.stats.level;
+		std::uint64_t into = session.experience + amount;
+		bool leveled = false;
+
+		// Cross every level the total reaches; bracket() is 0 at the cap, which stops the loop.
+		for (std::uint64_t need = m_levels.bracket(level); need > 0 && into >= need; need = m_levels.bracket(level))
+		{
+			into -= need;
+			++level;
+			leveled = true;
+		}
+		if (level >= m_levels.max_level())
+		{
+			level = m_levels.max_level();
+			into = 0; // a capped character banks no overflow - the bar sits full with nothing more to earn
+		}
+
+		session.stats.level = level;
+		session.experience = into;
+
+		if (leveled)
+		{
+			// New maxes, and a level-up full-heals (as in 1999) unless experience.level_up_full_heal is off; a corpse
+			// levelled by a reloaded curve stays a corpse.
+			recompute_max_pools(session);
+			if (m_leveling.level_up_full_heal && !session.dead)
+			{
+				session.current_hp = session.max_hp;
+				session.current_mp = session.max_mp;
+				session.current_sp = session.max_sp;
+			}
+			m_held.raise(session.stats);
+			// grant the level-up stat points for every level actually gained (a multi-level jump grants them all).
+			session.unspent_stat_points += (level - old_level) * m_leveling.points_per_level;
+			log::info("player {} ({}) reached level {} (hp {} mp {} sp {}, +{} stat points -> {} unspent)",
+			          session.entity.id(), session.name, level, session.max_hp, session.max_mp, session.max_sp,
+			          (level - old_level) * m_leveling.points_per_level, session.unspent_stat_points);
+		}
+
+		return leveled;
+	}
+
+	void world_runtime::send_experience(client_session& session)
+	{
+		hb::shared::net::entity_experience update;
+		update.object_id = session.entity.id();
+		update.level = static_cast<std::uint16_t>(session.stats.level);
+		update.experience = session.experience;
+		update.experience_next = m_levels.bracket(session.stats.level);
+		update.hp = session.current_hp;
+		update.max_hp = session.max_hp;
+		update.mp = session.current_mp;
+		update.max_mp = session.max_mp;
+		update.sp = session.current_sp;
+		update.max_sp = session.max_sp;
+		session.conn.queue_message(update.serialize());
+	}
+
+	void world_runtime::send_stats_updated(client_session& session)
+	{
+		hb::shared::net::stats_updated update;
+		update.stats = to_wire_stats(session.stats);
+		update.unspent_stat_points = static_cast<std::uint16_t>(std::max(0, session.unspent_stat_points));
+		update.hp = session.current_hp;
+		update.max_hp = session.max_hp;
+		update.mp = session.current_mp;
+		update.max_mp = session.max_mp;
+		update.sp = session.current_sp;
+		update.max_sp = session.max_sp;
+		session.conn.queue_message(update.serialize());
+	}
+
+	void world_runtime::handle_allocate_stats(client_session& session,
+	                                          const hb::shared::net::allocate_stats_request& request)
+	{
+		// A dead player cannot allocate (they can do nothing until revived); silently ignore.
+		if (session.dead)
+		{
+			return;
+		}
+		// The deltas in canonical stat order, bound to the live fields.
+		const std::array<int*, hb::shared::net::character_stat_count> targets = {
+		    &session.stats.strength, &session.stats.vitality,     &session.stats.dexterity, &session.stats.intelligence,
+		    &session.stats.magic,    &session.stats.spirit,       &session.stats.agility};
+
+		// All-or-nothing: a negative delta (respec not enabled), an over-cap stat or an overspend rejects the
+		// batch and re-sends the unchanged truth. The unspent pool is what bounds the sum (HB-0312).
+		int spent = 0;
+		bool valid = true;
+		for (std::size_t i = 0; i < hb::shared::net::character_stat_count; ++i)
+		{
+			const int delta = request.deltas[i];
+			if (delta < 0)
+			{
+				valid = false; // refund/respec not enabled yet
+				break;
+			}
+			if (*targets[i] + delta > m_combat.stat_cap_per)
+			{
+				valid = false; // would exceed the per-stat cap
+				break;
+			}
+			spent += delta;
+		}
+		if (!valid || spent > session.unspent_stat_points)
+		{
+			log::warning("player {} ({}) sent an invalid stat allocation (spent {}, unspent {}) - rejected",
+			             session.entity.id(), session.name, spent, session.unspent_stat_points);
+			send_stats_updated(session); // re-sync the client to the unchanged authoritative state
+			return;
+		}
+		if (spent == 0)
+		{
+			return; // an empty batch: nothing to do, and no need to churn the wire
+		}
+
+		// Apply, then recompute the maxes; current pools are preserved, not topped up.
+		for (std::size_t i = 0; i < hb::shared::net::character_stat_count; ++i)
+		{
+			*targets[i] += request.deltas[i];
+		}
+		session.unspent_stat_points -= spent;
+		recompute_max_pools(session);
+		session.current_hp = std::min(session.current_hp, session.max_hp);
+		session.current_mp = std::min(session.current_mp, session.max_mp);
+		session.current_sp = std::min(session.current_sp, session.max_sp);
+
+		// persist immediately so a spend survives a crash before the next cadence save, then push the new truth.
+		persist_stats(session);
+		send_stats_updated(session);
+		log::info("player {} ({}) allocated {} stat point(s); {} unspent remain", session.entity.id(), session.name,
+		          spent, session.unspent_stat_points);
+	}
+
+	double world_runtime::ramp_fraction(int value, int floor_value, int cap_value)
+	{
+		// Normalize onto 0..1 between a floor and a cap; the span floors at 1 so a degenerate config is a step.
+		const double span = static_cast<double>(std::max(1, cap_value - floor_value));
+		return std::clamp((value - floor_value) / span, 0.0, 1.0);
+	}
+
+	double world_runtime::stat_ramp(int stat) const
+	{
+		// A stat onto 0..1 from the base floor to the per-stat cap (STR melee scaling and regen).
+		return ramp_fraction(stat, hb::shared::net::character_stat_base, m_combat.stat_cap_per);
+	}
+
+	double world_runtime::regen_weight_fraction(const regen_weights& weights, const stat_block& stats,
+	                                            int stat_cap_per, int max_level)
+	{
+		// Level ramps 1..max_level, not across the stat range, which would leave level's share nearly unused.
+		double fraction = 0.0;
+		for (const auto& [term, share] : weights.terms)
+		{
+			const std::optional<int> value = stat_term_value(term, stats);
+			if (!value.has_value())
+			{
+				continue; // unrecognized (parse already warned); contributes nothing
+			}
+			// level is the one term that ramps between its own ends (see above)
+			const bool is_level = term == "level";
+			fraction += share * ramp_fraction(*value, is_level ? regen_level_floor : regen_stat_floor,
+			                                  is_level ? max_level : stat_cap_per);
+		}
+		// The shares should sum to 1.0 (parse warns); clamped anyway, since an unguarded cap is not a cap.
+		return std::clamp(fraction, 0.0, 1.0);
+	}
+
+	bool world_runtime::regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
+	                               double& next, const stat_block& stats)
+	{
+		if (cfg.interval_max_ms <= 0)
+		{
+			return false;
+		}
+		// The weighted 0..1 ramps of the stats the pool's config names; which stats is entirely data.
+		const double amount_frac =
+			regen_weight_fraction(cfg.amount, stats, m_combat.stat_cap_per, m_leveling.max_level);
+		const double interval_frac =
+			regen_weight_fraction(cfg.interval, stats, m_combat.stat_cap_per, m_leveling.max_level);
+		// Roll a base wait in [interval_min, interval_max], then shorten it by the interval weights.
+		const auto roll_interval = [&]() -> double
+		{
+			const double cut = std::min(regen_interval_cut_limit, cfg.interval_cut_max * interval_frac);
+			const double base_ms = static_cast<double>(m_roll.range(cfg.interval_min_ms, cfg.interval_max_ms));
+			return std::max(regen_interval_floor_seconds, base_ms * (1.0 - cut) / units::milliseconds_per_second);
+		};
+		if (last == 0.0) // seed on the first visit so a fresh enter waits a full interval before its first tick
+		{
+			last = now;
+			next = roll_interval();
+			return false;
+		}
+		if (now - last < next)
+		{
+			return false;
+		}
+		last = now;
+		next = roll_interval();
+		if (current >= max)
+		{
+			// Already full. An empty pool (0) still regenerates; HP's only-when-alive rule is at regen_players.
+			return false;
+		}
+		const int base_amount = m_roll.range(cfg.amount_min, cfg.amount_max);
+		const int amount =
+			std::max(1, static_cast<int>(std::lround(base_amount * (1.0 + cfg.amount_bonus_max * amount_frac))));
+		current = std::min(max, current + amount);
+		return true;
+	}
+
+	void world_runtime::regen_players(double now)
+	{
+		// SP regen pauses briefly after a running step; the window is config-driven
+		const double run_regen_pause_seconds = m_combat.run_regen_pause_seconds;
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			const stat_block& s = session.stats;
+			// Which stats drive each pool is config (combat.regen.<pool>). HP streams via entity_hp and skips the
+			// dead; restored_any records whether any pool gained this tick, for the hunger cost.
+			bool restored_any = false;
+			if (!session.dead &&
+			    regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
+			               session.next_hp_regen_seconds, s))
+			{
+				broadcast_entity_hp(session);
+				restored_any = true;
+			}
+			// MP and SP stream via vitals_update; SP only while not running; both refill from 0.
+			bool vitals_changed = regen_pool(now, session.current_mp, session.max_mp, m_combat.regen_mp,
+			                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s);
+			if (now - session.last_run_seconds >= run_regen_pause_seconds)
+			{
+				vitals_changed |= regen_pool(now, session.current_sp, session.max_sp, m_combat.regen_sp,
+				                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s);
+			}
+			restored_any |= vitals_changed;
+			// Recovery costs hunger: regen_hunger_percent of max, once per tick that restored anything, never
+			// below 0.
+			if (restored_any && session.hunger > 0)
+			{
+				const int regen_hunger_cost =
+					static_cast<int>(session.max_hunger * m_combat.regen_hunger_percent / hunger_percent_divisor);
+				if (regen_hunger_cost > 0)
+				{
+					session.hunger = std::max(0, session.hunger - regen_hunger_cost);
+					vitals_changed = true; // hunger dropped -> stream it, even if only HP regenerated this tick
+				}
+			}
+			if (vitals_changed)
+			{
+				send_player_vitals(session);
+			}
+		}
+	}
+} // namespace hb::server

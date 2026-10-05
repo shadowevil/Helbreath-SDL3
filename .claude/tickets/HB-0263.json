@@ -1,7 +1,7 @@
 {
   "id": "HB-0263",
   "summary": "world_runtime.cpp is at MSVC's Debug section limit (C1128); split it by concern",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T13:58:59Z",
-  "updated": "2026-10-01T13:58:59Z",
+  "updated": "2026-10-05T21:29:51Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0253"
     ]
   },
-  "body": "Found by the server agent in HB-0253, 2026-10-01.\n\n`src/server/world_runtime.cpp` hit MSVC error C1128 (number of sections exceeded object file format limit) in Debug when about 200 lines were added. The reload code was moved into a new translation unit, `world_runtime_content.cpp`, instead of adding `/bigobj`. The file is at the limit: the next sizeable addition will hit it again.\n\n`world_runtime.cpp` is over 12,500 lines. The durable fix is to split it by concern (the standards already ask that a case calls a named function and that large files be split); `/bigobj` only hides it.\n\n**Done when:** `world_runtime.cpp` is split into translation units by concern (movement, combat, spells, shops, persistence, streaming) with no behaviour change, proven by the self-tests and verify scripts, and Debug builds with headroom.\n"
+  "body": "Found by the server agent in HB-0253, 2026-10-01.\n\n`src/server/world_runtime.cpp` hit MSVC error C1128 (number of sections exceeded object file format limit) in Debug when about 200 lines were added. The reload code was moved into a new translation unit, `world_runtime_content.cpp`, instead of adding `/bigobj`. The file is at the limit: the next sizeable addition will hit it again.\n\n`world_runtime.cpp` is over 12,500 lines. The durable fix is to split it by concern (the standards already ask that a case calls a named function and that large files be split); `/bigobj` only hides it.\n\n**Done when:** `world_runtime.cpp` is split into translation units by concern (movement, combat, spells, shops, persistence, streaming) with no behaviour change, proven by the self-tests and verify scripts, and Debug builds with headroom.\n\n## Done (2026-10-05)\n- `world_runtime.cpp` (13,907 lines) is split into 22 TUs by responsibility: core, login_link, sessions, movement, streaming, persistence, inventory, ground_items, combat, leveling, death, summons, creature_ai, spawns, statuses, casting, spell_targeting, spell_outcomes, fields, npc_interaction, shops, chat.\n- It is a byte-for-byte move by script. The line multiset equals HEAD's; only 20 namespace-alias lines were added. `world_runtime.h` is untouched.\n- Sections: world_runtime.obj 56,256 -> 14,086 (86% -> 22% of 65,279). The largest new TU is spell_targeting at 12,855. Content (26,547) and self_test (45,559, 70%) are unchanged.\n- server and loginserver Debug clean. Self-test PASS before and after: 1,490 checks, identical ERROR/WARNING counts. The only text diff is MySQL's random deadlock-victim side in the schema probe.\n"
 }
