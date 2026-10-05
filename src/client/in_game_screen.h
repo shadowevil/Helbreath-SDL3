@@ -1163,6 +1163,12 @@ namespace hb::client
 		                                                 std::string_view& out_key);
 		// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 		void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+		// One effect layer's per-pixel lights (effect_player or spell_player): each lit sprite's lightmap at `tier`,
+		// depth-compared on the sprite's own row. The spill tier then draws the sprite additively over its lightmap
+		// so night cannot dim it; the core tier is the lightmap alone.
+		template <typename layer_player>
+		void draw_layer_lights(renderer& target, const layer_player& layer, effect_player::light_tier tier,
+		                       bool depth_lit_wanted, int depth_view_tile_y);
 		// Every gathered body's static electricity, after the light layer, through the frame's depth compare.
 		void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
 		                         int depth_view_tile_y);

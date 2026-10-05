@@ -523,20 +523,32 @@ namespace hb::client::settings_catalog
 
 		switch (which)
 		{
-		case setting_id::window_mode: return window_mode_options;
-		case setting_id::aspect_ratio: return aspect_options;
-		case setting_id::shadows: return shadow_options;
-		case setting_id::ui_scale: return ui_scale_options;
-		case setting_id::stat_format: return stat_format_options;
-		case setting_id::exp_format: return exp_format_options;
-		case setting_id::fps_readout: return fps_readout_options;
-		case setting_id::ground_names: return ground_names_options;
+		case setting_id::window_mode:
+			return window_mode_options;
+		case setting_id::aspect_ratio:
+			return aspect_options;
+		case setting_id::shadows:
+			return shadow_options;
+		case setting_id::ui_scale:
+			return ui_scale_options;
+		case setting_id::stat_format:
+			return stat_format_options;
+		case setting_id::exp_format:
+			return exp_format_options;
+		case setting_id::fps_readout:
+			return fps_readout_options;
+		case setting_id::ground_names:
+			return ground_names_options;
 #ifdef DEF_CLAUDE_TESTING
-		case setting_id::debug_shadow: return shadow_options; // the Graphics row's setting, so its list
-		case setting_id::debug_zoom: return debug_zoom_options;
-		case setting_id::debug_minimap: return debug_minimap_options;
+		case setting_id::debug_shadow:
+			return shadow_options; // the Graphics row's setting, so its list
+		case setting_id::debug_zoom:
+			return debug_zoom_options;
+		case setting_id::debug_minimap:
+			return debug_minimap_options;
 #endif
-		default: return {}; // not a dropdown, or a list the display supplies at runtime
+		default:
+			return {}; // not a dropdown, or a list the display supplies at runtime
 		}
 	}
 
@@ -558,12 +570,18 @@ namespace hb::client::settings_catalog
 	{
 		switch (which)
 		{
-		case category::system: return "settings.tab_system";
-		case category::graphics: return "settings.tab_graphics";
-		case category::game: return "settings.tab_game";
-		case category::sound: return "settings.tab_sound";
-		case category::debug: return "settings.tab_debug";
-		default: return {};
+		case category::system:
+			return "settings.tab_system";
+		case category::graphics:
+			return "settings.tab_graphics";
+		case category::game:
+			return "settings.tab_game";
+		case category::sound:
+			return "settings.tab_sound";
+		case category::debug:
+			return "settings.tab_debug";
+		default:
+			return {};
 		}
 	}
 

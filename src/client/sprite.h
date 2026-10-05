@@ -36,9 +36,10 @@ namespace hb::client
 		// Draws the frame as a full-window "cover" backdrop in output space (cover_fit.h). The pivot is ignored.
 		void draw_screen_cover(renderer& target, std::size_t frame_index);
 
-		// Draws the frame tiled at its native scale to fill `dest`, clipping the partial tiles. The pivot is
-		// ignored.
-		void draw_tiled(renderer& target, std::size_t frame_index, const rect& dest);
+		// Draws the frame tiled at its native scale to fill `dest`, clipping the partial tiles, modulated by `tint`.
+		// The pivot is ignored.
+		void draw_tiled(renderer& target, std::size_t frame_index, const rect& dest,
+		                const color& tint = untinted_color);
 
 		// Draws the frame rotated `angle_degrees` clockwise, centred on (center_x, center_y). The pivot is ignored.
 		void draw_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y,
@@ -121,7 +122,8 @@ namespace hb::client
 		bool draw_sharp(renderer& target, std::size_t frame_index, float x, float y, float width, float height,
 		                const color& tint, pixel_blend blend, std::uint8_t flags = 0, double angle_degrees = 0.0);
 		// Tiles the frame at its pixel pitch across the UI-logical `dest`; false = not available.
-		bool draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y);
+		bool draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y,
+		                       const color& tint);
 		// Drops cached sizes nothing drew lately once the cache outgrows its budget.
 		void trim_sharp_cache(std::uint64_t now);
 

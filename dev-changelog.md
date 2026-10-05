@@ -86,11 +86,16 @@
 - Cone, bearing, status-bolt and teleport-smoke maths use shared `angles.h` constants (`radians_per_degree`, `degrees_per_radian`, `full_circle_degrees`, `half_circle_degrees`) instead of per-file copies (HB-0238).
 - `sdl_renderer`'s additive, subtractive, max and screen wrappers share one `draw_blended` helper and one once-only unsupported-blend warning (HB-0114).
 - The big-map default title, quantity range hint, server-time and resolution read-outs and the resolution dropdown label come from five new lang keys instead of literals (HB-0185).
+- `in_game_screen`'s four effect and spell light loops fold into `draw_layer_lights<layer>` (HB-0115).
+- New `client_config.h/.cpp`: named JSON parse flags and `parse_with_comments` (19 sites), one `save_section` read-modify-write for the game, graphics and sound settings, and `name_table` enum helpers so each client.json enum's names are spelled once (HB-0191).
+- `player_renderer` and the character sheet use `item_catalog::model_group_prefix` and `no_frame` instead of restating them (HB-0192); `spell_text` and `item_text` share `lang::localized` / `lang::inject`, and `settings_catalog.cpp` case returns sit on their own lines (HB-0260).
+- The character-select glow draws through `draw_eight_slice`, which with `sprite::draw_tiled` takes an optional tint; `ui_widgets::select_glow_frames` names the frame order (HB-0293).
 - `cover_fit.h` is listed in `client.vcxproj` and its filters (HB-0237); `light_emitters::find_tile` / `any_tile_lights` and `sound_manager::device_ready` carry a no-caller-yet note (HB-0113).
 
 **Removed**
 - The duplicated version-stamp constants and draw code in `main_menu_screen` and `loading_screen`, and the stamp's gauge-digit face (HB-0352).
 - Unused client symbols `entry_level_dy` / `level_below_centre`, `creature_name_color`, `parchment_ink`, `parchment_value_ink`, `item_catalog::get_by_model` and its `by_model` index, `map_environment::listed_count` and `dialog_manager::is_registered` (HB-0113).
+- `player_renderer::equipment_group_prefix` and the hand-rolled `character_select_screen::draw_select_glow` (HB-0192, HB-0293).
 - 72 dead `lang.json` keys in `general.hba` (retired test screens, FPS cap, 175/200% UI scale, 19 old character-sheet keys, 8 misc); 534 keys remain (HB-0111).
 
 ### Project

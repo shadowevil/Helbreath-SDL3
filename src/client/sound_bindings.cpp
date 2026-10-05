@@ -1,6 +1,7 @@
 #include "sound_bindings.h"
 
 #include "asset_archives.h"
+#include "client_config.h"
 #include "sound_catalog.h" // to warn when a binding names an id the catalog never declared
 
 #include "shared/util/log.h"
@@ -64,7 +65,7 @@ namespace hb::client::sound_bindings
 			}
 			try
 			{
-				return nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true);
+				return client_config::parse_with_comments(bytes.begin(), bytes.end());
 			}
 			catch (const std::exception& error)
 			{

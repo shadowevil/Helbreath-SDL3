@@ -1,4 +1,5 @@
 #include "light_emitters.h"
+#include "client_config.h"
 
 #include "shared/game/tile_geometry.h"
 #include "shared/util/log.h"
@@ -138,7 +139,7 @@ namespace hb::client::light_emitters
 		}
 		try
 		{
-			return populate(nlohmann::json::parse(file, nullptr, true, true), emitters_file.filename().string());
+			return populate(client_config::parse_with_comments(file), emitters_file.filename().string());
 		}
 		catch (const std::exception& error)
 		{
@@ -157,7 +158,7 @@ namespace hb::client::light_emitters
 		}
 		try
 		{
-			return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true),
+			return populate(client_config::parse_with_comments(bytes.begin(), bytes.end()),
 			                "light_emitters.json (archive)");
 		}
 		catch (const std::exception& error)

@@ -1,7 +1,7 @@
 {
   "id": "HB-0293",
   "summary": "Character select glow hand-rolls an 8-slice; move it onto draw_eight_slice",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "client",
   "created": "2026-10-03T15:07:25Z",
-  "updated": "2026-10-05T00:04:54Z",
+  "updated": "2026-10-05T21:39:12Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
     ],
     "tickets": []
   },
-  "body": "Found while building HB-0290 (2026-10-03): content_box now has draw_eight_slice (a 9-slice with an open centre). character_select_screen.cpp:83-90 hand-rolls the same 8-piece draw for the select glow (glow_tl..glow_br) with a tint. Collapse it onto the shared helper (it would need a tinted variant) per coding_standards/ui-kit.md sect. 14.\n"
+  "body": "Found while building HB-0290 (2026-10-03): content_box now has draw_eight_slice (a 9-slice with an open centre). character_select_screen.cpp:83-90 hand-rolls the same 8-piece draw for the select glow (glow_tl..glow_br) with a tint. Collapse it onto the shared helper (it would need a tinted variant) per coding_standards/ui-kit.md sect. 14.\n\nDone 2026-10-05 (cleanup batch 2): see dev-changelog; client Debug + Release ClCompile clean; before/after shots compared live.\n"
 }

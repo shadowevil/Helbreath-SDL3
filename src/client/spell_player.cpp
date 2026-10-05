@@ -4,6 +4,7 @@
 #include "angles.h"
 #include "asset_archives.h"
 #include "camera.h"
+#include "client_config.h"
 #include "renderer.h"
 #include "sound_bindings.h" // which sound a spell phase / an effect raises
 
@@ -175,7 +176,7 @@ namespace hb::client
 		nlohmann::json doc;
 		try
 		{
-			doc = nlohmann::json::parse(bytes, nullptr, true, true); // ignore_comments = true
+			doc = client_config::parse_with_comments(bytes); // ignore_comments = true
 		}
 		catch (const nlohmann::json::exception& error)
 		{

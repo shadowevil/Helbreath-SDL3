@@ -344,8 +344,10 @@ namespace hb::client
 			}
 		}
 		const int sex = m_look.sex % game::appearance_sex_count;
-		const int pack_frame = worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : -1; // the PACK icon floats
-		if (worn == nullptr || pack_frame < 0)
+		// the PACK icon floats
+		const int pack_frame =
+			worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : item_catalog::no_frame;
+		if (worn == nullptr || pack_frame == item_catalog::no_frame)
 		{
 			m_armed_guid = 0;
 			return;

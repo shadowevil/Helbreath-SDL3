@@ -141,8 +141,10 @@ namespace hb::client
 	// a 9-slice from pre-baked frames: corners at native size, edges tiled along their axis, the centre both ways
 	void draw_nine_slice(renderer& target, sprite& kit, const nine_slice_frames& frames, const rect& dest);
 
-	// the same border with no centre: whatever is under `dest` shows through the middle
-	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest);
+	// the same border with no centre: whatever is under `dest` shows through the middle. `tint` modulates every piece;
+	// a translucent tint drops the tiled bands' underlap, since a doubled px would show as a brighter seam.
+	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,
+	                      const color& tint = untinted_color);
 
 	// draw_eight_slice scaled by `scale` about dest's top-left, for chrome in a scaled space (the action bar). Opens a
 	// UI scale scope, so never call it inside one.

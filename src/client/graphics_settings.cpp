@@ -1,6 +1,7 @@
 #include "graphics_settings.h"
 
-#include "shared/util/config.h"
+#include "client_config.h"
+
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -8,83 +9,28 @@
 #include <algorithm>
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace hb::client
 {
 	namespace
 	{
-		// file-local JSON <-> enum mappings and resolution guards; no class in this file to own them
-
+		// file-local JSON <-> enum name tables; each value's name is spelled once, for both directions.
 		// Enums travel as strings so client.json stays human-readable and editable.
 
-		window_mode parse_window_mode(const std::string& text, window_mode fallback)
-		{
-			if (text == "windowed")
-				return window_mode::windowed;
-			if (text == "borderless_fullscreen")
-				return window_mode::borderless_fullscreen;
-			if (text == "exclusive_fullscreen")
-				return window_mode::exclusive_fullscreen;
-			log::warning("client.json: unknown window_mode '{}', using default", text);
-			return fallback;
-		}
+		constexpr client_config::name_table<window_mode, 3> window_mode_names{
+			{{window_mode::windowed, "windowed"},
+			 {window_mode::borderless_fullscreen, "borderless_fullscreen"},
+			 {window_mode::exclusive_fullscreen, "exclusive_fullscreen"}}};
 
-		std::string window_mode_name(window_mode mode)
-		{
-			switch (mode)
-			{
-			case window_mode::windowed: return "windowed";
-			case window_mode::borderless_fullscreen: return "borderless_fullscreen";
-			case window_mode::exclusive_fullscreen: return "exclusive_fullscreen";
-			default: return "windowed";
-			}
-		}
+		constexpr client_config::name_table<aspect_mode, 2> aspect_names{
+			{{aspect_mode::letterbox, "letterbox"}, {aspect_mode::stretch, "stretch"}}};
 
-		aspect_mode parse_aspect(const std::string& text, aspect_mode fallback)
-		{
-			if (text == "letterbox")
-				return aspect_mode::letterbox;
-			if (text == "stretch")
-				return aspect_mode::stretch;
-			log::warning("client.json: unknown aspect_mode '{}', using default", text);
-			return fallback;
-		}
-
-		std::string aspect_name(aspect_mode aspect)
-		{
-			switch (aspect)
-			{
-			case aspect_mode::letterbox: return "letterbox";
-			case aspect_mode::stretch: return "stretch";
-			default: return "letterbox";
-			}
-		}
-
-		shadow_mode parse_shadow(const std::string& text, shadow_mode fallback)
-		{
-			if (text == "off")
-				return shadow_mode::off;
-			if (text == "crisp")
-				return shadow_mode::crisp;
-			if (text == "crisp_soft")
-				return shadow_mode::crisp_soft;
-			if (text == "soft")
-				return shadow_mode::soft;
-			log::warning("client.json: unknown shadow_mode '{}', using default", text);
-			return fallback;
-		}
-
-		std::string shadow_name(shadow_mode shadow)
-		{
-			switch (shadow)
-			{
-			case shadow_mode::off: return "off";
-			case shadow_mode::crisp: return "crisp";
-			case shadow_mode::crisp_soft: return "crisp_soft";
-			case shadow_mode::soft: return "soft";
-			default: return "crisp";
-			}
-		}
+		constexpr client_config::name_table<shadow_mode, 4> shadow_names{
+			{{shadow_mode::off, "off"},
+			 {shadow_mode::crisp, "crisp"},
+			 {shadow_mode::crisp_soft, "crisp_soft"},
+			 {shadow_mode::soft, "soft"}}};
 
 	} // namespace
 
@@ -115,21 +61,24 @@ namespace hb::client
 		try
 		{
 			// ignore_comments=true so client.json may carry // notes, like the server configs
-			const nlohmann::json document = nlohmann::json::parse(file, nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(file);
 			const nlohmann::json& graphics = document.contains("graphics") ? document.at("graphics") : document;
 
-			settings.mode = parse_window_mode(graphics.value("window_mode", window_mode_name(settings.mode)),
-			                                  settings.mode);
+			settings.mode = client_config::parse_name(
+				window_mode_names, graphics.value("window_mode", client_config::name_of(window_mode_names, settings.mode)),
+				settings.mode, "window_mode");
 			settings.output_width = graphics.value("output_width", settings.output_width);
 			settings.output_height = graphics.value("output_height", settings.output_height);
 			// the retired "fps_cap" key is a load-only fallback (see decisions/rendering.md)
 			settings.refresh_rate =
 				graphics.value("refresh_rate", graphics.value("fps_cap", settings.refresh_rate));
 			settings.vsync = graphics.value("vsync", settings.vsync);
-			settings.aspect = parse_aspect(graphics.value("aspect_mode", aspect_name(settings.aspect)),
-			                               settings.aspect);
-			settings.shadow = parse_shadow(graphics.value("shadow_mode", shadow_name(settings.shadow)),
-			                               settings.shadow);
+			settings.aspect = client_config::parse_name(
+				aspect_names, graphics.value("aspect_mode", client_config::name_of(aspect_names, settings.aspect)),
+				settings.aspect, "aspect_mode");
+			settings.shadow = client_config::parse_name(
+				shadow_names, graphics.value("shadow_mode", client_config::name_of(shadow_names, settings.shadow)),
+				settings.shadow, "shadow_mode");
 			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
 			// dropped on the next save: combat text has one face per tier now (plans/font_overhaul.md)
 			settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
@@ -162,13 +111,13 @@ namespace hb::client
 	bool save_graphics_settings(const graphics_settings& settings, const std::filesystem::path& config_path)
 	{
 		nlohmann::json graphics;
-		graphics["window_mode"] = window_mode_name(settings.mode);
+		graphics["window_mode"] = client_config::name_of(window_mode_names, settings.mode);
 		graphics["output_width"] = settings.output_width;
 		graphics["output_height"] = settings.output_height;
 		graphics["refresh_rate"] = settings.refresh_rate;
 		graphics["vsync"] = settings.vsync;
-		graphics["aspect_mode"] = aspect_name(settings.aspect);
-		graphics["shadow_mode"] = shadow_name(settings.shadow);
+		graphics["aspect_mode"] = client_config::name_of(aspect_names, settings.aspect);
+		graphics["shadow_mode"] = client_config::name_of(shadow_names, settings.shadow);
 		graphics["antialiasing"] = settings.antialiasing;
 		graphics["tree_sway"] = settings.tree_sway;
 		graphics["invisibility_ripple"] = settings.invisibility_ripple;
@@ -176,32 +125,8 @@ namespace hb::client
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;
 
-		// read-modify-write so the "game" section (and any other) survives a graphics-only save
-		nlohmann::json document = nlohmann::json::object();
-		{
-			std::ifstream existing(config_path);
-			if (existing.is_open())
-			{
-				try
-				{
-					document = nlohmann::json::parse(existing, nullptr, true, true);
-				}
-				catch (const std::exception&)
-				{
-					document = nlohmann::json::object();
-				}
-			}
-		}
-		document["graphics"] = std::move(graphics);
-
-		std::ofstream file(config_path);
-		if (!file.is_open())
-		{
-			log::warning("could not write client config to {}", config_path.string());
-			return false;
-		}
-		file << document.dump(hb::shared::config::json_indent_spaces) << '\n';
-		return true;
+		// read-modify-write inside save_section, so the "game" section (and any other) survives
+		return client_config::save_section(config_path, "graphics", std::move(graphics));
 	}
 
 } // namespace hb::client

@@ -156,6 +156,9 @@
     <ClCompile Include="font_cache.cpp">
       <Filter>engine\assets</Filter>
     </ClCompile>
+    <ClCompile Include="client_config.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
     <ClCompile Include="game_settings.cpp">
       <Filter>application</Filter>
     </ClCompile>
@@ -640,6 +643,9 @@
       <Filter>engine\assets</Filter>
     </ClInclude>
     <ClInclude Include="game.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="client_config.h">
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="game_settings.h">

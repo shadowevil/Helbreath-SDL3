@@ -11088,6 +11088,33 @@ namespace hb::client
 		}
 	}
 
+	template <typename layer_player>
+	void in_game_screen::draw_layer_lights(renderer& target, const layer_player& layer,
+	                                       effect_player::light_tier tier, bool depth_lit_wanted,
+	                                       int depth_view_tile_y)
+	{
+		for (std::size_t index = 0; index < layer.world_sprite_count(); ++index)
+		{
+			double anchor_x = 0.0;
+			double anchor_y = 0.0;
+			layer.world_sprite_anchor(index, anchor_x, anchor_y);
+			const bool depth_lit =
+				depth_lit_wanted
+				&& target.begin_depth_lit(
+					static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
+					pool_depth_softness);
+			layer.draw_world_light(index, target, m_camera, tier);
+			if (depth_lit)
+			{
+				target.end_depth_lit();
+			}
+			if (tier == effect_player::light_tier::spill && layer.world_sprite_emits_light(index))
+			{
+				layer.draw_world_sprite(index, target, m_camera);
+			}
+		}
+	}
+
 	void in_game_screen::render(renderer& target)
 	{
 #ifdef DEF_CLAUDE_TESTING
@@ -11587,46 +11614,10 @@ namespace hb::client
 				}
 				// Per-pixel effect light: each lit effect's lightmap, plus its art additively so night can't dim it.
 				// Only the lightmap is depth-compared (the art's blend may not be additive): a known residual.
-				for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
-				{
-					double anchor_x = 0.0;
-					double anchor_y = 0.0;
-					m_effects.world_sprite_anchor(index, anchor_x, anchor_y);
-					const bool depth_lit =
-						depth_lit_wanted
-						&& target.begin_depth_lit(
-							static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
-							pool_depth_softness);
-					m_effects.draw_world_light(index, target, m_camera, effect_player::light_tier::spill);
-					if (depth_lit)
-					{
-						target.end_depth_lit();
-					}
-					if (m_effects.world_sprite_emits_light(index))
-					{
-						m_effects.draw_world_sprite(index, target, m_camera);
-					}
-				}
-				for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
-				{
-					double anchor_x = 0.0;
-					double anchor_y = 0.0;
-					m_spells.world_sprite_anchor(index, anchor_x, anchor_y);
-					const bool depth_lit =
-						depth_lit_wanted
-						&& target.begin_depth_lit(
-							static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
-							pool_depth_softness);
-					m_spells.draw_world_light(index, target, m_camera, effect_player::light_tier::spill);
-					if (depth_lit)
-					{
-						target.end_depth_lit();
-					}
-					if (m_spells.world_sprite_emits_light(index))
-					{
-						m_spells.draw_world_sprite(index, target, m_camera);
-					}
-				}
+				draw_layer_lights(target, m_effects, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
+				draw_layer_lights(target, m_spells, effect_player::light_tier::spill, depth_lit_wanted,
+				                  depth_view_tile_y);
 				// Every contributor above is an emitter in the one field (lighting-rework.md 1a), drawn additively.
 				// The screen and max blends are dormant, kept for the field's possible merge (spells.md 4.79).
 				target.end_light_layer();
@@ -11651,38 +11642,10 @@ namespace hb::client
 						m_weather.draw_light_shafts(target, deck_offset_x, deck_offset_y, sky_strength);
 					}
 					// Every lit effect's core: only what level x gain puts past 1.0, depth-compared on the spill's row.
-					for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
-					{
-						double anchor_x = 0.0;
-						double anchor_y = 0.0;
-						m_effects.world_sprite_anchor(index, anchor_x, anchor_y);
-						const bool depth_lit =
-							depth_lit_wanted
-							&& target.begin_depth_lit(
-								static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
-								pool_depth_softness);
-						m_effects.draw_world_light(index, target, m_camera, effect_player::light_tier::core);
-						if (depth_lit)
-						{
-							target.end_depth_lit();
-						}
-					}
-					for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
-					{
-						double anchor_x = 0.0;
-						double anchor_y = 0.0;
-						m_spells.world_sprite_anchor(index, anchor_x, anchor_y);
-						const bool depth_lit =
-							depth_lit_wanted
-							&& target.begin_depth_lit(
-								static_cast<float>(depth_row_biased(anchor_y / tile_pixels, depth_view_tile_y)),
-								pool_depth_softness);
-						m_spells.draw_world_light(index, target, m_camera, effect_player::light_tier::core);
-						if (depth_lit)
-						{
-							target.end_depth_lit();
-						}
-					}
+					draw_layer_lights(target, m_effects, effect_player::light_tier::core, depth_lit_wanted,
+					                  depth_view_tile_y);
+					draw_layer_lights(target, m_spells, effect_player::light_tier::core, depth_lit_wanted,
+					                  depth_view_tile_y);
 					// Every channel's core: only what its intensity puts past 1.0.
 					for (const light_emitter& emitter : m_lights.emitters())
 					{

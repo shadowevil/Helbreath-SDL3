@@ -1,7 +1,7 @@
 {
   "id": "HB-0115",
   "summary": "Extract the four copies of the light loop in in_game_screen render()",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T21:39:12Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0108"
     ]
   },
-  "body": "From `cleanup_backlog.md` 8 (2026-09-08 review). Four copies of the same light loop inside `render()` (`m_effects`\nand `m_spells` x spill-tier and core-tier), ~36 lines. Left because the four are not byte-identical - two draw the\nsprite, two do not - so the extraction needs a flag, and casting over the bridge was not a way to exercise it at\nthe time. Worth doing alongside the `render()` split, by hand.\n\n### Current code\nSpill tier `in_game_screen.cpp:9672` and `:9692`; core tier `:9736` and `:9752`; the separate light-push loops at\n`:9395` and `:9408`.\n"
+  "body": "From `cleanup_backlog.md` 8 (2026-09-08 review). Four copies of the same light loop inside `render()` (`m_effects`\nand `m_spells` x spill-tier and core-tier), ~36 lines. Left because the four are not byte-identical - two draw the\nsprite, two do not - so the extraction needs a flag, and casting over the bridge was not a way to exercise it at\nthe time. Worth doing alongside the `render()` split, by hand.\n\n### Current code\nSpill tier `in_game_screen.cpp:9672` and `:9692`; core tier `:9736` and `:9752`; the separate light-push loops at\n`:9395` and `:9408`.\n\nDone 2026-10-05 (cleanup batch 2): see dev-changelog; client Debug + Release ClCompile clean; before/after shots compared live.\n\n- `draw_layer_lights<layer>` replaces the four loops; the spill tier is verified frame for frame (Heal cast at night, 14-frame bursts). The core tier (debug overexpose only) and the effects layer were not exercised. The two light-push loops differ and are left.\n"
 }

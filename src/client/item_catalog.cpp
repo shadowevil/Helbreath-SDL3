@@ -1,6 +1,7 @@
 #include "item_catalog.h"
 
 #include "asset_archives.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -105,7 +106,7 @@ namespace hb::client::item_catalog
 		}
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(file, nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(file);
 			return populate(document, items_file.filename().string());
 		}
 		catch (const std::exception& error)
@@ -124,7 +125,7 @@ namespace hb::client::item_catalog
 		}
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(bytes.begin(), bytes.end());
 			return populate(document, "items.json (archive)");
 		}
 		catch (const std::exception& error)

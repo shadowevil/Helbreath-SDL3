@@ -1,4 +1,5 @@
 #include "map_environment.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -72,7 +73,7 @@ namespace hb::client::map_environment
 		}
 		try
 		{
-			return populate(nlohmann::json::parse(file, nullptr, true, true),
+			return populate(client_config::parse_with_comments(file),
 			                environments_file.filename().string());
 		}
 		catch (const std::exception& error)
@@ -92,7 +93,7 @@ namespace hb::client::map_environment
 		}
 		try
 		{
-			return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true),
+			return populate(client_config::parse_with_comments(bytes.begin(), bytes.end()),
 			                "map_environments.json (archive)");
 		}
 		catch (const std::exception& error)

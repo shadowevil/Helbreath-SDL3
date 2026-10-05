@@ -205,8 +205,6 @@ namespace hb::client
 		// Start and Delete Character act on the selected card, so an empty one leaves them disabled (HB-0104)
 		[[nodiscard]] bool has_selected_character() const;
 		[[nodiscard]] bool nav_button_enabled(int button) const;
-		// the 8-slice glow around a card: corners 1:1, edges stretched, all modulated by `alpha`
-		static void draw_select_glow(renderer& target, sprite& glow, const rect& area, std::uint8_t alpha);
 
 		// Input: the modal dialogs first, then the grid and the action buttons.
 		void handle_delete_confirm_event(const event& incoming);

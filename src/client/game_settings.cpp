@@ -1,122 +1,43 @@
 #include "game_settings.h"
 
-#include "shared/util/config.h"
+#include "client_config.h"
+
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
 
 #include <fstream>
 #include <string>
+#include <utility>
 
 namespace hb::client
 {
 	namespace
 	{
-		// file-local JSON <-> enum name mappings; no class in this file to own them as methods
+		// file-local JSON <-> enum name tables; each value's name is spelled once, for both directions
 
-		stat_value_format parse_stat_format(const std::string& text, stat_value_format fallback)
-		{
-			if (text == "numeric")
-				return stat_value_format::numeric;
-			if (text == "current_max")
-				return stat_value_format::current_max;
-			if (text == "percentage")
-				return stat_value_format::percentage;
-			log::warning("client.json: unknown stat_format '{}', using default", text);
-			return fallback;
-		}
+		constexpr client_config::name_table<stat_value_format, 3> stat_format_names{
+			{{stat_value_format::numeric, "numeric"},
+			 {stat_value_format::current_max, "current_max"},
+			 {stat_value_format::percentage, "percentage"}}};
 
-		std::string stat_format_name(stat_value_format value)
-		{
-			switch (value)
-			{
-			case stat_value_format::numeric: return "numeric";
-			case stat_value_format::current_max: return "current_max";
-			case stat_value_format::percentage: return "percentage";
-			default: return "numeric";
-			}
-		}
+		constexpr client_config::name_table<exp_value_format, 3> exp_format_names{
+			{{exp_value_format::percentage, "percentage"},
+			 {exp_value_format::next_level, "next_level"},
+			 {exp_value_format::current_next, "current_next"}}};
 
-		exp_value_format parse_exp_format(const std::string& text, exp_value_format fallback)
-		{
-			if (text == "percentage")
-				return exp_value_format::percentage;
-			if (text == "next_level")
-				return exp_value_format::next_level;
-			if (text == "current_next")
-				return exp_value_format::current_next;
-			log::warning("client.json: unknown exp_format '{}', using default", text);
-			return fallback;
-		}
+		constexpr client_config::name_table<fps_display, 8> fps_display_names{
+			{{fps_display::none, "none"},
+			 {fps_display::fps, "fps"},
+			 {fps_display::fps_average, "fps_average"},
+			 {fps_display::fps_average_low, "fps_average_low"},
+			 {fps_display::fps_low, "fps_low"},
+			 {fps_display::average_low, "average_low"},
+			 {fps_display::average, "average"},
+			 {fps_display::low, "low"}}};
 
-		std::string exp_format_name(exp_value_format value)
-		{
-			switch (value)
-			{
-			case exp_value_format::percentage: return "percentage";
-			case exp_value_format::next_level: return "next_level";
-			case exp_value_format::current_next: return "current_next";
-			default: return "percentage";
-			}
-		}
-
-		fps_display parse_fps_display(const std::string& text, fps_display fallback)
-		{
-			if (text == "none")
-				return fps_display::none;
-			if (text == "fps")
-				return fps_display::fps;
-			if (text == "fps_average")
-				return fps_display::fps_average;
-			if (text == "fps_average_low")
-				return fps_display::fps_average_low;
-			if (text == "fps_low")
-				return fps_display::fps_low;
-			if (text == "average_low")
-				return fps_display::average_low;
-			if (text == "average")
-				return fps_display::average;
-			if (text == "low")
-				return fps_display::low;
-			log::warning("client.json: unknown fps display '{}', using default", text);
-			return fallback;
-		}
-
-		std::string fps_display_name(fps_display value)
-		{
-			switch (value)
-			{
-			case fps_display::none: return "none";
-			case fps_display::fps: return "fps";
-			case fps_display::fps_average: return "fps_average";
-			case fps_display::fps_average_low: return "fps_average_low";
-			case fps_display::fps_low: return "fps_low";
-			case fps_display::average_low: return "average_low";
-			case fps_display::average: return "average";
-			case fps_display::low: return "low";
-			default: return "none";
-			}
-		}
-
-		ground_names_mode parse_ground_names_mode(const std::string& text, ground_names_mode fallback)
-		{
-			if (text == "hold")
-				return ground_names_mode::hold;
-			if (text == "toggle")
-				return ground_names_mode::toggle;
-			log::warning("client.json: unknown ground_names mode '{}', using default", text);
-			return fallback;
-		}
-
-		std::string ground_names_mode_name(ground_names_mode value)
-		{
-			switch (value)
-			{
-			case ground_names_mode::hold: return "hold";
-			case ground_names_mode::toggle: return "toggle";
-			default: return "hold";
-			}
-		}
+		constexpr client_config::name_table<ground_names_mode, 2> ground_names_mode_names{
+			{{ground_names_mode::hold, "hold"}, {ground_names_mode::toggle, "toggle"}}};
 
 	} // namespace
 
@@ -132,22 +53,28 @@ namespace hb::client
 
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(file, nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(file);
 			if (!document.contains("game"))
 			{
 				return settings;
 			}
 			const nlohmann::json& game = document.at("game");
 			settings.show_stat_values = game.value("show_stat_values", settings.show_stat_values);
-			settings.stat_format =
-				parse_stat_format(game.value("stat_format", stat_format_name(settings.stat_format)), settings.stat_format);
+			settings.stat_format = client_config::parse_name(
+				stat_format_names, game.value("stat_format", client_config::name_of(stat_format_names, settings.stat_format)),
+				settings.stat_format, "stat_format");
 			settings.show_exp_value = game.value("show_exp_value", settings.show_exp_value);
-			settings.exp_format =
-				parse_exp_format(game.value("exp_format", exp_format_name(settings.exp_format)), settings.exp_format);
-			settings.fps = parse_fps_display(game.value("fps", fps_display_name(settings.fps)), settings.fps);
+			settings.exp_format = client_config::parse_name(
+				exp_format_names, game.value("exp_format", client_config::name_of(exp_format_names, settings.exp_format)),
+				settings.exp_format, "exp_format");
+			settings.fps = client_config::parse_name(
+				fps_display_names, game.value("fps", client_config::name_of(fps_display_names, settings.fps)), settings.fps,
+				"fps display");
 			settings.show_minimap = game.value("show_minimap", settings.show_minimap);
-			settings.ground_names = parse_ground_names_mode(
-				game.value("ground_names", ground_names_mode_name(settings.ground_names)), settings.ground_names);
+			settings.ground_names = client_config::parse_name(
+				ground_names_mode_names,
+				game.value("ground_names", client_config::name_of(ground_names_mode_names, settings.ground_names)),
+				settings.ground_names, "ground_names mode");
 			settings.warn_before_dropping = game.value("warn_before_dropping", settings.warn_before_dropping);
 			settings.shop_skip_sell_confirm = game.value("shop_skip_sell_confirm", settings.shop_skip_sell_confirm);
 			settings.chat_resizable = game.value("chat_resizable", settings.chat_resizable);
@@ -168,31 +95,14 @@ namespace hb::client
 
 	bool save_game_settings(const game_settings& settings, const std::filesystem::path& config_path)
 	{
-		// read-modify-write so the "graphics" section (and any other) survives
-		nlohmann::json document = nlohmann::json::object();
-		{
-			std::ifstream existing(config_path);
-			if (existing.is_open())
-			{
-				try
-				{
-					document = nlohmann::json::parse(existing, nullptr, true, true);
-				}
-				catch (const std::exception&)
-				{
-					document = nlohmann::json::object(); // a corrupt file is replaced, not appended to
-				}
-			}
-		}
-
 		nlohmann::json game;
 		game["show_stat_values"] = settings.show_stat_values;
-		game["stat_format"] = stat_format_name(settings.stat_format);
+		game["stat_format"] = client_config::name_of(stat_format_names, settings.stat_format);
 		game["show_exp_value"] = settings.show_exp_value;
-		game["exp_format"] = exp_format_name(settings.exp_format);
-		game["fps"] = fps_display_name(settings.fps);
+		game["exp_format"] = client_config::name_of(exp_format_names, settings.exp_format);
+		game["fps"] = client_config::name_of(fps_display_names, settings.fps);
 		game["show_minimap"] = settings.show_minimap;
-		game["ground_names"] = ground_names_mode_name(settings.ground_names);
+		game["ground_names"] = client_config::name_of(ground_names_mode_names, settings.ground_names);
 		game["warn_before_dropping"] = settings.warn_before_dropping;
 		game["shop_skip_sell_confirm"] = settings.shop_skip_sell_confirm;
 		game["chat_resizable"] = settings.chat_resizable;
@@ -200,16 +110,7 @@ namespace hb::client
 		game["chat_log_height"] = settings.chat_log_height;
 		game["safe_attack"] = settings.safe_attack;
 		game["spell_study_auto_advance"] = settings.spell_study_auto_advance;
-		document["game"] = std::move(game);
-
-		std::ofstream file(config_path);
-		if (!file.is_open())
-		{
-			log::warning("could not write client config to {}", config_path.string());
-			return false;
-		}
-		file << document.dump(hb::shared::config::json_indent_spaces) << '\n';
-		return true;
+		return client_config::save_section(config_path, "game", std::move(game));
 	}
 
 } // namespace hb::client

@@ -1,6 +1,7 @@
 #include "sound_settings.h"
 
-#include "shared/util/config.h"
+#include "client_config.h"
+
 #include "shared/util/log.h"
 
 #include <nlohmann/json.hpp>
@@ -9,6 +10,7 @@
 #include <array>
 #include <fstream>
 #include <string_view>
+#include <utility>
 
 namespace hb::client
 {
@@ -35,7 +37,7 @@ namespace hb::client
 
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(file, nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(file);
 			if (!document.contains("audio"))
 			{
 				return settings;
@@ -71,32 +73,8 @@ namespace hb::client
 			audio[stem + "_muted"] = settings.channel_muted[channel];
 		}
 
-		// read-modify-write so the "graphics" / "game" sections (and any other) survive
-		nlohmann::json document = nlohmann::json::object();
-		{
-			std::ifstream existing(config_path);
-			if (existing.is_open())
-			{
-				try
-				{
-					document = nlohmann::json::parse(existing, nullptr, true, true);
-				}
-				catch (const std::exception&)
-				{
-					document = nlohmann::json::object(); // a corrupt file is replaced, not appended to
-				}
-			}
-		}
-		document["audio"] = std::move(audio);
-
-		std::ofstream file(config_path);
-		if (!file.is_open())
-		{
-			log::warning("could not write client config to {}", config_path.string());
-			return false;
-		}
-		file << document.dump(hb::shared::config::json_indent_spaces) << '\n';
-		return true;
+		// read-modify-write inside save_section, so the "graphics" / "game" sections (and any other) survive
+		return client_config::save_section(config_path, "audio", std::move(audio));
 	}
 
 } // namespace hb::client

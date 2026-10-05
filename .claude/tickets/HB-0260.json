@@ -1,7 +1,7 @@
 {
   "id": "HB-0260",
   "summary": "Sweep leftovers: duplicated text helpers, pathfinding neighbour table, one-line case returns",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-10-01T07:43:36Z",
-  "updated": "2026-10-01T07:43:36Z",
+  "updated": "2026-10-05T21:39:13Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0243"
     ]
   },
-  "body": "Found in the HB-0243 sweep, 2026-10-01. Three small duplications left alone because merging them is not a pure move:\n\n- `src/client/spell_text.cpp` and `src/client/item_text.cpp` carry identical `localized` / `inject` helpers (user rule: the second copy of a helper becomes one named function).\n- `src/shared/game/pathfinding.h` `path_neighbour_dx/dy` may duplicate the delta table in `direction.h`; swapping them needs a check that the order is the same.\n- `src/client/settings_catalog.cpp` `options_for` and `label_of` have `case X: return Y;` on one line, against the true-path-on-its-own-line rule; the audit one-line check does not cover `case`.\n\n**Done when:** each is merged or fixed with the build and self-tests green, or kept with a one-line reason.\n"
+  "body": "Found in the HB-0243 sweep, 2026-10-01. Three small duplications left alone because merging them is not a pure move:\n\n- `src/client/spell_text.cpp` and `src/client/item_text.cpp` carry identical `localized` / `inject` helpers (user rule: the second copy of a helper becomes one named function).\n- `src/shared/game/pathfinding.h` `path_neighbour_dx/dy` may duplicate the delta table in `direction.h`; swapping them needs a check that the order is the same.\n- `src/client/settings_catalog.cpp` `options_for` and `label_of` have `case X: return Y;` on one line, against the true-path-on-its-own-line rule; the audit one-line check does not cover `case`.\n\n**Done when:** each is merged or fixed with the build and self-tests green, or kept with a one-line reason.\n\nDone 2026-10-05 (cleanup batch 2): see dev-changelog; client Debug + Release ClCompile clean; before/after shots compared live.\n\n- `lang::localized` / `inject` shared and the settings_catalog case returns split. The pathfinding neighbour table is identical to `direction_delta`, but it lives in `shared/game/pathfinding.cpp` (server hot path), so it moved to the follow-up ticket.\n"
 }

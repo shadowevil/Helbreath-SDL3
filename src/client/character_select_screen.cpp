@@ -91,24 +91,6 @@ namespace hb::client
 		return true;
 	}
 
-	void character_select_screen::draw_select_glow(renderer& target, sprite& glow, const rect& area,
-	                                               std::uint8_t alpha)
-	{
-		const color tint{255, 255, 255, alpha};
-		const int cw = glow.get_frame(ui_widgets::glow_tl).logical_width();
-		const int ch = glow.get_frame(ui_widgets::glow_tl).logical_height();
-		const int rx = area.x + area.width - cw;
-		const int by = area.y + area.height - ch;
-		glow.draw_tinted(target, ui_widgets::glow_tl, area.x, area.y, tint);
-		glow.draw_tinted(target, ui_widgets::glow_tr, rx, area.y, tint);
-		glow.draw_tinted(target, ui_widgets::glow_bl, area.x, by, tint);
-		glow.draw_tinted(target, ui_widgets::glow_br, rx, by, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_t, rect{area.x + cw, area.y, area.width - 2 * cw, ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_b, rect{area.x + cw, by, area.width - 2 * cw, ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_l, rect{area.x, area.y + ch, cw, area.height - 2 * ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_r, rect{rx, area.y + ch, cw, area.height - 2 * ch}, tint);
-	}
-
 	character_select_screen::character_select_screen(screen_context& context)
 		: screen(context),
 		  m_old_password(password_field_rects[0], context.font_general, true, password_max),
@@ -804,7 +786,9 @@ namespace hb::client
 		if (m_mode == panel_mode::none && hover_slot >= 0 && hover_slot != m_selected_slot &&
 		    static_cast<std::size_t>(hover_slot) < m_slot_dolls.size())
 		{
-			draw_select_glow(target, glow, entry_rect(hover_slot), hover_glow_alpha);
+			// the shared 8-slice, every piece modulated by the glow alpha
+			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(hover_slot),
+			                 color{255, 255, 255, hover_glow_alpha});
 		}
 
 		// the selected card's pulsing glow, under the doll and text
@@ -812,7 +796,8 @@ namespace hb::client
 		{
 			const double pulse = glow_pulse_base + glow_pulse_depth * std::sin(m_anim_elapsed * glow_pulse_speed);
 			const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * full_alpha + round_to_nearest);
-			draw_select_glow(target, glow, entry_rect(m_selected_slot), alpha);
+			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(m_selected_slot),
+			                 color{255, 255, 255, alpha});
 		}
 
 		render_character_cards(target);

@@ -2,6 +2,7 @@
 
 #include "angles.h"
 #include "asset_archives.h"
+#include "client_config.h"
 #include "light_controller.h"
 #include "ui_effects.h" // make_glow
 
@@ -124,7 +125,7 @@ namespace hb::client
 			{
 				// ignore_comments: the tuning file explains its keys inline, like lang.json
 				const nlohmann::json document =
-					nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true);
+					client_config::parse_with_comments(bytes.begin(), bytes.end());
 				if (!document.is_object())
 				{
 					log::warning("teleport smoke: {} is not an object - drawing with the defaults", data_entry);

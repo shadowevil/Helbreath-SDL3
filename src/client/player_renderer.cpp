@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_archives.h"
+#include "item_catalog.h" // model_group_prefix - where an item's worn sheets live
 #include "renderer.h"
 
 #include "shared/game/animation.h"     // direction_count (skip placeholder equipment sheets)
@@ -170,7 +171,7 @@ namespace hb::client
 			return found->second.get(); // may be nullptr (a model with no pak, cached so we never retry)
 		}
 		auto pak = std::make_unique<sprite_collection>(model);
-		const bool ok = pak->load_group(m_target, m_archives, std::string(equipment_group_prefix) + model);
+		const bool ok = pak->load_group(m_target, m_archives, std::string(item_catalog::model_group_prefix) + model);
 		sprite_collection* raw = ok ? pak.get() : nullptr;
 		m_equipment_paks.emplace(model, ok ? std::move(pak) : nullptr);
 		return raw;
@@ -242,7 +243,7 @@ namespace hb::client
 		}
 		// the pak's own group keeps the pak's indexing, so a piece is stamped by the (sheet, frame) it is drawn by
 		auto caster = std::make_unique<shadow_caster>();
-		const bool ok = caster->load(m_archives, std::string(equipment_group_prefix) + model);
+		const bool ok = caster->load(m_archives, std::string(item_catalog::model_group_prefix) + model);
 		shadow_caster* raw = ok ? caster.get() : nullptr;
 		m_equipment_silhouettes.emplace(model, ok ? std::move(caster) : nullptr);
 		return raw;

@@ -1,6 +1,7 @@
 #include "emoji_store.h"
 
 #include "asset_archives.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -158,7 +159,7 @@ namespace hb::client::emoji_store
 		try
 		{
 			// ignore_comments: emoji.json groups its entries under // section headings, like lang.json
-			return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true), data);
+			return populate(client_config::parse_with_comments(bytes.begin(), bytes.end()), data);
 		}
 		catch (const std::exception& error)
 		{

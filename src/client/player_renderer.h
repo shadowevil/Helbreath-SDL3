@@ -109,7 +109,6 @@ namespace hb::client
 		static constexpr std::string_view underwear_group_female = "sprites/underwear_female";
 		static constexpr std::string_view hair_group_male = "sprites/hair_male";
 		static constexpr std::string_view hair_group_female = "sprites/hair_female";
-		static constexpr std::string_view equipment_group_prefix = "sprites/items/";
 
 		// The per-facing layering rules.
 		[[nodiscard]] static int equip_layer_rank(int equip_position);

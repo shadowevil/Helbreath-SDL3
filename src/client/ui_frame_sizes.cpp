@@ -1,4 +1,5 @@
 #include "ui_frame_sizes.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -20,7 +21,7 @@ namespace hb::client
 		nlohmann::json document;
 		try
 		{
-			document = nlohmann::json::parse(json_bytes.begin(), json_bytes.end(), nullptr, true, true);
+			document = client_config::parse_with_comments(json_bytes.begin(), json_bytes.end());
 		}
 		catch (const std::exception& error)
 		{

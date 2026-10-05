@@ -165,6 +165,10 @@ namespace hb::client::ui_widgets
 		hud_coords_up_right = 56,
 	};
 
+	// the select glow in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
+	inline constexpr std::array<std::size_t, 8> select_glow_frames{glow_tl, glow_t,  glow_tr, glow_l,
+	                                                               glow_r,  glow_bl, glow_b,  glow_br};
+
 	// the minimap frame in draw_eight_slice order (tl,t,tr,l,r,bl,b,br)
 	inline constexpr std::array<std::size_t, 8> hud_minimap_frame_frames{
 	    hud_minimap_frame,    hud_minimap_frame_t,  hud_minimap_frame_tr, hud_minimap_frame_l,

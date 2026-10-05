@@ -4,6 +4,7 @@
 #include "asset_archives.h"
 #include "camera.h"
 #include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
+#include "client_config.h"
 #include "renderer.h"
 
 #include "shared/game/tile_geometry.h" // tile_pixels
@@ -37,7 +38,7 @@ namespace hb::client
 		try
 		{
 			// ignore_comments, as spells.json: one // in the hand-authored manifest would fail the WHOLE parse
-			doc = nlohmann::json::parse(bytes, nullptr, true, true);
+			doc = client_config::parse_with_comments(bytes);
 		}
 		catch (const nlohmann::json::exception& error)
 		{

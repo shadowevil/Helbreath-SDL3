@@ -522,7 +522,8 @@ namespace hb::client
 		                 dest);
 	}
 
-	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& f, const rect& dest)
+	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& f, const rect& dest,
+	                      const color& tint)
 	{
 		// eight_slice_frames positions
 		constexpr std::size_t slice_tl = 0;
@@ -549,24 +550,26 @@ namespace hb::client
 		const int ayb = dest.y + dest.height;
 		const int mid_w = dest.width - lw - rw;
 		const int mid_h = dest.height - th - bh;
+		// the bands tuck under the corners opaque; translucent, they butt against them instead
+		const bool translucent = tint.a < untinted_color.a;
+		const int underlap = translucent ? 0 : slice_underlap;
+		const int underlap_both = underlap * 2;
 
 		// edges, then corners on top, each band under the piece that covers it
 		if (mid_w > 0)
 		{
-			kit.draw_tiled(target, f[slice_t], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
-			kit.draw_tiled(target, f[slice_b],
-			               rect{ax + lw - slice_underlap, ayb - bh, mid_w + slice_underlap_both, bh});
+			kit.draw_tiled(target, f[slice_t], rect{ax + lw - underlap, ay, mid_w + underlap_both, th}, tint);
+			kit.draw_tiled(target, f[slice_b], rect{ax + lw - underlap, ayb - bh, mid_w + underlap_both, bh}, tint);
 		}
 		if (mid_h > 0)
 		{
-			kit.draw_tiled(target, f[slice_l], rect{ax, ay + th - slice_underlap, lw, mid_h + slice_underlap_both});
-			kit.draw_tiled(target, f[slice_r],
-			               rect{axr - rw, ay + th - slice_underlap, rw, mid_h + slice_underlap_both});
+			kit.draw_tiled(target, f[slice_l], rect{ax, ay + th - underlap, lw, mid_h + underlap_both}, tint);
+			kit.draw_tiled(target, f[slice_r], rect{axr - rw, ay + th - underlap, rw, mid_h + underlap_both}, tint);
 		}
-		kit.draw(target, f[slice_tl], ax, ay);
-		kit.draw(target, f[slice_tr], axr - rw, ay);
-		kit.draw(target, f[slice_bl], ax, ayb - bh);
-		kit.draw(target, f[slice_br], axr - rw, ayb - bh);
+		kit.draw_tinted(target, f[slice_tl], ax, ay, tint);
+		kit.draw_tinted(target, f[slice_tr], axr - rw, ay, tint);
+		kit.draw_tinted(target, f[slice_bl], ax, ayb - bh, tint);
+		kit.draw_tinted(target, f[slice_br], axr - rw, ayb - bh, tint);
 	}
 
 	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,

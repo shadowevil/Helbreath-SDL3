@@ -2,6 +2,7 @@
 
 #include "asset_archives.h"
 #include "angles.h"
+#include "client_config.h"
 #include "light_emitters.h" // flame_flicker_max - a status light breathes within the lamps' own ceiling
 
 #include "shared/util/log.h"
@@ -313,7 +314,7 @@ namespace hb::client
 		try
 		{
 			// ignore_comments, matching effects.json and spells.json: the catalogue is hand-authored
-			doc = nlohmann::json::parse(bytes, nullptr, true, true);
+			doc = client_config::parse_with_comments(bytes);
 		}
 		catch (const nlohmann::json::exception& error)
 		{

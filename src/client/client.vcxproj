@@ -105,6 +105,7 @@
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
     <ClCompile Include="font_cache.cpp" />
+    <ClCompile Include="client_config.cpp" />
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
@@ -280,6 +281,7 @@
     <ClInclude Include="font.h" />
     <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
+    <ClInclude Include="client_config.h" />
     <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />
