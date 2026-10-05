@@ -425,7 +425,6 @@ namespace hb::client
 		// Registry: only a registered id can be opened. Re-registering replaces (debug log); re-opening an open id
 		// mints a fresh instance at the front.
 		void register_dialog(dialog_id id, dialog_factory factory);
-		[[nodiscard]] bool is_registered(dialog_id id) const;
 		void open(dialog_id id);   // unregistered id => log::warning + no-op (recoverable, never throws)
 		void toggle(dialog_id id); // open if closed, else close
 		void close(dialog_id id) { close_by_id(id); }

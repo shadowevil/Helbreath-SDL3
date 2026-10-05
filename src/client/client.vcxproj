@@ -205,6 +205,7 @@
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />
     <ClInclude Include="camera.h" />
+    <ClInclude Include="cover_fit.h" />
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />

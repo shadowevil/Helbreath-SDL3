@@ -43,6 +43,4 @@ namespace hb::client::map_environment
 	// The named map's lighting environment.
 	[[nodiscard]] map_light light_of(std::string_view map_name);
 
-	[[nodiscard]] std::size_t listed_count();
-
 } // namespace hb::client::map_environment

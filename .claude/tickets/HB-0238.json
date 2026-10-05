@@ -1,7 +1,7 @@
 {
   "id": "HB-0238",
   "summary": "Degree/radian constants declared per file in the client (fold into angles.h)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T23:08:32Z",
-  "updated": "2026-09-30T23:08:32Z",
+  "updated": "2026-10-05T21:26:22Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0116"
     ]
   },
-  "body": "Follow-on to HB-0116 (wave 4b gave the client one `two_pi` in the new `src/client/angles.h`). The degree/radian constants are still declared per file, measured 2026-09-30:\n\n- `in_game_screen.h:635-636` `full_circle_degrees = 360.0`, `half_circle_degrees = 180.0` (private statics)\n- `ui_effects.h:279-280` `full_turn_degrees = 360.0`, `half_turn_degrees = 180.0` (function locals)\n- `in_game_screen.cpp:421` `degrees_to_radians = std::numbers::pi / half_circle_degrees` (local)\n- `in_game_screen.cpp:6234` `degrees_per_radian = 57.29577951308232` (local, a literal)\n- `status_overlays.cpp:97` `degrees_per_radian = 180.0 / std::numbers::pi` (local)\n\nSame unit conversions, three spellings each. They belong in `angles.h` next to `two_pi`. Check each site's arithmetic when folding (the literal 57.29577951308232 vs 180.0 / pi should be the same double, but verify).\n"
+  "body": "Follow-on to HB-0116 (wave 4b gave the client one `two_pi` in the new `src/client/angles.h`). The degree/radian constants are still declared per file, measured 2026-09-30:\n\n- `in_game_screen.h:635-636` `full_circle_degrees = 360.0`, `half_circle_degrees = 180.0` (private statics)\n- `ui_effects.h:279-280` `full_turn_degrees = 360.0`, `half_turn_degrees = 180.0` (function locals)\n- `in_game_screen.cpp:421` `degrees_to_radians = std::numbers::pi / half_circle_degrees` (local)\n- `in_game_screen.cpp:6234` `degrees_per_radian = 57.29577951308232` (local, a literal)\n- `status_overlays.cpp:97` `degrees_per_radian = 180.0 / std::numbers::pi` (local)\n\nSame unit conversions, three spellings each. They belong in `angles.h` next to `two_pi`. Check each site's arithmetic when folding (the literal 57.29577951308232 vs 180.0 / pi should be the same double, but verify).\n\nDone 2026-10-05 (cleanup batch 1): see dev-changelog; client Debug + Release ClCompile clean; screens checked live (cl1-cl9 shots).\n"
 }

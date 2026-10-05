@@ -1,5 +1,6 @@
 #include "teleport_smoke.h"
 
+#include "angles.h"
 #include "asset_archives.h"
 #include "light_controller.h"
 #include "ui_effects.h" // make_glow
@@ -12,7 +13,6 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
-#include <numbers>
 #include <numeric>
 #include <string>
 #include <utility>
@@ -512,7 +512,7 @@ namespace hb::client
 		firefly.ground_time = m_tuning.mote_ground_seconds * random_factor(mote_stage_jitter);
 		firefly.rise_time = m_tuning.mote_rise_seconds * random_factor(mote_stage_jitter);
 		firefly.rise_height = m_tuning.mote_rise_height * random_factor(mote_height_jitter);
-		firefly.phase = random_unit() * full_turn_radians;
+		firefly.phase = random_unit() * two_pi;
 		firefly.twinkle_rate = mote_twinkle_rate_min + random_unit() * mote_twinkle_rate_span;
 		m_motes.push_back(firefly);
 	}
@@ -545,8 +545,8 @@ namespace hb::client
 	{
 		const double cell_pixels = cell_tiles * hb::shared::game::tile_pixels;
 		const double broad_cells = speed_pixels * step / cell_pixels;
-		const double heading = heading_degrees * std::numbers::pi / degrees_per_half_turn;
-		const double fine_heading = heading + fine_layer_turn_degrees * std::numbers::pi / degrees_per_half_turn;
+		const double heading = heading_degrees * radians_per_degree;
+		const double fine_heading = heading + fine_layer_turn_degrees * radians_per_degree;
 		const double fine_cells = broad_cells * fine_layer_speed * fine_layer_scale;
 		// the lookup moves AGAINST the heading, so the pattern itself drifts along it
 		drift.broad_x = wrap_period(drift.broad_x - std::cos(heading) * broad_cells, noise_period_cells);
@@ -575,7 +575,7 @@ namespace hb::client
 
 	double teleport_smoke::fallback_breath() const
 	{
-		const double phase = full_turn_radians * m_clock_seconds / fallback_breath_seconds;
+		const double phase = two_pi * m_clock_seconds / fallback_breath_seconds;
 		return 1.0 - fallback_breath_depth * unit_midpoint * (1.0 + std::sin(phase));
 	}
 

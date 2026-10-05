@@ -104,12 +104,10 @@ namespace hb::client
 		// within a card: the doll left, the name and level stacked to its right
 		static constexpr int doll_text_gap = 8;
 		static constexpr int name_above_centre = 14;
-		static constexpr int level_below_centre = 4;
 		static constexpr int entry_doll_dx = entry_inner_pad + doll_left_of_anchor;                  // doll foot x
 		static constexpr int entry_doll_dy = (entry_h - doll_visible_h) / 2 + doll_top_above_anchor; // foot y
 		static constexpr int entry_text_dx = entry_doll_dx + doll_right_of_anchor + doll_text_gap;   // name/level x
 		static constexpr int entry_name_dy = entry_h / 2 - name_above_centre;
-		static constexpr int entry_level_dy = entry_h / 2 + level_below_centre;
 		static constexpr int level_line_gap = 1; // between the name and the level line
 
 		// the account status panel (plain) below the grid, enlarged to fill the screen height

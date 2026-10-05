@@ -1,7 +1,7 @@
 {
   "id": "HB-0111",
   "summary": "Dead keys in data/lang.json (retired test screens, FPS cap, UI scales)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T21:26:24Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 4a (2026-09-08 review). 72 of 565 keys (13%) were dead, left by retired features, none\nwith an explanatory comment - findings, not deletions:\n\n| group | keys | why |\n|---|---|---|\n| `test.*` | 24 | the retired dev test screens |\n| `charsheet.*` | 19 | an earlier character-window design - **stale, see below** |\n| `settings.opt_fps_cap_*` + 2 rows | 19 | FPS cap replaced by `refresh_rate` (`.claude/design/decisions/rendering.md`) |\n| `settings.opt_scale_175/200` | 2 | the UI-scale ceiling dropped to 150% on 2026-09-08 |\n| misc | 8 | `npc.action.buy/chat/sell`, `shop.cost`, `shop.durability`, `shop.sold_full`, `charselect.empty`, `charselect.deferred`, `login.connected`, `world.exit_hint` |\n\n### Current code\n- `src/client` has zero references to `test.*`, `settings.opt_fps_cap_*`, `opt_scale_175/200` or any of the misc\n  eight - if they are still in the archive, they are still dead.\n- **`charsheet.*` is no longer dead**: `character_sheet_dialog.cpp` uses ~21 of those keys. Keep them.\n- Presence in the archive is unverified: `lang.json` is inside `stage/client/data/general.hba`, and the HBA\n  Workbench was not reachable on 2026-09-29.\n\nNeeds an `.hba` edit through the Workbench.\n"
+  "body": "From `cleanup_backlog.md` 4a (2026-09-08 review). 72 of 565 keys (13%) were dead, left by retired features, none\nwith an explanatory comment - findings, not deletions:\n\n| group | keys | why |\n|---|---|---|\n| `test.*` | 24 | the retired dev test screens |\n| `charsheet.*` | 19 | an earlier character-window design - **stale, see below** |\n| `settings.opt_fps_cap_*` + 2 rows | 19 | FPS cap replaced by `refresh_rate` (`.claude/design/decisions/rendering.md`) |\n| `settings.opt_scale_175/200` | 2 | the UI-scale ceiling dropped to 150% on 2026-09-08 |\n| misc | 8 | `npc.action.buy/chat/sell`, `shop.cost`, `shop.durability`, `shop.sold_full`, `charselect.empty`, `charselect.deferred`, `login.connected`, `world.exit_hint` |\n\n### Current code\n- `src/client` has zero references to `test.*`, `settings.opt_fps_cap_*`, `opt_scale_175/200` or any of the misc\n  eight - if they are still in the archive, they are still dead.\n- **`charsheet.*` is no longer dead**: `character_sheet_dialog.cpp` uses ~21 of those keys. Keep them.\n- Presence in the archive is unverified: `lang.json` is inside `stage/client/data/general.hba`, and the HBA\n  Workbench was not reachable on 2026-09-29.\n\nNeeds an `.hba` edit through the Workbench.\n\nDone 2026-10-05 (cleanup batch 1): see dev-changelog; client Debug + Release ClCompile clean; screens checked live (cl1-cl9 shots).\n\n- 72 keys removed (601 -> 534 after the 5 HB-0185 additions). The audit note \"charsheet.* is no longer dead, keep them\" was wrong for 19 keys: the dialog uses 21 charsheet keys and the 19 removed have no reference in `src` and no design doc. The client log reports \"language loaded: 534 string(s)\", and stage and bin hashes match.\n"
 }

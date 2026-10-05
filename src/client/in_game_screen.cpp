@@ -419,13 +419,12 @@ namespace hb::client
 		// The fitting's aim: the same angular test make_cone_glow bakes, evaluated in ground space.
 		if (emitter.cone_degrees < full_circle_degrees)
 		{
-			constexpr double degrees_to_radians = std::numbers::pi / half_circle_degrees;
 			const double half_angle =
 				std::clamp(static_cast<double>(emitter.cone_degrees), 1.0, full_circle_degrees) * 0.5
-				* degrees_to_radians;
+				* radians_per_degree;
 			const double solid_angle =
 				half_angle * (1.0 - std::clamp(static_cast<double>(emitter.cone_softness), 0.0, 1.0));
-			const double facing = emitter.cone_facing_degrees * degrees_to_radians;
+			const double facing = emitter.cone_facing_degrees * radians_per_degree;
 			// remainder folds the bearing difference into [-pi, pi], so the fabs below is a true off-axis
 			// angle and a cone aimed near 0/360 does not read as pointing the other way
 			const double off_axis =
@@ -7479,7 +7478,6 @@ namespace hb::client
 		font& body = m_context.font_regular;
 		constexpr color text_color{255, 220, 120, 255};
 		constexpr color shadow_color{24, 16, 4, 255};
-		constexpr double degrees_per_radian = 57.29577951308232;
 		// The block's rows below the elevation line, by readout slot.
 		constexpr int sky_line = 2;
 		constexpr int legacy_line = 3;
@@ -11489,7 +11487,7 @@ namespace hb::client
 							lit.has_beam ? cone_glow_for(target, emitter, lit.beam_rung) : nullptr;
 						if (field_cone != nullptr)
 						{
-							const double facing = emitter.cone_facing_degrees * std::numbers::pi / half_circle_degrees;
+							const double facing = emitter.cone_facing_degrees * radians_per_degree;
 							const double cos_f = std::cos(facing);
 							const double sin_f = std::sin(facing);
 							// The ground square takes the emitter's own radius_y / radius aspect, matching the disc

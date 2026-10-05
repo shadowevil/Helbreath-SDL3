@@ -82,9 +82,15 @@
 - `entergame.failed_already_in_game` tells the player to retry once the other session ends (HB-0329).
 - HUD level badge (frame 34, now 64x64), player marker (frame 33, now 38x58) and the eight info-trim slices (10, 37-43, re-cut at their recovered rects) re-imported into `hud_set` in `general.hba` from the user's re-upscaled art; seats unchanged (HB-0301).
 - Per-popup `center_in` calls removed in favour of the manager (HB-0106).
+- Cone, bearing, status-bolt and teleport-smoke maths use shared `angles.h` constants (`radians_per_degree`, `degrees_per_radian`, `full_circle_degrees`, `half_circle_degrees`) instead of per-file copies (HB-0238).
+- `sdl_renderer`'s additive, subtractive, max and screen wrappers share one `draw_blended` helper and one once-only unsupported-blend warning (HB-0114).
+- The big-map default title, quantity range hint, server-time and resolution read-outs and the resolution dropdown label come from five new lang keys instead of literals (HB-0185).
+- `cover_fit.h` is listed in `client.vcxproj` and its filters (HB-0237); `light_emitters::find_tile` / `any_tile_lights` and `sound_manager::device_ready` carry a no-caller-yet note (HB-0113).
 
 **Removed**
 - The duplicated version-stamp constants and draw code in `main_menu_screen` and `loading_screen`, and the stamp's gauge-digit face (HB-0352).
+- Unused client symbols `entry_level_dy` / `level_below_centre`, `creature_name_color`, `parchment_ink`, `parchment_value_ink`, `item_catalog::get_by_model` and its `by_model` index, `map_environment::listed_count` and `dialog_manager::is_registered` (HB-0113).
+- 72 dead `lang.json` keys in `general.hba` (retired test screens, FPS cap, 175/200% UI scale, 19 old character-sheet keys, 8 misc); 534 keys remain (HB-0111).
 
 ### Project
 

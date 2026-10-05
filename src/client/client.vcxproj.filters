@@ -570,6 +570,9 @@
     <ClInclude Include="angles.h">
       <Filter>engine</Filter>
     </ClInclude>
+    <ClInclude Include="cover_fit.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="particle_system.h">
       <Filter>engine</Filter>
     </ClInclude>

@@ -1,7 +1,7 @@
 {
   "id": "HB-0185",
   "summary": "User-facing string literals left in client code (big map 'Map', System tab UTC and ' x ', resolution labels, quantity range)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T15:31:33Z",
-  "updated": "2026-09-30T15:31:33Z",
+  "updated": "2026-10-05T21:26:23Z",
   "links": {
     "commits": [],
     "files": [
@@ -25,5 +25,5 @@
       "HB-0168"
     ]
   },
-  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). User-facing text still built from string literals in\nclient code, against the lang.json rule (CLAUDE.md \"No user-facing string literals\"):\n\n| where (as of 2026-09-30) | literal | what the player sees |\n|---|---|---|\n| `src/client/bigmap_dialog.cpp` `render_background` | `\"Map\"` | the big map's banner when the map has no name |\n| `src/client/settings_dialog.cpp` `server_time_text` | `\" UTC\"` | the System tab's server-time read-out suffix |\n| `src/client/settings_dialog.cpp` `info_value` | `\" x \"` | the System tab's resolution read-out |\n| `src/client/settings_catalog.cpp` `resolution_label` | `\" x \"`, `\" (\"`, `\")\"` | the resolution dropdown options |\n| `src/client/quantity_dialog.cpp` `render_contents` | `\"1 - \"` | the quantity picker's range hint |\n\nNot changed in w3c2 because moving them means new `data/lang.json` keys inside `general.hba` (an asset edit,\nand the Workbench MCP was unreachable during the batch). The format-style ones want a single\n`std::vformat` template key each (e.g. `settings.value_resolution = \"{} x {}\"`).\n\nDone when: each is a lang.json key resolved through `lang::get`, with identical English text.\n"
+  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). User-facing text still built from string literals in\nclient code, against the lang.json rule (CLAUDE.md \"No user-facing string literals\"):\n\n| where (as of 2026-09-30) | literal | what the player sees |\n|---|---|---|\n| `src/client/bigmap_dialog.cpp` `render_background` | `\"Map\"` | the big map's banner when the map has no name |\n| `src/client/settings_dialog.cpp` `server_time_text` | `\" UTC\"` | the System tab's server-time read-out suffix |\n| `src/client/settings_dialog.cpp` `info_value` | `\" x \"` | the System tab's resolution read-out |\n| `src/client/settings_catalog.cpp` `resolution_label` | `\" x \"`, `\" (\"`, `\")\"` | the resolution dropdown options |\n| `src/client/quantity_dialog.cpp` `render_contents` | `\"1 - \"` | the quantity picker's range hint |\n\nNot changed in w3c2 because moving them means new `data/lang.json` keys inside `general.hba` (an asset edit,\nand the Workbench MCP was unreachable during the batch). The format-style ones want a single\n`std::vformat` template key each (e.g. `settings.value_resolution = \"{} x {}\"`).\n\nDone when: each is a lang.json key resolved through `lang::get`, with identical English text.\n\nDone 2026-10-05 (cleanup batch 1): see dev-changelog; client Debug + Release ClCompile clean; screens checked live (cl1-cl9 shots).\n"
 }

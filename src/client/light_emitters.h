@@ -94,10 +94,12 @@ namespace hb::client::light_emitters
 	// The lights of an object display, or nullptr when it carries none.
 	[[nodiscard]] const object_lights* find(std::uint16_t display_id);
 
-	// The lights of a ground-tile id (wall/torch art baked into blocking tiles), or nullptr.
+	// The lights of a ground-tile id (wall/torch art baked into blocking tiles), or nullptr. No caller yet: the
+	// tile entries are authored and loaded, but the map loader does not query them (tile lights are not wired).
 	[[nodiscard]] const object_lights* find_tile(std::uint16_t tile_id);
 
-	// True when at least one tile id carries lights - lets the map loader skip its grid scan entirely.
+	// True when at least one tile id carries lights - lets the map loader skip its grid scan entirely. No caller
+	// yet, for the same reason as find_tile.
 	[[nodiscard]] bool any_tile_lights();
 
 	[[nodiscard]] std::size_t size();

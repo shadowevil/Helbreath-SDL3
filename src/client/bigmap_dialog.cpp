@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "content_box.h" // draw_three_slice_h - the name banner
 #include "font.h"
+#include "lang.h"
 #include "minimap.h"
 #include "screen.h"
 #include "sprite.h"
@@ -140,7 +141,8 @@ namespace hb::client
 		}
 		chrome.draw_scaled(target, ui_widgets::bigmap_panel, m_panel);
 
-		draw_header_banner(target, ctx, m_map_name.empty() ? std::string("Map") : m_map_name);
+		draw_header_banner(target, ctx,
+		                   m_map_name.empty() ? std::string(lang::get("world.bigmap_unnamed_title")) : m_map_name);
 		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(m_close_state);
 		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
 	}

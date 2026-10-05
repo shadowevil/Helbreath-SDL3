@@ -803,11 +803,6 @@ namespace hb::client
 		m_factories.insert_or_assign(id, std::move(factory));
 	}
 
-	bool dialog_manager::is_registered(dialog_id id) const
-	{
-		return m_factories.contains(id);
-	}
-
 	void dialog_manager::open(dialog_id id)
 	{
 		const auto it = m_factories.find(id);

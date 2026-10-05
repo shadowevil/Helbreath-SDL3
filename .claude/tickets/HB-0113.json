@@ -1,7 +1,7 @@
 {
   "id": "HB-0113",
   "summary": "Unused, unexplained client symbols: note or remove",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T21:26:23Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). By the project rule - **unused AND explained = it stays; unused\nwith NO explanation = a finding** - each of these wants a one-line note or a removal.\n\n### Still present, still no caller (2026-09-29)\n- `entry_level_dy` (`character_select_screen.h:114`)\n- `creature_name_color` (`in_game_screen.h:227`)\n- `parchment_ink`, `parchment_value_ink` (`ui_colors.h:30-31`, under a generic \"REMAKE\" comment)\n- `item_catalog::get_by_model` (`item_catalog.h:69`, `.cpp:260`)\n- `map_environment::listed_count` (`map_environment.h:40`, `.cpp:113`)\n- `dialog_manager::is_registered` (`dialog.h:379`, `.cpp:703`)\n- `light_emitters::find_tile` (`light_emitters.h:98`, `.cpp:176`)\n- `light_emitters::any_tile_lights` (`light_emitters.h:101`, `.cpp:183`)\n- `sound_manager::device_ready` (`sound_manager.h:104`, `.cpp:957`)\n\nAlready gone: `male_sex`, `chat_picker_pad_right`, `sound_bindings::creature_count` / `event_count`.\n"
+  "body": "From `cleanup_backlog.md` 4f (2026-09-08 review). By the project rule - **unused AND explained = it stays; unused\nwith NO explanation = a finding** - each of these wants a one-line note or a removal.\n\n### Still present, still no caller (2026-09-29)\n- `entry_level_dy` (`character_select_screen.h:114`)\n- `creature_name_color` (`in_game_screen.h:227`)\n- `parchment_ink`, `parchment_value_ink` (`ui_colors.h:30-31`, under a generic \"REMAKE\" comment)\n- `item_catalog::get_by_model` (`item_catalog.h:69`, `.cpp:260`)\n- `map_environment::listed_count` (`map_environment.h:40`, `.cpp:113`)\n- `dialog_manager::is_registered` (`dialog.h:379`, `.cpp:703`)\n- `light_emitters::find_tile` (`light_emitters.h:98`, `.cpp:176`)\n- `light_emitters::any_tile_lights` (`light_emitters.h:101`, `.cpp:183`)\n- `sound_manager::device_ready` (`sound_manager.h:104`, `.cpp:957`)\n\nAlready gone: `male_sex`, `chat_picker_pad_right`, `sound_bindings::creature_count` / `event_count`.\n\nDone 2026-10-05 (cleanup batch 1): see dev-changelog; client Debug + Release ClCompile clean; screens checked live (cl1-cl9 shots).\n"
 }

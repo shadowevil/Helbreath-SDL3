@@ -251,7 +251,6 @@ namespace hb::client
 		static constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
 
 		// creature name labels + floating damage numbers (combat feedback overlay)
-		static constexpr color creature_name_color{226, 226, 210, 255};
 		// near-opaque black so the label reads over any background
 		static constexpr color creature_name_shadow{0, 0, 0, 240};
 		// gap from the feet down to the nameplate (drawn below the entity)
@@ -714,9 +713,7 @@ namespace hb::client
 		// Normalised to the emitter's pool centre, so only shape, distance and intensity decide it.
 		static constexpr double lamp_shadow_authority = 1.0;
 
-		// "Throws everywhere": the cone angle of a fitting with no projection cone.
-		static constexpr double full_circle_degrees = 360.0;
-		static constexpr double half_circle_degrees = 180.0; // pi radians
+		// "Throws everywhere" is a cone of full_circle_degrees (angles.h): a fitting with no projection cone.
 		// The narrowest cone edge a claim ramps over, which keeps that ramp's divisor off zero.
 		static constexpr double min_cone_edge_radians = 1e-6;
 

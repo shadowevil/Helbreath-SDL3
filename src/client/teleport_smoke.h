@@ -321,8 +321,6 @@ namespace hb::client
 		static constexpr double min_noise_tiles = 0.25;
 		static constexpr double max_mote_cap = 1000.0;
 		static constexpr double min_stage_seconds = 0.1;
-		static constexpr double degrees_per_half_turn = 180.0;
-		static constexpr double full_turn_radians = 6.283185307179586;
 		// a hitch never advances the motes further than this in one step, so a stall cannot burst-spawn a swarm
 		static constexpr double max_step_seconds = 0.1;
 		// a tile key: x in the high half, y in the low 16 bits (tiles fit in 16 bits)

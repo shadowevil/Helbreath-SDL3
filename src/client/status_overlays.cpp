@@ -1,6 +1,7 @@
 #include "status_overlays.h"
 
 #include "asset_archives.h"
+#include "angles.h"
 #include "light_emitters.h" // flame_flicker_max - a status light breathes within the lamps' own ceiling
 
 #include "shared/util/log.h"
@@ -12,7 +13,6 @@
 #include <array>
 #include <cstdint>
 #include <format>
-#include <numbers>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -141,7 +141,6 @@ namespace hb::client
 			constexpr double min_static_flicker_ms = 20.0;
 			constexpr double max_static_flicker_ms = 2000.0;
 			constexpr double min_static_duty = 0.05;
-			constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
 
 			constexpr std::string_view group = "static";
 			if (!block.is_object())

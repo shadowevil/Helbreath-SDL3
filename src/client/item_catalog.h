@@ -55,12 +55,11 @@ namespace hb::client::item_catalog
 		static constexpr int female_sex_index = 1;
 	};
 
-	// the loaded catalog: every display, indexed by display_id and by model
+	// the loaded catalog: every display, indexed by display_id
 	struct catalog_store
 	{
 		std::vector<item_display> displays;
 		std::unordered_map<int, std::size_t> by_id;
-		std::unordered_map<std::string, std::size_t> by_model; // first display referencing a model
 	};
 
 	// false only when items.json is missing or unparseable (fatal at boot)
@@ -74,7 +73,6 @@ namespace hb::client::item_catalog
 	[[nodiscard]] bool verify(const asset_archives& archives);
 
 	[[nodiscard]] const item_display* get(int display_id);
-	[[nodiscard]] const item_display* get_by_model(std::string_view model);
 	[[nodiscard]] std::size_t size();
 
 	// the pack icon or (equip_view) the paper-doll overlay frame for a wearer sex, or no_frame; the one

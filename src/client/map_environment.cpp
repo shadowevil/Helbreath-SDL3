@@ -110,9 +110,4 @@ namespace hb::client::map_environment
 		return found != data.by_map.end() ? found->second : map_light::cycle;
 	}
 
-	std::size_t listed_count()
-	{
-		return store().by_map.size();
-	}
-
 } // namespace hb::client::map_environment

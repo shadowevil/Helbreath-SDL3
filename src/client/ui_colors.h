@@ -34,10 +34,6 @@ namespace hb::client::ui_colors
 	// ORIGINAL: character-select slot text (Game.cpp::UpdateScreen_OnSelectCharacter).
 	inline constexpr color charselect_text{51, 0, 51, 255};
 
-	// REMAKE: dark inks for form text on the parchment/stone dialog art (character creation, password form).
-	inline constexpr color parchment_ink{5, 5, 5, 255};
-	inline constexpr color parchment_value_ink{25, 35, 25, 255};
-
 	// REMAKE: the dropdown's flat dark field. The closed box keeps a little of the panel behind it; the open option
 	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
 	inline constexpr color dropdown_field_fill{18, 16, 14, 215};

@@ -433,7 +433,8 @@ namespace hb::client
 		const std::time_t when = static_cast<std::time_t>(ctx.session.server_unix_seconds) + elapsed;
 		std::tm utc{};
 		gmtime_s(&utc, &when);
-		return std::format("{:02}:{:02}:{:02} UTC", utc.tm_hour, utc.tm_min, utc.tm_sec);
+		return std::vformat(lang::get("settings.value_server_time"),
+		                    std::make_format_args(utc.tm_hour, utc.tm_min, utc.tm_sec));
 	}
 
 	std::string settings_dialog::info_value(settings_catalog::setting_id which, screen_context& ctx,
@@ -446,7 +447,8 @@ namespace hb::client
 		case settings_catalog::setting_id::info_ping: return ping;
 		case settings_catalog::setting_id::info_renderer: return std::string(ctx.target.get_backend_name());
 		case settings_catalog::setting_id::info_resolution:
-			return std::to_string(ctx.graphics.output_width) + " x " + std::to_string(ctx.graphics.output_height);
+			return std::vformat(lang::get("settings.value_resolution"),
+			                    std::make_format_args(ctx.graphics.output_width, ctx.graphics.output_height));
 		case settings_catalog::setting_id::info_window:
 			return std::string(lang::get(ctx.graphics.mode == window_mode::windowed ? "settings.value_windowed"
 			                                                                        : "settings.value_borderless"));

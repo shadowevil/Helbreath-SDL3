@@ -108,7 +108,7 @@ namespace hb::client::settings_catalog
 					}
 				}
 			}
-			return std::format("{} x {} ({})", width, height, tag);
+			return std::vformat(lang::get("settings.value_resolution_ratio"), std::make_format_args(width, height, tag));
 		}
 
 		std::vector<std::string> resolution_option_texts(const runtime_options& display)

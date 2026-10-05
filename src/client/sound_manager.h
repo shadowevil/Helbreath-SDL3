@@ -105,7 +105,8 @@ namespace hb::client
 		// voice and all future ones. The settings Sound tab calls this on any change (live apply).
 		void apply_settings(const sound_settings& settings);
 
-		// False when running silent (no device / init failure); play calls no-op.
+		// False when running silent (no device / init failure); play calls no-op. No caller yet: kept as the one
+		// query a "no audio device" notice or the bridge state would read.
 		[[nodiscard]] bool device_ready() const;
 
 #ifdef DEF_CLAUDE_TESTING

@@ -1900,18 +1900,9 @@ namespace hb::client
 	void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
 	                                        int dest_y, const color& tint)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-		                    static_cast<float>(source.width), static_cast<float>(source.height)};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
+		                     static_cast<float>(source.height)};
+		draw_blended(source_texture, source, dest, tint, tint.a, true, SDL_BLENDMODE_ADD);
 	}
 
 	void sdl_renderer::draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
@@ -1924,29 +1915,13 @@ namespace hb::client
 			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
 			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
 		}
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_sub_blend)))
+		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
+		                     static_cast<float>(source.height)};
+		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, m_sub_blend))
 		{
 			// draw nothing: falling back to BLEND would stamp a flat silhouette over the art
-			if (!m_sub_blend_unsupported)
-			{
-				m_sub_blend_unsupported = true;
-				log::warning("subtractive blend unsupported by '{}'; a status model's down-shift is skipped",
-				             get_backend_name());
-			}
-			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
-			return;
+			warn_blend_unsupported(m_sub_blend_unsupported, "subtractive", "a status model's down-shift is skipped");
 		}
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-		                    static_cast<float>(source.width), static_cast<float>(source.height)};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
 	void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
@@ -1968,17 +1943,9 @@ namespace hb::client
 	                                               float dest_x, float dest_y, float dest_width,
 	                                               float dest_height, const color& tint, bool snap)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // glowing text smooth; HD chrome snaps
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		// glowing text smooth; HD chrome snaps
+		draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint, tint.a, snap,
+		             SDL_BLENDMODE_ADD);
 	}
 
 	void sdl_renderer::draw_tinted_scaled_max(const texture& source_texture, const rect& source,
@@ -1992,58 +1959,59 @@ namespace hb::client
 			    SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM, SDL_BLENDFACTOR_ONE,
 			    SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM));
 		}
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_max_blend)))
+		if (!draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint,
+		                  channel_max, false, m_max_blend))
 		{
 			// no MIN/MAX blends (the software renderer): degrade to additive rather than stamp opaquely
-			if (!m_max_blend_unsupported)
-			{
-				m_max_blend_unsupported = true;
-				log::warning("lighten blend unsupported by '{}'; light pools fall back to additive",
-				             get_backend_name());
-			}
+			warn_blend_unsupported(m_max_blend_unsupported, "lighten", "light pools fall back to additive");
 			draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
 			                            color{tint.r, tint.g, tint.b, channel_max});
-			return;
 		}
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, channel_max);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
 	void sdl_renderer::draw_tinted_scaled_screen(const texture& source_texture, const rect& source,
 	                                             float dest_x, float dest_y, float dest_width,
 	                                             float dest_height, const color& tint)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(screen_blend_mode())))
+		if (!draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint,
+		                  channel_max, false, screen_blend_mode()))
 		{
 			// no custom blends (the software renderer): degrade to additive rather than stamp opaquely
-			if (!m_screen_blend_unsupported)
-			{
-				m_screen_blend_unsupported = true;
-				log::warning("screen blend unsupported by '{}'; screen overlays fall back to additive",
-				             get_backend_name());
-			}
+			warn_blend_unsupported(m_screen_blend_unsupported, "screen", "screen overlays fall back to additive");
 			draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
 			                            color{tint.r, tint.g, tint.b, channel_max});
-			return;
+		}
+	}
+
+	bool sdl_renderer::draw_blended(const texture& source_texture, const rect& source, const SDL_FRect& dest,
+	                                const color& tint, std::uint8_t alpha_mod, bool snap, std::uint32_t blend)
+	{
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(blend)))
+		{
+			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+			return false;
 		}
 		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, channel_max);
+		SDL_SetTextureAlphaMod(native, alpha_mod);
 		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+		SDL_FRect dest_rect = dest;
+		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		return true;
+	}
+
+	void sdl_renderer::warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence)
+	{
+		if (flag)
+		{
+			return;
+		}
+		flag = true; // once: the latch stops every later draw logging again
+		log::warning("{} blend unsupported by '{}'; {}", blend_name, get_backend_name(), consequence);
 	}
 
 	std::uint32_t sdl_renderer::screen_blend_mode()
