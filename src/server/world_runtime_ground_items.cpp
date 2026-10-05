@@ -112,8 +112,7 @@ namespace hb::server
 			item.instance_id = static_cast<std::uint32_t>(as_int64(row.cell(ground_instance_id_at)));
 			item.item_id = static_cast<int>(as_int64(row.cell(item_id_at)));
 			const std::int64_t map_id = as_int64(row.cell(map_id_at));
-			const std::string* map_name = m_maps.name_of(map_id);
-			if (map_name == nullptr)
+			if (m_maps.name_of(map_id) == nullptr)
 			{
 				// defence in depth like the unknown item below: the ground_items key to maps removes such rows first
 				log::warning("ground item {}: unknown map id {} (removed)", item.instance_id, map_id);
@@ -121,7 +120,7 @@ namespace hb::server
 				++removed;
 				continue;
 			}
-			item.map_name = *map_name;
+			item.map_id = map_id;
 			item.x = static_cast<int>(as_int64(row.cell(x_at)));
 			item.y = static_cast<int>(as_int64(row.cell(y_at)));
 			item.z = static_cast<int>(as_int64(row.cell(z_at)));
@@ -185,7 +184,7 @@ namespace hb::server
 		in_range_ids.reserve(m_ground_items.size());
 		for (const ground_item& item : m_ground_items)
 		{
-			if (item.map_name != observer.map_name)
+			if (item.map_id != observer.map_id)
 			{
 				continue;
 			}
@@ -253,7 +252,7 @@ namespace hb::server
 		}
 	}
 
-	std::uint32_t world_runtime::spawn_ground_item(const std::string& map_name, int x, int y,
+	std::uint32_t world_runtime::spawn_ground_item(std::int64_t map_id, int x, int y,
 	                                               const item_definition& def, int quantity,
 	                                               std::optional<int> durability,
 	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit)
@@ -264,7 +263,7 @@ namespace hb::server
 		int top_z = -1;
 		for (const ground_item& existing : m_ground_items)
 		{
-			if (existing.map_name == map_name && existing.x == x && existing.y == y)
+			if (existing.map_id == map_id && existing.x == x && existing.y == y)
 			{
 				++on_tile;
 				top_z = std::max(top_z, existing.z);
@@ -274,10 +273,9 @@ namespace hb::server
 		{
 			return 0;
 		}
-		const std::optional<std::int64_t> map_id = m_maps.id_of(map_name);
-		if (!map_id.has_value())
+		if (m_maps.name_of(map_id) == nullptr)
 		{
-			log::error("ground item not placed: map '{}' has no hb_world id", map_name);
+			log::error("ground item not placed: map id {} is not in hb_world", map_id);
 			return 0;
 		}
 
@@ -290,7 +288,7 @@ namespace hb::server
 		item.item_id = def.id;
 		item.display_id = def.display_id;
 		item.item_name = def.item_name;
-		item.map_name = map_name;
+		item.map_id = map_id;
 		item.x = x;
 		item.y = y;
 		item.z = top_z + 1; // the new top of the tile's stack
@@ -313,7 +311,7 @@ namespace hb::server
 		}
 		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id),
 		                                     {{"item_id", static_cast<std::int64_t>(item.item_id)},
-		                                      {"map_id", *map_id},
+		                                      {"map_id", map_id},
 		                                      {"x", static_cast<std::int64_t>(item.x)},
 		                                      {"y", static_cast<std::int64_t>(item.y)},
 		                                      {"z", static_cast<std::int64_t>(item.z)},
@@ -329,7 +327,7 @@ namespace hb::server
 		// stream it to every observer in range on that map (the placer included) by reconciling their sets
 		for (client_session& observer : m_clients)
 		{
-			if (observer.entered && observer.map_name == map_name)
+			if (observer.entered && observer.map_id == map_id)
 			{
 				stream_ground_items(observer);
 			}
@@ -378,7 +376,7 @@ namespace hb::server
 		// Place first, then take it from the bag, so a full tile never destroys it. Wear travels with the
 		// instance, so the ground cannot launder a broken item. The ground row and the bag change are one unit.
 		write_unit unit = atomic_unit(unit_drop);
-		const std::uint32_t placed = spawn_ground_item(session.map_name, dx, dy, *def, drop_qty,
+		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
 		                                               session.character_id, unit);
 		if (placed == 0)
@@ -396,7 +394,7 @@ namespace hb::server
 			broadcast_equipment_change(session); // it left the worn set: observers drop the on-character overlay
 		}
 		log::info("ground items: character {} dropped {}x item guid {} at {} ({},{}) instance {} (kept {})",
-		          session.character_id, drop_qty, request.guid, session.map_name, dx, dy, placed,
+		          session.character_id, drop_qty, request.guid, m_maps.label_of(session.map_id), dx, dy, placed,
 		          drop_all ? 0 : quantity_local - drop_qty);
 	}
 
@@ -418,11 +416,11 @@ namespace hb::server
 		// Shared with Possession (#26, a remote pickup) so the two can never disagree; only the own-tile
 		// position and the blocks_pickup gate are hand-pickup specific.
 		std::string detail;
-		static_cast<void>(take_top_ground_item(session, session.map_name, session.entity.tile_x(),
+		static_cast<void>(take_top_ground_item(session, session.map_id, session.entity.tile_x(),
 		                                       session.entity.tile_y(), true, detail));
 	}
 
-	bool world_runtime::take_top_ground_item(client_session& session, const std::string& map_name, int x,
+	bool world_runtime::take_top_ground_item(client_session& session, std::int64_t map_id, int x,
 	                                         int y, bool enforce_owner_window, std::string& detail)
 	{
 		namespace game = hb::shared::game;
@@ -433,7 +431,7 @@ namespace hb::server
 		ground_item* top = nullptr;
 		for (ground_item& item : m_ground_items)
 		{
-			if (item.map_name == map_name && item.x == px && item.y == py &&
+			if (item.map_id == map_id && item.x == px && item.y == py &&
 			    (top == nullptr || item.z > top->z))
 			{
 				top = &item;
@@ -504,7 +502,7 @@ namespace hb::server
 			// The smaller stack is shown again under its own id: the appear carries the quantity.
 			for (client_session& observer : m_clients)
 			{
-				if (observer.entered && observer.map_name == map_name)
+				if (observer.entered && observer.map_id == map_id)
 				{
 					stream_ground_items(observer);
 				}
@@ -518,7 +516,7 @@ namespace hb::server
 		                     intake.slots, left);
 		log::info("ground items: character {} picked up {}x ground item {} at {} ({},{}) ({} merged, {} in {} "
 		          "new stack(s), {} left on the ground)",
-		          session.character_id, taken, ground_id, map_name, px, py, intake.topped_up,
+		          session.character_id, taken, ground_id, m_maps.label_of(map_id), px, py, intake.topped_up,
 		          taken - intake.topped_up, intake.slots, left);
 		return true;
 	}

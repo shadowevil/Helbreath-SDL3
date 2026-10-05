@@ -627,7 +627,7 @@ namespace hb::server
 				continue;
 			}
 			occupants.clear();
-			collect_tile_occupants(caster.map_name, tiles.front().x, tiles.front().y, now, occupants);
+			collect_tile_occupants(caster.map_id, tiles.front().x, tiles.front().y, now, occupants);
 
 			// Refused only when EVERY reachable occupant is blocked: an empty tile is a legal cast (0064), and one
 			// unwarded occupant of a straddled tile (4.4b) still gives the cast somewhere to land.

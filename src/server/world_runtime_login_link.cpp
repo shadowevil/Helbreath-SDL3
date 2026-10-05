@@ -59,15 +59,14 @@ namespace hb::server
 		}
 
 		// Stored position, falling back to the starting map's initial point when absent.
-		std::string map_name{hb::shared::game::starting_map_name};
+		std::int64_t map_id = m_starting_map_id;
 		int x = hb::shared::game::position_use_initial_point;
 		int y = hb::shared::game::position_use_initial_point;
 		int direction = hb::shared::game::default_spawn_direction;
 		if (loaded.position.has_value())
 		{
 			const stored_position& position = *loaded.position;
-			const std::string* stored_map = m_maps.name_of(position.map_id);
-			if (stored_map == nullptr)
+			if (m_maps.name_of(position.map_id) == nullptr)
 			{
 				// the character_position key to maps makes this unreachable; never guess a map if it happens
 				log::warning("preload rejected: character {} stands on map id {}, which hb_world lacks",
@@ -75,13 +74,13 @@ namespace hb::server
 				response.result = preload_result::position_invalid;
 				return response;
 			}
-			map_name = *stored_map;
+			map_id = position.map_id;
 			x = static_cast<int>(position.x);
 			y = static_cast<int>(position.y);
 			direction = static_cast<int>(position.direction);
 		}
 
-		const auto spawn = m_maps.resolve_spawn(map_name, x, y, direction);
+		const auto spawn = m_maps.resolve_spawn(map_id, x, y, direction);
 		if (!spawn.has_value())
 		{
 			response.result = preload_result::position_invalid;
@@ -98,7 +97,8 @@ namespace hb::server
 
 		log::info("preload reserved: '{}' (id {}) at ({},{}) on '{}' [ticket {}] - {} item(s), {} spell(s), {} "
 		          "buy-back row(s), read in {:.1f} ms after {:.1f} ms queued",
-		          request.character_name, request.character_id, spawn->x, spawn->y, map_name, request.ticket,
+		          request.character_name, request.character_id, spawn->x, spawn->y, m_maps.label_of(map_id),
+		          request.ticket,
 		          loaded.items.size(), loaded.spells.size(), loaded.buyback.size(), loaded.read_milliseconds,
 		          loaded.queued_milliseconds);
 		pending_entry entry;
@@ -106,7 +106,7 @@ namespace hb::server
 		entry.account_id = static_cast<std::int64_t>(request.account_id);
 		entry.character_id = static_cast<std::int64_t>(request.character_id);
 		entry.character_name = request.character_name;
-		entry.map_name = map_name;
+		entry.map_id = map_id;
 		entry.spawn = *spawn;
 		entry.deadline_seconds = now + hb::shared::net::preload_claim_timeout_seconds;
 		entry.character = std::move(loaded);

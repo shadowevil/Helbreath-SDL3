@@ -210,7 +210,7 @@ namespace hb::server
 		for (const ground_field_cell& cell : m_ground_field_cells)
 		{
 			const ground_field* field = find_ground_field(cell.field_id);
-			if (field == nullptr || field->map_name != observer.map_name)
+			if (field == nullptr || field->map_id != observer.map_id)
 			{
 				continue;
 			}
@@ -262,7 +262,7 @@ namespace hb::server
 			             spell.spell_name, cast_id, outcome.field_outcome_set_id);
 			return 0;
 		}
-		const game::map_data* map = m_maps.map_of(caster.map_name);
+		const game::map_data* map = m_maps.map_of(caster.map_id);
 		if (map == nullptr)
 		{
 			note = " | field NOT PLACED - no map";
@@ -322,7 +322,7 @@ namespace hb::server
 			log::info("fields: '{}' cast {} by {} at ({},{}) on '{}' placed NOTHING - every one of its {} "
 			          "cell(s) was refused ({} off-map, {} not passable, {} no-damage). The mana is spent and "
 			          "the cast does nothing, which is the 1999 behaviour",
-			          spell.spell_name, cast_id, caster.entity.id(), aim_x, aim_y, caster.map_name,
+			          spell.spell_name, cast_id, caster.entity.id(), aim_x, aim_y, m_maps.label_of(caster.map_id),
 			          offsets.size(), refused_bounds, refused_blocked, refused_nodamage);
 			return 0;
 		}
@@ -335,7 +335,7 @@ namespace hb::server
 			{
 				const ground_field_cell& existing = m_ground_field_cells[i];
 				const ground_field* owner = find_ground_field(existing.field_id);
-				if (owner == nullptr || owner->map_name != caster.map_name ||
+				if (owner == nullptr || owner->map_id != caster.map_id ||
 				    !same_field_slot(owner->field_group, existing.x, existing.y, outcome.field_group, tile.x,
 				                     tile.y))
 				{
@@ -358,7 +358,7 @@ namespace hb::server
 		// The durable caster identity: a relog must not grant a pass through their own fire.
 		field.caster_character_id = caster.character_id;
 		field.cast_id = cast_id;
-		field.map_name = caster.map_name;
+		field.map_id = caster.map_id;
 		field.spell_id = spell.id;
 		field.spell_name = spell.spell_name;
 		field.element = spell.element;
@@ -397,7 +397,7 @@ namespace hb::server
 		// Stream to every observer on the map, the placer included (as spawn_ground_item does).
 		for (client_session& observer : m_clients)
 		{
-			if (observer.entered && observer.map_name == caster.map_name)
+			if (observer.entered && observer.map_id == caster.map_id)
 			{
 				stream_ground_fields(observer);
 			}
@@ -418,7 +418,7 @@ namespace hb::server
 		                   : degenerate_aim ? std::string(" (aim is the caster's own tile)")
 		                                    : std::string());
 		log::debug("fields: placed {} for '{}' cast {} by {} at ({},{}) on '{}'{}", field_id, spell.spell_name,
-		           cast_id, caster.entity.id(), aim_x, aim_y, caster.map_name, note);
+		           cast_id, caster.entity.id(), aim_x, aim_y, m_maps.label_of(caster.map_id), note);
 		return keep.size();
 	}
 
@@ -488,7 +488,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
-		const game::map_data* map = m_maps.map_of(field.map_name);
+		const game::map_data* map = m_maps.map_of(field.map_id);
 		if (map == nullptr)
 		{
 			return;
@@ -538,7 +538,7 @@ namespace hb::server
 				{
 					continue;
 				}
-				collect_tile_occupants(field.map_name, x, y, now, occupants);
+				collect_tile_occupants(field.map_id, x, y, now, occupants);
 				for (const tile_occupancy& who : occupants)
 				{
 					// Occupancy is binary on a field, never the graze (ground_fields.md 5): a field is sampled many
@@ -649,7 +649,7 @@ namespace hb::server
 		{
 			// One line per cell tick that did something; a silent tick writes nothing.
 			log::debug("field tick: {} '{}' cell {} ({},{}) on '{}' | {}{}", field.field_id, field.spell_name,
-			           cell.cell_id, cell.x, cell.y, field.map_name, victim_notes,
+			           cell.cell_id, cell.x, cell.y, m_maps.label_of(field.map_id), victim_notes,
 			           notes_dropped > 0 ? std::format(" (+{} more not shown)", notes_dropped) : std::string());
 		}
 	}

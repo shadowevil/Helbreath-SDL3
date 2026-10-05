@@ -95,19 +95,19 @@ namespace hb::server
 		}
 		// The target, resolved once for every candidate; target_owner_character is non-zero only for a summon.
 		std::int64_t target_owner_character = 0;
-		std::string target_map;
+		std::int64_t target_map = no_map_id;
 		bool target_alive = false;
 		game::combatant_identity foe{};
 		if (const client_session* victim_player = find_session(target_id); victim_player != nullptr)
 		{
 			target_alive = !victim_player->dead;
-			target_map = victim_player->map_name;
+			target_map = victim_player->map_id;
 			foe = game::identity_of_player(victim_player->entity);
 		}
 		else if (const npc* victim_npc = find_npc(target_id); victim_npc != nullptr)
 		{
 			target_alive = !victim_npc->dead;
-			target_map = victim_npc->map_name;
+			target_map = victim_npc->map_id;
 			target_owner_character = victim_npc->summoner_character_id;
 			foe = game::identity_of_creature(victim_npc->entity);
 		}
@@ -134,7 +134,7 @@ namespace hb::server
 				continue;
 			}
 			// Same map as the target (not the owner), or it paths into a wall until it expires.
-			if (summon.map_name != target_map)
+			if (summon.map_id != target_map)
 			{
 				continue;
 			}
@@ -166,7 +166,7 @@ namespace hb::server
 		{
 			return;
 		}
-		const game::map_data* map = m_maps.map_of(owner.map_name);
+		const game::map_data* map = m_maps.map_of(owner.map_id);
 		if (map == nullptr)
 		{
 			return;
@@ -180,7 +180,7 @@ namespace hb::server
 			}
 			npc& summon = *listed;
 			if (summon.dead || summon.summoner_character_id != owner.character_id ||
-			    summon.map_name != owner.map_name || summon.entity.tile_x() != x || summon.entity.tile_y() != y)
+			    summon.map_id != owner.map_id || summon.entity.tile_x() != x || summon.entity.tile_y() != y)
 			{
 				continue;
 			}
@@ -200,7 +200,7 @@ namespace hb::server
 					const int step_x = x + dx;
 					const int step_y = y + dy;
 					if (!map->is_passable(step_x, step_y) ||
-					    tile_occupied(owner.map_name, step_x, step_y, summon.entity.id()))
+					    tile_occupied(owner.map_id, step_x, step_y, summon.entity.id()))
 					{
 						continue;
 					}
@@ -290,7 +290,7 @@ namespace hb::server
 		{
 			return false;
 		}
-		const game::map_data* map = m_maps.map_of(caster.map_name);
+		const game::map_data* map = m_maps.map_of(caster.map_id);
 		if (map == nullptr)
 		{
 			return false; // no map to search: leave the refusal to the resolver, which says so in its note
@@ -300,12 +300,12 @@ namespace hb::server
 		return !find_free_tile_near(
 			caster.entity.tile_x(), caster.entity.tile_y(), m_combat.spells.summon_placement_radius_tiles,
 			[this, map, &caster](int x, int y)
-			{ return map->is_passable(x, y) && !tile_occupied(caster.map_name, x, y, 0); },
+			{ return map->is_passable(x, y) && !tile_occupied(caster.map_id, x, y, 0); },
 			placed_x, placed_y);
 	}
 
 	npc* world_runtime::summon_creature(const client_session& caster, const spell_outcome_def& outcome,
-	                                    const std::string& map_name, double now, std::string& note)
+	                                    std::int64_t map_id, double now, std::string& note)
 	{
 		namespace game = hb::shared::game;
 
@@ -325,10 +325,10 @@ namespace hb::server
 			note = std::format("skip - caster already holds {} summon(s), cap {}", alive, summon_cap);
 			return nullptr;
 		}
-		const game::map_data* map = m_maps.map_of(map_name);
+		const game::map_data* map = m_maps.map_of(map_id);
 		if (map == nullptr)
 		{
-			note = std::format("skip - '{}' is not a loaded map", map_name);
+			note = std::format("skip - '{}' is not a loaded map", m_maps.label_of(map_id));
 			return nullptr;
 		}
 		// Placed on a free tile near the summoner, never the aim tile (user, 2026-09-08): passable (not merely
@@ -337,9 +337,9 @@ namespace hb::server
 		int y = 0;
 		if (!find_free_tile_near(caster.entity.tile_x(), caster.entity.tile_y(),
 		                         m_combat.spells.summon_placement_radius_tiles,
-		                         [this, map, &map_name](int tile_x, int tile_y)
+		                         [this, map, map_id](int tile_x, int tile_y)
 		                         { return map->is_passable(tile_x, tile_y) &&
-		                                  !tile_occupied(map_name, tile_x, tile_y, 0); },
+		                                  !tile_occupied(map_id, tile_x, tile_y, 0); },
 		                         x, y))
 		{
 			// Boxed in: the release gate refuses this, but a tile can fill during the wind-up, so a note, not a notice.
@@ -353,7 +353,7 @@ namespace hb::server
 		creature_spawn_def conjured;
 		conjured.id = 0;
 		conjured.creature_id = tmpl->id;
-		conjured.map_name = map_name;
+		conjured.map_id = map_id;
 		conjured.facing = creature_spawn_def::spawn_facing_random;
 		npc instance = roll_creature(conjured, *tmpl, x, y);
 		// The caster's faction (1999, Game.cpp:19271), or it would attack its summoner; ownership is separate.
@@ -378,7 +378,7 @@ namespace hb::server
 	void world_runtime::bring_summons(const client_session& owner, double now)
 	{
 		namespace game = hb::shared::game;
-		const game::map_data* map = m_maps.map_of(owner.map_name);
+		const game::map_data* map = m_maps.map_of(owner.map_id);
 		if (owner.character_id == 0 || map == nullptr)
 		{
 			return;
@@ -396,16 +396,16 @@ namespace hb::server
 			                         m_combat.spells.summon_placement_radius_tiles,
 			                         [this, map, &owner](int tile_x, int tile_y)
 			                         { return map->is_passable(tile_x, tile_y) &&
-			                                  !tile_occupied(owner.map_name, tile_x, tile_y, 0); },
+			                                  !tile_occupied(owner.map_id, tile_x, tile_y, 0); },
 			                         x, y))
 			{
 				log::debug("summon {} stays on '{}' - no free tile beside its summoner on '{}'", id,
-				           summon->map_name, owner.map_name);
+				           m_maps.label_of(summon->map_id), m_maps.label_of(owner.map_id));
 				continue;
 			}
 			log::debug("summon {} follows character {} from '{}' to '{}' ({},{})", id, owner.character_id,
-			           summon->map_name, owner.map_name, x, y);
-			move_summon_to_owner(m_activity, *summon, owner.map_id, owner.map_name, x, y, now);
+			           m_maps.label_of(summon->map_id), m_maps.label_of(owner.map_id), x, y);
+			move_summon_to_owner(m_activity, *summon, owner.map_id, x, y, now);
 			sync_tile(*summon);
 			// Every observer is reconciled: gone from the map it left, appearing on this one.
 			restream_subject(id);
@@ -420,11 +420,10 @@ namespace hb::server
 		       summon.map_id != owner_map_id;
 	}
 
-	void world_runtime::move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id,
-	                                         const std::string& map_name, int x, int y, double now)
+	void world_runtime::move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id, int x,
+	                                         int y, double now)
 	{
-		activity.change_map(summon, map_id);
-		summon.map_name = map_name;
+		activity.change_map(summon, map_id); // sets summon.map_id
 		summon.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 		summon.entity.start_rest();
 		// It arrives at heel, with nothing carried over from the map it left.

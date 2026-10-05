@@ -20,7 +20,7 @@ namespace hb::server
 		std::int64_t account_id = 0;
 		std::int64_t character_id = 0;
 		std::string character_name;
-		std::string map_name; // resolved spawn map (internal name)
+		std::int64_t map_id = 0; // resolved spawn map (hb_world maps.id)
 		spawn_point spawn;
 		double deadline_seconds = 0.0; // absolute monotonic deadline (loop clock)
 		// The whole character, read by the preload job (db_off_tick P4): the claim restores it with no read.

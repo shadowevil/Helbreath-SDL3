@@ -494,7 +494,7 @@ namespace hb::server
 		const bool target_is_player = target_player != nullptr;
 		const game::entity& target_entity =
 			target_is_player ? static_cast<const game::entity&>(target_player->entity) : target_npc->entity;
-		const std::string& target_map = target_is_player ? target_player->map_name : target_npc->map_name;
+		const std::int64_t target_map = target_is_player ? target_player->map_id : target_npc->map_id;
 		const bool target_dead = target_is_player ? target_player->dead : target_npc->dead;
 		// Defense read before the blow lands, so the armour and shields actually on mitigate it.
 		const int target_defense =
@@ -502,7 +502,7 @@ namespace hb::server
 			                 : std::max(0, target_npc->defense + status_defense_bonus(target_npc->statuses));
 
 		// a corpse is not a target, and neither is anything standing on another map
-		if (target_dead || target_map != session.map_name)
+		if (target_dead || target_map != session.map_id)
 		{
 			return;
 		}
@@ -544,9 +544,9 @@ namespace hb::server
 			               (target_entity.tile_y() < session.entity.tile_y());
 			const int step_x = session.entity.tile_x() + dx;
 			const int step_y = session.entity.tile_y() + dy;
-			const game::map_data* map = m_maps.map_of(session.map_name);
+			const game::map_data* map = m_maps.map_of(session.map_id);
 			if (map == nullptr || !map->is_passable(step_x, step_y) ||
-			    tile_occupied(session.map_name, step_x, step_y, session.entity.id()))
+			    tile_occupied(session.map_id, step_x, step_y, session.entity.id()))
 			{
 				// Lunge tile blocked: snap back as unspecified, never blocked_*, which would license a re-path.
 				hb::shared::net::move_reject snap;
@@ -608,9 +608,9 @@ namespace hb::server
 		const bool peace_attack = request.stance == stance_peace;
 
 		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
-		const game::map_data* attack_map = m_maps.map_of(session.map_name);
+		const game::map_data* attack_map = m_maps.map_of(session.map_id);
 		const bool zone_blocks =
-			!m_maps.damage_allowed(session.map_name) ||
+			!m_maps.damage_allowed(session.map_id) ||
 			(attack_map != nullptr &&
 			 (attack_map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
 			  attack_map->is_nodamage(target_entity.tile_x(), target_entity.tile_y())));

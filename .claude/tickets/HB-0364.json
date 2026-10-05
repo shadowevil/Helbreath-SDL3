@@ -10,12 +10,13 @@
   ],
   "author": "pm",
   "created": "2026-10-05T21:39:13Z",
-  "updated": "2026-10-05T22:05:57Z",
+  "updated": "2026-10-05T22:39:23Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": [
-      "HB-0260"
+      "HB-0260",
+      "HB-0251"
     ]
   },
   "body": "Found by the HB-0260 batch (2026-10-05). CLAUDE.md: \"The true path goes on its own line\".\n- About 150 one-line `case X: return Y;` in client code: window.cpp (34), in_game_screen.cpp (26), character_sheet_dialog.cpp (20), content_cache.cpp (16) and others. Plus 15 in `src/shared/net/cache_service.cpp` (server agent).\n- `shared/game/pathfinding.cpp`'s neighbour table is identical to `direction_delta` (same order N..NW and the same dx/dy). Fold it in, with the server agent's go-ahead, since it is on the server's path hot path; measure Debug and Release.\nMechanical: a dry-run script, reviewed, then a build.\n\n- 2026-10-05: client part done. 136 returns (118 case, 18 default) in 13 files moved to their own line by a script (idempotent); Debug + Release ClCompile clean; smoke OK.\n- Left for the server agent: 15 in `src/shared/net/cache_service.cpp`, and the pathfinding neighbour table vs `direction_delta`.\n"

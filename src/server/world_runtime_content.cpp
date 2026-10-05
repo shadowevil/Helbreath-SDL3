@@ -300,7 +300,7 @@ namespace hb::server
 				// Told again at once when still in range, now with what entity_appeared carries after the reload.
 				if (const npc* body = find_npc(object_id))
 				{
-					stream_to(observer, object_id, body->map_name, body->entity, body->internal_name,
+					stream_to(observer, object_id, body->map_id, body->entity, body->internal_name,
 					          hb::shared::net::entity_kind::creature, body->attack_delay_ms);
 				}
 			}

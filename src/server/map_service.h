@@ -48,21 +48,24 @@ namespace hb::server
 		int stream_radius_tiles = 0;
 	};
 
-	// One hb_world maps row's identity: the integer key the databases store, and the internal name the runtime
-	// is keyed by. Ids are converted to names only at load and save, so no tick pays for a lookup.
+	// The id an unresolved map reference holds: hb_world's maps ids auto-increment from 1, so 0 is never a row.
+	inline constexpr std::int64_t no_map_id = 0;
+
+	// One hb_world maps row's identity: the integer key the runtime and the databases share, and the internal
+	// name, which only loading, log text and the wire read.
 	struct map_identity
 	{
 		std::int64_t id = 0;
 		std::string name;
 	};
 
-	// A teleport tile: stepping onto (x, y) warps the player to dest_map at (dest_x, dest_y); -1/-1 means
-	// the destination's initial spawn point. dest_map is resolved from map_teleports.dest_map_id at load.
+	// A teleport tile: stepping onto (x, y) warps the player to dest_map_id at (dest_x, dest_y); -1/-1 means
+	// the destination's initial spawn point. dest_map_id is map_teleports.dest_map_id, checked against the catalog.
 	struct map_teleport
 	{
 		int x = 0;
 		int y = 0;
-		std::string dest_map;
+		std::int64_t dest_map_id = 0;
 		int dest_x = 0;
 		int dest_y = 0;
 	};
@@ -80,8 +83,10 @@ namespace hb::server
 		// rather than losing it here. nullopt / nullptr when not in hb_world.
 		[[nodiscard]] std::optional<std::int64_t> id_of(std::string_view map_name) const;
 		[[nodiscard]] const std::string* name_of(std::int64_t map_id) const;
+		// The internal name as log text and the wire carry it; unknown_map_label for an id hb_world lacks.
+		[[nodiscard]] std::string_view label_of(std::int64_t map_id) const;
 
-		[[nodiscard]] bool is_active(std::string_view map_name) const;
+		[[nodiscard]] bool is_active(std::int64_t map_id) const;
 
 		// The object-type catalog (hb_world gameobjects), keyed by catalog id; nullptr when the id is not in it.
 		[[nodiscard]] const gameobject_definition* gameobject_of(std::int64_t gameobject_id) const
@@ -112,44 +117,44 @@ namespace hb::server
 		catalog_swap replace_gameobjects(gameobject_catalog fresh);
 		[[nodiscard]] const catalog_swap& last_catalog_swap() const { return m_last_catalog_swap; }
 
-		// The placed object with this server instance id on map_name; nullptr when unknown or on another map.
-		[[nodiscard]] const map_object_instance* object_on(std::string_view map_name, std::uint32_t object_id) const;
+		// The placed object with this server instance id on map_id; nullptr when unknown or on another map.
+		[[nodiscard]] const map_object_instance* object_on(std::int64_t map_id, std::uint32_t object_id) const;
 
 		// Resolves a stored position into a validated spawn (map active/loaded, sentinel x/y resolved to the
 		// map's first initial point, tile in-bounds and not blocked). nullopt (logged) when invalid.
-		[[nodiscard]] std::optional<spawn_point> resolve_spawn(std::string_view map_name, int x, int y,
+		[[nodiscard]] std::optional<spawn_point> resolve_spawn(std::int64_t map_id, int x, int y,
 		                                                       int direction) const;
 
-		[[nodiscard]] const hb::shared::game::map_data* map_of(std::string_view map_name) const;
+		[[nodiscard]] const hb::shared::game::map_data* map_of(std::int64_t map_id) const;
 
 		// Every stored initial spawn point, in point_index order. The world server rolls a random index itself
 		// (the debug recall) - map_service has no rng and its readers are const.
-		[[nodiscard]] std::vector<spawn_point> spawn_points_of(std::string_view map_name) const;
+		[[nodiscard]] std::vector<spawn_point> spawn_points_of(std::int64_t map_id) const;
 
 		// Whether combat damage is permitted anywhere on this map; an unknown/unloaded map reports true.
 		// Per-tile no-damage pads are a separate check (map_data::is_nodamage).
-		[[nodiscard]] bool damage_allowed(std::string_view map_name) const;
+		[[nodiscard]] bool damage_allowed(std::int64_t map_id) const;
 
 		// Every object within radius tiles of (cx, cy), one radius for all. Linear scan for now; a spatial bucket
 		// index is the documented optimization once object counts demand it.
-		void objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
+		void objects_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 		                         std::vector<map_object_instance>& out) const;
 
 		// The objects streamed to a player at (cx, cy): each within its own stream_radius_tiles. Appear and vanish
 		// both read this one answer, so an object cannot flicker at the boundary.
-		void objects_streamed_to(std::string_view map_name, int cx, int cy,
+		void objects_streamed_to(std::int64_t map_id, int cx, int cy,
 		                         std::vector<map_object_instance>& out) const;
 
-		// The teleport tile at (x, y) on map_name, or nullopt if that tile is not a teleport (or the map is
+		// The teleport tile at (x, y) on map_id, or nullopt if that tile is not a teleport (or the map is
 		// not active). The world server calls this on every accepted step to detect a teleport.
-		[[nodiscard]] std::optional<map_teleport> teleport_at(std::string_view map_name, int x, int y) const;
+		[[nodiscard]] std::optional<map_teleport> teleport_at(std::int64_t map_id, int x, int y) const;
 
 		// The distinct destination maps this map's teleports lead to, excluding the map itself. Used to
 		// classify buildings for weather inheritance: exactly one distinct dest is a single door out.
-		[[nodiscard]] std::vector<std::string> dest_maps_of(std::string_view map_name) const;
+		[[nodiscard]] std::vector<std::int64_t> dest_maps_of(std::int64_t map_id) const;
 
 		// The per-player teleport-tile AOI query (the client renders these, e.g. a debug tint).
-		void teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
+		void teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 		                           std::vector<map_teleport>& out) const;
 
 		[[nodiscard]] std::size_t active_count() const { return m_active.size(); }
@@ -184,6 +189,8 @@ namespace hb::server
 		// The world data migration that stores map references as integer ids (the C1 reshape). Older content
 		// names maps in columns the P1 model no longer has, so without it objects and teleports are not served.
 		static constexpr std::string_view required_world_seed = "0003_seed_world_content";
+		// What label_of names an id hb_world lacks: never a real internal name, so a log line cannot mislead.
+		static constexpr std::string_view unknown_map_label = "<unknown map>";
 		// The world data migration that fills gameobject_footprints (HB-0321); named when the self-test skips.
 		static constexpr std::string_view required_footprint_data = "0010_object_footprints";
 
@@ -221,8 +228,12 @@ namespace hb::server
 		[[nodiscard]] static bool same_object_blocking(const std::vector<std::uint8_t>& before,
 		                                               const std::vector<std::uint8_t>& after);
 
-		// Indexes every loaded map's objects by instance id, once all maps are in m_active (whose values never move).
+		// Indexes every loaded map by id and its objects by instance id, once all maps are in m_active (whose values
+		// never move).
 		void index_map_objects();
+
+		// The active map with this id, or nullptr: the one lookup every runtime query goes through.
+		[[nodiscard]] const loaded_map* active_of(std::int64_t map_id) const;
 
 		// hb_world gameobject_spawns rows for the map; each gameobject_id resolves through the catalog to the
 		// display_id streamed to clients, and each placement gets a server instance id. A spawn whose catalog id
@@ -242,7 +253,9 @@ namespace hb::server
 
 		static int as_int(const hb::shared::db::value& column);
 
+		// Keyed by name for its ORDER alone (load, the catalog sweeps and loaded_maps() walk it); looked up by id.
 		std::map<std::string, loaded_map, std::less<>> m_active;
+		std::unordered_map<std::int64_t, const loaded_map*> m_active_by_id; // into m_active, built by index_map_objects
 		std::unordered_map<std::int64_t, std::string> m_name_by_id;  // every maps row
 		std::map<std::string, std::int64_t, std::less<>> m_id_by_name; // every maps row
 		gameobject_catalog m_gameobjects; // every gameobjects row, with its rules, dialog and footprint
@@ -250,7 +263,7 @@ namespace hb::server
 		// A placed object found by its instance id: the map it is on, and the object inside that map's vector.
 		struct object_ref
 		{
-			const std::string* map_name = nullptr;
+			std::int64_t map_id = 0;
 			const map_object_instance* object = nullptr;
 		};
 		std::unordered_map<std::uint32_t, object_ref> m_objects_by_id;

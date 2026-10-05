@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 namespace hb::server
@@ -64,13 +65,13 @@ namespace hb::server
 			m_templates.emplace(tmpl.id, std::move(tmpl));
 		}
 
-		// resolve each spawn's map_id to the map's internal_name once (live instances are keyed by name)
-		std::unordered_map<int, std::string> map_name_of;
-		const hb::shared::db::row_set maps_rows = m_report.read(world, "maps", {"id", "internal_name"}, {});
+		// every map id hb_world holds, so a spawn on an unknown map is refused here rather than at its first roll
+		std::unordered_set<std::int64_t> known_map_ids;
+		const hb::shared::db::row_set maps_rows = m_report.read(world, "maps", {"id"}, {});
 		const named_columns maps_columns(maps_rows);
 		for (const hb::shared::db::row_set::row_view row : maps_rows)
 		{
-			map_name_of.emplace(static_cast<int>(maps_columns.integer(row, "id")), maps_columns.text(row, "internal_name"));
+			known_map_ids.insert(maps_columns.integer(row, "id"));
 		}
 
 		const hb::shared::db::row_set creature_spawns_rows =
@@ -88,14 +89,13 @@ namespace hb::server
 				             spawn.creature_id);
 				continue;
 			}
-			const int map_id = static_cast<int>(creature_spawns_columns.integer(row, "map_id"));
-			const auto map_found = map_name_of.find(map_id);
-			if (map_found == map_name_of.end())
+			const std::int64_t map_id = creature_spawns_columns.integer(row, "map_id");
+			if (!known_map_ids.contains(map_id))
 			{
 				m_report.fault("creature spawn {}: unknown map_id {} (skipped)", spawn.id, map_id);
 				continue;
 			}
-			spawn.map_name = map_found->second;
+			spawn.map_id = map_id;
 			spawn.point_x = static_cast<int>(creature_spawns_columns.integer(row, "point_x"));
 			spawn.point_y = static_cast<int>(creature_spawns_columns.integer(row, "point_y"));
 			spawn.range_x = static_cast<int>(creature_spawns_columns.integer(row, "range_x"));

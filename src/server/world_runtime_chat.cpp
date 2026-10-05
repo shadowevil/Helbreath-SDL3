@@ -222,7 +222,7 @@ namespace hb::server
 		entry.character = session.name;
 		entry.side = session.entity.get_faction();
 		entry.channel = channel;
-		entry.map = session.map_name;
+		entry.map = std::string(m_maps.label_of(session.map_id));
 		entry.x = session.entity.tile_x();
 		entry.y = session.entity.tile_y();
 		entry.text = std::string(text);

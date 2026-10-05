@@ -34,7 +34,7 @@ namespace hb::server
 				break;
 			}
 			m_clients.push_back(client_session{hb::shared::net::connection(std::move(incoming)), false, 0, 0,
-			                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
+			                                   std::string{}, hb::shared::game::player{}, 0.0});
 			// stamps the fixed pre-entry deadline now, not at its 0.0 default - see client_session::
 			// accepted_at_seconds and world_enter_deadline_seconds.
 			m_clients.back().accepted_at_seconds = m_now_seconds;
@@ -60,23 +60,24 @@ namespace hb::server
 
 		// Occupancy is re-checked at CLAIM time: preload validates terrain only, so two entries could claim one
 		// tile. Same rule as a move (tile_occupied); same-tick claims resolve in processing order.
-		const std::string& enter_map_name = claimed->map_name;
-		const hb::shared::game::map_data* enter_map = m_maps.map_of(enter_map_name);
+		const std::int64_t enter_map_id = claimed->map_id;
+		const hb::shared::game::map_data* enter_map = m_maps.map_of(enter_map_id);
 		int land_x = claimed->spawn.x;
 		int land_y = claimed->spawn.y;
 		const bool landed =
 			enter_map != nullptr &&
 			resolve_landing_tile(
 				claimed->spawn.x, claimed->spawn.y, tile_recovery_radius_tiles,
-				[this, enter_map, &enter_map_name](int x, int y)
-				{ return enter_map->is_passable(x, y) && !tile_occupied(enter_map_name, x, y, 0); },
+				[this, enter_map, enter_map_id](int x, int y)
+				{ return enter_map->is_passable(x, y) && !tile_occupied(enter_map_id, x, y, 0); },
 				land_x, land_y);
 		if (!landed)
 		{
 			// No result value means "tile taken" (adding one is a wire change), so this is server_error.
 			log::warning("world enter rejected: no free tile within {} of ({},{}) on '{}' for character {} "
 			             "('{}')",
-			             tile_recovery_radius_tiles, claimed->spawn.x, claimed->spawn.y, claimed->map_name,
+			             tile_recovery_radius_tiles, claimed->spawn.x, claimed->spawn.y,
+			             m_maps.label_of(claimed->map_id),
 			             claimed->character_id, claimed->character_name);
 			response.result = world_enter_result::server_error;
 			return response;
@@ -85,7 +86,7 @@ namespace hb::server
 		{
 			log::info("world enter: ({},{}) on '{}' was occupied - landed character {} ('{}') at ({},{}) "
 			          "instead",
-			          claimed->spawn.x, claimed->spawn.y, claimed->map_name, claimed->character_id,
+			          claimed->spawn.x, claimed->spawn.y, m_maps.label_of(claimed->map_id), claimed->character_id,
 			          claimed->character_name, land_x, land_y);
 			claimed->spawn.x = land_x;
 			claimed->spawn.y = land_y;
@@ -148,8 +149,7 @@ namespace hb::server
 		session.character_id = claimed->character_id;
 		session.account_id = claimed->account_id;
 		session.name = name;
-		session.map_name = claimed->map_name;
-		session.map_id = map_id_of(session.map_name);
+		session.map_id = claimed->map_id;
 		session.entity.set_id(object_id);
 		session.entity.set_tile(static_cast<std::int16_t>(claimed->spawn.x),
 		                        static_cast<std::int16_t>(claimed->spawn.y));
@@ -275,7 +275,7 @@ namespace hb::server
 
 		response.result = world_enter_result::ok;
 		response.object_id = object_id;
-		response.map_name = claimed->map_name;
+		response.map_name = std::string(m_maps.label_of(claimed->map_id));
 		response.x = claimed->spawn.x;
 		response.y = claimed->spawn.y;
 		response.direction = static_cast<std::uint8_t>(claimed->spawn.direction);
@@ -299,11 +299,12 @@ namespace hb::server
 		response.faction = static_cast<std::uint8_t>(session.entity.get_faction());
 		response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 		response.criminal_count = session.entity.get_criminal_count();
-		response.damage_allowed = m_maps.damage_allowed(claimed->map_name) ? 1 : 0;
+		response.damage_allowed = m_maps.damage_allowed(claimed->map_id) ? 1 : 0;
 
 		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
 		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",
-		          name, object_id, claimed->spawn.x, claimed->spawn.y, claimed->map_name, session.current_hp,
+		          name, object_id, claimed->spawn.x, claimed->spawn.y, m_maps.label_of(claimed->map_id),
+		          session.current_hp,
 		          session.max_hp, session.current_mp, session.max_mp, session.current_sp, session.max_sp,
 		          session.hunger, session.max_hunger);
 		return response;
@@ -349,7 +350,7 @@ namespace hb::server
 	{
 		session.arrival_grace_until = now + m_player_tuning.arrival_grace_seconds;
 		log::debug("arrival grace: '{}' on '{}' is protected for {:.0f} s or until its first input", session.name,
-		           session.map_name, m_player_tuning.arrival_grace_seconds);
+		           m_maps.label_of(session.map_id), m_player_tuning.arrival_grace_seconds);
 	}
 
 	void world_runtime::end_arrival_grace(client_session& session, std::string_view input, double now)
@@ -668,8 +669,8 @@ namespace hb::server
 			                             .night_seconds = phases.night_seconds}
 				.serialize());
 		hb::shared::net::map_weather weather;
-		weather.map_name = session.map_name;
-		const sky_service::sky_levels levels = m_sky.levels_of(session.map_name);
+		weather.map_name = std::string(m_maps.label_of(session.map_id));
+		const sky_service::sky_levels levels = m_sky.levels_of(session.map_id);
 		weather.clouds = levels.clouds;
 		weather.weather = levels.weather;
 		session.conn.queue_message(weather.serialize());

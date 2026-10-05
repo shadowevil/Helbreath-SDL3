@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-04T00:18:46Z",
-  "updated": "2026-10-05T22:05:57Z",
+  "updated": "2026-10-05T22:08:16Z",
   "links": {
     "commits": [],
     "files": [],
@@ -18,5 +18,5 @@
       "HB-0321"
     ]
   },
-  "body": "Found by the footprint-editor build (2026-10-03): in tiles.hba, sprites/objects sheets 01-03 store a logical size that does not match the atlas (sheet 03: 2041x4581 recorded vs 1022x2047 atlas). The client ignores logical size for objects (native density, sprite_collection.h:57), so it is harmless today, but the data disagrees and a future reader could trust it. Correct the stored sizes or document why they differ.\n\n## Done (2026-10-05)\n- The ticket had the direction reversed: the atlas is the larger value. Sheet 03 recorded 1022x2047 against an atlas of 2041x4581; 01 height 1781 against 1773; 02 1868 against 1772. Sheets 00 and 04 were already correct.\n- Nothing reads these values: the client draws at atlas size, the footprint editor reads the atlas, and hba-lib and the Workbench only store and print them.\n- Corrected through the Workbench by an export, re-add and re-promote with the frame table re-imported. Pixels, frames, flags and the entry list are byte-identical (hbacli verify: 63 entries valid). Stage and bin hash 43ab0c7f. The smoke run renders object art normally.\n- **Root cause:** the Workbench's `arrange_frames` / `replace_entry` leave the logical size stale. Reported to the hba-workbench session to file on its board.\n"
+  "body": "Found by the footprint-editor build (2026-10-03): in tiles.hba, sprites/objects sheets 01-03 store a logical size that does not match the atlas (sheet 03: 2041x4581 recorded vs 1022x2047 atlas). The client ignores logical size for objects (native density, sprite_collection.h:57), so it is harmless today, but the data disagrees and a future reader could trust it. Correct the stored sizes or document why they differ.\n\n## Done (2026-10-05)\n- The ticket had the direction reversed: the atlas is the larger value. Sheet 03 recorded 1022x2047 against an atlas of 2041x4581; 01 height 1781 against 1773; 02 1868 against 1772. Sheets 00 and 04 were already correct.\n- Nothing reads these values: the client draws at atlas size, the footprint editor reads the atlas, and hba-lib and the Workbench only store and print them.\n- Corrected through the Workbench by an export, re-add and re-promote with the frame table re-imported. Pixels, frames, flags and the entry list are byte-identical (hbacli verify: 63 entries valid). Stage and bin hash 43ab0c7f. The smoke run renders object art normally.\n- **Root cause:** the Workbench's `arrange_frames` / `replace_entry` leave the logical size stale. Reported to the hba-workbench session to file on its board.\n\n- Workbench fault filed by the hba-workbench session: WB-0026 (`hba-workshop/.claude/tickets/WB-0026.json`).\n"
 }

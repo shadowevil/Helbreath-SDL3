@@ -15,10 +15,10 @@
 namespace hb::server
 {
 
-	bool world_runtime::within_interest(const std::string& map_a, int ax, int ay, const std::string& map_b,
-	                                    int bx, int by) const
+	bool world_runtime::within_interest(std::int64_t map_a, int ax, int ay, std::int64_t map_b, int bx,
+	                                    int by) const
 	{
-		if (map_a.empty() || map_a != map_b)
+		if (map_a == no_map_id || map_a != map_b)
 		{
 			return false;
 		}
@@ -26,14 +26,14 @@ namespace hb::server
 	}
 
 	bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id,
-	                              const std::string& subject_map, const hb::shared::game::entity& subject,
+	                              std::int64_t subject_map_id, const hb::shared::game::entity& subject,
 	                              const std::string& subject_name, hb::shared::net::entity_kind kind,
 	                              int attack_delay_ms)
 	{
 		// Invisibility is a range test (spells.md 4.50 item 20): a concealed subject is simply out of range, so
 		// there is no wire flag for a modified client to ignore. Hot path: concealed_from early-outs on an empty set.
-		const bool in_range = within_interest(observer.map_name, observer.entity.tile_x(),
-		                                      observer.entity.tile_y(), subject_map, subject.tile_x(),
+		const bool in_range = within_interest(observer.map_id, observer.entity.tile_x(),
+		                                      observer.entity.tile_y(), subject_map_id, subject.tile_x(),
 		                                      subject.tile_y()) &&
 		                      !concealed_from(observer, subject_id, subject);
 		const bool known = known_contains(observer.known_ids, subject_id);
@@ -184,7 +184,7 @@ namespace hb::server
 		// Reconcile every observer against the subject, player or creature (a concealed guard is legal data).
 		if (const client_session* owner = find_session(subject_id))
 		{
-			const std::string map = owner->map_name;
+			const std::int64_t map = owner->map_id;
 			const std::string name = owner->name;
 			for (client_session& observer : m_clients)
 			{
@@ -211,7 +211,7 @@ namespace hb::server
 				{
 					continue;
 				}
-				stream_to(observer, subject_id, body->map_name, body->entity, body->internal_name,
+				stream_to(observer, subject_id, body->map_id, body->entity, body->internal_name,
 				          hb::shared::net::entity_kind::creature, body->attack_delay_ms);
 			}
 		}
@@ -245,13 +245,13 @@ namespace hb::server
 				continue;
 			}
 			// the mover stepped -> other sees the step (or a fresh appearance / vanish on a range change)
-			if (stream_to(other, mover_id, mover.map_name, mover.entity, mover.name,
+			if (stream_to(other, mover_id, mover.map_id, mover.entity, mover.name,
 			              hb::shared::net::entity_kind::player))
 			{
 				queue_entity_moved(other.conn, mover_id, mover.entity);
 			}
 			// the mover's own view of the (stationary) other player: appeared / vanished on a range change
-			stream_to(mover, other.entity.id(), other.map_name, other.entity, other.name,
+			stream_to(mover, other.entity.id(), other.map_id, other.entity, other.name,
 			          hb::shared::net::entity_kind::player);
 		}
 		// a step can bring sleeping creatures inside the activation radius
@@ -262,7 +262,7 @@ namespace hb::server
 		{
 			if (const npc* other = find_npc(id))
 			{
-				stream_to(mover, id, other->map_name, other->entity, other->internal_name,
+				stream_to(mover, id, other->map_id, other->entity, other->internal_name,
 				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
 			}
 		}
@@ -312,7 +312,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			if (stream_to(observer, subject_id, subject.map_name, subject.entity, subject.internal_name,
+			if (stream_to(observer, subject_id, subject.map_id, subject.entity, subject.internal_name,
 			              hb::shared::net::entity_kind::creature, subject.attack_delay_ms))
 			{
 				queue_entity_moved(observer.conn, subject_id, subject.entity);
@@ -337,9 +337,9 @@ namespace hb::server
 			{
 				continue;
 			}
-			stream_to(newcomer, other.entity.id(), other.map_name, other.entity, other.name,
+			stream_to(newcomer, other.entity.id(), other.map_id, other.entity, other.name,
 			          hb::shared::net::entity_kind::player);
-			stream_to(other, newcomer.entity.id(), newcomer.map_name, newcomer.entity, newcomer.name,
+			stream_to(other, newcomer.entity.id(), newcomer.map_id, newcomer.entity, newcomer.name,
 			          hb::shared::net::entity_kind::player);
 		}
 		// an arrival wakes what it lands near, before it is shown anything
@@ -348,7 +348,7 @@ namespace hb::server
 		{
 			if (const npc* other = find_npc(id))
 			{
-				stream_to(newcomer, id, other->map_name, other->entity, other->internal_name,
+				stream_to(newcomer, id, other->map_id, other->entity, other->internal_name,
 				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
 			}
 		}
@@ -367,7 +367,7 @@ namespace hb::server
 		// Debug: a one-shot dump of the map's spawn regions for the client's spawn-tint overlay.
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
-			if (spawn.map_name != observer.map_name)
+			if (spawn.map_id != observer.map_id)
 			{
 				continue;
 			}
@@ -386,7 +386,7 @@ namespace hb::server
 	void world_runtime::stream_objects(client_session& observer)
 	{
 		std::vector<map_object_instance> in_range;
-		m_maps.objects_streamed_to(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(), in_range);
+		m_maps.objects_streamed_to(observer.map_id, observer.entity.tile_x(), observer.entity.tile_y(), in_range);
 
 		// appeared: in range now, not yet known
 		std::unordered_set<std::uint32_t> in_range_ids;
@@ -428,7 +428,7 @@ namespace hb::server
 	void world_runtime::stream_teleports(client_session& observer)
 	{
 		std::vector<map_teleport> in_range;
-		m_maps.teleports_in_interest(observer.map_name, observer.entity.tile_x(), observer.entity.tile_y(),
+		m_maps.teleports_in_interest(observer.map_id, observer.entity.tile_x(), observer.entity.tile_y(),
 		                             object_aoi_radius_tiles, in_range);
 
 		// appeared: in range now, not yet known. Teleport tiles are keyed by their packed tile.

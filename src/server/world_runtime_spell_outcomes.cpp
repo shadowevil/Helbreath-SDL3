@@ -68,7 +68,7 @@ namespace hb::server
 				std::format("tile ({},{}) o{} +{}ms", application.tile_x, application.tile_y, outcome.ordinal,
 				            application.offset_ms);
 			const item_definition* def = m_items.definition_of(outcome.item_id);
-			const game::map_data* map = m_maps.map_of(pending.map_name);
+			const game::map_data* map = m_maps.map_of(pending.map_id);
 			if (def == nullptr)
 			{
 				note_victim(std::format("{} skip create_item {} not in the item catalog", tile_label,
@@ -84,7 +84,7 @@ namespace hb::server
 				// No owner, so no owner window: a conjured item is free for all, and its row belongs to nobody.
 				write_unit conjured = atomic_unit(unit_ground_conjure);
 				const std::uint32_t placed =
-					spawn_ground_item(pending.map_name, application.tile_x, application.tile_y, *def,
+					spawn_ground_item(pending.map_id, application.tile_x, application.tile_y, *def,
 					                  outcome.quantity, def->max_durability, std::nullopt, conjured);
 				if (!conjured.ops.empty())
 				{
@@ -99,7 +99,8 @@ namespace hb::server
 					// Audited at info: an item from nothing leaves no other trace.
 					log::info("spell audit: caster {} CREATED {}x '{}' on the ground at {} ({},{}) via '{}' "
 					          "cast {} (instance {})",
-					          caster_id, outcome.quantity, def->item_name, pending.map_name, application.tile_x,
+					          caster_id, outcome.quantity, def->item_name, m_maps.label_of(pending.map_id),
+					          application.tile_x,
 					          application.tile_y, spell.spell_name, pending.cast_id, placed);
 				}
 			}
@@ -119,14 +120,15 @@ namespace hb::server
 		{
 			const std::string tile_label = tile_label_of();
 			std::string detail;
-			const bool took = take_top_ground_item(caster, pending.map_name, application.tile_x,
+			const bool took = take_top_ground_item(caster, pending.map_id, application.tile_x,
 			                                       application.tile_y, true, detail);
 			note_victim(std::format("{} possession: {}", tile_label, detail));
 			if (took)
 			{
 				// Audited at info: an item changed hands by spell, so the log must say whose.
 				log::info("spell audit: caster {} POSSESSED the top ground item at {} ({},{}) via '{}' cast {}",
-				          caster_id, pending.map_name, application.tile_x, application.tile_y, spell.spell_name,
+				          caster_id, m_maps.label_of(pending.map_id), application.tile_x, application.tile_y,
+				          spell.spell_name,
 				          pending.cast_id);
 			}
 			return; // a tile theft has no per-occupant half
@@ -136,14 +138,14 @@ namespace hb::server
 			const std::string tile_label = tile_label_of();
 			std::string summon_note;
 			// The aim is not passed (user, 2026-09-08): the creature lands on a free tile near the SUMMONER.
-			const npc* placed = summon_creature(caster, outcome, pending.map_name, now, summon_note);
+			const npc* placed = summon_creature(caster, outcome, pending.map_id, now, summon_note);
 			note_victim(std::format("{} summon {}", tile_label, summon_note));
 			if (placed != nullptr)
 			{
 				// Audited at info, naming the tile the body actually entered on (not the aim, since 2026-09-08).
 				log::info("spell audit: caster {} SUMMONED '{}' (creature {}) on '{}' ({},{}) via '{}' cast {} "
 				          "- guid {}, {}/{} summons alive",
-				          caster_id, placed->internal_name, placed->creature_id, pending.map_name,
+				          caster_id, placed->internal_name, placed->creature_id, m_maps.label_of(pending.map_id),
 				          placed->entity.tile_x(), placed->entity.tile_y(), spell.spell_name, pending.cast_id,
 				          placed->entity.id(), live_summon_count(caster.character_id),
 				          m_combat.spells.summon_max_per_caster);
@@ -153,14 +155,14 @@ namespace hb::server
 		if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::resurrect)
 		{
 			const std::string tile_label = tile_label_of();
-			client_session* body = dead_player_at(pending.map_name, application.tile_x, application.tile_y);
+			client_session* body = dead_player_at(pending.map_id, application.tile_x, application.tile_y);
 			if (body == nullptr)
 			{
 				// Not a notice: the cast passed its gates, so a late refusal would read as a bug (ground_fields.md 9).
 				note_victim(std::format("{} resurrect - no body on the tile", tile_label));
 				return;
 			}
-			if (!may_resurrect(caster_id, pending.map_name, body->entity.id(), body->map_name, body->dead,
+			if (!may_resurrect(caster_id, pending.map_id, body->entity.id(), body->map_id, body->dead,
 			                   body->entered))
 			{
 				note_victim(std::format("{} resurrect refused on player {}", tile_label, body->entity.id()));
@@ -176,7 +178,7 @@ namespace hb::server
 
 		// Who is on this tile now: a moving entity is on two tiles, each with its share (spells.md 4.4b).
 		std::vector<tile_occupancy> occupants;
-		collect_tile_occupants(pending.map_name, application.tile_x, application.tile_y, now, occupants);
+		collect_tile_occupants(pending.map_id, application.tile_x, application.tile_y, now, occupants);
 
 		// Is this an attack (spells.md 4.58)? A property of the cast, answered once.
 		const bool offensive = spell.category == static_cast<int>(game::spell_category::offensive);
@@ -768,13 +770,13 @@ namespace hb::server
 			return;
 		}
 		// The victim may now be on another map; later beats stay on the cast's map and simply stop finding them.
-		const std::string from_map = victim_player->map_name;
+		const std::int64_t from_map = victim_player->map_id;
 		const int from_x = victim_player->entity.tile_x();
 		const int from_y = victim_player->entity.tile_y();
 		recall_player(*victim_player);
-		note_victim(pending, std::format("{} teleport '{}' ({},{}) -> '{}' ({},{})", label, from_map, from_x,
-		                        from_y, victim_player->map_name, victim_player->entity.tile_x(),
-		                        victim_player->entity.tile_y()));
+		note_victim(pending, std::format("{} teleport '{}' ({},{}) -> '{}' ({},{})", label, m_maps.label_of(from_map),
+		                                 from_x, from_y, m_maps.label_of(victim_player->map_id),
+		                                 victim_player->entity.tile_x(), victim_player->entity.tile_y()));
 		return;
 	}
 

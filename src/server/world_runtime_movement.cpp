@@ -94,7 +94,7 @@ namespace hb::server
 			return;
 		}
 		// 3. the destination must be standable on this map (in-bounds, not blocked, not water)
-		const game::map_data* map = m_maps.map_of(session.map_name);
+		const game::map_data* map = m_maps.map_of(session.map_id);
 		if (map == nullptr)
 		{
 			// The session names a map the server does not hold: a server fault, named so it can be diagnosed.
@@ -122,7 +122,7 @@ namespace hb::server
 			return;
 		}
 		// 5. tile-claim: one body per tile; a race resolves in processing order, and the loser may re-path.
-		if (tile_occupied(session.map_name, request.to_x, request.to_y, session.entity.id()))
+		if (tile_occupied(session.map_id, request.to_x, request.to_y, session.entity.id()))
 		{
 			// A summon in the way is told to step aside (user, 2026-09-08); the step is still refused, so the
 			// one-body-per-tile invariant never bends.
@@ -186,7 +186,7 @@ namespace hb::server
 
 		// A teleport tile starts a teleport that resolve_pending_teleports completes once the slide finishes;
 		// the lock is set after the step is accepted, so the step itself still confirms.
-		if (const auto teleport = m_maps.teleport_at(session.map_name, request.to_x, request.to_y))
+		if (const auto teleport = m_maps.teleport_at(session.map_id, request.to_x, request.to_y))
 		{
 			const hb::shared::game::entity_action slide_action =
 				running ? hb::shared::game::entity_action::run
@@ -215,12 +215,6 @@ namespace hb::server
 		session.move_ready_at_seconds = advance_move_budget(session.move_ready_at_seconds, now, floor_seconds);
 		// The step clock, not the speedhack test: perform_warp and the reject log read it.
 		session.last_move_seconds = now;
-	}
-
-	bool world_runtime::tile_occupied(const std::string& map_name, int x, int y,
-	                                  std::uint32_t exclude_id) const
-	{
-		return tile_occupied(map_id_of(map_name), x, y, exclude_id);
 	}
 
 	bool world_runtime::tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
@@ -259,16 +253,16 @@ namespace hb::server
 		// Resolve the destination via spawn validation (-1 -> the map's initial point, facing south); an invalid
 		// one aborts. Returns whether the warp landed.
 		const auto spawn =
-			m_maps.resolve_spawn(teleport.dest_map, teleport.dest_x, teleport.dest_y, default_spawn_facing);
+			m_maps.resolve_spawn(teleport.dest_map_id, teleport.dest_x, teleport.dest_y, default_spawn_facing);
 		if (!spawn)
 		{
 			log::warning("teleport aborted: '{}' -> {} ({},{}) is not a valid destination", session.name,
-			             teleport.dest_map, teleport.dest_x, teleport.dest_y);
+			             m_maps.label_of(teleport.dest_map_id), teleport.dest_x, teleport.dest_y);
 			return false;
 		}
 
 		// Occupancy: every warp (teleport tile, revive, recall) lands here, on the nearest free tile, or aborts.
-		const hb::shared::game::map_data* dest_map_data = m_maps.map_of(teleport.dest_map);
+		const hb::shared::game::map_data* dest_map_data = m_maps.map_of(teleport.dest_map_id);
 		int dest_x = spawn->x;
 		int dest_y = spawn->y;
 		const bool landed =
@@ -278,7 +272,7 @@ namespace hb::server
 				[this, dest_map_data, &teleport, &session](int x, int y)
 				{
 					return dest_map_data->is_passable(x, y) &&
-					       !tile_occupied(teleport.dest_map, x, y, session.entity.id());
+					       !tile_occupied(teleport.dest_map_id, x, y, session.entity.id());
 				},
 				dest_x, dest_y);
 		if (!landed)
@@ -286,19 +280,20 @@ namespace hb::server
 			// Abort as above: the session is untouched, so every caller's abort handling already fits.
 			log::warning("teleport aborted: '{}' -> {} ({},{}) has no free tile within {} of it - every "
 			             "candidate is occupied",
-			             session.name, teleport.dest_map, spawn->x, spawn->y, tile_recovery_radius_tiles);
+			             session.name, m_maps.label_of(teleport.dest_map_id), spawn->x, spawn->y,
+			             tile_recovery_radius_tiles);
 			return false;
 		}
 		if (dest_x != spawn->x || dest_y != spawn->y)
 		{
 			log::info("teleport: '{}' -> {} ({},{}) was occupied - landed at ({},{}) instead", session.name,
-			          teleport.dest_map, spawn->x, spawn->y, dest_x, dest_y);
+			          m_maps.label_of(teleport.dest_map_id), spawn->x, spawn->y, dest_x, dest_y);
 		}
 
-		const std::string from_map = session.map_name;
+		const std::int64_t from_map = session.map_id;
 		// Only a MAP CHANGE makes the client load, so only it is graced: a same-map warp (a recall, a blink)
 		// can never be used to shrug off a fight.
-		const bool changes_map = from_map != teleport.dest_map;
+		const bool changes_map = from_map != teleport.dest_map_id;
 
 		// a warp is the hardest possible walk-away: end any open NPC conversation before leaving the map
 		end_npc_interaction(session, true);
@@ -311,8 +306,7 @@ namespace hb::server
 		announce_leave(session);
 
 		// Switch map and SNAP the player to the destination (no slide), standing and facing the spawn dir.
-		session.map_name = teleport.dest_map;
-		session.map_id = map_id_of(session.map_name);
+		session.map_id = teleport.dest_map_id;
 		session.entity.set_tile(static_cast<std::int16_t>(dest_x), static_cast<std::int16_t>(dest_y));
 		sync_tile(session);
 		session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
@@ -337,16 +331,16 @@ namespace hb::server
 
 		// Tell the client to load the new map and reset its world state BEFORE the new AOI streams arrive.
 		hb::shared::net::world_warp warp;
-		warp.map_name = session.map_name;
+		warp.map_name = std::string(m_maps.label_of(session.map_id));
 		warp.x = static_cast<std::int16_t>(dest_x);
 		warp.y = static_cast<std::int16_t>(dest_y);
 		warp.direction = static_cast<std::uint8_t>(spawn->direction);
-		warp.damage_allowed = m_maps.damage_allowed(session.map_name) ? 1 : 0;
+		warp.damage_allowed = m_maps.damage_allowed(session.map_id) ? 1 : 0;
 		session.conn.queue_message(warp.serialize());
 		// the destination's sky rides the same flush, so the arrival fades in under the right weather
 		hb::shared::net::map_weather weather;
-		weather.map_name = session.map_name;
-		const sky_service::sky_levels levels = m_sky.levels_of(session.map_name);
+		weather.map_name = std::string(m_maps.label_of(session.map_id));
+		const sky_service::sky_levels levels = m_sky.levels_of(session.map_id);
 		weather.clouds = levels.clouds;
 		weather.weather = levels.weather;
 		session.conn.queue_message(weather.serialize());
@@ -362,8 +356,8 @@ namespace hb::server
 		bring_summons(session, m_now_seconds);
 		save_player(session);
 
-		log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, from_map, session.map_name, dest_x,
-		          dest_y);
+		log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, m_maps.label_of(from_map),
+		          m_maps.label_of(session.map_id), dest_x, dest_y);
 		return true;
 	}
 
@@ -388,7 +382,8 @@ namespace hb::server
 				if (session.logged_blocked_teleports.insert(key).second)
 				{
 					log::info("teleport blocked: '{}' at {} ({},{}) -> {} (requirements not met)", session.name,
-					          session.map_name, teleport.x, teleport.y, teleport.dest_map);
+					          m_maps.label_of(session.map_id), teleport.x, teleport.y,
+					          m_maps.label_of(teleport.dest_map_id));
 				}
 			}
 		}

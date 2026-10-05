@@ -134,7 +134,7 @@ namespace hb::server
 			saved.direction = static_cast<int>(as_int64(row.cell(direction_at)));
 			// A fake spawn (user, 2026-10-01): the saved tile places nothing, a fresh roll does.
 			const double pick_started = monotonic_seconds();
-			const boot_tile placed = pick_boot_tile(spawn, m_maps.map_of(spawn.map_name), saved.tile);
+			const boot_tile placed = pick_boot_tile(spawn, m_maps.map_of(spawn.map_id), saved.tile);
 			placement.pick_seconds += monotonic_seconds() - pick_started;
 			count_boot_tile(placement, placed.source);
 			if (placed.source == boot_tile_source::left_out)
@@ -162,7 +162,7 @@ namespace hb::server
 		std::size_t fresh = 0;
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
-			const game::map_data* map = m_maps.map_of(spawn.map_name);
+			const game::map_data* map = m_maps.map_of(spawn.map_id);
 			if (map == nullptr)
 			{
 				continue;
@@ -183,7 +183,7 @@ namespace hb::server
 				{
 					log::warning("world: spawn {} on '{}' has no usable tile left in its rectangle, at its anchor or "
 					             "around it - {} of its {} creature(s) wait for the respawn timer",
-					             spawn.id, spawn.map_name, spawn.spawn_limit - alive, spawn.spawn_limit);
+					             spawn.id, m_maps.label_of(spawn.map_id), spawn.spawn_limit - alive, spawn.spawn_limit);
 					break;
 				}
 				npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
@@ -215,7 +215,7 @@ namespace hb::server
 			return {boot_tile_source::rolled, *rolled};
 		}
 		// A fresh spawn would not be made; a saved creature exists, so it keeps the one tile it is known to fit.
-		if (map->is_passable(saved.x, saved.y) && !tile_occupied(spawn.map_name, saved.x, saved.y, 0))
+		if (map->is_passable(saved.x, saved.y) && !tile_occupied(spawn.map_id, saved.x, saved.y, 0))
 		{
 			return {boot_tile_source::saved, saved};
 		}
@@ -244,8 +244,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		npc instance;
-		instance.map_name = spawn.map_name;
-		instance.map_id = map_id_of(instance.map_name);
+		instance.map_id = spawn.map_id;
 		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
 		// the persisted instance state: guid, rolled-once stats and pools
 		instance.max_hp = row.max_hp;
@@ -440,8 +439,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		npc instance;
-		instance.map_name = spawn.map_name;
-		instance.map_id = map_id_of(instance.map_name);
+		instance.map_id = spawn.map_id;
 		init_npc_from_template(instance, tmpl, spawn, m_combat.creature_min_sight_range_tiles);
 
 		// rolled-once instance stats (the shared strong rng, replacing the original's iDice)
@@ -518,7 +516,7 @@ namespace hb::server
 				continue; // still counting down
 			}
 			// the countdown elapsed: roll one fresh instance and stream it to nearby observers so it appears
-			const hb::shared::game::map_data* map = m_maps.map_of(spawn.map_name);
+			const hb::shared::game::map_data* map = m_maps.map_of(spawn.map_id);
 			if (map != nullptr)
 			{
 				if (npc* fresh = spawn_one(spawn, *map))
@@ -533,7 +531,7 @@ namespace hb::server
 					{
 						if (observer.entered)
 						{
-							stream_to(observer, fresh->entity.id(), fresh->map_name, fresh->entity,
+							stream_to(observer, fresh->entity.id(), fresh->map_id, fresh->entity,
 							          fresh->internal_name, hb::shared::net::entity_kind::creature,
 							          fresh->attack_delay_ms);
 						}
@@ -554,7 +552,7 @@ namespace hb::server
 		const int width = spawn.range_width > 0 ? spawn.range_width : 1;
 		const int height = spawn.range_height > 0 ? spawn.range_height : 1;
 
-		const std::int64_t map_id = map_id_of(spawn.map_name);
+		const std::int64_t map_id = spawn.map_id;
 		for (int attempt = 0; attempt < creature_spawn_tile_attempts; ++attempt)
 		{
 			const int x = origin_x + m_roll.range(0, width - 1);
@@ -637,11 +635,6 @@ namespace hb::server
 			}
 		}
 		return std::nullopt; // unreachable: the tick changes nothing between the two passes
-	}
-
-	std::int64_t world_runtime::map_id_of(std::string_view map_name) const
-	{
-		return m_maps.id_of(map_name).value_or(0);
 	}
 
 	npc& world_runtime::add_npc(npc instance, double now)

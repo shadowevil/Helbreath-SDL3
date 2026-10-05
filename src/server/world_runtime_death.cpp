@@ -87,11 +87,11 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		// The faction-home town's initial point; a traveler, or an unloaded home map, falls back to the start map.
-		std::string home_map(game::starting_map_name);
+		std::int64_t home_map = m_starting_map_id;
 		switch (session.entity.get_faction())
 		{
-		case game::faction::aresden: home_map = aresden_home_map; break;
-		case game::faction::elvine: home_map = elvine_home_map; break;
+		case game::faction::aresden: home_map = m_aresden_home_map_id; break;
+		case game::faction::elvine: home_map = m_elvine_home_map_id; break;
 		case game::faction::traveler:
 		case game::faction::neutral:
 		case game::faction::enemy:
@@ -99,10 +99,10 @@ namespace hb::server
 		}
 		if (!m_maps.is_active(home_map))
 		{
-			home_map = std::string(game::starting_map_name); // unknown/unloaded home: fall back to the start map
+			home_map = m_starting_map_id; // unknown/unloaded home: fall back to the start map
 		}
 		map_teleport home{};
-		home.dest_map = home_map;
+		home.dest_map_id = home_map;
 		home.dest_x = game::position_use_initial_point;
 		home.dest_y = game::position_use_initial_point;
 		return home;
@@ -152,14 +152,14 @@ namespace hb::server
 		broadcast_status(session);
 
 		log::info("player {} ({}) revived at the '{}' initial point", session.entity.id(), session.name,
-		          home.dest_map);
+		          m_maps.label_of(home.dest_map_id));
 	}
 
 	void world_runtime::recall_player(client_session& session)
 	{
 		// Recall (spells.md 4.50 item 6): warp a live player to a random spawn point of their home town.
 		map_teleport dest = revive_destination(session); // the faction-home map, initial-point sentinel by default
-		const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map);
+		const std::vector<spawn_point> points = m_maps.spawn_points_of(dest.dest_map_id);
 		if (!points.empty())
 		{
 			const int pick = m_roll.range(0, static_cast<int>(points.size()) - 1);
@@ -169,18 +169,17 @@ namespace hb::server
 		if (!perform_warp(session, dest))
 		{
 			log::error("recall: town spawn for player {} ('{}') did not resolve on '{}'", session.entity.id(),
-			           session.name, dest.dest_map);
+			           session.name, m_maps.label_of(dest.dest_map_id));
 			return;
 		}
 		log::info("player {} ({}) recalled to a '{}' spawn ({},{})", session.entity.id(), session.name,
-		          dest.dest_map, dest.dest_x, dest.dest_y);
+		          m_maps.label_of(dest.dest_map_id), dest.dest_x, dest.dest_y);
 	}
 
 	// --- RESURRECTION (#94; .claude/design/plans/spells.md 4.50 item 8) ---
 
-	bool world_runtime::may_resurrect(std::uint32_t caster_id, const std::string& caster_map,
-	                                  std::uint32_t target_id, const std::string& target_map, bool target_dead,
-	                                  bool target_entered)
+	bool world_runtime::may_resurrect(std::uint32_t caster_id, std::int64_t caster_map, std::uint32_t target_id,
+	                                  std::int64_t target_map, bool target_dead, bool target_entered)
 	{
 		// Entered, dead, not self, same map - and deliberately no faction term: the target is asked, not forced.
 		return target_entered && target_dead && target_id != caster_id && target_id != 0 && caster_id != 0 &&
@@ -208,7 +207,7 @@ namespace hb::server
 
 		log::info("resurrect: player {} ('{}') offers to raise player {} ('{}') at '{}' ({},{}) - {:.0f}s to "
 		          "answer{}",
-		          caster.entity.id(), caster.name, target.entity.id(), target.name, target.map_name,
+		          caster.entity.id(), caster.name, target.entity.id(), target.name, m_maps.label_of(target.map_id),
 		          target.entity.tile_x(), target.entity.tile_y(), offer_seconds,
 		          replaced ? " (replaces a standing offer)" : "");
 	}
@@ -267,13 +266,14 @@ namespace hb::server
 		{
 			log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection but could not "
 			          "stand up - no free tile near '{}' ({},{})",
-			          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+			          target.entity.id(), target.name, by, by_name, m_maps.label_of(target.map_id),
+			          target.entity.tile_x(),
 			          target.entity.tile_y());
 			return false;
 		}
 		log::info("resurrect: player {} ('{}') accepted player {} ('{}')'s resurrection and stood up at '{}' "
 		          "({},{}) with {}/{} hp",
-		          target.entity.id(), target.name, by, by_name, target.map_name, target.entity.tile_x(),
+		          target.entity.id(), target.name, by, by_name, m_maps.label_of(target.map_id), target.entity.tile_x(),
 		          target.entity.tile_y(), target.current_hp, target.max_hp);
 		return true;
 	}
@@ -284,7 +284,7 @@ namespace hb::server
 		// resurrect_hp_fraction); occupancy is checked now, since a corpse does not hold its tile.
 		const int death_x = session.entity.tile_x();
 		const int death_y = session.entity.tile_y();
-		const hb::shared::game::map_data* map = m_maps.map_of(session.map_name);
+		const hb::shared::game::map_data* map = m_maps.map_of(session.map_id);
 		int stand_x = death_x;
 		int stand_y = death_y;
 		const bool landed =
@@ -292,13 +292,14 @@ namespace hb::server
 			resolve_landing_tile(
 				death_x, death_y, tile_recovery_radius_tiles,
 				[this, map, &session](int x, int y)
-				{ return map->is_passable(x, y) && !tile_occupied(session.map_name, x, y, session.entity.id()); },
+				{ return map->is_passable(x, y) && !tile_occupied(session.map_id, x, y, session.entity.id()); },
 				stand_x, stand_y);
 		if (!landed)
 		{
 			log::warning("resurrect in place refused: no free tile within {} of the death tile ({},{}) on "
 			             "'{}' for player {} ('{}') - staying dead",
-			             tile_recovery_radius_tiles, death_x, death_y, session.map_name, session.entity.id(),
+			             tile_recovery_radius_tiles, death_x, death_y, m_maps.label_of(session.map_id),
+			             session.entity.id(),
 			             session.name);
 			return false;
 		}
@@ -319,7 +320,7 @@ namespace hb::server
 		{
 			// The death tile was taken: perform_warp repositions and tells the owning client (a same-map warp).
 			map_teleport nudge{};
-			nudge.dest_map = session.map_name;
+			nudge.dest_map_id = session.map_id;
 			nudge.dest_x = stand_x;
 			nudge.dest_y = stand_y;
 			if (!perform_warp(session, nudge))
@@ -330,12 +331,13 @@ namespace hb::server
 				session.current_hp = 0;
 				log::error("resurrect in place: nudge to ({},{}) on '{}' failed unexpectedly for player {} "
 				           "('{}') - staying dead",
-				           stand_x, stand_y, session.map_name, session.entity.id(), session.name);
+				           stand_x, stand_y, m_maps.label_of(session.map_id), session.entity.id(), session.name);
 				return false;
 			}
 			log::info("resurrect in place: death tile ({},{}) on '{}' was occupied - player {} ('{}') stood "
 			          "up at ({},{}) instead",
-			          death_x, death_y, session.map_name, session.entity.id(), session.name, stand_x, stand_y);
+			          death_x, death_y, m_maps.label_of(session.map_id), session.entity.id(), session.name, stand_x,
+			          stand_y);
 		}
 		else
 		{

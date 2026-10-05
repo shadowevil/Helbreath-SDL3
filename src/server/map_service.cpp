@@ -41,6 +41,7 @@ namespace hb::server
 	bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
 	{
 		m_active.clear();
+		m_active_by_id.clear();
 		m_name_by_id.clear();
 		m_id_by_name.clear();
 		m_gameobjects = gameobject_catalog{};
@@ -218,37 +219,64 @@ namespace hb::server
 		return identities;
 	}
 
-	bool map_service::is_active(std::string_view map_name) const
+	const map_service::loaded_map* map_service::active_of(std::int64_t map_id) const
 	{
-		return m_active.find(map_name) != m_active.end();
-	}
-
-	const hb::shared::game::map_data* map_service::map_of(std::string_view map_name) const
-	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const auto found = m_active_by_id.find(map_id);
+		if (found == m_active_by_id.end())
+		{
 			return nullptr;
-		return &found->second.data;
+		}
+		return found->second;
 	}
 
-	bool map_service::damage_allowed(std::string_view map_name) const
+	std::string_view map_service::label_of(std::int64_t map_id) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
-			return true; // unknown map: no special restriction
-		return found->second.damage_allowed;
+		const std::string* name = name_of(map_id);
+		if (name == nullptr)
+		{
+			return unknown_map_label;
+		}
+		return *name;
 	}
 
-	std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name, int x, int y,
+	bool map_service::is_active(std::int64_t map_id) const
+	{
+		return active_of(map_id) != nullptr;
+	}
+
+	const hb::shared::game::map_data* map_service::map_of(std::int64_t map_id) const
+	{
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+			return nullptr;
+		return &found->data;
+	}
+
+	bool map_service::damage_allowed(std::int64_t map_id) const
+	{
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+			return true; // unknown map: no special restriction
+		return found->damage_allowed;
+	}
+
+	std::optional<spawn_point> map_service::resolve_spawn(std::int64_t map_id, int x, int y,
 	                                                      int direction) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const std::string* known_name = name_of(map_id);
+		if (known_name == nullptr)
+		{
+			log::warning("spawn rejected: map id {} is not in hb_world", map_id);
+			return std::nullopt;
+		}
+		const std::string_view map_name = *known_name;
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			log::warning("spawn rejected: map '{}' is not active/loaded", map_name);
 			return std::nullopt;
 		}
-		const loaded_map& entry = found->second;
+		const loaded_map& entry = *found;
 
 		spawn_point result;
 		const bool use_initial = x == hb::shared::game::position_use_initial_point ||
@@ -276,10 +304,10 @@ namespace hb::server
 		return result;
 	}
 
-	std::vector<spawn_point> map_service::spawn_points_of(std::string_view map_name) const
+	std::vector<spawn_point> map_service::spawn_points_of(std::int64_t map_id) const
 	{
-		const auto found = m_active.find(map_name);
-		return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
+		const loaded_map* found = active_of(map_id);
+		return found == nullptr ? std::vector<spawn_point>{} : found->initial_points;
 	}
 
 	map_service::footprint_totals map_service::apply_map_footprints(loaded_map& entry, const std::string& name) const
@@ -450,17 +478,18 @@ namespace hb::server
 	{
 		for (const auto& [name, entry] : m_active)
 		{
+			m_active_by_id.emplace(entry.id, &entry);
 			for (const map_object_instance& object : entry.objects)
 			{
-				m_objects_by_id.emplace(object.object_id, object_ref{&name, &object});
+				m_objects_by_id.emplace(object.object_id, object_ref{entry.id, &object});
 			}
 		}
 	}
 
-	const map_object_instance* map_service::object_on(std::string_view map_name, std::uint32_t object_id) const
+	const map_object_instance* map_service::object_on(std::int64_t map_id, std::uint32_t object_id) const
 	{
 		const auto found = m_objects_by_id.find(object_id);
-		if (found == m_objects_by_id.end() || *found->second.map_name != map_name)
+		if (found == m_objects_by_id.end() || found->second.map_id != map_id)
 		{
 			return nullptr;
 		}
@@ -501,26 +530,26 @@ namespace hb::server
 		}
 	}
 
-	void map_service::objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	void map_service::objects_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 	                                      std::vector<map_object_instance>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		within_radius(found->second.objects, cx, cy, radius, out);
+		within_radius(found->objects, cx, cy, radius, out);
 	}
 
-	void map_service::objects_streamed_to(std::string_view map_name, int cx, int cy,
+	void map_service::objects_streamed_to(std::int64_t map_id, int cx, int cy,
 	                                      std::vector<map_object_instance>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		for (const map_object_instance& object : found->second.objects)
+		for (const map_object_instance& object : found->objects)
 		{
 			if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= object.stream_radius_tiles)
 			{
@@ -548,29 +577,28 @@ namespace hb::server
 			teleport.x = as_int(row.cell(source_x_at));
 			teleport.y = as_int(row.cell(source_y_at));
 			const std::int64_t dest_map_id = row.int64(dest_map_id_at);
-			const std::string* dest_name = name_of(dest_map_id);
-			if (dest_name == nullptr)
+			if (name_of(dest_map_id) == nullptr)
 			{
 				// the FK makes this unreachable while hb_world holds its constraints; never warp into a guess
 				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which hb_world lacks "
 				             "(dropped)", teleport.x, teleport.y, name, dest_map_id);
 				continue;
 			}
-			teleport.dest_map = *dest_name;
+			teleport.dest_map_id = dest_map_id;
 			teleport.dest_x = as_int(row.cell(dest_x_at));
 			teleport.dest_y = as_int(row.cell(dest_y_at));
 			entry.teleports.push_back(std::move(teleport));
 		}
 	}
 
-	std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, int x, int y) const
+	std::optional<map_teleport> map_service::teleport_at(std::int64_t map_id, int x, int y) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return std::nullopt;
 		}
-		for (const map_teleport& teleport : found->second.teleports)
+		for (const map_teleport& teleport : found->teleports)
 		{
 			if (teleport.x == x && teleport.y == y)
 			{
@@ -580,38 +608,38 @@ namespace hb::server
 		return std::nullopt;
 	}
 
-	std::vector<std::string> map_service::dest_maps_of(std::string_view map_name) const
+	std::vector<std::int64_t> map_service::dest_maps_of(std::int64_t map_id) const
 	{
-		std::vector<std::string> dests;
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		std::vector<std::int64_t> dests;
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return dests;
 		}
-		for (const map_teleport& teleport : found->second.teleports)
+		for (const map_teleport& teleport : found->teleports)
 		{
 			// skip intra-map warps (dest == this map) - only exits to other maps count
-			if (teleport.dest_map == found->first)
+			if (teleport.dest_map_id == map_id)
 			{
 				continue;
 			}
-			if (std::find(dests.begin(), dests.end(), teleport.dest_map) == dests.end())
+			if (std::find(dests.begin(), dests.end(), teleport.dest_map_id) == dests.end())
 			{
-				dests.push_back(teleport.dest_map);
+				dests.push_back(teleport.dest_map_id);
 			}
 		}
 		return dests;
 	}
 
-	void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	void map_service::teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 	                                        std::vector<map_teleport>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		within_radius(found->second.teleports, cx, cy, radius, out);
+		within_radius(found->teleports, cx, cy, radius, out);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -704,13 +732,14 @@ namespace hb::server
 		gameobject_definition walled;
 		walled.footprint = wall;
 		service.m_gameobjects.self_test_define(catalog_type, walled);
+		constexpr std::int64_t teleport_dest_map_id = 1; // where the teleport leads plays no part in the refusal
 		const auto placed_world = [&blank_map](int teleport_x, int spawn_x)
 		{
 			loaded_map entry;
 			entry.data = blank_map();
 			entry.objects.push_back({.object_id = map_object_id_base, .gameobject_id = catalog_type, .x = anchor,
 			                         .y = anchor});
-			entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map = "selftest"});
+			entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map_id = teleport_dest_map_id});
 			entry.initial_points.push_back({.x = spawn_x, .y = anchor});
 			return entry;
 		};
@@ -770,7 +799,7 @@ namespace hb::server
 		entry.data.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::none);
 		entry.objects.push_back({.object_id = map_object_id_base, .gameobject_id = placed_type, .display_id = first_art,
 		                         .x = anchor, .y = anchor});
-		entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map = name});
+		entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map_id = map_id});
 		static_cast<void>(service.apply_map_footprints(entry, name));
 		service.m_active.emplace(name, std::move(entry));
 		const game::map_data& data = service.m_active.at(name).data;

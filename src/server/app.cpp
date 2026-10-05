@@ -57,20 +57,21 @@ namespace hb::server
 
 			using namespace hb::shared::game;
 
-			const auto valid = maps.resolve_spawn(starting_map_name, position_use_initial_point,
+			const std::int64_t starting_map_id = maps.id_of(starting_map_name).value_or(no_map_id);
+			const auto valid = maps.resolve_spawn(starting_map_id, position_use_initial_point,
 			                                      position_use_initial_point, default_spawn_direction);
 			check(valid.has_value(), "initial-point spawn resolves");
-			const map_data* map = maps.map_of(starting_map_name);
+			const map_data* map = maps.map_of(starting_map_id);
 			check(map != nullptr, "starting map loaded");
 			if (valid.has_value() && map != nullptr)
 			{
 				check(map->is_walkable(valid->x, valid->y), "resolved spawn is walkable");
 			}
 
-			check(!maps.resolve_spawn("nosuchmap", position_use_initial_point, position_use_initial_point,
+			check(!maps.resolve_spawn(no_map_id, position_use_initial_point, position_use_initial_point,
 			                          default_spawn_direction).has_value(),
 			      "unknown map rejected");
-			check(!maps.resolve_spawn(starting_map_name, 100000, 100000, default_spawn_direction).has_value(),
+			check(!maps.resolve_spawn(starting_map_id, 100000, 100000, default_spawn_direction).has_value(),
 			      "out-of-bounds spawn rejected");
 
 			// Object catalog (HB-0321): the catalog loaded, an unknown id resolves to nothing, and every placed
@@ -80,13 +81,13 @@ namespace hb::server
 			bool placements_resolve = true;
 			for (const map_identity& loaded : maps.loaded_maps())
 			{
-				const map_data* loaded_data = maps.map_of(loaded.name);
+				const map_data* loaded_data = maps.map_of(loaded.id);
 				if (loaded_data == nullptr)
 				{
 					continue;
 				}
 				std::vector<map_object_instance> placed;
-				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				maps.objects_in_interest(loaded.id, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
 				for (const map_object_instance& object : placed)
 				{
 					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
@@ -103,13 +104,13 @@ namespace hb::server
 			std::set<gameobject_category> categories_probed;
 			for (const map_identity& loaded : maps.loaded_maps())
 			{
-				const map_data* loaded_data = maps.map_of(loaded.name);
+				const map_data* loaded_data = maps.map_of(loaded.id);
 				if (loaded_data == nullptr)
 				{
 					continue;
 				}
 				std::vector<map_object_instance> placed;
-				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				maps.objects_in_interest(loaded.id, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
 				for (const map_object_instance& object : placed)
 				{
 					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
@@ -126,9 +127,9 @@ namespace hb::server
 						continue;
 					}
 					std::vector<map_object_instance> at_edge;
-					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles, object.y, at_edge);
+					maps.objects_streamed_to(loaded.id, object.x + object.stream_radius_tiles, object.y, at_edge);
 					std::vector<map_object_instance> past_edge;
-					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles + 1, object.y,
+					maps.objects_streamed_to(loaded.id, object.x + object.stream_radius_tiles + 1, object.y,
 					                         past_edge);
 					const auto holds = [&object](const std::vector<map_object_instance>& streamed)
 					{
@@ -155,7 +156,7 @@ namespace hb::server
 					{
 						if (map->is_blocked(x, y))
 						{
-							check(!maps.resolve_spawn(starting_map_name, x, y, default_spawn_direction).has_value(),
+							check(!maps.resolve_spawn(starting_map_id, x, y, default_spawn_direction).has_value(),
 							      "blocked tile spawn rejected");
 							tested_blocked = true;
 						}
@@ -597,7 +598,7 @@ namespace hb::server
 		{
 			return 1;
 		}
-		const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
+		const auto spawn = maps.resolve_spawn(maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id),
 		                                      hb::shared::game::position_use_initial_point,
 		                                      hb::shared::game::position_use_initial_point,
 		                                      hb::shared::game::default_spawn_direction);
@@ -691,13 +692,13 @@ namespace hb::server
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that
 		// map; sky_service resolves the chain transitively (building -> hall -> town).
 		const std::vector<map_identity> loaded_maps = maps.loaded_maps();
-		std::unordered_map<std::string, std::string> references;
+		std::unordered_map<std::int64_t, std::int64_t> references;
 		for (const map_identity& map : loaded_maps)
 		{
-			const std::vector<std::string> dests = maps.dest_maps_of(map.name);
+			const std::vector<std::int64_t> dests = maps.dest_maps_of(map.id);
 			if (dests.size() == 1)
 			{
-				references.emplace(map.name, dests.front());
+				references.emplace(map.id, dests.front());
 			}
 		}
 		log::info("sky: {} building map(s) inherit weather from a reference", references.size());

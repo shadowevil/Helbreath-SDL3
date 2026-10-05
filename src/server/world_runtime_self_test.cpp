@@ -1637,8 +1637,8 @@ namespace hb::server
 		// A second caster that is not the body: `healer + 1` is 42 and IS
 		// the body, which would test the not-self term instead of factions.
 		constexpr std::uint32_t other_healer = 77;
-		const std::string here = "aresden";
-		const std::string elsewhere = "elvine";
+		constexpr std::int64_t here = 1;      // any two distinct map ids: the rule compares, it never looks up
+		constexpr std::int64_t elsewhere = 2;
 
 		// The one row that must be true: a rule of only refusals passes a one-sided test while the spell does nothing.
 		check(may_resurrect(healer, here, body, here, true, true),
@@ -4869,8 +4869,8 @@ namespace hb::server
 		check(summon_left_behind(pet, owner_character, town_map) && !summon_left_behind(pet, owner_character, field_map) &&
 		          !summon_left_behind(pet, stranger_character, town_map) && !summon_left_behind(wolf, 0, town_map),
 		      "creature activity: only a live summon of that owner on another map is brought along");
-		move_summon_to_owner(activity, pet, town_map, "town", heel_x, heel_y, later);
-		check(pet.map_id == town_map && pet.map_name == "town" && pet.entity.tile_x() == heel_x &&
+		move_summon_to_owner(activity, pet, town_map, heel_x, heel_y, later);
+		check(pet.map_id == town_map && pet.entity.tile_x() == heel_x &&
 		          pet.entity.tile_y() == heel_y && pet.state == npc::ai_state::follow && pet.target_id == 0 && pet.awake &&
 		          listed(activity.roster_of(town_map), pet_guid) && !listed(activity.roster_of(field_map), pet_guid) &&
 		          !summon_left_behind(pet, owner_character, town_map),
@@ -5503,7 +5503,7 @@ namespace hb::server
 
 		for (const std::string_view name : probe_maps)
 		{
-			const game::map_data* map = maps.map_of(name);
+			const game::map_data* map = maps.map_of(maps.id_of(name).value_or(no_map_id));
 			check(map != nullptr, "path identity: the probe map is loaded");
 			if (map == nullptr)
 			{
@@ -5672,7 +5672,6 @@ namespace hb::server
 
 		// A hostile wanderer on its spawn point, awake, part way down a wander path that leads WEST.
 		npc rolled = self_test_creature(hunter_guid, field_map.id, centre.x, centre.y);
-		rolled.map_name = field_map.name;
 		rolled.spawn_x = centre.x;
 		rolled.spawn_y = centre.y;
 		rolled.is_aggressive = true;
@@ -5961,7 +5960,7 @@ namespace hb::server
 			pending_cast cast;
 			cast.cast_id = cast_id;
 			cast.caster_id = walker_id;
-			cast.map_name = field_map.name;
+			cast.map_id = field_map.id;
 			cast.caster_identity = game::identity_of_player(walker.entity);
 			cast.safe_attack = false;
 			cast.spell.category = static_cast<int>(game::spell_category::offensive);
@@ -6057,7 +6056,7 @@ namespace hb::server
 		const int field_side = 2 * field_half + 1;
 		for (const map_identity& candidate : maps.loaded_maps())
 		{
-			const game::map_data* map = maps.map_of(candidate.name);
+			const game::map_data* map = maps.map_of(candidate.id);
 			if (map == nullptr)
 			{
 				continue;
@@ -6154,7 +6153,6 @@ namespace hb::server
 			sim.m_roll.seed(kite_roll_seed);
 			sim.m_combat.creature_chase_give_up_seconds = give_up_seconds;
 			npc rolled = self_test_creature(slime_guid, field_map.id, spawn.x, spawn.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = spawn.x;
 			rolled.spawn_y = spawn.y;
 			rolled.is_aggressive = true;
@@ -6281,7 +6279,6 @@ namespace hb::server
 		}
 		sim.self_test_place(*owner, owner_tile.x, owner_tile.y);
 		npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
-		conjured.map_name = field_map.name;
 		conjured.summoner_character_id = kiter_character;
 		conjured.entity.set_faction(game::faction::aresden);
 		conjured.is_aggressive = false; // it takes only what its owner hands it
@@ -6292,7 +6289,6 @@ namespace hb::server
 		conjured.next_attack_time = never;
 		sim.add_npc(std::move(conjured), now);
 		npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
-		marked.map_name = field_map.name;
 		marked.entity.set_faction(game::faction::enemy);
 		marked.is_aggressive = false;
 		sim.add_npc(std::move(marked), now);
@@ -6377,7 +6373,6 @@ namespace hb::server
 		const auto make_slime = [&](const map_identity& map, game::tile_coord at) -> npc&
 		{
 			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
-			rolled.map_name = map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = true;
@@ -6570,7 +6565,6 @@ namespace hb::server
 		{
 			sim.m_roll.seed(roll_seed);
 			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
-			rolled.map_name = map.name;
 			rolled.spawn_x = spawn_tile.x;
 			rolled.spawn_y = spawn_tile.y;
 			rolled.is_aggressive = true;
@@ -6653,7 +6647,6 @@ namespace hb::server
 		{
 			const game::tile_coord owner_tile{player.entity.tile_x(), player.entity.tile_y()};
 			npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x - 1, owner_tile.y);
-			conjured.map_name = field_map.name;
 			conjured.summoner_character_id = player_character;
 			conjured.entity.set_faction(game::faction::aresden);
 			conjured.is_aggressive = false;
@@ -6663,7 +6656,6 @@ namespace hb::server
 			conjured.next_attack_time = never;
 			sim.add_npc(std::move(conjured), now);
 			npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x - pet_east, owner_tile.y);
-			marked.map_name = field_map.name;
 			marked.entity.set_faction(game::faction::enemy);
 			marked.is_aggressive = false;
 			marked.max_hp = sturdy_hp;
@@ -6702,7 +6694,7 @@ namespace hb::server
 		{
 			for (const map_identity& candidate : maps.loaded_maps())
 			{
-				const game::map_data* map = maps.map_of(candidate.name);
+				const game::map_data* map = maps.map_of(candidate.id);
 				const game::region_map* regions = sim.regions_of(candidate.id);
 				if (map == nullptr || regions == nullptr)
 				{
@@ -6743,7 +6735,7 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		const game::map_data* cut_map = maps.map_of(pair->map.name);
+		const game::map_data* cut_map = maps.map_of(pair->map.id);
 		const game::region_map* cut_regions = sim.regions_of(pair->map.id);
 		// A spawn tile the creature can walk to, far enough off that the stuck creature stands outside its wander
 		// range, and farther from the target than its sight so it is not taken again from home.
@@ -7096,7 +7088,6 @@ namespace hb::server
 					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
 					const std::uint32_t guid = first_wall_guid + static_cast<std::uint32_t>(index);
 					npc body = self_test_creature(guid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
-					body.map_name = field_map.name;
 					body.spawn_x = spawn.x + step.dx;
 					body.spawn_y = spawn.y + step.dy;
 					body.wander_radius = 0; // on its post: it stands
@@ -7214,7 +7205,7 @@ namespace hb::server
 			const double started = monotonic_seconds();
 			for (const creature_spawn_def& spawn : rig.creatures.spawns())
 			{
-				const game::map_data* map = maps.map_of(spawn.map_name);
+				const game::map_data* map = maps.map_of(spawn.map_id);
 				const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
 				if (map == nullptr || tmpl == nullptr)
 				{
@@ -7241,12 +7232,13 @@ namespace hb::server
 					{
 						log::info("boot placement: spawner {} on '{}' (limit {}, rectangle {}x{} at {},{}, anchor {},{}) had "
 						          "no free tile for its creature {} of {}",
-						          spawn.id, spawn.map_name, spawn.spawn_limit, spawn.range_width, spawn.range_height,
+						          spawn.id, maps.label_of(spawn.map_id), spawn.spawn_limit, spawn.range_width,
+						          spawn.range_height,
 						          spawn.range_x, spawn.range_y, spawn.point_x, spawn.point_y, index + 1, spawn.spawn_limit);
 						continue;
 					}
 					free_tiles = free_tiles && map->is_passable(placed.tile.x, placed.tile.y) &&
-					             !sim.tile_occupied(spawn.map_name, placed.tile.x, placed.tile.y, 0);
+					             !sim.tile_occupied(spawn.map_id, placed.tile.x, placed.tile.y, 0);
 					const npc& instance = sim.resume_creature(row, spawn, *tmpl, placed.tile, boot);
 					identity_kept = identity_kept && instance.entity.id() == row.guid && instance.spawn_id == spawn.id &&
 					                instance.creature_id == tmpl->id && instance.max_hp == saved_max_hp &&
@@ -7346,7 +7338,7 @@ namespace hb::server
 		}
 		sim.m_roll.seed(roll_seed);
 		const map_identity& field_map = found_field->identity;
-		const game::map_data* field = maps.map_of(field_map.name);
+		const game::map_data* field = maps.map_of(field_map.id);
 		const game::tile_coord post = found_field->centre;
 		const game::tile_coord far_tile{post.x - saved_west, post.y};
 		std::uint32_t next_guid = creature_guid_base + 1;
@@ -7365,7 +7357,7 @@ namespace hb::server
 		};
 		// A zero-size spawner is its anchor: the post of whatever it spawns.
 		creature_spawn_def post_spawn = rig.creatures.spawns().front();
-		post_spawn.map_name = field_map.name;
+		post_spawn.map_id = field_map.id;
 		post_spawn.point_x = post.x;
 		post_spawn.point_y = post.y;
 		post_spawn.range_x = 0;
@@ -7400,7 +7392,6 @@ namespace hb::server
 				if (!sim.tile_occupied(field_map.id, tile.x, tile.y, 0))
 				{
 					npc blocker = self_test_creature(next_guid++, field_map.id, tile.x, tile.y);
-					blocker.map_name = field_map.name;
 					sim.add_npc(std::move(blocker), boot);
 				}
 			}
@@ -7449,7 +7440,7 @@ namespace hb::server
 		self_test_rig rig(world, maps);
 		world_runtime& sim = *rig.sim;
 		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
-		const game::map_data* map = found_field.has_value() ? maps.map_of(found_field->identity.name) : nullptr;
+		const game::map_data* map = found_field.has_value() ? maps.map_of(found_field->identity.id) : nullptr;
 		check(rig.loaded && map != nullptr, "acquisition: the catalogs load and a map has clear ground to test on");
 		if (!rig.loaded || map == nullptr)
 		{
@@ -7464,7 +7455,6 @@ namespace hb::server
 		const auto add_creature = [&](std::uint32_t guid, game::tile_coord at, game::faction team) -> npc&
 		{
 			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -7659,7 +7649,6 @@ namespace hb::server
 		{
 			// A body of the guard's own faction, asleep: it holds its tile and does nothing else.
 			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -7668,7 +7657,6 @@ namespace hb::server
 		};
 
 		npc rolled = self_test_creature(guard_guid, field_map.id, post.x - away_west, post.y);
-		rolled.map_name = field_map.name;
 		rolled.spawn_x = post.x;
 		rolled.spawn_y = post.y;
 		rolled.is_aggressive = true;
@@ -7878,11 +7866,10 @@ namespace hb::server
 	                                                                      const map_identity& map, int x, int y)
 	{
 		m_clients.push_back(client_session{hb::shared::net::connection(hb::shared::net::tcp_socket{}), false, 0, 0,
-		                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
+		                                   std::string{}, hb::shared::game::player{}, 0.0});
 		client_session& session = m_clients.back();
 		session.entered = true;
 		session.character_id = character_id;
-		session.map_name = map.name;
 		session.map_id = map.id;
 		session.entity.set_id(object_id);
 		session.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
@@ -8088,7 +8075,7 @@ namespace hb::server
 		self_test_rig rig(world, maps);
 		world_runtime& sim = *rig.sim;
 		const std::optional<std::int64_t> map_id = maps.id_of(bench_map);
-		const game::map_data* map = maps.map_of(bench_map);
+		const game::map_data* map = map_id.has_value() ? maps.map_of(*map_id) : nullptr;
 		check(rig.loaded && map_id.has_value() && map != nullptr, "creature ai bench: the catalogs and the bench map load");
 		if (!rig.loaded || !map_id.has_value() || map == nullptr)
 		{
@@ -8101,7 +8088,7 @@ namespace hb::server
 		// The map's whole population as a boot rolls it, every creature awake and none able to strike.
 		for (const creature_spawn_def& spawn : rig.creatures.spawns())
 		{
-			if (spawn.map_name != bench_map)
+			if (spawn.map_id != field.id)
 			{
 				continue;
 			}
@@ -8128,7 +8115,7 @@ namespace hb::server
 		for (const creature_spawn_def& spawn : rig.creatures.spawns())
 		{
 			const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
-			if (spawn.map_name != bench_map || tmpl == nullptr || !tmpl->is_aggressive)
+			if (spawn.map_id != field.id || tmpl == nullptr || !tmpl->is_aggressive)
 			{
 				continue;
 			}
@@ -8537,7 +8524,7 @@ namespace hb::server
 			// A placement whose type blocks a tile, a placed interactive type, and a placement beside a teleport.
 			struct found_placement
 			{
-				std::string map_name;
+				std::int64_t map_id = no_map_id;
 				map_object_instance object;
 			};
 			std::optional<found_placement> blocking;
@@ -8547,9 +8534,9 @@ namespace hb::server
 			for (const map_identity& identity : maps.loaded_maps())
 			{
 				std::vector<map_object_instance> placed;
-				maps.objects_in_interest(identity.name, 0, 0, whole_map_radius, placed);
+				maps.objects_in_interest(identity.id, 0, 0, whole_map_radius, placed);
 				std::vector<map_teleport> teleports;
-				maps.teleports_in_interest(identity.name, 0, 0, whole_map_radius, teleports);
+				maps.teleports_in_interest(identity.id, 0, 0, whole_map_radius, teleports);
 				for (const map_object_instance& candidate : placed)
 				{
 					const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
@@ -8559,12 +8546,12 @@ namespace hb::server
 					}
 					if (!blocking.has_value() && !type->footprint.empty())
 					{
-						blocking = found_placement{identity.name, candidate};
+						blocking = found_placement{identity.id, candidate};
 					}
 					if (!usable.has_value() && type->interactive() &&
 					    type->use_rule->use_range < game::gameobject_use_range_max)
 					{
-						usable = found_placement{identity.name, candidate};
+						usable = found_placement{identity.id, candidate};
 					}
 					for (const map_teleport& teleport : teleports)
 					{
@@ -8573,7 +8560,7 @@ namespace hb::server
 						if (!beside_teleport.has_value() && std::abs(dx) <= near_offset_max &&
 						    std::abs(dy) <= near_offset_max)
 						{
-							beside_teleport = found_placement{identity.name, candidate};
+							beside_teleport = found_placement{identity.id, candidate};
 							over_teleport = {.dx = static_cast<std::int8_t>(dx), .dy = static_cast<std::int8_t>(dy)};
 						}
 					}
@@ -8589,7 +8576,7 @@ namespace hb::server
 				// 9a. A FOOTPRINT TILE OUT, then back: the placement's tile count follows each swap.
 				const std::int64_t blocking_type = blocking->object.gameobject_id;
 				const game::footprint_offset taken = maps.gameobject_of(blocking_type)->footprint.front();
-				const game::map_data* blocking_map = maps.map_of(blocking->map_name);
+				const game::map_data* blocking_map = maps.map_of(blocking->map_id);
 				const int tile_x = blocking->object.x + taken.dx;
 				const int tile_y = blocking->object.y + taken.dy;
 				const int count_before = game::object_block_count(*blocking_map, tile_x, tile_y);
@@ -8622,7 +8609,7 @@ namespace hb::server
 				// read now: the next swap replaces the catalog this definition lives in
 				const gameobject_definition* widened = maps.gameobject_of(usable_type);
 				const map_object_instance* restreamed =
-					maps.object_on(usable->map_name, usable->object.object_id);
+					maps.object_on(usable->map_id, usable->object.object_id);
 				const bool range_reached = widened != nullptr && widened->use_rule->use_range == range_before + 1 &&
 				                           restreamed != nullptr &&
 				                           restreamed->stream_radius_tiles ==
@@ -8643,7 +8630,7 @@ namespace hb::server
 			{
 				// 9c. A FOOTPRINT OVER A TELEPORT SOURCE is refused whole; taking it back out leaves nothing to do.
 				const std::int64_t teleport_type = beside_teleport->object.gameobject_id;
-				const game::map_data* teleport_map = maps.map_of(beside_teleport->map_name);
+				const game::map_data* teleport_map = maps.map_of(beside_teleport->map_id);
 				const int teleport_x = beside_teleport->object.x + over_teleport.dx;
 				const int teleport_y = beside_teleport->object.y + over_teleport.dy;
 				const std::vector<game::footprint_offset> kept_footprint =
@@ -9134,7 +9121,7 @@ namespace hb::server
 		entry.account_id = entering_character;
 		entry.character_id = entering_character;
 		entry.character_name = std::string(entering_name);
-		entry.map_name = found_field->identity.name;
+		entry.map_id = found_field->identity.id;
 		entry.spawn = spawn_point{.x = centre.x, .y = centre.y, .direction = 0};
 		stored_character_row& row = entry.character.row;
 		row.name = std::string(entering_name);
@@ -9148,7 +9135,7 @@ namespace hb::server
 		sim.m_pending.reserve(std::move(entry));
 		sim.m_next_object_id = std::max(sim.m_next_object_id, entering_id_floor);
 		sim.m_clients.push_back(client_session{net::connection(net::tcp_socket{}), false, 0, 0, std::string{},
-		                                       std::string{}, game::player{}, 0.0});
+		                                       game::player{}, 0.0});
 		client_session& entering = sim.m_clients.back();
 		net::world_enter_request request;
 		request.character = std::string(entering_name);
@@ -9355,7 +9342,7 @@ namespace hb::server
 		hold(potion, short_stack, location_inventory);
 		set_limit(two_stacks);
 		write_unit placed_unit = atomic_unit(unit_drop);
-		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_name, centre.x, centre.y, potion,
+		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_id, centre.x, centre.y, potion,
 		                                                      ground_quantity, std::nullopt, std::nullopt, placed_unit);
 		const auto on_ground = [&sim, ground_id]()
 		{
@@ -9369,31 +9356,31 @@ namespace hb::server
 			return 0;
 		};
 		std::string detail;
-		const bool first_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool first_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		constexpr int first_taken = stack_room + potion_stack;
 		check(ground_id != 0 && first_take && player.inventory.size() == 2 &&
 		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == potion_stack &&
 		          on_ground() == ground_quantity - first_taken &&
 		          std::ranges::count(player.known_ground_item_ids, ground_id) == 1,
 		      "bag slots: a pickup of 120 into one free slot and a 40 stack takes 60 and leaves 60 lying, shown again");
-		const bool refused = !sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool refused = !sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(refused && on_ground() == ground_quantity - first_taken && player.inventory.size() == 2,
 		      "bag slots: a pickup into a full bag takes nothing and leaves the ground stack as it was");
 		set_limit(three_stacks);
-		const bool second_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool second_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		constexpr int after_second = ground_quantity - first_taken - potion_stack;
 		const int left_after_second = on_ground();
 		set_limit(roomy_limit);
-		const bool last_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool last_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(second_take && left_after_second == after_second && last_take && on_ground() == 0 &&
 		          player.inventory.size() == 4 && player.inventory[3].quantity == after_second &&
 		          std::ranges::count(player.known_ground_item_ids, ground_id) == 0,
 		      "bag slots: each further pickup takes one more stack, and the last one removes the ground item");
 		set_limit(static_cast<int>(player.inventory.size()));
 		write_unit gold_unit = atomic_unit(unit_drop);
-		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_name, centre.x, centre.y, gold, gold_gain,
+		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_id, centre.x, centre.y, gold, gold_gain,
 		                                                        std::nullopt, std::nullopt, gold_unit);
-		const bool gold_taken = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool gold_taken = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(gold_ground != 0 && gold_taken && sim.m_ground_items.empty() &&
 		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
 		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
@@ -9652,8 +9639,7 @@ namespace hb::server
 		      "object use: the first unmet check wins, range -> level -> faction -> item -> cooldown");
 
 		// 5. CARRYING: in the bag or worn counts; in storage or an empty row does not.
-		client_session holder{net::connection(net::tcp_socket{}), false, 0, 0, std::string{}, std::string{},
-		                      game::player{}, 0.0};
+		client_session holder{net::connection(net::tcp_socket{}), false, 0, 0, std::string{}, game::player{}, 0.0};
 		const auto hold = [&holder](std::int64_t item_id, std::uint32_t quantity, game::item_location location)
 		{
 			net::inventory_item row;
@@ -9692,7 +9678,7 @@ namespace hb::server
 		for (const map_identity& identity : maps.loaded_maps())
 		{
 			std::vector<map_object_instance> placed;
-			maps.objects_in_interest(identity.name, 0, 0, whole_map_radius, placed);
+			maps.objects_in_interest(identity.id, 0, 0, whole_map_radius, placed);
 			for (const map_object_instance& candidate : placed)
 			{
 				const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
@@ -9851,8 +9837,8 @@ namespace hb::server
 		hb::shared::game::tile_coord keeper_tile{};
 		for (const map_identity& identity : maps.loaded_maps())
 		{
-			const hb::shared::game::map_data* data = maps.map_of(identity.name);
-			const std::vector<spawn_point> points = maps.spawn_points_of(identity.name);
+			const hb::shared::game::map_data* data = maps.map_of(identity.id);
+			const std::vector<spawn_point> points = maps.spawn_points_of(identity.id);
 			if (data == nullptr || points.empty())
 			{
 				continue;
@@ -9935,7 +9921,6 @@ namespace hb::server
 
 		// The shop opened with a keeper beside the player.
 		npc keeper = self_test_creature(keeper_guid, shop_map->id, keeper_tile.x, keeper_tile.y);
-		keeper.map_name = shop_map->name;
 		static_cast<void>(sim.add_npc(std::move(keeper), now));
 		player.talk_npc_guid = keeper_guid;
 		player.shop_id = static_cast<std::uint32_t>(shop_id);
@@ -9996,7 +9981,7 @@ namespace hb::server
 		walled.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::blocked);
 		walled.attributes[walled.index(open_x, open_y)] = game::map_flags::none;
 		creature_spawn_def spawn;
-		spawn.map_name = "selftest_spawn_pick"; // no loaded map: nothing occupies its tiles
+		spawn.map_id = no_map_id; // no loaded map: nothing occupies its tiles
 		spawn.point_x = anchor;
 		spawn.point_y = anchor;
 		spawn.range_x = 0;
@@ -10097,7 +10082,6 @@ namespace hb::server
 		player.current_hp = player_hp;
 		// A peace-stance swing target beside the player: animation-only, so it never dies or bleeds.
 		npc rolled = self_test_creature(dummy_guid, found_field->identity.id, centre.x + east, centre.y);
-		rolled.map_name = found_field->identity.name;
 		rolled.entity.set_faction(game::faction::enemy);
 		npc& dummy = sim.add_npc(std::move(rolled), 0.0);
 

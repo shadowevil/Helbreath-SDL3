@@ -37,7 +37,7 @@ namespace hb::server
 			return; // a corpse holds no conversations
 		}
 		npc* target = find_npc(request.npc_guid);
-		if (target == nullptr || target->dead || target->map_name != session.map_name)
+		if (target == nullptr || target->dead || target->map_id != session.map_id)
 		{
 			return; // unknown, dying, or elsewhere: drop silently (like a stale attack request)
 		}
@@ -221,7 +221,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		const npc* target = find_npc(session.talk_npc_guid);
-		if (target == nullptr || target->dead || target->map_name != session.map_name)
+		if (target == nullptr || target->dead || target->map_id != session.map_id)
 		{
 			end_npc_interaction(session, true); // the partner vanished under us
 			return nullptr;
@@ -284,7 +284,7 @@ namespace hb::server
 		{
 			return; // a corpse uses nothing
 		}
-		const map_object_instance* object = m_maps.object_on(session.map_name, request.object_id);
+		const map_object_instance* object = m_maps.object_on(session.map_id, request.object_id);
 		if (object == nullptr || !known_contains(session.known_object_ids, request.object_id))
 		{
 			log::debug("object use: '{}' named object {}, unknown or never streamed to it (dropped)", session.name,
@@ -375,7 +375,7 @@ namespace hb::server
 		{
 			return;
 		}
-		const map_object_instance* object = m_maps.object_on(session.map_name, session.dialog_object_id);
+		const map_object_instance* object = m_maps.object_on(session.map_id, session.dialog_object_id);
 		const gameobject_definition* definition =
 			object != nullptr ? m_maps.gameobject_of(object->gameobject_id) : nullptr;
 		if (definition == nullptr || !definition->interactive())

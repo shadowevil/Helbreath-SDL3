@@ -30,7 +30,7 @@ namespace hb::server
 			return 0;
 		}
 		// Death is never persisted (user rule): a dead player saves the state they revive into, full hp at home.
-		std::string save_map = session.map_name;
+		std::int64_t save_map = session.map_id;
 		int save_x = session.entity.tile_x();
 		int save_y = session.entity.tile_y();
 		int save_dir = session.entity.facing();
@@ -39,9 +39,10 @@ namespace hb::server
 		{
 			save_hp = session.max_hp;
 			const map_teleport home = revive_destination(session);
-			if (const auto spawn = m_maps.resolve_spawn(home.dest_map, home.dest_x, home.dest_y, default_spawn_facing))
+			if (const auto spawn =
+			        m_maps.resolve_spawn(home.dest_map_id, home.dest_x, home.dest_y, default_spawn_facing))
 			{
-				save_map = home.dest_map;
+				save_map = home.dest_map_id;
 				save_x = spawn->x;
 				save_y = spawn->y;
 				save_dir = spawn->direction;
@@ -52,18 +53,17 @@ namespace hb::server
 		// flush, so a crash never restores a position from one moment and pools from another.
 		write_unit unit = atomic_unit(unit_player_save);
 		// A session's map always came from the catalog, so a miss is a fault: the position stays as last saved.
-		const std::optional<std::int64_t> save_map_id = m_maps.id_of(save_map);
-		if (save_map_id.has_value())
+		if (m_maps.name_of(save_map) != nullptr)
 		{
 			unit.ops.push_back(position_row_update(session.character_id,
-			                                       {{"map_id", *save_map_id},
+			                                       {{"map_id", save_map},
 			                                        {"x", static_cast<std::int64_t>(save_x)},
 			                                        {"y", static_cast<std::int64_t>(save_y)},
 			                                        {"direction", static_cast<std::int64_t>(save_dir)}}));
 		}
 		else
 		{
-			log::error("save position skipped for character {} ('{}'): map '{}' has no hb_world id",
+			log::error("save position skipped for character {} ('{}'): map id {} is not in hb_world",
 			           session.character_id, session.name, save_map);
 		}
 		// The pools and the PvP identity (once loaded but never written back).

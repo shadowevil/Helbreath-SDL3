@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/spawn.h"
 #include "shared/util/log.h"
 #include "shared/util/precise_sleep.h"
 #include "shared/util/units.h"
@@ -128,6 +129,10 @@ namespace hb::server
 		  m_max_players(config.max_players), m_sim_report_interval_seconds(config.sim_report_seconds),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
+		m_starting_map_id = m_maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id);
+		m_aresden_home_map_id = m_maps.id_of(aresden_home_map).value_or(no_map_id);
+		m_elvine_home_map_id = m_maps.id_of(elvine_home_map).value_or(no_map_id);
+
 		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); refresh_cache
 		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue. The object
 		// catalog's resources (gameobject_interactions, object_footprints) are not read from the tables: they are
@@ -153,7 +158,7 @@ namespace hb::server
 		for (const map_identity& map : loaded)
 		{
 			m_activity.add_map(map.id);
-			const hb::shared::game::map_data* tiles = m_maps.map_of(map.name);
+			const hb::shared::game::map_data* tiles = m_maps.map_of(map.id);
 			m_map_data_by_id.emplace(map.id, tiles);
 			if (tiles != nullptr)
 			{
@@ -624,17 +629,17 @@ namespace hb::server
 				push_world_clock();
 				m_last_clock_push_seconds = now;
 			}
-			for (const std::string& map_name : m_sky.consume_dirty())
+			for (const std::int64_t map_id : m_sky.consume_dirty())
 			{
 				hb::shared::net::map_weather weather;
-				weather.map_name = map_name;
-				const sky_service::sky_levels levels = m_sky.levels_of(map_name);
+				weather.map_name = std::string(m_maps.label_of(map_id));
+				const sky_service::sky_levels levels = m_sky.levels_of(map_id);
 				weather.clouds = levels.clouds;
 				weather.weather = levels.weather;
 				const hb::shared::net::message packed = weather.serialize();
 				for (client_session& session : m_clients)
 				{
-					if (session.entered && session.map_name == map_name)
+					if (session.entered && session.map_id == map_id)
 					{
 						session.conn.queue_message(packed);
 					}

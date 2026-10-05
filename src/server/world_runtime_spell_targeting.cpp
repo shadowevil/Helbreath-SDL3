@@ -324,11 +324,11 @@ namespace hb::server
 		return game::scaled_magnitude(rolled, band, game::primary_stat_of(band.scale_stat, stats));
 	}
 
-	world_runtime::client_session* world_runtime::player_at(const std::string& map_name, int x, int y)
+	world_runtime::client_session* world_runtime::player_at(std::int64_t map_id, int x, int y)
 	{
 		for (client_session& session : m_clients)
 		{
-			if (session.entered && !session.dead && session.map_name == map_name &&
+			if (session.entered && !session.dead && session.map_id == map_id &&
 			    session.entity.tile_x() == x && session.entity.tile_y() == y)
 			{
 				return &session;
@@ -337,9 +337,9 @@ namespace hb::server
 		return nullptr;
 	}
 
-	npc* world_runtime::npc_at(const std::string& map_name, int x, int y)
+	npc* world_runtime::npc_at(std::int64_t map_id, int x, int y)
 	{
-		for (const std::uint32_t id : m_activity.roster_of(map_id_of(map_name)))
+		for (const std::uint32_t id : m_activity.roster_of(map_id))
 		{
 			npc* subject = find_npc(id);
 			if (subject != nullptr && !subject->dead && subject->entity.tile_x() == x && subject->entity.tile_y() == y)
@@ -497,7 +497,7 @@ namespace hb::server
 		pending_cast pending;
 		pending.cast_id = cast_id;
 		pending.caster_id = caster_id;
-		pending.map_name = session.map_name;
+		pending.map_id = session.map_id;
 		pending.spell = spell;
 		pending.caster_stats = session.stats;
 		pending.caster_identity = game::identity_of_player(session.entity);
@@ -523,7 +523,7 @@ namespace hb::server
 		// footprint's record, so an undrawn outcome's victims do not log as walked-in (4.42).
 		std::unordered_map<std::uint32_t, std::uint32_t> tile_anchors;
 		// Footprints near an edge run off the map; every tile is bounds-checked before it becomes a beat.
-		const hb::shared::game::map_data* cast_map = m_maps.map_of(session.map_name);
+		const hb::shared::game::map_data* cast_map = m_maps.map_of(session.map_id);
 
 		// The resolution record (debug only): one record per cast, emitted when the last beat lands, tile
 		// sweep as counts and every victim spelled out with its reason or damage.
@@ -554,9 +554,9 @@ namespace hb::server
 			{
 				return cached->second;
 			}
-			const client_session* anchor_player = player_at(session.map_name, tile_x, tile_y);
+			const client_session* anchor_player = player_at(session.map_id, tile_x, tile_y);
 			const npc* anchor_npc =
-				anchor_player == nullptr ? npc_at(session.map_name, tile_x, tile_y) : nullptr;
+				anchor_player == nullptr ? npc_at(session.map_id, tile_x, tile_y) : nullptr;
 			const std::uint32_t anchor_id = anchor_player != nullptr ? anchor_player->entity.id()
 			                                : anchor_npc != nullptr  ? anchor_npc->entity.id()
 			                                                         : 0;
@@ -835,8 +835,8 @@ namespace hb::server
 		pending.schedule_note = std::format(
 			"aim ({},{}) map '{}'{} | outcomes {} [{}] | tiles {} off-map {} | beats {}/{}{} | ramp {} ms/tile | "
 			"schedule {} over {} ms{}{}",
-			aim_x, aim_y, session.map_name, aim_note, spell.outcomes.size(), outcome_notes, tiles_collected,
-			tiles_off_map, beats.size(), hb::shared::net::max_spell_beats,
+			aim_x, aim_y, m_maps.label_of(session.map_id), aim_note, spell.outcomes.size(), outcome_notes,
+			tiles_collected, tiles_off_map, beats.size(), hb::shared::net::max_spell_beats,
 			beats_truncated ? " CAP REACHED" : "", spell.beat_step_ms, pending.applications.size(),
 			schedule_span_ms, offsets_clamped ? " OFFSET CEILING" : "",
 			locked ? " LOCKED (retarget_each_tick 0)" : "");
@@ -895,13 +895,13 @@ namespace hb::server
 		return 1.0 - progress;
 	}
 
-	void world_runtime::collect_tile_occupants(const std::string& map_name, int x, int y, double now,
+	void world_runtime::collect_tile_occupants(std::int64_t map_id, int x, int y, double now,
 	                                           std::vector<tile_occupancy>& occupants)
 	{
 		occupants.clear();
 		for (client_session& client : m_clients)
 		{
-			if (!client.entered || client.dead || client.map_name != map_name)
+			if (!client.entered || client.dead || client.map_id != map_id)
 			{
 				continue;
 			}
@@ -913,7 +913,7 @@ namespace hb::server
 				occupants.push_back(tile_occupancy{&client, nullptr, share});
 			}
 		}
-		for (const std::uint32_t id : m_activity.roster_of(map_id_of(map_name)))
+		for (const std::uint32_t id : m_activity.roster_of(map_id))
 		{
 			npc* listed = find_npc(id);
 			if (listed == nullptr || listed->dead)
@@ -933,12 +933,12 @@ namespace hb::server
 		}
 	}
 
-	world_runtime::client_session* world_runtime::dead_player_at(const std::string& map_name, int x, int y)
+	world_runtime::client_session* world_runtime::dead_player_at(std::int64_t map_id, int x, int y)
 	{
 		// The complement of player_at (every other caller wants the living). A corpse holds exactly one tile.
 		for (client_session& session : m_clients)
 		{
-			if (session.entered && session.dead && session.map_name == map_name &&
+			if (session.entered && session.dead && session.map_id == map_id &&
 			    session.entity.tile_x() == x && session.entity.tile_y() == y)
 			{
 				return &session;

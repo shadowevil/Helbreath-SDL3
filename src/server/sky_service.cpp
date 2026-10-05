@@ -158,7 +158,7 @@ namespace hb::server
 	}
 
 	void sky_service::load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,
-	                       const std::unordered_map<std::string, std::string>& references)
+	                       const std::unordered_map<std::int64_t, std::int64_t>& references)
 	{
 		m_references = references;
 		// resume the clock (a single row; id 1)
@@ -182,6 +182,7 @@ namespace hb::server
 		{
 			map_sky sky;
 			sky.map_id = map.id;
+			sky.name = map.name;
 			const hb::shared::db::row_set rows = gamedata.select_rows(
 				std::string(sky_table), {"clouds", "weather", "clouds_goal", "weather_goal"}, {{"map_id", map.id}});
 			// Whether memory holds exactly what the row holds, so the first checkpoint can leave the row alone.
@@ -220,7 +221,7 @@ namespace hb::server
 			{
 				sky.saved = image_of(sky);
 			}
-			m_maps.emplace(map.name, sky);
+			m_maps.emplace(map.id, sky);
 		}
 		log::info("sky: clock resumed at t={:.3f}; {} map(s), {} resumed from gamedata", m_time01,
 		          m_maps.size(), resumed);
@@ -279,7 +280,7 @@ namespace hb::server
 			return;
 		}
 		m_last_sim_seconds = now_seconds;
-		for (auto& [name, sky] : m_maps)
+		for (auto& [map_id, sky] : m_maps)
 		{
 			bool moved = false;
 			step_level(sky.clouds, m_config.cloud_weights, cloud_bands, now_seconds, moved);
@@ -349,11 +350,11 @@ namespace hb::server
 			std::clamp(m_time01, 0.0, 1.0) * clock_time_scale_max);
 	}
 
-	sky_service::sky_levels sky_service::levels_of(std::string_view map_name) const
+	sky_service::sky_levels sky_service::levels_of(std::int64_t map_id) const
 	{
 		// A building inherits the weather of the first ancestor with no reference; the sim still runs on
 		// each map's own row. The hop cap stops any cycle.
-		std::string resolved(map_name);
+		std::int64_t resolved = map_id;
 		for (int hop = 0; hop < max_reference_hops; ++hop)
 		{
 			const auto ref = m_references.find(resolved);
@@ -375,7 +376,7 @@ namespace hb::server
 		if (found == m_maps.end())
 		{
 			// the resolved reference is not a seeded map: fall back to the original map's own row
-			const auto self = m_maps.find(std::string(map_name));
+			const auto self = m_maps.find(map_id);
 			if (self == m_maps.end())
 			{
 				return {};
@@ -385,14 +386,14 @@ namespace hb::server
 		return to_levels(found->second);
 	}
 
-	std::vector<std::string> sky_service::consume_dirty()
+	std::vector<std::int64_t> sky_service::consume_dirty()
 	{
-		std::vector<std::string> dirty;
-		for (auto& [name, sky] : m_maps)
+		std::vector<std::int64_t> dirty;
+		for (auto& [map_id, sky] : m_maps)
 		{
 			if (sky.dirty)
 			{
-				dirty.push_back(name);
+				dirty.push_back(map_id);
 				sky.dirty = false;
 			}
 		}
@@ -437,7 +438,7 @@ namespace hb::server
 		m_checkpoint_forced = false;
 		// The maps whose row differs from what was last written, in key order.
 		std::vector<map_sky*> changed;
-		for (auto& [name, sky] : m_maps)
+		for (auto& [map_id, sky] : m_maps)
 		{
 			if (sky.checkpointed && sky.saved != image_of(sky))
 			{
@@ -477,7 +478,7 @@ namespace hb::server
 	void sky_service::checkpoint_refused()
 	{
 		m_saved_time01.reset();
-		for (auto& [name, sky] : m_maps)
+		for (auto& [map_id, sky] : m_maps)
 		{
 			sky.saved.reset();
 		}
@@ -502,7 +503,7 @@ namespace hb::server
 
 	void sky_service::drop_missing_maps(const std::vector<std::int64_t>& present)
 	{
-		for (auto& [name, sky] : m_maps)
+		for (auto& [map_id, sky] : m_maps)
 		{
 			if (!sky.checkpointed || std::ranges::find(present, sky.map_id) != present.end())
 			{
@@ -511,8 +512,8 @@ namespace hb::server
 			sky.checkpointed = false;
 			// The checkpoint that can now land is worth sending at once, not a period later.
 			m_checkpoint_forced = true;
-			log::warning("sky: map '{}' (id {}) is gone from hb_world - its weather is no longer checkpointed", name,
-			             sky.map_id);
+			log::warning("sky: map '{}' (id {}) is gone from hb_world - its weather is no longer checkpointed",
+			             sky.name, sky.map_id);
 		}
 	}
 
@@ -539,16 +540,17 @@ namespace hb::server
 			{
 				map_sky entry;
 				entry.map_id = id;
+				entry.name = name_of(id);
 				entry.clouds.value = level_per_map * static_cast<double>(id);
 				entry.clouds.goal = entry.clouds.value;
 				entry.saved = image_of(entry);
-				sky.m_maps.emplace(name_of(id), entry);
+				sky.m_maps.emplace(id, entry);
 			}
 			sky.m_saved_time01 = sky.m_time01;
 		};
-		const auto move_map = [&name_of](sky_service& sky, std::int64_t id)
+		const auto move_map = [](sky_service& sky, std::int64_t id)
 		{
-			sky.m_maps.at(name_of(id)).clouds.value += moved_step;
+			sky.m_maps.at(id).clouds.value += moved_step;
 		};
 		const auto move_clock = [](sky_service& sky) { sky.m_time01 += moved_step; };
 		const auto writes_clock = [](const write_unit& unit)
@@ -595,7 +597,7 @@ namespace hb::server
 			      "sky checkpoint: the changed maps are one run, so one multi-row write");
 			check(!sky.checkpoint_unit().has_value(),
 			      "sky checkpoint: what was just written is not written again");
-			sky.m_maps.at(name_of(1)).weather.goal += moved_step;
+			sky.m_maps.at(1).weather.goal += moved_step;
 			const std::optional<write_unit> goal_only = sky.checkpoint_unit();
 			check(goal_only.has_value() && goal_only->ops.size() == 1 && map_ids_of(*goal_only) == id_list{1},
 			      "sky checkpoint: a new goal alone changes a map's row, and a clock that stood still is left out");
@@ -635,7 +637,7 @@ namespace hb::server
 			const std::optional<hb::shared::db::row_set> stored =
 				fake.store().select(schema_kind::gamedata, std::string(sky_table), {"clouds"}, {{"map_id", std::int64_t{2}}});
 			check(stored.has_value() && stored->size() == 1 &&
-			          (*stored)[0].real(0) == sky.m_maps.at(name_of(2)).clouds.value,
+			          (*stored)[0].real(0) == sky.m_maps.at(2).clouds.value,
 			      "sky checkpoint landing: the lone upsert overwrote the row its map already had");
 		}
 
@@ -733,8 +735,8 @@ namespace hb::server
 				worker.pump();
 				std::this_thread::sleep_for(std::chrono::milliseconds{1});
 			}
-			check(first && answered && !sky.m_maps.at(name_of(missing_id)).checkpointed &&
-			          sky.m_maps.at(name_of(1)).checkpointed && sky.checkpoint_due(0.0),
+			check(first && answered && !sky.m_maps.at(missing_id).checkpointed &&
+			          sky.m_maps.at(1).checkpointed && sky.checkpoint_due(0.0),
 			      "sky checkpoint missing map: a refusal drops only the map hb_world lost, and the retry is due at once");
 			const bool retried = enqueue_checkpoint();
 			move_map(sky, missing_id);

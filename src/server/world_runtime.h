@@ -294,7 +294,7 @@ namespace hb::server
 		// --- chat ---
 		static constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
 
-		// --- faction-home revive maps (internal map names) ---
+		// --- faction-home revive maps (internal map names, resolved to ids once at construction) ---
 		static constexpr std::string_view aresden_home_map = hb::shared::game::aresden_faction_name;
 		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
 
@@ -434,13 +434,12 @@ namespace hb::server
 			std::int64_t character_id = 0;
 			std::int64_t account_id = 0; // owning account (player_items rows minted on pickup need it)
 			std::string name;
-			std::string map_name; // the map the character is on (for move validation against its tiles)
 			hb::shared::game::player entity;
 			double last_move_seconds = 0.0;   // last accepted step (diagnostics, warp settle; NOT the speedhack test)
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
-			std::int64_t map_id = 0; // hb_world maps.id of map_name, set wherever map_name is
+			std::int64_t map_id = 0; // hb_world maps.id the character is on (move validation against its tiles)
 			// Its place in m_clients, which is in accept order: the tie order of a nearest search, and how the
 			// tile index finds the session again. Its listing there is written by sync_tile alone.
 			std::uint64_t accept_sequence = 0;
@@ -609,7 +608,7 @@ namespace hb::server
 			int item_id = 0;               // hb_world items(id)
 			int display_id = 0;            // resolved from the item definition (the wire icon)
 			std::string item_name;         // internal name, resolved from the definition (the Alt label / future cache)
-			std::string map_name;
+			std::int64_t map_id = 0;       // hb_world maps.id (ground_items.map_id)
 			int x = 0;
 			int y = 0;
 			int z = 0;
@@ -656,7 +655,7 @@ namespace hb::server
 			// keys on the character id. 0 matches nobody.
 			std::int64_t caster_character_id = 0;
 			std::uint32_t cast_id = 0; // the cast that placed it, for the log line only
-			std::string map_name;      // NEVER re-read from the caster's session, which may warp
+			std::int64_t map_id = 0;   // NEVER re-read from the caster's session, which may warp
 			int spell_id = 0;
 			std::string spell_name;    // internal name, for the log line
 			int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
@@ -723,7 +722,7 @@ namespace hb::server
 		{
 			std::uint32_t cast_id = 0;
 			std::uint32_t caster_id = 0;
-			std::string map_name; // the map the cast landed on - NEVER re-read from the session, which may warp
+			std::int64_t map_id = 0; // the map the cast landed on - NEVER re-read from the session, which may warp
 			spell_definition spell;
 			stat_block caster_stats;                              // snapshot: the cast's power was set when it fired
 			hb::shared::game::combatant_identity caster_identity; // snapshot: a brand earned by an early beat
@@ -837,13 +836,10 @@ namespace hb::server
 
 		// --- entity streaming / area of interest ---
 		// Two tiles on one map within the interest radius (Chebyshev): the primitive every visibility test uses.
-		[[nodiscard]] bool within_interest(const std::string& map_a, int ax, int ay, const std::string& map_b,
-		                                   int bx, int by) const;
-		// True when any OTHER entity (player session or npc) on map_name stands on (x, y); exclude_id is the
+		[[nodiscard]] bool within_interest(std::int64_t map_a, int ax, int ay, std::int64_t map_b, int bx,
+		                                   int by) const;
+		// True when any OTHER entity (player session or npc) on map_id stands on (x, y); exclude_id is the
 		// mover's own object id so it never blocks itself.
-		[[nodiscard]] bool tile_occupied(const std::string& map_name, int x, int y,
-		                                 std::uint32_t exclude_id) const;
-		// The same by the map's integer id, as the creature tick asks it; the name form resolves to this.
 		[[nodiscard]] bool tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
 		// THE TILE INDEX (HB-0266). Called wherever a session's or a creature's tile, map, entered or dead state
 		// changes: it lists an entered, living player and a live creature on the tile they stand on, and nothing
@@ -854,7 +850,7 @@ namespace hb::server
 		[[nodiscard]] client_session* find_session_by_sequence(std::uint64_t accept_sequence);
 		// Reconciles one observer's interest in a subject (appeared/vanished); returns whether it was already
 		// visible, so the caller can add a moved message.
-		bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
+		bool stream_to(client_session& observer, std::uint32_t subject_id, std::int64_t subject_map_id,
 		               const hb::shared::game::entity& subject, const std::string& subject_name,
 		               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
 
@@ -1079,8 +1075,8 @@ namespace hb::server
 		// Takes the top ground item on one tile into one player's bag - the whole of a pickup, with the tile as a
 		// parameter so Possession (#26; spells.md 4.50 item 29) is the same code. `detail` gets a one-line account.
 		// A stack that only partly fits is taken in part: the rest stays on the ground (user, 2026-10-01).
-		[[nodiscard]] bool take_top_ground_item(client_session& session, const std::string& map_name, int x,
-		                                        int y, bool enforce_owner_window, std::string& detail);
+		[[nodiscard]] bool take_top_ground_item(client_session& session, std::int64_t map_id, int x, int y,
+		                                        bool enforce_owner_window, std::string& detail);
 		// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
 		// its row and broadcast its vanish to observers who knew it.
 		void despawn_ground_items();
@@ -1091,7 +1087,7 @@ namespace hb::server
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
 		// The one way an item reaches the ground (a drop or a conjured item): z-stacked and streamed, its insert
 		// appended to `unit`. Returns the instance id, or 0 at per_tile_max; a nullopt owner/durability is NULL.
-		std::uint32_t spawn_ground_item(const std::string& map_name, int x, int y, const item_definition& def,
+		std::uint32_t spawn_ground_item(std::int64_t map_id, int x, int y, const item_definition& def,
 		                                int quantity, std::optional<int> durability,
 		                                std::optional<std::int64_t> owner_character_id, write_unit& unit);
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
@@ -1371,8 +1367,6 @@ namespace hb::server
 		};
 		// The live creature with an id, or nullptr; how a save step reaches the creatures it was handed.
 		using npc_lookup = std::function<npc*(std::uint32_t)>;
-		// hb_world maps.id of a map by name, 0 when hb_world has no such map.
-		[[nodiscard]] std::int64_t map_id_of(std::string_view map_name) const;
 		// Enlists a rolled or resumed instance: the list, its id slot, its map's roster and its spawn's head count.
 		npc& add_npc(npc instance, double now);
 		// Drops a reaped instance from the list and every index.
@@ -1389,8 +1383,8 @@ namespace hb::server
 		[[nodiscard]] static bool summon_left_behind(const npc& summon, std::int64_t owner_character_id,
 		                                             std::int64_t owner_map_id);
 		// Lands a summon at heel on (x, y) of its owner's map: rosters, tile and a clean follow state.
-		static void move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id,
-		                                 const std::string& map_name, int x, int y, double now);
+		static void move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id, int x, int y,
+		                                 double now);
 		// Every creature the gate passes, as the shutdown save's one unit.
 		[[nodiscard]] static write_unit take_all_creature_saves(std::vector<npc>& population, double now, bool force);
 		// THE ONE SAVE GATE, for the sleep save, the map step and shutdown alike: the creature's row when its image
@@ -1759,18 +1753,18 @@ namespace hb::server
 		                                       bool on_logical_tile);
 		// Everyone on (x, y) now, each with the share of them there (zero shares skipped). Skips the dead, so
 		// resurrect uses dead_player_at instead.
-		void collect_tile_occupants(const std::string& map_name, int x, int y, double now,
+		void collect_tile_occupants(std::int64_t map_id, int x, int y, double now,
 		                            std::vector<tile_occupancy>& occupants);
 		// The dead player lying on (x, y), or nullptr: collect_tile_occupants' mirror for resurrect, tile-based like
 		// every footprint (spells.md 4.56). A corpse never straddles, so there is one at most.
-		[[nodiscard]] client_session* dead_player_at(const std::string& map_name, int x, int y);
+		[[nodiscard]] client_session* dead_player_at(std::int64_t map_id, int x, int y);
 
 		// --- SUMMON CREATURE (#31; spells.md 4.50 item 7) ---
 
 		// Places one conjured creature near the caster (never the aim) with the caster's faction, or returns nullptr
 		// and why in `note`. A pet since 2026-09-08 (owner link, follow, target inheritance); its kills pay nobody.
-		npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome,
-		                     const std::string& map_name, double now, std::string& note);
+		npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome, std::int64_t map_id,
+		                     double now, std::string& note);
 		// --- where a conjured body goes (user, 2026-09-08) ---
 
 		// Rings out from the origin by Chebyshev distance to the first tile `is_free` accepts; ring 0, the
@@ -1946,8 +1940,8 @@ namespace hb::server
 
 		// May this caster raise this body? Pure, since a resurrection that silently does nothing looks, in play,
 		// exactly like one never cast.
-		[[nodiscard]] static bool may_resurrect(std::uint32_t caster_id, const std::string& caster_map,
-		                                        std::uint32_t target_id, const std::string& target_map,
+		[[nodiscard]] static bool may_resurrect(std::uint32_t caster_id, std::int64_t caster_map,
+		                                        std::uint32_t target_id, std::int64_t target_map,
 		                                        bool target_dead, bool target_entered);
 		// Stamps the offer on the dead player's session and sends resurrect_offer to them alone; a newer offer
 		// replaces the old, so one cast cannot lock a body.
@@ -2349,8 +2343,8 @@ namespace hb::server
 		                                             int rolled);
 		// The entered player / live creature standing on this tile, or nullptr. The resolver's counterpart to
 		// tile_occupied, which answers only whether a tile is taken.
-		[[nodiscard]] client_session* player_at(const std::string& map_name, int x, int y);
-		[[nodiscard]] npc* npc_at(const std::string& map_name, int x, int y);
+		[[nodiscard]] client_session* player_at(std::int64_t map_id, int x, int y);
+		[[nodiscard]] npc* npc_at(std::int64_t map_id, int x, int y);
 		// Sends a spell_hit to every client that knows the caster or the target, plus those two: a union of streamed
 		// sets, as broadcast_attack does.
 		void broadcast_spell_hit(const hb::shared::net::spell_hit& event);
@@ -2764,6 +2758,10 @@ namespace hb::server
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 		persistence_worker& m_persistence; // the write-behind worker: every runtime write, and the barriers
 		persistence_worker& m_cache_reader; // the cache recheck's own reader thread (the writer itself in a TESTING run)
+		// The maps content constants name, resolved once at construction; 0 when hb_world lacks one.
+		std::int64_t m_starting_map_id = no_map_id;     // hb::shared::game::starting_map_name
+		std::int64_t m_aresden_home_map_id = no_map_id; // aresden_home_map
+		std::int64_t m_elvine_home_map_id = no_map_id;  // elvine_home_map
 #ifdef DEF_CLAUDE_TESTING
 		bool m_resave_every_creature = false; // set_resave_every_creature
 #endif

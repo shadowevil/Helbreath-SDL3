@@ -405,11 +405,11 @@ namespace hb::server
 			aim_x = session.entity.tile_x();
 			aim_y = session.entity.tile_y();
 		}
-		const game::map_data* map = m_maps.map_of(session.map_name);
+		const game::map_data* map = m_maps.map_of(session.map_id);
 		if (map == nullptr)
 		{
 			log::debug("release refused: player {} is on unknown map '{}'", session.entity.id(),
-			           session.map_name);
+			           m_maps.label_of(session.map_id));
 			return; // a server-side state fault; nothing the player did
 		}
 		// Range first, so an out-of-range aim always answers out_of_range.
@@ -435,15 +435,15 @@ namespace hb::server
 		//    castable_in_no_damage_zone exempts a spell (spells.md 4.57): the zone stops damage, not offence.
 		{
 			const bool zone_forbids =
-				!m_maps.damage_allowed(session.map_name) ||
+				!m_maps.damage_allowed(session.map_id) ||
 				map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
 				map->is_nodamage(aim_x, aim_y);
 			if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
 			{
 				log::debug("release refused: player {} - no-damage zone (map '{}' allows {}, caster tile {}, "
 				           "aim tile {}, castable_in_no_damage_zone {})",
-				           session.entity.id(), session.map_name,
-				           m_maps.damage_allowed(session.map_name) ? 1 : 0,
+				           session.entity.id(), m_maps.label_of(session.map_id),
+				           m_maps.damage_allowed(session.map_id) ? 1 : 0,
 				           map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ? "nodamage"
 				                                                                             : "ok",
 				           map->is_nodamage(aim_x, aim_y) ? "nodamage" : "ok",

@@ -19,6 +19,7 @@
 - Cache resources 7 and 8 are built from the server's applied object catalog (`cache_service::supply_structure`) and pushed after each swap, instead of a second database read, so the client always matches the server's blocking (HB-0334).
 - The game-object type catalog moved from `map_service` into a new `gameobject_catalog` class.
 - `world_runtime.cpp` split into 22 translation units by responsibility (sessions, movement, streaming, combat, casting, statuses, shops, ...), a byte-for-byte move; its object drops from 86% to 22% of MSVC's Debug section limit (HB-0263).
+- Runtime map lookups in `map_service`, `sky_service` and the world runtime go by integer map id (an id index; teleports carry `dest_map_id`; `label_of(id)` names a map for logs and the three wire strings, filled when sent); `sky_service` walks maps in ascending id order so weather draws are deterministic; Release tick time flat (0.031 -> 0.028 ms at 100 bots) (HB-0251).
 - `handle_move` cancels an armed cast before the stagger check, so a step sent mid-cast cancels it and is refused by the hold it starts; `cancel_cast` / `handle_spell_cancel` take the request time (HB-0354).
 
 ### Client
