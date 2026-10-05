@@ -17,7 +17,7 @@ ones that cost time when skipped):
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
 2a. **SEVERAL clients at once** - the multi-client recipe, and what "at the same moment" buys you.
 2b. **Reusable flows** - `hb_flow`, the one-connection rule, the pool accounts.
-3. **The tools (33)** - one line each, then the testing kill (3a), the journal (3b) and finding / reaching things (3c).
+3. **The tools (34)** - one line each, then the testing kill (3a), the journal (3b) and finding / reaching things / casting (3c).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -76,6 +76,11 @@ section 2a. A single-client session never has to think about any of this.
    straight to a screen. The set is CLOSED - `menu, loading, account, settings, exit, login, charselect,
    charcreate` - and there is no value that boots into the world; reaching it always means login ->
    char-select -> Start with the servers up. An unknown name silently falls back to the splash.
+   **The loading screen IS reachable** (HB-0361 - the ticket's premise, "the bridge starts only after
+   `assets_ready`", was wrong). The bridge starts right after `game.initialize()`, before any loading stage, so
+   `--start-screen loading` has a live bridge for the whole ~3 s load (measured: `loading_screen` at t~0.5 s,
+   `main_menu` at t~3.5 s). Any OTHER start screen runs the stages inside `initialize()`, before the bridge is up.
+   The loading screen has no widgets (`hb_widgets` reports nothing); read it with a screenshot.
    The bridge is compiled ONLY into DEBUG builds, so the DEBUG client must be what's deployed.
    **Fallback when `bin/client/client.exe` is the Release build** (found 2026-09-29): it has no bridge and
    answers `--agent-bridge-port` with `unknown argument`. Run the Debug exe where it was built and point it
@@ -211,6 +216,12 @@ flows" lists the API). With the MCP host, the `hb_flow` tool runs the same flows
   `walk_fallback:true` forces the walk for every such failure, `false` never walks. To go to a tile on purpose use
   `hb_walk_to` (sect. 3c), not `click_tile` chains; there is no `walk_to` flow over MCP any more (the CLI keeps
   `hb_flow.py walk-to`).
+- **The logout-save proof works over MCP** (HB-0361; it used to need the CLI's `--proof-file`, and the MCP flow
+  returned `ok` and wrote nothing). `hb_flow {flow:"logout"|"switch", proof_file:"working/...", name?, save_timeout?}`
+  marks the world log, runs the flow, waits for the character's logout save and writes the proof there; it comes back
+  as `logout_proof` / `logout_proof_file`. `name` defaults to the character being played. `proof_file` must be a path
+  under `working/` (relative = from the repo root) and is checked BEFORE the logout, so a path outside `working/` is
+  refused and costs no logout. Only `logout` and `switch` take it.
 - `running.launch_client(port)` launches the debug exe from its existing path with stdout and stderr to
   null (otherwise the Bash tool hangs), mutes through `client.json`, and on any exit stops only that PID and
   restores `client.json` and `remembered_account.txt` byte-identical.
@@ -238,7 +249,7 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
 `release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.
 
-## 3. The tools (33)
+## 3. The tools (34)
 
 `hb_ping`, `hb_get_state`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
 `hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
@@ -246,7 +257,7 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 `hb_click`), `hb_key {name,shift?,ctrl?,repeat?}`, `hb_modifiers {shift?,ctrl?,alt?}`,
 `hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
 `hb_kill_player`, plus `hb_wait_for`, `hb_batch`, `hb_flow` (sect. 2b), the journal tools (sect. 3b), the world
-tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to` and `hb_set_time_of_day` (sect. 3c),
+tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to`, `hb_set_time_of_day` and `hb_cast_at` (sect. 3c),
 `hb_set_audio` (below) and `hb_reload_pivots` (re-reads sprite pivots from the watched `.hba` tree; Debug only). Full schemas in the README.
 `hb_wait` is capped at 10 s by design (the sleep runs in the MCP server; use `hb_wait_for` to wait on the
 game, or several waits across batches).
@@ -264,6 +275,14 @@ Highlights:
   game cursor is drawn at the INJECTED mouse position (until the real mouse moves), so a hover cursor can be
   captured. Inside `hb_batch` / `hb_parallel` a screenshot step's image comes back too, up to 4 per call; a
   later step is still saved and says it was not attached.
+- **`hb_screenshot {burst:N, interval_ms}`** (HB-0361; N 2..30) takes N captures in a row with every option above
+  applied, for anything that moves (a fade, a glow, a bar draining). Each frame is saved as `<name>_01`, `_02`, ...
+  and the reply lists each with its offset in ms; at most 4 images come back (first, last and evenly spaced), and
+  `inline:false` returns none. The 20 MB cap is checked BEFORE the first frame (no room for one raw capture: refused)
+  and AFTER it (N frames of that size would not fit: refused and the frame removed), so make long bursts small
+  (`format:"jpg"` + `scale` or `region`). **`interval_ms` is a start-to-start MINIMUM, not a rate**: in Debug one
+  full-window frame takes about 2 s (PNG write), so frames land ~2 s apart however small it is - read the offsets
+  in the reply, never assume the interval.
 - **`hb_set_audio {master_muted?, master?, music?, effects?, persist?}`** is the in-world mute: it sets the mixer
   live on ANY screen (`master_muted` a bool, the three volumes whole numbers 0..100) through the same callbacks the
   Settings sliders run, and with no arguments reads back. Without `persist:true` the change lasts until the client
@@ -366,6 +385,22 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   restarted an older copy), `impact_folded` (`id`, `cast` - a simultaneous identical impact that played
   once), `field_loop`, and `music_start` / `music_stop {id, reason}` (start: `requested` | `audible`; stop:
   `replaced` | `stopped` | `muted` | `cut`). They prove a voice STARTED, never how it sounds.
+  **`sound_refused out_of_range` is folded** (HB-0361; a 40-slime field refused 5-10 a second): per sound id per
+  1 s, the FIRST refusal is journalled at once and the rest of that window become ONE later `sound_refused` carrying
+  `count` and `window_ms` (measured on elvfarm: id 435 count 3, window 1015 ms). So a row with `count` is a summary
+  that stands for `count` refusals, and a lone row without it is the first of a window; the other reasons are not
+  folded.
+- **Status effects are journalled** (HB-0361) on `state.player`: `status_started`, `status_refreshed` (the server
+  re-stated a longer duration) and `status_ended`, each `{status_effect_id, name, positive, timed, remaining_ms,
+  duration_s}` (`remaining_ms` is the countdown at that moment, 0 for an untimed status; `duration_s` the pie's
+  ceiling). Read the timer from these (measured: defense_shield start `remaining_ms` 60000, end 60.0 s later), never
+  off a screenshot or the tooltip. The icon rows are still the widgets `hud.status<i>`.
+- **A walk-to-use of a world object is journalled** (HB-0361; it was a probe field only): `state.player`
+  `object_use_pending {object, gameobject, x, y, detail}` when the client starts walking to an object it will use, and
+  `object_use_pending_cleared` when it stops, `detail` = why. Set reasons: `walk_in`. Cleared reasons: `consumed` (it
+  arrived and sent the request), `used_in_range`, `out_of_reach`, `object_gone`, `object_vanished`, `map_left`,
+  `attack`, `talk`, `dead`, `ground_click`, `walk_to`. Beside the existing `object_use_requested` /
+  `object_dialog_opened` (measured: mailbox `walk_in`, `consumed`, then the dialog opened).
 - **Movement journal events** are on `state.player`, NOT `state.entity`: `player_moved` with `from_x`,
   `from_y`, `to_x`, `to_y`, `direction`, `running` and `predicted` (true for a step the client took).
   A server reject records the same type with `predicted: false`, `reason: "move_reject"`,
@@ -438,6 +473,11 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   things, chain waits in one `hb_batch` (`hb_wait_for` is a batch step), each with its own condition, and mind the
   registration rule in sect. 7. The reply lists the last 10 trail events by default; `trail` = `true` (all),
   `false` (none) or N (the last N). The event that fired is always shown.
+- **`hb_wait_for {conditions, timeout_ms, max_events:N}` COUNTS** (HB-0361; N 1..500, 1 or omitted = the first).
+  It keeps waiting for N matching events and returns all of them, oldest first, each with the index of the condition
+  that matched it; a timeout reports `k of N` (a result, not an error). It takes EVENT conditions only - a state
+  condition is refused. The first match returns from the client's wait at once and the rest are read from the
+  journal after it, so none is lost between calls. Use it instead of re-issuing a first-hit wait N times.
 - **Journal reads and `hb_wait_for` event conditions filter on an entity or a message.** `object_id` admits an
   event naming that id under any of `object_id`, `attacker_id`, `target_id`, `caster` or `anchor`;
   `message_contains` is a substring test on the event's `message` string (a `net.packet`'s message name, a
@@ -448,11 +488,11 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **`hb_journal_drain` refuses an unknown key** and names the ones it takes (a misspelt `channel`, say), instead of
   silently running a different query. `hb_journal_config` is batchable, so a quiet-the-flood step can open a batch.
 
-## 3c. Finding and reaching things (`hb_entities`, `hb_click_entity`, `hb_walk_to`, `hb_tile_to_screen`, `hb_set_time_of_day`)
+## 3c. Finding and reaching things (`hb_entities`, `hb_click_entity`, `hb_walk_to`, `hb_tile_to_screen`, `hb_set_time_of_day`, `hb_cast_at`)
 
-Bridge batch 2 (2026-10-05). They replace guessing a pixel: the client itself says where a creature is, what a
-click on it would do and how to walk to a tile. All five need the entered world, are batchable and take a closed
-key set (an unknown key is refused, naming the valid ones).
+Bridge batch 2 (2026-10-05; `hb_cast_at` since HB-0361). They replace guessing a pixel: the client itself says where
+a creature is, what a click on it would do and how to walk to a tile. All six need the entered world, are batchable
+and take a closed key set (an unknown key is refused, naming the valid ones).
 
 - **Find, then click: `hb_entities {kinds?, radius?, max?, on_screen?, raw?}` -> `hb_click_entity {object_id,
   right?, shift?, ctrl?}`.** `hb_entities` lists what is around NEAREST FIRST (Chebyshev tiles, ties by id): `kinds`
@@ -492,6 +532,19 @@ key set (an unknown key is refused, naming the valid ones).
   reply gives the override, the `sky_time01` now drawn and the map's `map_light`; **it only shows on a
   `map_light: "cycle"` map** (`indoor` and `night` maps hold their own light). `hb_get_state` reports
   `sky_time_override` (null while following the server). Put it back with `"off"` when you are done.
+- **Cast at an entity: `hb_cast_at {object_id, spell?, timeout_ms?}`** (HB-0361; replaces aiming a spell at a tile,
+  where 3 of 22 casts landed). It does the two clicks of a cast (sect. 7) with no pixel: arms `spell` through the
+  spell book (opens it, finds the circle page, clicks the row, closes it again so it does not cover the aim), resolves
+  the entity's CURRENT point through `entities`, clicks it and waits for the cast (`timeout_ms` default 6000, max
+  60000). `spell` is the internal name (`heal`), `spell_heal` or the label. **Pass `spell` only when none is armed**:
+  a second click on an armed row may disarm it; omit it to use the armed one (`hb_get_state` `armed_spell`). The reply
+  gives whether the arm was confirmed (`spell_cast_begin`, `cast_ms`), `consumed_by` and the cast's events
+  (`spell_release_sent`, `spell_cast_resolved`, `spell_hit` = LANDED, `spell_cast_cancelled`, `cast_click_ignored`, the
+  server's notice). A refusal or timeout is a result, and a blocked target is refused BEFORE arming. A refused aim
+  (out of range, no valid target) leaves the spell armed. **A LANDED cast has not been shown live**: the test kit has
+  no attack spell (HB-0356; Pool01 knows heal, stamina_recovery, defense_shield, recall, and a heal on an NPC comes
+  back `spell_cast_cancelled`), so `spell_hit` is covered only by the fake-bridge smoke test. Ran live on Pool01: the
+  arm, the aim and the cancelled outcome; call a LANDED cast `unverified` until a kit has an attack spell.
 
 ## 4. Coordinates (READ THIS)
 
@@ -654,6 +707,11 @@ Notes that save a session:
   `thumb` rects (a click on the rail jumps to that step) and its `value`. A dropdown reports `options`, `selected`
   and `value` (the selected text), and while its list is OPEN `option_rects` with `option_first` (the index of
   `option_rects[0]`: only the rows the open list shows). Aim at an option's rect to pick it.
+- **`npc_dialogue.*` ids** (HB-0361): `offering<N>`, `choice<N>`, `back` and `leave`. A way back is always `back`
+  - the talk root's local Back and an answer node's authored "(back)" choice alike - and `choice<N>` is never the back
+  button, so `npc_dialogue.back` is the same id on every node that has one (a second way back would be `back1`). Before
+  this, `choice0` BECAME the back button on an answer node and `back` did not exist there; a test written to that
+  shifting id is stale.
 - Widgets cover UI only. In-world targeting is `space:"window"` + `hb_probe`; a creature is not a
   widget.
 
@@ -689,7 +747,9 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   the world also `character`, `object_id`, `spawned` (the first world frame has run - wait for it before a
   probe), `sky_time01`, `sky_time_override` (null unless `hb_set_time_of_day` froze it), `self_box`, `map {id,
   name, light, weather}` plus the flat `map_id` (a `wait_for` state condition reads
-  only top-level keys), `modal_open` and `windows[]` (`{name, modal, x, y, w, h}`, back to front); a menu has
+  only top-level keys), `hp` / `hp_max` / `mp` / `mp_max` and `armed_spell` (HB-0361, in the entered world only; flat, so
+  `{"state":"hp","equals":..}` works; `armed_spell` is `{id, name, display_id, state: armed|released}` or null once the
+  cast resolves - measured defense_shield armed, null after the resolve, mp 82 -> 63), `modal_open` and `windows[]` (`{name, modal, x, y, w, h}`, back to front); a menu has
   `spawned:false` and none of those. `audio` and `memory` are on every screen (above). The font-cache fields are gone. Creatures and ground items are
   `hb_entities`, a tile's pixel `hb_tile_to_screen`, and what is under one point `hb_probe`. `hb_probe` only returns world detail IN THE WORLD - the in-game
   screen is the only one that implements it, so probing a menu returns an empty `detail` (only `frame_times`
@@ -741,7 +801,9 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   371571  packet_in  spell_cast_resolved    <- exactly cast_ms after begin; one arm, one mana
   ```
   **A refused aim leaves the spell armed**, so `out_of_range` / `no_valid_target` / `magic_forbidden`
-  cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm.
+  cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm. To cast at a creature, NPC or player,
+  use `hb_cast_at` (sect. 3c) - it does both clicks and reports the outcome; `hb_get_state` `armed_spell` says what is
+  armed, so no probe or screenshot is needed to find out. Aiming at a TILE by hand is still possible but unreliable.
 - **`cast_click_ignored` now has a THREE-value `reason`**, not two: `"charging"` (a local dev-page
   cast still predicting its own wind-up), `"cancel_too_early"` (a right click after the aim is on the
   wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already

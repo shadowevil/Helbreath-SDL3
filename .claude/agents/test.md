@@ -106,8 +106,11 @@ This is the whole job, so it is spelled out.
   - **Casting:** a SELF-target cast from the spell book completes over the bridge - `spell_release_request`,
     `spell_cast_resolved`, `vitals_update` (measured 2026-09-28) - but a double-click on the list item arms
     TWICE (the second arm cancels the first) and ends armed, not cast (measured 2026-09-29); close the book
-    and click your own sprite to release it. An armed spell's GROUND click is still undiagnosed
-    (`plans/completed/agent_bridge_streaming.md`). Moving visuals stay the user's to judge.
+    and click your own sprite to release it. To cast at a creature or NPC use `hb_cast_at {object_id, spell?}`
+    (HB-0361, playbook sect. 3c): it arms through the book, clicks the entity's live point and reports `consumed_by`
+    and the cast events - do not aim a spell at a tile by hand (3 of 22 landed). A LANDED cast (`spell_hit`) has
+    not been shown live: the kit has no attack spell (HB-0356), so report it `unverified`. Moving visuals stay the
+    user's to judge.
   - **Drag works** through `hb_mouse_down` / `hb_mouse_move` / `hb_mouse_up`, which hold the button,
     so the BAG window's mid-drag item tooltip is reachable (measured 2026-09-28). A plain `click` is
     still atomic. **Overlapping bag items are by design** (user, 2026-09-29: "This is standard - items will
@@ -181,7 +184,8 @@ This is the whole job, so it is spelled out.
   moves. Never reuse a coordinate across a move: re-resolve it (`hb_tile_to_screen`, `hb_entities`, `hb_probe`)
   or use `hb_walk_to` / `hb_click_entity`, which need no pixel.
 - **`hb_get_state` carries the world's keys but no positions or creatures.** In the world: `spawned`,
-  `sky_time01`, `map {id, name, light, weather}` (+ flat `map_id`), `modal_open`, `windows[]` (back to front),
+  `sky_time01`, `map {id, name, light, weather}` (+ flat `map_id`), `hp` / `hp_max` / `mp` / `mp_max`, `armed_spell`
+  (`{id, name, display_id, state}` or null), `modal_open`, `windows[]` (back to front),
   beside `character` / `object_id` / `server_ping_ms`; the font-cache fields are gone. The player's tile,
   tiles and creatures still come from `hb_probe`, one point per call (playbook sect. 7).
 - **Read what a click will reach before you click.** The probe's `front` / `covered_by` and a click's
@@ -220,7 +224,22 @@ This is the whole job, so it is spelled out.
   (free cam - probes and click-to-move then resolve against the detached view), `h` toggles the tile tints. Do not
   send them through `hb_key` unless you are driving that overlay, and put them back (playbook sect. 3).
 - **`hb_wait_for` with several conditions fires on ANY one** (no all-of mode, HB-0160); chain waits in an
-  `hb_batch` for ALL. `hb_wait` is capped at 10 s.
+  `hb_batch` for ALL. `hb_wait` is capped at 10 s. `max_events:N` (1..500, event conditions only) collects N matches
+  oldest first and reports `k of N` on a timeout (HB-0361).
+- **Read timers and state from the journal, not the screen** (HB-0361, playbook sect. 3b / 6). Status countdowns:
+  `state.player` `status_started` / `status_refreshed` / `status_ended {status_effect_id, name, positive, timed,
+  remaining_ms, duration_s}`; a walk-to-use of an object: `object_use_pending` / `object_use_pending_cleared
+  {detail}`; HP and mana: `get_state`. `sound_refused out_of_range` is folded per sound id per 1 s (the first at
+  once, the rest as ONE event with `count` + `window_ms`), so count refusals by summing `count`. The dialogue's way
+  back is always `npc_dialogue.back`, never `choiceN`.
+- **Moving things: `hb_screenshot {burst:N (2..30), interval_ms, format:"jpg", scale}`** saves every frame as
+  `name_01..` and returns at most 4 images. The 20 MB cap is checked before and after the first frame; in Debug a
+  frame takes ~2 s, so `interval_ms` is only a minimum - read the offsets in the reply. Prune your own frames.
+- **The logout save proof is an MCP call** (HB-0361): `hb_flow {flow:"logout"|"switch", proof_file:"working/
+  .claude-working/test/<file>", name?, save_timeout?}`; `name` defaults to the character being played, a path
+  outside `working/` is refused before the logout. Delete the proof file with your scratch.
+- **The loading screen is reachable**: launch with `--start-screen loading` and the bridge answers during the ~3 s
+  load (`loading_screen` at ~0.5 s, `main_menu` at ~3.5 s). It has no widgets; use a screenshot.
 
 # Fixtures
 
