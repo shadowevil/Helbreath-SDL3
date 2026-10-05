@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -84,8 +85,8 @@ namespace hb::server
 		const double fingerprint_milliseconds = content.fingerprint_seconds * units::milliseconds_per_second;
 		const double load_milliseconds = content.load_seconds * units::milliseconds_per_second;
 
-		serving_content serving{m_items, m_creatures, m_spells, m_dialogue, m_shops, m_spell_shops,
-		                        m_content_fingerprints};
+		serving_content serving{m_items, m_creatures,   m_spells, m_dialogue,
+		                        m_shops, m_spell_shops, m_maps,   m_content_fingerprints};
 		sweep_hooks hooks;
 		hooks.swapped = [this](content_group group) { on_content_reloaded(group); };
 		hooks.push = [this](const hb::shared::net::cache_update& update) { push_cache_update(update); };
@@ -144,7 +145,81 @@ namespace hb::server
 		case content_group::spell_shops:
 			close_npc_windows({.spell_shops = true});
 			break;
+		case content_group::gameobjects:
+			refresh_object_catalog();
+			break;
 		}
+	}
+
+	void world_runtime::refresh_object_catalog()
+	{
+		const map_service::catalog_swap& swap = m_maps.last_catalog_swap();
+		// 1. THE SERVER: path regions follow the blocking the maps now hold.
+		for (const std::int64_t map_id : swap.blocking_changed_map_ids)
+		{
+			const auto tiles = m_map_data_by_id.find(map_id);
+			if (tiles != m_map_data_by_id.end() && tiles->second != nullptr)
+			{
+				m_regions_by_id[map_id].build(map_passability(*tiles->second), tiles->second->width,
+				                              tiles->second->height);
+			}
+		}
+		// 2. THE OBSERVERS: a placement whose art changed is shown again; the stream pass also settles any radius
+		// that moved, and an open object dialog whose type stopped being usable ends (object_gone).
+		const std::unordered_set<std::uint32_t> restyled(swap.restyled_object_ids.begin(),
+		                                                  swap.restyled_object_ids.end());
+		std::size_t shown_again = 0;
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			for (std::size_t i = 0; i < observer.known_object_ids.size();)
+			{
+				const std::uint32_t object_id = observer.known_object_ids[i];
+				if (!restyled.contains(object_id))
+				{
+					++i;
+					continue;
+				}
+				hb::shared::net::object_vanished gone;
+				gone.object_id = object_id;
+				observer.conn.queue_message(gone.serialize());
+				observer.known_object_ids[i] = observer.known_object_ids.back();
+				observer.known_object_ids.pop_back();
+				++shown_again;
+			}
+			stream_objects(observer);
+			enforce_object_dialog_range(observer);
+		}
+		// 3. THE CLIENTS' CACHE: the footprints and use ranges they plan with are now the ones the server applies.
+		const std::vector<hb::shared::net::cache_update> updates = supply_object_catalog_cache();
+		for (const hb::shared::net::cache_update& update : updates)
+		{
+			push_cache_update(update);
+		}
+		log::info("content: object catalog applied - {} map region set(s) rebuilt, {} placement(s) shown again with "
+		          "new art, {} cache resource(s) pushed",
+		          swap.blocking_changed_map_ids.size(), shown_again, updates.size());
+	}
+
+	std::vector<hb::shared::net::cache_update> world_runtime::supply_object_catalog_cache()
+	{
+		using hb::shared::net::cache_resource;
+		const gameobject_catalog& catalog = m_maps.gameobjects();
+		std::vector<hb::shared::net::cache_update> updates;
+		if (std::optional<hb::shared::net::cache_update> footprints =
+		        m_cache.supply_structure(cache_resource::object_footprints, catalog.footprints_blob()))
+		{
+			updates.push_back(std::move(*footprints));
+		}
+		if (std::optional<hb::shared::net::cache_update> interactions =
+		        m_cache.supply_structure(cache_resource::gameobject_interactions, catalog.interactions_blob()))
+		{
+			updates.push_back(std::move(*interactions));
+		}
+		return updates;
 	}
 
 	void world_runtime::refresh_live_creatures()

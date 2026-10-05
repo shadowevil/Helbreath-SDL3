@@ -5,9 +5,9 @@
 #include "lang.h"
 #include "main_menu_screen.h"
 #include "screen_manager.h"
+#include "version_stamp.h"
 
 #include "shared/game/sprite_sheet.h"
-#include "shared/util/version.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -94,11 +94,8 @@ namespace hb::client
 		m_context.font_general.draw_text_shadowed(target, status, text_x, text_y, loading_text_color,
 		                                          loading_text_shadow);
 
-		// the exact build, so a non-production build says so on sight (version_display.md); formatted once
-		static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
-		// the 1999 client drew its version in the gauge digits: the same face here, at the body text's size
-		font& version_font = m_context.fonts.at(font_face::digits, m_context.font_regular.get_pixel_height());
-		version_font.draw_text(target, version_line, version_x, version_y, version_color);
+		// the exact build, so a non-production build says so on sight (version_display.md)
+		draw_version_stamp(target, m_context);
 	}
 
 } // namespace hb::client

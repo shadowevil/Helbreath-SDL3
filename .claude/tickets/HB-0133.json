@@ -1,7 +1,7 @@
 {
   "id": "HB-0133",
   "summary": "Shop sell refusals are silent: no notice or no server log line",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T00:44:02Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (2026-09-29):\n\n- (P3) Selling meat at the smithy (quantity prompt -> Sell) did nothing and logged no `shop audit` line - a silent\n  refusal or a bug, unverified which.\n- (P4) Marta refused to buy bread and meat with an `action_notice` and no server log line.\n\n### Current code\n`handle_shop_sell` (`world_runtime.cpp:9912-9938`) returns silently on four refusals; the `not_sellable` case sends\na notice and logs nothing; the only `shop audit` line is on success (`:9981`).\n\n**Done when:** every refusal tells the player why and logs one line saying which refusal it was; then decide\nwhether meat and bread should be sellable at those shops.\n"
+  "body": "From `cleanup_backlog.md` 5h (2026-09-29):\n\n- (P3) Selling meat at the smithy (quantity prompt -> Sell) did nothing and logged no `shop audit` line - a silent\n  refusal or a bug, unverified which.\n- (P4) Marta refused to buy bread and meat with an `action_notice` and no server log line.\n\n### Current code\n`handle_shop_sell` (`world_runtime.cpp:9912-9938`) returns silently on four refusals; the `not_sellable` case sends\na notice and logs nothing; the only `shop audit` line is on success (`:9981`).\n\n**Done when:** every refusal tells the player why and logs one line saying which refusal it was; then decide\nwhether meat and bread should be sellable at those shops.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

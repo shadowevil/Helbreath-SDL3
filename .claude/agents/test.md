@@ -100,8 +100,8 @@ This is the whole job, so it is spelled out.
   observation next to it.
 - **A thing you could not check is UNVERIFIED, and you say so plainly.** Never let a gap pass as a
   pass. The bridge has real blind spots and they are not your fault:
-  - **Alt cannot be injected at all** - the bridge carries shift and ctrl only, so Alt-gated
-    behaviour (critical attacks, Alt-held ground labels) is unreachable. Hand it to the user.
+  - **Alt is injected with `hb_modifiers {alt:true}`** (corrected 2026-10-04, HB-0347: the HB-0340 run drew the
+    Alt-held ground labels this way), so Alt-gated behaviour is reachable; release it with `{alt:false}`.
   - **Casting:** a SELF-target cast from the spell book completes over the bridge - `spell_release_request`,
     `spell_cast_resolved`, `vitals_update` (measured 2026-09-28) - but a double-click on the list item arms
     TWICE (the second arm cancels the first) and ends armed, not cast (measured 2026-09-29); close the book

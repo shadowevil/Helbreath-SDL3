@@ -1,14 +1,14 @@
 {
   "id": "HB-0323",
   "summary": "gen_object_tree_table.ps1 / gen_object_shadow_table.ps1 read the pre-2026-09-28 reference path and would fail",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-03T23:29:48Z",
-  "updated": "2026-10-03T23:29:48Z",
+  "updated": "2026-10-05T00:03:59Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0321"
     ]
   },
-  "body": "Found during HB-0321 research (2026-10-03): src/tools/scripts/gen_object_tree_table.ps1:12 and gen_object_shadow_table.ps1:16 still read reference\\analysis\\map_data\\...; that tree moved to working/reference/ on 2026-09-28, so both generators fail if run now. Fix the paths.\n"
+  "body": "Found during HB-0321 research (2026-10-03): src/tools/scripts/gen_object_tree_table.ps1:12 and gen_object_shadow_table.ps1:16 still read reference\\analysis\\map_data\\...; that tree moved to working/reference/ on 2026-09-28, so both generators fail if run now. Fix the paths.\n\nFixed 2026-10-04 (dev-09): gen_object_tree_table.ps1 and gen_object_shadow_table.ps1 read working\\reference\\analysis\\map_data\\object_registry.json (the file exists there).\n"
 }

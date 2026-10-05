@@ -6,13 +6,12 @@
   "owner_area": "test",
   "target_patch": "next",
   "tags": [
-    "tooling",
     "test",
-    "performance"
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-09-30T05:23:50Z",
+  "updated": "2026-10-05T00:04:52Z",
   "links": {
     "commits": [],
     "files": [],

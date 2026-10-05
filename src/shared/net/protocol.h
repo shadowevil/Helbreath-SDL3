@@ -2308,6 +2308,7 @@ namespace hb::shared::net
 		character_not_found = 2,
 		world_full = 3,
 		server_error = 4,
+		already_in_game = 5, // the character is still in the world on another session (HB-0329)
 	};
 
 	struct preload_response

@@ -137,20 +137,22 @@ namespace hb::server
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
 		// The world-enter cache the client hash-validates against (plans/partial/cache-system.md); refresh_cache
-		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue.
+		// re-hashes it on a timer. NPCs are in-world content, so the world server owns npc_dialogue. The object
+		// catalog's resources (gameobject_interactions, object_footprints) are not read from the tables: they are
+		// supplied from the catalog the maps apply (HB-0334), so there is one source for what blocks and what is used.
 		const std::array cache_owned = {
-			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
-			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
-			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::gameobject_interactions,
-			hb::shared::net::cache_resource::object_footprints, hb::shared::net::cache_resource::loc_item,
-			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
-			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
+			hb::shared::net::cache_resource::items,          hb::shared::net::cache_resource::creatures,
+			hb::shared::net::cache_resource::npc_dialogue,   hb::shared::net::cache_resource::spells,
+			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
+			hb::shared::net::cache_resource::loc_effect,     hb::shared::net::cache_resource::loc_map,
+			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
+			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
+		static_cast<void>(supply_object_catalog_cache()); // nobody is connected yet: nothing to push
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
 		std::vector<map_identity> loaded = m_maps.loaded_maps();
@@ -482,7 +484,7 @@ namespace hb::server
 		{
 			log::warning("preload refused for character {}: it is still in the world on another session",
 			             request.character_id);
-			response.result = preload_result::server_error;
+			response.result = preload_result::already_in_game;
 			return response;
 		}
 
@@ -2978,11 +2980,13 @@ namespace hb::server
 
 	void world_runtime::apply_heal_item_effect(client_session& session, const item_definition& def, double now)
 	{
-		// Heals through the one health path; a roll at full HP still spends the potion (authentic).
+		// Heals through the one health path; a roll at full HP still spends the potion (authentic). The log names
+		// what landed, not the roll, so a potion at full HP reads as healing 0 (HB-0136).
 		const int amount = m_roll.range(def.effect_value1, def.effect_value2);
+		const int hp_before = session.current_hp;
 		apply_health_delta(session, amount, health_source{}, nullptr, now);
-		log::info("effect: character {} healed {} -> hp {}/{}", session.character_id, amount,
-		          session.current_hp, session.max_hp);
+		log::info("effect: character {} healed {} of {} rolled -> hp {}/{}", session.character_id,
+		          session.current_hp - hp_before, amount, session.current_hp, session.max_hp);
 	}
 
 	void world_runtime::apply_satiate_item_effect(client_session& session, const item_definition& def)
@@ -10631,20 +10635,40 @@ namespace hb::server
 
 	const shop_definition* world_runtime::validate_shop_action(client_session& session, std::uint32_t npc_guid)
 	{
-		if (session.dead || session.shop_id == 0 || session.talk_npc_guid == 0 ||
-		    session.talk_npc_guid != npc_guid)
+		// Every refusal logs which one it was (HB-0133); the ones a player can cause also close the window.
+		if (session.dead)
 		{
-			return nullptr; // no shop open with that NPC (stale/forged request)
+			log::info("shop refused: '{}' (character {}) is dead", session.name, session.character_id);
+			return nullptr;
+		}
+		if (session.shop_id == 0 || session.talk_npc_guid == 0 || session.talk_npc_guid != npc_guid)
+		{
+			log::info("shop refused: '{}' (character {}) has no shop open with npc {} - a stale or forged request",
+			          session.name, session.character_id, npc_guid);
+			if (session.talk_npc_guid != npc_guid)
+			{
+				// The client still shows a shop the server closed: end it there. A different open partner is left
+				// alone, since the client closes only the window of the guid named.
+				hb::shared::net::npc_interact_end end;
+				end.npc_guid = npc_guid;
+				session.conn.queue_message(end.serialize());
+			}
+			return nullptr;
 		}
 		// Re-validate range on every action; the move-driven auto-end is a race a request must not trust.
 		if (in_range_interaction_partner(session) == nullptr)
 		{
-			return nullptr; // the shopkeeper vanished or the player walked out of trading range: ended
+			// the shopkeeper vanished or the player walked out of trading range: ended, and the window closed
+			log::info("shop refused: '{}' (character {}) is out of range of npc {}, or it is gone - shop closed",
+			          session.name, session.character_id, npc_guid);
+			return nullptr;
 		}
 		const shop_definition* shop = m_shops.shop_of(static_cast<int>(session.shop_id));
 		if (shop == nullptr)
 		{
 			// the shop definition disappeared (live authoring edit): close the whole interaction
+			log::info("shop refused: '{}' (character {}) - shop {} left the catalog - shop closed", session.name,
+			          session.character_id, session.shop_id);
 			end_npc_interaction(session, true);
 			return nullptr;
 		}
@@ -10938,25 +10962,42 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
-		if (shop == nullptr || !shop->can_sell)
+		if (shop == nullptr)
 		{
+			return; // logged, and the window closed, by validate_shop_action
+		}
+		// Every refusal below tells the player and logs which it was (HB-0133).
+		if (!shop->can_sell)
+		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable, "this shop does not buy");
 			return;
 		}
 		const auto found = find_inventory_item(session, request.guid);
 		if (found == session.inventory.end() || found->location != location_inventory)
 		{
-			return; // not owned / not a bag item (the Sell tab only accepts bag drags)
+			// not owned / not a bag item (the Sell tab only accepts bag drags)
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::item_gone, "the item is not in the bag");
+			return;
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		if (def == nullptr)
 		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
+			                 "the item has no definition in the catalog");
 			return;
 		}
 		// currency can never be sold (selling gold for gold), and a worthless item has no sale (guard
 		// sell_price > 0 so nothing is ever "sold for nothing")
-		if (def->item_type == static_cast<int>(game::item_type::currency) || def->sell_price <= 0)
+		if (def->item_type == static_cast<int>(game::item_type::currency))
 		{
-			send_action_notice(session, hb::shared::net::notice_code::not_sellable);
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
+			                 std::format("'{}' is currency", def->item_name));
+			return;
+		}
+		if (def->sell_price <= 0)
+		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
+			                 std::format("'{}' has no sale value (sell_price {})", def->item_name, def->sell_price));
 			return;
 		}
 
@@ -11005,6 +11046,14 @@ namespace hb::server
 		log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (guid {}) for {} gold at shop {}{}",
 		          session.name, session.character_id, quantity, def->item_name, request.guid, credit, shop->id,
 		          tracked ? "" : " [buy-back pool full - not tracked]");
+	}
+
+	void world_runtime::refuse_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request,
+	                                     hb::shared::net::notice_code notice, std::string_view reason)
+	{
+		send_action_notice(session, notice);
+		log::info("shop audit: '{}' (character {}) sell of guid {} REFUSED at shop {} - {}", session.name,
+		          session.character_id, request.guid, session.shop_id, reason);
 	}
 
 	void world_runtime::handle_shop_buyback(client_session& session,
@@ -11894,10 +11943,15 @@ namespace hb::server
 				{
 					break; // no usable creature (load validates ids, so this is a safety net)
 				}
+				// The pick searches the whole rectangle, the anchor and its rings before it gives up, so a miss
+				// means no usable tile is left anywhere and every further try would miss the same way (HB-0279).
 				const auto tile = pick_spawn_tile(spawn, *map);
 				if (!tile)
 				{
-					break; // nowhere usable in this spawn's rectangle
+					log::warning("world: spawn {} on '{}' has no usable tile left in its rectangle, at its anchor or "
+					             "around it - {} of its {} creature(s) wait for the respawn timer",
+					             spawn.id, spawn.map_name, spawn.spawn_limit - alive, spawn.spawn_limit);
+					break;
 				}
 				npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
 				fresh_rows.ops.push_back(take_creature_insert(instance, now));
@@ -12267,18 +12321,24 @@ namespace hb::server
 		const int width = spawn.range_width > 0 ? spawn.range_width : 1;
 		const int height = spawn.range_height > 0 ? spawn.range_height : 1;
 
+		const std::int64_t map_id = map_id_of(spawn.map_name);
 		for (int attempt = 0; attempt < creature_spawn_tile_attempts; ++attempt)
 		{
 			const int x = origin_x + m_roll.range(0, width - 1);
 			const int y = origin_y + m_roll.range(0, height - 1);
-			if (map.is_passable(x, y) && !tile_occupied(spawn.map_name, x, y, 0))
+			if (map.is_passable(x, y) && !tile_occupied(map_id, x, y, 0))
 			{
 				return hb::shared::game::tile_coord{x, y};
 			}
 		}
+		// The quick rolls missed - in a walled dungeon rectangle they often do - so roll among the usable tiles only.
+		if (const std::optional<hb::shared::game::tile_coord> usable =
+		        pick_usable_tile_in(map, map_id, origin_x, origin_y, width, height))
+		{
+			return usable;
+		}
 		// fall back to the anchor tile if it is usable
-		if (map.is_passable(spawn.point_x, spawn.point_y) &&
-		    !tile_occupied(spawn.map_name, spawn.point_x, spawn.point_y, 0))
+		if (map.is_passable(spawn.point_x, spawn.point_y) && !tile_occupied(map_id, spawn.point_x, spawn.point_y, 0))
 		{
 			return hb::shared::game::tile_coord{spawn.point_x, spawn.point_y};
 		}
@@ -12296,7 +12356,7 @@ namespace hb::server
 					}
 					const int x = spawn.point_x + dx;
 					const int y = spawn.point_y + dy;
-					if (map.is_passable(x, y) && !tile_occupied(spawn.map_name, x, y, 0))
+					if (map.is_passable(x, y) && !tile_occupied(map_id, x, y, 0))
 					{
 						return hb::shared::game::tile_coord{x, y};
 					}
@@ -12304,6 +12364,46 @@ namespace hb::server
 			}
 		}
 		return std::nullopt;
+	}
+
+	std::optional<hb::shared::game::tile_coord> world_runtime::pick_usable_tile_in(
+		const hb::shared::game::map_data& map, std::int64_t map_id, int origin_x, int origin_y, int width, int height)
+	{
+		const int left = std::max(0, origin_x);
+		const int top = std::max(0, origin_y);
+		const int right = std::min(map.width, origin_x + width);
+		const int bottom = std::min(map.height, origin_y + height);
+		const auto usable = [&map, map_id, this](int x, int y)
+		{ return map.is_passable(x, y) && !tile_occupied(map_id, x, y, 0); };
+		int count = 0;
+		for (int y = top; y < bottom; ++y)
+		{
+			for (int x = left; x < right; ++x)
+			{
+				count += usable(x, y) ? 1 : 0;
+			}
+		}
+		if (count == 0)
+		{
+			return std::nullopt;
+		}
+		int remaining = m_roll.range(0, count - 1);
+		for (int y = top; y < bottom; ++y)
+		{
+			for (int x = left; x < right; ++x)
+			{
+				if (!usable(x, y))
+				{
+					continue;
+				}
+				if (remaining == 0)
+				{
+					return hb::shared::game::tile_coord{x, y};
+				}
+				--remaining;
+			}
+		}
+		return std::nullopt; // unreachable: the tick changes nothing between the two passes
 	}
 
 	creature_save_image world_runtime::save_image_of(const npc& instance)

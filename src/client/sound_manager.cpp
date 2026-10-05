@@ -143,6 +143,9 @@ namespace hb::client
 			double fade = 0.0;                 // 0..1 crossfade multiplier
 			fade_direction direction = fade_direction::steady;
 			float base_gain = 1.0f;
+#ifdef DEF_CLAUDE_TESTING
+			bool stop_noted = false;           // music_stop already journalled for this play
+#endif
 		};
 
 		ma_engine engine{};
@@ -160,6 +163,9 @@ namespace hb::client
 		std::uint64_t clip_clock = 0;                                  // LRU stamp source
 		std::unordered_map<std::string, double> lengths;               // path -> seconds, from headers
 		std::string desired_music;                                     // the track asked for, audible or not
+#ifdef DEF_CLAUDE_TESTING
+		std::string_view music_start_reason = music_started_requested; // what the next music_start journals
+#endif
 		std::unordered_map<std::string, std::uint64_t> last_trigger;   // sound id -> last start (ms)
 		std::unordered_map<std::string, std::size_t> round_robin;      // sound id -> next variation index
 		std::minstd_rand rng{std::random_device{}()};
@@ -535,7 +541,34 @@ namespace hb::client
 			slot.track_id.clear();
 			slot.fade = 0.0;
 			slot.direction = fade_direction::steady;
+#ifdef DEF_CLAUDE_TESTING
+			slot.stop_noted = false;
+#endif
 		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// One music_stop per play, when the track is told to go (the fade-out's end adds nothing).
+		static void note_music_stop(music_slot& slot, std::string_view reason)
+		{
+			if (!slot.in_use || slot.stop_noted)
+			{
+				return;
+			}
+			slot.stop_noted = true;
+			journal_record(journal_channel::audio_sound, "music_stop", [&](journal_fields& fields)
+			{
+				fields.add("id", slot.track_id).add("reason", reason);
+			});
+		}
+
+		void note_all_music_stops(std::string_view reason)
+		{
+			for (music_slot& slot : music)
+			{
+				note_music_stop(slot, reason);
+			}
+		}
+#endif
 
 		// A free slot, else the quietest one-shot stolen (oldest breaks a tie); loops are protected. -1 if none.
 		int acquire_slot()
@@ -774,6 +807,9 @@ namespace hb::client
 				music_slot& slot = music[static_cast<std::size_t>(i)];
 				if (slot.in_use)
 				{
+#ifdef DEF_CLAUDE_TESTING
+					note_music_stop(slot, music_stopped_replaced);
+#endif
 					slot.direction = fade_direction::out;
 				}
 				else if (free_slot < 0)
@@ -791,6 +827,9 @@ namespace hb::client
 						cut = i;
 					}
 				}
+#ifdef DEF_CLAUDE_TESTING
+				note_music_stop(music[static_cast<std::size_t>(cut)], music_stopped_cut);
+#endif
 				release_music(music[static_cast<std::size_t>(cut)]);
 				free_slot = cut;
 			}
@@ -813,6 +852,9 @@ namespace hb::client
 			slot.fade = 0.0; // crossfades in from silence
 			slot.direction = fade_direction::in;
 			slot.base_gain = def.gain;
+#ifdef DEF_CLAUDE_TESTING
+			slot.stop_noted = false;
+#endif
 			ma_sound_set_looping(&slot.sound, MA_TRUE);
 			refresh_music(slot);
 			if (ma_sound_start(&slot.sound) != MA_SUCCESS)
@@ -822,6 +864,12 @@ namespace hb::client
 				return;
 			}
 			log::info("music playing: {}", def.id);
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::audio_sound, "music_start", [&](journal_fields& fields)
+			{
+				fields.add("id", def.id).add("reason", music_start_reason);
+			});
+#endif
 		}
 
 		//-----------------------------------------------------------------------------
@@ -1143,6 +1191,9 @@ namespace hb::client
 		}
 		if (!m_impl->music_audible())
 		{
+#ifdef DEF_CLAUDE_TESTING
+			m_impl->note_all_music_stops(music_stopped_muted);
+#endif
 			fade_out_music();
 			log::debug("music '{}' deferred until the music channel is audible", track_id);
 			return;
@@ -1153,6 +1204,9 @@ namespace hb::client
 	void sound_manager::stop_music()
 	{
 		m_impl->desired_music.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_impl->note_all_music_stops(music_stopped_stopped);
+#endif
 		fade_out_music();
 	}
 
@@ -1178,6 +1232,9 @@ namespace hb::client
 			// nothing is heard, so nothing decodes: the wanted track restarts once the channel is audible
 			for (impl::music_slot& slot : m_impl->music)
 			{
+#ifdef DEF_CLAUDE_TESTING
+				impl::note_music_stop(slot, music_stopped_muted);
+#endif
 				m_impl->release_music(slot);
 			}
 			return;
@@ -1187,7 +1244,13 @@ namespace hb::client
 			return;
 		}
 		const std::string track_id = m_impl->desired_music;
+#ifdef DEF_CLAUDE_TESTING
+		m_impl->music_start_reason = music_started_audible; // a restart after the channel went quiet, not a new request
+#endif
 		play_music(track_id);
+#ifdef DEF_CLAUDE_TESTING
+		m_impl->music_start_reason = music_started_requested;
+#endif
 	}
 
 	void sound_manager::play_ui_click()

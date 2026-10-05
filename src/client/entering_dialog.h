@@ -26,8 +26,9 @@ namespace hb::client
 		[[nodiscard]] bool offers_leave() const;
 
 		[[nodiscard]] bool dismissable() const override { return false; } // its button leaves; never closes alone
+		[[nodiscard]] bool is_popup() const override { return true; } // a normal-tier alert the manager keeps centred
 
-		void on_open(screen_context& ctx) override; // fits + centres against the live UI width, once
+		void on_open(screen_context& ctx) override; // fits the panel to its content, once
 		void update(double step_seconds) override;
 
 	protected:

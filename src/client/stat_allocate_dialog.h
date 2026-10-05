@@ -21,7 +21,7 @@ namespace hb::client
 
 		stat_allocate_dialog();
 
-		void on_open(screen_context& ctx) override; // centre in the live UI width before the first render
+		[[nodiscard]] bool is_popup() const override { return true; } // a normal-tier prompt the manager keeps centred
 		void update(double step_seconds) override;  // drives the middle-button auto-repeat (+1 every 100ms)
 
 		// the authoritative attributes, unspent pool, per-stat cap and most the seven may sum to, fed each frame;

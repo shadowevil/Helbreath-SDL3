@@ -1,6 +1,6 @@
 {
   "id": "HB-0261",
-  "summary": "Heal released mid wind-up failed once with 'Your casting failed' (playbook says it should not)",
+  "summary": "Heal fizzle roll (INT 26 -> 88% success) is undocumented; playbook and world_runtime.h:268 say nothing fizzles",
   "status": "open",
   "severity": "low",
   "owner_area": "server",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-10-01T07:43:36Z",
-  "updated": "2026-10-01T07:43:36Z",
+  "updated": "2026-10-04T23:59:11Z",
   "links": {
     "commits": [],
     "files": [],

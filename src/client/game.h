@@ -63,6 +63,14 @@ namespace hb::client
 			return std::string(empty_json_object);
 		}
 
+		// agent_bridge click: what a click at a logical point reaches first (window, bar, minimap, world, ...)
+		[[nodiscard]] virtual agent_front agent_front_at(int logical_x, int logical_y)
+		{
+			static_cast<void>(logical_x);
+			static_cast<void>(logical_y);
+			return {};
+		}
+
 		// agent_bridge reload_pivots (pivot_reload.h): re-reads loaded sheets' pivots from a .hba on disk;
 		// an empty argument means every archive / entry / dir
 		[[nodiscard]] virtual std::string agent_reload_pivots(std::string_view archive, std::string_view entry,

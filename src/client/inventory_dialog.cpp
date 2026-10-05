@@ -115,15 +115,17 @@ namespace hb::client
 			pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,
 			                                ui_colors::item_hover_highlight);
 		}
-		if (item.quantity > 1)
-		{
-			draw_stack_count(target, ctx, item, frame, x, y);
-		}
 	}
 
-	void inventory_dialog::draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item, int frame,
-	                                        int x, int y)
+	void inventory_dialog::draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item)
 	{
+		const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
+		if (item.quantity <= 1 || frame < 0)
+		{
+			return;
+		}
+		const int x = m_panel.x + item.pos_x;
+		const int y = m_panel.y + item.pos_y;
 		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
 		const hb::shared::sprite_sheet::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
@@ -190,6 +192,11 @@ namespace hb::client
 		{
 			const panel_item& item = m_items[idx];
 			draw_pack_item(target, ctx, item, m_drag_guid == 0 && item.guid == m_hover_guid);
+		}
+		// every count above every icon: a count belongs to its stack, never to whatever overlaps it
+		for (const std::size_t idx : order)
+		{
+			draw_stack_count(target, ctx, m_items[idx]);
 		}
 	}
 

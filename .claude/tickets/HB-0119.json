@@ -1,7 +1,7 @@
 {
   "id": "HB-0119",
   "summary": "hb_batch returns only a saved: path for a screenshot step",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:15:37Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29). `hb_batch` returns only a `saved:` path, never the screenshot inline - one\nextra call per look.\n\n### Current code\n`execute_steps` (`src/tools/agent_mcp/agent_mcp.py:1589-1633`) keeps only the first text block per step, so a\nscreenshot step yields only its path. Standalone `hb_screenshot` does return the image inline (`:2242-2275`).\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). `hb_batch` returns only a `saved:` path, never the screenshot inline - one\nextra call per look.\n\n### Current code\n`execute_steps` (`src/tools/agent_mcp/agent_mcp.py:1589-1633`) keeps only the first text block per step, so a\nscreenshot step yields only its path. Standalone `hb_screenshot` does return the image inline (`:2242-2275`).\n\nDone (2026-10-05, bridge batch 1, harness): see dev-changelog Project bullets; hb_driver_selftest 104 checks, smoke_test 114, verified live on a Debug client.\n"
 }

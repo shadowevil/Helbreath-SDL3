@@ -12,6 +12,7 @@
 #include "shared/util/log.h"
 
 #include <array>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,8 @@ namespace hb::client
 		m_boxes.add(m_confirm);
 		m_boxes.add(m_email);
 		m_boxes.activate(0);
+		m_password_hint = std::vformat(lang::get("account.password_hint"), std::make_format_args(password_max));
+		m_password_hint_x = field_x + field_width - context.font_general.measure_text(m_password_hint);
 	}
 
 	void account_create_screen::handle_event(const event& incoming)
@@ -218,6 +221,8 @@ namespace hb::client
 			regular.draw_text_shadowed(target, labels[i], field_x, field_ys[i] - label_to_box,
 			                           label_color, label_shadow_color);
 		}
+		regular.draw_text_shadowed(target, m_password_hint, m_password_hint_x, field_ys[1] - label_to_box,
+		                           ui_colors::panel_hint, label_shadow_color);
 
 		m_boxes.render(target);
 

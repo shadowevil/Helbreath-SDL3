@@ -1,14 +1,16 @@
 {
   "id": "HB-0347",
   "summary": "Bridge harness gaps from the HB-0340/0341 run: stale Alt claim in test.md, step n, hb_flow not batchable, click_tile fields, no clock, capture size",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
-  "tags": [],
+  "tags": [
+    "tooling"
+  ],
   "author": "test",
   "created": "2026-10-04T21:30:44Z",
-  "updated": "2026-10-04T21:30:44Z",
+  "updated": "2026-10-05T18:15:38Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +22,5 @@
       "HB-0319"
     ]
   },
-  "body": "Found by the test agent during the HB-0340 / HB-0341 verify run (2026-10-04). Harness and doc gaps not already in HB-0236 / HB-0319:\n\n1. **`.claude/agents/test.md` says Alt cannot be injected** (\"the bridge carries shift and ctrl only, so Alt-gated behaviour ... is unreachable\"). That is stale: `agent_bridge_playbook.md` sect. 7 documents `hb_modifiers {alt:true}`, and this run used it - with the Alt latch held, the ground item label (\"Slime Jelly\") drew over a dropped item and disappeared again on `{alt:false}`. Fix the brief.\n2. **`hb_flow step n` cannot step one tile north.** It clicks the tile directly above the player, which lands on the player's own sprite (self-pick / pickup) and returns `outcome: no_answer`. Measured at (170,113) -> target (170,112). Diagonals (`ne` / `nw`) work. The flow could walk n as ne + nw, or click a point on the tile that the sprite does not cover.\n3. **`hb_flow` cannot run inside `hb_batch`** (`'hb_flow' cannot be used in a batch`), so step -> journal -> screenshot costs three model round trips per tile. Allowing it, or a `step` option that returns a capture, would make edge-of-view tests (pop-in, culling) much cheaper.\n4. **`click_tile` reports `answer_event` = the FIRST `move_confirm`** of a multi-step path, and `arrived: false` with a `player_tile` one tile short on several walks that did in fact arrive (e.g. (127,51) reported as (126,50)). The verdict is usable but the fields read as a failure.\n5. **No time-of-day read-out on the bridge** (also HB-0319 item 5). For the low-sun and night checks the run read `hb_gamedata.world_clock_state.time01` from MySQL and inferred the sun from `light_source.h`; a `time01` / `time_strength` field in `hb_get_state` would remove that.\n6. **The client screenshot is a 5.3-5.7 MB PNG at 1920x1080** in this run (HB-0236 says ~3.9 MB). Three captures exceed a quarter of the 20 MB cap. The run converted every capture to a cropped JPEG with a scratch script; a `crop` / `format:\"jpg\"` option on `hb_screenshot` would make that unnecessary.\n"
+  "body": "Found by the test agent during the HB-0340 / HB-0341 verify run (2026-10-04). Harness and doc gaps not already in HB-0236 / HB-0319:\n\n1. **`.claude/agents/test.md` says Alt cannot be injected** (\"the bridge carries shift and ctrl only, so Alt-gated behaviour ... is unreachable\"). That is stale: `agent_bridge_playbook.md` sect. 7 documents `hb_modifiers {alt:true}`, and this run used it - with the Alt latch held, the ground item label (\"Slime Jelly\") drew over a dropped item and disappeared again on `{alt:false}`. Fix the brief.\n2. **`hb_flow step n` cannot step one tile north.** It clicks the tile directly above the player, which lands on the player's own sprite (self-pick / pickup) and returns `outcome: no_answer`. Measured at (170,113) -> target (170,112). Diagonals (`ne` / `nw`) work. The flow could walk n as ne + nw, or click a point on the tile that the sprite does not cover.\n3. **`hb_flow` cannot run inside `hb_batch`** (`'hb_flow' cannot be used in a batch`), so step -> journal -> screenshot costs three model round trips per tile. Allowing it, or a `step` option that returns a capture, would make edge-of-view tests (pop-in, culling) much cheaper.\n4. **`click_tile` reports `answer_event` = the FIRST `move_confirm`** of a multi-step path, and `arrived: false` with a `player_tile` one tile short on several walks that did in fact arrive (e.g. (127,51) reported as (126,50)). The verdict is usable but the fields read as a failure.\n5. **No time-of-day read-out on the bridge** (also HB-0319 item 5). For the low-sun and night checks the run read `hb_gamedata.world_clock_state.time01` from MySQL and inferred the sun from `light_source.h`; a `time01` / `time_strength` field in `hb_get_state` would remove that.\n6. **The client screenshot is a 5.3-5.7 MB PNG at 1920x1080** in this run (HB-0236 says ~3.9 MB). Three captures exceed a quarter of the 20 MB cap. The run converted every capture to a cropped JPEG with a scratch script; a `crop` / `format:\"jpg\"` option on `hb_screenshot` would make that unnecessary.\n\n2026-10-04 (dev-09): test.md now says Alt is injected with hb_modifiers {alt:true}. The other harness items stay open.\n\nDone (2026-10-05, bridge batch 1): item 1 Alt via hb_modifiers; item 2 probe always reports on_self_sprite (step n still refuses honestly until the probe exposes the click-on-self box - batch 2); items 3-4 click_tile/step judge walks by progress and report ended/last_move_to/moves/tiles_short, refuse covered targets; item 5 get_state carries sky_time01 + map + weather (the client-only time override moves to HB-0319, batch 2); item 6 hb_screenshot scale/region/format.\n"
 }

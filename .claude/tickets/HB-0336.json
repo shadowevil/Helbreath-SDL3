@@ -5,10 +5,12 @@
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "performance"
+  ],
   "author": "pm",
   "created": "2026-10-04T02:46:12Z",
-  "updated": "2026-10-04T02:46:12Z",
+  "updated": "2026-10-05T00:04:57Z",
   "links": {
     "commits": [],
     "files": [

@@ -6,6 +6,10 @@ than opening a second socket (which the client would leave unanswered in its acc
 Not exposed here, on purpose: launching or stopping a client (the MCP server does not own a PID),
 the position write (it needs a snapshot and a logout proof - use the library or the CLI) and
 identity creation (the password file is the caller's; pass its path).
+
+Strict on purpose: a key the chosen flow does not take is an ERROR naming the keys it does take,
+never silently dropped (an `args:{...}` wrapper used to be ignored and surface as a misleading
+"needs identity_file"). Flow names accept hyphens (`click-tile`) as well as underscores.
 """
 
 from . import bridge
@@ -17,6 +21,74 @@ from . import world
 flow_names = ("main_menu", "mute", "unmute", "create_account", "login", "create_character", "select", "enter",
               "switch", "logout", "delete_character", "player_tile", "step", "click_tile", "time_entry",
               "wait_screen")
+
+# Keys every flow accepts: the flow itself, the client selector the MCP layer resolves, the per-step timeout.
+common_keys = ("flow", "client", "timeout_s")
+# The keys each flow takes besides those; a key outside the set is refused.
+flow_keys = {
+	"main_menu": (),
+	"mute": ("client_json", "leave_session"),
+	"unmute": ("client_json", "leave_session"),
+	"create_account": ("identity_file",),
+	"login": ("identity_file",),
+	"create_character": ("identity_file", "name", "preset", "appearance"),
+	"select": ("name",),
+	"enter": ("name",),
+	"switch": (),
+	"logout": (),
+	"delete_character": ("identity_file", "name"),
+	"player_tile": ("recalibrate",),
+	"step": ("direction", "recalibrate"),
+	"click_tile": ("x", "y", "recalibrate"),
+	"time_entry": ("name", "capture_logs"),
+	"wait_screen": ("screen",),
+}
+# The keys a flow cannot run without (a clear error here beats a KeyError deep in the flow).
+flow_required = {
+	"create_account": ("identity_file",),
+	"login": ("identity_file",),
+	"create_character": ("identity_file",),
+	"select": ("name",),
+	"delete_character": ("identity_file", "name"),
+	"step": ("direction",),
+	"click_tile": ("x", "y"),
+	"wait_screen": ("screen",),
+}
+# Where a model tends to put an argument that belongs elsewhere.
+key_hints = {
+	"args": "arguments go top-level (e.g. {flow:'click_tile', x:1, y:2}), not inside an 'args' object",
+	"identity": "the key is identity_file (an absolute path under working/)",
+	"dir": "the key is direction (n ne e se s sw w nw)",
+	"proof_file": "logout proofs are written by the hb_flow.py CLI (--proof-file), not by this tool",
+}
+# The cache key on the borrowed transport: one measured view per client connection.
+calibration_attribute = "hb_view_calibration"
+
+
+def normalize_flow(name):
+	"""`click-tile`, `Click_Tile` and `click_tile` are one flow."""
+	return str(name or "").strip().lower().replace("-", "_")
+
+
+def check_arguments(arguments):
+	"""Validate an hb_flow call's arguments without running anything. Returns the canonical flow name,
+	raises common.flow_error with a message naming the valid keys. Cheap: no bridge traffic."""
+	flow = normalize_flow(arguments.get("flow"))
+	if flow not in flow_names:
+		raise common.flow_error("unknown flow '{}'. Flows: {}".format(arguments.get("flow"), ", ".join(flow_names)))
+	allowed = set(common_keys) | set(flow_keys[flow])
+	unknown = sorted(key for key in arguments if key not in allowed)
+	if unknown:
+		lines = ["flow '{}' does not take: {}.".format(flow, ", ".join(unknown))]
+		for key in unknown:
+			if key in key_hints:
+				lines.append("  {}: {}".format(key, key_hints[key]))
+		lines.append("It takes: {}.".format(", ".join(sorted(allowed - {"flow", "client"})) or "(nothing)"))
+		raise common.flow_error("\n".join(lines))
+	missing = [key for key in flow_required.get(flow, ()) if arguments.get(key) in (None, "")]
+	if missing:
+		raise common.flow_error("flow '{}' needs {}".format(flow, ", ".join(missing)))
+	return flow
 
 
 def _ident(arguments):
@@ -33,12 +105,35 @@ def _name(arguments, required=True):
 	return str(name) if name else None
 
 
+def _session(transport, arguments):
+	"""A session on the borrowed transport, with the view calibration carried between calls: measuring
+	it costs ~40 probes, which would otherwise be paid by every step in a batch. `recalibrate` drops it
+	(after a camera zoom); an aim that drifts is corrected by the probe loop in world.aim_tile anyway."""
+	sess = bridge.session(transport=transport)
+	if not arguments.get("recalibrate"):
+		sess.view_calibration = getattr(transport, calibration_attribute, None)
+	return sess
+
+
+def _keep_calibration(transport, sess):
+	if sess.view_calibration is not None:
+		try:
+			setattr(transport, calibration_attribute, sess.view_calibration)
+		except AttributeError:
+			pass
+
+
 def run(arguments, transport):
 	"""Dispatch one flow; returns a JSON-able dict. Raises common.flow_error on failure."""
-	flow = str(arguments.get("flow") or "")
-	if flow not in flow_names:
-		raise common.flow_error("unknown flow '{}'. Flows: {}".format(flow, ", ".join(flow_names)))
-	sess = bridge.session(transport=transport)
+	flow = check_arguments(arguments)
+	sess = _session(transport, arguments)
+	try:
+		return run_flow(flow, arguments, sess)
+	finally:
+		_keep_calibration(transport, sess)
+
+
+def run_flow(flow, arguments, sess):
 	timeout_s = float(arguments.get("timeout_s") or flows.default_timeout_s)
 	if flow == "main_menu":
 		return flows.go_to_main_menu(sess, timeout_s)
@@ -67,7 +162,14 @@ def run(arguments, transport):
 	if flow == "step":
 		return world.step(sess, str(arguments.get("direction") or ""))
 	if flow == "click_tile":
-		return world.click_tile(sess, (int(arguments["x"]), int(arguments["y"])))
+		return world.click_tile(sess, (_int(arguments, "x"), _int(arguments, "y")))
 	if flow == "time_entry":
 		return world.time_entry(sess, _name(arguments, False), capture_logs=arguments.get("capture_logs", True))
 	return sess.wait_screen(str(arguments.get("screen") or ""), timeout_s)
+
+
+def _int(arguments, key):
+	try:
+		return int(arguments[key])
+	except (TypeError, ValueError):
+		raise common.flow_error("'{}' must be an integer tile coordinate (got {!r})".format(key, arguments.get(key)))

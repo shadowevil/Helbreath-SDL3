@@ -16,20 +16,30 @@ namespace hb::client
 	overlay::overlay(screen_context& context)
 		: m_context(context)
 	{
-		// the button blits at its frame's native size, so its rect IS that size; bottom-centred past the border slice
+		// the button blits at its frame's native size, so its rect IS that size
 		const auto frame = m_context.ui_widgets[ui_widgets::buttons].get_frame(ui_widgets::kit_btn_l_normal);
-		const int border = m_context.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::cb_thick_bl)
-		                       .logical_height();
-		const rect area = panel_area();
-		m_button_rect = rect{area.x + (area.width - frame.logical_width()) / 2,
-		                     area.y + area.height - border - content_gap - frame.logical_height(),
-		                     frame.logical_width(), frame.logical_height()};
+		m_button_width = frame.logical_width();
+		m_button_height = frame.logical_height();
+		sprite& box = m_context.ui_widgets[ui_widgets::content_box];
+		m_border_height = box.get_frame(ui_widgets::cb_thick_bl).logical_height();
+		m_header_rise = content_box_header_rise(box, label_header_style);
 	}
 
 	rect overlay::panel_area() const
 	{
-		return rect{(ui_view_width - panel_width) / 2, (ui_view_height - panel_height) / 2, panel_width,
+		const int view_width = m_context.target.ui_width();
+		const int view_height = m_context.target.ui_height();
+		const int box_height = m_header_rise + panel_height;
+		return rect{(view_width - panel_width) / 2, (view_height - box_height) / 2 + m_header_rise, panel_width,
 		            panel_height};
+	}
+
+	rect overlay::button_rect() const
+	{
+		const rect area = panel_area();
+		return rect{area.x + (area.width - m_button_width) / 2,
+		            area.y + area.height - m_border_height - content_gap - m_button_height, m_button_width,
+		            m_button_height};
 	}
 
 	void overlay::show(state new_state, std::string_view title, std::string_view text, std::function<void()> action)
@@ -94,7 +104,7 @@ namespace hb::client
 		}
 		const bool shown = button_visible();
 		const bool left_down = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left;
-		const bool on_button = left_down && shown && m_button_rect.contains(incoming.x, incoming.y);
+		const bool on_button = left_down && shown && button_rect().contains(incoming.x, incoming.y);
 		const bool escape = incoming.type == event_type::key_down && incoming.key == key_code::escape;
 		if (m_state == state::message)
 		{
@@ -165,7 +175,8 @@ namespace hb::client
 		// row is reserved even before a wait's Cancel shows, so the text never jumps when it appears
 		const int line_height = body_font.get_line_height() + line_gap;
 		const int content_top = area.y + body_top_offset;
-		const int content_bottom = m_button_rect.y - button_body_gap;
+		const rect button = button_rect();
+		const int content_bottom = button.y - button_body_gap;
 		const int block_height = static_cast<int>(m_lines.size()) * line_height - line_gap;
 		int line_y = content_top + (content_bottom - content_top - block_height) / 2;
 
@@ -191,9 +202,9 @@ namespace hb::client
 			// a message's OK is the action it asks for (bold); a wait's Cancel is the way back (regular)
 			const bool message = m_state == state::message;
 			draw_kit_button(target, m_context.ui_widgets[ui_widgets::buttons], m_context.general_button_faces(),
-			                m_button_rect, lang::get(message ? "overlay.ok" : "overlay.cancel"),
+			                button, lang::get(message ? "overlay.ok" : "overlay.cancel"),
 			                ui_widgets::kit_btn_l_normal,
-			                m_button_rect.contains(m_context.mouse_x, m_context.mouse_y), false,
+			                button.contains(m_context.mouse_x, m_context.mouse_y), false,
 			                message ? kit_button_role::primary : kit_button_role::secondary);
 		}
 
@@ -210,11 +221,11 @@ namespace hb::client
 		std::vector<agent_widget> mine;
 		if (m_state == state::message)
 		{
-			add_widget(mine, "overlay.ok", widget_kind::button, lang::get("overlay.ok"), m_button_rect);
+			add_widget(mine, "overlay.ok", widget_kind::button, lang::get("overlay.ok"), button_rect());
 		}
 		else
 		{
-			add_widget(mine, "overlay.cancel", widget_kind::button, lang::get("overlay.cancel"), m_button_rect);
+			add_widget(mine, "overlay.cancel", widget_kind::button, lang::get("overlay.cancel"), button_rect());
 		}
 		set_widget_owner(mine, 0, "overlay");
 		// the report is front to back and the modal overlay is in front of the whole page, so it goes first

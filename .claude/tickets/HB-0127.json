@@ -1,17 +1,18 @@
 {
   "id": "HB-0127",
   "summary": "hb_probe cannot hit an NPC (its hit point sits above the tile centre)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
-    "bridge"
+    "bridge",
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:15:52Z",
   "links": {
     "commits": [],
     "files": [

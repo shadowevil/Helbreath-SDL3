@@ -6,7 +6,7 @@ ensure quality". Three ids, one per place the filter is chosen:
   A1c  a changed line in src/client that selects plain linear sampling (SDL_SCALEMODE_LINEAR, the SDL2
        linear/best modes, the render-scale-quality hint, a soft stb_image_resize filter; a #define counts, a
        comparison does not), except the world `antialias.. ? LINEAR : PIXELART|NEAREST` selector expression
-       and a line with a `scale-ok` waiver comment on it or in the comment lines just above
+       and a line with a real `scale-ok: <why>` comment (hooklib/waiver.py) on it or in the comment lines just above
   A1b  a Python/OpenCV resize that NAMES a soft filter (BILINEAR, BOX, HAMMING, cv2 LINEAR or AREA)
   A1d  a Python/OpenCV resize that names no filter at all (Pillow's default depends on version and mode)
 Python is judged in a written .py file and in an inline script (`python -c`, `python - <<EOF`) of a shell
@@ -22,6 +22,7 @@ bicubic is the open question for the user (RULES.md sect. 28)."""
 import re
 import time
 
+from hooklib import waiver
 from hooklib.cpp_source import apply_edits, build_source, changed_lines, edits_of, read_file
 from hooklib.output import SAMPLE_MAX, excerpt
 from hooklib.policy import ENFORCE, MODE
@@ -47,7 +48,6 @@ MSG = {
 SCAN_BUDGET_CHARS = 1_000_000  # argument text a call scan may read in all; past it the rest is skipped (fail open)
 TEXT_MAX_CHARS = 1_000_000  # a text past this is skipped, so a hostile file cannot outrun the hook timeout
 WAIVER = "scale-ok"
-WAIVER_COMMENT_LINES = 3  # a waiver may sit in the comment lines directly above the call or the line
 CLIENT_PREFIX = "src/client/"
 
 # ---- C++ (A1c) -------------------------------------------------------------------------------------
@@ -92,6 +92,10 @@ PREVIEW_MARK = re.compile(r"screenshots?\b|\.jpe?g\b|\bquality\s*=|\bcontact\b|\
 PREVIEW_PATH = re.compile(r"contact|preview|review|annotat|zoom|montage|screenshot|\bview", re.I)
 ART_MARK = re.compile(r"\bstage[/\\]|\.hba\b|\bbake|\bassetc\b|\bui_kit\b|UI Assets", re.I)
 SHELL_ESCAPED_QUOTE = re.compile(r"\\([\"'])")
+SHELL_BACKTICK_QUOTE = re.compile(r"`([\"'])")  # a PowerShell-escaped quote
+SHELL_C_QUOTE = re.compile(r"-c\s+([\"'])")  # the quote that opens an inline `python -c` script
+# the head of a segment that did not tokenize (a PowerShell escape unbalanced it): a python command word, then its -c
+PYTHON_SEGMENT = re.compile(r"\s*(?:[\w:./\\-]*[/\\])?(?:python[\d.]*|pythonw|py)(?:\.exe)?\s(?:[^\"']*?\s)?-c\s", re.I)
 EXCLUDED_PY_SEGMENTS = ("/external/", "/working/reference/", "/.backups/", "/node_modules/", "/site-packages/")
 
 
@@ -129,19 +133,6 @@ def classify(expr, kind, aliases, int_ok=True):
     return "unknown"
 
 
-def waived(raw_lines, first, last, comment):
-    """Whether a `scale-ok` waiver covers lines first..last: on one of them, or in the run of comment-only
-    lines (up to WAIVER_COMMENT_LINES) directly above `first`."""
-    if any(WAIVER in raw_lines[i] for i in range(first, last + 1)):
-        return True
-    j = first - 1
-    while j >= 0 and first - j <= WAIVER_COMMENT_LINES and raw_lines[j].lstrip().startswith(comment):
-        if WAIVER in raw_lines[j]:
-            return True
-        j -= 1
-    return False
-
-
 def plausible_pil_call(text, start, kind, parts, positional):
     """Whether a resize/thumbnail call could be Pillow's (its size argument present and not a bare number, and
     not called on self/cls); cv2 and ImageOps calls are named, so always."""
@@ -154,14 +145,16 @@ def plausible_pil_call(text, start, kind, parts, positional):
     return size is not None and not SIZE_LITERAL.match(size)
 
 
-def python_calls(text, raw, changed, gated):
+def python_calls(text, raw, changed, gated, lex=None):
     """[(line index, rule id, excerpt), ...] for the resize calls in `text` (comments and strings masked,
-    same offsets as `raw`) that sit on a changed line (all lines when `changed` is None)."""
+    same offsets as `raw`) that sit on a changed line (all lines when `changed` is None). `lex` is the text the
+    waiver comments are lexed from (same offsets): the raw text, or an inline script with the shell's outer quotes blanked."""
     starts = line_starts(text)
     raw_lines = raw.split("\n")
     hits = []
     spent = 0
     aliases = Aliases(text)
+    waivers = waiver.Waivers(raw if lex is None else lex, "py", WAIVER)
     for m in PY_CALL.finditer(text):
         kind = "cv" if m.group("cv") else "ops" if m.group("ops") else "pil"
         parsed = call_args(text, m.end() - 1)
@@ -178,7 +171,7 @@ def python_calls(text, raw, changed, gated):
         last = line_of(starts, end - 1)
         if changed is not None and not any(i in changed for i in range(first, last + 1)):
             continue
-        if waived(raw_lines, first, min(last, len(raw_lines) - 1), "#"):
+        if waivers.covers(first, min(last, len(raw_lines) - 1)):
             continue
         keyword, position = FILTER_ARG[kind]
         parts = split_args(args)
@@ -212,17 +205,78 @@ def is_preview(raw, path=""):
     return bool(PREVIEW_MARK.search(raw) or PREVIEW_PATH.search(path.rsplit("/", 1)[-1])) and not ART_MARK.search(raw)
 
 
-def scan_python(raw, changed, strip_strings=True, path=""):
+def scan_python(raw, changed, strip_strings=True, path="", powershell=False):
     """[(line index, rule id, excerpt), ...] for one Python text. `strip_strings` is False for an inline
-    script inside a shell command, where the code itself sits inside the shell's quotes."""
+    script inside a shell command, where the code itself sits inside the shell's quotes; `powershell` selects that
+    shell's quote escapes (backtick, doubled quote) for the waiver lexer."""
     if not PY_HINT.search(raw) or is_preview(raw, path):
         return []
+    lex = None
     if strip_strings:
         text = mask_python(raw)
     else:
         text = SHELL_ESCAPED_QUOTE.sub("  ", raw)
+        lex = inline_lex_text(raw, powershell)
     gated = bool(PIL_GATE.search(text))
-    return python_calls(text, raw, changed, gated)
+    return python_calls(text, raw, changed, gated, lex)
+
+
+def outer_quote_close(raw, open_i, powershell):
+    """(offset of the quote closing the shell string opened at open_i, offsets of the first quote of each doubled-quote
+    pair inside it), or (-1, ...) when it never closes. Bash: backslash escapes inside double quotes. PowerShell: backtick
+    escapes, a doubled quote is one quote (inside either kind), and a backslash is tolerated as bash's."""
+    q = raw[open_i]
+    doubled = []
+    i = open_i + 1
+    n = len(raw)
+    while i < n:
+        c = raw[i]
+        if q == '"' and (c == "\\" or (powershell and c == "`")):
+            i += 2
+        elif powershell and c == q and i + 1 < n and raw[i + 1] == q:
+            doubled.append(i)
+            i += 2
+        elif c == q:
+            return i, doubled
+        else:
+            i += 1
+    return -1, doubled
+
+
+def inline_lex_text(raw, powershell):
+    """The text the waiver comments of an inline script are lexed from, same offsets as `raw`. The script's own quotes
+    must stay quotes (a backslash-escaped, PowerShell backtick-escaped or doubled quote inside the shell string is a
+    Python quote, so a marker inside that Python string is not a comment), while the shell quotes that wrap a `-c` script are blanked so the lexer
+    does not read the whole script as one string. Only the `-c` of a python command word counts: another command's
+    `-c "x"` (`git log -c "x"; python -c "..."`) is left alone."""
+    chars = list(raw)
+    for m in SHELL_ESCAPED_QUOTE.finditer(raw):
+        chars[m.start()] = " "
+    if powershell:
+        for m in SHELL_BACKTICK_QUOTE.finditer(raw):
+            chars[m.start()] = " "
+    pos = 0
+    for seg in split_top_level(raw):
+        start = raw.find(seg, pos) if seg else -1
+        if start < 0:
+            continue
+        pos = start + len(seg)
+        toks = shell_tokens(seg, powershell)
+        if toks is None:
+            python_c = PYTHON_SEGMENT.match(seg) is not None  # unbalanced (a PowerShell escape): read the head
+        else:
+            python_c = bool(toks) and PYTHON_COMMAND.match(toks[0]) is not None and "-c" in toks[1:]
+        m = SHELL_C_QUOTE.search(seg) if python_c else None
+        if m is None:
+            continue
+        open_i = start + m.start(1)
+        close, doubled = outer_quote_close(raw, open_i, powershell)
+        chars[open_i] = " "
+        if close >= 0:
+            chars[close] = " "
+        for i in doubled:
+            chars[i] = " "
+    return "".join(chars)
 
 
 def python_rel(path):
@@ -267,7 +321,7 @@ def linear_lines(src):
     for i, code in enumerate(src.code):
         if not src.is_changed(i) or (src.pre[i] and not DEFINE_LINE.match(code)):
             continue
-        if not LINEAR_USE.search(LINEAR_COMPARE.sub(" ", code)) or waived(src.raw, i, i, "//"):
+        if not LINEAR_USE.search(LINEAR_COMPARE.sub(" ", code)) or waiver.for_source(src, WAIVER).covers(i):
             continue
         if aa_selector_line(src.code, i):
             continue
@@ -350,7 +404,7 @@ def evaluate_shell(event):
         return []
     if not inline_python(cmd):
         return []
-    return [(rid, text) for _i, rid, text in scan_python(cmd, None, strip_strings=False)]
+    return [(rid, text) for _i, rid, text in scan_python(cmd, None, strip_strings=False, powershell=tool == "PowerShell")]
 
 
 def log_rows(event, tool_hits, shell_hits, ms):
@@ -533,6 +587,30 @@ CASES = [
     ("A1c", CLIENT_H, "#  define BACKDROP_MODE SDL_SCALEMODE_LINEAR\n", True),
     ("A1c", CLIENT_H, "#define BACKDROP_MODE SDL_SCALEMODE_NEAREST\n", False),
     ("A1c", CLIENT_H, "#define BACKDROP_MODE SDL_SCALEMODE_LINEAR // scale-ok: blur pass\n", False),
+    # the shared waiver parser (hooklib/waiver.py, 2026-10-05): a real comment, `scale-ok:` leading, a reason after it
+    ("A1c", CLIENT, cpp("SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); // scale-ok:"), True),
+    ("A1c", CLIENT, cpp("SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); // scale-ok:    "), True),
+    ("A1c", CLIENT, cpp("// scale-ok:", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
+    ("A1c", CLIENT, cpp("const char* s = \"// scale-ok: why\"; SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
+    ("A1c", CLIENT, cpp("// not scale-ok: why", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
+    ("A1c", CLIENT, cpp("/* scale-ok: why */", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
+    ("A1c", CLIENT, cpp("//scale-ok: gradients only", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), False),
+    ("A1c", CLIENT, "void f()\n{\n\tconst char* s = R\"(\n// scale-ok: why\n)\"; SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);\n}\n", True),
+    ("A1c", CLIENT, "void f()\n{\n\tconst char* s = R\"(\nplain\n)\"; SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR); // scale-ok: blur\n}\n", False),
+    ("A1b", PY, py("im = im.resize((w, h), Image.BILINEAR)  # scale-ok:"), True),
+    ("A1b", PY, py("im = im.resize((w, h), Image.BILINEAR)  # scale-ok:   "), True),
+    ("A1b", PY, py("# scale-ok:", "im = im.resize((w, h), Image.BILINEAR)"), True),
+    ("A1b", PY, py("s = '# scale-ok: why'; im = im.resize((w, h), Image.BILINEAR)"), True),
+    ("A1b", PY, py("# not scale-ok: why", "im = im.resize((w, h), Image.BILINEAR)"), True),
+    ("A1b", PY, py("s = \"\"\"", "# scale-ok: why", "\"\"\"; im = im.resize((w, h), Image.BILINEAR)"), True),
+    ("A1b", PY, py("#scale-ok: debug view", "im = im.resize((w, h), Image.BILINEAR)"), False),
+    ("A1d", PY, py("im = im.resize((w, h))  # scale-ok:"), True),
+    ("A1d", PY, py("im = im.resize((w, h))  # scale-ok: thumbnail"), False),
+    # a line that is only comment tokens is a comment line: `/* x */ // scale-ok: why` waives, a block-comment line keeps the run
+    ("A1c", CLIENT, cpp("/* x */ // scale-ok: gradients only", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), False),
+    ("A1c", CLIENT, cpp("/* x */ // scale-ok:", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
+    ("A1c", CLIENT, cpp("// scale-ok: gradients only", "/* never art */", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), False),
+    ("A1c", CLIENT, cpp("// scale-ok: gradients only", "int x = 1; /* x */", "SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);"), True),
 ]
 
 # (shell command, rule, must fire) - an inline script of a Bash/PowerShell command
@@ -559,6 +637,36 @@ SHELL_CASES = [
     ("python.exe -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BOX)\"", "A1b", True),
     ("py -3 -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BOX)\"", "A1b", True),
     ("echo ok; python - <<'EOF'\nfrom PIL import Image\nImage.open('a.png').resize((8, 8), Image.HAMMING)\nEOF", "A1b", True),
+    # the shared waiver parser, inline: a real `#` comment with a reason; a marker inside a string is not a waiver
+    ("python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\"", "A1b", True),
+    ("python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:   \"", "A1b", True),
+    ("python -c \"from PIL import Image; s = '# scale-ok: why'; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
+    ("python - <<'EOF'\nfrom PIL import Image\nImage.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\nEOF", "A1b", True),
+    ("python - <<'EOF'\nfrom PIL import Image\nImage.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: debug\nEOF", "A1b", False),
+    # escaped inner quotes are Python quotes: a marker inside such a string is not a comment, a real one after it is
+    ("python -c \"from PIL import Image; s = \\\"# scale-ok: why\\\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
+    ("python -c \"from PIL import Image; s = \\\"x\\\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("python -c \"from PIL import Image; s = \\\"x\\\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\"", "A1b", True),
+    # only a python command's -c opens the script: another command's -c \"x\" before it does not move the waiver
+    ("git log -c \"x\"; python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("git log -c \"x\"; python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\"", "A1b", True),
+    ("git log -c \"x\"; python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
+    ("python -c \"pass\"; python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("cd x && python -X utf8 -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("grep -c \"a\" f && python -c 'from PIL import Image; Image.open(\"a.png\").resize((8, 8), Image.BILINEAR)  # scale-ok: why'", "A1b", False),
+]
+
+# (PowerShell command, rule, must fire): PowerShell escapes a quote inside "..." with a backtick or by doubling it
+PS_SHELL_CASES = [
+    ("python -c \"from PIL import Image; s = `\"x`\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("python -c \"from PIL import Image; s = `\"x`\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\"", "A1b", True),
+    ("python -c \"from PIL import Image; s = `\"# scale-ok: why`\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
+    ("python -c \"from PIL import Image; s = \"\"x\"\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("python -c \"from PIL import Image; s = \"\"x\"\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok:\"", "A1b", True),
+    ("python -c \"from PIL import Image; s = \"\"# scale-ok: why\"\"; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
+    ("python -c 'from PIL import Image; s = ''x''; Image.open(\"a.png\").resize((8, 8), Image.BILINEAR)  # scale-ok: why'", "A1b", False),
+    ("Get-ChildItem; python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)  # scale-ok: why\"", "A1b", False),
+    ("python -c \"from PIL import Image; Image.open('a.png').resize((8, 8), Image.BILINEAR)\"", "A1b", True),
 ]
 
 # (old text, new text, rule, must fire): an edit is judged on the lines it adds, never on what the file holds
@@ -591,7 +699,7 @@ HOSTILE = (
 
 
 # review fix 1: a bare-name filter argument looks its name up in one alias map per text, never a rescan per call
-BARE_SECONDS = 0.5  # what 5,000 bare-name calls (140 KB) may take; the quadratic version took 29 s
+BARE_SECONDS = 1.0  # what 5,000 bare-name calls (140 KB) may take; the quadratic version took 29 s, load noise 0.43 s
 BARE_CALLS = 5000
 BARE = (
     ("bare names, one alias", "Write", PY, HEAD + "RS = Image.LANCZOS\n" + "im.resize((w, h), RS)\n" * BARE_CALLS),
@@ -631,6 +739,12 @@ def run_self_test():
         got = any(r == rid for r, _t in evaluate_shell(ev))
         if got != want:
             failures.append("%s shell must %s: %r" % (rid, "fire" if want else "not fire", cmd[:90]))
+    count += len(PS_SHELL_CASES)
+    for cmd, rid, want in PS_SHELL_CASES:
+        ev = {"tool_name": "PowerShell", "tool_input": {"command": cmd}}
+        got = any(r == rid for r, _t in evaluate_shell(ev))
+        if got != want:
+            failures.append("%s PowerShell must %s: %r" % (rid, "fire" if want else "not fire", cmd[:90]))
     # the same command through PowerShell, and a non-shell tool never fires
     count += 2
     cmd = SHELL_CASES[0][0]

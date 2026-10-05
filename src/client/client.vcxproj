@@ -122,6 +122,7 @@
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
+    <ClCompile Include="version_stamp.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
@@ -170,6 +171,7 @@
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
+    <ClCompile Include="teleport_smoke.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
@@ -247,6 +249,7 @@
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />
+    <ClInclude Include="version_stamp.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
@@ -280,6 +283,7 @@
     <ClInclude Include="light_emitters.h" />
     <ClInclude Include="light_field.h" />
     <ClInclude Include="light_shaders.h" />
+    <ClInclude Include="smoke_shader.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
@@ -315,6 +319,7 @@
     <ClInclude Include="tile_sheet_cache.h" />
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
+    <ClInclude Include="teleport_smoke.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />

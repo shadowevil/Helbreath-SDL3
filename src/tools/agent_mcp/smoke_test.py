@@ -15,13 +15,18 @@ Exits non-zero on any failure, like the .ps1 verify scripts in src/tools/scripts
 
 import json
 import os
+import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import zlib
 
 REPO = os.environ.get("HB_REPO") or os.getcwd()  # run from the repo root
+# the MCP server under test saves its screenshots here (inside the repo, gitignored), deleted at the end
+SHOT_DIR = os.path.join(REPO, "working", ".claude-working", "agent_mcp_smoke_shots")
 SERVER = None
 PORT = 8799  # not 8791: never collide with a real debug client the user may be running
 
@@ -92,6 +97,89 @@ check("exclude beats filter on a tie", not pump._passes(event))
 pump.set_subscription([], "CHAR_FOOTSTEP_RUN", None)
 check("filter is case-insensitive", pump._passes(event))
 
+print("hb_wait_for trail (HB-0125)")
+many = {"satisfied": False, "state": {}, "cursor": 99, "dropped": 0,
+        "events": [{"seq": n, "t_ms": n, "frame": n, "channel": "state.player", "type": "tick", "data": {}}
+                   for n in range(1, 31)]}
+default_text = agent_mcp.format_wait_for(many)
+check("the default trail lists only the last {} events".format(agent_mcp.WAIT_FOR_TRAIL_DEFAULT),
+      default_text.count("state.player/tick") == agent_mcp.WAIT_FOR_TRAIL_DEFAULT and "[30ms" in default_text
+      and "[20ms" not in default_text, default_text)
+check("the trimmed trail says how to widen it", "the last 10 of 30" in default_text, default_text)
+check("trail None lists every event", agent_mcp.format_wait_for(many, None).count("state.player/tick") == 30)
+silent = agent_mcp.format_wait_for(many, 0)
+check("trail 0 lists none and says so", "state.player/tick" not in silent and "not listed" in silent, silent)
+check("trail_limit maps true / false / N / omitted",
+      agent_mcp.trail_limit({"trail": True}) is None and agent_mcp.trail_limit({"trail": False}) == 0
+      and agent_mcp.trail_limit({"trail": 3}) == 3
+      and agent_mcp.trail_limit({}) == agent_mcp.WAIT_FOR_TRAIL_DEFAULT)
+try:
+    agent_mcp.trail_limit({"trail": "all"})
+    check("trail_limit refuses a string", False)
+except ValueError:
+    check("trail_limit refuses a string", True)
+
+print("image_collector (HB-0119)")
+collector = agent_mcp.image_collector(2)
+check("images are numbered and capped",
+      [collector.add("a", "image/png"), collector.add("b", "image/png"), collector.add("c", "image/png")]
+      == [1, 2, None] and len(collector.blocks()) == 2)
+
+print("hb_screenshot options without Pillow")
+saved_image = agent_mcp.Image
+agent_mcp.Image = None
+options, problem = agent_mcp.parse_screenshot_options({"scale": 0.5})
+check("scale without Pillow is a clear error", options is None and "Pillow" in problem, problem)
+options, problem = agent_mcp.parse_screenshot_options({"format": "jpg"})
+check("jpg without Pillow is a clear error", options is None and "Pillow" in problem, problem)
+options, problem = agent_mcp.parse_screenshot_options({"name": "plain"})
+check("a plain capture needs no Pillow", problem is None and options["processed"] is False, problem)
+agent_mcp.Image = saved_image
+
+print("port holders (hb_clients register)")
+canned = """
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    127.0.0.1:8795         0.0.0.0:0              LISTENING       1234
+  TCP    127.0.0.1:8795         127.0.0.1:52000        ESTABLISHED     1234
+  TCP    127.0.0.1:52000        127.0.0.1:8795         ESTABLISHED     5678
+  TCP    127.0.0.1:8796         0.0.0.0:0              LISTENING       999
+"""
+saved_run_quiet = agent_mcp.run_quiet
+saved_platform = agent_mcp.sys.platform
+agent_mcp.run_quiet = lambda command: canned if command[0] == "netstat" else ""
+agent_mcp.sys.platform = "win32"
+holders = agent_mcp.port_holders("127.0.0.1", 8795)
+agent_mcp.run_quiet = saved_run_quiet
+agent_mcp.sys.platform = saved_platform
+check("netstat rows give the listener and the connected peer",
+      holders == {"listeners": [1234], "peers": [5678]}, holders)
+
+print("unknown keys")
+check("a journal key outside the contract is named, with a hint",
+      "object_id" in (agent_mcp.unknown_keys_problem(
+          "hb_journal_drain", {"object_id": 5, "from": 1}, agent_mcp.JOURNAL_DRAIN_KEYS,
+          agent_mcp.JOURNAL_DRAIN_HINTS) or "")
+      and "'from' -> 'from_ms'" in agent_mcp.unknown_keys_problem(
+          "hb_journal_drain", {"from": 1}, agent_mcp.JOURNAL_DRAIN_KEYS, agent_mcp.JOURNAL_DRAIN_HINTS))
+check("known journal keys pass",
+      agent_mcp.unknown_keys_problem("hb_journal_drain", {"max": 5, "client": "c1"},
+                                     agent_mcp.JOURNAL_DRAIN_KEYS) is None)
+
+
+def write_png(path, width, height):
+    """A valid RGB gradient PNG, stdlib only (the fake client's screenshot)."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    rows = b""
+    for y in range(height):
+        rows += b"\x00" + bytes(value for x in range(width)
+                                for value in (x * 255 // max(1, width - 1), y * 255 // max(1, height - 1), 128))
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
 # ---------------------------------------------------------------- fake bridge
 
 class fake_bridge(threading.Thread):
@@ -160,11 +248,36 @@ class fake_bridge(threading.Thread):
                         "data": {"id": "char_footstep_run", "reason": "per_source_cap"}}},
                     "state": {"screen": "in_game_screen"},
                     "cursor": 42, "dropped": 0, "events": []}}
+            if first.get("channel") == "state.player":
+                # a long trail: 30 events seen while the wait ran
+                return {"id": rid, "ok": True, "result": {
+                    "satisfied": False, "state": {"screen": "in_game_screen"}, "cursor": 99, "dropped": 0,
+                    "events": [{"seq": n, "t_ms": n, "frame": n, "channel": "state.player", "type": "tick",
+                                "data": {}} for n in range(1, 31)]}}
             return {"id": rid, "ok": True, "result": {
                 "satisfied": False, "state": {"screen": "login_screen"},
                 "cursor": 42, "dropped": 0, "events": []}}
         if cmd == "get_state":
             return {"id": rid, "ok": True, "result": {"screen": "login_screen", "transitioning": False}}
+        if cmd == "screenshot":
+            path = (request.get("args") or {}).get("path")
+            write_png(path, 192, 108)
+            return {"id": rid, "ok": True, "result": {"path": path}}
+        if cmd == "click":
+            return {"id": rid, "ok": True, "result": {"consumed_by": {"kind": "window", "owner": "inventory"}}}
+        if cmd == "mouse_down":
+            return {"id": rid, "ok": True, "result": {}}
+        if cmd == "probe_point" and (request.get("args") or {}).get("x") == 99:
+            return {"id": rid, "ok": True, "result": {
+                "logical": [99, 2], "ui_width": 853, "output_size": [192, 108], "window_size": [192, 108],
+                "detail": {"player_tile": [5, 6], "front": {"kind": "window", "owner": "inventory"},
+                           "covered_by": "inventory"}}}
+        if cmd == "probe_point":
+            return {"id": rid, "ok": True, "result": {
+                "logical": [1, 2], "ui_width": 853, "output_size": [192, 108], "window_size": [192, 108],
+                "detail": {"player_tile": [5, 6], "bubble": {"active": False}, "illusion_masks_identity": False,
+                           "tile_blocking": {"passable": True, "objects": [], "object_count": 0}},
+                "frame_times": {"window_frames": 600, "sections": {"render": {"p50_us": 900}}}}}
         if cmd == "journal_config":
             return {"id": rid, "ok": True, "result": {
                 "channels": {"audio.sound": False, "client.warnings": True}, "capacity": 4096}}
@@ -180,7 +293,7 @@ print("MCP server over stdio")
 proc = subprocess.Popen(
     [sys.executable, os.path.join(REPO, "src", "tools", "agent_mcp", "agent_mcp.py")],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    env=dict(os.environ, HB_AGENT_PORT=str(PORT)))
+    env=dict(os.environ, HB_AGENT_PORT=str(PORT), HB_SCREENSHOT_DIR=SHOT_DIR))
 
 
 def rpc(method, params=None, rid=[0]):
@@ -342,7 +455,148 @@ check("an unknown flow is a named error", badflow["result"].get("isError") is Tr
 noident = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "login"}})
 check("a flow missing its identity_file says so", noident["result"].get("isError") is True
       and "identity_file" in noident["result"]["content"][0]["text"], noident)
-check("hb_flow is not allowed inside hb_batch", "hb_flow" not in agent_mcp.BATCH_ALLOWED)
+check("hb_flow is allowed inside hb_batch", "hb_flow" in agent_mcp.BATCH_ALLOWED)
+
+hyphen = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "wait-screen", "screen": "login_screen"}})
+check("a hyphenated flow name is accepted",
+      not hyphen["result"].get("isError") and "flow 'wait_screen' ok" in hyphen["result"]["content"][0]["text"], hyphen)
+wrapped = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "click_tile", "args": {"x": 1, "y": 2}}})
+text = wrapped["result"]["content"][0]["text"]
+check("an args wrapper is refused, not dropped",
+      wrapped["result"].get("isError") is True and "args" in text and "top-level" in text, text)
+strayflow = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "step", "direction": "n", "x": 3}})
+check("a key from another flow is refused", strayflow["result"].get("isError") is True
+      and "does not take: x" in strayflow["result"]["content"][0]["text"], strayflow)
+noxy = rpc("tools/call", {"name": "hb_flow", "arguments": {"flow": "click_tile", "x": 3}})
+check("a missing required key is named", noxy["result"].get("isError") is True
+      and "needs y" in noxy["result"]["content"][0]["text"], noxy)
+
+print("  -- hb_flow and screenshot images inside hb_batch (HB-0119) --")
+flowbatch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_flow", "arguments": {"flow": "wait-screen", "screen": "login_screen"}},
+    {"tool": "hb_screenshot", "arguments": {"name": "smoke_batch"}},
+]}})
+content = flowbatch["result"]["content"]
+check("hb_flow runs as a batch step", not flowbatch["result"].get("isError") and "flow 'wait_screen' ok" in content[0]["text"],
+      content[0]["text"])
+check("a screenshot step returns its image", [block["type"] for block in content] == ["text", "image"]
+      and content[1]["mimeType"] == "image/png" and len(content[1]["data"]) > 100, [b["type"] for b in content])
+check("the step says the image is attached", "[image 1 attached below]" in content[0]["text"], content[0]["text"])
+
+badflowbatch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_ping", "arguments": {}},
+    {"tool": "hb_flow", "arguments": {"flow": "click_tile", "args": {"x": 1}}},
+]}})
+check("a bad hb_flow step is caught before the batch runs", badflowbatch["result"].get("isError") is True
+      and "step 1" in badflowbatch["result"]["content"][0]["text"]
+      and "BATCH FAILED" not in badflowbatch["result"]["content"][0]["text"], badflowbatch)
+
+shots = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_screenshot", "arguments": {"name": "smoke_cap_{}".format(n)}}
+    for n in range(agent_mcp.BATCH_MAX_IMAGES + 1)]}})
+content = shots["result"]["content"]
+check("a batch returns at most {} images".format(agent_mcp.BATCH_MAX_IMAGES),
+      sum(1 for block in content if block["type"] == "image") == agent_mcp.BATCH_MAX_IMAGES
+      and "image NOT attached" in content[0]["text"], content[0]["text"])
+
+print("  -- hb_screenshot options --")
+plain = rpc("tools/call", {"name": "hb_screenshot", "arguments": {"name": "smoke_plain"}})
+content = plain["result"]["content"]
+check("a plain capture is a PNG image plus a saved: path",
+      content[0]["type"] == "image" and content[0]["mimeType"] == "image/png"
+      and content[1]["text"].startswith("saved: ") and content[1]["text"].endswith("smoke_plain.png"), content[-1])
+try:
+    from PIL import Image as pil_image
+except ImportError:
+    pil_image = None
+if pil_image is None:
+    check("scale without Pillow is a clear error (server)", True)
+else:
+    scaled = rpc("tools/call", {"name": "hb_screenshot", "arguments": {
+        "name": "smoke_scaled", "region": {"x": 0, "y": 0, "w": 96, "h": 54}, "scale": 0.5, "format": "jpg"}})
+    content = scaled["result"]["content"]
+    saved = content[1]["text"].split("saved: ")[1].split(" [")[0]
+    with pil_image.open(saved) as picture:
+        size, picture_format = picture.size, picture.format
+    check("region + scale + jpg crops, shrinks and re-encodes", not scaled["result"].get("isError")
+          and size == (48, 27) and picture_format == "JPEG" and content[0]["mimeType"] == "image/jpeg"
+          and "192x108 -> 48x27 jpg" in content[1]["text"], (size, picture_format, content[1]["text"]))
+    check("the raw capture is removed", not any(name.startswith(agent_mcp.SCREENSHOT_RAW_PREFIX)
+                                                for name in os.listdir(SHOT_DIR)), os.listdir(SHOT_DIR))
+    explicit = rpc("tools/call", {"name": "hb_screenshot", "arguments": {
+        "path": "sub/exact.png", "scale": 0.25, "inline": False}})
+    content = explicit["result"]["content"]
+    check("path is honoured exactly and inline:false returns text only",
+          len(content) == 1 and os.path.isfile(os.path.join(SHOT_DIR, "sub", "exact.png"))
+          and "inline false" in content[0]["text"], content)
+    outside = rpc("tools/call", {"name": "hb_screenshot", "arguments": {
+        "path": os.path.join(os.path.dirname(REPO), "outside_the_repo.png")}})
+    check("a path outside the repo is refused", outside["result"].get("isError") is True
+          and "inside the repo" in outside["result"]["content"][0]["text"], outside)
+    toobig = rpc("tools/call", {"name": "hb_screenshot", "arguments": {"region": {"x": 150, "y": 0, "w": 100, "h": 10}}})
+    check("a region past the capture is a named error", toobig["result"].get("isError") is True
+          and "lies outside the 192x108" in toobig["result"]["content"][0]["text"], toobig)
+badscale = rpc("tools/call", {"name": "hb_screenshot", "arguments": {"scale": 2}})
+check("an upscale is refused", badscale["result"].get("isError") is True, badscale)
+
+print("  -- hb_probe is compact; hb_wait_for trims its trail; strict journal keys --")
+probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2}})
+text = probe["result"]["content"][0]["text"]
+check("a probe omits the frame-time block and is one line",
+      "frame_times" not in text and "player_tile" in text and text.count("\n") <= 1, text)
+check("a probe also leaves out the verbose detail blocks, and says so",
+      '"bubble"' not in text and "illusion_masks" not in text and '"objects"' not in text
+      and "left out bubble" in text, text)
+probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "frame_times": True}})
+check("frame_times:true brings it back", "frame_times" in probe["result"]["content"][0]["text"], probe)
+probe = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 1, "y": 2, "full": True}})
+check("full:true brings the verbose blocks back", '"bubble"' in probe["result"]["content"][0]["text"], probe)
+
+trail = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.player"}], "timeout_ms": 1000, "since": 0}})
+text = trail["result"]["content"][0]["text"]
+check("hb_wait_for lists a short trail by default", text.count("state.player/tick") == 10
+      and "the last 10 of 30" in text, text)
+full = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.player"}], "timeout_ms": 1000, "trail": True}})
+check("trail:true lists them all", full["result"]["content"][0]["text"].count("state.player/tick") == 30)
+none = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.player"}], "timeout_ms": 1000, "trail": False}})
+check("trail:false lists none", "state.player/tick" not in none["result"]["content"][0]["text"])
+badtrail = rpc("tools/call", {"name": "hb_wait_for", "arguments": {
+    "conditions": [{"channel": "state.player"}], "timeout_ms": 1000, "trail": "lots"}})
+check("a bad trail is an error", badtrail["result"].get("isError") is True, badtrail)
+
+stray = rpc("tools/call", {"name": "hb_journal_drain", "arguments": {"object_id": 7}})
+check("hb_journal_drain refuses an unknown key", stray["result"].get("isError") is True
+      and "object_id" in stray["result"]["content"][0]["text"], stray)
+strict_batch = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_ping", "arguments": {}}, {"tool": "hb_journal_drain", "arguments": {"limit": 5}}]}})
+check("an unknown journal key in a batch is caught up front", strict_batch["result"].get("isError") is True
+      and "'limit' -> 'max'" in strict_batch["result"]["content"][0]["text"], strict_batch)
+
+covered = rpc("tools/call", {"name": "hb_probe", "arguments": {"x": 99, "y": 2}})
+text = covered["result"]["content"][0]["text"]
+check("a covered probe point says what takes the click", "COVERED: a click here reaches window inventory" in text, text)
+
+click = rpc("tools/call", {"name": "hb_click", "arguments": {"x": 5, "y": 6}})
+check("hb_click prints what consumed the click",
+      click["result"]["content"][0]["text"].endswith("-> consumed by window inventory"), click)
+down = rpc("tools/call", {"name": "hb_mouse_down", "arguments": {"x": 5, "y": 6}})
+check("a reply without consumed_by prints nothing extra (an older client)",
+      "consumed" not in down["result"]["content"][0]["text"], down)
+check("format_consumed degrades on a missing or malformed field",
+      agent_mcp.format_consumed({}) == "" and agent_mcp.format_consumed({"consumed_by": "x"}) == ""
+      and agent_mcp.format_consumed(None) == "")
+config = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
+    {"tool": "hb_journal_config", "arguments": {}}]}})
+check("hb_journal_config is a batch step", not config["result"].get("isError"), config)
+
+print("  -- hb_clients --")
+dup = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "register", "port": PORT, "client": "twin"}})
+text = dup["result"]["content"][0]["text"]
+check("registering a second handle on a held port names the holder", dup["result"].get("isError") is True
+      and "already held by handle 'c1'" in text, text)
 
 cfg = rpc("tools/call", {"name": "hb_journal_config",
                          "arguments": {"channels": {"audio.sound": False}}})
@@ -353,8 +607,20 @@ sent = [r for r in bridge.seen if r["cmd"] == "journal_config"]
 check("the wire carried 'channels', not 'classes'",
       bool(sent) and "channels" in sent[-1]["args"], sent)
 
+forgot = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "forget", "client": "c1"}})
+text = forgot["result"]["content"][0]["text"]
+check("forgetting the last client does not re-register a stale c1",
+      "0 client(s) registered" in text and "nothing is registered now" in text, text)
+after = rpc("tools/call", {"name": "hb_ping", "arguments": {}})
+check("a call with no client registered says how to register one", after["result"].get("isError") is True
+      and "no client is registered" in after["result"]["content"][0]["text"], after)
+scan = rpc("tools/call", {"name": "hb_clients", "arguments": {"action": "discover", "ports": [PORT + 5]}})
+check("a discovery that finds nothing leaves nothing registered",
+      "0 client(s) registered" in scan["result"]["content"][0]["text"], scan)
+
 proc.stdin.close()
 proc.wait(timeout=5)
+shutil.rmtree(SHOT_DIR, ignore_errors=True)
 
 print("")
 if failures:

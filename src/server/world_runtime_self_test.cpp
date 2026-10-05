@@ -8220,7 +8220,7 @@ namespace hb::server
 		return check.ok();
 	}
 
-	bool world_runtime::self_test_content_reload(hb::shared::db::database& world)
+	bool world_runtime::self_test_content_reload(hb::shared::db::database& world, map_service& maps)
 	{
 		using hb::shared::net::cache_resource;
 		using hb::shared::net::cache_service;
@@ -8262,7 +8262,7 @@ namespace hb::server
 		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
 		cache_service cache;
 		check(loaded && cache.load(world, owned, locales), "content reload: the serving catalogs and cache load");
-		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, fingerprints};
+		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, maps, fingerprints};
 
 		// The rows the test edits, read as they stand: a weapon, a spell that costs mana, a creature and a shop.
 		std::int64_t weapon_id = 0;
@@ -8518,6 +8518,158 @@ namespace hb::server
 		check(spell_fault_fixed && spell_fixed.reloaded == 2 && spell_fixed.refused == 0 && !absent(push_spells) &&
 		          event_at("swap spells") < event_at(push_spells) && every_push_saw_the_new_rows,
 		      "content reload: once the outcome is fixed the spell catalog reloads, then the spells blob is pushed");
+
+		// 9. THE OBJECT CATALOG (HB-0330, HB-0334): a footprint tile taken out and put back reaches the maps' blocking,
+		// a use range edit reaches the catalog and the placement's stream radius, and a footprint that would block a
+		// teleport source is refused with the old catalog kept. Every row is put back inside this section.
+		{
+			namespace game = hb::shared::game;
+			constexpr int whole_map_radius = std::numeric_limits<int>::max();
+			constexpr int near_offset_max = 8; // well inside the table's offset CHECK and the wire's i8
+			const std::string swap_objects = std::format("swap {}", content_group_name(content_group::gameobjects));
+			const auto footprint_row = [](std::int64_t type, int dx, int dy)
+			{
+				return hb::shared::db::fields{{"gameobject_id", type},
+				                              {"dx", static_cast<std::int64_t>(dx)},
+				                              {"dy", static_cast<std::int64_t>(dy)}};
+			};
+
+			// A placement whose type blocks a tile, a placed interactive type, and a placement beside a teleport.
+			struct found_placement
+			{
+				std::string map_name;
+				map_object_instance object;
+			};
+			std::optional<found_placement> blocking;
+			std::optional<found_placement> usable;
+			std::optional<found_placement> beside_teleport;
+			game::footprint_offset over_teleport{};
+			for (const map_identity& identity : maps.loaded_maps())
+			{
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(identity.name, 0, 0, whole_map_radius, placed);
+				std::vector<map_teleport> teleports;
+				maps.teleports_in_interest(identity.name, 0, 0, whole_map_radius, teleports);
+				for (const map_object_instance& candidate : placed)
+				{
+					const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
+					if (type == nullptr)
+					{
+						continue;
+					}
+					if (!blocking.has_value() && !type->footprint.empty())
+					{
+						blocking = found_placement{identity.name, candidate};
+					}
+					if (!usable.has_value() && type->interactive() &&
+					    type->use_rule->use_range < game::gameobject_use_range_max)
+					{
+						usable = found_placement{identity.name, candidate};
+					}
+					for (const map_teleport& teleport : teleports)
+					{
+						const int dx = teleport.x - candidate.x;
+						const int dy = teleport.y - candidate.y;
+						if (!beside_teleport.has_value() && std::abs(dx) <= near_offset_max &&
+						    std::abs(dy) <= near_offset_max)
+						{
+							beside_teleport = found_placement{identity.name, candidate};
+							over_teleport = {.dx = static_cast<std::int8_t>(dx), .dy = static_cast<std::int8_t>(dy)};
+						}
+					}
+				}
+			}
+			if (!blocking.has_value() || !usable.has_value())
+			{
+				log::warning("content reload self-test: the verify world lacks a blocking or a usable placement (world "
+				             "data 0009/0010 not applied?) - object footprint and use range cases SKIPPED");
+			}
+			else
+			{
+				// 9a. A FOOTPRINT TILE OUT, then back: the placement's tile count follows each swap.
+				const std::int64_t blocking_type = blocking->object.gameobject_id;
+				const game::footprint_offset taken = maps.gameobject_of(blocking_type)->footprint.front();
+				const game::map_data* blocking_map = maps.map_of(blocking->map_name);
+				const int tile_x = blocking->object.x + taken.dx;
+				const int tile_y = blocking->object.y + taken.dy;
+				const int count_before = game::object_block_count(*blocking_map, tile_x, tile_y);
+				const bool tile_removed =
+					world.remove("gameobject_footprints", footprint_row(blocking_type, taken.dx, taken.dy)) == 1;
+				const sweep_result tile_out = run_check();
+				const int count_out = game::object_block_count(*blocking_map, tile_x, tile_y);
+				// read now: the next swap replaces the catalog this definition lives in
+				const gameobject_definition* narrowed = maps.gameobject_of(blocking_type);
+				const bool tile_left_catalog =
+					narrowed != nullptr && std::ranges::find(narrowed->footprint, taken) == narrowed->footprint.end();
+				const bool tile_restored =
+					world.insert("gameobject_footprints", footprint_row(blocking_type, taken.dx, taken.dy)) >= 0;
+				const sweep_result tile_back = run_check();
+				check(tile_removed && tile_out.reloaded == 1 && tile_out.refused == 0 && !absent(swap_objects) &&
+				          tile_left_catalog && count_out < count_before && tile_restored && tile_back.reloaded == 1 &&
+				          game::object_block_count(*blocking_map, tile_x, tile_y) == count_before,
+				      "content reload: a footprint tile taken out and put back reaches the maps' blocking each time");
+
+				// 9b. A USE RANGE: the catalog and the placement's stream radius follow it.
+				const std::int64_t usable_type = usable->object.gameobject_id;
+				const int range_before = maps.gameobject_of(usable_type)->use_rule->use_range;
+				const auto set_range = [&world, usable_type](int range)
+				{
+					return world.update("gameobject_use_rules", {{"use_range", static_cast<std::int64_t>(range)}},
+					                    {{"gameobject_id", usable_type}}) == 1;
+				};
+				const bool range_widened = set_range(range_before + 1);
+				const sweep_result range_sweep = run_check();
+				// read now: the next swap replaces the catalog this definition lives in
+				const gameobject_definition* widened = maps.gameobject_of(usable_type);
+				const map_object_instance* restreamed =
+					maps.object_on(usable->map_name, usable->object.object_id);
+				const bool range_reached = widened != nullptr && widened->use_rule->use_range == range_before + 1 &&
+				                           restreamed != nullptr &&
+				                           restreamed->stream_radius_tiles ==
+				                               game::gameobject_stream_radius_tiles(widened->category, range_before + 1);
+				const bool range_put_back = set_range(range_before);
+				const sweep_result range_back = run_check();
+				check(range_widened && range_sweep.reloaded == 1 && range_reached && range_put_back &&
+				          range_back.reloaded == 1 && maps.gameobject_of(usable_type)->use_rule->use_range == range_before,
+				      "content reload: a use range edit reaches the catalog and the placement's stream radius");
+			}
+			if (!beside_teleport.has_value())
+			{
+				log::warning("content reload self-test: no placement stands within {} of a teleport - the refusal case "
+				             "SKIPPED",
+				             near_offset_max);
+			}
+			else
+			{
+				// 9c. A FOOTPRINT OVER A TELEPORT SOURCE is refused whole; taking it back out leaves nothing to do.
+				const std::int64_t teleport_type = beside_teleport->object.gameobject_id;
+				const game::map_data* teleport_map = maps.map_of(beside_teleport->map_name);
+				const int teleport_x = beside_teleport->object.x + over_teleport.dx;
+				const int teleport_y = beside_teleport->object.y + over_teleport.dy;
+				const std::vector<game::footprint_offset> kept_footprint =
+					maps.gameobject_of(teleport_type)->footprint;
+				const bool already_listed =
+					std::ranges::find(kept_footprint, over_teleport) != kept_footprint.end();
+				const bool over_inserted =
+					!already_listed &&
+					world.insert("gameobject_footprints",
+					             footprint_row(teleport_type, over_teleport.dx, over_teleport.dy)) >= 0;
+				log::info("content reload self-test: the game objects refusal logged next is expected");
+				const sweep_result over_sweep = run_check();
+				const bool over_removed =
+					world.remove("gameobject_footprints",
+					             footprint_row(teleport_type, over_teleport.dx, over_teleport.dy)) == 1;
+				const sweep_result over_back = run_check();
+				check(over_inserted && over_sweep.refused == 1 &&
+				          over_sweep.verdicts[content_group_index(content_group::gameobjects)] ==
+				              reload_verdict::refused &&
+				          maps.gameobject_of(teleport_type)->footprint == kept_footprint &&
+				          !teleport_map->is_object_blocked(teleport_x, teleport_y) && over_removed &&
+				          over_back.verdicts[content_group_index(content_group::gameobjects)] ==
+				              reload_verdict::unchanged,
+				      "content reload: a footprint over a teleport source is refused and the old catalog kept");
+			}
+		}
 
 		// The verify schema is left as it was found.
 		at_push = nullptr;
@@ -9678,6 +9830,231 @@ namespace hb::server
 		player.dead = false;
 		check(reopened.size() == 1 && reopened[0] == net::message_id::object_dialog_open && sent_since(from).empty(),
 		      "object dialog: re-opening the open object sends only the open; an unknown id and a corpse get nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_shop_sell_refusals(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 72;
+		constexpr std::int64_t player_character = 172;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 72;
+		constexpr std::uint64_t never_owned_guid = 0x7FFFFFFF;
+		constexpr std::uint64_t coin_guid = 0x7FFFFFF0;
+		constexpr double now = 10.0;
+
+		// A map with an initial point and a passable tile beside it for the shopkeeper.
+		std::optional<map_identity> shop_map;
+		spawn_point stand{};
+		hb::shared::game::tile_coord keeper_tile{};
+		for (const map_identity& identity : maps.loaded_maps())
+		{
+			const hb::shared::game::map_data* data = maps.map_of(identity.name);
+			const std::vector<spawn_point> points = maps.spawn_points_of(identity.name);
+			if (data == nullptr || points.empty())
+			{
+				continue;
+			}
+			for (const hb::shared::game::tile_coord beside : {hb::shared::game::tile_coord{points[0].x + 1, points[0].y},
+			                                                   hb::shared::game::tile_coord{points[0].x, points[0].y + 1}})
+			{
+				if (!shop_map.has_value() && data->is_passable(beside.x, beside.y))
+				{
+					shop_map = identity;
+					stand = points[0];
+					keeper_tile = beside;
+				}
+			}
+			if (shop_map.has_value())
+			{
+				break;
+			}
+		}
+		// A shop that buys, and a currency item to offer it.
+		std::int64_t shop_id = 0;
+		for (const hb::shared::db::row_set::row_view row : world.select_rows("shops", {"id", "can_sell"}, {}))
+		{
+			if (shop_id == 0 && row.int64(1) != 0)
+			{
+				shop_id = row.int64(0);
+			}
+		}
+		std::int64_t coin_item_id = 0;
+		for (const hb::shared::db::row_set::row_view row : world.select_rows("items", {"id", "item_type"}, {}))
+		{
+			if (coin_item_id == 0 && row.int64(1) == static_cast<std::int64_t>(hb::shared::game::item_type::currency))
+			{
+				coin_item_id = row.int64(0);
+			}
+		}
+		if (!shop_map.has_value() || shop_id == 0 || coin_item_id == 0)
+		{
+			log::warning("shop sell self-test: no map with a free tile beside its initial point, no buying shop or no "
+			             "currency item in this world - SKIPPED");
+			return check.ok();
+		}
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "shop sell: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, *shop_map, stand.x, stand.y);
+		const auto sent_since = [&player](std::size_t from) { return self_test_queued_messages(player, from); };
+		const auto notice_in = [](const std::vector<net::message>& sent) -> std::optional<net::notice_code>
+		{
+			for (const net::message& one : sent)
+			{
+				if (net::peek_message_id(one) != net::message_id::action_notice)
+				{
+					continue;
+				}
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(one))
+				{
+					return static_cast<net::notice_code>(notice->code);
+				}
+			}
+			return std::nullopt;
+		};
+		const net::shop_sell_request unknown_item{.npc_guid = keeper_guid, .guid = never_owned_guid, .quantity = 1};
+
+		// 1. NO SHOP OPEN: the client's stale window with that keeper is closed, and nothing else is said.
+		std::size_t from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, unknown_item);
+		const std::vector<net::message> stale = sent_since(from);
+		const std::optional<net::npc_interact_end> closed =
+			stale.size() == 1 && net::peek_message_id(stale[0]) == net::message_id::npc_interact_end
+				? net::npc_interact_end::deserialize(stale[0])
+				: std::nullopt;
+		check(closed.has_value() && closed->npc_guid == keeper_guid,
+		      "shop sell: a sale with no shop open closes the client's stale shop window with that keeper");
+
+		// The shop opened with a keeper beside the player.
+		npc keeper = self_test_creature(keeper_guid, shop_map->id, keeper_tile.x, keeper_tile.y);
+		keeper.map_name = shop_map->name;
+		static_cast<void>(sim.add_npc(std::move(keeper), now));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(shop_id);
+
+		// 2. AN ITEM NOT IN THE BAG is answered item_gone.
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, unknown_item);
+		check(notice_in(sent_since(from)) == net::notice_code::item_gone,
+		      "shop sell: an item that is not in the bag is refused with item_gone");
+
+		// 3. CURRENCY is answered not_sellable, and stays in the bag.
+		net::inventory_item coin;
+		coin.guid = coin_guid;
+		coin.item_id = static_cast<std::uint32_t>(coin_item_id);
+		coin.quantity = 1;
+		coin.location = static_cast<std::uint8_t>(location_inventory);
+		player.inventory.push_back(coin);
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .guid = coin_guid, .quantity = 1});
+		check(notice_in(sent_since(from)) == net::notice_code::not_sellable &&
+		          sim.find_inventory_item(player, coin_guid) != player.inventory.end(),
+		      "shop sell: currency is refused with not_sellable and kept");
+
+		// 4. A DEAD SELLER gets nothing: the death screen is the answer.
+		player.dead = true;
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .guid = coin_guid, .quantity = 1});
+		player.dead = false;
+		check(sent_since(from).empty() && sim.find_inventory_item(player, coin_guid) != player.inventory.end(),
+		      "shop sell: a dead seller is refused without a notice and keeps the item");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int side = 40;
+		constexpr int anchor = 20;
+		constexpr int open_x = 33;
+		constexpr int open_y = 7;
+		constexpr int picks = 25;
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "spawn tile pick: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+
+		// A walled rectangle with one usable tile far from its blocked anchor: 1 in 1600 per random roll.
+		game::map_data walled;
+		walled.width = side;
+		walled.height = side;
+		walled.tile_id.assign(static_cast<std::size_t>(side * side), 0);
+		walled.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::blocked);
+		walled.attributes[walled.index(open_x, open_y)] = game::map_flags::none;
+		creature_spawn_def spawn;
+		spawn.map_name = "selftest_spawn_pick"; // no loaded map: nothing occupies its tiles
+		spawn.point_x = anchor;
+		spawn.point_y = anchor;
+		spawn.range_x = 0;
+		spawn.range_y = 0;
+		spawn.range_width = side;
+		spawn.range_height = side;
+
+		bool every_pick_found_it = true;
+		for (int pick = 0; pick < picks; ++pick)
+		{
+			const std::optional<game::tile_coord> tile = sim.pick_spawn_tile(spawn, walled);
+			every_pick_found_it = every_pick_found_it && tile.has_value() && tile->x == open_x && tile->y == open_y;
+		}
+		check(every_pick_found_it,
+		      "spawn tile pick: a rectangle whose random rolls miss still yields its one usable tile, every time");
+
+		walled.attributes[walled.index(open_x, open_y)] = game::map_flags::blocked;
+		check(!sim.pick_spawn_tile(spawn, walled).has_value(),
+		      "spawn tile pick: a rectangle, anchor and rings with no usable tile yield nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 73;
+		constexpr std::int64_t player_character = 173;
+		constexpr std::int64_t player_account = 273;
+		constexpr double now = 10.0;
+
+		const std::vector<map_identity> loaded = maps.loaded_maps();
+		if (loaded.empty())
+		{
+			log::warning("preload self-test: no map is loaded - SKIPPED");
+			return check.ok();
+		}
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "preload: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1);
+		static_cast<void>(sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0));
+
+		net::preload_request request;
+		request.ticket = "dup1";
+		request.account_id = static_cast<std::uint64_t>(player_account);
+		request.character_id = static_cast<std::uint64_t>(player_character);
+		request.character_name = "dupehero";
+		stored_character read;
+		read.status = stored_character_status::loaded;
+		const net::preload_response response = sim.handle_preload(request, now, std::move(read));
+		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket,
+		      "preload: a character still in the world on another session is refused as already_in_game");
 		return check.ok();
 	}
 #endif

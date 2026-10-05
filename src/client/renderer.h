@@ -94,6 +94,22 @@ namespace hb::client
 		float amount = 0.0f;  // how much of the art fades where the fade is whole
 	};
 
+	// The teleport smoke's noise for one frame (HB-0348), in draw space: where it sits, how it drifts, its shape.
+	struct smoke_noise
+	{
+		float origin_x = 0.0f;      // the world pixel at draw (0,0)
+		float origin_y = 0.0f;
+		float cell_pixels = 1.0f;   // world px per noise cell
+		float period_cells = 1.0f;  // the noise repeats every this many cells
+		float broad_drift_x = 0.0f; // the broad layer's drift in cells, wrapped to the period
+		float broad_drift_y = 0.0f;
+		float fine_drift_x = 0.0f;  // the fine layer's
+		float fine_drift_y = 0.0f;
+		float fine_scale = 1.0f;    // the fine layer's cells per broad cell
+		float contrast = 0.0f;      // how far the noise mottles the body (0 = flat)
+		float erosion = 0.0f;       // how much of the thin edge the noise may eat
+	};
+
 	// How a character hidden behind a nearer column shows inside the bubble.
 	enum class bubble_reveal
 	{
@@ -322,6 +338,14 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_bubble_fade() = 0;
 		virtual void end_bubble_fade() = 0;
 
+		// --- teleport smoke (HB-0348) ---
+		// Whether the smoke shader can run here; false = the density field draws as a plain soft haze.
+		[[nodiscard]] virtual bool smoke_available() const = 0;
+		// Wraps the smoke field draws: each drawn texel's alpha is the field's density broken up by the drifting noise.
+		// False = draw the field plainly. Must balance, and wraps the field draws only.
+		[[nodiscard]] virtual bool begin_smoke(const smoke_noise& noise) = 0;
+		virtual void end_smoke() = 0;
+
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.
 		virtual void begin_draw_bounds() = 0;
@@ -361,6 +385,9 @@ namespace hb::client
 
 		// Applies or clears the green probe fragment shader; a no-op on a backend with no GPU device.
 		virtual void set_shader_probe(bool enabled) = 0;
+
+		// The bridge's injected mouse (UI-logical): the drawn cursor sits there until the real mouse moves.
+		virtual void agent_set_cursor(int logical_x, int logical_y) = 0;
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

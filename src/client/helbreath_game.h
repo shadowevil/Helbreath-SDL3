@@ -54,6 +54,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		[[nodiscard]] std::string agent_state_json() override;
 		[[nodiscard]] std::string agent_probe(int logical_x, int logical_y) override;
+		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 		                                              std::string_view dir) override;
 		[[nodiscard]] bool agent_debug_kill() override;

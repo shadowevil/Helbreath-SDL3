@@ -25,7 +25,6 @@ namespace hb::client
 		m_field.set_digits_only(true);
 		m_boxes.add(m_field);
 		set_size(placeholder_width, placeholder_height);
-		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	void quantity_dialog::configure(std::string prompt, int max, std::string confirm_label)
@@ -49,7 +48,6 @@ namespace hb::client
 		m_content_h = pad_y + prompt_h + gap_prompt_field + field_h + gap_field_hint + hint_h + gap_hint_buttons +
 		              btn_h + pad_y;
 		set_content_size(btn_w * 2 + btn_gap, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height);
 		m_boxes.activate(0); // focus the field so typing lands immediately
 	}
 

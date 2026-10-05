@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace hb::client
@@ -77,6 +78,9 @@ namespace hb::client
 		text_box_group m_boxes;
 		overlay m_overlay;
 		server_request m_request;
+		// the password cap, said on the label row (HB-0107): built and right-aligned to the field once
+		std::string m_password_hint;
+		int m_password_hint_x = field_x;
 	};
 
 } // namespace hb::client

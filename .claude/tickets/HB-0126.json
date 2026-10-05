@@ -1,17 +1,18 @@
 {
   "id": "HB-0126",
   "summary": "hb_wait_for on 'state screen' dumps a font-cache block per wait",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
-    "bridge"
+    "bridge",
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:05:41Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): `hb_wait_for` on `state screen` dumps a 20-line\nfont-cache block per wait.\n\n### Current code\n`agent_state_json` still adds `font_cache` (a `debug_summary()`), `font_cache_entries` and `font_cache_bytes`\n(`helbreath_game.cpp:420-422`), and `format_wait_for` prints the state at settle.\n"
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): `hb_wait_for` on `state screen` dumps a 20-line\nfont-cache block per wait.\n\n### Current code\n`agent_state_json` still adds `font_cache` (a `debug_summary()`), `font_cache_entries` and `font_cache_bytes`\n(`helbreath_game.cpp:420-422`), and `format_wait_for` prints the state at settle.\n\nDone (2026-10-05, bridge batch 1): font_cache, font_cache_entries and font_cache_bytes removed from get_state; verified live.\n"
 }

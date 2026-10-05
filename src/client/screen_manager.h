@@ -93,6 +93,18 @@ namespace hb::client
 			                            : std::string(empty_json_object);
 		}
 
+		// Agent bridge: the active screen's extra get_state keys (see screen::agent_state).
+		[[nodiscard]] std::string current_screen_state()
+		{
+			return m_current != nullptr ? m_current->agent_state() : std::string(empty_json_object);
+		}
+
+		// Agent bridge: what a click at a logical point reaches first (see screen::agent_front_at).
+		[[nodiscard]] agent_front current_screen_front_at(int logical_x, int logical_y)
+		{
+			return m_current != nullptr ? m_current->agent_front_at(logical_x, logical_y) : agent_front{};
+		}
+
 		// Agent bridge: the character the active screen plays (see screen::agent_local_identity); empty if none.
 		[[nodiscard]] screen::agent_identity current_screen_identity() const
 		{

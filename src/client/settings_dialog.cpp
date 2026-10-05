@@ -211,15 +211,11 @@ namespace hb::client
 	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::reset_display_controls(screen_context& ctx)
 	{
-		// the revert path: re-seed the staged dropdowns and treat them as committed. The refresh-rate row is
-		// NOT re-seeded - preserved behaviour, a latent bug (HB-0187)
+		// the revert path: re-seed every staged dropdown, refresh rate included (HB-0187), and treat them as committed
 		const settings_catalog::settings_bundle live = values(ctx);
 		for (const settings_catalog::setting_id which : staged_display_ids)
 		{
-			if (which != settings_catalog::setting_id::refresh_rate)
-			{
-				load_control(m_controls.find(which), live);
-			}
+			load_control(m_controls.find(which), live);
 		}
 		capture_committed();
 	}
@@ -259,7 +255,6 @@ namespace hb::client
 			dialog_id::settings_confirm, std::string(lang::get("settings.confirm_display_title")),
 			std::string(lang::get("settings.confirm_display_body")), resolution_confirm_timeout_seconds,
 			std::move(on_keep), std::move(on_revert));
-		confirm->center_in(ctx.target.ui_width(), dialog_view_height); // the whole window (its ctor centred in 640)
 		spawn(std::move(confirm));
 	}
 
@@ -478,8 +473,10 @@ namespace hb::client
 		{
 			const std::string value = info_value(row.def->id, ctx, server_time, ping);
 			body.draw_text(target, lang::get(row.def->label), area.x, y, ui_colors::gold_label);
-			// values right-align to the controls' margin, so System reads as one column with the other tabs
-			body.draw_text(target, value, area.x + area.width - body.measure_text(value), y, ui_colors::panel_body);
+			// values right-align to the controls' margin, so System reads as one column with the other tabs; measured
+			// as drawn, since a UI-scale scope can widen the run past measure_text (HB-0297)
+			body.draw_text(target, value, area.x + area.width - body.measure_text_drawn(target, value), y,
+			               ui_colors::panel_body);
 			y += row_h;
 		}
 	}

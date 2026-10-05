@@ -3,6 +3,7 @@
 #include "graphics_settings.h"
 #include "frame_timing.h"  // gated internally by DEF_CLAUDE_TESTING
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
+#include "smoke_shader.h"  // the teleport smoke shader (HB-0348)
 
 #include "shared/util/log.h"
 
@@ -593,7 +594,8 @@ namespace hb::client
 		// sized by the UI letterbox scale, so it matches its size over the 4:3 interface
 		SDL_FRect content{};
 		float scale = static_cast<float>(out_h) / static_cast<float>(m_logical_height);
-		if (SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.h > 0.0f)
+		const bool has_content = SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.h > 0.0f;
+		if (has_content)
 		{
 			scale = content.h / static_cast<float>(m_logical_height);
 		}
@@ -601,6 +603,20 @@ namespace hb::client
 		out.height = static_cast<int>(std::lround(static_cast<float>(logical_h) * user_scale * scale));
 		out.x = static_cast<int>(std::lround(mouse_x * to_pixels_x));
 		out.y = static_cast<int>(std::lround(mouse_y * to_pixels_y));
+#ifdef DEF_CLAUDE_TESTING
+		// the bridge's injected mouse stands until the real one moves; never a warp of the real pointer
+		if (m_agent_cursor_active && (mouse_x != m_agent_real_mouse_x || mouse_y != m_agent_real_mouse_y))
+		{
+			m_agent_cursor_active = false;
+		}
+		if (m_agent_cursor_active && has_content && content.w > 0.0f && m_ui_width > 0)
+		{
+			out.x = static_cast<int>(std::lround(
+				content.x + static_cast<float>(m_agent_cursor_x) / static_cast<float>(m_ui_width) * content.w));
+			out.y = static_cast<int>(std::lround(
+				content.y + static_cast<float>(m_agent_cursor_y) / static_cast<float>(m_logical_height) * content.h));
+		}
+#endif
 		return true;
 	}
 
@@ -617,6 +633,10 @@ namespace hb::client
 		if (m_bubble_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_bubble_state);
+		}
+		if (m_smoke_state != nullptr)
+		{
+			SDL_DestroyGPURenderState(m_smoke_state);
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// the probe's pair too, released the same way as the depth objects
@@ -642,6 +662,10 @@ namespace hb::client
 			if (m_bubble_shader != nullptr)
 			{
 				SDL_ReleaseGPUShader(device, m_bubble_shader);
+			}
+			if (m_smoke_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_smoke_shader);
 			}
 			if (m_point_sampler != nullptr)
 			{
@@ -706,7 +730,7 @@ namespace hb::client
 		if (m_custom_state_bound)
 		{
 			log::warning("a custom render state was still bound at present - an unbalanced begin_depth_lit, "
-			             "begin_column_depth, begin_walk_behind or begin_bubble_fade");
+			             "begin_column_depth, begin_walk_behind, begin_bubble_fade or begin_smoke");
 			SDL_SetGPURenderState(m_renderer, nullptr);
 			m_custom_state_bound = false;
 		}
@@ -1438,6 +1462,61 @@ namespace hb::client
 	}
 
 	void sdl_renderer::end_bubble_fade()
+	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::smoke_available() const
+	{
+		// the same capability as the light compare: a custom fragment shader that is not silently dropped
+		return !m_smoke_failed && depth_lit_available();
+	}
+
+	bool sdl_renderer::begin_smoke(const smoke_noise& noise)
+	{
+		if (!smoke_available() || m_custom_state_bound || noise.cell_pixels <= 0.0f)
+		{
+			return false; // the field draws as a plain haze
+		}
+		if (m_smoke_state == nullptr)
+		{
+			if (m_smoke_shader == nullptr)
+			{
+				m_smoke_shader = create_fragment_shader(teleport_smoke_blobs, smoke_shader_samplers,
+				                                        depth_shader_uniform_buffers, "teleport smoke");
+			}
+			m_smoke_state = m_smoke_shader != nullptr ? create_render_state(m_smoke_shader, nullptr, "teleport smoke")
+			                                          : nullptr;
+			if (m_smoke_state == nullptr)
+			{
+				// once: the latch stops every later frame asking again
+				log::warning("teleport smoke shader off: its shader or render state could not be built");
+				m_smoke_failed = true;
+				return false;
+			}
+		}
+		// the shader reads fragment positions, which are TARGET pixels: carry this target's render scale over
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		// once per frame, before the state's first use, so the field draws inside the scope cost no flush
+		const std::array<float, smoke_uniform_floats> params{
+			1.0f / (scale_x * noise.cell_pixels), 1.0f / (scale_y * noise.cell_pixels),
+			noise.origin_x / noise.cell_pixels,   noise.origin_y / noise.cell_pixels,
+			noise.broad_drift_x,                  noise.broad_drift_y,
+			noise.fine_drift_x,                   noise.fine_drift_y,
+			noise.period_cells,                   noise.fine_scale,
+			noise.contrast,                       noise.erosion};
+		if (!bind_render_state(m_smoke_state, params, "teleport smoke"))
+		{
+			m_smoke_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	void sdl_renderer::end_smoke()
 	{
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
@@ -2278,9 +2357,28 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::agent_set_cursor(int logical_x, int logical_y)
+	{
+		m_agent_cursor_x = logical_x;
+		m_agent_cursor_y = logical_y;
+		SDL_GetMouseState(&m_agent_real_mouse_x, &m_agent_real_mouse_y); // snapshot: a later difference is the user
+		m_agent_cursor_active = true;
+	}
+
 	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 	{
+		// the WHOLE output, bars included, so a screenshot pixel is an output pixel on a pillarboxed menu too (the
+		// space:"window" contract) and output-space corner art such as the version stamp is in the capture
+		const bool was_output_space = m_output_space;
+		if (!was_output_space)
+		{
+			enter_output_space();
+		}
 		SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+		if (!was_output_space)
+		{
+			leave_output_space();
+		}
 		if (frame == nullptr)
 		{
 			log::error("screenshot readback failed: {}", SDL_GetError());

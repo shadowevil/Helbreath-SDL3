@@ -37,14 +37,14 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | tool | what it does |
 |---|---|
 | `hb_ping` | confirm the client is reachable (returns the build string) |
-| `hb_get_state` | active screen id, transition flag, cursor, mouse position |
-| `hb_probe` `{x,y,space?}` | diagnostic: resolve a point -> logical coord + (in-world) world tile, attackable creature, player tile/stance, HUD/stance hit-test |
+| `hb_get_state` | active screen id, transition flag, cursor, mouse position; in the world also `character`, `object_id`, `spawned`, `sky_time01`, `map {id,name,light,weather}`, `map_id`, `modal_open`, `windows[]` |
+| `hb_probe` `{x,y,space?,frame_times?}` | diagnostic: resolve a point -> logical coord + (in-world) world tile, attackable creature, player tile/stance, HUD/stance-button hit-test. Compact: one JSON line without the verbose blocks (`bubble`, `teleport_smoke`, `minimap_view`, `walk_behind`, `ground_fields`) or the frame-time report - `full:true` / `frame_times:true` bring them back; a point another surface takes from the world adds a `COVERED` line (`front` / `covered_by`) |
 | `hb_widgets` | list every clickable widget on screen - stable id, label, logical bounds, enabled - so a button is found by NAME instead of a remembered pixel |
-| `hb_screenshot` `{name?}` | capture the current frame: returned inline as PNG **and** auto-saved to `build/screenshots` |
+| `hb_screenshot` `{name?,path?,region?,scale?,format?,quality?,inline?}` | capture the current frame: returned inline **and** auto-saved to `build/screenshots`. `region {x,y,w,h}` (output pixels), `scale` (0.05-1, Lanczos), `format` png/jpg, `quality`, `path` (exact file, inside the repo) and `inline:false` - see "Screenshots" |
 | `hb_mouse_move` `{x,y,space?}` | move the cursor |
-| `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack) |
+| `hb_click` `{x,y,space?,right?,shift?,ctrl?}` | move + press/release (in-world: ground=walk, creature=attack). The reply ends `-> consumed by <kind> <owner>` when the client reports what took the click (world, screen, window, modal, minimap, big_map, action_bar, npc_bar, shop_lock, dead, widget) |
 | `hb_click_widget` `{id,right?,shift?,ctrl?}` | click a widget BY NAME (id from `hb_widgets`); resolved and clicked in the same frame, so the coordinate can never be stale |
-| `hb_mouse_down` `{x,y,space?,right?,shift?,ctrl?}` | move + press and HOLD (half a click - always pair it with a release) |
+| `hb_mouse_down` `{x,y,space?,right?,shift?,ctrl?}` | move + press and HOLD (half a click - always pair it with a release); reports `consumed by` like `hb_click` |
 | `hb_mouse_up` `{x,y,space?,right?,shift?,ctrl?}` | move + release, ending a drag at this point |
 | `hb_key` `{name,shift?,ctrl?}` | press a named key (e.g. `tab` toggles combat stance in-world) |
 | `hb_modifiers` `{shift?,ctrl?,alt?}` | HOLD a modifier across later commands (Alt crit, Shift run/dash, held Ctrl); a latch ORed over the real keyboard - call bare to read it back |
@@ -52,16 +52,16 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_set_text` `{value}` | replace the focused field's contents (clear, then type) |
 | `hb_wheel` `{x,y,space?,notches}` | scroll the mouse wheel (minimap / camera zoom in-world) |
 | `hb_wait` `{ms}` | let an animation/transition settle (server-side sleep) |
-| `hb_batch` `{steps:[{tool,arguments}]}` | run a SEQUENCE in one call; stops at the first failure |
-| `hb_wait_for` `{conditions,timeout_ms,since?}` | block until the game says it is ready, instead of guessing a sleep |
-| `hb_journal_drain` `{channels?,types?,exclude_types?,max?,from_ms?,to_ms?,after_seq?,before_seq?}` | read the event log newest-first: live with no window, history with one; consumes nothing |
+| `hb_batch` `{steps:[{tool,arguments}]}` | run a SEQUENCE in one call; stops at the first failure. A screenshot step returns its image (at most 4 per batch); `hb_flow` is a valid step |
+| `hb_wait_for` `{conditions,timeout_ms,since?,trail?}` | block until the game says it is ready, instead of guessing a sleep. Lists the last 10 trail events by default; `trail` true = all, false = none, N = last N |
+| `hb_journal_drain` `{channels?,types?,exclude_types?,max?,from_ms?,to_ms?,after_seq?,before_seq?}` | read the event log newest-first: live with no window, history with one; consumes nothing. Any other key is an error naming the valid ones |
 | `hb_journal_config` `{channels?,capacity?}` | enable/disable event classes, resize the ring |
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
 | `hb_stream` `{enabled}` | live event notifications on/off |
 | `hb_kill_player` | ask the SERVER to kill the character being played (the only way to reach a death-gated behaviour) |
-| `hb_clients` `{action?,client?,port?,host?,ports?}` | list / discover / register / forget clients, or set which one an omitted selector means |
+| `hb_clients` `{action?,client?,port?,host?,ports?}` | list / discover / register / forget clients, or set which one an omitted selector means. Forgetting or discovering the last client leaves nothing registered; `register` names who holds a port that does not answer |
 | `hb_parallel` `{groups}` or `{clients,steps}` | release several clients from one barrier so they act at the same moment |
-| `hb_flow` `{flow, identity_file?, name?, preset?, direction?, x?, y?, screen?, ...}` | run one whole `hb_driver` flow (log in, create a character, enter, step, switch, time an entry, ...) over this server's own connection - see "Reusable flows" below |
+| `hb_flow` `{flow, identity_file?, name?, preset?, direction?, x?, y?, screen?, ...}` | run one whole `hb_driver` flow (log in, create a character, enter, step, switch, time an entry, ...) over this server's own connection - see "Reusable flows" below. Top-level arguments only, checked per flow; names take `_` or `-` |
 
 **Use `hb_batch` by default for anything longer than one action.** The bridge answers each command
 within a frame (~16ms), so the cost of driving the client is the number of TOOL CALLS, not the number
@@ -100,14 +100,20 @@ with running.launch_client(port=8799, exe=r"<repo>\build\bin\x64\debug\client.ex
 
 `python src/tools/agent_mcp/hb_flow.py --help` lists the CLI flows. Every state that must outlive one
 CLI call lives in a file under `working/`: the identity, the pid file, the client-file backup and the
-logout proof. Tests:
+logout proof. Path arguments (`--backup-dir`, `--pid-file`, `--proof-file`, `--identity`, `--file`) may be
+relative: they resolve against the repo root, not the cwd. Over MCP, `hb_flow` takes its arguments
+top-level and refuses a key the flow does not take (an `args:{...}` wrapper, a stray `x` on `step`) with the
+list of keys it does take. Tests:
 - `python src/tools/agent_mcp/hb_driver_selftest.py` runs the library against an in-process fake client;
-- `smoke_test.py` covers the `hb_flow` tool.
+- `smoke_test.py` covers the MCP server and the `hb_flow` tool against a fake bridge.
 
 How the flows handle the traps that cost earlier runs time:
-- **Modal messages** ("Account created", "name taken") are invisible to the bridge. While one is up, the
-  page's widgets report disabled. It is dismissed with a click on a point no widget covers. Enter is never
-  used: on character select, Enter enters the world. The refusal reason is read from `loginserver.log`.
+- **Modal messages** ("Account created", "name taken") report `overlay.ok`, listed first in `hb_widgets`
+  (a request still in flight reports `overlay.cancel`, and the entering popup `entering.cancel` /
+  `entering.back`). While one is up, the page's widgets report disabled. The flows click `overlay.ok` by
+  name; a client build without the overlay widgets is dismissed with a click on a point no widget covers.
+  Enter is never used: on character select, Enter enters the world. The refusal reason is read from
+  `loginserver.log`.
 - **Master mute** is found by id on the front-end Settings screen (`settings.cat_*sound*`, then
   `settings.*master*_enabled`, whose value `on` means sound plays). The in-game Settings window reports
   no setting rows (HB-0158). The flow SETS the state rather than toggling it.
@@ -115,7 +121,19 @@ How the flows handle the traps that cost earlier runs time:
   `object_id` in `get_state`. The spawn may land before the screen swap or after it (HB-0156).
 - **Tiles are aimed by probe.** The pitch is measured by bisecting tile boundaries, not assumed: 34 x 25.5
   logical px at 853x480, measured 2026-09-30. A point on the HUD, on your own sprite or on a creature is
-  never clicked.
+  never clicked. Over MCP the measurement is kept per client connection (a step inside a batch does not pay
+  ~40 probes again); pass `recalibrate:true` after a camera zoom.
+- **A walk is judged by its progress.** `click_tile` / `step` report the FIRST answer (`outcome`,
+  `answer_event` - a multi-step walk is confirmed step by step, so that is not the arrival), then follow the
+  walk until it ends: `arrived`, `ended` (`arrived` | `stopped` after 2 s with no progress | `timeout` |
+  `walk_end_event`), `player_tile` (the probe), `last_move_to` (the journal's newest `player_moved`, which is
+  trusted over the probe), `moves` and `tiles_short`. A `no_answer` carries a `hint`. When the client
+  journals a walk-end event (`state.player` `walk_arrived` / `walk_ended` / `walk_stopped` / `walk_end`, with
+  an `arrived` flag or a tile) it ends the wait and is returned as `walk_end`; with no such event the
+  journal and the probe decide, so an older client degrades cleanly (`world.walk_end_event_types`).
+- **Launch mute proof.** `hb_flow.py launch` / `running.launch_client` read the Settings tick back on the main
+  menu; on a logged-in start screen (`charselect`, `charcreate`) the config mute is proven from client.json's
+  `audio.master_muted` instead (`flows.prove_launch_mute`).
 - **A character is selected by its card label**, with one click at most. A second click on the same card
   is a double-click, and that enters the world.
 
@@ -130,9 +148,8 @@ session never needs any of this.
   meaning the same client. `hb_clients {action:'register', client:'corwin', port:8793}` names one
   yourself, and a later discovery scan leaves a hand-named handle alone.
 - **`hb_clients {action:'discover'}`** scans 8791-8798, registers what answers, drops auto-registered
-  entries that no longer do, and reports each client's port, reachability and current SCREEN. There is
-  no character name anywhere in `get_state`, so nothing here can tell you which character a client is
-  playing - track that yourself.
+  entries that no longer do, and reports each client's port, reachability and current SCREEN; `hb_get_state` carries
+  `character` and `object_id` once a client is in the world, which says which character each one is playing.
 - **`hb_batch` across clients is a sequence.** Steps run strictly in order whichever client each names,
   so a batch that spans clients is never simultaneous and never atomic.
 - **`hb_parallel` is the same-moment tool** - `{groups:[{client, steps}]}`, or `{clients:[...], steps}`
@@ -198,9 +215,12 @@ The client records what happens into a ring buffer; you either PULL it (`hb_jour
 it PUSHED (`hb_stream` + `hb_subscribe`). This is how you answer "did the game actually do it"
 without screenshotting and guessing.
 
-**Channels.** Observational: `state.player`, `state.map`, `state.entity`, `audio.sound`,
+**Channels.** Observational: `state.player`, `state.map`, `state.entity` (and its half
+`state.entity.motion`: `entity_moved` / `entity_stopped`), `audio.sound`,
 `visual.damage`, `visual.effect`, `net.packet`, `chat.message`, `ui.screen`, `ui.window`,
-`ui.button`. Diagnostic: `client.warnings`, `client.errors`, `net.warnings`, `net.errors`. A selector
+`ui.button`. Newer events: `ui.window/click_consumed {x,y,button,kind,owner}` (a click a window, modal, bar or
+map took from the world), `audio.sound/music_start|music_stop {id,reason}`, `state.map/weather_changed`, and
+`window_closed`'s `via` is `close`, `dismissed` or `esc`. Diagnostic: `client.warnings`, `client.errors`, `net.warnings`, `net.errors`. A selector
 matches by **dotted-segment prefix**, so `net` takes `net.packet` and both `net` diagnostics, while
 `stat` matches nothing (it is not a whole segment of `state.player`).
 `['client.errors','net.errors']` is a standing watch on everything that goes wrong.
@@ -279,4 +299,18 @@ location, so the launch directory does not matter) and also returns it inline. P
 label the file (`hb_screenshot {"name": "login_filled"}` -> `build/screenshots/login_filled.png`);
 without it the stem is a timestamp (`shot_YYYYMMDD_HHMMSS.png`). Existing files are never
 clobbered - a numeric suffix is appended. Override the directory with the `HB_SCREENSHOT_DIR`
-env var. Captures are full-window PNGs (a few MB each), so prune `build/screenshots` when it grows.
+env var. A full capture is a 4-6 MB PNG, and `build/screenshots` has a hard 20 MB cap, so shrink what
+you keep:
+
+- `region {x,y,w,h}` crops in OUTPUT pixels (the pixels a `space:"window"` click uses), `scale` (0.05-1)
+  shrinks with a **Lanczos** filter after the crop, `format` is `png` (default) or `jpg`, `quality` 1-95
+  (jpg, default 85). `path` saves to exactly that file (relative = under `build/screenshots`, absolute must be
+  inside the repo; an existing file is replaced; give `name` or `path`, not both). `inline:false` saves
+  without returning the image. The reply names the sizes: `saved: <file> [1920x1080 -> 480x270 jpg, 31 KB]`.
+- These options are done in this server with **Pillow**, an OPTIONAL import - the rest of the server is
+  stdlib-only. Without Pillow (`pip install pillow`) `region` / `scale` / `format jpg` return a clear error and
+  a plain capture still works. The client's raw PNG is processed and removed, so the folder only holds what
+  was asked for.
+- Inside `hb_batch` / `hb_parallel` a screenshot step's image comes back with the reply, at most 4 images per
+  call (a later step still saves its file and says it was not attached).
+- The client always captures the whole output; a crop is made here, never in the client.

@@ -1,14 +1,16 @@
 {
   "id": "HB-0329",
   "summary": "Duplicate world entry shows generic 'Could not enter the world. Please try again.' instead of the reason",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "bug"
+  ],
   "author": "test",
   "created": "2026-10-04T00:30:37Z",
-  "updated": "2026-10-04T00:30:37Z",
+  "updated": "2026-10-05T00:44:01Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +18,5 @@
       "HB-0316"
     ]
   },
-  "body": "Found while verifying HB-0316 (2026-10-03, test agent).\n\nA second client logged in as pool04 while Pool04 was already in the world (client A). Start on the second client -> overlay 'Enter Game': 'Could not enter the world. Please try again.' with a bold OK. worldserver.log: 'preload refused for character 19: it is still in the world on another session'. loginserver.log: 'enter-game authorized'.\n\nThe player is told to try again, but trying again can never succeed until the other session ends. A specific reason (e.g. 'This character is already in the world') would tell them why. Reproduced twice (19:28:48 and 19:29:29). Not a HB-0316 failure: button and Esc behave correctly.\n"
+  "body": "Found while verifying HB-0316 (2026-10-03, test agent).\n\nA second client logged in as pool04 while Pool04 was already in the world (client A). Start on the second client -> overlay 'Enter Game': 'Could not enter the world. Please try again.' with a bold OK. worldserver.log: 'preload refused for character 19: it is still in the world on another session'. loginserver.log: 'enter-game authorized'.\n\nThe player is told to try again, but trying again can never succeed until the other session ends. A specific reason (e.g. 'This character is already in the world') would tell them why. Reproduced twice (19:28:48 and 19:29:29). Not a HB-0316 failure: button and Esc behave correctly.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

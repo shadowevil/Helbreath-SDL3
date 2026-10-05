@@ -1,7 +1,7 @@
 {
   "id": "HB-0120",
   "summary": "hb_clients: forgetting the last client re-registers a stale c1",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:15:37Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29): `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that\nbecame the default client; `hb_clients` keeps re-registering a stale `c1` after `forget`.\n\n### Current code\n- Discover: **fixed** - it prunes auto-registered clients that do not answer (`agent_mcp.py:1940-1946`).\n- Forget: `forget` of the last client re-bootstraps the default `c1` (`:1983-1985`, `bootstrap()` at `:604`). That is\n  deliberate (\"never leave the session with nothing\"), but it produces the stale-`c1` symptom.\n\n**Ask:** decide whether the re-bootstrapped `c1` should be probed before it becomes the default.\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29): `hb_clients discover` kept a stale, unreachable `t1` (port 8795) that\nbecame the default client; `hb_clients` keeps re-registering a stale `c1` after `forget`.\n\n### Current code\n- Discover: **fixed** - it prunes auto-registered clients that do not answer (`agent_mcp.py:1940-1946`).\n- Forget: `forget` of the last client re-bootstraps the default `c1` (`:1983-1985`, `bootstrap()` at `:604`). That is\n  deliberate (\"never leave the session with nothing\"), but it produces the stale-`c1` symptom.\n\n**Ask:** decide whether the re-bootstrapped `c1` should be probed before it becomes the default.\n\nDone (2026-10-05, bridge batch 1, harness): see dev-changelog Project bullets; hb_driver_selftest 104 checks, smoke_test 114, verified live on a Debug client.\n"
 }

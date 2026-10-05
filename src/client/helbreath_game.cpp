@@ -434,14 +434,19 @@ namespace hb::client
 		state["latch_shift"] = m_agent_modifier_latch.shift;
 		state["latch_ctrl"] = m_agent_modifier_latch.ctrl;
 		state["latch_alt"] = m_agent_modifier_latch.alt;
-		// what the font size cache holds: a size cache can only be checked by looking at it
-		if (m_fonts.has_value())
+		// the world's own keys (map, sky_time01, spawned, windows); a menu adds none
+		state["spawned"] = false;
+		const nlohmann::json screen_state = nlohmann::json::parse(m_screen_manager.current_screen_state(), nullptr, false);
+		if (screen_state.is_object())
 		{
-			state["font_cache"] = m_fonts->debug_summary();
-			state["font_cache_entries"] = m_fonts->entry_count();
-			state["font_cache_bytes"] = m_fonts->atlas_bytes();
+			state.update(screen_state);
 		}
 		return state.dump();
+	}
+
+	agent_front helbreath_game::agent_front_at(int logical_x, int logical_y)
+	{
+		return m_screen_manager.current_screen_front_at(logical_x, logical_y);
 	}
 
 	std::string helbreath_game::agent_probe(int logical_x, int logical_y)

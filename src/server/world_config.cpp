@@ -695,6 +695,14 @@ namespace hb::server
 			const nlohmann::json* current = config::key_table::value_at(running, spec.path);
 			const std::string current_text = current != nullptr ? value_text(*current) : value_text(nlohmann::json{});
 			const std::string after_text = value_text(change.after);
+			// The file moved but the server already runs this value (a refused or restart-only edit taken back):
+			// nothing changes, so no "X -> X" line and no applied key (HB-0318).
+			if (current != nullptr && *current == change.after)
+			{
+				plan.lines.push_back(std::format("config: {}: back to {}, the value the server is running", spec.path,
+				                                 current_text));
+				continue;
+			}
 			if (spec.path == points_per_level_path)
 			{
 				plan.warnings.push_back(std::format(
@@ -728,12 +736,7 @@ namespace hb::server
 				                                 config::key_table::reload_tag(spec)));
 				config::key_table::set_value(plan.running, spec.path, change.after);
 				plan.changed = true;
-				continue;
-			}
-			if (current != nullptr && *current == change.after)
-			{
-				plan.lines.push_back(std::format("config: {}: back to {}, the value the server is running", spec.path,
-				                                 current_text));
+				++plan.applied;
 				continue;
 			}
 			plan.warnings.push_back(std::format("config: {}: {} -> {} {} - NOT applied, the server keeps {}", spec.path,
@@ -812,7 +815,7 @@ namespace hb::server
 		{
 			return std::nullopt;
 		}
-		log::info("config reload: {} key(s) applied", plan.lines.size());
+		log::info("config reload: {} key(s) applied", plan.applied);
 		m_running = std::move(plan.running);
 		return build_world_config(m_running);
 	}
@@ -1034,7 +1037,8 @@ namespace hb::server
 		          says(restart.warnings, "NOT applied") && restart.running == defaults,
 		      "config reload: a restart key that changed is named as needing a restart and is not applied");
 		const reload_plan restored = plan_reload(defaults, port_moved, defaults, held);
-		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to"),
+		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to") &&
+		          restored.applied == 0,
 		      "config reload: a restart key put back is reported once, as back to the running value");
 		// HB-0311: a key the client mirrors is live; the runtime pushes it after the swap.
 		constexpr int new_swing_ms = 500;
@@ -1085,6 +1089,20 @@ namespace hb::server
 		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
 		          priced_config.shop.repair_rate_per_mille == quarter_rate,
 		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
+		// HB-0318: a refused cap taken back out of the file (seen holds the refused value, the file the running one)
+		// moves nothing: no "200 -> 200" line, nothing counted as applied, nothing to push.
+		const nlohmann::json refused_seen = with(stat_cap_per_path, low_cap);
+		const reload_plan taken_back = plan_reload(defaults, refused_seen, defaults, held);
+		check(!taken_back.changed && taken_back.applied == 0 && taken_back.warnings.empty() &&
+		          taken_back.lines.size() == 1 && says(taken_back.lines, "back to 200") &&
+		          !says(taken_back.lines, "->") && taken_back.running == defaults,
+		      "config reload: a refused key taken back logs no X -> X change and counts no applied key");
+		nlohmann::json back_and_moved = defaults;
+		hb::shared::config::key_table::set_value(back_and_moved, "combat.dash_flat_bonus", new_dash);
+		const reload_plan back_with_live = plan_reload(defaults, refused_seen, back_and_moved, held);
+		check(back_with_live.changed && back_with_live.applied == 1 && back_with_live.lines.size() == 2,
+		      "config reload: with a real change beside a taken-back key, exactly the real one is counted applied");
+
 		// a refused cap does not stop the rest of the same save
 		nlohmann::json mixed = with(stat_cap_per_path, low_cap);
 		hb::shared::config::key_table::set_value(mixed, "combat.dash_flat_bonus", new_dash);

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0353",
+  "summary": "Hook excerpt() is quadratic on long commands with many hits",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T15:09:32Z",
+  "updated": "2026-10-05T15:09:32Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found by the waiver-parser review (2026-10-05). `.claude/hooks/hooklib/output.py` `excerpt()` runs `\" \".join(s.split())` over the WHOLE one-line command for every hit, so a command with many A1 hits is quadratic: about 3,000 `python -c` scripts on one 200 KB line take ~3 s, 4,000 take ~6 s. Past the 10 s hook timeout the hook allows (fails open), so no harm today. Fix: slice first (`s[:EXCERPT_MAX * 4]`) before the split. A hook write, so it goes through stage + read-only review.\n"
+}

@@ -1,14 +1,16 @@
 {
   "id": "HB-0344",
   "summary": "Walk-behind: a character in front of a set-back building column but behind the anchor row is still covered",
-  "status": "open",
-  "severity": "medium",
+  "status": "blocked",
+  "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "bug"
+  ],
   "author": "pm",
   "created": "2026-10-04T20:44:03Z",
-  "updated": "2026-10-04T20:44:03Z",
+  "updated": "2026-10-05T13:18:02Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +18,5 @@
     ],
     "tickets": []
   },
-  "body": "Known limit of HB-0341 (client agent design note, 2026-10-04). Buildings still SORT on their anchor row, which sits mid-building (dy runs -12..+13). HB-0341 fixes the reported case: a character behind the front columns but in front of the anchor row now hides behind them. The reverse case is unchanged: a character in FRONT of a set-back column but BEHIND the anchor row draws before the building, so the art covers it. 52 types have such a column (e.g. type 43: 7 of its 27 columns).\n\nFix direction: sort large objects at their back-most column row. Then every later-sorted sprite that overlaps the art (trees, props, effects, ground items, not only characters) has to run the walk-behind test, or it would pop over the front walls. Land it after HB-0341 and measure the extra flushes.\n"
+  "body": "Known limit of HB-0341 (client agent design note, 2026-10-04). Buildings still SORT on their anchor row, which sits mid-building (dy runs -12..+13). HB-0341 fixes the reported case: a character behind the front columns but in front of the anchor row now hides behind them. The reverse case is unchanged: a character in FRONT of a set-back column but BEHIND the anchor row draws before the building, so the art covers it. 52 types have such a column (e.g. type 43: 7 of its 27 columns).\n\nFix direction: sort large objects at their back-most column row. Then every later-sorted sprite that overlaps the art (trees, props, effects, ground items, not only characters) has to run the walk-behind test, or it would pop over the front walls. Land it after HB-0341 and measure the extra flushes.\n\nUser 2026-10-05: \"I would say it's blocked by when it happens or is found to happen. Instead of trying to chase a bug that may not ever happen, especially if it's just cosmetic\". BLOCKED until someone sees it in play: a character standing in front of a set-back building column, north of the anchor row, covered by the wall. The limit is theoretical (from the HB-0341 design note); the tester never reproduced it, because on 56 the set-back columns leave no free tile. When it is seen, record the map, building type and tile, then unblock. Severity is low (cosmetic).\n"
 }

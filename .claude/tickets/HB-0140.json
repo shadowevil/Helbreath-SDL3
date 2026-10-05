@@ -6,13 +6,12 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "tooling",
     "test",
-    "bug"
+    "tooling"
   ],
   "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T00:04:51Z",
   "links": {
     "commits": [],
     "files": [

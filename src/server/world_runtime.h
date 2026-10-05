@@ -1299,10 +1299,16 @@ namespace hb::server
 		// a fresh guid, standing and facing south. Does NOT persist or enlist it.
 		[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
 		                                int y);
-		// A passable, unoccupied tile inside a spawn's rectangle (a few random attempts, then the anchor as a
-		// fallback). nullopt only if even the anchor is unusable.
+		// A passable, unoccupied tile inside a spawn's rectangle: a few random attempts, then a uniform pick among
+		// the rectangle's usable tiles (HB-0279: a walled dungeon rectangle misses often), then the anchor, then
+		// the rings around it. nullopt only when none of them has a usable tile.
 		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_spawn_tile(
 			const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
+		// One tile picked uniformly among the usable tiles of (x, y, width, height) clipped to the map: one count
+		// pass, one roll, one pass to the picked tile. nullopt when the rectangle has none.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_usable_tile_in(
+			const hb::shared::game::map_data& map, std::int64_t map_id, int origin_x, int origin_y, int width,
+			int height);
 		// The columns of its row the world save keeps current.
 		[[nodiscard]] static creature_save_image save_image_of(const npc& instance);
 		// The gamedata.spawned_creatures row as the boot population and the world save write it: every column.
@@ -2132,8 +2138,17 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_content_refresh();
 		// HB-0253, against the self-test's own hb_verify_ world schema (skipped on any other): a changed item,
 		// spell, creature and shop row reaches its catalog before anything is pushed; a refused reload swaps and
-		// pushes nothing; an unchanged check swaps nothing.
-		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world);
+		// pushes nothing; an unchanged check swaps nothing. HB-0330/0334: a footprint and a use range edit reach
+		// the maps' catalog, and a refused footprint keeps the old one.
+		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world, map_service& maps);
+		// HB-0133: each shop sell refusal is told to the player - a stale shop closed, a missing item and an
+		// unsellable one answered with their notice - and nothing is sold.
+		[[nodiscard]] static bool self_test_shop_sell_refusals(hb::shared::db::database& world, map_service& maps);
+		// HB-0279: a rectangle whose random rolls all miss still yields its one usable tile, and a rectangle,
+		// anchor and rings with none yield nothing.
+		[[nodiscard]] static bool self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps);
+		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
+		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
 		// HB-0265, pure: the sight floor lifts an aggressive creature's aggro radius and no other's, at spawn and
 		// on a content reload.
 		[[nodiscard]] static bool self_test_creature_sight_floor();
@@ -2578,6 +2593,9 @@ namespace hb::server
 		// Sell an owned bag item: sellable (sell_price > 0, never currency) -> remove it, credit the gold,
 		// track a buy-back row while the pool has room, audit-log, snapshot + shop_state.
 		void handle_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request);
+		// One refused sale: the notice that tells the player why, and the audit line naming the refusal (HB-0133).
+		void refuse_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request,
+		                      hb::shared::net::notice_code notice, std::string_view reason);
 		// Buy a tracked sale back at the shared marked-up price: debit gold, re-grant the items, delete the
 		// row, snapshot + shop_state.
 		void handle_shop_buyback(client_session& session, const hb::shared::net::shop_buyback_request& request);
@@ -2694,6 +2712,13 @@ namespace hb::server
 		void refresh_inventories();
 		// A spell the catalog no longer holds leaves every entered character's book in memory (its row stays).
 		void prune_known_spells();
+		// The object catalog was replaced and the maps re-applied it (HB-0330, HB-0334): region maps rebuilt where the
+		// blocking moved, placements whose art changed shown again, stream radii and object dialogs re-checked, and
+		// resources 7 and 8 re-supplied from it and pushed.
+		void refresh_object_catalog();
+		// Cache resources 7 and 8 serialized from the catalog the maps apply, so a client is served exactly what the
+		// server enforces; the updates whose hash moved, for the caller to push.
+		[[nodiscard]] std::vector<hb::shared::net::cache_update> supply_object_catalog_cache();
 		// Which open NPC windows a reload made stale; `conversations` is every open interaction, shops included.
 		struct stale_npc_windows
 		{

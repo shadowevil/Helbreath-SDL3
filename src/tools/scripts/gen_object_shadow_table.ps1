@@ -13,7 +13,7 @@
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$regPath = Join-Path $repoRoot 'reference\analysis\map_data\object_registry.json'
+$regPath = Join-Path $repoRoot 'working\reference\analysis\map_data\object_registry.json'
 $outPath = Join-Path $repoRoot 'src\client\object_shadow_table.h'
 
 # 'object'/'tree'-category display_ids that must NOT cast a shadow despite their category - flat walk-on

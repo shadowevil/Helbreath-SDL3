@@ -1,7 +1,7 @@
 {
   "id": "HB-0160",
   "summary": "Document hb_wait_for: multiple conditions mean ANY, not ALL",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-09-30T05:23:50Z",
+  "updated": "2026-10-05T18:15:51Z",
   "links": {
     "commits": [],
     "files": [],

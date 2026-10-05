@@ -5,10 +5,12 @@
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "feature"
+  ],
   "author": "user",
   "created": "2026-10-04T19:00:01Z",
-  "updated": "2026-10-04T19:00:01Z",
+  "updated": "2026-10-05T00:04:57Z",
   "links": {
     "commits": [],
     "files": [

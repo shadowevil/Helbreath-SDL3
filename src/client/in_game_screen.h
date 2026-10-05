@@ -28,6 +28,7 @@
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
+#include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
 #include "weather.h"
@@ -218,6 +219,10 @@ namespace hb::client
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		// Agent-bridge widgets: in handle_event's click order, HUD rects mapped through hud_scale_rect.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+		// Agent-bridge state: the map, sky clock, weather, spawned flag and open windows.
+		[[nodiscard]] std::string agent_state() override;
+		// Agent-bridge click routing: what a click reaches first, in handle_event's order.
+		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		// Agent-bridge pivot reload: the object art rects and walk-behind columns are re-measured on next sight.
 		void agent_pivots_reloaded() override;
 #endif
@@ -894,6 +899,34 @@ namespace hb::client
 			const std::unordered_set<std::uint32_t>& m_occupied;
 		};
 
+		// Click-to-move walkability (HB-0348): a teleport tile is a wall unless it is in the goal's own cluster, since
+		// stepping on one always warps. Wraps the map's own passability; the shared pathfinder is untouched.
+		class teleport_avoiding_passability final : public hb::shared::game::passability
+		{
+		public:
+			teleport_avoiding_passability(const hb::shared::game::passability& inner,
+			                              const std::unordered_set<std::uint32_t>& teleports,
+			                              const std::unordered_set<std::uint32_t>& goal_cluster)
+				: m_inner(inner), m_teleports(teleports), m_goal_cluster(goal_cluster)
+			{
+			}
+
+			[[nodiscard]] bool is_walkable(int x, int y) const override
+			{
+				if (!m_inner.is_walkable(x, y))
+				{
+					return false;
+				}
+				const std::uint32_t key = pack_tile(x, y);
+				return !m_teleports.contains(key) || m_goal_cluster.contains(key);
+			}
+
+		private:
+			const hb::shared::game::passability& m_inner;
+			const std::unordered_set<std::uint32_t>& m_teleports;
+			const std::unordered_set<std::uint32_t>& m_goal_cluster;
+		};
+
 		// The AOI-streamed messages, buffered during a warp fade-out and replayed at the midpoint swap.
 		[[nodiscard]] static bool is_streamed_aoi(hb::shared::net::message_id id);
 
@@ -1355,6 +1388,9 @@ namespace hb::client
 		// Settings System-tab actions: revive at home, or return to character select (still signed in).
 		void revive_character();
 		void switch_character();
+		// Copies what the world has told this session - map, level, worn gear - into the login list's summary of the
+		// character, so character select and its Start prefetch read the current state, not login's (HB-0178).
+		void refresh_character_summary();
 		// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
 		// player holds still until revive. Idempotent (guards on m_player_dead).
 		void mark_local_player_dead();
@@ -1395,7 +1431,13 @@ namespace hb::client
 		// facing paths); a no-op when the cursor is over the player's own tile.
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
+		// Teleports are routed around unless the goal is one (HB-0348); a goal only a teleport leads to is refused.
 		void issue_move_to(int tile_x, int tile_y);
+		// The teleport tiles 8-connected to `tile` (itself included), or empty when it is not a teleport: one
+		// cluster has one destination, so any of its tiles is the same warp.
+		[[nodiscard]] std::unordered_set<std::uint32_t> teleport_cluster_at(hb::shared::game::tile_coord tile) const;
+		// Drops the move intent of a refused click: nothing new is walked, and a step in flight settles at its tile.
+		void refuse_move(hb::shared::game::tile_coord goal);
 
 		// --- ILLUSION (spells.md 4.50 items 25-28): both halves read the local player's own statuses ---
 		// Is a status carrying `flag` live on the local player? An unresolved status contributes nothing.
@@ -1444,6 +1486,9 @@ namespace hb::client
 
 		// Reset the session-only dev view-state and run latch on a fresh enter; the perf overlay persists.
 		void reset_session_view_state();
+
+		// The teleport smoke on the ground (HB-0348): rebuilds its field when the teleport set changed, then draws.
+		void draw_teleport_smoke(renderer& target, double frame_seconds);
 
 #ifdef DEF_CLAUDE_TESTING
 		// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
@@ -1696,6 +1741,8 @@ namespace hb::client
 #endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
+		// The smoke drawn over them (HB-0348); told whenever the set above changes.
+		teleport_smoke m_teleport_smoke;
 
 		// Ground items keyed by ground instance id; only the top of a tile's stack is drawn and picked.
 		std::unordered_map<std::uint32_t, ground_item> m_ground_items;
@@ -1762,6 +1809,7 @@ namespace hb::client
 		// The bag and equipped items, rebuilt wholesale from each inventory_update.
 		std::vector<panel_item> m_owned_items;
 		std::vector<panel_item> m_equipped_items;
+		bool m_inventory_received = false; // an inventory_update has landed, so m_equipped_items is the real worn set
 		// Run = shift or the Ctrl+R toggle, read only at step start.
 		// Flips each running step so the dust alternates sides.
 		bool m_run_dust_left_foot = false;
@@ -2157,6 +2205,8 @@ namespace hb::client
 			float scale_x = 1.0f; // the background's actual per-axis scale (dest size / 640 x 82)
 			float scale_y = 1.0f;
 		};
+		// The Action-bar size setting, capped so the scaled bar never runs past the window's width (HB-0299).
+		[[nodiscard]] float fitted_action_bar_scale() const;
 		[[nodiscard]] hud_transform hud_bg_transform() const;
 		// Map a HUD-local rect to its on-screen rect. The transform is frame-constant, so the render path
 		// computes it ONCE and passes it to the overload; the plain wrapper recomputes it for one-off callers.
@@ -2278,6 +2328,9 @@ namespace hb::client
 
 		// The critical's reach in tiles, from world_rules.
 		int m_crit_attack_range = placeholder_crit_attack_range;
+		// One melee swing in seconds, from world_rules (a world-wide rule: every player swings at it); 0 until the
+		// first push, which leaves the default animation timing in place.
+		double m_attack_swing_seconds = 0.0;
 
 		// What an evaded blow was: attack_event hit attack_hit_evaded, or spell_hit result evaded.
 		enum class evade_source : std::uint8_t
@@ -2372,6 +2425,12 @@ namespace hb::client
 		std::string m_agent_preview_status_name;
 #endif
 		std::uint32_t m_player_statuses_revision = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// true once the entered world has drawn a frame: get_state's `spawned`
+		bool m_agent_world_frame_drawn = false;
+		// the front answer for a window (minimap, big_map, modal or plain window)
+		[[nodiscard]] static agent_front agent_front_of_window(const dialog& window);
+#endif
 		// When the local player's last entity_status_effects arrived; every countdown is measured from it.
 		std::chrono::steady_clock::time_point m_player_statuses_received_at{};
 		// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and

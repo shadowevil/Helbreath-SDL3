@@ -2,17 +2,18 @@
   "id": "HB-0180",
   "summary": "Bridge readout of process memory and client cache sizes",
   "status": "open",
-  "severity": "medium",
+  "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "bridge",
     "test",
-    "client"
+    "client",
+    "tooling"
   ],
   "author": "pm",
   "created": "2026-09-30T15:05:44Z",
-  "updated": "2026-09-30T15:05:44Z",
+  "updated": "2026-10-05T00:04:52Z",
   "links": {
     "commits": [],
     "files": [],

@@ -283,10 +283,10 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 			lap.split(frame_section::render);
 			// Pump the bridge unconditionally (after render, before present) so it keeps answering even while
-			// minimized (agent_bridge_playbook.md); only a screenshot taken then reads back a stale frame.
+			// minimized (agent_bridge_playbook.md); a screenshot is refused then, since it would read a stale frame.
 			if (m_bridge.is_listening())
 			{
-				m_bridge.poll(m_game, m_renderer);
+				m_bridge.poll(m_game, m_renderer, has_drawable_area);
 			}
 			lap.split(frame_section::bridge);
 #endif

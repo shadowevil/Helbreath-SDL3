@@ -5,10 +5,12 @@
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "tooling"
+  ],
   "author": "pm",
   "created": "2026-10-04T20:44:03Z",
-  "updated": "2026-10-04T20:44:03Z",
+  "updated": "2026-10-05T00:04:57Z",
   "links": {
     "commits": [],
     "files": [

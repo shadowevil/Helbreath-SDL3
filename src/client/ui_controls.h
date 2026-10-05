@@ -174,8 +174,8 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
-		// a flat dark field with a 1px border (the closed box and the open list)
-		static void draw_field_box(renderer& target, const rect& box, bool hot);
+		// a flat dark field in `fill` with a 1px border (the closed box and the open list)
+		static void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill);
 		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
 		static void draw_caret(renderer& target, const rect& box);
 

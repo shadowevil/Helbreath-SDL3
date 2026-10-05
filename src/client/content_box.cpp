@@ -106,6 +106,15 @@ namespace hb::client
 			return static_cast<std::uint8_t>(std::clamp(fraction, 0.0f, 1.0f) * channel_full + channel_rounding);
 		}
 
+		// a kit button's label centred on its frame, in `ink`
+		void draw_kit_button_label(renderer& target, font& label_font, const rect& area, std::string_view label,
+		                           const color& ink)
+		{
+			const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;
+			const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
+			label_font.draw_text_shadowed(target, label, tx, ty, ink, ui_colors::button_label_shadow);
+		}
+
 	} // namespace
 
 	void draw_content_box(renderer& target, sprite& box, const rect& area, const content_box_style& style)
@@ -222,6 +231,23 @@ namespace hb::client
 		{
 			draw_content_box_close_button(target, box, area, style);
 		}
+	}
+
+	int content_box_header_rise(sprite& box, int header)
+	{
+		if (header == content_box_header_ornate)
+		{
+			return box.get_frame(ui_widgets::cb_header1_left).logical_height() - header1_drop;
+		}
+		if (header == content_box_header_bar)
+		{
+			// the label plate rides above the bar's top edge, so it sets the top of what is drawn
+			rect label;
+			label_geometry(box, rect{}, 0, label);
+			const int bar_rise = box.get_frame(ui_widgets::cb_header2_left).logical_height() - header2_drop;
+			return std::max(bar_rise, -label.y);
+		}
+		return 0;
 	}
 
 	void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
@@ -423,10 +449,14 @@ namespace hb::client
 			frame = base_frame + button_frame_hover_offset;
 		}
 		buttons.draw(target, frame, area.x, area.y);
-		const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;
-		const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
-		label_font.draw_text_shadowed(target, label, tx, ty, ui_colors::button_label,
-		                              ui_colors::button_label_shadow);
+		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label);
+	}
+
+	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
+	                              std::string_view label, std::size_t base_frame)
+	{
+		buttons.draw_tinted(target, base_frame, area.x, area.y, ui_colors::button_disabled_tint);
+		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label_disabled);
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,

@@ -33,6 +33,7 @@ from hb_driver import client_process  # noqa: E402
 from hb_driver import common  # noqa: E402
 from hb_driver import flows  # noqa: E402
 from hb_driver import identity  # noqa: E402
+from hb_driver import mcp_flows  # noqa: E402
 from hb_driver import player_db  # noqa: E402
 from hb_driver import server_logs  # noqa: E402
 from hb_driver import world  # noqa: E402
@@ -108,6 +109,15 @@ class fake_client:
 		self.move_wait = 0
 		self.creature_tile = None
 		self.quit = False
+		self.overlay_widgets = True   # report overlay.ok / overlay.cancel (HB-0316); False = an older client build
+		self.dismissals = []          # how each message was dismissed: "widget" or "point"
+		self.swallow_clicks = False   # a world click that sends nothing (blocked tile, dialog, busy)
+		self.max_steps = None         # a walk that stops this many steps in (blocked / interrupted)
+		self.steps_taken = 0
+		self.emit_walk_end = False    # the client's walk-end journal event (client batch 2)
+		self.probe_lag = False        # the probe's player_tile reads one tile short
+		self.new_probe_fields = False # on_self_sprite + self_hides_pick on EVERY probe (self_hides_pick true on open ground)
+		self.report_fronts = False    # the probe / click report front / covered_by / consumed_by (client batch 1)
 		self.spawned = False
 		self.spawn_after_swap = False
 		self.spawn_in = 0
@@ -157,6 +167,11 @@ class fake_client:
 		live = self.overlay is None and self.fade == 0
 		s = self.screen
 		out = []
+		if self.overlay is not None and self.overlay_widgets:
+			if self.overlay["kind"] == "message":
+				out.append(widget("overlay.ok", "button", 270, 300, 100, 20, "OK"))
+			else:
+				out.append(widget("overlay.cancel", "button", 270, 300, 100, 20, "Cancel", enabled=False))
 		if s == "main_menu_screen":
 			for i, wid in enumerate(("login", "new_account", "settings", "exit")):
 				out.append(widget("main_menu." + wid, "button", 270, 200 + 40 * i, 100, 20, wid, enabled=live))
@@ -218,6 +233,9 @@ class fake_client:
 		if wid.startswith(("login.account", "login.password", "account_create.account", "account_create.password",
 		                   "account_create.confirm", "account_create.email", "char_create.name")):
 			self.focus = wid
+		elif wid == "overlay.ok":
+			self.dismissals.append("widget")
+			self.dismiss_message()
 		elif wid == "main_menu.login":
 			self.set_screen("login_screen")
 		elif wid == "main_menu.new_account":
@@ -329,13 +347,19 @@ class fake_client:
 			self.dialog_open = False
 			self.set_screen("character_select_screen" if wid == "settings.switch_character" else "main_menu_screen")
 
+	def dismiss_message(self):
+		dismiss = self.overlay.get("dismiss")
+		self.overlay = None
+		if dismiss:
+			dismiss()
+
 	def point_click(self, x, y):
 		if self.overlay is not None:
 			if self.overlay["kind"] == "message":
-				dismiss = self.overlay.get("dismiss")
-				self.overlay = None
-				if dismiss:
-					dismiss()
+				self.dismissals.append("point")
+				self.dismiss_message()
+			return
+		if self.swallow_clicks and self.screen == "in_game_screen":
 			return
 		if self.screen == "in_game_screen":
 			for item in self.widgets()["widgets"]:
@@ -355,7 +379,8 @@ class fake_client:
 	def probe_detail(self, x, y):
 		if self.screen != "in_game_screen":
 			return {}
-		detail = {"player_tile": list(self.player), "combat_stance": False}
+		shown = (self.player[0] - 1, self.player[1] - 1) if self.probe_lag else self.player
+		detail = {"player_tile": list(shown), "combat_stance": False}
 		if y > 440:
 			detail["on_hud"] = True
 			return detail
@@ -363,7 +388,16 @@ class fake_client:
 		tile = (self.player[0] + math.floor((x - world_ui_width / 2 + pitch_x / 2) / pitch_x),
 		        self.player[1] + math.floor((y - 240 + 16) / 32.0))
 		detail.update({"on_hud": False, "world_tile": list(tile), "walk_goal_tile": list(tile)})
+		if self.report_fronts:
+			# a window covers the right-hand strip of the view
+			covered = x > world_ui_width - 90
+			detail["front"] = {"kind": "window" if covered else "world", "owner": "inventory" if covered else ""}
+			if covered:
+				detail["covered_by"] = "inventory"
 		# the player's sprite covers its own tile and the one north of it
+		if self.new_probe_fields:
+			# the current client: both keys on every probe, self_hides_pick true on any uncontested ground
+			detail.update({"on_self_sprite": False, "self_hides_pick": True})
 		if tile in (self.player, (self.player[0], self.player[1] - 1)) and (y - 240) % 32 < 20:
 			detail.update({"identifiable": True, "is_player": True, "on_self_sprite": True, "self_hides_pick": True})
 		if self.creature_tile and tile == self.creature_tile:
@@ -406,8 +440,14 @@ class fake_client:
 				elif self.move_wait >= move_answer_frames:
 					self.record("net.packet", "packet_in", message="move_confirm", bytes=8)
 					self.move_wait = 0
-					if self.player == self.path[0]:
+					self.steps_taken += 1
+					target = self.path[0]
+					if self.player == target or (self.max_steps is not None and self.steps_taken >= self.max_steps):
+						if self.emit_walk_end:
+							self.record("state.player", "walk_arrived", arrived=self.player == target,
+							            to_x=self.player[0], to_y=self.player[1])
 						self.path = []
+						self.steps_taken = 0
 			return self.settle()
 
 	def on_enter_screen(self, previous):
@@ -490,6 +530,8 @@ class fake_client:
 			if args.get("space") == "window":
 				x, y = x * self.ui_width() / out_w, y * 480.0 / out_h
 			self.point_click(x, y)
+			if self.report_fronts and self.swallow_clicks:
+				return {"consumed_by": {"kind": "window", "owner": "inventory"}}
 			return {}
 		if cmd == "set_text":
 			if self.focus is None:
@@ -764,6 +806,24 @@ def test_position_guard():
 		common.backups_dir = saved_backups
 
 
+def test_mcp_flow_arguments():
+	print("hb_flow argument checks (HB-0236 strictness)")
+	check("a hyphenated name is canonicalized", mcp_flows.check_arguments({"flow": "click-tile", "x": 1, "y": 2}) == "click_tile")
+	check("so is a mixed-case one", mcp_flows.check_arguments({"flow": "Wait-Screen", "screen": "x"}) == "wait_screen")
+	check("client and timeout_s are accepted by every flow",
+	      mcp_flows.check_arguments({"flow": "main_menu", "client": "c1", "timeout_s": 5}) == "main_menu")
+	expect_error("an args wrapper is refused with the fix", lambda: mcp_flows.check_arguments(
+		{"flow": "click_tile", "args": {"x": 1, "y": 2}}), "top-level")
+	expect_error("a key another flow owns is refused", lambda: mcp_flows.check_arguments(
+		{"flow": "step", "direction": "n", "x": 1}), "does not take: x")
+	expect_error("the error names what the flow does take", lambda: mcp_flows.check_arguments(
+		{"flow": "step", "direction": "n", "x": 1}), "direction")
+	expect_error("a missing required key is named", lambda: mcp_flows.check_arguments({"flow": "click_tile", "x": 1}), "needs y")
+	expect_error("an unknown flow lists the flows", lambda: mcp_flows.check_arguments({"flow": "nope"}), "main_menu")
+	expect_error("logout does not take a proof_file here", lambda: mcp_flows.check_arguments(
+		{"flow": "logout", "proof_file": "x"}), "CLI")
+
+
 def test_flows():
 	print("flows against the fake client")
 	files = os.path.join(scratch, "fake_bin")
@@ -803,6 +863,15 @@ def test_flows():
 		             lambda: flows.create_account(sess, ident), "name taken")
 		check("after a refusal the flow cancelled back to the main menu", sess.screen() == "main_menu_screen")
 
+		check("the account-created and name-taken messages were dismissed with overlay.ok by name",
+		      game.dismissals and set(game.dismissals) == {"widget"}, game.dismissals)
+		game.overlay_widgets = False
+		game.dismissals.clear()
+		expect_error("an older client (no overlay widgets) still has its refusal dismissed",
+		             lambda: flows.create_account(sess, ident), "name taken")
+		check("... by the widget-free point click", game.dismissals and set(game.dismissals) == {"point"}, game.dismissals)
+		game.overlay_widgets = True
+
 		bad = identity.identity(os.path.join(scratch, "ident_bad.json"),
 		                        {"account": ident.account, "password": "wrongpass1"})
 		expect_error("a bad password is reported from the login log", lambda: flows.log_in(sess, bad), "bad credentials")
@@ -835,11 +904,85 @@ def test_flows():
 		north = world.step(sess, "n")
 		check("step n avoids the self-sprite pixel and still arrives", north["outcome"] == "move_confirm"
 		      and game.player == (135, 36), north)
+		check("step reports how the walk ended", moved["ended"] == "arrived" and moved["moves"] >= 1
+		      and moved["last_move_to"] == (135, 37) and moved["tiles_short"] == 0, moved)
 		game.creature_tile = (137, 36)
 		far = world.click_tile(sess, (138, 36))
 		check("click_tile walks several tiles", far["arrived"] and game.player == (138, 36), far)
+		check("click_tile separates the FIRST answer from the arrival", far["outcome"] == "move_confirm"
+		      and far["answer_event"]["data"]["message"] == "move_confirm" and far["moves"] >= 3
+		      and far["last_move_to"] == (138, 36), far)
+
+		game.probe_lag = True
+		lagged = world.click_tile(sess, (137, 37))
+		game.probe_lag = False
+		check("a probe that reads one tile short does not turn an arrival into a failure",
+		      lagged["arrived"] is True and lagged["player_tile"] != (137, 37) and lagged["last_move_to"] == (137, 37),
+		      lagged)
+
+		saved_settle = world.arrive_settle_s
+		world.arrive_settle_s = 0.4
+		game.max_steps = 2
+		short = world.click_tile(sess, (141, 37))
+		game.max_steps = None
+		world.arrive_settle_s = saved_settle
+		check("a walk that stops short says so, with the distance",
+		      short["arrived"] is False and short["ended"] == "stopped" and short["tiles_short"] >= 1
+		      and short["last_move_to"] == (139, 37) and game.player == (139, 37), short)
+
+		game.emit_walk_end = True
+		ended = world.click_tile(sess, (138, 37))
+		game.emit_walk_end = False
+		check("a client walk-end event, when present, is reported (the batch-2 hook)",
+		      ended["arrived"] is True and (ended["walk_end"] is None or ended["walk_end"]["type"] == "walk_arrived"), ended)
+		game.emit_walk_end = True
+		game.max_steps = 1
+		ended = world.click_tile(sess, (141, 37))
+		game.emit_walk_end = False
+		game.max_steps = None
+		check("a walk-end event saying arrived:false ends the wait as not arrived",
+		      ended["arrived"] is False and ended["ended"] == "walk_end_event"
+		      and ended["walk_end"]["data"]["arrived"] is False, ended)
+		world.click_tile(sess, (138, 37))
+
+		game.report_fronts = True
+		game.swallow_clicks = True
+		silent_front = world.click_tile(sess, (137, 37), timeout_ms=300)
+		game.swallow_clicks = False
+		check("a click the client says a window consumed carries that in consumed_by and the hint",
+		      silent_front["consumed_by"] == {"kind": "window", "owner": "inventory"}
+		      and "consumed by window inventory" in silent_front["hint"], silent_front)
+		expect_error("a tile the probe says is covered is refused by name, not clicked",
+		             lambda: world.aim_tile(sess, (game.player[0] + 9, game.player[1])), "is covered")
+		clear = world.click_tile(sess, (game.player[0] - 1, game.player[1]))
+		check("with fronts reported, an uncovered tile is still walked", clear["arrived"] is True, clear)
+		game.report_fronts = False
+
+		game.new_probe_fields = True
+		fresh = world.step(sess, "w")
+		game.new_probe_fields = False
+		check("a probe that sets self_hides_pick on open ground (the current client) does not block aiming",
+		      fresh["outcome"] == "move_confirm" and fresh["arrived"] is True, fresh)
+
+		game.swallow_clicks = True
+		silent = world.click_tile(sess, (137, 37), timeout_ms=300)
+		game.swallow_clicks = False
+		check("a click that sends nothing is no_answer with a hint, not a bare null",
+		      silent["outcome"] == "no_answer" and "no move_request left the client" in silent["hint"]
+		      and silent["arrived"] is None, silent)
+		world.click_tile(sess, (138, 36))
 		expect_error("a tile under the HUD / off the view is refused, not clicked",
 		             lambda: world.aim_tile(sess, (138, 60)), "no clickable point")
+
+		proof = flows.read_config_mute(game.client_json)
+		check("read_config_mute proves a config mute from client.json alone",
+		      proof["muted"] is True and proof["clicked"] is False and proof["proof"] == "client.json", proof)
+		game.screen = "in_game_screen"
+		off_menu = flows.prove_launch_mute(sess, "config", game.client_json)
+		check("a config mute is proven from client.json on a logged-in start screen (HB-0217)",
+		      off_menu["proof"] == "client.json" and game.screen == "in_game_screen", off_menu)
+		expect_error("a bridge mute cannot run on a logged-in start screen, and says why",
+		             lambda: flows.prove_launch_mute(sess, "bridge", game.client_json), "needs the main menu")
 
 		switched = flows.switch_character(sess)
 		check("switch_character opens Settings, finds System, lands on character select",
@@ -893,6 +1036,15 @@ def test_flows():
 		      run.stdout + run.stderr)
 		run = subprocess.run(cli + ["--help"], capture_output=True, text=True, timeout=60)
 		check("--help lists the flows", run.returncode == 0 and "time-entry" in run.stdout and "position-write" in run.stdout)
+		relative_backup = os.path.join("working", ".claude-working", "hb_driver_selftest", "files_backup")
+		run = subprocess.run(cli + ["restore-client-files", "--backup-dir", relative_backup], capture_output=True,
+		                     text=True, timeout=60, cwd=os.path.dirname(common.repo_root))
+		check("--backup-dir takes a path relative to the repo root, from any cwd", run.returncode == 0
+		      and "client_files" in run.stdout, run.stdout + run.stderr)
+		run = subprocess.run(cli + ["launch", "--port", "1", "--pid-file", os.path.join(common.repo_root, "pids.txt"),
+		                            "--backup-dir", relative_backup], capture_output=True, text=True, timeout=60)
+		check("a --pid-file outside working/ is refused before anything launches",
+		      run.returncode == 1 and "--pid-file" in run.stderr, run.stdout + run.stderr)
 	finally:
 		common.login_log_path, common.world_log_path, common.client_log_path = saved_paths
 		server.stop()
@@ -907,6 +1059,7 @@ def main():
 		test_client_files()
 		test_logs()
 		test_position_guard()
+		test_mcp_flow_arguments()
 		test_flows()
 	finally:
 		shutil.rmtree(scratch, ignore_errors=True)

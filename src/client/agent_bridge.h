@@ -27,6 +27,7 @@ namespace hb::client
 	class game;
 	class renderer;
 	struct agent_widget;
+	struct agent_front;
 
 	// The agent test bridge: newline-delimited JSON over localhost TCP for an MCP server, pumped on the main
 	// thread after render (so screenshots see the frame). `wait_for` replies frames later: correlate on "id".
@@ -43,7 +44,8 @@ namespace hb::client
 		}
 
 		// Accepts a connection, dispatches complete command lines and settles pending waits. Never blocks.
-		void poll(game& active_game, renderer& target);
+		// `frame_rendered` is false when this frame drew nothing (a minimized window): the back buffer is stale.
+		void poll(game& active_game, renderer& target, bool frame_rendered);
 
 	private:
 		using json = nlohmann::json;
@@ -235,19 +237,23 @@ namespace hb::client
 
 		// The commands: each fills `result` or sets `error`.
 		static void run_ping(json& result);
-		static void run_get_state(game& active_game, json& result, std::string& error);
+		void run_get_state(game& active_game, json& result, std::string& error) const;
 		// The window->logical mapping, output vs window size, and the active screen's answer at a point.
 		static void run_probe_point(const json& args, game& active_game, renderer& target, json& result,
 		                            std::string& error);
 		// LIVE PIVOT RELOAD (pivot_reload.h) - the same hook the client's own watcher calls.
 		static void run_reload_pivots(const json& args, game& active_game, json& result, std::string& error);
-		static void run_screenshot(const json& args, renderer& target, json& result, std::string& error);
+		// refused while no frame is being rendered, so a stale frame can never pass as evidence (HB-0118)
+		void run_screenshot(const json& args, renderer& target, json& result, std::string& error) const;
 		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);
-		static void run_click(const json& args, game& active_game, renderer& target, std::string& error);
+		// Replies `consumed_by` {kind, owner}: what took the click (see front_kind), measured before it lands.
+		static void run_click(const json& args, game& active_game, renderer& target, json& result, std::string& error);
 		// Half a click, so a button can be held across commands (down -> moves -> up IS a drag). The button is
 		// not tracked here: the screens own the drag state, and an unmatched down stays held.
 		static void run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
-		                             std::string& error);
+		                             json& result, std::string& error);
+		// Names the front surface in the reply and, for anything but the world, journals `click_consumed`.
+		static void report_click_front(const agent_front& front, int x, int y, std::string_view button, json& result);
 		// MOVE, then scroll: the dialog manager routes the wheel by the tracked cursor, as a real device does.
 		static void run_wheel(const json& args, game& active_game, renderer& target, std::string& error);
 		// `repeat` marks an AUTO-REPEAT press, the only way to drive a held-key rule from a test.
@@ -263,7 +269,8 @@ namespace hb::client
 		// The active screen's controls (dialogs first), in the logical click space, with the view size.
 		static void run_widgets(game& active_game, renderer& target, json& result);
 		// Resolves an id and clicks its centre IN THE SAME FRAME, so the coordinate cannot go stale.
-		static void run_widget_click(const json& args, game& active_game, json& result, std::string& error);
+		static void run_widget_click(const json& args, game& active_game, renderer& target, json& result,
+		                             std::string& error);
 		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
 		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
 
@@ -293,6 +300,7 @@ namespace hb::client
 		std::string m_inbound;                 // accumulates bytes until a full '\n'-terminated line arrives
 		std::vector<pending_wait> m_pending_waits;
 		std::vector<journal_event> m_wait_events; // settle_waits scratch, so a held wait allocates nothing
+		bool m_frame_rendered = true; // this frame drew (false while minimized); poll's argument, kept for the commands
 	};
 
 } // namespace hb::client

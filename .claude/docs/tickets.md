@@ -194,6 +194,10 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   back to `in_progress` if the review sends it back, `blocked` with a body line saying on what, and back to
   `open` if the work is dropped. Work with no ticket gets one when it starts, so the board always shows what is
   active.
+- **Only live work is in progress** (user rule, 2026-10-04: "any tickets not being actively worked on should be
+  set back to TODO"). A ticket nobody is working on right now goes back to `open` (TODO), even if it was
+  `in_review`, `blocked` or part-built; say why in the body (waiting on art, a user decision, the remaining
+  phase). `in_progress` means an agent or the PM is on it in this session.
 - **Close with evidence**: `set <id> --status done --link-commit <hash>`, and add a line to the body saying
   what verified it (the check and its result). Reviewed work is `done` only after the review passes. `wont_do`
   needs a line saying why.

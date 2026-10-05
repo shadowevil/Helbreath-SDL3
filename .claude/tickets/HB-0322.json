@@ -1,14 +1,14 @@
 {
   "id": "HB-0322",
   "summary": "world-objects.md says .mapobj/.maptele.json sidecars left stage/, but 157 are still tracked in stage/shared/maps",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-03T23:29:48Z",
-  "updated": "2026-10-03T23:29:48Z",
+  "updated": "2026-10-05T00:04:00Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0321"
     ]
   },
-  "body": "Found during HB-0321 research (2026-10-03). The doc says the sidecars moved out of stage/; 157 remain tracked in stage/shared/maps. They hold pre-remint raw ids; the deploy filter keeps them out of run dirs. Decide: retire them (retire-unused rule -> verified zip under working/reference/historical/) or correct the doc.\n"
+  "body": "Found during HB-0321 research (2026-10-03). The doc says the sidecars moved out of stage/; 157 remain tracked in stage/shared/maps. They hold pre-remint raw ids; the deploy filter keeps them out of run dirs. Decide: retire them (retire-unused rule -> verified zip under working/reference/historical/) or correct the doc.\n\nFixed 2026-10-04 (dev-09), under the retire-unused rule: all 157 tracked JSON files in stage/shared/maps were archived to working/reference/historical/stage_map_sidecars_2026-10-04.zip (157/157 verified by sha256) and removed from stage. 156 of them were byte-identical to working/reference/analysis/map_data. The 157th, map_patterns.json, had no reader in the repo. stage/shared/maps now holds the 79 .map files only, matching world-objects.md.\n"
 }

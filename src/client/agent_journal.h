@@ -49,8 +49,11 @@ namespace hb::client
 		state_player,     // player_moved, player_stat_changed, stance_changed
 		state_map,        // map_changed
 		state_entity,     // entity_appeared, entity_left
+		state_entity_motion, // entity_moved, entity_stopped: a monster field floods them, so they switch off alone
+		                  // (state.entity.motion; "state.entity" still selects both)
 		audio_sound,      // sound_play (successful triggers only; a refusal is a client warning), sound_stop, field_loop,
-		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once)
+		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once),
+		                  // music_start / music_stop (the track id and a reason)
 		visual_damage,    // damage_number, evade_word
 		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
 		render_bubble,    // bubble_changed: the see-through bubble around the local player (HB-0342)
@@ -59,7 +62,7 @@ namespace hb::client
 		net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
 		chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)
 		ui_screen,        // screen_changed
-		ui_window,        // window_opened, window_closed
+		ui_window,        // window_opened, window_closed (via close / dismissed / esc), click_routed
 		ui_button,        // button_activated
 		client_warnings,  // sound_refused, log_line (warning), and future recoverable client faults
 		client_errors,    // log_line (error), and future hard client faults
@@ -70,6 +73,7 @@ namespace hb::client
 	// Every channel in enum order - the iteration order of journal_config's reply.
 	inline constexpr std::array journal_channels{
 		journal_channel::state_player,    journal_channel::state_map,     journal_channel::state_entity,
+		journal_channel::state_entity_motion,
 		journal_channel::audio_sound,     journal_channel::visual_damage,  journal_channel::visual_effect,
 		journal_channel::render_bubble,   journal_channel::perf_frame,
 		journal_channel::net_packet,      journal_channel::chat_message,   journal_channel::ui_screen,
@@ -88,6 +92,8 @@ namespace hb::client
 			return "state.map";
 		case journal_channel::state_entity:
 			return "state.entity";
+		case journal_channel::state_entity_motion:
+			return "state.entity.motion";
 		case journal_channel::audio_sound:
 			return "audio.sound";
 		case journal_channel::visual_damage:

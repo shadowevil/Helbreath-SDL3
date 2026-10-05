@@ -364,6 +364,8 @@ the render OUTPUT resolution. The bridge maps them with `output_to_logical` (out
 presentation rect), so it is correct even under **high-DPI**: the window is created HIGH_PIXEL_DENSITY,
 so on a scaled display the screenshot is LARGER than the window's point size - always measure and click
 in screenshot pixels and it just works. (Real human mouse input uses a separate window-point path.)
+Since 2026-10-05 (HB-0352) `hb_screenshot` captures the WHOLE output on every screen, menus included; before, a
+pillarboxed menu captured only its 4:3 view, so window-corner UI (the version stamp) never appeared.
 
 **`hb_probe {x,y,space}` verifies + aims.** It returns the resolved `logical` coord, the `output_size`
 vs `window_size` (the DPI factor - equal on a 1:1 display, output larger when scaled), `ui_width`, and
@@ -405,7 +407,7 @@ The verified sequence (menu-screen coords are logical; in-world uses `space:"win
    its `hb_widgets` id and `hb_click_widget` it - the wrong preset yields a silently wrong-statted
    character (the
    hint turns green "Everything is set"). Click **Create** (434,438). A "character created" dialog
-   appears - click it (e.g. 320,240) to return to char-select.
+   appears - `hb_click_widget overlay.ok` to return to char-select (HB-0316 gave every overlay a button).
 4. **Enter world**: click the character slot (slot 0 = 136,142) then **Start** (72,447). Wait ~5 s for
    the login->world handoff + map load; `hb_get_state` -> `in_game_screen`. Back to char-select from the
    world: `hb_click_widget hud.settings`, then `settings.switch_character` (Escape does nothing in-world).

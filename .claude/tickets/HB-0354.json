@@ -1,0 +1,21 @@
+{
+  "id": "HB-0354",
+  "summary": "Movement input during swing, cast and hit: lock rules and a 250 ms post-cast hold",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "after-bridge",
+  "tags": [
+    "feature",
+    "client"
+  ],
+  "author": "user",
+  "created": "2026-10-05T17:58:39Z",
+  "updated": "2026-10-05T18:10:31Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rules, 2026-10-05 (answering a question raised by the HB-0236 test runs):\n\n> \"Essentially, if we are mid-swing, movement clicks should be ignored until the animation is finished.\n> If we are casting a spell, movement clicks should be ignored until the spell is cast or canceled by any means i.e. being hit - and there should be at minimum 250ms delay before movement clicks should happen - because some players will want to hold down the mouse button on cast and it should move the player then but only after 250ms\"\n\nThe user also confirmed that move clicks being ignored while the hit reaction plays is by design.\n\nSpec:\n- **Mid-swing:** movement clicks are ignored until the swing animation ends.\n- **Casting:** movement clicks are ignored until the spell is cast or cancelled. Any cancel counts, including being hit.\n- **After a cast or cancel:** movement input is held for at least 250 ms, as one named constant. A mouse button held from the cast moves the player once the 250 ms has passed. No second click is needed.\n- **Hit reaction:** movement clicks are ignored while it plays (by design).\n\n**To do:** measure the current behaviour against this spec. Check the swing lock, the cast lock, cancel on hit, and whether the 250 ms hold and the held-button move already exist. Then fix the gaps. Client input rules, and possibly the server's cast and cancel timing.\n\n### Additions (user, 2026-10-05)\n> \"Hit reaction should pause movement them on their tile until the hit reaction plays fully. And the swing should also adapt the 250ms movement delay while holding the mouse down\"\n\n- **Hit reaction:** the player is held on their tile, and any walk in progress pauses, until the hit-reaction animation has played in full. Movement then resumes, either the queued path or a held button.\n- **Swing:** the same rule as a cast. Once the swing animation finishes, a mouse button still held moves the player only after the 250 ms hold. This is the same named constant the cast uses.\n\n- Scheduled (user, 2026-10-05): after the bridge batches. Assumption to confirm when work starts: after the hit reaction, an interrupted walk or a held button resumes.\n\n- Confirmed (user, 2026-10-05): \"a walk in progress should resume after the hit\" - the hit reaction pauses the walk on the current tile; the queued path (or a held button) resumes once the reaction has fully played.\n"
+}

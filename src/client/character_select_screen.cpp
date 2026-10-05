@@ -76,6 +76,21 @@ namespace hb::client
 		return rect{button_x, button_y, query_button_width, query_button_height}.contains(x, y);
 	}
 
+	bool character_select_screen::has_selected_character() const
+	{
+		return m_selected_slot >= 0 && static_cast<std::size_t>(m_selected_slot) < m_context.session.characters.size();
+	}
+
+	bool character_select_screen::nav_button_enabled(int button) const
+	{
+		const auto which = static_cast<nav_button>(button);
+		if (which == button_start || which == button_delete_character)
+		{
+			return has_selected_character();
+		}
+		return true;
+	}
+
 	void character_select_screen::draw_select_glow(renderer& target, sprite& glow, const rect& area,
 	                                               std::uint8_t alpha)
 	{
@@ -274,7 +289,7 @@ namespace hb::client
 			return;
 		}
 		const int button = button_at(x, y);
-		if (button >= 0)
+		if (button >= 0 && nav_button_enabled(button))
 		{
 			activate_button(button);
 		}
@@ -811,6 +826,12 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			const rect r = nav_button_rect(i);
+			if (!nav_button_enabled(i))
+			{
+				draw_kit_button_disabled(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
+				                         ui_widgets::kit_btn_xl_normal);
+				continue;
+			}
 			const bool over = m_mode == panel_mode::none && r.contains(m_context.mouse_x, m_context.mouse_y);
 			draw_kit_button(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
 			                ui_widgets::kit_btn_xl_normal, over, false);
@@ -888,7 +909,7 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			add_widget(out, std::string(nav_ids[i]), widget_kind::button, lang::get(nav_button_ids[i]),
-			           nav_button_rect(i), page_live);
+			           nav_button_rect(i), page_live && nav_button_enabled(i));
 		}
 		set_widget_owner(out, 0, "screen:character_select");
 		m_overlay.agent_widgets(out);

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0352",
+  "summary": "Version stamp draws bold and in a different place per screen",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "client",
+    "ui"
+  ],
+  "author": "user",
+  "created": "2026-10-05T13:57:27Z",
+  "updated": "2026-10-05T14:40:34Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User report 2026-10-05 (screenshot of the main menu): \"This also needs to be not bold text, and in the same place on every screen that displays it\".\n\nThe `client <version>` stamp is drawn in two places with separate placement code: `main_menu_screen.cpp:268` puts it in the window's bottom-left corner in output space, and `loading_screen.cpp:98` uses its own `version_x`/`version_y`. Both use `font_face::digits` (the 1999 gauge digits), which reads as bold.\n\nFix: one shared version-stamp draw helper that every screen showing the stamp calls. It uses a regular, non-bold face from `screen_context`, sits in one fixed corner position in output space, and keeps the existing shadow. Check `version_display.md` for the documented placement and update it.\n\n- User, 2026-10-05: draw the stamp at 80% opacity (a named constant).\n\n- User, 2026-10-05: reduce the stamp's font size by 50% (half today's \font_regular pixel height), rasterised at that size through \fonts.at(face, size), never draw-scaled.\n\n### Done (2026-10-05)\n`draw_version_stamp` used by main menu and loading screen (the only two); same position on both (x=20, y=1162.5 at 1600x1200); general face at 6.5 logical px, 80% opacity. Doc: version_display.md.\n\n### Reopened (user, 2026-10-05)\n\"the font for the versioning is very choppy looking, any way to fix that? round up to whole font size?\" Fix: size in output pixels, rounded up to a whole pixel size, rasterised at that size, drawn 1:1 at integer coordinates.\n\n### Done again (2026-10-05)\nSize rounded up in output pixels: ceil(6.5 x 2.25) = 15 px at 1080p, atlas baked at exactly 15 px, drawn 1:1 at integer pixels (`font::draw_text_pixels`); user: \"Perfect\". Bridge `hb_screenshot` now captures the whole output on menus too (playbook updated).\n"
+}

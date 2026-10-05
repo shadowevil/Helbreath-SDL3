@@ -97,6 +97,10 @@ Storage (world.db):
   `max_usage` (uses per unit before the unit is destroyed).
 - `player_items` (and dropped ground items) gain `usage_count` (per-instance, uses consumed on the
   active unit; at `max_usage` one unit is destroyed -> stack quantity -= 1, or the row is deleted).
+  **The backend counts from 0, players count from 1** (user, 2026-10-05: "end-users will never count 0 as a
+  usage. it will always be index of 1" / "We can keep it index of 0 on the backend"). `usage_count` stays 0-based
+  in the server and database (0 = the active unit is fresh); anything a player sees counts uses from 1, so a
+  3-use unit reads 1/3, 2/3, 3/3 as it is used, and 0 never appears on screen.
   Added to player_items AND ground_items in the same effects migration.
 
 Shared (`shared/game`, so client and server share enums AND the heal/cooldown logic):

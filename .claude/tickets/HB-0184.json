@@ -1,7 +1,7 @@
 {
   "id": "HB-0184",
   "summary": "Resolution labels never show 16:10 or 21:9 (gcd-reduced ratio compared against unreduced tags)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T15:31:33Z",
-  "updated": "2026-09-30T15:31:33Z",
+  "updated": "2026-10-05T00:44:00Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0168"
     ]
   },
-  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). `resolution_label` in `src/client/settings_catalog.cpp`\n(anonymous namespace, ~line 94 as of 2026-09-30) reduces `width:height` by their gcd, then compares the REDUCED\npair against `16:10` and `21:9`. A gcd-reduced pair can never be `(16,10)` (gcd 2) or `(21,9)` (gcd 3), so those\ntwo branches are unreachable:\n\n| resolution | shows | intended |\n|---|---|---|\n| 1920 x 1200 | `(8:5)` | `(16:10)` |\n| 1680 x 1050 | `(8:5)` | `(16:10)` |\n| 2560 x 1080 | `(64:27)` | `(21:9)` |\n\nThe 4:3, 16:9, 5:4 and 3:2 branches print exactly what the reduced-ratio fallback prints anyway, so today the\nwhole if-chain is equivalent to the fallback. Left untouched in w3c2 (no behaviour change allowed); its bare ratio\nliterals remain the file's only magic-number hits and should become a named table when this is fixed.\n\nDone when: 16:10 displays name themselves `16:10` (match on the unreduced aspect, e.g. `w * 10 == h * 16`, or an\napproximate-ratio table for 21:9's 64:27 / 43:18 family), and the chain is a table instead of literals.\n"
+  "body": "Found during coding-standards wave 3 (w3c2, HB-0168). `resolution_label` in `src/client/settings_catalog.cpp`\n(anonymous namespace, ~line 94 as of 2026-09-30) reduces `width:height` by their gcd, then compares the REDUCED\npair against `16:10` and `21:9`. A gcd-reduced pair can never be `(16,10)` (gcd 2) or `(21,9)` (gcd 3), so those\ntwo branches are unreachable:\n\n| resolution | shows | intended |\n|---|---|---|\n| 1920 x 1200 | `(8:5)` | `(16:10)` |\n| 1680 x 1050 | `(8:5)` | `(16:10)` |\n| 2560 x 1080 | `(64:27)` | `(21:9)` |\n\nThe 4:3, 16:9, 5:4 and 3:2 branches print exactly what the reduced-ratio fallback prints anyway, so today the\nwhole if-chain is equivalent to the fallback. Left untouched in w3c2 (no behaviour change allowed); its bare ratio\nliterals remain the file's only magic-number hits and should become a named table when this is fixed.\n\nDone when: 16:10 displays name themselves `16:10` (match on the unreduced aspect, e.g. `w * 10 == h * 16`, or an\napproximate-ratio table for 21:9's 64:27 / 43:18 family), and the chain is a table instead of literals.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

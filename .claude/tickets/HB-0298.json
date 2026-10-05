@@ -1,7 +1,7 @@
 {
   "id": "HB-0298",
   "summary": "Big map header falls back to a hardcoded \"Map\" literal when the map has no name",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,15 +12,16 @@
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",
-  "updated": "2026-10-03T17:46:50Z",
+  "updated": "2026-10-04T23:59:10Z",
   "links": {
     "commits": [],
     "files": [
       "src/client/bigmap_dialog.cpp"
     ],
     "tickets": [
-      "HB-0295"
+      "HB-0295",
+      "HB-0185"
     ]
   },
-  "body": "`bigmap_dialog::render_background` draws `m_map_name.empty() ? std::string(\"Map\") : m_map_name` - a user-facing string literal in code (pre-existing; present in HEAD). It belongs in `data/lang.json` inside general.hba (e.g. a `bigmap.title_fallback` key) and needs one archive round in the Workbench. Not changed under HB-0295 to avoid a second archive edit for a fallback that only shows before a map name arrives."
+  "body": "`bigmap_dialog::render_background` draws `m_map_name.empty() ? std::string(\"Map\") : m_map_name` - a user-facing string literal in code (pre-existing; present in HEAD). It belongs in `data/lang.json` inside general.hba (e.g. a `bigmap.title_fallback` key) and needs one archive round in the Workbench. Not changed under HB-0295 to avoid a second archive edit for a fallback that only shows before a map name arrives.\n\nAudit 2026-10-04: duplicate of HB-0185, which already lists the big-map \"Map\" literal (bigmap_dialog.cpp:143).\n"
 }

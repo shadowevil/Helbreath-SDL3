@@ -207,10 +207,16 @@
     <ClCompile Include="tooltip_style.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="version_stamp.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
     <ClCompile Include="panel.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
     <ClCompile Include="fog_field.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="teleport_smoke.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="particle_system.cpp">
@@ -537,10 +543,16 @@
     <ClInclude Include="tooltip_style.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
+    <ClInclude Include="version_stamp.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
     <ClInclude Include="panel.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="fog_field.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="teleport_smoke.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="angles.h">
@@ -637,6 +649,9 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="light_shaders.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="smoke_shader.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="light_source.h">

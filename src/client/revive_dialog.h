@@ -16,9 +16,8 @@ namespace hb::client
 	public:
 		explicit revive_dialog(std::function<void()> on_revive);
 
-		void on_open(screen_context& ctx) override; // centre in the live UI width before the first render (no flash)
-
 		[[nodiscard]] bool dismissable() const override { return false; } // a forced choice: Escape never closes this
+		[[nodiscard]] bool is_popup() const override { return true; } // a normal-tier alert the manager keeps centred
 
 	protected:
 		[[nodiscard]] bool can_close() const override { return false; }        // cannot be closed - revive (or leave)

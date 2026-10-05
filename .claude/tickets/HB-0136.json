@@ -1,17 +1,18 @@
 {
   "id": "HB-0136",
   "summary": "Potion heal log line printed when HP is already full",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
     "server",
-    "game"
+    "game",
+    "bug"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T00:44:03Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a potion's `healed 33 -> hp 78/78` log line appeared when HP\nwas already full - possibly misleading.\n\n### Current code\n`apply_heal_item_effect` (`world_runtime.cpp:2640-2646`) always logs the rolled `amount` and the resulting HP, even at\nfull HP. Log the amount actually applied.\n"
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): a potion's `healed 33 -> hp 78/78` log line appeared when HP\nwas already full - possibly misleading.\n\n### Current code\n`apply_heal_item_effect` (`world_runtime.cpp:2640-2646`) always logs the rolled `amount` and the resulting HP, even at\nfull HP. Log the amount actually applied.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n\nNote: a log-line change only, not self-tested. The line now reads \"healed <applied> of <rolled> rolled -> hp x/y\".\n"
 }

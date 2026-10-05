@@ -42,6 +42,12 @@ from hb_driver import world  # noqa: E402
 bridge.agent_mcp.log = lambda message: None
 
 
+def repo_path(value):
+	"""A path argument as an absolute path: a relative one is resolved against the repo root (not the
+	cwd), so `working/.claude-working/x/backup` works from anywhere."""
+	return value if os.path.isabs(value) else os.path.normpath(os.path.join(common.repo_root, value))
+
+
 def _session(args):
 	return bridge.session.connect(args.port, args.host, timeout_s=args.connect_timeout)
 
@@ -68,7 +74,9 @@ def _proof_around(args, action):
 # --- one function per flow -------------------------------------------------------------------------
 
 def run_launch(args):
+	# both checked BEFORE anything launches: a bad --pid-file used to fail only after the client was up
 	common.require_scratch_path(args.backup_dir, "--backup-dir")
+	common.require_scratch_path(args.pid_file, "--pid-file")
 	guard = client_files.client_files_guard(client_files.default_client_files(), args.backup_dir)
 	hashes = guard.save()
 	process = client_process.client_process(args.port, exe=args.exe, start_screen=args.start_screen,
@@ -83,7 +91,7 @@ def run_launch(args):
 		process.restore_window()
 		mute = None
 		if args.mute != "none":
-			mute = flows.set_master_mute(sess, True, client_json=client_json)
+			mute = flows.prove_launch_mute(sess, args.mute, client_json)
 		ping = sess.ping()
 		sess.close()
 	except Exception:
@@ -257,14 +265,16 @@ def build_parser():
 		return sub
 
 	def add_proof(sub):
-		sub.add_argument("--proof-file", help="write the logout-save proof here (under working/); needs --name")
+		sub.add_argument("--proof-file", type=repo_path, help="write the logout-save proof here (under working/); needs --name")
 		sub.add_argument("--name", help="the character that is logging out (for --proof-file)")
 		sub.add_argument("--save-timeout", type=float, default=server_logs.logout_save_wait_s)
 		sub.add_argument("--db-config", default=None, help="json with the database block (default worldserver.json)")
 
 	sub = add("launch", run_launch, "launch a debug client (existing exe path), wait for its bridge, mute it")
-	sub.add_argument("--pid-file", required=True, help="append 'pid port' here (under working/)")
-	sub.add_argument("--backup-dir", required=True, help="byte copies of client.json etc. (under working/)")
+	sub.add_argument("--pid-file", required=True, type=repo_path,
+	                 help="append 'pid port' here (under working/; relative = from the repo root)")
+	sub.add_argument("--backup-dir", required=True, type=repo_path,
+	                 help="byte copies of client.json etc. (under working/; relative = from the repo root)")
 	sub.add_argument("--exe", help="client exe (default: bin/client/client.exe if Debug, else the Debug build)")
 	sub.add_argument("--start-screen", default=client_process.default_start_screen)
 	sub.add_argument("--mute", choices=("config", "bridge", "none"), default="config",
@@ -273,24 +283,24 @@ def build_parser():
 
 	sub = add("stop", run_stop, "stop PIDs this tooling launched (from the pid file) and restore client files",
 	          bridge_port=False)
-	sub.add_argument("--pid-file", required=True)
+	sub.add_argument("--pid-file", required=True, type=repo_path)
 	sub.add_argument("--pid", type=int, help="only this one (default: every pid in the file)")
-	sub.add_argument("--backup-dir", help="restore client.json etc. from this launch backup and verify")
+	sub.add_argument("--backup-dir", type=repo_path, help="restore client.json etc. from this launch backup and verify")
 
 	sub = add("restore-client-files", run_restore_client_files, "restore client.json etc. from a backup dir",
 	          bridge_port=False)
-	sub.add_argument("--backup-dir", required=True)
+	sub.add_argument("--backup-dir", required=True, type=repo_path)
 
 	sub = add("identity-new", run_identity_new, "generate a throwaway account/password/characters file",
 	          bridge_port=False)
-	sub.add_argument("--file", required=True)
+	sub.add_argument("--file", required=True, type=repo_path)
 	sub.add_argument("--account-prefix", default=identity.default_account_prefix)
 	sub.add_argument("--character-prefix", default=identity.default_character_prefix)
 	sub.add_argument("--characters", type=int, default=1)
 	sub.add_argument("--email", default="")
 	for name, handler, text in (("identity-show", run_identity_show, "print an identity (password masked)"),
 	                            ("identity-delete", run_identity_delete, "delete an identity file")):
-		add(name, handler, text, bridge_port=False).add_argument("--file", required=True)
+		add(name, handler, text, bridge_port=False).add_argument("--file", required=True, type=repo_path)
 
 	add("state", run_state, "get_state")
 	add("widgets", run_widgets, "the widgets on screen")
@@ -312,9 +322,9 @@ def build_parser():
 
 	for name, handler, text in (("create-account", run_create_account, "New Account page"),
 	                            ("login", run_login, "log in (main menu or login screen)")):
-		add(name, handler, text).add_argument("--identity", required=True)
+		add(name, handler, text).add_argument("--identity", required=True, type=repo_path)
 	sub = add("create-character", run_create_character, "create a character on the logged-in account")
-	sub.add_argument("--identity", required=True)
+	sub.add_argument("--identity", required=True, type=repo_path)
 	sub.add_argument("--name")
 	sub.add_argument("--preset", help="archetype label (e.g. Warrior) or index")
 	sub.add_argument("--appearance", help='JSON, e.g. {"gender": 1, "hair_style": 2}')
@@ -325,14 +335,16 @@ def build_parser():
 	                            ("quit", run_quit, "main menu > Exit")):
 		add_proof(add(name, handler, text))
 	sub = add("delete-character", run_delete_character, "delete a character this tooling created")
-	sub.add_argument("--identity", required=True)
+	sub.add_argument("--identity", required=True, type=repo_path)
 	sub.add_argument("--name", required=True)
 
 	sub = add("position-read", run_position_read, "hb_player character_position", bridge_port=False)
 	sub.add_argument("--name", required=True)
 	sub.add_argument("--db-config", default=None)
 	sub = add("position-write", run_position_write, "guarded character_position write (test.md)", bridge_port=False)
-	for flag in ("--identity", "--name", "--map", "--proof-file"):
+	sub.add_argument("--identity", required=True, type=repo_path)
+	sub.add_argument("--proof-file", required=True, type=repo_path)
+	for flag in ("--name", "--map"):
 		sub.add_argument(flag, required=True)
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)

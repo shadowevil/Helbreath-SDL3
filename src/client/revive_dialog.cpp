@@ -23,11 +23,6 @@ namespace hb::client
 		set_size(panel_width, panel_height);
 	}
 
-	void revive_dialog::on_open(screen_context& ctx)
-	{
-		center_in(ctx.target.ui_width(), dialog_view_height); // the live width, before the first render (no flash)
-	}
-
 	int revive_dialog::page_content_height(int /*page*/) const
 	{
 		return content_region_height; // under the viewport so it never overflows -> no scrollbar

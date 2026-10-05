@@ -43,6 +43,9 @@
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="gameobject_catalog.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
     <ClCompile Include="map_service.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -121,6 +124,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="leveling.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="gameobject_catalog.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="map_service.h">

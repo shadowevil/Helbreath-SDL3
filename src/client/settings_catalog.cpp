@@ -15,6 +15,7 @@
 #include <numeric> // std::gcd (the aspect-ratio label reduces w:h)
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client::settings_catalog
@@ -79,29 +80,35 @@ namespace hb::client::settings_catalog
 
 		// --- runtime option lists: the display values the surface hands in, as option text ----------------
 
-		// e.g. "1920 x 1080 (16:9)": the aspect tag names the common ratios, else the reduced w:h. The 16:10 and
-		// 21:9 tests can never match a gcd-reduced pair (HB-0184)
+		// the ratios displays are sold by, as w:h; a mode within aspect_tag_tolerance of one takes its name, so
+		// 1920x1200 reads 16:10, 2560x1080 (64:27), 3440x1440 (43:18) and 3840x1600 (12:5) read 21:9, 1366x768 reads 16:9
+		constexpr std::array<std::pair<int, int>, 6> aspect_tags{
+			{{4, 3}, {5, 4}, {3, 2}, {16, 10}, {16, 9}, {21, 9}}};
+		// relative width/height slack: wide enough for the 21:9 family (12:5 is 2.9% off), narrow enough to keep
+		// neighbours apart (16:10 and 5:3 differ by 4.2%)
+		constexpr double aspect_tag_tolerance = 0.03;
+
+		// e.g. "1920 x 1080 (16:9)": the nearest named ratio within tolerance, else the reduced w:h
 		std::string resolution_label(int width, int height)
 		{
 			const int divisor = std::max(1, std::gcd(width, height));
-			const int ratio_w = width / divisor;
-			const int ratio_h = height / divisor;
-			std::string tag;
-			if (ratio_w == 4 && ratio_h == 3)
-				tag = "4:3";
-			else if (ratio_w == 16 && ratio_h == 9)
-				tag = "16:9";
-			else if (ratio_w == 16 && ratio_h == 10)
-				tag = "16:10";
-			else if (ratio_w == 5 && ratio_h == 4)
-				tag = "5:4";
-			else if (ratio_w == 3 && ratio_h == 2)
-				tag = "3:2";
-			else if (ratio_w == 21 && ratio_h == 9)
-				tag = "21:9";
-			else
-				tag = std::to_string(ratio_w) + ":" + std::to_string(ratio_h);
-			return std::to_string(width) + " x " + std::to_string(height) + " (" + tag + ")";
+			std::string tag = std::format("{}:{}", width / divisor, height / divisor);
+			if (height > 0)
+			{
+				const double aspect = static_cast<double>(width) / static_cast<double>(height);
+				double best_error = aspect_tag_tolerance;
+				for (const auto& [tag_w, tag_h] : aspect_tags)
+				{
+					const double tag_aspect = static_cast<double>(tag_w) / static_cast<double>(tag_h);
+					const double error = std::abs(aspect - tag_aspect) / tag_aspect;
+					if (error <= best_error)
+					{
+						best_error = error;
+						tag = std::format("{}:{}", tag_w, tag_h);
+					}
+				}
+			}
+			return std::format("{} x {} ({})", width, height, tag);
 		}
 
 		std::vector<std::string> resolution_option_texts(const runtime_options& display)

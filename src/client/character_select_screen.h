@@ -204,6 +204,9 @@ namespace hb::client
 		[[nodiscard]] static int slot_at(int x, int y);   // no_slot when none
 		[[nodiscard]] static int button_at(int x, int y); // no_slot when none
 		[[nodiscard]] static bool inside_button(int x, int y, int button_x, int button_y);
+		// Start and Delete Character act on the selected card, so an empty one leaves them disabled (HB-0104)
+		[[nodiscard]] bool has_selected_character() const;
+		[[nodiscard]] bool nav_button_enabled(int button) const;
 		// the 8-slice glow around a card: corners 1:1, edges stretched, all modulated by `alpha`
 		static void draw_select_glow(renderer& target, sprite& glow, const rect& area, std::uint8_t alpha);
 

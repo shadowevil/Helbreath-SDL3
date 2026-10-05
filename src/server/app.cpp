@@ -225,6 +225,8 @@ namespace hb::server
 			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
+			check(map_service::self_test_catalog_reload(),
+			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(maps.self_test_footprints_applied(world),
 			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
@@ -387,8 +389,14 @@ namespace hb::server
 			// HB-0253: the server reloads a changed catalog before any client is sent the new blob.
 			check(world_runtime::self_test_content_refresh(),
 			      "content reload: a live creature and a held item take the new definition, pools clamped");
-			check(world_runtime::self_test_content_reload(world),
+			check(world_runtime::self_test_content_reload(world, maps),
 			      "content reload: swap before push, a refused reload keeps both sides, an unchanged check is idle");
+			check(world_runtime::self_test_shop_sell_refusals(world, maps),
+			      "shop sell: every refusal sends its notice (or closes a stale shop) and nothing is sold");
+			check(world_runtime::self_test_spawn_tile_pick(world, maps),
+			      "spawn tile pick: a walled rectangle still yields its one usable tile, a full one yields none");
+			check(world_runtime::self_test_preload_duplicate(world, maps),
+			      "preload: a character still in the world is refused as already_in_game");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
@@ -524,21 +532,22 @@ namespace hb::server
 		}
 		hb::shared::db::database& world = database_connection.view(hb::shared::db::schema_kind::world);
 
+		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
+		// has moved since, so an edit landing between the two is picked up by the first check, never missed. The
+		// object catalog loads with the maps, so this comes first.
+		content_fingerprints loaded_at{};
+		std::size_t fingerprint_statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
+		}
+
 		// Load the active maps the world admits players to, and confirm the starting map's
 		// initial point is a valid spawn (the enter-game path uses this same resolution).
 		map_service maps;
 		if (!maps.load(assets_dir / "maps", world))
 		{
 			return 1;
-		}
-
-		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
-		// has moved since, so an edit landing between the two is picked up by the first check, never missed.
-		content_fingerprints loaded_at{};
-		std::size_t fingerprint_statements = 0;
-		for (const content_group group : all_content_groups)
-		{
-			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
 		}
 
 		// Load the creature templates + their map spawns (the live population is built from these at boot).

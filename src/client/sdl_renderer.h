@@ -88,6 +88,9 @@ namespace hb::client
 		void set_bubble(const see_through_bubble& bubble) override;
 		[[nodiscard]] bool begin_bubble_fade() override;
 		void end_bubble_fade() override;
+		[[nodiscard]] bool smoke_available() const override;
+		[[nodiscard]] bool begin_smoke(const smoke_noise& noise) override;
+		void end_smoke() override;
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -143,6 +146,7 @@ namespace hb::client
 		bool save_screenshot(const std::filesystem::path& output_path) override;
 		void set_render_scale(float scale_x, float scale_y) override;
 		void set_shader_probe(bool enabled) override;
+		void agent_set_cursor(int logical_x, int logical_y) override;
 #endif
 
 		[[nodiscard]] std::string_view get_backend_name() const override;
@@ -202,6 +206,9 @@ namespace hb::client
 		static constexpr std::size_t bubble_uniform_floats = 8;           // centre, core axes, margin, feather, amount, whole
 		static constexpr std::size_t walk_uniform_floats = walk_header_floats + bubble_uniform_floats;
 		static constexpr float bubble_reveal_whole = 1.0f;                // the shaders' flag: draw a hidden pixel unfaded
+		// the teleport smoke (HB-0348): the shader reads only its density field; the noise is computed, not sampled
+		static constexpr std::uint32_t smoke_shader_samplers = 1;         // the field at t0
+		static constexpr std::size_t smoke_uniform_floats = 12;           // world map, drift, shape: three float4 lines
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -350,6 +357,11 @@ namespace hb::client
 		see_through_bubble m_bubble{};    // this frame's (set_bubble)
 		bool m_bubble_uniforms_stale = true; // the fade state's uniforms predate the last set_bubble
 
+		// The teleport smoke (HB-0348): its shader and state, built once on first use; a failure latches it off.
+		SDL_GPUShader* m_smoke_shader = nullptr;
+		SDL_GPURenderState* m_smoke_state = nullptr;
+		bool m_smoke_failed = false;
+
 		// the draw-bounds capture (begin_draw_bounds): the union so far, in draw space
 		bool m_bounds_open = false;
 		bool m_bounds_any = false;
@@ -409,6 +421,13 @@ namespace hb::client
 		std::uint64_t m_frame_serial = 0;  // advanced by present()
 #ifdef DEF_CLAUDE_TESTING
 		bool m_render_scaled = false;      // set_render_scale is not 1:1 (the debug map overview)
+		// the bridge's injected cursor (logical) and the real mouse (window points) when it was injected; the
+		// injected one stands only while the real mouse has not moved since
+		mutable bool m_agent_cursor_active = false;
+		int m_agent_cursor_x = 0;
+		int m_agent_cursor_y = 0;
+		float m_agent_real_mouse_x = 0.0f;
+		float m_agent_real_mouse_y = 0.0f;
 #endif
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode
 		int m_presentation_mode = 0;       // the UI's SDL_RendererLogicalPresentation (always aspect-correct)

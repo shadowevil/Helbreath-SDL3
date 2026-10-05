@@ -69,6 +69,46 @@ namespace hb::client
 		m_panel.y = (view_height - m_panel.height) / 2;
 	}
 
+	void dialog::center_in_window(screen_context& ctx)
+	{
+		ensure_pages();
+		rect content_area{};
+		int tabs_top = 0;
+		compute_layout(ctx, content_area, tabs_top); // fresh bands: the tab strip hangs below the panel
+
+		// the drawn box, relative to the panel's top-left: the header's art reaches above it, the tabs below it
+		const int rise = draws_content_box_chrome()
+		                     ? content_box_header_rise(ctx.ui_widgets[ui_widgets::content_box], header_kind())
+		                     : 0;
+		const int tabs_bottom = m_tab_band.height > 0 ? m_tab_band.y + m_tab_band.height - m_panel.y : 0;
+		const float box_mid_y = static_cast<float>(std::max(m_panel.height, tabs_bottom) - rise) / 2.0f;
+
+		// the window scales the drawn box about the panel's centre, which moves the box's own centre off that pivot
+		// by scale x (box centre - pivot); solve for the panel position that lands the box centre on the window's
+		const float scale = window_scale(ctx);
+		const int pivot_x = m_panel.width / 2;
+		const int pivot_y = m_panel.height / 2;
+		const float box_offset_x = static_cast<float>(m_panel.width) / 2.0f - static_cast<float>(pivot_x);
+		const float box_offset_y = box_mid_y - static_cast<float>(pivot_y);
+		const float window_mid_x = static_cast<float>(ctx.target.ui_width()) / 2.0f;
+		const float window_mid_y = static_cast<float>(ctx.target.ui_height()) / 2.0f;
+		set_position(static_cast<int>(std::lround(window_mid_x - static_cast<float>(pivot_x) - scale * box_offset_x)),
+		             static_cast<int>(std::lround(window_mid_y - static_cast<float>(pivot_y) - scale * box_offset_y)));
+		compute_layout(ctx, content_area, tabs_top); // the bands follow the panel to its new place
+	}
+
+	void dialog::keep_centred(screen_context& ctx)
+	{
+		const centred_for now{ctx.target.ui_width(), ctx.target.ui_height(), m_panel.width, m_panel.height,
+		                      window_scale(ctx)};
+		if (m_centred_for == now)
+		{
+			return;
+		}
+		center_in_window(ctx);
+		m_centred_for = now;
+	}
+
 	bool dialog::is_capturing() const
 	{
 		return m_dragging || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
@@ -693,8 +733,24 @@ namespace hb::client
 		{
 			widget.bounds = local_to_screen(scale, widget.bounds);
 		}
-		set_widget_owner(out, 0, "dialog:" + std::string(dialog_id_name(m_id)));
+		set_widget_owner(out, 0, agent_owner());
 		return out;
+	}
+
+	std::string dialog::agent_owner() const
+	{
+		return "dialog:" + std::string(dialog_id_name(m_id));
+	}
+
+	bool dialog::agent_hits_screen_point(const screen_context& ctx, int x, int y) const
+	{
+		int local_x = x;
+		int local_y = y;
+		if (const float scale = window_scale(ctx); scale != 1.0f)
+		{
+			screen_to_local(scale, x, y, local_x, local_y);
+		}
+		return hit(local_x, local_y);
 	}
 #endif
 
@@ -782,18 +838,23 @@ namespace hb::client
 
 	void dialog_manager::prime(dialog& window, screen_context& ctx)
 	{
-		if (window.m_opened)
+		if (!window.m_opened)
 		{
-			return; // on_open + the position restore run exactly once, before the dialog's first draw
+			window.m_opened = true;
+			window.on_open(ctx); // the dialog sizes + places itself (its default position)
+			// restore where the user last left it, clamped so a position saved at a wider resolution stays
+			// on-screen; a popup always opens on the window centre instead
+			const auto it = m_last_placement.find(window.id());
+			if (!window.is_popup() && it != m_last_placement.end() && it->second.valid)
+			{
+				const int max_x = std::max(0, ctx.target.ui_width() - min_restored_visible);
+				const int max_y = std::max(0, dialog_view_height - min_restored_visible);
+				window.set_position(std::clamp(it->second.x, 0, max_x), std::clamp(it->second.y, 0, max_y));
+			}
 		}
-		window.m_opened = true;
-		window.on_open(ctx); // the dialog sizes + places itself (its default position)
-		// restore where the user last left it, clamped so a position saved at a wider resolution stays on-screen
-		if (const auto it = m_last_placement.find(window.id()); it != m_last_placement.end() && it->second.valid)
+		if (window.is_popup())
 		{
-			const int max_x = std::max(0, ctx.target.ui_width() - min_restored_visible);
-			const int max_y = std::max(0, dialog_view_height - min_restored_visible);
-			window.set_position(std::clamp(it->second.x, 0, max_x), std::clamp(it->second.y, 0, max_y));
+			window.keep_centred(ctx); // before every draw: the first one, and again after a resize or a refit
 		}
 	}
 
@@ -863,7 +924,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 			{
-				fields.add("window", dialog_id_name(id)).add("via", "close");
+				fields.add("window", dialog_id_name(id)).add("via", window->m_closed_by_escape ? "esc" : "close");
 			});
 #endif
 		}
@@ -964,7 +1025,8 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 				{
-					fields.add("window", dialog_id_name(window->id())).add("via", "dismissed");
+					fields.add("window", dialog_id_name(window->id()))
+						.add("via", window->m_closed_by_escape ? "esc" : "dismissed");
 				});
 #endif
 			}
@@ -1103,16 +1165,28 @@ namespace hb::client
 			{
 				continue;
 			}
+#ifdef DEF_CLAUDE_TESTING
+			window->m_closed_by_escape = true; // window_closed reports who asked; undone below if it stays open
+#endif
 			if (window->tier() == dialog_tier::modal)
 			{
 				window->handle_event(incoming, ctx); // a modal owns Escape (it may revert); never leak it
+#ifdef DEF_CLAUDE_TESTING
+				window->m_closed_by_escape = window->wants_close();
+#endif
 				return true;
 			}
 			if (!window->dismissable())
 			{
+#ifdef DEF_CLAUDE_TESTING
+				window->m_closed_by_escape = false;
+#endif
 				continue; // a persistent HUD widget (the minimap) never closes on Escape
 			}
 			window->dismiss(); // dismiss the top-most dismissable dialog (most close now)
+#ifdef DEF_CLAUDE_TESTING
+			window->m_closed_by_escape = window->wants_close();
+#endif
 			return true;
 		}
 		return modal;
@@ -1338,6 +1412,78 @@ namespace hb::client
 				           std::make_move_iterator(from_window.end()));
 			}
 		}
+		for (agent_widget& widget : out)
+		{
+			const std::string front = agent_front_owner_at(ctx, widget.bounds.x + widget.bounds.width / 2,
+			                                               widget.bounds.y + widget.bounds.height / 2);
+			if (!front.empty() && front != widget.owner)
+			{
+				widget.covered_by = front;
+			}
+		}
+		return out;
+	}
+
+	std::string dialog_manager::agent_front_owner_at(const screen_context& ctx, int x, int y) const
+	{
+		const dialog* front = agent_front_dialog_at(ctx, x, y);
+		return front != nullptr ? front->agent_owner() : std::string{};
+	}
+
+	const dialog* dialog_manager::agent_front_dialog_at(const screen_context& ctx, int x, int y) const
+	{
+		// route_button's order: the modal tier front to back, then - with no modal to swallow the click - the normal
+		const dialog* front_modal = nullptr;
+		for (const dialog_tier want : {dialog_tier::modal, dialog_tier::normal})
+		{
+			for (std::size_t i = m_dialogs.size(); i-- > 0;)
+			{
+				const dialog& window = *m_dialogs[i];
+				if (window.tier() != want)
+				{
+					continue;
+				}
+				if (want == dialog_tier::modal && front_modal == nullptr)
+				{
+					front_modal = &window;
+				}
+				if (window.agent_hits_screen_point(ctx, x, y))
+				{
+					return &window;
+				}
+			}
+			if (front_modal != nullptr)
+			{
+				return front_modal;
+			}
+		}
+		return nullptr;
+	}
+
+	const dialog* dialog_manager::agent_world_blocker() const
+	{
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			if (window->blocks_world_input())
+			{
+				return window.get();
+			}
+		}
+		return nullptr;
+	}
+
+	std::vector<dialog_manager::agent_window> dialog_manager::agent_open_windows(const screen_context& ctx) const
+	{
+		std::vector<agent_window> out;
+		out.reserve(m_dialogs.size());
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			agent_window entry;
+			entry.name = std::string(dialog_id_name(window->id()));
+			entry.modal = window->tier() == dialog_tier::modal;
+			entry.bounds = window->local_to_screen(window->window_scale(ctx), window->frame_extent());
+			out.push_back(std::move(entry));
+		}
 		return out;
 	}
 #endif
@@ -1349,8 +1495,7 @@ namespace hb::client
 		: notification_dialog(id, std::move(title)), m_message(std::move(message)),
 		  m_remaining(revert_seconds), m_on_keep(std::move(on_keep)), m_on_revert(std::move(on_revert))
 	{
-		set_size(panel_width, panel_height);
-		center_in(dialog_classic_view_width, dialog_view_height);
+		set_size(panel_width, panel_height); // the manager seats it on the window centre before its first draw
 	}
 
 	void confirm_dialog::update(double step_seconds)

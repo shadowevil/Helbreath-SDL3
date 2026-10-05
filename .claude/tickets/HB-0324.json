@@ -5,10 +5,12 @@
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "docs"
+  ],
   "author": "sql",
   "created": "2026-10-03T23:46:01Z",
-  "updated": "2026-10-03T23:46:01Z",
+  "updated": "2026-10-05T00:04:55Z",
   "links": {
     "commits": [],
     "files": [

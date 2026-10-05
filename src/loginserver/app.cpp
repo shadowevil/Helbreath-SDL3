@@ -269,35 +269,41 @@ namespace hb::server::login
 			          services.world_game_port);
 		}
 
+		// The client-facing result of a refused preload; ok is granted by finish_enter_game, never mapped here.
+		[[nodiscard]] hb::shared::net::enter_game_result refusal_of(hb::shared::net::preload_result verdict)
+		{
+			using hb::shared::net::enter_game_result;
+			using hb::shared::net::preload_result;
+			switch (verdict)
+			{
+			case preload_result::position_invalid:
+				return enter_game_result::position_invalid;
+			case preload_result::world_full:
+				return enter_game_result::world_full;
+			case preload_result::character_not_found:
+				return enter_game_result::not_owner;
+			case preload_result::already_in_game:
+				return enter_game_result::already_in_game;
+			case preload_result::ok:
+			case preload_result::server_error:
+			default:
+				return enter_game_result::server_error;
+			}
+		}
+
 		// Maps the world's preload verdict onto the client-facing enter-game result. On success the response
 		// carries the world endpoint + ticket for the client to connect with.
 		[[nodiscard]] hb::shared::net::enter_game_response finish_enter_game(const login_services& services,
 		                                                                            const pending_enter_game& pending,
 		                                                                            hb::shared::net::preload_result verdict)
 		{
-			using hb::shared::net::enter_game_result;
-			using hb::shared::net::preload_result;
 			hb::shared::net::enter_game_response response;
-
-			switch (verdict)
+			if (verdict == hb::shared::net::preload_result::ok)
 			{
-			case preload_result::ok:
 				grant_enter_game(response, services, pending);
-				break;
-			case preload_result::position_invalid:
-				response.result = enter_game_result::position_invalid;
-				break;
-			case preload_result::world_full:
-				response.result = enter_game_result::world_full;
-				break;
-			case preload_result::character_not_found:
-				response.result = enter_game_result::not_owner;
-				break;
-			case preload_result::server_error:
-			default:
-				response.result = enter_game_result::server_error;
-				break;
+				return response;
 			}
+			response.result = refusal_of(verdict);
 			return response;
 		}
 
@@ -505,6 +511,30 @@ namespace hb::server::login
 			      "login pre-request timeout: a connection whose first request has landed is never timed out, no "
 			      "matter how stale the accept stamp is left");
 
+			return check.ok();
+		}
+
+		// HB-0329: a character still in the world is told so, not handed the generic failure.
+		bool self_test_preload_refusals()
+		{
+			using hb::shared::net::enter_game_result;
+			using hb::shared::net::preload_result;
+			hb::shared::util::self_test_checks check;
+
+			check(refusal_of(preload_result::already_in_game) == enter_game_result::already_in_game &&
+			          refusal_of(preload_result::position_invalid) == enter_game_result::position_invalid &&
+			          refusal_of(preload_result::world_full) == enter_game_result::world_full &&
+			          refusal_of(preload_result::character_not_found) == enter_game_result::not_owner &&
+			          refusal_of(preload_result::server_error) == enter_game_result::server_error,
+			      "preload refusals: each world verdict maps to its own enter-game result, already-in-game included");
+			constexpr char any_hex_digit = 'a'; // a ticket is fixed-width hex; its value does not matter here
+			hb::shared::net::preload_response sent;
+			sent.ticket = std::string(hb::shared::net::ticket_hex_size, any_hex_digit);
+			sent.result = preload_result::already_in_game;
+			const std::optional<hb::shared::net::preload_response> received =
+				hb::shared::net::preload_response::deserialize(sent.serialize());
+			check(received.has_value() && received->result == preload_result::already_in_game,
+			      "preload refusals: already_in_game survives the login <-> world wire");
 			return check.ok();
 		}
 
@@ -800,6 +830,11 @@ namespace hb::server::login
 		if (!self_test_login_client_timeout())
 		{
 			log::error("login pre-request timeout self-test failed - refusing to start");
+			return 1;
+		}
+		if (!self_test_preload_refusals())
+		{
+			log::error("preload refusal self-test failed - refusing to start");
 			return 1;
 		}
 		if (!self_test_async_world_requests())

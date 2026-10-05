@@ -124,7 +124,7 @@ namespace hb::client::ui_widgets
 		hud_stance_peace = 7,   // peace mode (grey steel)
 		hud_stance_combat = 8,  // combat mode (red)
 		hud_stance_safe = 9,    // combat with safe attack latched (gold)
-		hud_info_trim_tl = 10,  // the info panel's 8-slice gold trim: top-left corner (the rest are 37-43)
+		hud_info_trim_tl = 10,  // the info panel's 8-slice trim: top-left corner (the rest are 37-43)
 		// the exp bar's three layers; only the fill width-clips. Gloss=12, fill=13 match the baked art on purpose.
 		hud_exp_back = 11,  // black background bar (always full)
 		hud_exp_gloss = 12, // gloss highlight (always full)

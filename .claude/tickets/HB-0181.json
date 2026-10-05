@@ -1,6 +1,6 @@
 {
   "id": "HB-0181",
-  "summary": "Bridge: mute control and a frame-time channel",
+  "summary": "Bridge: no mute / volume control (frame-time channel done in HB-0349)",
   "status": "open",
   "severity": "low",
   "owner_area": "client",
@@ -8,11 +8,12 @@
   "tags": [
     "bridge",
     "test",
-    "client"
+    "client",
+    "tooling"
   ],
   "author": "pm",
   "created": "2026-09-30T15:05:44Z",
-  "updated": "2026-09-30T15:05:44Z",
+  "updated": "2026-10-05T00:04:52Z",
   "links": {
     "commits": [],
     "files": [],

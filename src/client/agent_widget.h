@@ -80,6 +80,32 @@ namespace hb::client
 		rect bounds{};
 		bool enabled = true; // false = drawn but inert; still reported, since "dead" and "missing" differ
 		std::optional<std::string> value; // only where the widget carries one, so "" never means "none"
+		// the owner of what a click at the widget's centre reaches first when that is NOT this widget's own surface
+		// (another window over it, a modal, the action bar); empty = the click lands on it (HB-0122)
+		std::string covered_by;
+	};
+
+	// What a point on screen reaches first, for the probe's `front` and the click reply's `consumed_by`.
+	// `kind` is a CLOSED set; `owner` names the surface ("screen:in_game", "dialog:<id>").
+	namespace front_kind
+	{
+		constexpr std::string_view world = "world";           // nothing in front: the click reaches the play field
+		constexpr std::string_view screen = "screen";         // a menu screen: its own controls take it
+		constexpr std::string_view window = "window";         // a normal-tier window
+		constexpr std::string_view modal = "modal";           // a modal, which swallows everything
+		constexpr std::string_view minimap = "minimap";       // the corner minimap window
+		constexpr std::string_view big_map = "big_map";       // the full-screen map (swallows world clicks)
+		constexpr std::string_view action_bar = "action_bar"; // the HUD bar
+		constexpr std::string_view npc_bar = "npc_bar";       // an open NPC conversation eats world clicks
+		constexpr std::string_view shop_lock = "shop_lock";   // an open shop pins the player and eats world clicks
+		constexpr std::string_view dead = "dead";             // a dead player's world clicks are swallowed
+		constexpr std::string_view widget = "widget";         // widget_click: the named control itself
+	}
+
+	struct agent_front
+	{
+		std::string kind{front_kind::world};
+		std::string owner;
 	};
 
 	// Appends one widget, so a report site reads as a list of widgets rather than struct fills.

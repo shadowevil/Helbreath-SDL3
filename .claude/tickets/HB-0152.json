@@ -1,7 +1,7 @@
 {
   "id": "HB-0152",
   "summary": "World data: teleports and a start point aim at tiles the server refuses",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -13,11 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-10-01T00:40:29Z",
+  "updated": "2026-10-05T00:13:43Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Found by reading the map files and `hb_world` rows. **None of these were tried in play.**\n\n- Teleport 677 lands on aresden (257,168), which is a blocked tile.\n- Teleport 575 lands on godh (455,204), which is outside the 250x250 map.\n- btfield's only start point (264,260) is blocked. No teleport leads into btfield at all.\n\n**Done when:** every teleport destination and every map start point is a walkable, in-bounds tile. A validation check that enforces this would be welcome.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Fixed in data 2026-09-30 (world baseline 0005) - not walked in the game\n\nEleven rows were wrong, not three: `map_teleports` 575-580 (hrampart -> godh, (455,204) is outside the 250x250 map) now (217,177); 677-680 (middled1n -> aresden, (257,168) blocked) now (254,172); `map_spawn_points` 23 (btfield's only start point, (264,260) blocked) now (262,262). Each new tile is the nearest one whose eight neighbours are passable and none a teleport - the sql agent's choice. Evidence: a script applying `map_service::resolve_spawn`'s rule to every `.map` found 11 refused targets of 929 before and 0 after; `world_boot_verify` passes with the content hash equal to 0005's header; live rows read back (575 -> 217,177; 677 -> 254,172). **Unverified:** nobody has taken those teleports in the running client (the pool character starts far from them). \"No teleport leads into btfield\" was left alone: 19 active maps have none, which looks like design.\n"
+  "body": "Found by reading the map files and `hb_world` rows. **None of these were tried in play.**\n\n- Teleport 677 lands on aresden (257,168), which is a blocked tile.\n- Teleport 575 lands on godh (455,204), which is outside the 250x250 map.\n- btfield's only start point (264,260) is blocked. No teleport leads into btfield at all.\n\n**Done when:** every teleport destination and every map start point is a walkable, in-bounds tile. A validation check that enforces this would be welcome.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Fixed in data 2026-09-30 (world baseline 0005) - not walked in the game\n\nEleven rows were wrong, not three: `map_teleports` 575-580 (hrampart -> godh, (455,204) is outside the 250x250 map) now (217,177); 677-680 (middled1n -> aresden, (257,168) blocked) now (254,172); `map_spawn_points` 23 (btfield's only start point, (264,260) blocked) now (262,262). Each new tile is the nearest one whose eight neighbours are passable and none a teleport - the sql agent's choice. Evidence: a script applying `map_service::resolve_spawn`'s rule to every `.map` found 11 refused targets of 929 before and 0 after; `world_boot_verify` passes with the content hash equal to 0005's header; live rows read back (575 -> 217,177; 677 -> 254,172). **Unverified:** nobody has taken those teleports in the running client (the pool character starts far from them). \"No teleport leads into btfield\" was left alone: 19 active maps have none, which looks like design.\n\nClosed 2026-10-04 (audit follow-up): the hb_world data is corrected and confirmed by query: map_teleports 575/580 -> (217,177), 677/680 -> (254,172), map_spawn_points 23 -> (262,262). The server no longer refuses them.\n"
 }

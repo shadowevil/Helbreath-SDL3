@@ -100,9 +100,10 @@ namespace hb::server
 	struct reload_plan
 	{
 		nlohmann::json running;
-		std::vector<std::string> lines;    // one per changed key that was applied
+		std::vector<std::string> lines;    // one per changed key that was applied, or put back to the running value
 		std::vector<std::string> warnings; // one per changed key that was not, and the loud ones
 		bool changed = false;              // `running` differs from before
+		std::size_t applied = 0;           // keys whose running value moved: what "N key(s) applied" counts
 	};
 
 	// The world server's key table: every worldserver.json key with its default, range, reload class and comment.

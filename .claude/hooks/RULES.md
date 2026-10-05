@@ -21,10 +21,12 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           shell.py       command segmentation, tokenizing, every delete's targets
                           cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
                           py_source.py   Python lexer-light helpers: masking, call arguments (A1)
+                          waiver.py      the one waiver parser, its WAIVER_COMMENT_LINES and its own self-test: P1 popup-ok, P2 centre-ok, A1 scale-ok (sect. 28-30)
                           runner.py      the PreToolUse flow every entry point shares
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
-                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); cpp/ - one module per
+                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
+                          P2m, P2p, P2o); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -55,6 +57,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 27 | S1q, S1n | `rules/write/s1_schemata_gap.py` |
 | 28 | A1c, A1b, A1d | `rules/write/a1_sharp_scaling.py` |
 | 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
+| 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -90,11 +93,12 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
   holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29); 789 with
   sect. 28's A1 module (182 cases), 0 failures (2026-10-03); 845 with sect. 29's P1 module (56 cases), 0 failures
-  (2026-10-03);
+  (2026-10-03); 948 with sect. 30's P2 module (103 cases), 0 failures (2026-10-05); 997 with the shared waiver parser's cases (+49: P1 17, A1 23, P2 9),
+  0 failures (2026-10-05); 1072 with the review lows (+75: the waiver module's own 43, A1 22, P1 6, P2 4), 0 failures (2026-10-05);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d` and `--show P1k`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p` and `--show P2o`).
 - Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
   copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
   5 MB.
@@ -937,7 +941,11 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
   `world_scale_mode`", which also excused a new LINEAR line just after :376 and any `world_mode_*` variable; now
   only the LINEAR token inside the selector match is excused, so those fire. NEAREST and PIXELART never fire (the
   1:1 composited targets). The waiver is `scale-ok` in a comment on the line OR in the run of comment lines
-  (up to 3) directly above it (`// scale-ok: <why>`; Python `# scale-ok: <why>`); the client agent already writes
+  (up to 3) directly above it (`// scale-ok: <why>`; Python `# scale-ok: <why>`), parsed by the shared `hooklib/waiver.py`
+  (sect. 30 "Waiver"): a real comment token leading with `scale-ok:` and a non-blank reason (a bare marker, one with
+  blanks only, one inside a string and `// not scale-ok:` no longer waive; the unbroken-run scan upward is what A1 already
+  did, so only the marker test changed; an inline `python -c` script is lexed with the shell's outer quotes blanked,
+  2026-10-05); the client agent already writes
   it above the line at `sdl_renderer.cpp` (the `smooth ? LINEAR : NEAREST` texture path), which is why the census
   now reads 0.
 - **A1b**: `.resize(` / `.thumbnail(` / `ImageOps.fit|contain|cover|pad(` / `cv2.resize(` whose filter argument
@@ -1009,6 +1017,28 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
   nearest) acceptable? It passes, as the world's non-AA mode; (3) the `scale-ok` waiver is a convention this
   rule invented that the client already uses, not yet written into CLAUDE.md; (4) whether the world AA LINEAR
   stays sanctioned.
+- **Waiver parser change, measured 2026-10-05 (the shared `hooklib/waiver.py`, sect. 30 "Waiver").** `scale-ok` used to
+  match as a bare substring anywhere on the line (a bare `// scale-ok:`, a marker inside a string, `// not scale-ok:`);
+  it now needs a real comment token leading with `scale-ok: <why>`. 23 new cases (A1c 9, A1b/A1d 9, inline shell 5: empty
+  and blank reason, marker in a string, `not`, a block comment, a raw string, `//scale-ok:` accepted, heredoc and `-c`).
+  The three waivers in `src/client` (`sdl_renderer.cpp:345` and `:1734`, `teleport_smoke.cpp:262`) all carry a reason and
+  still waive: a whole-tree census of 410 `src` files (`.cpp .h .py`) through the old and the new modules is identical, 0
+  hits. Replay, same 6,613 calls before (live) and after (stage): A1c 0 -> 0; A1b 4 -> 16 calls and A1d 11 -> 13 calls,
+  all shell. The 14 new rows are shell commands of 2026-10-05 that embed this change's own test-case text
+  (`py("im = im.resize(...) # scale-ok: ...")` inside a Python test script): the old substring waiver hid them, the new
+  parser correctly sees the marker inside a string. All 14 hand-checked: none is a real resize, so 0 real, 14 false
+  positives of the long-standing "rule text quoted inside a script" kind (the 4 / 11 old rows are the same shape). No
+  existing source relies on a bare waiver.
+- **Inline waiver lexing, review lows fixed 2026-10-05.** An inline `python -c "..."` script is lexed for its `#` comment
+  from a text where (1) the quotes escaped inside the shell string stay QUOTES for the Python lexer (a backslash-escaped one in
+  Bash; a backtick-escaped or doubled one in PowerShell, which `evaluate_shell` selects from the event's own tool name), so a
+  `# scale-ok: why` inside `s = \"...\"` is a string, not a comment and does not waive (it used to be blanked to spaces and read as
+  a comment); and (2) only the `-c` of a PYTHON command word opens the script (`inline_lex_text` walks `split_top_level`
+  segments; one that does not tokenize because of a PowerShell escape is read by its head), so `git log -c "x"; python -c "...
+  # scale-ok: why"` keeps its valid waiver and two `python -c` in one command each get theirs when they sit on separate lines (on one physical line a `#` waiver in one script also covers the other, since a waiver is line-granular; log-only, accepted). The call scan itself (which text
+  the resize regexes read) is unchanged. 22 new cases (Bash 9, PowerShell 9, comment-line 4); each has must-fire and
+  must-not-fire. A regression to the old lexer fails 8 of them. BARE_SECONDS (the bare-name timing budget) is now 1.0 s, the
+  quadratic version it guards against took 29 s and load noise has been timed at 0.43 s.
 - Not ready to enforce. The mechanics are sound (fail-open, ASCII, 0.3 s worst case, linear in the input), but the
   history has no real violation to prove precision on, the Python preview exemption is a heuristic with one
   measured miss, and the waiver convention is not yet in CLAUDE.md. Run log-only for a week of live client work
@@ -1075,8 +1105,12 @@ has a button", "Waiting popups get their Cancel late").
   unrelated class that has a button (or one that wraps text) is judged as one, so a button elsewhere in the file
   masks a button-less popup, and a second class's `wrap_text(` can make E4 claim a HUD window. File-level masking is
   the price of not parsing classes; it errs toward silence on the first and toward a log row on the second.
-- **Waiver**: `// popup-ok: <why>` on the line, or in the comment lines (up to 3) directly above it, for a file the
-  heuristics take for a popup and is not one. A busy / waiting popup is NOT waivable: the second clause gives it a
+- **Waiver**: `// popup-ok: <why>` on the line, or in the unbroken run of comment lines (up to 3) directly above it, for a
+  file the heuristics take for a popup and is not one. Parsed by the shared `hooklib/waiver.py` (sect. 30 "Waiver"): a real
+  `//` comment leading with `popup-ok:` and a non-blank reason; a bare marker, a blank reason, a marker inside a string
+  and `// not popup-ok:` no longer waive (2026-10-05). The scan upward used to skip over code lines (a waiver two lines up
+  with code between was honoured); it now stops at the first non-comment line, like P2 and A1. No existing self-test
+  expectation depended on the old skip. A busy / waiting popup is NOT waivable: the second clause gives it a
   Cancel after the delay, so it needs a button call too.
 - **Measured 2026-10-03 (log-only).** Census, all 230 current `src/client` `.h`/`.cpp` as whole-file Writes through
   the real module (0.54 s in all): P1d 2 files, both real by reading - `entering_dialog.cpp` (E4: the "entering the
@@ -1097,12 +1131,151 @@ has a button", "Waiting popups get their Cancel late").
   tree check at build time (the census script's logic, or `rg -L draw_kit_button` over files that name a popup
   base) would judge them on every build; a pre-commit hook would judge exactly the staged change. Either would make
   the hook a courtesy; the PM weighs it.
+- **Waiver parser change, measured 2026-10-05.** `popup-ok` now goes through the shared `hooklib/waiver.py` (see sect. 30
+  "Waiver"): a real `//` comment, `popup-ok:` leading, a non-blank reason; the scan up is the unbroken comment run (it used
+  to skip code lines). 17 new cases (empty and blank reason, trailing and above, marker in a string, `// not popup-ok:`,
+  a block comment, `//popup-ok:` accepted, a code line and a blank line between, a raw-string line that is not a comment,
+  and the P1k forms). Replay, same 6,613 calls before and after: P1d 0 -> 0, P1k 0 -> 0. Census of 410 `src` files:
+  0 -> 0; no `popup-ok` exists in `src` yet, so no source relied on a bare one.
+- **Waiver, review lows (2026-10-05).** A comment-only line for the run above now means "only comment tokens" (see sect. 30):
+  `/* x */ // popup-ok: why` waives and a block-comment line keeps the run; 6 new P1 cases. Replay and census unchanged.
 - Ready to enforce? **No.** The mechanics are sound (fail-open, ASCII, log-only, linear, timed), but there is no
   historical hit to prove precision on and E4 reads a sibling header, which is the most fitted of the four
   popup shapes. Run it log-only through the UI-remaster work (HB-0291), read the P1d rows, and enforce only after
   the user rules on it. Open for the user: (1) is P1k worth keeping, given it reads a key name and not the text; (2)
   should the waiting-popup delay get a named shared constant first, so a second rule (every `show_busy` caller uses
   it) has something to check.
+
+## 30. popups sit dead centre of the whole window - P2h, P2m, P2p, P2o (class c, log-only)
+
+User, 2026-10-05: "all popup/alert dialogs should sit in the exact center of the width and height of the window,
+regardless of UI content unless with reason, which no popups currently do today." Recorded in
+`coding_standards/ui-kit.md` sect. 14 ("Popups sit dead centre of the window", the last bullet of "Every popup has a
+button").
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (P1 is about buttons, C1-C21 style, W1-W5 the
+  workflow). The final on-screen position is a runtime fact (UI scale, the header art that rises above the panel, the
+  tab strip below it), so no write shows it. What a write to `src/client` does show is HOW a popup gets placed.
+  - **Checkable (P2h, P2m, P2p, P2o).** See below: placement against a view constant, hand-rolled centring math, a
+    normal-tier popup that never says it is one, and a popup that opts out of the centring.
+  - **Not checkable (d), left to a bridge pass.** That the popup's drawn box really is centred (the rect `hb_widgets`
+    reports against the window, at 4:3, 16:9 and 21:9, at UI 100% and 150%); which windows count as "popups" (a design
+    call: `stat_allocate_dialog` is a normal-tier prompt P1's classifier never recognised); whether a stated exception
+    is a good reason (the waiver comment is the reason, a human judges it).
+- **A runtime check and a build-time tree check fit better than a hook, and a git pre-commit hook only fits as well.**
+  The client agent landed the structural fix the same day (2026-10-05): `dialog::is_popup()` (true for the modal tier,
+  an override for a normal-tier alert) makes `dialog_manager` call `keep_centred` before every draw, which seats the box
+  with `dialog::center_in_window(ctx)`. A popup therefore needs no placement code, and the guarantee is the manager, not
+  a lint. What can still defeat it is code, which is all this rule watches. The test agent's bridge pass (open every
+  popup, read its rect, compare with the window centre) is the real proof; a build-time check (`rg` for `center_in(` with
+  a view token inside a file that holds a popup, and for `is_popup() ... return false`) would judge the whole tree on
+  every build, where a hook only judges what a write touches. A pre-commit hook judges exactly the staged change.
+- **Scope: a PROJECT hook.** Everything it reads is this repo's client (`dialog_view_height`, `center_in`,
+  `center_in_window`, `is_popup`, `dialog_tier`). Not a global candidate.
+- **Where it hangs: a NEW module, not a sub-check of P1.** `rules/write/p2_popup_centre.py`, registered with the write
+  action in `std_guard.py`; `settings.json` needs no change. P1 is "every popup has a button" and owns its own waiver
+  (`popup-ok`), message and ids; centring has a different waiver (`centre-ok`), different lines and a different reader
+  (placement calls, one `.h` virtual). The module REUSES P1's classifier (`p1_popup_buttons.popup_evidence`) so the two
+  rules agree on what a popup is, rather than copying it. Judged on the same Write/Edit/MultiEdit of `src/client`.
+- **Popup-shaped file**: P1's E1-E4 (notification base, modal tier, Esc/Enter/click dismissal, non-closable forced-choice
+  notice) OR a stem in `EXTRA_POPUP_STEMS` (`overlay`: the login and account message popup, which P1 stopped seeing once
+  it grew a button and a hit test).
+- **P2h**: in a popup file, a `center_in(<w>, <h>)` call (wrapped over up to 4 lines) whose arguments name a VIEW height
+  (`VIEW_HEIGHT_TOKENS`: `dialog_view_height`, `ui_view_height`, `480` - the view above the HUD, not the window), or the
+  same call on a popup this file spawned (`auto confirm = std::make_unique<confirm_dialog>(` then
+  `confirm->center_in(...)`, as `settings_dialog.cpp` did). Quiet when the line goes through `APPROVED_HELPER`. The ctor
+  placeholder `center_in(dialog_classic_view_width, ...)` is quiet while something else centres the popup: a helper call
+  in the file, a modal-tier popup (E1, E2: `is_popup()` defaults true), or a header that overrides `is_popup()` to true.
+- **P2m**: in a popup file, centring math against a view constant, `(ui_view_height - panel_height) / 2` or
+  `dialog_view_height / 2` (`HALVED_VIEW`), instead of the helper. Width math against the live `ui_width()` is quiet.
+- **P2p**: a normal-tier forced-choice popup (P1's E4 shape, constructor naming `dialog_tier::normal`) whose sibling
+  header does not override `is_popup()` to true - the manager only centres what says it is a popup, so this one would
+  stay wherever it was placed. Needs the header on disk; with none, quiet. A base-class constructor that passes the
+  tier as a variable (`dialog.cpp`'s own) is not judged: the first cut fired on it, and requiring the literal tier
+  removed it.
+- **P2o**: any changed line of a `.h` or `.cpp` under `src/client` that overrides `is_popup()` to return false
+  (one-liner or Allman body) - a window opting out of the centring. The user's rule allows an exception "with reason";
+  the reason is the waiver comment.
+- **Reporting.** Only what the write changes (a new file, or a touched line), like P1. P2h, P2m and P2p need the whole
+  `.cpp` (an Edit that cannot be applied to the file on disk is a snippet and stays quiet); P2o is line-local and also
+  judges an Edit snippet and a header.
+- **The two names to set.** `APPROVED_HELPER` (`center_in_window`) and `MANAGER_FLAG` (`is_popup`) are single constants
+  at the top of the module. The helper did not exist when this was staged; the client landed it with exactly this name
+  while the rule was being built, so nothing needs changing today. If the client renames either, the PM changes the one
+  line (the messages and every regex are built from it, and the self-test table follows it).
+- **Waiver** (the ONE parser, `hooklib/waiver.py`, shared by P1 `popup-ok`, P2 `centre-ok` and A1 `scale-ok`, 2026-10-05):
+  `// centre-ok: <why>` - a REAL line-comment token (`//` in C++, `#` in Python; lexed with the rules' own tokenizers, so
+  a `//` line inside a string, a multi-line raw string or a block comment is not a comment) whose leading text after the
+  leader, optional blanks allowed, is `centre-ok:` followed by a non-blank reason. It covers the reported line (a trailing
+  comment) or the unbroken run of comment-only lines (up to 3) directly above it; the scan up stops at the first line
+  that is not a comment (a code line or a blank line breaks it), so a waiver cannot reach across code. A bare
+  `// centre-ok:`, one followed by blanks, `// not centre-ok: x`, `/// centre-ok:` and `/* centre-ok: x */` are not waivers.
+  Fixed 2026-10-05: a `// centre-ok: why` line INSIDE a multi-line raw string used to waive a placement directly below
+  it, and a real trailing waiver after a raw string that closes on the placement line was ignored. The lexer is built
+  lazily and only when the file holds the marker text at all, so a file with no waiver costs nothing.
+  Low findings fixed 2026-10-05: a line made only of comment tokens is a comment line for the run above (`/* x */ // centre-ok:
+  why` waives; a `/* note */` line or the inner lines of a multi-line block comment keep the run going without carrying the
+  marker; a code line, a string line or a blank line still breaks it). The run limit `WAIVER_COMMENT_LINES` (3) is defined once,
+  in `hooklib/waiver.py`, and the three per-rule `waivers_for` wrappers are one `waiver.for_source(src, MARKER)`. The module
+  carries its own cases (43: the table above, the run limit, the cache, the lazy lexing, a 200k-line text), registered with the
+  `--self-test` collector.
+- **`is_popup` spellings.** `FLAG_HEAD` accepts `const`, an optional `noexcept`, and `override` and / or `final` in
+  either order (`const noexcept override`, `const override final`, `const final`), one line or an Allman body. A header
+  is read with comments stripped, so a commented-out `// bool is_popup() const override { return true; }` or a
+  `/* ... */` one does not count as opted in.
+- **Long lines.** A line over `LINE_MAX_CHARS` (2000) is skipped by every check (generated data, a minified blob): the
+  regexes were quadratic on it (one 80 KB line took 1.2 s; 0.013 s now, and the self-test times it). A placement or an
+  `is_popup` override hidden on such a line is not reported.
+- **Known limits.** (1) The classifier misses a popup that is neither a P1 shape nor in `EXTRA_POPUP_STEMS`: at HEAD,
+  `stat_allocate_dialog.cpp` (a normal-tier prompt placed with `dialog_view_height`) was NOT reported; the manager now
+  centres it through its own `is_popup()` override. Add a stem or a P1 shape if more of these appear. (2) A hand-rolled
+  centre that uses a local such as `view_h` instead of one of the view constants is invisible to P2m. (3) P1's file-level
+  masking carries over: a popup and an unrelated class in one `.cpp` are judged as one file. (4) A header is only read
+  for `is_popup` (sibling of a `.cpp`) and for P2o; a popup built wholly in a header is not judged. (5) Placements and
+  centring spellings it does not see: `set_position(...)` with its own arithmetic, a direct `m_panel.x` / `m_panel.y`
+  assignment, halving with `* 0.5f` or `>> 1`, centring math wrapped over two lines (P2m reads one line; only
+  `center_in` calls are joined across lines), and a `.hpp` or `.cc` file (only `.cpp` and `.h` are judged, as in P1).
+- **Measured 2026-10-05 (log-only).**
+  - **Census, the committed tree (git HEAD, before the client's centring change)**: 234 `src/client` `.h`/`.cpp` as
+    whole-file Writes with their HEAD sibling headers, through the real module (1.5 s in all): 12 hits in 9 files -
+    P2h 9 (`connection_lost`, `drop_confirm`, `entering` x2, `quantity`, `resurrect_offer`, `revive`, `settings_dialog`
+    spawning its confirm, `shop_confirm`), P2m 1 (`overlay.cpp:31`, `(ui_view_width - panel_width) / 2, (ui_view_height -
+    panel_height) / 2`), P2p 2 (`entering_dialog`, `revive_dialog`: normal-tier, no `is_popup`), P2o 0. All 12 real by
+    reading, 0 false positives. That is every popup the user means ("no popups currently do today").
+  - **Census, the working tree after the client's change** (104 `.cpp`, 132 `.h`): 0 hits. Every popup placement is
+    gone or goes through the manager, which is the expected result and the fix landing.
+  - **Replay**, `--pre-move`, 6,590 Write/Edit calls (re-run 2026-10-05 after the review fixes; the same 3 hits as the 6,572-call first run), 3,196 C++ under `src/`: P2h 2 calls in 2 files
+    (`connection_lost_dialog.cpp` 2026-09-30, `entering_dialog.cpp` 2026-10-04), P2m 1 (`overlay.cpp` 2026-10-04), P2p 0,
+    P2o 0; all 3 real, 0 false positives of 3. Every hit is a whole-file Write: the 0 Edit hits are the same snippet
+    blindness as P1 (an Edit is judged only against the disk).
+  - **Live**: a Write touching `connection_lost_dialog.cpp:35` logged one log-only `P2h` row, printed nothing, 5 ms in
+    the rule, 138 ms wall median including interpreter start-up (7 runs, min 133, max 141).
+  - **Self-test**: 948 cases, 0 failures (103 new: 83 table cases with every id having must-fire and must-not-fire cases,
+    the waiver reason, adjacency and string cases, the `noexcept` / `final` / commented-out header cases, a skipped long line,
+    the Windows-path entry, a Read, an Edit snippet, the on-disk touched / untouched / fixed lines and the sibling header,
+    the log line and deny path, a 100k-line file, an over-cap file, an unclosed call, one 80 KB line (0.5 s budget), 20k placements and
+    20k `is_popup` lines timed under 2 s). A mutated table entry and a regressed waiver regex are both caught.
+  - The first cut flagged the ctor placeholder `center_in(dialog_classic_view_width, ...)` (6 of its 15 census hits) and
+    `dialog.cpp`'s base constructor (P2p); both were removed by the placeholder exemption and the literal-tier requirement.
+- **Waiver parser change, measured 2026-10-05.** The raw-string cases and the `// not centre-ok:` case from the review
+  are fixed by moving P2 onto the shared `hooklib/waiver.py` (the "Waiver" bullet above). 9 new cases: a `// centre-ok: why`
+  line inside a multi-line raw string above a placement fires, a real trailing waiver after a raw string that closes on the
+  placement line is honoured, `// not centre-ok:` and `/// centre-ok:` and a block-comment marker fire, `//centre-ok: why`
+  and `//   centre-ok:   why` are honoured. Replay, same 6,613 calls before and after: P2h 2, P2m 1, P2p 0, P2o 0 -> unchanged;
+  census 0 -> 0.
+- **Waiver, review lows (2026-10-05).** Same comment-only-line rule (sect. 30 "Waiver"); 4 new P2 cases. Replay and census unchanged.
+- Ready to enforce? **No.** The mechanics are sound (fail-open, ASCII, log-only, linear, timed) and the census is clean
+  (0 false positives of 15 across census and replay), but the structural fix (the manager) now centres every popup, so a
+  placement rule adds little, the sample is small, and the classifier is blind to prompts it was not built for. If the
+  user wants it to bind: P2o and the non-placeholder P2h are the safest to enforce (a stated reason is one comment away
+  through `centre-ok`); P2m and P2p lean on the classifier and a sibling header. Run it log-only through the UI work
+  (HB-0291), read the rows, and add the bridge centring check beside it. Open for the user: (1) is the bridge pass (rect
+  against the window centre, three aspect ratios, two UI scales) to be a standing test-agent check; (2) should P2 take
+  over `EXTRA_POPUP_STEMS` from a shared popup list once P1 gains one.
+- **A doc pointer to add at install (not done here, outside the stage):** the `ui-kit.md` sect. 14 bullet "Popups sit
+  dead centre of the window" can end with "Hook P2 (log-only, `.claude/hooks/RULES.md` sect. 30) flags a popup placed
+  against the view height, hand-rolled centring, a normal-tier popup with no `is_popup()` override, and an `is_popup()`
+  opt-out; `// centre-ok: <why>` marks a stated exception."
 
 ## install, 2026-09-28
 

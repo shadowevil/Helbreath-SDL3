@@ -6,12 +6,11 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "tooling",
-    "cleanup"
+    "tooling"
   ],
   "author": "client",
   "created": "2026-09-30T20:02:00Z",
-  "updated": "2026-09-30T20:02:00Z",
+  "updated": "2026-10-05T00:04:53Z",
   "links": {
     "commits": [],
     "files": [

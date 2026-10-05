@@ -47,6 +47,13 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
   screen the wait started from (character select or login). The delay is one constant (5 s, user 2026-10-03), never per-popup literals.
 - Hook P1 (log-only, `.claude/hooks/RULES.md` sect. 29) flags a popup-shaped `src/client` file with no button draw
   (P1d) and an Esc/any-key prompt lang key (P1k); `// popup-ok: <why>` marks a file that only looks like a popup.
+- **Popups sit dead centre of the window** (user rule, 2026-10-05: "all popup/alert dialogs should sit in the exact
+  center of the width and height of the window, regardless of UI content unless with reason, which no popups
+  currently do today."). Centre on the whole window's width AND height, never on the view above the HUD band or
+  the 640x480 classic view; the HUD, action bar and open windows do not shift it. An exception needs a stated reason
+  in a comment at the placement call (none exists today). Placement goes through `dialog::center_in_window`; a popup
+  says so with `is_popup()` and the dialog manager keeps it centred. Hook P2 (log-only, `.claude/hooks/RULES.md`
+  sect. 30) flags view-height placement and hand-rolled centring in a popup; `// centre-ok: <why>` marks an exception.
 
 ### Shared resources
 

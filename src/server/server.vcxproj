@@ -56,6 +56,7 @@
     <ClCompile Include="creature_service.cpp" />
     <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
+    <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="leveling.cpp" />
     <ClCompile Include="main.cpp" />
@@ -85,6 +86,7 @@
     <ClInclude Include="creature_service.h" />
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
+    <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />

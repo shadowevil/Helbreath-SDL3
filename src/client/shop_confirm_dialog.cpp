@@ -22,7 +22,6 @@ namespace hb::client
 		  m_on_result(std::move(on_result))
 	{
 		set_size(content_w, m_content_h); // a placeholder; on_open fits the panel to its content
-		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	bool shop_confirm_dialog::has_item_box() const
@@ -48,7 +47,6 @@ namespace hb::client
 		h += btn_h + pad; // the button row + bottom pad
 		m_content_h = h;
 		set_content_size(content_w, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
 	int shop_confirm_dialog::page_content_height(int /*page*/) const

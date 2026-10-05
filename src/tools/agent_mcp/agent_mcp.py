@@ -26,9 +26,17 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import threading
 import time
+
+try:
+	# Optional: only the hb_screenshot scale / region / format options need it. Everything else, and a
+	# plain capture, stays stdlib-only.
+	from PIL import Image
+except ImportError:
+	Image = None
 
 # --- configuration -----------------------------------------------------------------------------
 
@@ -65,6 +73,10 @@ WAIT_FOR_SLACK_SECONDS = 5.0
 # The client rejects more than this outright; enforced here too so the error names the cap.
 WAIT_FOR_MAX_CONDITIONS = 16
 
+# hb_wait_for lists this many of the MOST RECENT trail events by default; `trail` overrides (true = all,
+# false = none, N = last N). A since:0 wait used to return the whole journal (596 lines, HB-0125).
+WAIT_FOR_TRAIL_DEFAULT = 10
+
 # --- journal streaming ---------------------------------------------------------------------------
 # The pump polls the client's journal on this interval and republishes what it finds as MCP
 # notifications. This is the ONE place polling remains, and it is the right place for it: the client
@@ -97,6 +109,28 @@ def screenshot_dir():
 	here = os.path.abspath(__file__)
 	repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(here))))
 	return os.path.join(repo_root, "build", "screenshots")
+
+# One hb_batch / hb_parallel call attaches at most this many screenshot images (HB-0119); a step past
+# the cap still saves its file and says so. Images are the expensive part of a reply.
+BATCH_MAX_IMAGES = 4
+
+# hb_probe's compact reply drops these `detail` blocks (each is dozens of values a probe rarely needs);
+# `full:true` returns everything. A tile_blocking block keeps its flags and loses an empty `objects` list.
+PROBE_VERBOSE_KEYS = ("bubble", "teleport_smoke", "minimap_view", "walk_behind", "ground_fields")
+
+# hb_screenshot: JPEG quality for format jpg, the smallest scale a downscale may take, the formats it
+# writes, and the prefix of the raw capture the client writes (Pillow derives the requested file from it).
+SCREENSHOT_JPEG_QUALITY = 85
+SCREENSHOT_MIN_SCALE = 0.05
+SCREENSHOT_FORMATS = {"png": ("png", "image/png"), "jpg": ("jpg", "image/jpeg"), "jpeg": ("jpg", "image/jpeg")}
+SCREENSHOT_RAW_PREFIX = ".raw_"
+
+
+def repo_root():
+	"""The repository root: agent_mcp.py -> agent_mcp -> tools -> src -> <root>."""
+	here = os.path.abspath(__file__)
+	return os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(here))))
+
 
 # MCP protocol version we implement; we echo the client's requested version when it sends one.
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
@@ -786,7 +820,10 @@ TOOLS = [
 		               "the name, click password, hb_set_text the password, hb_key enter, hb_wait_for "
 		               "{conditions:[{state:screen,equals:character_select_screen}],timeout_ms:10000}, click the "
 		               "slot, click Start, hb_wait_for {conditions:[{state:screen,equals:in_game_screen}],timeout_ms:10000}. Cannot nest, and cannot carry the streaming or "
-		               "subscription tools (those are session state, not actions). MULTI-CLIENT: a batch runs "
+		               "subscription tools (those are session state, not actions). A screenshot step returns its IMAGE "
+		               "inline (at most 4 per batch; later ones are still saved, and the step says so), so "
+		               "'look, act, look' is one call; hb_flow is batchable too (one tile step, then a "
+		               "screenshot, in one call). MULTI-CLIENT: a batch runs "
 		               "against ONE client - the batch's own 'client', else the default - and a step may name a "
 		               "different 'client' to interleave several. Steps still run STRICTLY IN ORDER, one at a "
 		               "time, so a batch spanning clients is a sequence, never simultaneous and never atomic: "
@@ -863,9 +900,12 @@ TOOLS = [
 		               "which is usually how you tell them apart; 'discover' - scan the default port and the "
 		               "seven above it, register whatever answers, and drop auto-registered entries that no "
 		               "longer do; 'register' {port, client?} - add one by hand (the handle defaults to c1..c8 "
-		               "by port); 'forget' {client}; 'default' {client} - which client an omitted selector "
-		               "means. With exactly one client registered nothing needs a selector at all, which is "
-		               "the single-client case unchanged.",
+		               "by port; a port another handle already holds, or that something else is connected "
+		               "to, is named in the reply); 'forget' {client}; 'default' {client} - which client an "
+		               "omitted selector means. Forgetting or discovering the last client leaves NOTHING "
+		               "registered (no stale c1 comes back); register one to continue. With exactly one "
+		               "client registered nothing needs a selector at all, which is the single-client case "
+		               "unchanged.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -889,7 +929,10 @@ TOOLS = [
 		"description": "Read the live client state: which screen is active (e.g. login_screen, in_game_screen), "
 		               "whether a fade transition is in flight, cursor visibility, and the tracked mouse position. "
 		               "In the world it also reports character (the character name) and object_id; both are "
-		               "absent on a menu screen, so they identify which character a client is playing.",
+		               "absent on a menu screen, so they identify which character a client is playing. In the "
+		               "world it also carries spawned (the first world frame has run, so a probe is meaningful), "
+		               "sky_time01, map {id, name, light, weather}, map_id (flat, for a wait_for condition), "
+		               "modal_open and windows[] (the open dialogs).",
 		"inputSchema": {"type": "object", "properties": {}},
 	},
 	{
@@ -899,13 +942,19 @@ TOOLS = [
 		               "ui_width, and in-world the world tile, the picked entity_id (creature_id only when it is "
 		               "not a player), attackability ("
 		               "attackable), the player's tile/stance, and HUD/stance-button hit-tests. Use to verify "
-		               "coordinate translation and to aim clicks precisely.",
+		               "coordinate translation and to aim clicks precisely. The reply is COMPACT: one JSON "
+		               "line without the verbose blocks (bubble, teleport_smoke, minimap_view, walk_behind, "
+		               "ground_fields) and without the client's frame-time report; full:true returns every "
+		               "block, frame_times:true the frame-time report. A point a window, modal, bar or map "
+		               "takes from the world adds a COVERED line (the probe's front / covered_by).",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"x": {"type": "integer"},
 				"y": {"type": "integer"},
 				"space": {"type": "string", "enum": ["logical", "window"], "description": "coordinate space of x,y (default logical)"},
+				"frame_times": {"type": "boolean", "description": "include the client's frame-time report (default false)"},
+				"full": {"type": "boolean", "description": "include the verbose detail blocks too (default false)"},
 			},
 			"required": ["x", "y"],
 		},
@@ -927,12 +976,29 @@ TOOLS = [
 	},
 	{
 		"name": "hb_screenshot",
-		"description": "Capture the current client frame: returns it as a PNG image AND auto-saves it under "
-		               "build/screenshots. Pass an optional 'name' to label the file (else a timestamp is used).",
+		"description": "Capture the current client frame: returns it as an image AND auto-saves it under "
+		               "build/screenshots (a full 1920x1080 PNG is 4-6 MB against a 20 MB folder cap, so crop "
+		               "or shrink what you keep). Options: 'name' labels the file (else a timestamp); 'path' "
+		               "saves to exactly that file (relative = under build/screenshots, absolute must be inside "
+		               "the repo; an existing file is overwritten); 'region' {x,y,w,h} crops the capture in "
+		               "OUTPUT pixels (the same pixels a space:'window' click uses); 'scale' (0.05-1) shrinks "
+		               "it with a Lanczos filter, after the crop; 'format' png (default) or jpg; 'quality' "
+		               "1-95 for jpg (default 85); 'inline' false saves without returning the image. "
+		               "region / scale / format / quality need the Pillow package on the MCP host: without "
+		               "it they return an error and a plain capture still works.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"name": {"type": "string", "description": "optional filename stem (no extension); default is a timestamp"},
+				"path": {"type": "string", "description": "exact file to save (png / jpg / jpeg extension); "
+				                                          "relative = under build/screenshots"},
+				"region": {"type": "object", "description": "crop box in output pixels: {x, y, w, h}",
+				           "properties": {"x": {"type": "integer"}, "y": {"type": "integer"},
+				                          "w": {"type": "integer"}, "h": {"type": "integer"}}},
+				"scale": {"type": "number", "description": "0.05-1; Lanczos downscale applied after the crop"},
+				"format": {"type": "string", "enum": ["png", "jpg"], "description": "default png"},
+				"quality": {"type": "integer", "description": "jpg quality 1-95 (default 85)"},
+				"inline": {"type": "boolean", "description": "return the image in the reply (default true)"},
 			},
 		},
 	},
@@ -1115,7 +1181,9 @@ TOOLS = [
 		               "already true returns at once); a STATE condition {state, equals} matches the live value "
 		               "hb_get_state would report, e.g. {\"state\":\"screen\",\"equals\":\"in_game_screen\"}. A "
 		               "timeout is a normal outcome, not an error - satisfied:false with the events seen meanwhile, "
-		               "which is how you verify something did NOT happen. Use this instead of hb_wait + poll.",
+		               "which is how you verify something did NOT happen. Use this instead of hb_wait + poll. The reply lists "
+		               "only the last 10 events of the trail by default (the event that fired is always shown); "
+		               "'trail' widens it (true = every event, N = the last N) or silences it (false).",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1129,6 +1197,8 @@ TOOLS = [
 				"since": {"type": "integer",
 				          "description": "seq to start the reply's trail from (e.g. a newest_seq from "
 				                         "hb_journal_drain, plus one); omit to start at the wait itself"},
+				"trail": {"description": "trail events to list: false = none, true = all, an integer N = the "
+				                         "last N (default 10)"},
 			},
 			"required": ["conditions", "timeout_ms"],
 		},
@@ -1143,9 +1213,12 @@ TOOLS = [
 		               "never hide an event from the next one, so there is no cursor to carry. To see what an "
 		               "action produced, note the header's newest_seq first and read with after_seq set to "
 		               "it. To page older, pass the reply's older_before_seq as before_seq. Events cover state "
-		               "deltas (movement, stats, stance, map, entities), audio and visual events (sound "
-		               "triggers, damage numbers, effects), world-socket packets by type, UI events (screens, "
-		               "dialogs, buttons), chat.message (chat_send, chat_line, say_message, say_dropped, "
+		               "deltas (movement, stats, stance, map incl. weather_changed, entities; per-entity "
+		               "entity_moved / entity_stopped are on state.entity.motion), audio and visual events "
+		               "(sound triggers, music_start / music_stop, damage numbers, effects), world-socket "
+		               "packets by type, UI events (screens, dialogs - window_closed's via is close, dismissed "
+		               "or esc - buttons, and ui.window/click_consumed {x,y,button,kind,owner} for a click a "
+		               "window, modal, bar or map took from the world), chat.message (chat_send, chat_line, say_message, say_dropped, "
 		               "say_anchor, picker_open/filter/insert/close, chat_resize) and the diagnostic channels "
 		               "client.warnings / client.errors / net.errors (net.warnings is declared but silent). "
 		               "Packet events cover the WORLD socket only, so login and character-select traffic does "
@@ -1204,7 +1277,8 @@ TOOLS = [
 	{
 		"name": "hb_subscribe",
 		"description": "Choose which events reach you while streaming: pick channels and grep them. Observational "
-		               "channels are state.player, state.map, state.entity, audio.sound, visual.damage, "
+		               "channels are state.player, state.map, state.entity (state.entity.motion is its "
+		               "entity_moved / entity_stopped half; 'state.entity' takes both), audio.sound, visual.damage, "
 		               "visual.effect, net.packet, chat.message, ui.screen, ui.window, ui.button; DIAGNOSTIC "
 		               "channels are client.warnings, client.errors, net.warnings, net.errors - so "
 		               "['client.errors','net.errors'] is a standing watch on everything that goes wrong, and "
@@ -1289,8 +1363,13 @@ TOOLS = [
 		               "hb_driver identity JSON under working/, made with `hb_flow.py identity-new`; the password "
 		               "never appears in a reply), select / enter (name), switch, logout, player_tile, step "
 		               "(direction n..nw), click_tile (x, y), time_entry (Start -> first confirmed move, from "
-		               "character select), wait_screen (screen). Launch/stop and the guarded position write are "
-		               "library/CLI only. Blocks until the flow ends; returns its result as JSON.",
+		               "character select), wait_screen (screen). Flow names take underscores or hyphens "
+		               "(click_tile / click-tile). Arguments are TOP-LEVEL and checked per flow: a key the flow "
+		               "does not take (an 'args' wrapper, 'object_id') is an error naming the keys it does. "
+		               "click_tile / step follow the walk until it ends and report arrived, ended (arrived / "
+		               "stopped / timeout), player_tile, last_move_to, moves and tiles_short; a no_answer "
+		               "carries a hint. Batchable (inside hb_batch). Launch/stop and the guarded position "
+		               "write are library/CLI only. Blocks until the flow ends; returns its result as JSON.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
@@ -1309,6 +1388,8 @@ TOOLS = [
 				"capture_logs": {"type": "boolean", "description": "time_entry: read the server/client logs "
 				                                                   "(default true)"},
 				"timeout_s": {"type": "number", "description": "per-step timeout (default 20)"},
+				"recalibrate": {"type": "boolean", "description": "player_tile / step / click_tile: re-measure "
+				                                                  "the view first (after a camera zoom)"},
 			},
 			"required": ["flow"],
 		},
@@ -1517,9 +1598,26 @@ def format_journal(result):
 	return "\n".join(lines)
 
 
-def format_wait_for(result):
+def trail_limit(arguments):
+	"""hb_wait_for's `trail` argument as a row limit: None = every event, 0 = none, N = the last N.
+	Omitted means WAIT_FOR_TRAIL_DEFAULT. Raises ValueError (naming the accepted forms) on anything else."""
+	raw = arguments.get("trail")
+	if raw is None:
+		return WAIT_FOR_TRAIL_DEFAULT
+	if raw is True:
+		return None
+	if raw is False:
+		return 0
+	if isinstance(raw, int) and raw >= 0:
+		return raw
+	raise ValueError("'trail' must be true (every event), false (none) or a non-negative integer (the last N); "
+	                 "got {!r}".format(raw))
+
+
+def format_wait_for(result, trail=WAIT_FOR_TRAIL_DEFAULT):
 	"""Render a wait. States the outcome first - a timeout is a legitimate answer, so it must not
-	read like a failure."""
+	read like a failure. `trail` limits the listed events to the last N (None = all, 0 = none): a wait
+	that started at since:0 would otherwise list the whole journal (HB-0125)."""
 	events = result.get("events") or []
 	lines = []
 	if result.get("satisfied"):
@@ -1545,7 +1643,15 @@ def format_wait_for(result):
 	if result.get("truncated"):
 		lines.append("MORE PENDING: the trail was truncated - hb_journal_drain {{after_seq: {}}} for the rest."
 		             .format(int(result.get("cursor") or 1) - 1))
-	lines.extend(format_event(event) for event in events)
+	shown = events if trail is None else (events[-trail:] if trail else [])
+	if len(shown) < len(events):
+		if shown:
+			lines.append("trail: the last {} of {} event(s) - trail:true lists every one, trail:false none".format(
+				len(shown), len(events)))
+		else:
+			lines.append("trail: not listed (trail:false) - trail:true or a number lists the {} event(s)".format(
+				len(events)))
+	lines.extend(format_event(event) for event in shown)
 	return "\n".join(lines)
 
 
@@ -1579,8 +1685,40 @@ def format_widgets(result):
 		# from the list - it is flagged, and hb_click_widget refuses it rather than clicking nothing.
 		if not widget.get("enabled", True):
 			row += "  [DISABLED]"
+		# Another surface takes a click at its centre (HB-0122); hb_click_widget refuses it too.
+		if widget.get("covered_by"):
+			row += "  [COVERED by {}]".format(widget["covered_by"])
 		lines.append(row)
 	return "\n".join(lines)
+
+
+def compact_probe(result):
+	"""A probe reply without the verbose blocks: (compact result, names of what was left out)."""
+	detail = result.get("detail")
+	if not isinstance(detail, dict):
+		return result, []
+	left_out = [key for key in PROBE_VERBOSE_KEYS if key in detail]
+	trimmed = {key: value for key, value in detail.items() if key not in PROBE_VERBOSE_KEYS}
+	for key in [key for key, value in trimmed.items() if key.startswith("illusion_") and value is False]:
+		del trimmed[key]
+	blocking = trimmed.get("tile_blocking")
+	if isinstance(blocking, dict):
+		trimmed["tile_blocking"] = {key: value for key, value in blocking.items()
+		                            if not (key == "objects" and not value) and not (key == "object_count" and not value)}
+	compact = dict(result)
+	compact["detail"] = trimmed
+	return compact, left_out
+
+
+def format_consumed(result):
+	""" ' -> consumed by <kind> <owner>' from a click reply's `consumed_by` {kind, owner} (what took the
+	click: world, screen, window, modal, minimap, big_map, action_bar, npc_bar, shop_lock, dead, widget);
+	'' when the client does not report it (an older build) or the reply is not a dict."""
+	taken = result.get("consumed_by") if isinstance(result, dict) else None
+	if not isinstance(taken, dict) or not taken.get("kind"):
+		return ""
+	owner = taken.get("owner")
+	return " -> consumed by {}{}".format(taken["kind"], " " + str(owner) if owner else "")
 
 
 def with_space(arguments, args):
@@ -1588,6 +1726,211 @@ def with_space(arguments, args):
 	if arguments.get("space"):
 		args["space"] = str(arguments["space"])
 	return args
+
+
+# --- hb_screenshot options ---------------------------------------------------------------------------
+# The client always writes a full-output PNG. region / scale / jpg are done HERE with Pillow, an
+# OPTIONAL import (the rest of this server is stdlib-only): the raw capture is processed into the
+# requested file and then removed, so the 20 MB screenshots folder only ever holds what was asked for.
+
+
+def pillow_problem(what):
+	return ("hb_screenshot {} needs the Pillow package on the MCP host (pip install pillow), which is not "
+	        "installed. A plain capture - no region / scale / format / quality - still works.".format(what))
+
+
+def lanczos_filter():
+	"""Lanczos, the sharp resample the art-scaling rule asks for (never plain linear)."""
+	return getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+
+
+def parse_screenshot_options(arguments):
+	"""Validate hb_screenshot's arguments without capturing anything. Returns (options, error text)."""
+	options = {"path": None, "region": None, "scale": None, "format": "png", "quality": None, "inline": True,
+	           "processed": False}
+	path_format = None
+	path = arguments.get("path")
+	if path is not None:
+		path = str(path).strip()
+		if not path:
+			return None, "hb_screenshot 'path' is empty"
+		if str(arguments.get("name") or "").strip():
+			return None, "hb_screenshot takes 'name' or 'path', not both"
+		extension = os.path.splitext(path)[1].lower().lstrip(".")
+		if extension not in SCREENSHOT_FORMATS:
+			return None, "hb_screenshot 'path' needs a .png, .jpg or .jpeg extension (got {!r})".format(path)
+		options["path"] = path
+		path_format = SCREENSHOT_FORMATS[extension][0]
+	requested = arguments.get("format")
+	if requested is not None:
+		key = str(requested).strip().lower()
+		if key not in SCREENSHOT_FORMATS:
+			return None, "hb_screenshot 'format' must be png or jpg (got {!r})".format(requested)
+		if path_format and SCREENSHOT_FORMATS[key][0] != path_format:
+			return None, "hb_screenshot 'format' {} disagrees with the extension of 'path'".format(key)
+		options["format"] = SCREENSHOT_FORMATS[key][0]
+	elif path_format:
+		options["format"] = path_format
+
+	region = arguments.get("region")
+	if region is not None:
+		if isinstance(region, dict) and all(key in region for key in ("x", "y", "w", "h")):
+			values = [region[key] for key in ("x", "y", "w", "h")]
+		elif isinstance(region, (list, tuple)) and len(region) == 4:
+			values = list(region)
+		else:
+			return None, "hb_screenshot 'region' must be {x, y, w, h} in output pixels"
+		try:
+			x, y, w, h = (int(value) for value in values)
+		except (TypeError, ValueError):
+			return None, "hb_screenshot 'region' values must be integers"
+		if w <= 0 or h <= 0 or x < 0 or y < 0:
+			return None, "hb_screenshot 'region' needs x, y >= 0 and w, h > 0"
+		options["region"] = (x, y, w, h)
+
+	scale = arguments.get("scale")
+	if scale is not None:
+		try:
+			scale = float(scale)
+		except (TypeError, ValueError):
+			return None, "hb_screenshot 'scale' must be a number"
+		if not (SCREENSHOT_MIN_SCALE <= scale <= 1.0):
+			return None, "hb_screenshot 'scale' must be {:g}..1 (a Lanczos DOWNscale; got {:g})".format(
+				SCREENSHOT_MIN_SCALE, scale)
+		if scale < 1.0:
+			options["scale"] = scale
+
+	quality = arguments.get("quality")
+	if quality is not None:
+		if options["format"] != "jpg":
+			return None, "hb_screenshot 'quality' applies to format jpg only"
+		try:
+			quality = int(quality)
+		except (TypeError, ValueError):
+			return None, "hb_screenshot 'quality' must be an integer 1-95"
+		if not (1 <= quality <= 95):
+			return None, "hb_screenshot 'quality' must be 1-95 (got {})".format(quality)
+		options["quality"] = quality
+
+	if arguments.get("inline") is not None:
+		options["inline"] = bool(arguments["inline"])
+
+	needs = [label for label, wanted in (("region", options["region"]), ("scale", options["scale"]),
+	                                     ("format jpg", options["format"] == "jpg")) if wanted]
+	options["processed"] = bool(needs)
+	if needs and Image is None:
+		return None, pillow_problem(" / ".join(needs))
+	return options, None
+
+
+def inside_any(path, roots):
+	"""True when `path` resolves inside one of `roots` (case-folded: Windows paths)."""
+	candidate = os.path.normcase(os.path.abspath(path))
+	for root in roots:
+		base = os.path.normcase(os.path.abspath(root))
+		if candidate == base or candidate.startswith(base + os.sep):
+			return True
+	return False
+
+
+def process_capture(raw_path, out_path, options):
+	"""Crop, Lanczos-shrink and re-encode a raw PNG capture into `out_path`. Returns (summary, error)."""
+	try:
+		with Image.open(raw_path) as opened:
+			picture = opened.copy()
+	except (OSError, ValueError) as error:
+		return None, "could not read the capture to process it: {}".format(error)
+	full = picture.size
+	if options["region"]:
+		x, y, w, h = options["region"]
+		if x + w > full[0] or y + h > full[1]:
+			return None, "hb_screenshot region {{x:{}, y:{}, w:{}, h:{}}} lies outside the {}x{} capture".format(
+				x, y, w, h, full[0], full[1])
+		picture = picture.crop((x, y, x + w, y + h))
+	cropped = picture.size
+	if options["scale"]:
+		picture = picture.resize((max(1, int(round(cropped[0] * options["scale"]))),
+		                          max(1, int(round(cropped[1] * options["scale"])))), lanczos_filter())
+	try:
+		if options["format"] == "jpg":
+			picture.convert("RGB").save(out_path, "JPEG", quality=options["quality"] or SCREENSHOT_JPEG_QUALITY,
+			                            optimize=True)
+		else:
+			picture.save(out_path, "PNG")
+	except (OSError, ValueError) as error:
+		return None, "could not write {}: {}".format(out_path, error)
+	return "{}x{} -> {}x{} {}, {:.0f} KB".format(
+		full[0], full[1], picture.size[0], picture.size[1], options["format"],
+		os.path.getsize(out_path) / 1024.0), None
+
+
+def capture_screenshot(target, arguments):
+	"""hb_screenshot: capture, optionally crop / shrink / re-encode, save, and return the image."""
+	options, problem = parse_screenshot_options(arguments)
+	if problem:
+		return tool_error(problem)
+	shot_dir = os.path.abspath(screenshot_dir())
+	extension = options["format"]
+	mime_type = SCREENSHOT_FORMATS[extension][1]
+	if options["path"]:
+		# An explicit path is honoured exactly (an existing file is replaced), but only inside the repo
+		# or the screenshots folder: this process must not become a way to write anywhere on the disk.
+		shot_path = os.path.normpath(options["path"] if os.path.isabs(options["path"])
+		                             else os.path.join(shot_dir, options["path"]))
+		if not inside_any(shot_path, [repo_root(), shot_dir]):
+			return tool_error("hb_screenshot 'path' must be inside the repo or {} (got {})".format(shot_dir, shot_path))
+	else:
+		requested = str(arguments.get("name", "")).strip()
+		stem = "".join(ch for ch in requested if ch.isalnum() or ch in ("_", "-")) or time.strftime("shot_%Y%m%d_%H%M%S")
+		# With several clients the handle goes IN THE FILENAME. Two clients captured in the same
+		# second otherwise differ only by a "_1" suffix, and a shot you cannot attribute to a client
+		# is evidence of nothing - never mind that they can come up at different window sizes.
+		if REGISTRY.count() > 1:
+			stem = "{}_{}".format(stem, target.handle)
+		shot_path = os.path.join(shot_dir, "{}.{}".format(stem, extension))
+		suffix = 1
+		while os.path.exists(shot_path):  # never clobber an existing capture (same second / same name)
+			shot_path = os.path.join(shot_dir, "{}_{}.{}".format(stem, suffix, extension))
+			suffix += 1
+	# the client writes the PNG to an absolute path we hand it (stbi_write_png does NOT create parent
+	# dirs, so we make the folder first); both processes share this machine's filesystem
+	try:
+		os.makedirs(os.path.dirname(shot_path), exist_ok=True)
+	except OSError as make_error:
+		return tool_error("could not create screenshot dir {}: {}".format(os.path.dirname(shot_path), make_error))
+	raw_path = shot_path
+	if options["processed"]:
+		raw_path = os.path.join(os.path.dirname(shot_path), "{}{}_{}.png".format(
+			SCREENSHOT_RAW_PREFIX, os.getpid(), time.time_ns()))
+	summary = ""
+	try:
+		result, error = require_bridge(target, "screenshot", {"path": raw_path})
+		if error:
+			return tool_error(error)
+		saved = shot_path if options["processed"] else result.get("path", shot_path)
+		if options["processed"]:
+			detail, problem = process_capture(raw_path, shot_path, options)
+			if problem:
+				return tool_error(problem)
+			summary = " [{}]".format(detail)
+	finally:
+		if raw_path != shot_path:
+			try:
+				os.remove(raw_path)
+			except OSError:
+				pass
+	text = "{}saved: {}{}".format(label(target), saved, summary)
+	if not options["inline"]:
+		return {"content": text_content(text + " (image not returned: inline false)")}
+	try:
+		with open(saved, "rb") as handle:
+			encoded = base64.b64encode(handle.read()).decode("ascii")
+	except OSError as read_error:
+		return tool_error("client saved the screenshot but it could not be read: {}".format(read_error))
+	return {"content": [
+		{"type": "image", "data": encoded, "mimeType": mime_type},
+		{"type": "text", "text": text},
+	]}
 
 
 # --- batching ----------------------------------------------------------------------------------
@@ -1611,12 +1954,98 @@ BATCH_ALLOWED = {
 	"hb_ping", "hb_get_state", "hb_probe", "hb_screenshot", "hb_mouse_move", "hb_click",
 	"hb_mouse_down", "hb_mouse_up",
 	"hb_key", "hb_text", "hb_set_text", "hb_wheel", "hb_wait", "hb_wait_for",
-	"hb_journal_drain", "hb_kill_player",
+	"hb_journal_drain", "hb_journal_config", "hb_kill_player",
 	# Widget discovery earns its place here more than anywhere else: "enumerate, then click the one
 	# named Start" is a two-step that should never cost two model round trips, and hb_click_widget
 	# re-resolves the id in the frame it clicks, so a batch step cannot act on a stale coordinate.
 	"hb_widgets", "hb_click_widget", "hb_modifiers",
+	# One whole flow (a tile step, a mute, a login) as a batch step: "step, journal, screenshot" is one
+	# call. The flow borrows this server's own connection, so it interleaves with its neighbours safely.
+	"hb_flow",
 }
+
+JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
+                      "before_seq")
+# Where a caller tends to put a journal argument that belongs under another name.
+JOURNAL_DRAIN_HINTS = {
+	"from": "from_ms", "to": "to_ms", "since": "after_seq", "after": "after_seq", "before": "before_seq",
+	"limit": "max", "count": "max", "type": "types", "channel": "channels",
+}
+
+
+def unknown_keys_problem(tool, arguments, allowed, hints=None):
+	"""An error string when `arguments` carries a key outside `allowed`, else None. The point is that a
+	misspelt or unsupported key is REFUSED: dropping it silently ran a different query than the one asked."""
+	unknown = sorted(str(key) for key in arguments if key not in allowed)
+	if not unknown:
+		return None
+	notes = []
+	for key in unknown:
+		if hints and key in hints:
+			notes.append("'{}' -> '{}'".format(key, hints[key]))
+	message = "{} does not take: {}. It takes: {}.".format(tool, ", ".join(unknown), ", ".join(allowed))
+	if notes:
+		message += " Did you mean " + ", ".join(notes) + "?"
+	return message
+
+
+def step_argument_problem(tool, arguments):
+	"""Checks a step's arguments can run, before any step of a batch does. None when fine."""
+	if not isinstance(arguments, dict):
+		return "arguments must be an object"
+	if tool == "hb_journal_drain":
+		return unknown_keys_problem(tool, arguments, JOURNAL_DRAIN_KEYS, JOURNAL_DRAIN_HINTS)
+	if tool == "hb_wait_for":
+		try:
+			trail_limit(arguments)
+		except ValueError as error:
+			return str(error)
+	if tool == "hb_screenshot":
+		return parse_screenshot_options(arguments)[1]
+	if tool == "hb_flow":
+		mcp_flows, problem = load_mcp_flows()
+		if mcp_flows is None:
+			return None  # the flow itself will report the broken library when it runs
+		try:
+			mcp_flows.check_arguments(arguments)
+		except Exception as error:
+			return str(error)
+	return None
+
+
+def load_mcp_flows():
+	"""hb_driver.mcp_flows, imported on first use (a fault in hb_driver must never stop the server), as
+	(module, None) or (None, error text). The running module is registered as `agent_mcp` first:
+	hb_driver imports agent_mcp for bridge_client, and without the alias that would load a second copy
+	of this file (with its own registry)."""
+	sys.modules.setdefault("agent_mcp", sys.modules[__name__])
+	try:
+		from hb_driver import mcp_flows
+	except Exception as error:
+		return None, "hb_driver could not be loaded: {}".format(error)
+	return mcp_flows, None
+
+
+class image_collector:
+	"""The screenshot images one hb_batch / hb_parallel call returns (HB-0119), capped so a long batch
+	cannot flood the reply. Thread-safe: every hb_parallel group shares one."""
+
+	def __init__(self, limit=BATCH_MAX_IMAGES):
+		self.limit = limit
+		self._lock = threading.Lock()
+		self._images = []
+
+	def add(self, data, mime_type):
+		"""The 1-based number the image will have in the reply, or None when the cap is reached."""
+		with self._lock:
+			if len(self._images) >= self.limit:
+				return None
+			self._images.append({"type": "image", "data": data, "mimeType": mime_type or "image/png"})
+			return len(self._images)
+
+	def blocks(self):
+		with self._lock:
+			return list(self._images)
 
 
 def validate_steps(steps, what):
@@ -1638,6 +2067,9 @@ def validate_steps(steps, what):
 			return "{} step {}: '{}' cannot be used in a batch. Allowed: {}".format(
 				what, index, tool, ", ".join(sorted(BATCH_ALLOWED)))
 		step_args = step.get("arguments") or step.get("args") or {}
+		problem = step_argument_problem(tool, step_args)
+		if problem:
+			return "{} step {} [{}]: {}".format(what, index, tool, problem)
 		if step_args.get("client"):
 			try:
 				REGISTRY.get(str(step_args["client"]))
@@ -1646,7 +2078,7 @@ def validate_steps(steps, what):
 	return None
 
 
-def execute_steps(steps, default_client, lines, tag="", marks=None):
+def execute_steps(steps, default_client, lines, tag="", marks=None, images=None):
 	"""Run a validated step list in order, stopping at the first failure.
 
 	Appends one line per step to `lines` and returns (failed_index or None, elapsed_seconds).
@@ -1657,6 +2089,9 @@ def execute_steps(steps, default_client, lines, tag="", marks=None):
 	`marks` collects a perf_counter reading as each step's reply lands - hb_parallel reads the first
 	of them, because when the client ANSWERED is when the client actually pumped the command, which
 	is the only per-client timing this process can observe at all.
+
+	`images` (an image_collector) receives each step's image blocks - a screenshot step's picture - up
+	to its cap; a step past the cap says so and still has its saved file. Without one images are dropped.
 	"""
 	started = time.monotonic()
 	for index, step in enumerate(steps):
@@ -1678,11 +2113,9 @@ def execute_steps(steps, default_client, lines, tag="", marks=None):
 			lines.append("{}step {} [{}]: ERROR {}".format(tag, index, tool, error))
 			return index, time.monotonic() - started
 
-		text = ""
-		for block in outcome.get("content") or []:
-			if block.get("type") == "text":
-				text = block.get("text", "")
-				break
+		# EVERY text block: the first is the result, a later one is the error tap's note on this step.
+		text = "\n".join(block.get("text", "") for block in outcome.get("content") or []
+		                 if block.get("type") == "text" and block.get("text"))
 		if outcome.get("isError"):
 			lines.append("{}step {} [{}]: FAILED".format(tag, index, tool))
 			lines.append(indent_block(text))
@@ -1691,6 +2124,15 @@ def execute_steps(steps, default_client, lines, tag="", marks=None):
 		lines.append("{}step {} [{}]: ok".format(tag, index, tool))
 		if text:
 			lines.append(indent_block(text))
+		for block in outcome.get("content") or []:
+			if block.get("type") != "image" or images is None:
+				continue
+			number = images.add(block.get("data"), block.get("mimeType"))
+			if number is None:
+				lines.append(indent_block("(image NOT attached: one batch returns at most {} - the file is saved)"
+				                          .format(images.limit)))
+			else:
+				lines.append(indent_block("[image {} attached below]".format(number)))
 	return None, time.monotonic() - started
 
 
@@ -1711,16 +2153,17 @@ def run_batch(arguments):
 		return tool_error(str(error))
 
 	lines = []
-	failed, elapsed = execute_steps(steps, default_client, lines)
+	images = image_collector()
+	failed, elapsed = execute_steps(steps, default_client, lines, images=images)
 	if failed is not None:
 		lines.append("")
 		lines.append("BATCH FAILED at step {} of {} - the remaining {} step(s) were NOT run, so the "
 		             "client is left partway through the sequence.".format(
 			             failed, len(steps), len(steps) - failed - 1))
-		return {"content": text_content("\n".join(lines)), "isError": True}
+		return {"content": text_content("\n".join(lines)) + images.blocks(), "isError": True}
 	lines.append("")
 	lines.append("batch complete: {} step(s) in {:.2f}s".format(len(steps), elapsed))
-	return {"content": text_content("\n".join(lines))}
+	return {"content": text_content("\n".join(lines)) + images.blocks()}
 
 
 def indent_block(text):
@@ -1802,6 +2245,7 @@ def run_parallel(arguments):
 		return tool_error(problem)
 
 	barrier = threading.Barrier(len(groups))
+	images = image_collector()
 	records = []
 	for client, _steps in groups:
 		records.append({"client": client, "lines": [], "released": None, "failed": None,
@@ -1831,7 +2275,8 @@ def run_parallel(arguments):
 			return
 		record["released"] = time.perf_counter()
 		record["failed"], record["elapsed"] = execute_steps(
-			steps, client, record["lines"], tag="[{}] ".format(client.handle), marks=record["marks"])
+			steps, client, record["lines"], tag="[{}] ".format(client.handle), marks=record["marks"],
+			images=images)
 
 	threads = []
 	for index, (client, steps) in enumerate(groups):
@@ -1901,7 +2346,7 @@ def run_parallel(arguments):
 			lines.append("[{}] all steps ok in {:.2f}s".format(handle, record["elapsed"]))
 		lines.extend(record["lines"])
 
-	outcome = {"content": text_content("\n".join(lines))}
+	outcome = {"content": text_content("\n".join(lines)) + images.blocks()}
 	if failed_any:
 		outcome["isError"] = True
 	return outcome
@@ -1956,6 +2401,79 @@ def status_of_all(clients):
 	        for index, result in enumerate(results)]
 
 
+# --- who holds a bridge port ---------------------------------------------------------------------------
+# A client accepts ONE bridge connection, so a port that does not answer is usually held by a stale
+# handle in this registry or by another process already connected to it (another MCP server, a
+# hb_flow.py run). `hb_clients register` names the holder instead of leaving a bare timeout.
+
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+HOLDER_QUERY_SECONDS = 10
+HOLDER_COMMAND_CHARS = 200
+
+
+def run_quiet(command):
+	"""stdout of a helper command ('' on any failure), without flashing a console window."""
+	try:
+		done = subprocess.run(command, capture_output=True, text=True, timeout=HOLDER_QUERY_SECONDS,
+		                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+	except (OSError, subprocess.SubprocessError):
+		return ""
+	return done.stdout or ""
+
+
+def port_holders(host, port):
+	"""{listeners: [pid], peers: [pid]} for a local port from `netstat -ano`: the processes LISTENING on
+	it and the processes CONNECTED to it. None when it cannot be read (not Windows, not loopback, no netstat)."""
+	if sys.platform != "win32" or host not in LOOPBACK_HOSTS:
+		return None
+	output = run_quiet(["netstat", "-ano", "-p", "TCP"])
+	if not output:
+		return None
+	suffix = ":{}".format(port)
+	listeners = set()
+	peers = set()
+	for line in output.splitlines():
+		parts = line.split()
+		if len(parts) < 5 or parts[0].upper() != "TCP" or not parts[4].isdigit():
+			continue
+		local, foreign, state, pid = parts[1], parts[2], parts[3].upper(), int(parts[4])
+		if local.endswith(suffix) and state == "LISTENING":
+			listeners.add(pid)
+		elif foreign.endswith(suffix) and state == "ESTABLISHED":
+			peers.add(pid)  # the OTHER end of a connection to the port: whoever is connected to it
+	return {"listeners": sorted(listeners), "peers": sorted(peers)}
+
+
+def process_description(pid):
+	"""'image, command line' for a pid, as much as can be read (''), to say WHICH python it is."""
+	image = ""
+	rows = run_quiet(["tasklist", "/FI", "PID eq {}".format(pid), "/FO", "CSV", "/NH"]).strip()
+	if rows.startswith('"'):
+		image = rows.split('","')[0].strip('"')
+	command = run_quiet(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+	                     "(Get-CimInstance Win32_Process -Filter 'ProcessId={}').CommandLine".format(pid)]).strip()
+	command = " ".join(command.split())
+	if len(command) > HOLDER_COMMAND_CHARS:
+		command = command[:HOLDER_COMMAND_CHARS] + "..."
+	return "{}{}".format(image or "?", ", " + command if command else "")
+
+
+def describe_port_holders(host, port):
+	"""One line naming who holds `host:port` (see port_holders)."""
+	holders = port_holders(host, port)
+	if holders is None:
+		return "who holds it could not be read (netstat is only used for a loopback port on Windows)"
+	parts = []
+	for pid in holders["listeners"]:
+		parts.append("listening: pid {} ({})".format(pid, process_description(pid)))
+	for pid in holders["peers"]:
+		who = "this MCP server" if pid == os.getpid() else process_description(pid)
+		parts.append("connected: pid {} ({})".format(pid, who))
+	if not holders["listeners"]:
+		parts.insert(0, "nothing is listening on {}:{}".format(host, port))
+	return "; ".join(parts)
+
+
 def format_client_list(statuses):
 	default = REGISTRY.default_handle()
 	lines = ["{} client(s) registered, default '{}'".format(len(statuses), default or "none")]
@@ -1971,6 +2489,12 @@ def format_client_list(statuses):
 	lines.append("'*' is the client an omitted 'client' selector goes to. Launch another client with "
 	             "--agent-bridge-port N, then hb_clients {action:'discover'}.")
 	return "\n".join(lines)
+
+
+# Said when the last client is gone: nothing is re-registered behind the caller's back (a stale c1 used to
+# reappear and become the default), so the way forward has to be stated.
+NO_CLIENTS_NOTE = ("nothing is registered now - register one (hb_clients {action:'register', port:<N>}) or launch "
+                   "a client with --agent-bridge-port N and run hb_clients {action:'discover'}.")
 
 
 def run_clients(arguments):
@@ -2005,8 +2529,6 @@ def run_clients(arguments):
 			if not status["ok"] and client.auto:
 				REGISTRY.forget(client.handle)
 				pruned.append(client.handle)
-		if REGISTRY.count() == 0:
-			REGISTRY.bootstrap()  # never leave the session with nothing to address
 		announce_resource_list_changed()
 		alive = [status for status in statuses if status["ok"]]
 		lines = ["scanned {} port(s): {}".format(len(ports), ", ".join(str(port) for port in ports))]
@@ -2017,6 +2539,8 @@ def run_clients(arguments):
 			lines.append("dropped (no answer): {}".format(", ".join(pruned)))
 		lines.append("")
 		lines.append(format_client_list(status_of_all(REGISTRY.all())))
+		if REGISTRY.count() == 0:
+			lines.append(NO_CLIENTS_NOTE)
 		return {"content": text_content("\n".join(lines))}
 
 	if action == "register":
@@ -2027,10 +2551,28 @@ def run_clients(arguments):
 		host = str(arguments.get("host") or BRIDGE_HOST)
 		named = arguments.get("client")
 		handle = str(named) if named else handle_for_port(port)
+		holder = REGISTRY.find_by_address(host, port)
+		if holder is not None and holder.handle != handle:
+			# A second handle on one address would open a second connection that the client (which accepts
+			# one at a time) never answers, and read as a dead client.
+			return tool_error(
+				"port {} is already held by handle '{}' ({}{}) - registering '{}' too would open a second "
+				"connection the client never answers. Use '{}' (or hb_clients default {{client:'{}'}}), or "
+				"hb_clients forget {{client:'{}'}} first.".format(
+					port, holder.handle, holder.address(), ", auto-registered" if holder.auto else "",
+					handle, holder.handle, holder.handle, holder.handle))
 		client = REGISTRY.register(handle, host, port, auto=not named)
 		announce_resource_list_changed()
-		return {"content": text_content("registered '{}' -> {}\n{}".format(
-			handle, client.address(), format_client_list(status_of_all(REGISTRY.all()))))}
+		statuses = status_of_all(REGISTRY.all())
+		lines = ["registered '{}' -> {}".format(handle, client.address())]
+		mine = next((status for status in statuses if status["client"] is client), None)
+		if mine is not None and not mine["ok"]:
+			lines.append("NOT ANSWERING ({}). {}: {}".format(
+				mine["detail"], client.address(), describe_port_holders(host, port)))
+			lines.append("A client accepts ONE bridge connection: if another process is connected, close it, or "
+			             "launch this client on a free --agent-bridge-port.")
+		lines.append(format_client_list(statuses))
+		return {"content": text_content("\n".join(lines))}
 
 	if action == "forget":
 		handle = arguments.get("client")
@@ -2041,11 +2583,11 @@ def run_clients(arguments):
 		except unknown_client as error:
 			return tool_error(str(error))
 		REGISTRY.forget(str(handle))
-		if REGISTRY.count() == 0:
-			REGISTRY.bootstrap()
 		announce_resource_list_changed()
-		return {"content": text_content("forgot '{}'\n{}".format(
-			handle, format_client_list(status_of_all(REGISTRY.all()))))}
+		text = "forgot '{}'\n{}".format(handle, format_client_list(status_of_all(REGISTRY.all())))
+		if REGISTRY.count() == 0:
+			text += "\n" + NO_CLIENTS_NOTE
+		return {"content": text_content(text)}
 
 	if action == "default":
 		handle = arguments.get("client")
@@ -2069,12 +2611,10 @@ def run_flow_tool(arguments, target):
 	running module is registered as `agent_mcp` first: hb_driver imports agent_mcp for bridge_client,
 	and without the alias that would load a second copy of this file (with its own registry).
 	"""
-	sys.modules.setdefault("agent_mcp", sys.modules[__name__])
-	try:
-		from hb_driver import mcp_flows
-	except Exception as error:  # a broken library must not break the server
-		return tool_error("hb_driver could not be loaded: {}".format(error))
-	flow = str(arguments.get("flow", ""))
+	mcp_flows, problem = load_mcp_flows()
+	if mcp_flows is None:  # a broken library must not break the server
+		return tool_error(problem)
+	flow = mcp_flows.normalize_flow(arguments.get("flow", ""))
 	try:
 		result = mcp_flows.run(arguments, target.bridge)
 	except Exception as error:
@@ -2195,6 +2735,10 @@ def dispatch_tool(name, arguments, target=None):
 		if len(conditions) > WAIT_FOR_MAX_CONDITIONS:
 			return tool_error("at most {} conditions ({} given)".format(
 				WAIT_FOR_MAX_CONDITIONS, len(conditions)))
+		try:
+			trail = trail_limit(arguments)
+		except ValueError as error:
+			return tool_error("hb_wait_for: {}".format(error))
 		args = {"conditions": conditions, "timeout_ms": requested_ms}
 		if arguments.get("since") is not None:
 			args["since"] = int(arguments["since"])
@@ -2204,7 +2748,7 @@ def dispatch_tool(name, arguments, target=None):
 			target, "wait_for", args, timeout=(requested_ms / 1000.0) + WAIT_FOR_SLACK_SECONDS)
 		if error:
 			return tool_error(error)
-		return {"content": text_content(headed(target, format_wait_for(result)))}
+		return {"content": text_content(headed(target, format_wait_for(result, trail)))}
 
 	if name == "hb_flow":
 		return run_flow_tool(arguments, target)
@@ -2233,6 +2777,9 @@ def dispatch_tool(name, arguments, target=None):
 	if name == "hb_journal_drain":
 		# The name is kept so no caller breaks, but it is a QUERY now: live with no window, history with
 		# one, and it consumes nothing - so it has no cursor to resume from and nothing to fold back.
+		problem = unknown_keys_problem(name, arguments, JOURNAL_DRAIN_KEYS, JOURNAL_DRAIN_HINTS)
+		if problem:
+			return tool_error(problem)
 		args = {}
 		for key in ("max", "from_ms", "to_ms", "after_seq", "before_seq"):
 			if arguments.get(key) is not None:
@@ -2283,8 +2830,9 @@ def dispatch_tool(name, arguments, target=None):
 		button = "right" if args["right"] else "left"
 		# Echo the resolved point: it is what a screenshot can be checked against, and it is the only
 		# evidence that the id landed where the caller believed it would.
-		return {"content": text_content("{}{}-clicked widget '{}' at ({}, {}) [logical]".format(
-			label(target), button, result.get("id", widget_id), result.get("x"), result.get("y")))}
+		return {"content": text_content("{}{}-clicked widget '{}' at ({}, {}) [logical]{}".format(
+			label(target), button, result.get("id", widget_id), result.get("x"), result.get("y"),
+			format_consumed(result)))}
 
 	if name == "hb_modifiers":
 		# Only the keys GIVEN are sent, so the client can leave the others latched as they were. A
@@ -2320,41 +2868,27 @@ def dispatch_tool(name, arguments, target=None):
 		result, error = require_bridge(target, "probe_point", args)
 		if error:
 			return tool_error(error)
-		return {"content": text_content(headed(target, json.dumps(result, indent=2)))}
+		# Compact by default: the client appends its whole frame-time report to EVERY probe (dozens of
+		# lines) and a probe is called many times a run. frame_times:true brings it back.
+		if not arguments.get("frame_times"):
+			result = {key: value for key, value in result.items() if key != "frame_times"}
+		left_out = []
+		if not arguments.get("full"):
+			result, left_out = compact_probe(result)
+		text = json.dumps(result)
+		if left_out:
+			text += "\n(compact: left out {} - full:true for everything)".format(", ".join(left_out))
+		# `front` / `covered_by` (client batch 1) say what a click here reaches first; when it is not the
+		# world, say so on its own line - the JSON line alone buries the one fact that explains a dead click.
+		detail = result.get("detail") if isinstance(result.get("detail"), dict) else {}
+		front = detail.get("front") if isinstance(detail.get("front"), dict) else {}
+		if detail.get("covered_by") or (front.get("kind") not in (None, "world")):
+			text += "\nCOVERED: a click here reaches {} {}, not the world".format(
+				front.get("kind", "?"), detail.get("covered_by") or front.get("owner") or "")
+		return {"content": text_content(headed(target, text))}
 
 	if name == "hb_screenshot":
-		# the client writes the PNG to an absolute path we hand it (stbi_write_png does NOT create
-		# parent dirs, so we make the folder first); both processes share this machine's filesystem
-		shot_dir = screenshot_dir()
-		try:
-			os.makedirs(shot_dir, exist_ok=True)
-		except OSError as make_error:
-			return tool_error("could not create screenshot dir {}: {}".format(shot_dir, make_error))
-		requested = str(arguments.get("name", "")).strip()
-		stem = "".join(ch for ch in requested if ch.isalnum() or ch in ("_", "-")) or time.strftime("shot_%Y%m%d_%H%M%S")
-		# With several clients the handle goes IN THE FILENAME. Two clients captured in the same
-		# second otherwise differ only by a "_1" suffix, and a shot you cannot attribute to a client
-		# is evidence of nothing - never mind that they can come up at different window sizes.
-		if REGISTRY.count() > 1:
-			stem = "{}_{}".format(stem, target.handle)
-		shot_path = os.path.join(shot_dir, stem + ".png")
-		suffix = 1
-		while os.path.exists(shot_path):  # never clobber an existing capture (same second / same name)
-			shot_path = os.path.join(shot_dir, "{}_{}.png".format(stem, suffix))
-			suffix += 1
-		result, error = require_bridge(target, "screenshot", {"path": shot_path})
-		if error:
-			return tool_error(error)
-		saved = result.get("path", shot_path)
-		try:
-			with open(saved, "rb") as handle:
-				encoded = base64.b64encode(handle.read()).decode("ascii")
-		except OSError as read_error:
-			return tool_error("client saved the screenshot but it could not be read: {}".format(read_error))
-		return {"content": [
-			{"type": "image", "data": encoded, "mimeType": "image/png"},
-			{"type": "text", "text": "{}saved: {}".format(label(target), saved)},
-		]}
+		return capture_screenshot(target, arguments)
 
 	if name == "hb_mouse_move":
 		args = with_space(arguments, {"x": int(arguments.get("x", 0)), "y": int(arguments.get("y", 0))})
@@ -2372,12 +2906,13 @@ def dispatch_tool(name, arguments, target=None):
 			"shift": bool(arguments.get("shift", False)),
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
-		_, error = require_bridge(target, "click", args)
+		result, error = require_bridge(target, "click", args)
 		if error:
 			return tool_error(error)
 		button = "right" if args["right"] else "left"
-		return {"content": text_content("{}{}-clicked ({}, {}) [{}]".format(
-			label(target), button, args["x"], args["y"], arguments.get("space", "logical")))}
+		return {"content": text_content("{}{}-clicked ({}, {}) [{}]{}".format(
+			label(target), button, args["x"], args["y"], arguments.get("space", "logical"),
+			format_consumed(result)))}
 
 	# The two halves of a click. They share everything but the wire command, so they share the body:
 	# a drag is mouse_down, then any number of hb_mouse_move steps, then mouse_up.
@@ -2390,13 +2925,14 @@ def dispatch_tool(name, arguments, target=None):
 			"ctrl": bool(arguments.get("ctrl", False)),
 		})
 		command = "mouse_down" if name == "hb_mouse_down" else "mouse_up"
-		_, error = require_bridge(target, command, args)
+		result, error = require_bridge(target, command, args)
 		if error:
 			return tool_error(error)
 		button = "right" if args["right"] else "left"
 		verb = "pressed" if command == "mouse_down" else "released"
-		return {"content": text_content("{}{} {} at ({}, {}) [{}]".format(
-			label(target), verb, button, args["x"], args["y"], arguments.get("space", "logical")))}
+		return {"content": text_content("{}{} {} at ({}, {}) [{}]{}".format(
+			label(target), verb, button, args["x"], args["y"], arguments.get("space", "logical"),
+			format_consumed(result)))}
 
 	if name == "hb_key":
 		args = {

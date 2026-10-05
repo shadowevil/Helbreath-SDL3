@@ -315,6 +315,10 @@ namespace hb::client
 		{
 			out["value"] = *widget.value;
 		}
+		if (!widget.covered_by.empty())
+		{
+			out["covered_by"] = widget.covered_by;
+		}
 		return out;
 	}
 
@@ -426,12 +430,13 @@ namespace hb::client
 		return false;
 	}
 
-	void agent_bridge::poll(game& active_game, renderer& target)
+	void agent_bridge::poll(game& active_game, renderer& target, bool frame_rendered)
 	{
 		if (!m_listener.is_open())
 		{
 			return;
 		}
+		m_frame_rendered = frame_rendered;
 
 		// accept a single client (the MCP server); further connections wait until it drops
 		if (!m_client.is_open())
@@ -576,13 +581,13 @@ namespace hb::client
 			run_mouse_move(args, active_game, target, error);
 			break;
 		case command::click:
-			run_click(args, active_game, target, error);
+			run_click(args, active_game, target, result, error);
 			break;
 		case command::mouse_down:
-			run_mouse_button(args, active_game, target, true, error);
+			run_mouse_button(args, active_game, target, true, result, error);
 			break;
 		case command::mouse_up:
-			run_mouse_button(args, active_game, target, false, error);
+			run_mouse_button(args, active_game, target, false, result, error);
 			break;
 		case command::wheel:
 			run_wheel(args, active_game, target, error);
@@ -606,7 +611,7 @@ namespace hb::client
 			run_widgets(active_game, target, result);
 			break;
 		case command::widget_click:
-			run_widget_click(args, active_game, result, error);
+			run_widget_click(args, active_game, target, result, error);
 			break;
 		case command::modifiers:
 			run_modifiers(args, active_game, result, error);
@@ -647,12 +652,14 @@ namespace hb::client
 		result["commit"] = hb::shared::commit_sha();
 	}
 
-	void agent_bridge::run_get_state(game& active_game, json& result, std::string& error)
+	void agent_bridge::run_get_state(game& active_game, json& result, std::string& error) const
 	{
 		// the game returns a JSON object as a string; embed it as a real object
 		try
 		{
 			result = json::parse(active_game.agent_state_json());
+			// false while minimized: nothing is drawn, and hb_screenshot refuses rather than return a stale frame
+			result["frame_rendered"] = m_frame_rendered;
 		}
 		catch (const std::exception&)
 		{
@@ -713,7 +720,7 @@ namespace hb::client
 		}
 	}
 
-	void agent_bridge::run_screenshot(const json& args, renderer& target, json& result, std::string& error)
+	void agent_bridge::run_screenshot(const json& args, renderer& target, json& result, std::string& error) const
 	{
 		std::string path;
 		if (!read_arg(args, "path", std::string{}, path, error))
@@ -723,6 +730,10 @@ namespace hb::client
 		if (path.empty())
 		{
 			error = "screenshot requires 'path'";
+		}
+		else if (!m_frame_rendered)
+		{
+			error = "window is minimized: no frame is being rendered, so a screenshot would be stale";
 		}
 		else if (target.save_screenshot(path))
 		{
@@ -745,10 +756,26 @@ namespace hb::client
 		{
 			return;
 		}
+		target.agent_set_cursor(x, y);
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 	}
 
-	void agent_bridge::run_click(const json& args, game& active_game, renderer& target, std::string& error)
+	void agent_bridge::report_click_front(const agent_front& front, int x, int y, std::string_view button, json& result)
+	{
+		result["consumed_by"] = {{"kind", front.kind}, {"owner", front.owner}};
+		// the world and a menu are where a click is MEANT to land; anything else took it from the world
+		if (front.kind == front_kind::world || front.kind == front_kind::screen)
+		{
+			return;
+		}
+		journal_record(journal_channel::ui_window, "click_consumed", [&](journal_fields& fields)
+		{
+			fields.add("x", x).add("y", y).add("button", button).add("kind", front.kind).add("owner", front.owner);
+		});
+	}
+
+	void agent_bridge::run_click(const json& args, game& active_game, renderer& target, json& result,
+	                             std::string& error)
 	{
 		int x = 0;
 		int y = 0;
@@ -759,11 +786,14 @@ namespace hb::client
 		{
 			return;
 		}
+		// asked BEFORE the click lands: a window the click closes would otherwise answer "world"
+		target.agent_set_cursor(x, y);
+		report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
 		inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
 	}
 
 	void agent_bridge::run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
-	                                    std::string& error)
+	                                    json& result, std::string& error)
 	{
 		int x = 0;
 		int y = 0;
@@ -775,6 +805,11 @@ namespace hb::client
 			return;
 		}
 		const mouse_button button = right ? mouse_button::right : mouse_button::left;
+		target.agent_set_cursor(x, y);
+		if (press)
+		{
+			report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
+		}
 		// move first, as click does: a press lands on settled hover, and a release at a NEW point ends a drag
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 		inject_mouse(active_game, press ? event_type::mouse_button_down : event_type::mouse_button_up, x, y, button,
@@ -790,6 +825,7 @@ namespace hb::client
 		{
 			return;
 		}
+		target.agent_set_cursor(x, y);
 		event move;
 		move.type = event_type::mouse_move;
 		move.x = x;
@@ -914,7 +950,8 @@ namespace hb::client
 		result["widgets"] = std::move(list);
 	}
 
-	void agent_bridge::run_widget_click(const json& args, game& active_game, json& result, std::string& error)
+	void agent_bridge::run_widget_click(const json& args, game& active_game, renderer& target, json& result,
+	                                    std::string& error)
 	{
 		std::string id;
 		bool shift = false;
@@ -942,11 +979,18 @@ namespace hb::client
 			// an error, never a silent no-op click - "nothing happened" is what this command removes
 			error = "widget is disabled: " + id;
 		}
+		else if (!found->covered_by.empty())
+		{
+			// the click would land on whatever is in front, and reporting ok would be false evidence (HB-0122)
+			error = "widget is covered by " + found->covered_by + ": " + id;
+		}
 		else
 		{
 			const int x = found->bounds.x + found->bounds.width / 2;
 			const int y = found->bounds.y + found->bounds.height / 2;
+			target.agent_set_cursor(x, y);
 			inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
+			result["consumed_by"] = {{"kind", std::string(front_kind::widget)}, {"owner", found->owner}};
 			result["id"] = id;
 			result["x"] = x;
 			result["y"] = y;

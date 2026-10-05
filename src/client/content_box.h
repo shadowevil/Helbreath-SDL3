@@ -68,6 +68,10 @@ namespace hb::client
 	// logical coords); every measurement comes from the slice frames' own sizes.
 	void draw_content_box(renderer& target, sprite& box, const rect& area, const content_box_style& style);
 
+	// how far a header's art (and the title plate riding it) reaches above the top edge of the panel it is drawn on; 0
+	// for no header. The drawn box is this much taller than `area`, so centring it counts the rise.
+	[[nodiscard]] int content_box_header_rise(sprite& box, int header);
+
 	// the close button's hit rect for a box drawn at `area` (close_button = true)
 	[[nodiscard]] rect content_box_close_rect(sprite& box, const rect& area);
 
@@ -105,6 +109,10 @@ namespace hb::client
 	// a kit button: the normal/hover/pressed frame after `base_frame` (the width's *_normal) and a centred label
 	void draw_kit_button(renderer& target, sprite& buttons, font& label_font, const rect& area,
 	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed);
+
+	// the same kit button drawn disabled: the normal frame darkened and a greyed label (it takes no hover or press)
+	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
+	                              std::string_view label, std::size_t base_frame);
 
 	// A popup's button label faces at one density: the regular face and its bold twin (screen_context hands them out).
 	struct kit_button_faces

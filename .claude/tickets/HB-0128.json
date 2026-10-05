@@ -1,18 +1,19 @@
 {
   "id": "HB-0128",
   "summary": "An open big map silently swallows world clicks",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
     "bridge",
-    "ui"
+    "ui",
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:05:41Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): an open big map silently swallows world clicks, and\nthe bridge says nothing.\n\n### Current code\n`big_map` is a normal dialog id (`dialog_id.h:16`) with no bridge signal. Either report it in `hb_get_state` or fail\na world click while it is open.\n"
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): an open big map silently swallows world clicks, and\nthe bridge says nothing.\n\n### Current code\n`big_map` is a normal dialog id (`dialog_id.h:16`) with no bridge signal. Either report it in `hb_get_state` or fail\na world click while it is open.\n\nDone (2026-10-05, bridge batch 1): the probe reports front {kind,owner} and covered_by, and click replies carry consumed_by; a click taken by a window journals ui.window/click_consumed. Note: the big map has blocks_world_input()==false, so it never swallowed world clicks outside its own rect; inside it the click reports big_map. Verified live.\n"
 }

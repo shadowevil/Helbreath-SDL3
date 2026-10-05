@@ -21,7 +21,6 @@ namespace hb::client
 		  m_on_result(std::move(on_result))
 	{
 		set_size(placeholder_width, placeholder_height);
-		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	void drop_confirm_dialog::on_open(screen_context& ctx)
@@ -31,7 +30,6 @@ namespace hb::client
 		m_content_h = content_top_pad + message_lines * line + message_to_checkbox_gap + checkbox_h +
 		              checkbox_to_button_gap + btn_h + btn_bottom_pad;
 		set_content_size(btn_w * 2 + btn_gap, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window (the ctor centred in 640)
 	}
 
 	int drop_confirm_dialog::page_content_height(int /*page*/) const

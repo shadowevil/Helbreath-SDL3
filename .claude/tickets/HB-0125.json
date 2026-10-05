@@ -1,7 +1,7 @@
 {
   "id": "HB-0125",
   "summary": "hb_wait_for returns hundreds of trail lines (no trail: false, since: 0)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:15:37Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29). `hb_wait_for` with `since:0` returns the whole journal trail (596 lines,\nover the tool's token cap) - omit `since`; on a busy channel it returns 260+ trail lines. A `trail: false` option\nwould fix it.\n\n### Current code\nNo `trail` option (schema at `agent_mcp.py:1088-1110`); `since` is documented as \"omit to start at the wait itself\";\nthe reply is capped and marks `MORE PENDING` (`:1486`), but `since:0` is not otherwise handled.\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). `hb_wait_for` with `since:0` returns the whole journal trail (596 lines,\nover the tool's token cap) - omit `since`; on a busy channel it returns 260+ trail lines. A `trail: false` option\nwould fix it.\n\n### Current code\nNo `trail` option (schema at `agent_mcp.py:1088-1110`); `since` is documented as \"omit to start at the wait itself\";\nthe reply is capped and marks `MORE PENDING` (`:1486`), but `since:0` is not otherwise handled.\n\nDone (2026-10-05, bridge batch 1, harness): see dev-changelog Project bullets; hb_driver_selftest 104 checks, smoke_test 114, verified live on a Debug client.\n"
 }

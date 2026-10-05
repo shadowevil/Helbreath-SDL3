@@ -557,6 +557,7 @@ namespace hb::client
 		reset_session_view_state(); // a clean dev view-state + run latch for this enter
 		apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 		register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
+		m_teleport_smoke.load(m_context.archives); // the smoke's tuning (HB-0348); defaults when the entry is absent
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
 		// Conversation bar buttons go to the wire senders; shop and spell-shop offerings open their window.
@@ -736,6 +737,7 @@ namespace hb::client
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
@@ -768,7 +770,16 @@ namespace hb::client
 		m_stats.defense_cap_per_mille = static_cast<int>(rules.defense_cap_per_mille);
 		// time the player's swing animation + pacing to the server's authoritative swing speed, so the
 		// animation lasts exactly one swing and the client never swings faster than a hit can land
-		m_player.set_attack_swing_seconds(static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second);
+		m_attack_swing_seconds = static_cast<double>(rules.attack_swing_ms) / units::milliseconds_per_second;
+		m_player.set_attack_swing_seconds(m_attack_swing_seconds);
+		// the swing is world-wide, so every other player on screen re-times with it (HB-0315)
+		for (auto& entry : m_remote_entities)
+		{
+			if (!entry.second.is_creature)
+			{
+				static_cast<game::player*>(entry.second.sim.get())->set_attack_swing_seconds(m_attack_swing_seconds);
+			}
+		}
 		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
 		m_crit_attack_range = static_cast<int>(rules.crit_attack_range);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
@@ -801,6 +812,7 @@ namespace hb::client
 		// flagged for replay, which drains in this same frame's pump before the draw.
 		clear_map_objects();
 		m_teleport_tiles.clear();
+		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		m_ground_items.clear();
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
@@ -5890,6 +5902,26 @@ namespace hb::client
 		return game::tile_coord{player_x + (player_x - goal.x), player_y + (player_y - goal.y)};
 	}
 
+	void in_game_screen::draw_teleport_smoke(renderer& target, double frame_seconds)
+	{
+		if (m_teleport_smoke.needs_rebuild())
+		{
+			// once per change to the set, never per frame
+			std::vector<game::tile_coord> tiles;
+			tiles.reserve(m_teleport_tiles.size());
+			for (const std::uint32_t key : m_teleport_tiles)
+			{
+				tiles.push_back(game::tile_coord{static_cast<int>(key >> tile_key_y_bits),
+				                                 static_cast<int>(key & tile_key_y_mask)});
+			}
+			m_teleport_smoke.rebuild(target, tiles);
+		}
+		m_teleport_smoke.advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+		                         m_camera.view_height());
+		m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+		                             m_camera.view_height());
+	}
+
 	void in_game_screen::issue_move_to(int tile_x, int tile_y)
 	{
 		if (m_player_dead)
@@ -5935,8 +5967,92 @@ namespace hb::client
 			occupied.insert(pack_tile(entry.second.sim->tile_x(), entry.second.sim->tile_y()));
 		}
 		const map_passability map(m_map, occupied);
-		m_path = game::find_path(map, game::tile_coord{m_player.tile_x(), m_player.tile_y()}, m_move_goal);
+		const game::tile_coord start{m_player.tile_x(), m_player.tile_y()};
 		m_path_index = 0;
+		if (m_teleport_tiles.empty())
+		{
+			m_path = game::find_path(map, start, m_move_goal);
+			return;
+		}
+		// HB-0348: stepping on a teleport always warps, so a route crosses none but the goal's own cluster
+		const std::unordered_set<std::uint32_t> goal_cluster = teleport_cluster_at(m_move_goal);
+		const teleport_avoiding_passability avoiding(map, m_teleport_tiles, goal_cluster);
+		std::vector<game::tile_coord> path = game::find_path(avoiding, start, m_move_goal);
+		if (!path.empty() && path.back() == m_move_goal)
+		{
+			m_path = std::move(path);
+			return;
+		}
+		// Short of the goal: if the open map gets strictly nearer, only a teleport stood between, so refuse rather
+		// than walk part-way or through it. Otherwise the goal is out of reach anyway: walk as near as is safe.
+		const auto octile = [](game::tile_coord from, game::tile_coord to)
+		{
+			const int dx = std::abs(from.x - to.x);
+			const int dy = std::abs(from.y - to.y);
+			return game::path_cost_diagonal * std::min(dx, dy)
+			       + game::path_cost_orthogonal * (std::max(dx, dy) - std::min(dx, dy));
+		};
+		const std::vector<game::tile_coord> open_path = game::find_path(map, start, m_move_goal);
+		const game::tile_coord safe_end = path.empty() ? start : path.back();
+		const game::tile_coord open_end = open_path.empty() ? start : open_path.back();
+		if (octile(open_end, m_move_goal) < octile(safe_end, m_move_goal))
+		{
+			refuse_move(m_move_goal);
+			return;
+		}
+		m_path = std::move(path);
+	}
+
+	std::unordered_set<std::uint32_t> in_game_screen::teleport_cluster_at(game::tile_coord tile) const
+	{
+		std::unordered_set<std::uint32_t> cluster;
+		const std::uint32_t first = pack_tile(tile.x, tile.y);
+		if (!m_teleport_tiles.contains(first))
+		{
+			return cluster;
+		}
+		// a flood over the 8 neighbours; clusters are a handful of tiles (18 at most, measured 2026-10-05)
+		std::vector<game::tile_coord> frontier{tile};
+		cluster.insert(first);
+		while (!frontier.empty())
+		{
+			const game::tile_coord current = frontier.back();
+			frontier.pop_back();
+			for (int index = 0; index < game::path_neighbour_count; ++index)
+			{
+				const game::tile_coord next{current.x + game::path_neighbour_dx[index],
+				                            current.y + game::path_neighbour_dy[index]};
+				if (next.x < 0 || next.y < 0)
+				{
+					continue;
+				}
+				const std::uint32_t key = pack_tile(next.x, next.y);
+				if (m_teleport_tiles.contains(key) && cluster.insert(key).second)
+				{
+					frontier.push_back(next);
+				}
+			}
+		}
+		return cluster;
+	}
+
+	void in_game_screen::refuse_move(game::tile_coord goal)
+	{
+		m_path.clear();
+		m_path_index = 0;
+		// a step in flight still lands: the arrival check settles it into the stand pose at the tile boundary
+		m_has_move_goal = m_player.is_moving();
+		hb::log::info("move to ({},{}) refused: only a teleport leads there", goal.x, goal.y);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "move_refused", [&](journal_fields& fields)
+		{
+			fields.add("from_x", m_player.tile_x())
+				.add("from_y", m_player.tile_y())
+				.add("goal_x", goal.x)
+				.add("goal_y", goal.y)
+				.add("reason", "teleport_route");
+		});
+#endif
 	}
 
 	void in_game_screen::advance_along_path()
@@ -7734,11 +7850,19 @@ namespace hb::client
 		}
 	}
 
+	float in_game_screen::fitted_action_bar_scale() const
+	{
+		// the setting whose drawn bar is exactly the window wide: 150% at 640x480 would push the right-hand cells off
+		const float fits_window = static_cast<float>(m_context.target.ui_width()) /
+		                          (static_cast<float>(hud_width) * action_bar_scale_reference);
+		return std::min(m_context.graphics.action_bar_scale, fits_window);
+	}
+
 	in_game_screen::hud_transform in_game_screen::hud_bg_transform() const
 	{
 		// The HUD background mapped to its on-screen rect, scaled about the bottom-centre; everything anchors inside
 		// it.
-		const float s = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+		const float s = effective_action_bar_scale(fitted_action_bar_scale());
 		const float cx = native_width / 2.0f;                                        // the bar is authored around the 640 centre...
 		const float win_cx = static_cast<float>(m_context.target.ui_width()) / 2.0f; // ...and re-centred on the
 		const float cy = static_cast<float>(native_height);                         // window's bottom-centre
@@ -7780,12 +7904,12 @@ namespace hb::client
 	                                     float px, const color& tint, bool additive) const
 	{
 		// The face is requested AT `px`, so its metrics are already HUD-local and no other face's height is read.
-		const float draw_scale = effective_action_bar_scale(m_context.graphics.action_bar_scale);
+		const float bar_scale = fitted_action_bar_scale();
+		const float draw_scale = effective_action_bar_scale(bar_scale);
 		// Nearest-sampled atlases are crisp only at their draw density: the bar scale (no UI scale here),
 		// requested at the snapped bar scale while the draw stays exact.
 		const float snapped_bar_scale =
-			hud_number_atlas_scale_quantum
-			* std::round(m_context.graphics.action_bar_scale / hud_number_atlas_scale_quantum);
+			hud_number_atlas_scale_quantum * std::round(bar_scale / hud_number_atlas_scale_quantum);
 		font& num_font = m_context.fonts.at(face, px, effective_action_bar_scale(snapped_bar_scale));
 		const int text_w = num_font.measure_text(text);
 		const int text_h = num_font.get_line_height();
@@ -7865,8 +7989,37 @@ namespace hb::client
 	void in_game_screen::switch_character()
 	{
 		// Drop the link and return to character select, still signed in.
+		refresh_character_summary();
 		close_connection_on_purpose();
 		m_context.manager.set_screen<character_select_screen>();
+	}
+
+	void in_game_screen::refresh_character_summary()
+	{
+		// the map is set only by the spawn and a warp, so an empty one means the world never placed us: keep login's
+		if (m_map_name.empty())
+		{
+			return;
+		}
+		for (hb::shared::net::character_summary& summary : m_context.session.characters)
+		{
+			if (summary.name != m_character)
+			{
+				continue;
+			}
+			summary.map_name = m_map_name;
+			summary.level = static_cast<std::uint16_t>(m_vitals.level);
+			if (m_inventory_received)
+			{
+				summary.worn.clear();
+				for (const panel_item& piece : m_equipped_items)
+				{
+					summary.worn.push_back(hb::shared::net::worn_item{static_cast<std::uint16_t>(piece.display_id),
+					                                                  static_cast<std::uint8_t>(piece.equip_position)});
+				}
+			}
+			return;
+		}
 	}
 
 	void in_game_screen::close_connection_on_purpose()
@@ -7874,6 +8027,9 @@ namespace hb::client
 		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
 		m_connection_closed_on_purpose = true;
 		m_connection.close();
+		// the ping belonged to the world link we just dropped; leaving it would report a stale value after a
+		// logout or a character switch until the next world's first probe lands
+		m_context.session.has_server_ping = false;
 	}
 
 	void in_game_screen::mark_local_player_dead()
@@ -9661,6 +9817,7 @@ namespace hb::client
 						{
 							auto player = std::make_unique<game::player>();
 							player->look() = appeared->look;
+							player->set_attack_swing_seconds(m_attack_swing_seconds); // world-wide (HB-0315)
 							player->start_action(game::entity_action::stand_peace);
 							remote.sim = std::move(player);
 							remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
@@ -10222,11 +10379,24 @@ namespace hb::client
 					if (const auto weather = hb::shared::net::map_weather::deserialize(incoming))
 					{
 						m_pending_weather_by_map[weather->map_name] = {weather->clouds, weather->weather};
-						if (weather->map_name == m_map_name)
+						const bool current_map = weather->map_name == m_map_name;
+						if (current_map)
 						{
 							m_sky_clouds01 = weather->clouds / weather_level_max;
 							m_sky_weather01 = weather->weather / weather_level_max;
 						}
+#ifdef DEF_CLAUDE_TESTING
+						// the levels the push carries, and whether they took effect here (a push can race a warp)
+						journal_record(journal_channel::state_map, "weather_changed", [&](journal_fields& fields)
+						{
+							fields.add("map", weather->map_name)
+								.add("clouds", weather->clouds)
+								.add("weather", weather->weather)
+								.add("clouds01", m_sky_clouds01)
+								.add("weather01", m_sky_weather01)
+								.add("applied", current_map);
+						});
+#endif
 					}
 				}
 				else if (id == hb::shared::net::message_id::ground_item_appeared)
@@ -10323,6 +10493,7 @@ namespace hb::client
 					if (const auto appeared = hb::shared::net::teleport_tile_appeared::deserialize(incoming))
 					{
 						m_teleport_tiles.insert(pack_tile(appeared->x, appeared->y));
+						m_teleport_smoke.invalidate();
 					}
 				}
 				else if (id == hb::shared::net::message_id::teleport_tile_vanished)
@@ -10330,6 +10501,7 @@ namespace hb::client
 					if (const auto vanished = hb::shared::net::teleport_tile_vanished::deserialize(incoming))
 					{
 						m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
+						m_teleport_smoke.invalidate();
 					}
 				}
 				else if (id == hb::shared::net::message_id::server_time_response)
@@ -10371,6 +10543,7 @@ namespace hb::client
 					{
 						m_owned_items.clear();
 						m_equipped_items.clear();
+						m_inventory_received = true;
 						for (const auto& owned : update->items)
 						{
 							// The wire carries per-instance state; the definition resolves from the items cache (raw
@@ -10602,6 +10775,9 @@ namespace hb::client
 
 		if (world_shown)
 		{
+#ifdef DEF_CLAUDE_TESTING
+			m_agent_world_frame_drawn = m_agent_world_frame_drawn || (m_phase == phase::entered && m_map_ready);
+#endif
 			[[maybe_unused]] std::size_t tiles_drawn = 0;
 			// The map windows scroll with the glide, sampled at the same instant as the camera below.
 			feed_map_windows_player(m_context.interpolation_alpha * simulation_step_seconds);
@@ -10634,6 +10810,15 @@ namespace hb::client
 					tiles_drawn = draw_map(target);
 				}
 #ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_map);
+#endif
+				// HB-0348: the teleport haze, glow and mote blooms on the ground, beneath every object and character
+				if (m_map_ready)
+				{
+					draw_teleport_smoke(target, frame_seconds);
+				}
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_smoke);
 				if (m_map_ready && m_context.game.debug_path)
 				{
 					draw_path_debug(target); // planned-path overlay sits on the ground, beneath objects
@@ -10674,6 +10859,12 @@ namespace hb::client
 				gather_object_lights();
 				// The same interpolated instant the bugs are drawn at.
 				gather_firefly_lights(extra_seconds);
+				// HB-0348: each teleport mote's small pool on the ground beneath it
+				if (m_map_ready)
+				{
+					m_teleport_smoke.gather_lights(m_lights, m_camera.origin_x(), m_camera.origin_y(),
+					                               m_camera.view_width(), m_camera.view_height());
+				}
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
@@ -11028,6 +11219,12 @@ namespace hb::client
 						}
 					}
 				}
+				// HB-0348: the teleport patch's own soft, moving glow, added into the light layer for the night
+				if (m_map_ready)
+				{
+					m_teleport_smoke.draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                 m_camera.view_width(), m_camera.view_height());
+				}
 				// Per-pixel effect light: each lit effect's lightmap, plus its art additively so night can't dim it.
 				// Only the lightmap is depth-compared (the art's blend may not be additive): a known residual.
 				for (std::size_t index = 0; index < m_effects.world_sprite_count(); ++index)
@@ -11190,6 +11387,12 @@ namespace hb::client
 							core_total -= channel_max_double;
 						}
 					}
+				}
+				// HB-0348: the teleport motes, additively over the lit world so the night cannot dim them
+				if (m_map_ready)
+				{
+					m_teleport_smoke.draw_motes(target, m_camera.origin_x(), m_camera.origin_y(),
+					                            m_camera.view_width(), m_camera.view_height());
 				}
 				if (overexpose)
 				{
@@ -11613,7 +11816,7 @@ namespace hb::client
 	// Streamed-entity journal records, so a two-client test can assert what each client saw.
 	void in_game_screen::journal_entity_moved(std::uint32_t object_id, int x, int y, bool running)
 	{
-		journal_record(journal_channel::state_entity, "entity_moved", [&](journal_fields& fields)
+		journal_record(journal_channel::state_entity_motion, "entity_moved", [&](journal_fields& fields)
 		{
 			fields.add("object_id", object_id).add("x", x).add("y", y).add("running", running);
 		});
@@ -11621,7 +11824,7 @@ namespace hb::client
 
 	void in_game_screen::journal_entity_stopped(std::uint32_t object_id, int x, int y)
 	{
-		journal_record(journal_channel::state_entity, "entity_stopped", [&](journal_fields& fields)
+		journal_record(journal_channel::state_entity_motion, "entity_stopped", [&](journal_fields& fields)
 		{
 			fields.add("object_id", object_id).add("x", x).add("y", y);
 		});
@@ -11845,6 +12048,18 @@ namespace hb::client
 		}
 		probe["combat_stance"] = m_player.is_combat_stance();
 		probe["player_dead"] = m_player_dead;
+		// HB-0348: the haze fields (shader or plain), and the live and drawn motes
+		probe["teleport_smoke"] = {{"enabled", m_teleport_smoke.enabled()},
+		                           {"teleport_tiles", m_teleport_tiles.size()},
+		                           {"field_tiles", m_teleport_smoke.tile_count()},
+		                           {"fields", m_teleport_smoke.group_count()},
+		                           {"fields_drawn", m_teleport_smoke.groups_drawn()},
+		                           {"shader", m_teleport_smoke.shader_drawn()},
+		                           {"motes", m_teleport_smoke.mote_count()},
+		                           {"motes_drawn", m_teleport_smoke.motes_drawn()},
+		                           {"blooms_drawn", m_teleport_smoke.blooms_drawn()},
+		                           {"mote_lights", m_teleport_smoke.lights_declared()},
+		                           {"glows_drawn", m_teleport_smoke.glows_drawn()}};
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
 		// TRUE means protected (4.58).
 		probe["safe_attack"] = melee_safe_attack_armed();
@@ -11865,6 +12080,13 @@ namespace hb::client
 		hud_local_point(logical_x, logical_y, hud_px, hud_py);
 		const bool on_hud = hud_bar_rect().contains(hud_px, hud_py);
 		probe["on_hud"] = on_hud;
+		// what a click here reaches first - a window, a modal, the bar, the minimap, the big map - else the world
+		const agent_front front = agent_front_at(logical_x, logical_y);
+		probe["front"] = {{"kind", front.kind}, {"owner", front.owner}};
+		if (front.kind != front_kind::world)
+		{
+			probe["covered_by"] = front.owner;
+		}
 		if (on_hud)
 		{
 			probe["on_stance_button"] = hud_stance_rect().contains(hud_px, hud_py);
@@ -11875,6 +12097,7 @@ namespace hb::client
 			// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
 			const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
 			probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
+			probe["world_tile_teleport"] = m_teleport_tiles.contains(pack_tile(tile.x, tile.y));
 			// Where a ground click would send the player (mirrored under Illusion Movement).
 			const game::tile_coord walk_to = illusion_mirror_goal(tile);
 			probe["walk_goal_tile"] = {static_cast<int>(walk_to.x), static_cast<int>(walk_to.y)};
@@ -11922,6 +12145,11 @@ namespace hb::client
 			probe["pending_object_use"] = m_pending_object_use_id;
 			// The pick a real click resolves, with both verdicts reported separately.
 			const cursor_pick hit = pick_at(logical_x, logical_y);
+			// Our own sprite whether or not anything else is under the point: self_hides_pick means a click
+			// here picks up instead of reaching the pick.
+			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			probe["on_self_sprite"] = self.on_sprite;
+			probe["self_hides_pick"] = self.hides_pick;
 			if (hit.identifiable)
 			{
 				// entity_id always; creature_id (the older key) only when the pick is a creature.
@@ -11935,10 +12163,6 @@ namespace hb::client
 				probe["identifiable"] = true;
 				probe["attackable"] = hit.attackable;
 				probe["interactable"] = hit.interactable;
-				// Whether a click would reach it: self_hides_pick means a click here picks up instead.
-				const self_pick self = self_pick_at(logical_x, logical_y, hit);
-				probe["on_self_sprite"] = self.on_sprite;
-				probe["self_hides_pick"] = self.hides_pick;
 				if (const remote_entity* remote = remote_of(hit.id); remote != nullptr)
 				{
 					probe["name"] = remote->display_name;
@@ -11960,6 +12184,14 @@ namespace hb::client
 						// The plate's two lines as text, so a harness can assert the identity mask.
 						probe["plate_name"] = plate_name_of(*remote);
 						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
+						// what one swing of this entity lasts and what it is doing now: a remote player's swing
+						// is re-timed by world_rules, invisible to a screenshot (HB-0315)
+						probe["action"] = subject.action();
+						if (hit.is_player)
+						{
+							probe["swing_seconds"] =
+								subject.action_duration(static_cast<std::uint8_t>(game::entity_action::attack_combat));
+						}
 					}
 				}
 			}
@@ -11982,6 +12214,104 @@ namespace hb::client
 		}
 		probe["ground_fields"] = std::move(fields);
 		return probe.dump();
+	}
+
+	agent_front in_game_screen::agent_front_of_window(const dialog& window)
+	{
+		// the minimap and the big map name themselves; a modal swallows everything; any other window is a window
+		agent_front front;
+		front.owner = window.agent_owner();
+		if (window.id() == dialog_id::minimap)
+		{
+			front.kind = std::string(front_kind::minimap);
+		}
+		else if (window.id() == dialog_id::big_map)
+		{
+			front.kind = std::string(front_kind::big_map);
+		}
+		else
+		{
+			front.kind = std::string(window.tier() == dialog_tier::modal ? front_kind::modal : front_kind::window);
+		}
+		return front;
+	}
+
+	agent_front in_game_screen::agent_front_at(int logical_x, int logical_y)
+	{
+		// handle_event's order: the bar (unless a window sits over it), then the windows, then the world locks
+		constexpr std::string_view screen_owner = "screen:in_game";
+		const dialog* window = m_dialogs.agent_front_dialog_at(m_context, logical_x, logical_y);
+		const bool windows_first = m_dialogs.has_modal() || m_dialogs.windows_cover_bar(m_context);
+		int hud_px = 0;
+		int hud_py = 0;
+		hud_local_point(logical_x, logical_y, hud_px, hud_py);
+		const bool on_bar = m_phase == phase::entered && hud_bar_rect().contains(hud_px, hud_py);
+		agent_front front;
+		front.owner = std::string(screen_owner);
+		if (on_bar && !(windows_first && window != nullptr))
+		{
+			front.kind = std::string(front_kind::action_bar);
+			return front;
+		}
+		if (window != nullptr)
+		{
+			return agent_front_of_window(*window);
+		}
+		if (const dialog* blocker = m_dialogs.agent_world_blocker(); blocker != nullptr)
+		{
+			return agent_front_of_window(*blocker); // the big map: it swallows world clicks outside its own rect
+		}
+		if (m_npc_bar.active())
+		{
+			front.kind = std::string(front_kind::npc_bar);
+		}
+		else if (m_shop_npc_guid != 0)
+		{
+			front.kind = std::string(front_kind::shop_lock);
+		}
+		else if (m_player_dead)
+		{
+			front.kind = std::string(front_kind::dead);
+		}
+		return front;
+	}
+
+	std::string in_game_screen::agent_state()
+	{
+		nlohmann::json state;
+		// the first world frame has run: the camera, the map and the player are all real, so a probe is meaningful
+		state["spawned"] = m_phase == phase::entered && m_agent_world_frame_drawn;
+		if (!m_map_name.empty())
+		{
+			// `id` is the map's internal name (the only id the client holds); `name` is the localized one
+			nlohmann::json map;
+			map["id"] = m_map_name;
+			map["name"] = localized_map_name();
+			map["light"] = std::string(map_environment::map_light_name(m_map_light));
+			// the server's pushed levels beside what the sky is actually drawing (sheltered maps draw none)
+			map["weather"] = {{"server_clouds01", m_sky_clouds01},
+			                  {"server_weather01", m_sky_weather01},
+			                  {"clouds01", m_weather.clouds01()},
+			                  {"weather01", m_weather.weather01()}};
+			state["map"] = std::move(map);
+			state["map_id"] = m_map_name; // flat too, since a wait_for condition reads only top-level keys
+		}
+		state["sky_time01"] = m_sky_time01;
+		nlohmann::json windows = nlohmann::json::array();
+		bool modal_open = false;
+		for (const dialog_manager::agent_window& window : m_dialogs.agent_open_windows(m_context))
+		{
+			modal_open = modal_open || window.modal;
+			windows.push_back({{"name", window.name},
+			                   {"modal", window.modal},
+			                   {"x", window.bounds.x},
+			                   {"y", window.bounds.y},
+			                   {"w", window.bounds.width},
+			                   {"h", window.bounds.height}});
+		}
+		state["windows"] = std::move(windows);
+		state["modal_open"] = modal_open;
+		return state.dump();
 	}
 
 	screen::agent_identity in_game_screen::agent_local_identity() const
@@ -12040,13 +12370,37 @@ namespace hb::client
 
 		// The NPC bar after the HUD, as handle_event reaches it; its rects are already logical.
 		m_npc_bar.agent_widgets(screen_widgets, live);
-		set_widget_owner(screen_widgets, 0, "screen:in_game"); // the dialog entries already name themselves
+		constexpr std::string_view screen_owner = "screen:in_game";
+		set_widget_owner(screen_widgets, 0, screen_owner); // the dialog entries already name themselves
 
 		std::vector<agent_widget> windows = m_dialogs.agent_widgets(m_context);
 		std::vector<agent_widget> out;
 		out.reserve(screen_widgets.size() + windows.size());
 		// windows drawn over the bar are hit first, as a modal is
 		const bool windows_first = modal || m_dialogs.windows_cover_bar(m_context);
+		// what a click at each centre reaches first, when it is not the widget's own surface (HB-0122)
+		if (windows_first)
+		{
+			for (agent_widget& widget : screen_widgets)
+			{
+				widget.covered_by = m_dialogs.agent_front_owner_at(m_context, widget.bounds.x + widget.bounds.width / 2,
+				                                                   widget.bounds.y + widget.bounds.height / 2);
+			}
+		}
+		else
+		{
+			for (agent_widget& widget : windows)
+			{
+				int hud_px = 0;
+				int hud_py = 0;
+				hud_local_point(widget.bounds.x + widget.bounds.width / 2, widget.bounds.y + widget.bounds.height / 2,
+				                hud_px, hud_py);
+				if (widget.covered_by.empty() && hud_bar_rect().contains(hud_px, hud_py))
+				{
+					widget.covered_by = screen_owner; // the action bar is drawn, and hit, over the windows
+				}
+			}
+		}
 		std::vector<agent_widget>& first = windows_first ? windows : screen_widgets;
 		std::vector<agent_widget>& second = windows_first ? screen_widgets : windows;
 		out.insert(out.end(), std::make_move_iterator(first.begin()), std::make_move_iterator(first.end()));
