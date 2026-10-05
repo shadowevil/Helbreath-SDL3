@@ -190,6 +190,9 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 		{
+			// only a release whose press this window took is its own: a world press made beside the map must get its
+			// release back, or the world's button stays held (HB-0362)
+			const bool owned = m_close_held || m_panning;
 			if (m_close_held && close_rect.contains(incoming.x, incoming.y))
 			{
 				request_close();
@@ -197,7 +200,7 @@ namespace hb::client
 			m_close_held = false;
 			m_close_state = close_state::normal;
 			m_panning = false;
-			return true;
+			return owned;
 		}
 		if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 &&
 		    m_panel.contains(incoming.x, incoming.y))

@@ -230,14 +230,15 @@ namespace hb::client
 
 	bool npc_dialogue_bar::at_talk_root() const
 	{
-		if (m_state != state::node)
-		{
-			return false;
-		}
+		return m_state == state::node && is_talk_root(m_node_id);
+	}
+
+	bool npc_dialogue_bar::is_talk_root(std::uint32_t node_id) const
+	{
 		const auto talk_kind = static_cast<std::uint8_t>(hb::shared::game::offering_kind::talk);
 		for (const hb::shared::net::npc_offering_row& offering : m_context.content.offerings_of(m_creature_id))
 		{
-			if (offering.kind == talk_kind && offering.ref_id == m_node_id)
+			if (offering.kind == talk_kind && offering.ref_id == node_id)
 			{
 				return true;
 			}
@@ -569,15 +570,35 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	bool npc_dialogue_bar::is_back_choice(std::uint32_t choice_id) const
+	{
+		const auto branch = static_cast<std::uint8_t>(hb::shared::game::talk_action::branch);
+		for (const hb::shared::net::npc_talk_choice_row& choice : m_context.content.choices_of(m_node_id))
+		{
+			if (choice.id == choice_id)
+			{
+				return choice.action == branch && is_talk_root(choice.next_node_id);
+			}
+		}
+		return false;
+	}
+
 	void npc_dialogue_bar::agent_widgets(std::vector<agent_widget>& out, bool live) const
 	{
 		if (!active())
 		{
 			return; // no conversation: nothing is drawn, so nothing is reported
 		}
-		// named by action + ordinal, never row position (the server's order shifts with the node); Leave is bare
+		// named by action + ordinal, never row position (the server's order shifts with the node); Leave is bare.
+		// Every way back - the root's local Back or an answer node's authored "(back)" - is `back`, never a choice
 		int offerings = 0;
 		int choices = 0;
+		int backs = 0;
+		const auto back_id = [&backs]()
+		{
+			const int ordinal = backs++;
+			return ordinal == 0 ? std::string("back") : "back" + std::to_string(ordinal);
+		};
 		for (const bar_button& button : m_layout.buttons)
 		{
 			std::string id = "npc_dialogue.";
@@ -587,10 +608,10 @@ namespace hb::client
 				id += "offering" + std::to_string(offerings++);
 				break;
 			case button_action::choice:
-				id += "choice" + std::to_string(choices++);
+				id += is_back_choice(button.id) ? back_id() : "choice" + std::to_string(choices++);
 				break;
 			case button_action::back:
-				id += "back";
+				id += back_id();
 				break;
 			case button_action::leave:
 			default:

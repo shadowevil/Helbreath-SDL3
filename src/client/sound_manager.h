@@ -161,6 +161,9 @@ namespace hb::client
 		static constexpr std::string_view refused_per_source_cap = "per_source_cap";
 		static constexpr std::string_view refused_out_of_range = "out_of_range";
 		static constexpr std::string_view refused_budget_full = "budget_full";
+		// out_of_range refusals of one sound id fold into one event per this window (HB-0361: a monster field
+		// refused 5-10 a second): the first is journalled at once, the rest as one event carrying `count`
+		static constexpr double refused_fold_window_seconds = 1.0;
 		// sound_stop's `reason` when the cap cut the oldest copy (voice_cap_policy::restart_oldest).
 		static constexpr std::string_view stopped_restarted = "restarted";
 		// music_start's `reason`: asked for, or restarted once the music channel became audible again.

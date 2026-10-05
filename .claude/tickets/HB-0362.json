@@ -1,7 +1,7 @@
 {
   "id": "HB-0362",
   "summary": "A click while the big map was open left the left button held; the player auto-walked ~100 tiles",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:07Z",
-  "updated": "2026-10-05T20:24:45Z",
+  "updated": "2026-10-05T20:31:34Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0319"
     ]
   },
-  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nSeen in the 2026-10-01 batch run: a click made while the big map was open left the left mouse button held, and the player auto-walked about 100 tiles until `hb_mouse_up`. Cause unknown - bridge injection or the big-map dialog swallowing the release. Reproduce first (bridge `hb_mouse_down` / `hb_mouse_up` and a real click), then fix."
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nSeen in the 2026-10-01 batch run: a click made while the big map was open left the left mouse button held, and the player auto-walked about 100 tiles until `hb_mouse_up`. Cause unknown - bridge injection or the big-map dialog swallowing the release. Reproduce first (bridge `hb_mouse_down` / `hb_mouse_up` and a real click), then fix.\n\n## Done (2026-10-05)\n- **Cause:**\n  - The big map does not block world input, so a left press beside it reached the world and set the held flags.\n  - But `bigmap_dialog::handle_page_event` consumed EVERY left release on screen, and `dialog_manager::route_button` offers releases to every window without a hit test.\n  - The world never saw the release, so `update()` repathed toward the cursor every ~0.5 s.\n  - Reproduced with `hb_click` and with mouse_down/up: walk_stopped{new_order} + walk_started every ~500 ms.\n- **Fix:**\n  - `in_game_screen::release_held_button` runs first in `handle_event` and clears the held, pickup, attack-target and HUD-pressed state on any release. It folds in the old world-branch release blocks and the HB-0305 clear.\n  - The big map consumes a left release only when it owned the press (close X held, or a pan).\n- **Verified live:**\n  - A click beside the map gives one walk_started then walk_arrived, with no repaths. mouse_down/up the same.\n  - A drag on the map is consumed by big_map, with no walk.\n  - Press world, open the map with M, release: one walk.\n  - The close X with 2-3 px of movement still closes (HB-0189 holds).\n  - Debug build OK, Release ClCompile OK.\n"
 }

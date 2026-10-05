@@ -744,7 +744,7 @@ namespace hb::client
 		m_ground_items.clear();
 		// No queued intent crosses a map boundary; set explicitly here as on a warp.
 		m_pending_interact_id = 0;
-		m_pending_object_use_id = 0;
+		set_pending_object_use(0, pending_use_map_left);
 		close_object_window_locally("map_left");
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
@@ -817,7 +817,7 @@ namespace hb::client
 		m_ground_items.clear();
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
-		m_pending_object_use_id = 0;
+		set_pending_object_use(0, pending_use_map_left);
 		close_object_window_locally("map_left"); // its object streamed out with the map
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
@@ -6741,7 +6741,7 @@ namespace hb::client
 			return; // dead: cannot attack until revive
 		}
 		m_pending_interact_id = 0; // choosing a fight abandons any walk-to-talk intent
-		m_pending_object_use_id = 0; // ...and any walk-to-use intent
+		set_pending_object_use(0, pending_use_attack); // ...and any walk-to-use intent
 		const std::uint32_t target_id = target.id();
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
 		                                           target.tile_y());
@@ -6847,7 +6847,7 @@ namespace hb::client
 		// Talking replaces combat intent; clear the held flags now, since the bar eats the mouse-up.
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
-		m_pending_object_use_id = 0; // a walk to an object is abandoned too
+		set_pending_object_use(0, pending_use_talk); // a walk to an object is abandoned too
 		m_left_held = false;  // not a held action-follow (update_held_left_action)
 		m_mouse_held = false; // not a held repath-to-cursor
 		const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(),
@@ -7699,7 +7699,7 @@ namespace hb::client
 		if (reach <= use_range || !nearest_use_tile(object, use_range, goal))
 		{
 			// in range now - or no tile in range to walk to, so the server's refusal says why
-			m_pending_object_use_id = 0;
+			set_pending_object_use(0, pending_use_used_in_range);
 			m_path.clear();
 			m_path_index = 0;
 			m_has_move_goal = false;
@@ -7707,7 +7707,7 @@ namespace hb::client
 			return;
 		}
 		// out of range: walk in (user ruling), and update_pending_object_use sends the request on arrival
-		m_pending_object_use_id = object_id;
+		set_pending_object_use(object_id, pending_use_walk_in);
 		m_repath_timer_seconds = 0.0;
 		issue_move_to(goal.x, goal.y);
 	}
@@ -7744,6 +7744,21 @@ namespace hb::client
 		return found;
 	}
 
+	void in_game_screen::set_pending_object_use(std::uint32_t object_id, std::string_view reason)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		// a change only: the many intent resets clear a walk-to-use that usually was never set
+		if (object_id != m_pending_object_use_id)
+		{
+			journal_object_use(object_id != 0 ? "object_use_pending" : "object_use_pending_cleared",
+			                   object_id != 0 ? object_id : m_pending_object_use_id, reason);
+		}
+#else
+		static_cast<void>(reason);
+#endif
+		m_pending_object_use_id = object_id;
+	}
+
 	void in_game_screen::update_pending_object_use()
 	{
 		if (m_pending_object_use_id == 0)
@@ -7754,7 +7769,7 @@ namespace hb::client
 		const hb::shared::net::gameobject_interaction_cache_row* row = object_interaction(m_pending_object_use_id);
 		if (found == m_map_objects.end() || row == nullptr)
 		{
-			m_pending_object_use_id = 0; // the object streamed out or stopped being usable
+			set_pending_object_use(0, pending_use_object_gone); // the object streamed out or stopped being usable
 			return;
 		}
 		if (m_player.is_moving())
@@ -7772,11 +7787,11 @@ namespace hb::client
 			m_path_index = 0;
 			m_has_move_goal = false;
 			send_object_interact_request(m_pending_object_use_id);
-			m_pending_object_use_id = 0;
+			set_pending_object_use(0, pending_use_consumed);
 		}
 		else if (m_path_index >= m_path.size() && !m_has_move_goal)
 		{
-			m_pending_object_use_id = 0; // walked as close as possible but still out of range: give up
+			set_pending_object_use(0, pending_use_out_of_reach); // walked as close as possible but still out of range: give up
 		}
 	}
 
@@ -8175,7 +8190,7 @@ namespace hb::client
 		m_pickup_held = false;
 		m_pending_attack_id = 0;
 		m_pending_interact_id = 0; // a dying click-to-talk intent dies with us
-		m_pending_object_use_id = 0; // ...and a walk-to-use one (the server ends an open object window itself)
+		set_pending_object_use(0, pending_use_dead); // ...and a walk-to-use one (the server ends an open object window itself)
 		m_attack_target_id = 0;
 		m_swing_busy_seconds = 0.0;
 		m_player_flinch_seconds = 0.0;
@@ -8634,8 +8649,37 @@ namespace hb::client
 		return true;
 	}
 
+	void in_game_screen::release_held_button(const event& incoming)
+	{
+		if (incoming.type != event_type::mouse_button_up)
+		{
+			return;
+		}
+		if (incoming.button == mouse_button::left)
+		{
+			// the action-grid press ends with the left button too: a cell that opened a window under the cursor
+			// would otherwise never see the release and stay drawn pressed (HB-0305)
+			m_hud_pressed_action = -1;
+			m_left_held = false;
+			m_mouse_held = false;
+			m_pickup_held = false; // releasing ends a hold-to-pickup
+			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
+			// still fires once, so even a quick click lands exactly one swing.
+			m_attack_target_id = 0;
+		}
+		else if (incoming.button == mouse_button::right)
+		{
+			m_right_held = false;
+			m_pickup_held = false;  // releasing ends a hold-to-pickup
+			m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
+		}
+	}
+
 	void in_game_screen::handle_event(const event& incoming)
 	{
+		// A release clears its button's held state FIRST, whoever consumes it below: a world press whose release a
+		// window ate (the big map, HB-0362) used to leave the button held and the player walking after the cursor.
+		release_held_button(incoming);
 		if (m_phase == phase::disconnected)
 		{
 			// The connection-lost notice is modal and owns every event: OK, Enter and Escape leave to the menu.
@@ -8653,12 +8697,6 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_button_down && m_context.alt_down)
 		{
 			m_alt_click_since_press = true;
-		}
-		// the action-grid press ends with the left button, whichever window takes the release: a cell that opened
-		// a window under the cursor would otherwise never see it and stay drawn pressed (HB-0305)
-		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
-		{
-			m_hud_pressed_action = -1;
 		}
 		// Hit-test order follows draw order: the bar's press outranks normal windows, but not a modal,
 		// a capturing window or a live item drag (measured 2026-09-06: a window over the bar ate its clicks),
@@ -8930,7 +8968,7 @@ namespace hb::client
 			m_pending_attack_id = 0;   // a plain ground click clears any queued attack
 			m_attack_target_id = 0;    // ...and disengages the hold-to-attack target
 			m_pending_interact_id = 0; // ...and abandons a walk-to-talk intent (the player changed their mind)
-			m_pending_object_use_id = 0; // ...and a walk-to-use intent
+			set_pending_object_use(0, pending_use_ground_click); // ...and a walk-to-use intent
 			// A PLAIN GROUND CLICK IS PLAYER INTENT, so it is one of the two places Illusion Movement's
 			// mirror applies (illusion_mirror_goal; a no-op when no inverting status is live).
 			const game::tile_coord target = illusion_mirror_goal(tile_at_screen(incoming.x, incoming.y));
@@ -8938,15 +8976,7 @@ namespace hb::client
 			m_repath_timer_seconds = 0.0;
 			issue_move_to(target.x, target.y);
 		}
-		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
-		{
-			m_left_held = false;
-			m_mouse_held = false;
-			m_pickup_held = false; // releasing ends a hold-to-pickup
-			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
-			// still fires once, so even a quick click lands exactly one swing.
-			m_attack_target_id = 0;
-		}
+		// (a release's held flags were cleared at the top of handle_event, before any window could take it)
 		// Right button: a stationary attack on a creature; on ground, stop while moving or face the cursor.
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::right)
 		{
@@ -8979,12 +9009,6 @@ namespace hb::client
 			{
 				face_cursor(incoming.x, incoming.y);
 			}
-		}
-		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::right)
-		{
-			m_right_held = false;
-			m_pickup_held = false; // releasing ends a hold-to-pickup
-			m_attack_target_id = 0; // ending a right-hold stationary attack disengages too
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// Middle click with the object-ids overlay: target the object under the cursor for art-local probing.
@@ -10489,7 +10513,7 @@ namespace hb::client
 						}
 						if (vanished->object_id == m_pending_object_use_id)
 						{
-							m_pending_object_use_id = 0;
+							set_pending_object_use(0, pending_use_object_vanished);
 						}
 					}
 				}
@@ -12485,6 +12509,12 @@ namespace hb::client
 		if (m_phase == phase::entered)
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
+			// the player's pools, flat so a wait_for state condition can read them (HB-0361)
+			state["hp"] = m_vitals.hp;
+			state["hp_max"] = m_vitals.max_hp;
+			state["mp"] = m_vitals.mp;
+			state["mp_max"] = m_vitals.max_mp;
+			state["armed_spell"] = nlohmann::json::parse(agent_armed_spell_json());
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;
@@ -12774,6 +12804,23 @@ namespace hb::client
 		return box.dump();
 	}
 
+	std::string in_game_screen::agent_armed_spell_json() const
+	{
+		if (m_cast_spell_id.empty())
+		{
+			return nlohmann::json(nullptr).dump();
+		}
+		// the internal name from the content cache; a local-only arm (no server spell) is known by its display id
+		const hb::shared::net::spell_cache_row* row =
+			m_cast_spell_row_id != 0 ? m_context.content.spell_of(m_cast_spell_row_id) : nullptr;
+		const nlohmann::json armed = {
+			{"id", m_cast_spell_row_id},
+			{"name", row != nullptr ? row->spell_name : m_cast_spell_id},
+			{"display_id", m_cast_spell_id},
+			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"}};
+		return armed.dump();
+	}
+
 	std::string in_game_screen::agent_entities(const agent_world_request& request)
 	{
 		const int player_x = m_player.tile_x();
@@ -12977,7 +13024,7 @@ namespace hb::client
 		m_pending_attack_id = 0;
 		m_attack_target_id = 0;
 		m_pending_interact_id = 0;
-		m_pending_object_use_id = 0;
+		set_pending_object_use(0, pending_use_walk_to);
 		m_mouse_held = false;
 		m_agent_walk_outcome = agent_walk_outcome::none;
 		m_agent_walk_source = agent_walk_source_bridge;

@@ -1,7 +1,7 @@
 {
   "id": "HB-0361",
   "summary": "Bridge leftovers: player hp/mana/armed spell, status countdowns, dialogue widget ids, journal floods",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:06Z",
-  "updated": "2026-10-05T20:24:45Z",
+  "updated": "2026-10-05T20:43:34Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0319"
     ]
   },
-  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nNot covered by bridge batches 1-4:\n- The probe / get_state has no player hp, mana or armed-spell state.\n- No journal event or widget for status-icon countdowns (the agent read a tooltip off a screenshot).\n- Widget ids shift per dialogue node: `npc_dialogue.choice0` becomes the back button on an answer node, and `npc_dialogue.back` does not exist there.\n- `client.warnings` `sound_refused ... out_of_range` floods the journal (5-10/s with 40 slimes).\n- `pending_object_use` is a probe field only, with no journal record.\n- MCP `logout` flow ignored `proof_file` (returned ok, wrote no file) - harness.\n- Wanted: `hb_wait_for max_events`, burst screenshots, cast-at-entity-id (3 of 22 tile-aimed casts landed) - harness.\n- The loading screen is unreachable: the bridge starts only after `assets_ready` (may be wont_do).\n\n2026-10-05 harness half delivered (`src/tools/agent_mcp/`): logout/switch `proof_file`, `hb_wait_for max_events`, `hb_screenshot burst`, `hb_cast_at`; selftest 139 and smoke 198 pass, all four run live on Pool01. LANDED cast not shown live (kit has no attack spell, noted on HB-0356). Client half queued behind HB-0355 and HB-0362.\n\n2026-10-05: the client half was not started (its agent was stood down by the user). Back to open until it is re-dispatched.\n"
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nNot covered by bridge batches 1-4:\n- The probe / get_state has no player hp, mana or armed-spell state.\n- No journal event or widget for status-icon countdowns (the agent read a tooltip off a screenshot).\n- Widget ids shift per dialogue node: `npc_dialogue.choice0` becomes the back button on an answer node, and `npc_dialogue.back` does not exist there.\n- `client.warnings` `sound_refused ... out_of_range` floods the journal (5-10/s with 40 slimes).\n- `pending_object_use` is a probe field only, with no journal record.\n- MCP `logout` flow ignored `proof_file` (returned ok, wrote no file) - harness.\n- Wanted: `hb_wait_for max_events`, burst screenshots, cast-at-entity-id (3 of 22 tile-aimed casts landed) - harness.\n- The loading screen is unreachable: the bridge starts only after `assets_ready` (may be wont_do).\n\n2026-10-05 harness half delivered (`src/tools/agent_mcp/`): logout/switch `proof_file`, `hb_wait_for max_events`, `hb_screenshot burst`, `hb_cast_at`; selftest 139 and smoke 198 pass, all four run live on Pool01. LANDED cast not shown live (kit has no attack spell, noted on HB-0356). Client half queued behind HB-0355 and HB-0362.\n\n2026-10-05: the client half was not started (its agent was stood down by the user). Back to open until it is re-dispatched.\n\n## Client half done (2026-10-05), verified live on Pool01\n1. get_state: hp, hp_max, mp, mp_max, `armed_spell` {id, name, display_id, state armed|released} or null. Live: defense_shield armed, null after the resolve, mp 82 -> 63.\n2. state.player `status_started` / `status_refreshed` / `status_ended` {status_effect_id, name, positive, timed, remaining_ms, duration_s}. The widget rows `hud.status<i>` already existed. Live: defense_shield start #1712 remaining 60000, end #1900 60.0 s later.\n3. `npc_dialogue.back` is stable: an answer node's authored back choice is reported as `back`, never `choiceN`. Live on Howard.\n4. `sound_refused out_of_range` folded per sound id per 1 s: the first one immediately, then one event with count + window_ms. Live on elvfarm: #435 count 3, window 1015 ms. A 40-slime rate was not measured.\n5. `object_use_pending` / `object_use_pending_cleared {detail}` via one setter (13 sites). Live: mailbox 607 walk_in, then consumed, then the mailbox opened.\n6. Loading screen: no change needed. The ticket's premise is wrong: the bridge starts right after `game.initialize()`, before any loading stage. With `--start-screen loading` the bridge answered during the ~3 s load (loading_screen t=497 ms, main_menu t=3552 ms). Only a start screen other than loading/none runs the stages inside initialize().\n\nDebug build OK, Release ClCompile OK, no packet change. The harness half was delivered earlier the same day.\n"
 }

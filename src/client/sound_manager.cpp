@@ -6,6 +6,7 @@
 
 #include "shared/game/tile_geometry.h" // tile_pixels (the world-pixels -> tiles conversion)
 #include "shared/util/log.h"
+#include "shared/util/units.h" // milliseconds_per_second (the folded refusal window)
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 
@@ -165,6 +166,52 @@ namespace hb::client
 		std::string desired_music;                                     // the track asked for, audible or not
 #ifdef DEF_CLAUDE_TESTING
 		std::string_view music_start_reason = music_started_requested; // what the next music_start journals
+		// one sound id's out_of_range refusals inside its fold window: the source of the first, how many more
+		struct refusal_fold
+		{
+			std::string id;
+			sound_source_id source = no_sound_source;
+			int folded = 0;
+			double age_seconds = 0.0;
+		};
+		std::vector<refusal_fold> refusal_folds;
+
+		// the first refusal of an id in a window is journalled as it happens; later ones only count
+		void fold_out_of_range(std::string_view sound_id, sound_source_id source)
+		{
+			const auto open = std::find_if(refusal_folds.begin(), refusal_folds.end(),
+			                               [sound_id](const refusal_fold& fold) { return fold.id == sound_id; });
+			if (open != refusal_folds.end())
+			{
+				++open->folded;
+				return;
+			}
+			refusal_folds.push_back(refusal_fold{std::string(sound_id), source, 0, 0.0});
+			record_sound_refused(sound_id, source, refused_out_of_range);
+		}
+
+		// a closed window journals what it folded as ONE sound_refused carrying `count`, so no refusal is lost
+		void flush_refusal_folds(double step_seconds)
+		{
+			for (refusal_fold& fold : refusal_folds)
+			{
+				fold.age_seconds += step_seconds;
+				if (fold.age_seconds < refused_fold_window_seconds || fold.folded == 0)
+				{
+					continue;
+				}
+				journal_record(journal_channel::client_warnings, "sound_refused", [&](journal_fields& fields)
+				{
+					fields.add("id", fold.id)
+						.add("source", fold.source)
+						.add("reason", refused_out_of_range)
+						.add("count", fold.folded)
+						.add("window_ms", static_cast<int>(fold.age_seconds * hb::shared::units::milliseconds_per_second));
+				});
+			}
+			std::erase_if(refusal_folds, [](const refusal_fold& fold)
+			              { return fold.age_seconds >= refused_fold_window_seconds; });
+		}
 #endif
 		std::unordered_map<std::string, std::uint64_t> last_trigger;   // sound id -> last start (ms)
 		std::unordered_map<std::string, std::size_t> round_robin;      // sound id -> next variation index
@@ -702,7 +749,7 @@ namespace hb::client
 				if (dist_tiles >= audible_radius_tiles)
 				{
 #ifdef DEF_CLAUDE_TESTING
-					record_sound_refused(def.id, source, refused_out_of_range);
+					fold_out_of_range(def.id, source);
 #endif
 					return -1;
 				}
@@ -878,6 +925,9 @@ namespace hb::client
 
 		void update(double frame_seconds)
 		{
+#ifdef DEF_CLAUDE_TESTING
+			flush_refusal_folds(frame_seconds);
+#endif
 			if (!ready)
 			{
 				return;

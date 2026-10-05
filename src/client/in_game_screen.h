@@ -1932,6 +1932,21 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<dialog> make_mailbox_dialog();
 		// the object being walked to for a click-to-use (0 = none); cleared by any other world click
 		std::uint32_t m_pending_object_use_id = 0;
+		// The one writer of m_pending_object_use_id; `reason` says why it changed (journalled in testing builds).
+		void set_pending_object_use(std::uint32_t object_id, std::string_view reason);
+		// set_pending_object_use's reasons: why a walk-to-use started, was spent or was dropped
+		static constexpr std::string_view pending_use_walk_in = "walk_in";             // out of range: walking in
+		static constexpr std::string_view pending_use_consumed = "consumed";           // arrived: the request is sent
+		static constexpr std::string_view pending_use_used_in_range = "used_in_range"; // a use that needed no walk
+		static constexpr std::string_view pending_use_out_of_reach = "out_of_reach";   // the walk ended short
+		static constexpr std::string_view pending_use_object_gone = "object_gone";     // streamed out or unusable
+		static constexpr std::string_view pending_use_object_vanished = "object_vanished";
+		static constexpr std::string_view pending_use_map_left = "map_left";
+		static constexpr std::string_view pending_use_attack = "attack";
+		static constexpr std::string_view pending_use_talk = "talk";
+		static constexpr std::string_view pending_use_dead = "dead";
+		static constexpr std::string_view pending_use_ground_click = "ground_click";
+		static constexpr std::string_view pending_use_walk_to = "walk_to"; // the bridge's walk_to order
 		// the object whose window is open (0 = none): set by object_dialog_open, cleared by object_dialog_end
 		std::uint32_t m_object_window_id = 0;
 #ifdef DEF_CLAUDE_TESTING
@@ -2233,6 +2248,8 @@ namespace hb::client
 		void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
 		// The action bar's own press, offered before the dialog stack since it draws above normal windows.
 		bool handle_hud_press(const event& incoming);
+		// A button release ends that button's held state before any window can consume it (HB-0362).
+		void release_held_button(const event& incoming);
 
 		// How a HUD number sits in its anchor: right, centred, or badge-centred (differs by up to 1px).
 		enum class hud_number_align
@@ -2482,6 +2499,8 @@ namespace hb::client
 		// pointer_on_self's sprite box (one tile wide, 52 px up), corner to corner in the click spaces.
 		void agent_self_box(agent_click_point& top_left, agent_click_point& bottom_right) const;
 		[[nodiscard]] std::string agent_self_box_json() const;
+		// get_state's armed_spell: {id, name, display_id, state} for the armed spell, or null when none is armed
+		[[nodiscard]] std::string agent_armed_spell_json() const;
 
 		// The world commands, each answering a JSON object.
 		[[nodiscard]] std::string agent_entities(const agent_world_request& request);

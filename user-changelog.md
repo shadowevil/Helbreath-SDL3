@@ -18,6 +18,7 @@
 - The ping shown in Settings no longer carries over a stale value after logging out or switching character.
 - The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
 - Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
+- Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
 
 **Added**
 - Teleport spots now shimmer with a soft, drifting glow and firefly lights that bloom on the ground and float away, visible by day and night.

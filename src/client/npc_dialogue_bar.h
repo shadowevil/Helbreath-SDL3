@@ -98,6 +98,12 @@ namespace hb::client
 		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
 		// true when the current node is the entry node of one of this NPC's talk offerings
 		[[nodiscard]] bool at_talk_root() const;
+		// true when `node_id` is the entry node of one of this NPC's talk offerings
+		[[nodiscard]] bool is_talk_root(std::uint32_t node_id) const;
+#ifdef DEF_CLAUDE_TESTING
+		// a data-authored "(back)": a branch choice of the current node that leads to a talk root (HB-0361)
+		[[nodiscard]] bool is_back_choice(std::uint32_t choice_id) const;
+#endif
 		void return_to_menu(); // the talk root's Back: the offering menu again, same rolled greeting
 		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
 		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);
