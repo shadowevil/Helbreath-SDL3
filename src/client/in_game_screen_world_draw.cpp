@@ -1,0 +1,891 @@
+#include "in_game_screen.h"
+
+#include "angles.h"
+#include "entity_renderer.h"
+#include "fireflies.h"
+#include "graphics_settings.h"
+#include "item_catalog.h"
+#include "object_tree_table.h"
+#include "renderer.h"
+#include "sprite.h"
+#include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
+
+#include "shared/game/tile_geometry.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+// The in-game screen's world drawing: the map, trees and fireflies, draw items, sprites, worn gear, teleport smoke.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace game = hb::shared::game;
+
+	std::uint8_t in_game_screen::corpse_alpha_of(double fade_elapsed)
+	{
+		if (fade_elapsed < 0.0)
+		{
+			return entity_opaque_alpha;
+		}
+		return static_cast<std::uint8_t>(std::lround(
+			(1.0 - std::clamp(fade_elapsed / corpse_fade_seconds, 0.0, 1.0)) * entity_opaque_alpha));
+	}
+
+	bool in_game_screen::object_is_tree(std::uint16_t display_id)
+	{
+		return display_id < object_tree_table_size && object_tree_table[display_id];
+	}
+
+	double in_game_screen::band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
+	                                        double phase)
+	{
+		const double height_fraction =
+			frame_height > 0.0 ? std::clamp(1.0 - art_y / frame_height, 0.0, 1.0) : 0.0;
+		const double amplitude = shape.max_pixels * std::pow(height_fraction, shape.pin_exponent);
+		// the phase THIS band sits at: the art's own, less how far up the art the wave has had to travel to reach
+		// it - subtracted, so the crest CLIMBS as time runs. waves 0 leaves exactly the one phase a tree has.
+		const double band_phase = phase - two_pi * shape.waves * height_fraction;
+		const double wave_time = time * shape.speed;
+		const double wave = tree_sway_weight_a * std::sin(wave_time * tree_sway_speed_a + band_phase)
+		    + tree_sway_weight_b * std::sin(wave_time * tree_sway_speed_b + band_phase * tree_sway_phase_ratio_b);
+		return amplitude * wave;
+	}
+
+	template <typename draw_at_x>
+	void in_game_screen::draw_body_in_bands(renderer& target, const band_sway& shape, int foot_x, int foot_y,
+	                                        double body_height, double time, double phase, const draw_at_x& draw)
+	{
+		const int band_count =
+			std::max(1, static_cast<int>(std::ceil(body_height / static_cast<double>(body_ripple_band_pixels))));
+		const double art_top = static_cast<double>(foot_y) - body_height;
+		for (int band = 0; band < band_count; ++band)
+		{
+			const int band_bottom = foot_y - band * body_ripple_band_pixels;
+			const int band_top = band_bottom - body_ripple_band_pixels;
+			const int clip_top = band == band_count - 1 ? band_top - body_ripple_clip_reach : band_top;
+			const int clip_bottom = band == 0 ? band_bottom + body_ripple_clip_reach : band_bottom;
+			const double band_center = (band_top + band_bottom) / 2.0;
+			const int offset = static_cast<int>(
+				std::lround(band_sway_offset(shape, band_center - art_top, body_height, time, phase)));
+			target.push_clip(rect{foot_x - body_ripple_clip_reach, clip_top, 2 * body_ripple_clip_reach,
+			                      clip_bottom - clip_top});
+			draw(foot_x + offset);
+			target.pop_clip();
+		}
+	}
+
+	std::uint32_t in_game_screen::pack_tile(int x, int y)
+	{
+		return (static_cast<std::uint32_t>(x) << tile_key_y_bits) | (static_cast<std::uint32_t>(y) & tile_key_y_mask);
+	}
+
+	std::size_t in_game_screen::draw_map(renderer& target)
+	{
+		const int player_x = m_player.tile_x();
+		const int player_y = m_player.tile_y();
+		// A tile's screen position comes from the camera's single integer shift, so scrolling stays seamless.
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		const int radius_squared = m_render_radius_tiles * m_render_radius_tiles;
+
+		std::size_t drawn = 0;
+		for (int tile_y = player_y - m_render_radius_tiles; tile_y <= player_y + m_render_radius_tiles; ++tile_y)
+		{
+			for (int tile_x = player_x - m_render_radius_tiles; tile_x <= player_x + m_render_radius_tiles; ++tile_x)
+			{
+				const int offset_x = tile_x - player_x;
+				const int offset_y = tile_y - player_y;
+				if (offset_x * offset_x + offset_y * offset_y > radius_squared)
+				{
+					continue; // outside the circular radius
+				}
+				if (!m_map.in_bounds(tile_x, tile_y))
+				{
+					continue; // past the edge of the world
+				}
+				const std::uint16_t id = m_map.tile_id[m_map.index(tile_x, tile_y)];
+				if (id == hb::shared::game::tile_id_none)
+				{
+					continue; // no ground tile here
+				}
+				m_tiles.draw(target, id, origin_x + tile_x * tile_pixels, origin_y + tile_y * tile_pixels);
+				++drawn;
+			}
+		}
+		return drawn;
+	}
+
+	void in_game_screen::draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
+	                                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left,
+	                                       float art_top, double time, double phase, const color& tint,
+	                                       tint_blend blend)
+	{
+		// Whole-pixel band offsets never resample or gap; the bottom band rounds to 0, pinning the trunk.
+		const int base_x = static_cast<int>(std::lround(art_left));
+		const int base_y = static_cast<int>(std::lround(art_top));
+		for (int band_top = 0; band_top < frame.height; band_top += tree_sway_band_pixels)
+		{
+			const int band_bottom =
+				std::min(band_top + tree_sway_band_pixels, static_cast<int>(frame.height));
+			const double band_center = (band_top + band_bottom) / 2.0;
+			const int offset = static_cast<int>(
+				std::lround(band_sway_offset(tree_sway_shape, band_center, frame.height, time, phase)));
+			sheet.draw_region_tinted(target, frame_index,
+			                         rect{0, band_top, frame.width, band_bottom - band_top},
+			                         base_x + offset, base_y + band_top, tint, blend);
+		}
+	}
+
+	void in_game_screen::draw_firefly(renderer& target, float art_left, float art_top, double tree_phase,
+	                                  int bug, double time, const hb::shared::sprite_sheet::sprite_frame& frame,
+	                                  const fireflies::spot& head)
+	{
+		// the bug's look blends between its day form (a faint dark mote) and its night form (the warm
+		// green-gold ember) on the same curve as the rest of the night lighting
+		const double night = 1.0 - m_light.time_strength();
+		const auto blend = [&](std::uint8_t day_channel, std::uint8_t night_channel)
+		{
+			return static_cast<std::uint8_t>(
+				std::lround(day_channel + (night_channel - day_channel) * night));
+		};
+		const color body{blend(firefly_day_color.r, firefly_night_color.r),
+		                 blend(firefly_day_color.g, firefly_night_color.g),
+		                 blend(firefly_day_color.b, firefly_night_color.b),
+		                 blend(firefly_day_color.a, firefly_night_color.a)};
+		// the trail first (dimmer, 1px), sampled back along the bug's own path - stateless re-evaluation
+		for (int sample = firefly_trail_samples; sample >= 1; --sample)
+		{
+			const fireflies::spot past = fireflies::evaluate(
+				tree_phase, bug, time - sample * firefly_trail_step_seconds, frame.width, frame.height);
+			float fade = 1.0f;
+			for (int step = 0; step < sample; ++step)
+			{
+				fade *= firefly_trail_falloff;
+			}
+			target.fill_rect(rect{static_cast<int>(std::lround(art_left + past.x)),
+			                      static_cast<int>(std::lround(art_top + past.y)), firefly_trail_pixels,
+			                      firefly_trail_pixels},
+			                 color{body.r, body.g, body.b,
+			                       static_cast<std::uint8_t>(body.a * fade * head.brightness)});
+		}
+		// then the head, its alpha breathing with the blink
+		target.fill_rect(rect{static_cast<int>(std::lround(art_left + head.x)),
+		                      static_cast<int>(std::lround(art_top + head.y)), firefly_head_pixels,
+		                      firefly_head_pixels},
+		                 color{body.r, body.g, body.b,
+		                       static_cast<std::uint8_t>(body.a * head.brightness)});
+	}
+
+	void in_game_screen::build_draw_items(double extra_seconds)
+	{
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		const bool shadows_on = m_context.graphics.shadow != shadow_mode::off;
+
+		// draw_item and its sort rule live in the header, shared by the shadow and sprite passes.
+		constexpr int streak_draw_tie = air_draw_tie; // a streak draws after the object/entity on its tile
+		std::vector<draw_item>& items = m_draw_items;
+		items.clear(); // keeps the capacity: the steady state allocates nothing
+		items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
+
+		for (const auto& entry : m_map_objects)
+		{
+			const map_object& object = entry.second;
+			// HB-0340: by the art rect, not the anchor, so a building whose anchor is off-view still draws
+			const object_art_extent extent = object_art_extent_of(object.display_id);
+			const rect art{origin_x + object.tile_x * tile_pixels + extent.left,
+			               origin_y + object.tile_y * tile_pixels + extent.top, extent.width, extent.height};
+			const bool art_in_view = reaches_view(art, object_cull_margin_pixels);
+			// a shadow can fall into view from art that is not: kept for the shadow passes alone
+			if (!art_in_view
+			    && (!shadows_on || extent.shadow_reach <= 0
+			        || !reaches_view(art, object_cull_margin_pixels + extent.shadow_reach)))
+			{
+				continue;
+			}
+			items.push_back({live_draw_band, object.tile_y, object.tile_x, 0, &object, nullptr});
+			items.back().shadow_only = !art_in_view;
+			const object_depth_columns& columns = depth_columns_of(object);
+			if (art_in_view && columns.large)
+			{
+				items.back().depth_columns = &columns;
+			}
+		}
+		// Illusion's appearance swap (legacy world 0106 `masks_identity`) is a viewer property, resolved once per frame.
+		const bool mask_identity = illusion_masks_identity();
+		std::size_t disguise_slot = 0;
+		for (const auto& remote : m_remote_entities)
+		{
+			const game::entity& other = *remote.second.sim;
+			// A corpse joins the band under everything; `dead` is the marker, set on every arrival path.
+			items.push_back({remote.second.dead ? corpse_draw_band : live_draw_band, other.tile_y(),
+			                 other.tile_x(), 1, nullptr, &other, remote.second.is_creature,
+			                 remote.second.fade_elapsed});
+			// The status tint rides the body's own renderable; update() already advanced both fades.
+			resolve_status_body(items.back(), remote.second.status_fade, remote.second.status_veil_fade);
+			// Every other PLAYER wears your face (1999: owner type < 10); corpses are disguised too.
+			if (mask_identity && !remote.second.is_creature)
+			{
+				items.back().entity =
+					disguised_body(static_cast<const game::player&>(other), disguise_slot);
+				items.back().disguised = true;
+				++disguise_slot;
+			}
+		}
+		// the local body follows the same rule - m_player_dead is its own dead marker (mark_local_player_dead
+		// sets it; the revive warp clears it)
+		items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
+		                 m_player.tile_x(), 1, nullptr, &m_player});
+		resolve_status_body(items.back(), m_player_status_fade, m_player_status_veil_fade);
+		// Status auras get their own renderable and tie: ground under the feet, overhead in the air.
+		m_status_auras.clear();
+		m_status_statics.clear();
+		for (const auto& remote : m_remote_entities)
+		{
+			if (remote.second.sim == nullptr)
+			{
+				continue;
+			}
+			// HOW MUCH OF THE BODY IS THERE for its rings and sparks (spells.md 4.79): the veil's alpha, exactly as the
+			// veil scales the body's treatment, times a retired corpse's fade
+			const std::uint8_t fade_alpha = static_cast<std::uint8_t>(
+				(static_cast<int>(status_body_alpha_of(remote.second.status_veil_fade)) *
+				 static_cast<int>(corpse_alpha_of(remote.second.fade_elapsed))) /
+				static_cast<int>(entity_opaque_alpha));
+			push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
+			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
+		}
+		push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
+		                  status_body_alpha_of(m_player_status_veil_fade), items);
+		// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
+		// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
+		std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
+		for (const auto& entry : m_ground_items)
+		{
+			const ground_item& gi = entry.second;
+			// HB-0340: by its tile against the view, as the objects cull by their art
+			const rect cell{origin_x + gi.tile_x * tile_pixels, origin_y + gi.tile_y * tile_pixels, tile_pixels,
+			                tile_pixels};
+			if (!reaches_view(cell, ground_item_cull_margin_pixels))
+			{
+				continue;
+			}
+			const std::uint32_t key = pack_tile(gi.tile_x, gi.tile_y);
+			const auto found = ground_tops.find(key);
+			if (found == ground_tops.end() || gi.z > found->second->z)
+			{
+				ground_tops[key] = &gi;
+			}
+		}
+		for (const auto& [key, gi] : ground_tops)
+		{
+			draw_item d;
+			d.tile_y = gi->tile_y;
+			d.tile_x = gi->tile_x;
+			d.tie = ground_draw_tie;
+			d.ground = gi;
+			items.push_back(d);
+		}
+		// Rain streaks sort by the tile they land on; ground splashes were already drawn under everything.
+		const std::size_t streak_count = m_weather.falling_streak_count();
+		for (std::size_t s = 0; s < streak_count; ++s)
+		{
+			float impact_world_x = 0.0f;
+			float impact_world_y = 0.0f;
+			if (!m_weather.falling_streak_impact(s, impact_world_x, impact_world_y))
+			{
+				continue;
+			}
+			draw_item d;
+			d.tile_y = static_cast<int>(std::floor(impact_world_y / tile_pixels));
+			d.tile_x = static_cast<int>(std::floor(impact_world_x / tile_pixels));
+			d.tie = streak_draw_tie;
+			d.streak_index = static_cast<int>(s);
+			items.push_back(d);
+		}
+		// Effects and spell layers join the sorted pass by the tile under their world point.
+		for (std::size_t e = 0; e < m_effects.world_sprite_count(); ++e)
+		{
+			double world_x = 0.0;
+			double world_y = 0.0;
+			m_effects.world_sprite_anchor(e, world_x, world_y);
+			draw_item d;
+			d.tile_y = static_cast<int>(std::floor(world_y / tile_pixels));
+			d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
+			// a ground-level instance sorts with the decals (tie 0) so the entity standing on the tile draws
+			// IN FRONT of it - an effect at a caster's own feet must not cover the caster
+			d.tie = m_effects.world_sprite_ground_level(e) ? ground_draw_tie : air_draw_tie;
+			d.effect_index = static_cast<int>(e);
+			items.push_back(d);
+		}
+		for (std::size_t s = 0; s < m_spells.world_sprite_count(); ++s)
+		{
+			double world_x = 0.0;
+			double world_y = 0.0;
+			m_spells.world_sprite_anchor(s, world_x, world_y);
+			draw_item d;
+			d.tile_y = static_cast<int>(std::floor(world_y / tile_pixels));
+			d.tile_x = static_cast<int>(std::floor(world_x / tile_pixels));
+			d.tie = air_draw_tie;
+			d.spell_index = static_cast<int>(s);
+			d.layer_order = m_spells.world_sprite_order(s);
+			items.push_back(d);
+		}
+
+		raise_over_large_objects(items);
+		// layer_order keeps co-located spell layers in authored order; draw_band outranks the row (corpses behind).
+		std::ranges::stable_sort(items, [](const draw_item& a, const draw_item& b)
+		{
+			if (a.draw_band != b.draw_band)
+				return a.draw_band < b.draw_band;
+			if (a.tile_y != b.tile_y)
+				return a.tile_y < b.tile_y;
+			if (a.tile_x != b.tile_x)
+				return a.tile_x < b.tile_x;
+			if (a.tie != b.tie)
+				return a.tie < b.tie;
+			return a.layer_order < b.layer_order;
+		});
+		// the large objects, in the order they will stamp and draw
+		collect_walk_behind_occluders();
+
+		// Resolve each player's worn gear once for all three passes; the pool reuses its vectors.
+		std::size_t worn_slot = 0;
+		for (draw_item& item : items)
+		{
+			if (item.entity == nullptr || item.is_creature)
+			{
+				continue; // only a player wears anything separable from its own art
+			}
+			const std::vector<panel_item>* equipped = nullptr;
+			// The disguise branch first: a stand-in keeps the real id, so the lookup would return their real gear.
+			if (item.disguised || item.entity == &m_player)
+			{
+				equipped = &m_equipped_items;
+			}
+			else if (const auto found = m_remote_entities.find(item.entity->id());
+			         found != m_remote_entities.end())
+			{
+				equipped = &found->second.worn;
+			}
+			if (equipped == nullptr || equipped->empty())
+			{
+				continue;
+			}
+			if (worn_slot >= m_worn_pool.size())
+			{
+				m_worn_pool.emplace_back();
+			}
+			m_worn_pool[worn_slot] = build_worn(*equipped);
+			if (m_worn_pool[worn_slot].empty())
+			{
+				continue; // every piece resolved to no model - leave worn_index at -1 and reuse the slot
+			}
+			item.worn_index = static_cast<int>(worn_slot);
+			++worn_slot;
+		}
+
+		// Resolve each caster's shadow once here; the shadow pass runs once per light source.
+		if (m_context.graphics.shadow != shadow_mode::off)
+		{
+			for (draw_item& item : items)
+			{
+				double caster_x = 0.0;
+				double caster_y = 0.0;
+				if (!caster_world_point(item, extra_seconds, caster_x, caster_y))
+				{
+					continue; // casts nothing - shadow_cast keeps its zero strength
+				}
+				const shadow_claim claim = shadow_claim_at(caster_x, caster_y);
+				item.shadow_source = claim.source;
+				item.shadow_cast = claim.projection;
+			}
+		}
+	}
+
+	// The world itself, in depth order. It no longer draws over a shadow field - the shadows are in the light
+	// buffer now - so this pass is purely the sprites.
+	void in_game_screen::draw_world_sprites(renderer& target, double extra_seconds)
+	{
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+		// the click-to-use object under the pointer draws brighter (ui_colors::object_hover_brighten)
+		const map_object* hovered_object = nullptr;
+		if (const auto found = m_map_objects.find(hovered_object_id()); found != m_map_objects.end())
+		{
+			hovered_object = &found->second;
+		}
+		const int view_tile_y = depth_view_tile_y();
+		for (const draw_item& item : m_draw_items)
+		{
+			if (item.shadow_only)
+			{
+				continue; // in the list for its shadow alone; its art is off-view
+			}
+			if (item.aura_index >= 0)
+			{
+				// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
+				draw_status_aura(target, item, extra_seconds);
+			}
+			else if (item.effect_index >= 0)
+			{
+				// a live effect-preview instance at its depth slot: the additive/alpha/none glow over the world
+				const auto effect = static_cast<std::size_t>(item.effect_index);
+				m_effects.draw_world_sprite(effect, target, m_camera);
+			}
+			else if (item.spell_index >= 0)
+			{
+				// a spell projectile in flight, or its impact burst
+				const auto spell = static_cast<std::size_t>(item.spell_index);
+				m_spells.draw_world_sprite(spell, target, m_camera);
+			}
+			else if (item.streak_index >= 0)
+			{
+				// a falling rain streak at its depth slot: the weather draws it (unchanged look), now
+				// interleaved with the world by the tile it lands on instead of all under the objects
+				m_weather.draw_falling_streak(target, static_cast<std::size_t>(item.streak_index));
+			}
+			else if (item.ground != nullptr)
+			{
+				// an item lying on the tile: its ground icon (item_atlases sprite 0), faded for non-owners during
+				// the owner-protection window. Anchored at the tile pixel; the frame's own pivot positions it.
+				const ground_item& gi = *item.ground;
+				const item_catalog::item_display* disp = item_catalog::get(gi.display_id);
+				const item_catalog::gendered_view* view = disp != nullptr ? disp->view_for(0) : nullptr;
+				if (view != nullptr && view->ground_frame >= 0)
+				{
+					sprite& ground_icons = m_context.item_atlases[item_catalog::ground_atlas_sprite];
+					const auto frame = static_cast<std::size_t>(view->ground_frame);
+					// centre the icon's content on the tile's centre. sprite::draw places the frame top-left at
+					// (anchor + pivot), so back the pivot and half the logical size out of the tile centre.
+					const hb::shared::sprite_sheet::sprite_frame f = ground_icons.get_frame(frame);
+					const int tile_cx = origin_x + gi.tile_x * tile_pixels + tile_pixels / 2;
+					const int tile_cy = origin_y + gi.tile_y * tile_pixels + tile_pixels / 2;
+					const int anchor_x = tile_cx - f.pivot_x - f.logical_width() / 2;
+					const int anchor_y = tile_cy - f.pivot_y - f.logical_height() / 2;
+					const std::uint8_t alpha = ground_item_alpha(gi);
+					if (alpha >= opaque_alpha)
+					{
+						ground_icons.draw(target, frame, anchor_x, anchor_y);
+					}
+					else
+					{
+						ground_icons.draw_tinted(target, frame, anchor_x, anchor_y,
+						                         color{untinted_color.r, untinted_color.g, untinted_color.b, alpha});
+					}
+				}
+			}
+			else if (item.object != nullptr)
+			{
+				const game::object_sheet_cell cell = game::object_sheet_cell_of(item.object->display_id);
+				// anchor like the original (tile screen pixel); the sprite's own per-frame pivot is added in draw
+				// (the object's ground shadow is already down - PASS 1 laid the whole shadow field first)
+				const int anchor_x = origin_x + item.object->tile_x * tile_pixels - object_anchor_offset;
+				const int anchor_y = origin_y + item.object->tile_y * tile_pixels - object_anchor_offset;
+				sprite& art = m_context.object_sprites[cell.sprite];
+				const bool hovered = item.object == hovered_object;
+				// HB-0342: the art's own draws through the bubble fade; the fireflies (untextured fills) never are
+				const auto draw_faded = [&](const auto& draw_art)
+				{
+					const bool faded = item.bubble_fade && m_bubble_amount > 0.0f && target.begin_bubble_fade();
+					draw_art();
+					if (faded)
+					{
+						++m_bubble_faded;
+						target.end_bubble_fade();
+					}
+				};
+				// the plain static draw, plus the additive brightening pass over it while hovered
+				const auto draw_static_art = [&]()
+				{
+					art.draw(target, cell.frame, anchor_x, anchor_y);
+					if (hovered)
+					{
+						art.draw_tinted_additive(target, cell.frame, anchor_x, anchor_y,
+						                         ui_colors::object_hover_brighten);
+					}
+				};
+				if (object_is_tree(item.object->display_id))
+				{
+					// trees live: the canopy sways (trunk pinned) and fireflies circle the crown - the
+					// far half of each orbit draws UNDER the art here, the near half OVER it below
+					const hb::shared::sprite_sheet::sprite_frame frame = art.get_frame(cell.frame);
+					const double time = m_ambient_life_seconds + extra_seconds;
+					const double tree_phase = item.object->tile_x * tree_phase_per_tile_x
+					    + item.object->tile_y * tree_phase_per_tile_y;
+					const float art_left = static_cast<float>(anchor_x + frame.pivot_x);
+					const float art_top = static_cast<float>(anchor_y + frame.pivot_y);
+					const int bug_count = fireflies::count_for(frame.width);
+					const auto draw_bug_pass = [&](bool front_pass)
+					{
+						for (int bug = 0; bug < bug_count; ++bug)
+						{
+							const fireflies::spot head = fireflies::evaluate(tree_phase, bug, time,
+							                                                 frame.width, frame.height);
+							if (head.in_front != front_pass)
+							{
+								continue;
+							}
+							draw_firefly(target, art_left, art_top, tree_phase, bug, time, frame, head);
+						}
+					};
+					draw_bug_pass(false); // the far side of the orbits, behind the branches
+					draw_faded([&]()
+					{
+						if (m_context.graphics.tree_sway)
+						{
+							draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time, tree_phase,
+							                  untinted_color, tint_blend::alpha);
+							if (hovered)
+							{
+								// the same bands at the same offsets, so the brightening sways with the canopy
+								draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time,
+								                  tree_phase, ui_colors::object_hover_brighten,
+								                  tint_blend::additive);
+							}
+						}
+						else
+						{
+							draw_static_art(); // sway disabled (Graphics toggle): the tree draws as plain static art
+						}
+					});
+					draw_bug_pass(true); // the near side (and any bug lifted above the crown)
+				}
+				else
+				{
+					draw_faded(draw_static_art);
+				}
+				// HB-0355: the teleport smoke this object is level with or behind, over it, before anything nearer
+				if (item.occluder_index >= 0)
+				{
+					draw_teleport_smoke_over(
+						target, m_walk_behind_occluders[static_cast<std::size_t>(item.occluder_index)], false);
+				}
+			}
+			else
+			{
+				// entity at its own interpolated position so it slides smoothly through the eased camera
+				const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+				const int screen_x = m_camera.to_screen_x(center.x);
+				const int screen_y = m_camera.to_screen_y(center.y);
+				// Creatures composite from their entity pak, players from layered body/hair/gear; the shadow is already
+				// down.
+				entity_renderer& compositor = item.is_creature ? m_context.creatures : m_context.entities;
+				// dash afterimage: draw the captured trail additively just UNDER the player, oldest faintest,
+				// so a fading glow follows the lunge in (then the solid player draws on top)
+				if (item.entity == &m_player && !m_ghost_trail.empty())
+				{
+					const std::size_t count = m_ghost_trail.size();
+					for (std::size_t i = 0; i < count; ++i)
+					{
+						const ghost_sample& g = m_ghost_trail[i];
+						// rank gradient: BRIGHTEST at the launch end (oldest, i = 0), lightest toward the player
+						// (newest). As the trail collapses oldest-first, the bright launch burst snaps inward.
+						const double rank = count > 1 ? static_cast<double>(i) / static_cast<double>(count - 1)
+						                              : 0.0;
+						const double intensity = 1.0 - (1.0 - ghost_min_alpha_fraction) * rank;
+						const auto alpha = static_cast<std::uint8_t>(std::lround(ghost_base_alpha * intensity));
+						if (alpha == 0)
+						{
+							continue;
+						}
+						m_context.entities.draw_ghost(m_player.look(), g.action, g.frame,
+						                              m_camera.to_screen_x(g.world_x),
+						                              m_camera.to_screen_y(g.world_y), alpha);
+					}
+				}
+				// A retired corpse fades out with its gear, through the same passes as the living body.
+				const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
+				// Status translucency multiplies with the corpse fade (spells.md 4.50 item 20), so the two compose.
+				const std::uint8_t alpha = static_cast<std::uint8_t>(
+					(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_body_alpha)) /
+					entity_opaque_alpha);
+				// the worn list was resolved once in build_draw_items - three passes read it now, and the
+				// depth stamp runs before this one, so it could not be built here any more
+				const std::span<const equipped_visual> worn = worn_of(item);
+				// The treatment resolves before the body draws, since `composite` interleaves per layer.
+				// It scales by the corpse fade and the veil (spells.md 4.76), never by its own translucency.
+				const int treatment_strength =
+					(static_cast<int>(corpse_alpha) * static_cast<int>(item.status_veil_alpha)) / entity_opaque_alpha;
+				color tint = item.status_tint;
+				tint.a = (tint.a > 0 && treatment_strength > 0)
+					         ? static_cast<std::uint8_t>((static_cast<int>(tint.a) * treatment_strength) / entity_opaque_alpha)
+					         : static_cast<std::uint8_t>(0);
+				// the `replace` offset rides the same two fades, for the same reasons and by the same factor
+				const auto fade_offset = [&](int channel)
+				{
+					return (channel * treatment_strength) / entity_opaque_alpha;
+				};
+				const int offset_r = fade_offset(item.status_offset_r);
+				const int offset_g = fade_offset(item.status_offset_g);
+				const int offset_b = fade_offset(item.status_offset_b);
+				const bool self_composite =
+					tint.a > 0 && item.status_tint_mode == status_tint_model::composite;
+				// Every pass of the body at a given x, so a ripple (spells.md 4.80) can draw the composite per band.
+				const auto draw_body_at = [&](const int body_x)
+				{
+					// under-body layer (a back-facing cape) draws between the shadow and the body so the body
+					// then occludes it; the rest of the gear draws over the body just below.
+					if (!worn.empty())
+					{
+						draw_player_equipment_under(*item.entity, worn, body_x, screen_y, alpha,
+						                            self_composite ? &tint : nullptr);
+					}
+					if (self_composite)
+					{
+						compositor.draw_self_composite(*item.entity, body_x, screen_y, alpha, tint);
+					}
+					else if (alpha == entity_opaque_alpha)
+					{
+						compositor.draw(*item.entity, body_x, screen_y);
+					}
+					else
+					{
+						compositor.draw_with_alpha(*item.entity, body_x, screen_y, alpha);
+					}
+					if (!worn.empty())
+					{
+						draw_player_equipment(*item.entity, worn, body_x, screen_y, alpha,
+						                      self_composite ? &tint : nullptr);
+					}
+					// The footprint models, stamped over the finished entity. `replace` is 1999's PutSpriteRGB:
+					// a subtract of the lowered channels and an add of the raised ones, clamping at both ends.
+					if (item.status_tint_mode == status_tint_model::replace)
+					{
+						if (offset_r > 0 || offset_g > 0 || offset_b > 0)
+						{
+							compositor.draw_silhouette(
+								*item.entity, worn, body_x, screen_y,
+								color{static_cast<std::uint8_t>(std::max(0, offset_r)),
+							          static_cast<std::uint8_t>(std::max(0, offset_g)),
+							          static_cast<std::uint8_t>(std::max(0, offset_b)), entity_opaque_alpha},
+								tint_blend::additive);
+						}
+						if (offset_r < 0 || offset_g < 0 || offset_b < 0)
+						{
+							compositor.draw_silhouette(
+								*item.entity, worn, body_x, screen_y,
+								color{static_cast<std::uint8_t>(std::max(0, -offset_r)),
+							          static_cast<std::uint8_t>(std::max(0, -offset_g)),
+							          static_cast<std::uint8_t>(std::max(0, -offset_b)), entity_opaque_alpha},
+								tint_blend::subtractive);
+						}
+					}
+					// The two flat models, kept working though no record ships them; `translucent` draws nothing here.
+					else if (tint.a > 0 && !self_composite)
+					{
+						compositor.draw_silhouette(*item.entity, worn, body_x, screen_y, tint,
+						                           item.status_tint_mode == status_tint_model::additive
+						                               ? tint_blend::additive
+						                               : tint_blend::alpha);
+					}
+				};
+				// HB-0341: every layer of the body below is hidden where a large object's nearer column covers it. A
+				// corpse is exempt: its band draws before every object, so the art already covers it wherever it is.
+				const std::size_t item_index = static_cast<std::size_t>(&item - m_draw_items.data());
+				const bool walk_tested = item.draw_band != corpse_draw_band
+				                         && begin_subject_walk_behind(target, center, view_tile_y, item_index, true);
+				// HB-0342: the local player's layers measure the bubble's box (gear and overlays included)
+				const bool measure_bubble = item.entity == &m_player && item.draw_band == live_draw_band;
+				if (measure_bubble)
+				{
+					target.begin_draw_bounds();
+				}
+				// The ripple, only where the veil carries one and the Graphics toggle allows it (spells.md 4.80).
+				if (m_context.graphics.invisibility_ripple && item.status_veil_ripple.enabled())
+				{
+					const band_sway ripple_shape{item.status_veil_ripple.pixels, body_ripple_pin_exponent,
+					                             item.status_veil_ripple.speed, item.status_veil_ripple.waves};
+					// measured off the current animation frame, as the statics are, with the same one-tile floor for
+					// art the hit masks cannot resolve
+					const double body_height = std::max(
+						static_cast<double>(tile_pixels),
+						-static_cast<double>(m_hitmask.silhouette_top(*item.entity, !item.is_creature)));
+					draw_body_in_bands(target, ripple_shape, screen_x, screen_y, body_height,
+					                   m_ambient_life_seconds + extra_seconds,
+					                   static_cast<double>(item.entity->id()) * body_ripple_phase_per_id, draw_body_at);
+				}
+				else
+				{
+					draw_body_at(screen_x);
+				}
+				if (rect drawn{}; measure_bubble && target.end_draw_bounds(drawn))
+				{
+					m_bubble_measured = bubble_extent{static_cast<double>(drawn.x - screen_x),
+					                                  static_cast<double>(drawn.y - screen_y),
+					                                  static_cast<double>(drawn.x + drawn.width - screen_x),
+					                                  static_cast<double>(drawn.y + drawn.height - screen_y)};
+					m_bubble_has_measure = true;
+				}
+				if (walk_tested)
+				{
+					target.end_walk_behind();
+				}
+			}
+		}
+	}
+
+	std::span<const equipped_visual> in_game_screen::worn_of(const draw_item& item) const
+	{
+		if (item.worn_index < 0 || static_cast<std::size_t>(item.worn_index) >= m_worn_pool.size())
+		{
+			return {};
+		}
+		return m_worn_pool[static_cast<std::size_t>(item.worn_index)];
+	}
+
+	std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_item> equipped) const
+	{
+		std::vector<equipped_visual> worn;
+		worn.reserve(equipped.size());
+		for (const panel_item& eq : equipped)
+		{
+			const item_catalog::item_display* display = item_catalog::get(eq.display_id);
+			if (display != nullptr && !display->model.empty())
+			{
+				worn.push_back(equipped_visual{display->model, eq.equip_position});
+			}
+		}
+		return worn;
+	}
+
+	void in_game_screen::draw_player_equipment(const game::entity& subject, std::span<const equipped_visual> worn,
+	                                           int x, int y, std::uint8_t alpha, const color* self_composite)
+	{
+		if (worn.empty())
+		{
+			return;
+		}
+		const auto action = static_cast<std::uint8_t>(subject.action());
+		if (self_composite != nullptr)
+		{
+			m_context.entities.draw_equipment_self_composite(subject.look(), worn, action,
+			                                                 subject.animation_frame(), x, y, subject.facing(),
+			                                                 alpha, *self_composite);
+			return;
+		}
+		m_context.entities.draw_equipment(subject.look(), worn, action, subject.animation_frame(), x, y,
+		                                  subject.facing(), alpha);
+	}
+
+	void in_game_screen::draw_player_equipment_under(const game::entity& subject,
+	                                                 std::span<const equipped_visual> worn, int x, int y,
+	                                                 std::uint8_t alpha, const color* self_composite)
+	{
+		if (worn.empty())
+		{
+			return;
+		}
+		const auto action = static_cast<std::uint8_t>(subject.action());
+		if (self_composite != nullptr)
+		{
+			m_context.entities.draw_equipment_under_body_self_composite(subject.look(), worn, action,
+			                                                            subject.animation_frame(), x, y,
+			                                                            subject.facing(), alpha,
+			                                                            *self_composite);
+			return;
+		}
+		m_context.entities.draw_equipment_under_body(subject.look(), worn, action, subject.animation_frame(), x,
+		                                             y, subject.facing(), alpha);
+	}
+
+	ground_probe in_game_screen::rain_ground_probe() const
+	{
+		// TERRAIN passability only (not entity occupancy - rain falls on tiles creatures stand on):
+		// walls/rooftops/water-blocked tiles are where the drops must not show
+		return [this](float world_x, float world_y)
+		{
+			return m_map.is_passable(static_cast<int>(std::floor(world_x / tile_pixels)),
+			                         static_cast<int>(std::floor(world_y / tile_pixels)));
+		};
+	}
+
+	void in_game_screen::update_teleport_smoke(renderer& target, double frame_seconds)
+	{
+		if (m_teleport_smoke.needs_rebuild())
+		{
+			// once per change to the set, never per frame
+			std::vector<game::tile_coord> tiles;
+			tiles.reserve(m_teleport_tiles.size());
+			for (const std::uint32_t key : m_teleport_tiles)
+			{
+				tiles.push_back(game::tile_coord{static_cast<int>(key >> tile_key_y_bits),
+				                                 static_cast<int>(key & tile_key_y_mask)});
+			}
+			m_teleport_smoke.rebuild(target, tiles);
+		}
+		m_teleport_smoke.advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+		                         m_camera.view_height());
+	}
+
+	bool in_game_screen::teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const
+	{
+		// only against an occluder stamp drawn this frame; otherwise the smoke draws unmasked, as before HB-0355
+		if (!m_teleport_smoke_tested || !target.ground_depth_available())
+		{
+			return false;
+		}
+		depth = ground_depth{};
+		depth.cover = cover;
+		return true;
+	}
+
+	void in_game_screen::draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder,
+	                                              bool light_layer)
+	{
+		ground_depth depth;
+		if (!teleport_ground_depth(target, ground_cover::over_art, depth))
+		{
+			return;
+		}
+		// the stamped rows only say which pixels are this object's; the depth is each tile against its column's front
+		const column_depth_rows rows = object_column_rows(occluder, depth_view_tile_y());
+		depth.owner = &rows;
+		depth.owner_art = occluder.art;
+		const object_front_rows front = front_rows_of(*occluder.object, *occluder.columns);
+		if (light_layer)
+		{
+			m_teleport_smoke.draw_light_glow_over(target, m_camera.origin_x(), m_camera.origin_y(),
+			                                      m_camera.view_width(), m_camera.view_height(), depth, front);
+			return;
+		}
+		m_teleport_smoke.draw_over_art(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
+		                               m_camera.view_height(), depth, front);
+	}
+
+	std::uint64_t in_game_screen::server_now_ms() const
+	{
+		if (!m_context.session.has_server_time)
+		{
+			return 0; // the server clock has not synced yet
+		}
+		const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+		                         std::chrono::steady_clock::now() - m_context.session.server_synced_at)
+		                         .count();
+		const std::chrono::duration<std::uint64_t, std::milli> synced_ms =
+			std::chrono::duration<std::uint64_t>(m_context.session.server_unix_seconds);
+		return synced_ms.count() + static_cast<std::uint64_t>(std::max<std::int64_t>(0, elapsed));
+	}
+
+	std::uint8_t in_game_screen::ground_item_alpha(const ground_item& item) const
+	{
+		// the owner, an unowned item, or one past its protection window all draw at full opacity; a non-owner
+		// during the window draws faded (the live clock lifts the fade itself at expiry, no message needed).
+		if (item.owner_id == 0 || item.owner_id == m_player.id())
+		{
+			return opaque_alpha;
+		}
+		const std::uint64_t now = server_now_ms();
+		if (now == 0 || now >= item.owner_protect_until)
+		{
+			return opaque_alpha;
+		}
+		return ground_item_unowned_alpha;
+	}
+} // namespace hb::client

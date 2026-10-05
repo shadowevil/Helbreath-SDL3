@@ -86,6 +86,7 @@
 - Cone, bearing, status-bolt and teleport-smoke maths use shared `angles.h` constants (`radians_per_degree`, `degrees_per_radian`, `full_circle_degrees`, `half_circle_degrees`) instead of per-file copies (HB-0238).
 - `sdl_renderer`'s additive, subtractive, max and screen wrappers share one `draw_blended` helper and one once-only unsupported-blend warning (HB-0114).
 - The big-map default title, quantity range hint, server-time and resolution read-outs and the resolution dropdown label come from five new lang keys instead of literals (HB-0185).
+- `in_game_screen.cpp` split into 20 translation units by responsibility (spells, spell book, network, input, HUD, world draw, lighting, occlusion, overlays, movement, interaction, items, shop, objects, dialogs, audio, debug overlays, the testing bridge), a byte-for-byte move with no header change; the core keeps `update()` and `render()` (HB-0108).
 - `in_game_screen`'s four effect and spell light loops fold into `draw_layer_lights<layer>` (HB-0115).
 - New `client_config.h/.cpp`: named JSON parse flags and `parse_with_comments` (19 sites), one `save_section` read-modify-write for the game, graphics and sound settings, and `name_table` enum helpers so each client.json enum's names are spelled once (HB-0191).
 - `player_renderer` and the character sheet use `item_catalog::model_group_prefix` and `no_frame` instead of restating them (HB-0192); `spell_text` and `item_text` share `lang::localized` / `lang::inject`, and `settings_catalog.cpp` case returns sit on their own lines (HB-0260).

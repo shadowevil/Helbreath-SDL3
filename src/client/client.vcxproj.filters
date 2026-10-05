@@ -246,6 +246,63 @@
     <ClCompile Include="in_game_screen.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_agent.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_audio.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_debug_overlays.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_dialogs.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_hud.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_input.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_interaction.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_items.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_lighting.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_movement.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_network.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_objects.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_occlusion.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_overlays.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_shop.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_spell_book.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_spells.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_status_visuals.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_world_draw.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
     <ClCompile Include="loading_screen.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>

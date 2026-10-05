@@ -1,0 +1,685 @@
+#include "in_game_screen.h"
+
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_cache.h"
+#include "entity_renderer.h"
+#include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
+#include "lang.h"
+#include "renderer.h"
+#include "sprite.h"
+#include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
+
+#include "shared/game/entity_registry.h"
+#include "shared/game/relationship.h"
+#include "shared/game/tile_geometry.h"
+#include "shared/net/protocol.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+
+// The in-game screen's world overlays: name plates and allegiance, ground labels, entity overlays, damage readouts.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace game = hb::shared::game;
+
+	game::combatant_identity in_game_screen::identity_of(const game::entity& subject, bool is_player)
+	{
+		// one place to flatten an entity for relationship() - delegate to the shared builders so the client and
+		// server always agree on what a player/creature identity contains.
+		return is_player ? game::identity_of_player(static_cast<const game::player&>(subject))
+		                 : game::identity_of_creature(subject);
+	}
+
+	std::string in_game_screen::faction_label(game::faction team, bool is_player, game::engagement eng,
+	                                          bool is_criminal)
+	{
+		if (is_player && is_criminal)
+		{
+			switch (team)
+			{
+			case game::faction::aresden: return std::string(lang::get("world.faction.aresden_criminal"));
+			case game::faction::elvine: return std::string(lang::get("world.faction.elvine_criminal"));
+			default: return std::string(lang::get("world.faction.criminal"));
+			}
+		}
+		// a faction-aligned CREATURE is a town guard - always a combatant; a faction PLAYER reads their own
+		// engagement (civilian / combatant).
+		const bool combatant = is_player ? (eng == game::engagement::combatant) : true;
+		switch (team)
+		{
+		case game::faction::traveler: return std::string(lang::get("world.faction.traveler"));
+		case game::faction::neutral: return std::string(lang::get("world.faction.neutral"));
+		case game::faction::enemy: return std::string(lang::get("world.faction.enemy"));
+		case game::faction::aresden:
+			return std::string(lang::get(combatant ? "world.faction.aresden_combatant"
+			                                       : "world.faction.aresden_civilian"));
+		case game::faction::elvine:
+			return std::string(lang::get(combatant ? "world.faction.elvine_combatant"
+			                                       : "world.faction.elvine_civilian"));
+		default: return std::string(lang::get("world.faction.neutral"));
+		}
+	}
+
+	double in_game_screen::ease_out_back(double t)
+	{
+		constexpr double c1 = 1.70158;
+		constexpr double c3 = c1 + 1.0;
+		const double u = t - 1.0;
+		return 1.0 + c3 * u * u * u + c1 * u * u;
+	}
+
+	double in_game_screen::ease_out_cubic(double t)
+	{
+		const double u = 1.0 - t;
+		return 1.0 - u * u * u;
+	}
+
+	double in_game_screen::damage_number_rise_at(double age)
+	{
+		if (age <= damage_number_pop_seconds)
+		{
+			return 0.0; // it is still popping in: it has not started to climb
+		}
+		const double r = std::clamp((age - damage_number_pop_seconds)
+		                                / (damage_number_lifetime_seconds - damage_number_pop_seconds),
+		                            0.0, 1.0);
+		return ease_out_cubic(r) * damage_number_rise_pixels;
+	}
+
+	std::string in_game_screen::damage_readout_text(int amount, bool is_heal)
+	{
+		return is_heal ? "+" + std::to_string(amount) : "-" + std::to_string(amount) + "pts";
+	}
+
+	float in_game_screen::overlay_scale() const
+	{
+		return static_cast<float>(m_context.target.ui_width()) / static_cast<float>(native_width);
+	}
+
+	float in_game_screen::world_text_scale() const
+	{
+		// Uniform on purpose (the vertical ratio on both axes), so text stays square in the stretch aspect.
+		return hb::client::world_text_scale(m_camera_zoom);
+	}
+
+	bool in_game_screen::ground_names_visible() const
+	{
+		// hold mode: visible only while Alt is held. toggle mode: a latched flag flipped on each Alt press.
+		return m_context.game.ground_names == ground_names_mode::toggle ? m_ground_names_toggled
+		                                                                 : m_context.alt_down;
+	}
+
+	void in_game_screen::draw_ground_item_labels(renderer& target)
+	{
+		if (!ground_names_visible())
+		{
+			return;
+		}
+		const float zoom = m_camera_zoom;
+		const float overlay_scale = this->overlay_scale();
+		const float world_scale = world_text_scale();
+		// The pinned face carries the logical metrics; the atlas is baked at the world scale. Resolved once.
+		font& label_font = m_context.font_regular;
+		font& draw_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), world_scale);
+		const int origin_x = m_camera.origin_x();
+		const int origin_y = m_camera.origin_y();
+
+		std::unordered_map<std::uint32_t, tile_label> tiles;
+		for (const auto& [instance_id, gi] : m_ground_items)
+		{
+			// HB-0340: the same tile-against-view cull the item's icon takes, so a label never outlives its icon
+			const rect cell{origin_x + gi.tile_x * tile_pixels, origin_y + gi.tile_y * tile_pixels, tile_pixels,
+			                tile_pixels};
+			if (!reaches_view(cell, ground_item_cull_margin_pixels))
+			{
+				continue;
+			}
+			const std::uint32_t key = pack_tile(gi.tile_x, gi.tile_y);
+			tile_label& slot = tiles[key];
+			slot.count += 1;
+			if (slot.top == nullptr || gi.z > slot.top->z)
+			{
+				slot.top = &gi;
+			}
+		}
+		for (const auto& [key, slot] : tiles)
+		{
+			if (slot.top == nullptr)
+			{
+				continue;
+			}
+			// the item name, localized through the content cache (key 'item.<internal>.name'); falls back to the
+			// raw internal name until the cache delivers it (.claude/design/plans/partial/cache-system.md).
+			std::string text = m_context.content.localization().resolve(
+				hb::shared::game::localization::ns_item, slot.top->item_name,
+				hb::shared::game::localization::field_name, slot.top->item_name);
+			if (text.empty())
+			{
+				continue;
+			}
+			if (slot.count > 1)
+			{
+				text += ground_label_stack_ellipsis;
+			}
+			// A world distance above the tile centre, so the label holds its place at any zoom.
+			const int world_cx = slot.top->tile_x * tile_pixels + tile_pixels / 2;
+			const int world_cy = slot.top->tile_y * tile_pixels + tile_pixels / 2;
+			const float center_x = static_cast<float>(m_camera.to_screen_x(world_cx)) / zoom * overlay_scale;
+			const float top_y = static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom
+			    - static_cast<float>(ground_label_gap_pixels) * world_scale;
+			// measured through the atlas it is DRAWN from, so a centred label centres on exactly what lands
+			const float x =
+				center_x - static_cast<float>(draw_font.measure_text(text)) * world_scale / 2.0f;
+			draw_font.draw_text_scaled(target, text, x + 1.0f, top_y + 1.0f, world_scale, creature_name_shadow);
+			draw_font.draw_text_scaled(target, text, x, top_y, world_scale, ground_label_color);
+		}
+	}
+
+	bool in_game_screen::say_anchor(std::uint32_t speaker_id, double extra_seconds, float& center_x,
+	                                float& foot_y)
+	{
+		// The speaker must be visible; the local player's own bubble takes this path.
+		const game::entity* subject = nullptr;
+		if (speaker_id != 0 && speaker_id == m_player.id())
+		{
+			subject = &m_player;
+		}
+		else if (const auto found = m_remote_entities.find(speaker_id); found != m_remote_entities.end())
+		{
+			subject = found->second.sim.get();
+		}
+		if (subject == nullptr)
+		{
+			return false; // we do not know this entity: no bubble (.claude/design/plans/completed/chat_system.md)
+		}
+		// the INTERPOLATED foot position, so the bubble slides with the sprite rather than snapping from
+		// tile to tile; say_bubble_foot_offset lifts the text off it to where the original put it
+		entity_overlay_anchor(*subject, extra_seconds, center_x, foot_y);
+		return true;
+	}
+
+	void in_game_screen::entity_overlay_anchor(const game::entity& subject, double extra_seconds,
+	                                           float& center_x, float& foot_y) const
+	{
+		// The same expression the sprite is placed with, so overlays cannot drift from their art.
+		const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+		// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width to
+		// keep the overlay over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
+		center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / m_camera_zoom * overlay_scale();
+		foot_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / m_camera_zoom;
+	}
+
+	void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)
+	{
+		const float zoom = m_camera_zoom;
+		// Everything drawn here is a world object and scales with the world.
+		const float world_scale = world_text_scale();
+
+		// The frame's pick: only its name is shown, for players and corpses too.
+
+		// The hovered entity's nameplate below it: line 1 the name (red for a criminal), line 2 the faction.
+		font& label_font = m_context.font_regular;
+		if (m_hovered_creature_id != 0)
+		{
+			const auto found = m_remote_entities.find(m_hovered_creature_id);
+			if (found != m_remote_entities.end())
+			{
+				const game::entity& subject = *found->second.sim;
+				const bool subject_is_player = !found->second.is_creature;
+				// line 1's text, masked or not. Resolved by the same helper the agent-bridge probe reports
+				// through, so what a harness asserts and what a player reads cannot drift apart.
+				const std::string name = plate_name_of(found->second);
+				if (!name.empty())
+				{
+					const float line_height = static_cast<float>(label_font.get_line_height());
+					const float name_scale =
+						std::max(0.5f, (line_height - name_font_reduction_pixels) / line_height);
+					// The plate is a world object, so its reduction multiplies by the world scale.
+					const float plate_scale = name_scale * world_scale;
+					// Take the atlas baked at exactly plate_scale; the metrics stay in logical units.
+					font& plate_font =
+						m_context.fonts.at(font_face::body, label_font.get_pixel_height(), plate_scale);
+					const float scaled_line =
+						line_height * plate_scale + static_cast<float>(nameplate_line_gap_pixels) * world_scale;
+					// The same anchor as the say bubble; the drop below the foot is a world distance.
+					float center_x = 0.0f;
+					float foot_y = 0.0f;
+					entity_overlay_anchor(subject, extra_seconds, center_x, foot_y);
+					const float top_y = foot_y + static_cast<float>(creature_name_gap_pixels) * world_scale;
+
+					// a centered, shadowed line helper
+					const auto draw_line = [&](const std::string& text, float y, color tint)
+					{
+						const float x =
+							center_x - static_cast<float>(plate_font.measure_text(text)) * plate_scale / 2.0f;
+						plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, plate_scale,
+						                            creature_name_shadow);
+						plate_font.draw_text_scaled(target, text, x, y, plate_scale, tint);
+					};
+
+					// The whole plate comes from one identity, so Illusion (#80 / #90) cannot mix honest and lying
+					// parts.
+					const game::combatant_identity displayed = viewed_identity_of(subject, subject_is_player);
+
+					// line 1: the name - white, or red for a flagged criminal player
+					const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
+					draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
+
+					// Line 2, the allegiance: under `disguises_factions` 1999's grey "(Unknown)" (Game.cpp:29124),
+					// which is the whole of Confusion. The text comes from one helper; only the colour is decided here.
+					const std::string allegiance = plate_allegiance_of(subject, subject_is_player);
+					if (illusion_disguises_factions())
+					{
+						draw_line(allegiance, top_y + scaled_line, name_color_unknown);
+					}
+					else
+					{
+						// The honest line follows the faction, not the keeper rule: a shopkeeper reads neutral blue.
+						game::combatant_identity target_identity = displayed;
+						target_identity.invulnerable = false;
+						const game::relationship rel =
+							game::compute_relationship(identity_of(m_player, true), target_identity);
+						const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
+						                            : rel == game::relationship::friendly ? name_color_friendly
+						                                                                  : name_color_neutral;
+						draw_line(allegiance, top_y + scaled_line, faction_color);
+					}
+				}
+			}
+		}
+
+		// Floating damage numbers: pop in, rise and fade; the face and size follow the 1999 tiers.
+		// Each is a world object, so its size, gap and rise scale with the world.
+		for (const damage_number& number : m_damage_numbers)
+		{
+			const double age = number.age_seconds;
+			const double life_t = std::clamp(age / damage_number_lifetime_seconds, 0.0, 1.0);
+
+			// the face and the size come from the one helper the column's own measurements used at spawn, so
+			// what is drawn is exactly what was measured (a SPLASH figure is its direct figure scaled down, floored at the small tier)
+			const readout_style style =
+				damage_number_style(number.amount, !number.label.empty(), number.splash);
+			const double value_scale = style.scale;
+
+			// pop: scale up from small with a slight overshoot over the first instant, then hold at full size
+			double scale = value_scale;
+			if (age < damage_number_pop_seconds)
+			{
+				const double p = age / damage_number_pop_seconds;
+				scale = value_scale * (damage_number_pop_start_scale +
+				                       (1.0 - damage_number_pop_start_scale) * ease_out_back(p));
+			}
+			// Rise only after popping, on damage_number_rise_at, the same curve the slot search reads.
+			const double rise = damage_number_rise_at(age) * world_scale;
+			// fade: hold near full (the original numbers were slightly alpha-blended), then fade over the tail
+			double alpha_fraction = 1.0;
+			if (life_t > damage_number_fade_start)
+			{
+				alpha_fraction = 1.0 - (life_t - damage_number_fade_start) / (1.0 - damage_number_fade_start);
+			}
+			const auto alpha = static_cast<std::uint8_t>(
+				std::lround(damage_number_base_alpha * std::clamp(alpha_fraction, 0.0, 1.0)));
+
+			// 640-logical x scaled to the UI width so the number sits over the entity in the filled widescreen
+			// world (identity at 4:3 / letterbox); the vertical (480) is unchanged
+			const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom * overlay_scale();
+			const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
+			// a LABEL ("Resisted") replaces the figure outright - a resisted payload has no number to show. A
+			// heal (HP gain) reads green "+N"; damage reads the original "-Npts".
+			const std::string text = !number.label.empty()
+			                             ? number.label
+			                             : damage_readout_text(number.amount, number.is_heal);
+			// the world's scale folded into the animated one: the pop and the resting size are both world
+			// measurements, so the whole readout is drawn at this
+			const float draw_scale = static_cast<float>(scale) * world_scale;
+			// The atlas resolves at the resting density, never per frame.
+			font& draw_font = m_context.fonts.at(style.face, style.base->get_pixel_height(),
+			                                     static_cast<float>(value_scale) * world_scale);
+			// measured through the atlas it is DRAWN from, so the readout centres on exactly what lands
+			const float text_w = static_cast<float>(draw_font.measure_text(text)) * draw_scale;
+			const float text_h = static_cast<float>(draw_font.get_line_height()) * draw_scale;
+			// The number's bottom sits a gap above the head plus its column slot (fixed at spawn).
+			const float stack_rise = number.stack_offset * world_scale;
+			const float bottom_y = head_y
+			    - static_cast<float>(damage_number_head_gap_pixels) * world_scale
+			    - stack_rise
+			    - static_cast<float>(rise);
+			// The column's side shift uses world_scale, not overlay_scale, since it is a text-shaped offset.
+			const float side_shift =
+				number.column == readout_column::centre
+					? 0.0f
+					: number.side_offset * world_scale * (number.column == readout_column::left ? -1.0f : 1.0f);
+			const float draw_x = center_x + side_shift - text_w / 2.0f;
+			const float draw_y = bottom_y - text_h;
+			// A spell's number takes its element's ink; from_spell decides, not the element (0 is Magic, 4.73b).
+			// Heals are always green (user, 2026-09-06), words always neutral (spells.md 4.75).
+			const color base_col =
+				number.is_heal ? heal_number_color
+				               : (!number.label.empty() ? spell_word_color
+				                                        : (number.from_spell ? ui_colors::element_color(number.element)
+				                                                             : damage_number_color));
+			const color fill{base_col.r, base_col.g, base_col.b, alpha};
+			const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
+			draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
+			draw_font.draw_text_scaled(target, text, draw_x, draw_y, draw_scale, fill);
+		}
+	}
+
+	void in_game_screen::update_damage_numbers(double step_seconds)
+	{
+		for (damage_number& number : m_damage_numbers)
+		{
+			number.age_seconds += step_seconds;
+		}
+		std::erase_if(m_damage_numbers, [](const damage_number& number)
+		{
+			return number.age_seconds >= damage_number_lifetime_seconds;
+		});
+	}
+
+	in_game_screen::readout_style in_game_screen::damage_number_style(int amount, bool has_label,
+	                                                                  bool splash) const
+	{
+		// The one place face and size are chosen for the draw and both measures.
+		const readout_tier tier = damage_number_tier(amount, has_label);
+		readout_style style;
+		if (tier == readout_tier::small)
+		{
+			style.base = &m_context.font_overlay_small;
+			style.face = font_face::overlay_small;
+		}
+		else
+		{
+			// One pinned combat face serves both tiers: the scale is the tier's height over the pinned height.
+			style.base = &m_context.font_combat;
+			style.face = font_face::combat;
+			const float tier_height =
+				tier == readout_tier::big ? damage_number_big_height : damage_number_medium_height;
+			const float pinned_height = style.base->get_pixel_height();
+			style.scale = pinned_height > 0.0f ? static_cast<double>(tier_height / pinned_height) : 1.0;
+		}
+		if (!splash)
+		{
+			return style;
+		}
+		style.scale *= damage_number_splash_scale;
+		// Floor a splash figure at the small tier, so it is never too small to read nor taller than its direct figure.
+		const double floor_height = static_cast<double>(m_context.font_overlay_small.get_line_height());
+		const double line_height = static_cast<double>(style.base->get_line_height());
+		if (line_height > 0.0 && line_height * style.scale < floor_height)
+		{
+			style.scale = floor_height / line_height;
+		}
+		return style;
+	}
+
+	in_game_screen::readout_tier in_game_screen::damage_number_tier(int amount, bool has_label)
+	{
+		if (has_label)
+		{
+			return readout_tier::medium;
+		}
+		if (amount >= damage_number_big_threshold)
+		{
+			return readout_tier::big;
+		}
+		return amount >= damage_number_medium_threshold ? readout_tier::medium : readout_tier::small;
+	}
+
+	float in_game_screen::damage_number_height(int amount, bool has_label, bool splash) const
+	{
+		// The draw's own face and size, so the measured height is the drawn height.
+		const readout_style style = damage_number_style(amount, has_label, splash);
+		return static_cast<float>(static_cast<double>(style.base->get_line_height()) * style.scale);
+	}
+
+	float in_game_screen::damage_number_half_width(std::string_view text, const readout_style& style) const
+	{
+		// Measured on the base face at density 1: a logical, zoom-independent width.
+		return static_cast<float>(static_cast<double>(style.base->measure_text(text)) * style.scale * 0.5);
+	}
+
+	float in_game_screen::next_damage_stack_offset(std::uint32_t anchor_id, readout_column column,
+	                                               float height) const
+	{
+		// The lowest row free right now: walk up past readouts overlapping at their live, risen extent.
+		float candidate = 0.0f;
+		// Each pass can only push the candidate UP, and it never returns to a readout it has already cleared,
+		// so one pass per live number is a hard bound on the sweep - and the live set is a handful.
+		bool pushed = true;
+		for (std::size_t pass = 0; pass < m_damage_numbers.size() && pushed; ++pass)
+		{
+			pushed = false;
+			for (const damage_number& number : m_damage_numbers)
+			{
+				// Same target and same column only; splash hits never push direct ones up.
+				if (number.anchor_id != anchor_id || number.column != column)
+				{
+					continue;
+				}
+				const float bottom =
+					number.stack_offset + static_cast<float>(damage_number_rise_at(number.age_seconds));
+				const float top = bottom + number.height;
+				// a plain box overlap on the one axis a column has; the gap is the clearance applied when
+				// moving up, never a widening of the test (see damage_number_stack_gap_pixels)
+				if (candidate < top && bottom < candidate + height)
+				{
+					candidate = top + static_cast<float>(damage_number_stack_gap_pixels);
+					pushed = true;
+				}
+			}
+		}
+		if (candidate <= 0.0f)
+		{
+			return 0.0f; // the base row was free: this readout sits at the head gap, exactly as before
+		}
+		// The depth cap: each column capped at the height of its own max rows of big-tier figures.
+		const float tallest =
+			damage_number_height(damage_number_big_threshold, false, column != readout_column::centre);
+		const float cap = (damage_number_stack_max_rows - 1)
+		                  * (tallest + static_cast<float>(damage_number_stack_gap_pixels));
+		return std::min(candidate, cap);
+	}
+
+	void in_game_screen::place_splash_readout(std::uint32_t anchor_id, std::string_view text,
+	                                          const readout_style& style, float height,
+	                                          readout_column& column, float& side_offset) const
+	{
+		// The side is whichever answers lowest, ties left: alternates L/R under simultaneous hits, no stored state.
+		const float left_slot = next_damage_stack_offset(anchor_id, readout_column::left, height);
+		const float right_slot = next_damage_stack_offset(anchor_id, readout_column::right, height);
+		column = left_slot <= right_slot ? readout_column::left : readout_column::right;
+		// Centre-to-centre: half the reference figure, the clearance, and half this figure's own width.
+		const readout_style centre_style =
+			damage_number_style(damage_number_centre_reference_amount, false, false);
+		const float centre_half = damage_number_half_width(
+			damage_readout_text(damage_number_centre_reference_amount, false), centre_style);
+		side_offset = centre_half + static_cast<float>(damage_number_splash_side_gap_pixels)
+		              + damage_number_half_width(text, style);
+	}
+
+	void in_game_screen::spawn_damage_number(std::uint32_t anchor_id, int amount, double foot_world_x,
+	                                         double foot_world_y, bool is_heal)
+	{
+		damage_number number;
+		number.amount = amount;
+		number.world_x = foot_world_x;
+		number.world_y = foot_world_y;
+		number.is_heal = is_heal;
+		number.anchor_id = anchor_id;
+		// always the CENTRE column: a melee blow and a pool push have no splash footprint to be at the edge of
+		number.height = damage_number_height(amount, false, false);
+		number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
+		m_damage_numbers.push_back(number);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+		{
+			fields.add("amount", amount)
+				.add("heal", is_heal)
+				.add("x", foot_world_x)
+				.add("y", foot_world_y)
+				.add("anchor", anchor_id)
+				.add("stack_offset", m_damage_numbers.back().stack_offset)
+				.add("height", m_damage_numbers.back().height);
+		});
+#endif
+	}
+
+	void in_game_screen::spawn_spell_number(std::uint32_t anchor_id, int amount, double foot_world_x,
+	                                        double foot_world_y, bool from_spell,
+	                                        hb::shared::game::damage_element element, std::string label,
+	                                        bool is_heal, bool splash)
+	{
+		damage_number number;
+		number.amount = amount;
+		number.world_x = foot_world_x;
+		number.world_y = foot_world_y;
+		number.from_spell = from_spell;
+		number.element = element;
+		// is_heal picks the "+N" wording (measured 2026-09-06: a spell heal drew "-17pts").
+		number.is_heal = is_heal;
+		number.label = std::move(label);
+		number.anchor_id = anchor_id;
+		number.splash = splash;
+		const bool has_label = !number.label.empty();
+		number.height = damage_number_height(amount, has_label, splash);
+		// A splash figure leaves the centre column whatever it says; a local splash heal draws via entity_hp.
+		if (splash)
+		{
+			// the text the SIDE OFFSET is measured from is the text that will be drawn, so a wide word
+			// ("Resisted") is pushed clear by its own width rather than by a figure's
+			const std::string measured = has_label ? number.label : damage_readout_text(amount, is_heal);
+			place_splash_readout(anchor_id, measured, damage_number_style(amount, has_label, true),
+			                     number.height, number.column, number.side_offset);
+		}
+		number.stack_offset = next_damage_stack_offset(anchor_id, number.column, number.height);
+		m_damage_numbers.push_back(number);
+#ifdef DEF_CLAUDE_TESTING
+		// the SAME journal event as a melee number, with the two spell-only fields added: an agent draining
+		// visual.damage reads one stream for both, rather than having to know which kind of blow it was
+		journal_record(journal_channel::visual_damage, "damage_number", [&](journal_fields& fields)
+		{
+			fields.add("amount", m_damage_numbers.back().amount)
+				.add("heal", is_heal)
+				.add("x", foot_world_x)
+				.add("y", foot_world_y)
+				.add("from_spell", from_spell)
+				.add("element", static_cast<int>(element))
+				.add("label", m_damage_numbers.back().label)
+				.add("anchor", anchor_id)
+				.add("stack_offset", m_damage_numbers.back().stack_offset)
+				.add("height", m_damage_numbers.back().height)
+				// the side columns' two measured outputs, so an agent draining visual.damage can check the
+				// geometry (which side, how far out) without a screenshot
+				.add("splash", splash)
+				.add("column", m_damage_numbers.back().column == readout_column::left
+				                   ? "left"
+				                   : (m_damage_numbers.back().column == readout_column::right ? "right"
+				                                                                              : "centre"))
+				.add("side_offset", m_damage_numbers.back().side_offset);
+		});
+#endif
+	}
+
+	// === ILLUSION (spells.md 4.50 items 25-28): a status on the victim changes what the victim sees ===
+	// Read off the local player's own statuses: no packet and no per-observer fan-out (protocol.h).
+
+	bool in_game_screen::local_status_flag_active(
+		std::uint8_t hb::shared::net::status_effect_cache_row::* flag) const
+	{
+		for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+		{
+			// An undelivered status contributes nothing: a cache miss must never invent a deception.
+			if (const hb::shared::net::status_effect_cache_row* row =
+			        m_context.content.status_effect_of(live.status_effect_id);
+			    row != nullptr && (row->*flag) != 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	game::combatant_identity in_game_screen::viewed_identity_of(const game::entity& subject,
+	                                                            bool is_player) const
+	{
+		game::combatant_identity id = identity_of(subject, is_player);
+		if (!illusion_disguises_factions())
+		{
+			return id;
+		}
+		// The lie: the criminal brand is dropped and `team` overridden so every displayed read agrees.
+		id.team = m_player.get_faction();
+		id.criminal_count = 0;
+		// It covers creatures too, as 1999's DrawNpcName did; the local player never reaches here.
+		return id;
+	}
+
+	std::string in_game_screen::plate_name_of(const remote_entity& remote) const
+	{
+		if (!remote.is_creature)
+		{
+			// The masked name delivers the spell (legacy world 0106 `masks_identity`; 1999 wrote "?????", Game.cpp:29232).
+			if (illusion_masks_identity())
+			{
+				return std::string(lang::get("world.nameplate_masked"));
+			}
+			return remote.display_name;
+		}
+		// Players only, as 1999's DrawObjectName. A creature's kind name comes from its template id,
+		// falling back to the registry art name; a missing key shows the raw internal name.
+		namespace loc = hb::shared::game::localization;
+		std::string internal;
+		if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
+		{
+			internal = tmpl->internal_name;
+		}
+		else if (remote.sim != nullptr)
+		{
+			if (const game::entity_entry* registered =
+			        m_context.entity_registry.entry_of(remote.sim->display_id()))
+			{
+				internal = registered->internal_name;
+			}
+		}
+		if (internal.empty())
+		{
+			return {};
+		}
+		return m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name, internal);
+	}
+
+	std::string in_game_screen::plate_allegiance_of(const game::entity& subject, bool is_player) const
+	{
+		if (illusion_disguises_factions())
+		{
+			return std::string(lang::get("world.faction.unknown"));
+		}
+		const game::combatant_identity displayed = viewed_identity_of(subject, is_player);
+		const game::engagement eng = is_player
+		                                 ? static_cast<const game::player&>(subject).get_engagement()
+		                                 : game::engagement::civilian;
+		return faction_label(displayed.team, is_player, eng, is_player && displayed.criminal_count > 0);
+	}
+
+	const game::entity* in_game_screen::disguised_body(const game::player& subject, std::size_t slot)
+	{
+		while (slot >= m_disguise_pool.size())
+		{
+			m_disguise_pool.push_back(std::make_unique<game::player>());
+		}
+		game::player& body = *m_disguise_pool[slot];
+		// The pose is theirs, the look is yours: only look() is replaced, never the status treatment.
+		body = subject;
+		body.look() = m_player.look();
+		return &body;
+	}
+} // namespace hb::client

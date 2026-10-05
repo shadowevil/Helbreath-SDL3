@@ -1,0 +1,484 @@
+#include "in_game_screen.h"
+
+#include "content_cache.h"
+#include "renderer.h"
+#include "sprite.h"
+
+#include "shared/game/tile_geometry.h"
+#include "shared/net/protocol.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The in-game screen's status visuals: auras, static electricity, body overlays, the key audit and status preview.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace units = hb::shared::units;
+
+	//=============================================================================
+	// Status auras (spells.md 4.39, spell_rendering.md D.4): stateless, drawn at the entity's current position
+	// from a global frame counter, so they follow, die with the entity and pulse in unison.
+	//=============================================================================
+
+	const in_game_screen::status_aura_art* in_game_screen::aura_art_of(const std::string& display_id,
+	                                                                   std::string_view& out_key)
+	{
+		if (const auto found = m_status_aura_art.find(display_id); found != m_status_aura_art.end())
+		{
+			out_key = found->first;
+			// frame_count 0 is the NEGATIVE memo (see below) - a key effects.json does not carry, remembered
+			// so the failed lookup and its warning happen once rather than sixty times a second
+			return found->second.frame_count > 0 ? &found->second : nullptr;
+		}
+		// First sight of this aura: its effects.json lookups (string-keyed, allocating) run once.
+		status_aura_art art;
+		int frame_start = -1;
+		int frame_count = -1;
+		m_effects.window_of(display_id, frame_start, frame_count);
+		if (frame_start < 0 || frame_count <= 0)
+		{
+			// No such effect: draw nothing, but say so once, since a mis-keyed aura looks like no aura on screen.
+			hb::log::warning("status aura: no effect '{}' in effects.json - that status draws no aura",
+			                 display_id);
+			art.frame_count = 0;
+			const auto refused = m_status_aura_art.emplace(display_id, art);
+			out_key = refused.first->first;
+			return nullptr;
+		}
+		art.frame_start = frame_start;
+		art.frame_count = frame_count;
+		art.frame_ms = std::max(1.0, m_effects.frame_ms(display_id));
+		art.blend = m_effects.default_blend(display_id);
+		// Load the sheet once; draw_frame is a silent no-op for art never loaded.
+		m_effects.preload(display_id, m_context.target, m_context.archives);
+		// The ground line is a FLOOR: only a sheet whose ink floats entirely above it is pulled down.
+		// Derived rather than transcribed; it lands within a few px of 1999's per-sheet offsets (spells.md 4.43).
+		int ink_top = 0;
+		int ink_bottom = 0;
+		if (m_effects.frame_extent_y(display_id, art.frame_start, art.frame_count, ink_top, ink_bottom))
+		{
+			art.ink_bottom = ink_bottom;
+			art.ground_offset_y = std::max(0, aura_ground_line - ink_bottom);
+			hb::log::debug("status aura '{}': ink {}..{} in anchor space, ground offset +{}", display_id,
+			               ink_top, ink_bottom, art.ground_offset_y);
+		}
+		// The horizontal offset centres the sheet's ink on the anchor; it matches 1999's hand-typed x to 1 px.
+		// Truncating division on purpose: it lands 75/100/0 against 1999's 75/101/0.
+		int ink_left = 0;
+		int ink_right = 0;
+		if (m_effects.frame_extent_x(display_id, art.frame_start, art.frame_count, ink_left, ink_right))
+		{
+			art.center_offset_x = -(ink_left + ink_right) / aura_center_divisor;
+			hb::log::debug("status aura '{}': ink {}..{} across in anchor space, centre offset {:+}", display_id,
+			               ink_left, ink_right, art.center_offset_x);
+		}
+		const auto inserted = m_status_aura_art.emplace(display_id, art);
+		out_key = inserted.first->first;
+		return &inserted.first->second;
+	}
+
+	void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, bool is_player,
+	                                       std::span<const hb::shared::net::active_status_entry> statuses,
+	                                       int band, std::uint8_t fade_alpha, std::vector<draw_item>& items)
+	{
+		for (const hb::shared::net::active_status_entry& live : statuses)
+		{
+			// Only the status cache can say what the id is; a miss draws nothing rather than a guess.
+			const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(
+				live.status_effect_id);
+			if (row == nullptr)
+			{
+				continue; // unknown to the cache - the resource has not been delivered yet
+			}
+			// The authored presentation, looked up first because it can choose the sheet as well as place it.
+			const status_overlay* authored = m_status_overlays.find(row->internal_name);
+			// Static electricity rides the same record but draws after the light layer; a corpse carries none.
+			if (authored != nullptr && authored->has_static && band != corpse_draw_band)
+			{
+				m_status_statics.push_back(status_static_draw{&subject, is_player, &authored->static_charge,
+				                                              static_cast<double>(fade_alpha) / entity_opaque_alpha});
+			}
+			// The server's sheet wins; the authored one only fills a blank column (spells.md 4.53).
+			const std::string& sheet_id = !row->display_id.empty() ? row->display_id
+			                              : authored != nullptr   ? authored->aura_effect
+			                                                      : row->display_id;
+			if (sheet_id.empty())
+			{
+				continue; // a status that authors no aura on either side - still the common case
+			}
+			std::string_view key;
+			const status_aura_art* art = aura_art_of(sheet_id, key);
+			if (art == nullptr)
+			{
+				continue;
+			}
+			// Ground, overhead or body; no record means ground. Ground and body differ only in the tie.
+			const status_aura_anchor anchor = authored != nullptr ? authored->aura_anchor
+			                                                     : status_aura_anchor::ground;
+			const bool overhead = anchor == status_aura_anchor::overhead;
+			const bool over_entity = anchor != status_aura_anchor::ground;
+			draw_item d;
+			d.draw_band = band; // the body's own plane, so the ring never floats out from under a corpse
+			d.tile_y = subject.tile_y();
+			d.tile_x = subject.tile_x();
+			// A ring is a decal the entity stands in front of; overhead and body take the air tie and draw over it.
+			d.tie = over_entity ? air_draw_tie : ground_draw_tie;
+			d.aura_index = static_cast<int>(m_status_auras.size());
+			items.push_back(d);
+			// Overhead hangs the sheet's lowest ink on this entity's silhouette top (1999's per-type height, derived).
+			// Body takes the ground branch, so test `overhead`, not `over_entity`.
+			const int offset_y = overhead ? m_hitmask.silhouette_top(subject, is_player) - art->ink_bottom
+			                              : art->ground_offset_y;
+			// AND ITS COLOUR-MOD, from the same authored record. Absent on all but the ward that shares its
+			// sheet with another (statuses.json `aura_tint`), so nothing that already drew moves a pixel.
+			std::optional<color> tint;
+			if (authored != nullptr && authored->has_aura_tint)
+			{
+				tint = authored->aura_tint;
+			}
+			m_status_auras.push_back(status_aura_draw{&subject, art, key, offset_y, tint, fade_alpha});
+		}
+	}
+
+	void in_game_screen::draw_status_aura(renderer& target, const draw_item& item, double extra_seconds)
+	{
+		const status_aura_draw& aura = m_status_auras[static_cast<std::size_t>(item.aura_index)];
+		if (aura.subject == nullptr || aura.art == nullptr || aura.alpha == 0)
+		{
+			return;
+		}
+		// THE GLOBAL CLOCK, not a per-entity one - see m_status_aura_seconds. The modulo is taken in 64-bit
+		// because this counter runs for the whole session and a 32-bit millisecond count is only 24 days.
+		const auto elapsed_ms = static_cast<std::int64_t>(m_status_aura_seconds * units::milliseconds_per_second);
+		const auto step = static_cast<std::int64_t>(elapsed_ms / aura.art->frame_ms);
+		const int frame = aura.art->frame_start +
+		                  static_cast<int>(step % static_cast<std::int64_t>(aura.art->frame_count));
+		// the entity's LIVE interpolated foot point, the same one its body is drawn at, so the ring slides
+		// with a walking player instead of snapping tile to tile
+		const world_point center = entity_render_center(*aura.subject, extra_seconds, tile_pixels);
+		// Placed and centred on the entity, frame pivots intact, tinted by the authored colour-mod
+		// and faded with the body (spells.md 4.79).
+		m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
+		                     center.y + aura.offset_y, aura.art->blend, aura.tint, aura.alpha);
+	}
+
+	//=============================================================================
+	// Static electricity on a body draws after the light layer so night cannot dim it,
+	// through the depth compare at the body's row so a nearer sprite still cuts it.
+	//=============================================================================
+
+	void in_game_screen::draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
+	                                         int depth_view_tile_y)
+	{
+		// A floor on the measured height, for art the hit masks cannot resolve - silhouette_top then returns a
+		// safe default that can sit at the foot, and static over a body with no height would draw nothing at all.
+		constexpr double min_body_height = tile_pixels;
+		const double seconds = m_status_aura_seconds + extra_seconds;
+		for (const status_static_draw& crackle : m_status_statics)
+		{
+			if (crackle.subject == nullptr || crackle.spec == nullptr || crackle.strength <= 0.0)
+			{
+				continue;
+			}
+			const world_point foot = entity_render_center(*crackle.subject, extra_seconds, tile_pixels);
+			// silhouette_top is NEGATIVE above the foot, so the height is its negation - measured off the current
+			// animation frame, so the web follows a body that crouches or rears
+			const double body_height =
+				std::max(min_body_height,
+				         -static_cast<double>(m_hitmask.silhouette_top(*crackle.subject, crackle.is_player)));
+			const bool depth_lit =
+				depth_lit_wanted
+				&& target.begin_depth_lit(
+					static_cast<float>(depth_row_biased(foot.y / tile_pixels, depth_view_tile_y)), pool_depth_softness);
+			m_static_electricity.draw(target, m_camera, *crackle.spec, foot, body_height, crackle.subject->id(),
+			                          seconds, crackle.strength);
+			if (depth_lit)
+			{
+				target.end_depth_lit();
+			}
+		}
+	}
+
+	//=============================================================================
+	// Status body overlays (spells.md 4.47, 4.50, 4.53, 4.76): one winning treatment plus a translucent veil,
+	// the veil dissolving the treated body as a whole; the model table lives in status_overlays.h.
+	//=============================================================================
+
+	void in_game_screen::advance_status_overlay(
+		std::span<const hb::shared::net::active_status_entry> statuses, std::uint32_t revision,
+		std::chrono::steady_clock::time_point received_at, status_body_layer layer, bool dead,
+		status_overlay_fade& fade, double step_seconds) const
+	{
+		const status_overlay* winner = nullptr;
+		const hb::shared::net::active_status_entry* winning_entry = nullptr;
+		for (const hb::shared::net::active_status_entry& live : statuses)
+		{
+			// the same resolution the aura makes, and for the same reason: the wire carries a bare integer,
+			// and a cache miss means the resource has not arrived yet - so draw nothing rather than guess
+			const hb::shared::net::status_effect_cache_row* row =
+				m_context.content.status_effect_of(live.status_effect_id);
+			if (row == nullptr || row->internal_name.empty())
+			{
+				continue;
+			}
+			const status_overlay* authored = m_status_overlays.find(row->internal_name);
+			if (authored == nullptr || !authored->treats_body() || authored->layer() != layer)
+			{
+				// Only body treatments compete, and only against records on the same layer.
+				continue;
+			}
+			// HIGHEST PRIORITY WINS OUTRIGHT - see status_overlays.h. Strictly greater, so a tie keeps the
+			// one the server listed first rather than the last one scanned.
+			if (winner == nullptr || authored->priority > winner->priority)
+			{
+				winner = authored;
+				winning_entry = &live;
+			}
+		}
+
+		// The fade target: 1 while a tinting status is on, following its countdown tail so it ebbs by expiry.
+		double target = 0.0;
+		if (winner != nullptr && winning_entry != nullptr)
+		{
+			// ADOPT THE WINNER'S COLOUR AND ITS RAMPS. On a swap the level is deliberately NOT reset: two
+			// statuses handing over should change hue, not blink through transparent.
+			fade.overlay = winner->overlay;
+			// The whole treatment travels together; one record wins each layer (spells.md 4.53, 4.76).
+			fade.model = winner->model;
+			fade.offset_r = winner->offset_r;
+			fade.offset_g = winner->offset_g;
+			fade.offset_b = winner->offset_b;
+			fade.casts_shadow = winner->casts_shadow;
+			fade.body_alpha = winner->body_alpha;
+			// AND ITS RIPPLE (spells.md 4.80). It carries no phase to disturb on a swap - it waves on the ambient
+			// clock - so a veil handing over changes how far the rows move and never jumps them to a new point.
+			fade.ripple = winner->ripple;
+			// AND ITS LIGHT, for the same reason: it is part of the look, and it has to outlive the status so the
+			// pool ebbs with the glow rather than going out under it.
+			fade.light = winner->light;
+			fade.priority = winner->priority;
+			fade.fade_in_seconds = winner->fade_in_seconds;
+			fade.fade_out_seconds = winner->fade_out_seconds;
+			// Re-seed the absolute deadline only when the server spoke or the winner changed; a stall cannot skew it.
+			if (fade.seeded_revision != revision || fade.status_id != winning_entry->status_effect_id)
+			{
+				fade.seeded_revision = revision;
+				fade.status_id = winning_entry->status_effect_id;
+				// 0 on the wire means "no duration" - a status that holds until it is removed
+				fade.timed = winning_entry->remaining_ms > 0;
+				fade.expires_at = received_at + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+					std::chrono::duration<double>(static_cast<double>(winning_entry->remaining_ms) /
+				                                  units::milliseconds_per_second));
+			}
+			const double remaining_seconds =
+				fade.timed ? std::max(0.0, std::chrono::duration<double>(
+				                               fade.expires_at - std::chrono::steady_clock::now())
+				                               .count())
+				           : -1.0;
+			target = remaining_seconds < 0.0
+				         ? 1.0 // no countdown: hold at full and let the removal drive the ebb
+				         : std::min(1.0, remaining_seconds / std::max(min_status_fade_seconds,
+				                                                     fade.fade_out_seconds));
+		}
+
+		// One line for both endings: expiry walks the target down, early removal drops it to 0.
+		const double rate_seconds = target > static_cast<double>(fade.level)
+			                            ? std::max(min_status_fade_seconds, fade.fade_in_seconds)
+			                            : std::max(min_status_fade_seconds, fade.fade_out_seconds);
+		const double step = step_seconds / rate_seconds;
+		const double level = static_cast<double>(fade.level);
+		fade.level = static_cast<float>(std::clamp(
+			level + std::clamp(target - level, -step, step), 0.0, 1.0));
+		// A dead body shows only what it was sent (spells.md 4.79): a layer that left the set drops at once.
+		if (winner == nullptr && (dead || fade.level <= 0.0f))
+		{
+			fade = status_overlay_fade{}; // ebbed out, or on a corpse, with nothing on the entity: "never had one"
+		}
+	}
+
+	color in_game_screen::status_tint_of(const status_overlay_fade& fade)
+	{
+		if (fade.overlay.a == 0 || fade.level <= 0.0f)
+		{
+			return color{0, 0, 0, 0};
+		}
+		color tint = fade.overlay;
+		tint.a = static_cast<std::uint8_t>(std::lround(static_cast<float>(fade.overlay.a) * fade.level));
+		return tint;
+	}
+
+	void in_game_screen::status_offsets_of(const status_overlay_fade& fade, int& out_r, int& out_g,
+	                                       int& out_b)
+	{
+		if (fade.level <= 0.0f)
+		{
+			out_r = 0;
+			out_g = 0;
+			out_b = 0;
+			return;
+		}
+		// the same arithmetic status_overlay::scaled_offsets does, against the FADE's copy of the triple -
+		// the record is gone by the time an ebb finishes, which is exactly why the fade holds its own copy
+		const float scale = fade.level * static_cast<float>(fade.overlay.a) / channel_max_float;
+		out_r = static_cast<int>(std::lround(static_cast<float>(fade.offset_r) * scale));
+		out_g = static_cast<int>(std::lround(static_cast<float>(fade.offset_g) * scale));
+		out_b = static_cast<int>(std::lround(static_cast<float>(fade.offset_b) * scale));
+	}
+
+	std::uint8_t in_game_screen::status_body_alpha_of(const status_overlay_fade& fade)
+	{
+		if (fade.body_alpha >= opaque_body_alpha || fade.level <= 0.0f)
+		{
+			return opaque_body_alpha;
+		}
+		// Body alpha eases on the colour's ramp, then holds steady (spells.md 4.80).
+		const double faded = static_cast<double>(opaque_body_alpha) -
+		                     static_cast<double>(opaque_body_alpha - fade.body_alpha) * static_cast<double>(fade.level);
+		return static_cast<std::uint8_t>(
+			std::lround(std::clamp(faded, 0.0, static_cast<double>(opaque_body_alpha))));
+	}
+
+	void in_game_screen::resolve_status_body(draw_item& item, const status_overlay_fade& treatment,
+	                                         const status_overlay_fade& veil)
+	{
+		// THE TREATMENT'S LOOK: colour, model and offsets come from the winning treatment alone - the veil authors
+		// no colour, by the definition of its model.
+		item.status_tint = status_tint_of(treatment);
+		item.status_tint_mode = treatment.model;
+		status_offsets_of(treatment, item.status_offset_r, item.status_offset_g, item.status_offset_b);
+		// EITHER LAYER CAN TAKE THE SHADOW AWAY. An invisible berserker casts none, exactly as an invisible body
+		// does: the shadow is the one part of a character that a translucency cannot fade.
+		item.status_casts_shadow = treatment.casts_shadow && veil.casts_shadow;
+		// Both layers' alphas multiply into the body's; the veil's share also scales the treatment.
+		item.status_veil_alpha = status_body_alpha_of(veil);
+		item.status_body_alpha = static_cast<std::uint8_t>(
+			(static_cast<int>(status_body_alpha_of(treatment)) * static_cast<int>(item.status_veil_alpha)) /
+			static_cast<int>(opaque_body_alpha));
+		// THE VEIL'S RIPPLE, grown in on the veil's own level (spells.md 4.80), so it waves a body only as far as the
+		// body has dissolved. Level 0 leaves a reach of 0, which is disabled.
+		item.status_veil_ripple = veil.ripple;
+		item.status_veil_ripple.pixels = veil.ripple.pixels * veil.level;
+	}
+
+	//=============================================================================
+	// The status key audit: statuses.json and the icon table are keyed by name and cannot see their own typos,
+	// so both are checked against the cached status names (a mis-keyed `invisibility` once shipped solid).
+	//=============================================================================
+
+	void in_game_screen::audit_status_key_bindings()
+	{
+		// Wait for the cache: an empty catalogue means not delivered yet.
+		if (m_context.content.status_effect_count() == 0)
+		{
+			return;
+		}
+		m_status_key_audit_generation = m_context.content.generation();
+		int unmatched = 0;
+		for (const std::string_view key : m_status_overlays.authored_keys())
+		{
+			if (!m_context.content.has_status_named(key))
+			{
+				// Named as inert, not as an error: the record parsed and simply never draws.
+				hb::log::warning("statuses: '{}' matches no status in the cache - its body treatment is inert",
+				                 key);
+				++unmatched;
+			}
+		}
+		for (const std::string_view key : status_icon_bar::bound_status_names())
+		{
+			if (!m_context.content.has_status_named(key))
+			{
+				hb::log::warning("status icons: '{}' matches no status in the cache - its binding is inert",
+				                 key);
+				++unmatched;
+			}
+		}
+		// The clean result is logged too, as proof the audit ran.
+		hb::log::info("status keys audited: {} authored treatment(s) + {} icon binding(s) against {} cached "
+		              "status(es), {} unmatched",
+		              m_status_overlays.authored_keys().size(), status_icon_bar::bound_status_names().size(),
+		              m_context.content.status_effect_count(), unmatched);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void in_game_screen::advance_status_preview(status_overlay_fade& fade, double step_seconds) const
+	{
+		if (m_agent_preview_overlay == nullptr)
+		{
+			return;
+		}
+		// The preview seeds the fade like a winner, minus the countdown: it holds at full.
+		fade.overlay = m_agent_preview_overlay->overlay;
+		fade.model = m_agent_preview_overlay->model;
+		fade.offset_r = m_agent_preview_overlay->offset_r;
+		fade.offset_g = m_agent_preview_overlay->offset_g;
+		fade.offset_b = m_agent_preview_overlay->offset_b;
+		fade.casts_shadow = m_agent_preview_overlay->casts_shadow;
+		fade.body_alpha = m_agent_preview_overlay->body_alpha;
+		fade.ripple = m_agent_preview_overlay->ripple;
+		fade.light = m_agent_preview_overlay->light;
+		fade.priority = m_agent_preview_overlay->priority;
+		fade.fade_in_seconds = m_agent_preview_overlay->fade_in_seconds;
+		fade.fade_out_seconds = m_agent_preview_overlay->fade_out_seconds;
+		fade.timed = false;
+		// eased at the record's own fade_in, so a preview blooms on exactly as the real status would
+		const double rate_seconds = std::max(min_status_fade_seconds, fade.fade_in_seconds);
+		const double level = static_cast<double>(fade.level);
+		fade.level = static_cast<float>(std::min(1.0, level + step_seconds / rate_seconds));
+	}
+
+	bool in_game_screen::agent_preview_status(std::string_view internal_name)
+	{
+		if (internal_name.empty())
+		{
+			// RELEASE. The pointer is dropped and nothing else is touched, so the next frame's ordinary
+			// advance_status_overlay finds no winner and walks the held colour off at its own fade_out.
+			hb::log::info("status preview released (was '{}')",
+			              m_agent_preview_status_name.empty() ? "none" : m_agent_preview_status_name);
+			m_agent_preview_overlay = nullptr;
+			m_agent_preview_status_name.clear();
+			return true;
+		}
+		if (m_phase != phase::entered)
+		{
+			return false; // no local body on screen to paint
+		}
+		const status_overlay* authored = m_status_overlays.find(internal_name);
+		if (authored == nullptr || !authored->treats_body())
+		{
+			// No body treatment to preview; reported as a failure rather than a silent no-op.
+			return false;
+		}
+		m_agent_preview_overlay = authored;
+		m_agent_preview_status_name.assign(internal_name);
+		std::string_view model_name = "alpha";
+		switch (authored->model)
+		{
+		case status_tint_model::additive: model_name = "additive"; break;
+		case status_tint_model::replace: model_name = "replace"; break;
+		case status_tint_model::composite: model_name = "composite"; break;
+		case status_tint_model::translucent: model_name = "translucent"; break;
+		case status_tint_model::alpha: break;
+		}
+		hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
+		              "ripple {:.2f} px x{:.2f} over {:.2f} wave(s)",
+		              m_agent_preview_status_name, model_name, authored->overlay.r, authored->overlay.g,
+		              authored->overlay.b, authored->overlay.a, authored->offset_r, authored->offset_g,
+		              authored->offset_b, authored->body_alpha, authored->casts_shadow, authored->ripple.pixels,
+		              authored->ripple.speed, authored->ripple.waves);
+		return true;
+	}
+#endif
+} // namespace hb::client

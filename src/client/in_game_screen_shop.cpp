@@ -1,0 +1,283 @@
+#include "in_game_screen.h"
+
+#include "content_cache.h"
+#include "dialogs.h"
+#include "lang.h"
+
+#include "shared/game/dialogue.h"
+#include "shared/game/shop.h" // the shared economy rules (the gold item id + the repair-cost formula)
+#include "shared/net/protocol.h"
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The in-game screen's shop: the shop window, its lists and wallet, sell quantities and shop requests.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace game = hb::shared::game;
+
+	std::unique_ptr<dialog> in_game_screen::make_shop_dialog()
+	{
+		auto shop = std::make_unique<shop_dialog>(dialog_id::shop);
+		shop->set_wearer_sex(m_player.look().sex);
+		shop->set_skip_sell_confirm(m_context.game.shop_skip_sell_confirm);
+		shop->set_rates(m_shop_rates);
+		// every action routes to a wire sender; the SERVER moves the money/items and answers with
+		// inventory_update (+ shop_state for the buy-back pool), so nothing here mutates the bag optimistically
+		shop->set_buy_handler([this](int stock_index, int quantity)
+		                      {
+			                      if (stock_index >= 0 && stock_index < static_cast<int>(m_shop_stock.size()))
+			                      {
+				                      send_shop_buy_request(m_shop_stock[static_cast<std::size_t>(stock_index)].item_id,
+				                                            quantity);
+			                      }
+		                      });
+		// selling a STACK opens the amount picker first (how many?); a single item sells at once. The shop's
+		// own sell-confirm (when not skipped) has already run by the time this terminal handler fires.
+		shop->set_sell_handler([this](std::uint64_t guid)
+		                       {
+			                       if (item_bag_quantity(guid) > 1)
+			                       {
+				                       open_sell_quantity(guid);
+				                       return;
+			                       }
+			                       send_shop_sell_request(guid, 1);
+		                       });
+		shop->set_buyback_handler([this](int sold_index)
+		                          {
+			                          if (sold_index >= 0 && sold_index < static_cast<int>(m_shop_sold.size()))
+			                          {
+				                          send_shop_buyback_request(
+					                          m_shop_sold[static_cast<std::size_t>(sold_index)].buyback_id);
+			                          }
+		                          });
+		shop->set_repair_handler([this](std::uint64_t guid) { send_shop_repair_request(guid, false); });
+		shop->set_repair_all_handler([this]() { send_shop_repair_request(0, true); });
+		// the sell confirm shows the real dropped item + what the shop pays for the whole stack (the server
+		// credits sell_price x quantity, so the display multiplies the same way)
+		shop->set_sell_item_resolver(
+			[this](std::uint64_t guid, panel_item& out, int& sale)
+			{
+				const panel_item* owned = find_owned_item_by_guid(guid);
+				if (owned == nullptr)
+				{
+					return false;
+				}
+				out = *owned;
+				sale = owned->sell_price * std::max(1, owned->quantity);
+				return true;
+			});
+		// the repair slot reads the live instance wear; sell_price rides on the panel_item so the dialog's
+		// shared-formula cost read-out is exactly what the server debits
+		shop->set_repair_resolver(
+			[this](std::uint64_t guid, panel_item& out, int& cur, int& max)
+			{
+				const panel_item* owned = find_owned_item_by_guid(guid);
+				if (owned == nullptr)
+				{
+					return false;
+				}
+				out = *owned;
+				cur = owned->current_durability;
+				max = owned->max_durability;
+				return true;
+			});
+		// the sell confirm's "skip this dialog" tick persists like the drop warning (client.json)
+		shop->set_skip_change_handler([this](bool skip)
+		                              {
+			                              m_context.game.shop_skip_sell_confirm = skip;
+			                              if (m_context.persist_game_settings)
+			                              {
+				                              m_context.persist_game_settings();
+			                              }
+		                              });
+		return shop;
+	}
+
+	hb::shared::game::offering_kind in_game_screen::offering_kind_of(std::uint32_t npc_guid,
+	                                                                 std::uint32_t offering_id) const
+	{
+		const auto remote = m_remote_entities.find(npc_guid);
+		if (remote != m_remote_entities.end())
+		{
+			for (const hb::shared::net::npc_offering_row& offering :
+			     m_context.content.offerings_of(remote->second.creature_id))
+			{
+				if (offering.id == offering_id)
+				{
+					return static_cast<game::offering_kind>(offering.kind);
+				}
+			}
+		}
+		return game::offering_kind::talk; // unresolvable: fall through to the talk path (server re-validates)
+	}
+
+	panel_item in_game_screen::make_shop_panel_item(std::uint32_t item_id, int quantity) const
+	{
+		panel_item entry;
+		entry.item_id = static_cast<int>(item_id);
+		entry.quantity = std::max(1, quantity);
+		const hb::shared::net::item_cache_row* def = m_context.content.item_of(static_cast<std::uint16_t>(item_id));
+		if (def == nullptr)
+		{
+			// a cache miss (an item authored after the last sync): a placeholder icon rather than a crash -
+			// the same recovery the inventory stream uses
+			hb::log::warning("shop: item_id {} not in the items cache (placeholder ware)", item_id);
+			return entry;
+		}
+		apply_item_definition(entry, *def);
+		// a shop ware displays whole: full durability of the definition's max (0/0 = indestructible)
+		entry.max_durability = static_cast<int>(def->max_durability);
+		entry.current_durability = static_cast<int>(def->max_durability);
+		return entry;
+	}
+
+	void in_game_screen::refresh_shop_lists()
+	{
+		auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
+		if (shop == nullptr)
+		{
+			return;
+		}
+		std::vector<shop_stock_entry> stock;
+		stock.reserve(m_shop_stock.size());
+		for (const hb::shared::net::shop_stock_row& row : m_shop_stock)
+		{
+			shop_stock_entry entry;
+			entry.item = make_shop_panel_item(row.item_id, 1);
+			entry.buy_price = row.buy_price;
+			stock.push_back(std::move(entry));
+		}
+		shop->set_stock(stock);
+		std::vector<shop_sold_entry> sold;
+		sold.reserve(m_shop_sold.size());
+		for (const hb::shared::net::shop_sold_row& row : m_shop_sold)
+		{
+			shop_sold_entry entry;
+			entry.item = make_shop_panel_item(row.item_id, static_cast<int>(row.quantity));
+			entry.sale_value = row.sale_value;
+			sold.push_back(std::move(entry));
+		}
+		shop->set_sold(sold);
+	}
+
+	void in_game_screen::refresh_shop_wallet()
+	{
+		std::int64_t gold = 0;
+		std::int64_t repair_total = 0;
+		const auto tally = [&](const panel_item& item)
+		{
+			if (item.item_id == game::gold_item_id)
+			{
+				gold += item.quantity;
+			}
+			repair_total +=
+				game::shop_repair_cost(item.current_durability, item.max_durability, item.sell_price, m_shop_rates);
+		};
+		for (const panel_item& owned : m_owned_items)
+		{
+			tally(owned);
+		}
+		for (const panel_item& worn : m_equipped_items)
+		{
+			tally(worn);
+		}
+		constexpr std::int64_t display_cap = std::numeric_limits<int>::max();
+		m_player_gold = static_cast<int>(std::min(gold, display_cap));
+		m_repair_all_cost = static_cast<int>(std::min(repair_total, display_cap));
+	}
+
+	void in_game_screen::open_sell_quantity(std::uint64_t guid)
+	{
+		m_pending_sell_guid = guid;
+		m_dialogs.open(dialog_id::quantity);
+		if (auto* picker = m_dialogs.find_as<quantity_dialog>(dialog_id::quantity))
+		{
+			picker->set_on_result([this](bool confirmed, int quantity) { on_sell_quantity(confirmed, quantity); });
+			picker->configure(std::string(lang::get("shop.sell_quantity_prompt")), item_bag_quantity(guid),
+			                  std::string(lang::get("shop.sell_quantity_confirm")));
+		}
+	}
+
+	void in_game_screen::on_sell_quantity(bool confirmed, int quantity)
+	{
+		if (confirmed && m_pending_sell_guid != 0 && quantity > 0)
+		{
+			send_shop_sell_request(m_pending_sell_guid, quantity);
+		}
+		m_pending_sell_guid = 0;
+	}
+
+	void in_game_screen::send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id)
+	{
+		if (!m_networked)
+		{
+			return; // shops are server-run; a local test has no server to answer
+		}
+		hb::shared::net::shop_open_request request;
+		request.npc_guid = npc_guid;
+		request.offering_id = offering_id;
+		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::send_shop_buy_request(std::uint32_t item_id, int quantity)
+	{
+		if (!m_networked || m_shop_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_buy_request request;
+		request.npc_guid = m_shop_npc_guid;
+		request.item_id = item_id;
+		const int max_quantity = std::max(1, static_cast<int>(m_shop_rates.max_buy_quantity)); // the server clamps alike
+		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, max_quantity));
+		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::send_shop_sell_request(std::uint64_t guid, int quantity)
+	{
+		if (!m_networked || m_shop_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_sell_request request;
+		request.npc_guid = m_shop_npc_guid;
+		request.guid = guid;
+		request.quantity = static_cast<std::uint32_t>(std::max(0, quantity)); // 0 = the whole stack
+		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::send_shop_buyback_request(std::uint64_t buyback_id)
+	{
+		if (!m_networked || m_shop_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_buyback_request request;
+		request.npc_guid = m_shop_npc_guid;
+		request.buyback_id = buyback_id;
+		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::send_shop_repair_request(std::uint64_t guid, bool repair_all)
+	{
+		if (!m_networked || m_shop_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_repair_request request;
+		request.npc_guid = m_shop_npc_guid;
+		request.guid = guid;
+		request.repair_all = repair_all ? 1 : 0;
+		m_connection.queue(request.serialize());
+	}
+} // namespace hb::client
