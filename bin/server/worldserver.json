@@ -51,7 +51,7 @@
         "max": 5
       },
       // How far a critical strike reaches (a basic attack reaches 1). Unit: tiles. Range: 1 to 6. [live]
-      "crit_attack_range": 2
+      "crit_attack_range": 3
     },
     // One melee swing, and the least time between two swings. Unit: ms. Range: 100 to 5000. [live]
     "attack_swing_ms": 600,

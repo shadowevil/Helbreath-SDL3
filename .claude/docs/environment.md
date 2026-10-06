@@ -196,8 +196,9 @@ session the user is mid-test on. Check whether they are already up before starti
 
 **The server config is two files, and comments are allowed** (2026-10-01, HB-0262). `bin/server/worldserver.json`
 is tracked and GENERATED: every key at its default with a `//` comment giving its range and how it reloads -
-regenerate it with `build\bin\x64\release\worldserver.exe --write-default-config <file>` after a key is added, never
-by hand. Your own values go in `bin/server/worldserver.local.json` (untracked, `.gitignore`), which holds only the
+regenerate it with `build\bin\x64\release\worldserver.exe --write-default-config <file>` after a key or a default
+changes, never by hand (run from `build/`, the exe needs `bin\server` on `PATH` for the MySQL DLLs, or it exits
+`0xC0000135`; measured 2026-10-05, HB-0367). Your own values go in `bin/server/worldserver.local.json` (untracked, `.gitignore`), which holds only the
 keys you change and lies over the first; `loginserver.json` / `loginserver.local.json` work the same way. The world
 server re-reads both files about 2-4 s after a save and logs one `config: <key>: <old> -> <new> [<class>]` line per
 changed key; a file with a mistake is refused whole (`config reload REFUSED: <file>: ...`) and the running values

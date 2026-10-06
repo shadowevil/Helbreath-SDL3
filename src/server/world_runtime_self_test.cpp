@@ -8920,7 +8920,7 @@ namespace hb::server
 
 		// 4. A MIRRORED KEY: world_rules to every entered session, once, with the new value.
 		constexpr int slower_swing_ms = 900;
-		constexpr int wider_crit = 3;
+		constexpr int wider_crit = 4; // differs from the 3-tile default, so the push has a change to carry
 		tuned.combat.attack_swing_ms = slower_swing_ms;
 		tuned.combat.crit_attack_range = wider_crit;
 		tuned.combat.hand_damage_min = 2; // a batch-1 live key the client mirrors

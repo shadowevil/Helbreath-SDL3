@@ -31,6 +31,7 @@
 **Changed**
 - The level-too-low message no longer talks about casting when you try to use an object.
 - Sharper level badge, minimap player marker and info panel trim.
+- Critical strikes (Alt) reach 3 tiles instead of 2.
 - Clicking to move during a swing, a spell cast or a hit reaction is ignored, and after a swing or cast there is a short pause before you can move; hold the mouse button and you set off on your own once it passes.
 
 Summary: A sweep through the bug list plus new teleport visuals: teleport spots glow with drifting firefly lights and click-to-move steers around them, every popup sits dead centre, sharper HUD art and version text, clearer shop and login messages, steadier movement around swings, casts and hits, fuller dungeons, and a round of character select, settings, bag and map fixes. (2026-10-05)
