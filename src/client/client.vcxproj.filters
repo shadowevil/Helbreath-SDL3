@@ -207,6 +207,12 @@
     <ClCompile Include="static_electricity.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>
+    <ClCompile Include="critical_static.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="tuning_json.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
     <ClCompile Include="spell_book_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
@@ -298,6 +304,9 @@
       <Filter>helbreath\screens</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_status_visuals.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_critical_static.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_world_draw.cpp">
@@ -605,6 +614,12 @@
     </ClInclude>
     <ClInclude Include="static_electricity.h">
       <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="critical_static.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="tuning_json.h">
+      <Filter>helbreath\content</Filter>
     </ClInclude>
     <ClInclude Include="spell_book_dialog.h">
       <Filter>helbreath\dialogs</Filter>

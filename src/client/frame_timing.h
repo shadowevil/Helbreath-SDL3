@@ -35,6 +35,7 @@ namespace hb::client
 		render_depth,      // the depth stamp
 		render_sprites,    // the depth-sorted sprite pass
 		render_lights,     // the light layer, shadows, over-expose and visible sources
+		render_strike_static, // the HB-0365 critical-strike static (inside the light block, split out of it)
 		render_composite,  // the world layer composited onto the window
 		render_overlays,   // names, damage numbers, item labels, say bubbles
 		render_hud,        // chat, dialogs, the HUD bar, tooltips, the warp fade

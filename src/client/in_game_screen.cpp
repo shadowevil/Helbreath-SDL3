@@ -100,6 +100,7 @@ namespace hb::client
 		apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 		register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 		m_teleport_smoke.load(m_context.archives); // the smoke's tuning (HB-0348); defaults when the entry is absent
+		m_critical_static.load(m_context.archives); // the critical strike's static (HB-0365); defaults the same way
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
 		// Conversation bar buttons go to the wire senders; shop and spell-shop offerings open their window.
@@ -281,6 +282,7 @@ namespace hb::client
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
 		m_ground_items.clear();
@@ -370,6 +372,7 @@ namespace hb::client
 		// Held-button flags mirror physical input and are left alone; overlays anchored to the old map are dropped.
 		m_damage_numbers.clear();
 		m_pending_impacts.clear();
+		m_critical_static.clear(); // HB-0365: strikes are anchored to bodies on the map being left
 		m_pending_hit_sounds.clear(); // the recoils they would sound belong to bodies on the map being left
 		// ...and the beat schedules they were being anchored onto: the casts they describe happened on the map
 		// being left, and a hit for one of them can no longer arrive.
@@ -1431,6 +1434,7 @@ namespace hb::client
 			it = m_pending_impacts.erase(it);
 		}
 		update_damage_numbers(step_seconds); // age + retire the floating combat numbers
+		m_critical_static.advance(step_seconds); // HB-0365: strikes count down to their impact, crackle, retire
 		// The status key audit runs when the content cache generation moves, not at world entry.
 		if (m_status_key_audit_generation != m_context.content.generation())
 		{
@@ -1709,6 +1713,10 @@ namespace hb::client
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
+				// HB-0365: a critical strike's crackle lights the ground under its path, at the bodies' live feet
+				m_critical_static.begin_frame_counts();
+				track_critical_statics(extra_seconds);
+				m_critical_static.gather_lights(m_lights);
 				// The weather's lightning strike authors its light (effects.md 10c, lighting-rework.md 1a).
 				if (const auto flash = m_weather.current_flash_light(); flash.strength > 0.0)
 				{
@@ -2101,6 +2109,14 @@ namespace hb::client
 				target.end_light_layer();
 				// Static electricity over the lit frame, before the over-expose layer, so it reads with the toggle off.
 				draw_status_statics(target, extra_seconds, depth_lit_wanted, depth_view_tile_y);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_lights);
+#endif
+				// HB-0365: the critical strikes' static, the same way: additive over the lit world, depth-compared
+				draw_critical_statics(target, depth_lit_wanted, depth_view_tile_y);
+#ifdef DEF_CLAUDE_TESTING
+				lap.split(frame_section::render_strike_static);
+#endif
 				// The over-expose layer: anything exceeding a pixel's painted colour, added once at the end. Its toggle
 				// also removes the sun/moon shafts, the channel cores and the effect cores, not just the buffer.
 				const bool overexpose = m_context.game.debug_overexpose;
@@ -2401,7 +2417,8 @@ namespace hb::client
 				// The stance toggle's three faces (user found the amber one, 2026-09-08): grey peace, gold combat +
 				// safe attack, red combat unprotected. Peace hides the latch, which a cast still reads. The HD faces
 				// scale into their square; the overlays SCREEN over it: the critical while Alt arms a critical
-				// strike in combat stance (user ruling 2026-10-03), the highlight on hover.
+				// strike, in either stance as the attack code arms it (user ruling 2026-10-05, HB-0366), the
+				// highlight on hover.
 				const std::size_t stance_frame =
 					!m_player.is_combat_stance() ? ui_widgets::hud_stance_peace
 					: m_context.game.safe_attack ? ui_widgets::hud_stance_safe
@@ -2409,7 +2426,7 @@ namespace hb::client
 				const rect stance_face = hud_scale_rect(
 					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
 				hud.draw_scaled(target, stance_frame, stance_face);
-				if (m_player.is_combat_stance() && m_context.alt_down)
+				if (m_context.alt_down)
 				{
 					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
 				}

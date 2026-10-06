@@ -202,8 +202,9 @@ namespace hb::client
 				depth_lit_wanted
 				&& target.begin_depth_lit(
 					static_cast<float>(depth_row_biased(foot.y / tile_pixels, depth_view_tile_y)), pool_depth_softness);
-			m_static_electricity.draw(target, m_camera, *crackle.spec, foot, body_height, crackle.subject->id(),
-			                          seconds, crackle.strength);
+			m_static_electricity.draw(target, m_camera, *crackle.spec,
+			                          static_roots::over_body(*crackle.spec, foot, body_height),
+			                          crackle.subject->id(), seconds, crackle.strength);
 			if (depth_lit)
 			{
 				target.end_depth_lit();

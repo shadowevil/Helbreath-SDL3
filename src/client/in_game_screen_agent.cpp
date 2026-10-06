@@ -288,6 +288,12 @@ namespace hb::client
 		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
 		                           {"depth_tested", m_teleport_smoke_tested},
 		                           {"repaints", m_teleport_smoke.repaints()}};
+		// HB-0365: the critical strikes in flight, and what the last frame drew and lit of them
+		probe["critical_static"] = {{"enabled", m_critical_static.enabled()},
+		                            {"strikes", m_critical_static.strike_count()},
+		                            {"arcs_drawn", m_critical_static.arcs_drawn()},
+		                            {"specks_drawn", m_critical_static.specks_drawn()},
+		                            {"lights", m_critical_static.lights_declared()}};
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
 		// TRUE means protected (4.58).
 		probe["safe_attack"] = melee_safe_attack_armed();

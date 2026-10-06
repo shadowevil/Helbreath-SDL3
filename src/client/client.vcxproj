@@ -122,6 +122,8 @@
     <ClCompile Include="spell_player.cpp" />
     <ClCompile Include="bolt_geometry.cpp" />
     <ClCompile Include="static_electricity.cpp" />
+    <ClCompile Include="critical_static.cpp" />
+    <ClCompile Include="tuning_json.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
@@ -152,6 +154,7 @@
     <ClCompile Include="in_game_screen_spell_book.cpp" />
     <ClCompile Include="in_game_screen_spells.cpp" />
     <ClCompile Include="in_game_screen_status_visuals.cpp" />
+    <ClCompile Include="in_game_screen_critical_static.cpp" />
     <ClCompile Include="in_game_screen_world_draw.cpp" />
     <ClCompile Include="loading_screen.cpp" />
     <ClCompile Include="login_screen.cpp" />
@@ -271,6 +274,8 @@
     <ClInclude Include="spell_player.h" />
     <ClInclude Include="bolt_geometry.h" />
     <ClInclude Include="static_electricity.h" />
+    <ClInclude Include="critical_static.h" />
+    <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />

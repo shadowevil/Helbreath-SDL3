@@ -40,6 +40,8 @@ namespace hb::client
 			return "render_sprites";
 		case frame_section::render_lights:
 			return "render_lights";
+		case frame_section::render_strike_static:
+			return "render_strike_static";
 		case frame_section::render_composite:
 			return "render_composite";
 		case frame_section::render_overlays:

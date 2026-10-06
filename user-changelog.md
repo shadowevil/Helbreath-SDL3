@@ -19,11 +19,13 @@
 - The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
 - Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
 - Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
+- Holding Alt now shows the critical-strike highlight on the stance button in peace stance as well as combat.
 - Getting hit while walking now pauses you briefly and then carries on to where you clicked, instead of stopping the walk.
 
 **Added**
 - Teleport spots now shimmer with a soft, drifting glow and firefly lights that bloom on the ground and float away, visible by day and night.
 - Clicking to walk somewhere no longer sends you through a teleport on the way; you only teleport when you click one.
+- Critical strikes (Alt) now crackle with a quick burst of static sparks that rush from you into your target.
 - The new-account screen tells you the password limit of 10 characters.
 
 **Changed**

@@ -3,6 +3,7 @@
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
+#include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "dialog.h"
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
@@ -1172,6 +1173,14 @@ namespace hb::client
 		// Every gathered body's static electricity, after the light layer, through the frame's depth compare.
 		void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
 		                         int depth_view_tile_y);
+		// HB-0365: a critical swing's attack_event starts its static at the blow's impact, hit or miss.
+		void start_critical_static(const hb::shared::net::attack_event& event, double impact_seconds);
+		// A streamed body's live foot and measured height, as the lightning-hit static reads them; false when gone.
+		[[nodiscard]] bool locate_critical_body(std::uint32_t id, double extra_seconds, critical_static::body& out);
+		// The strikes' feet follow their bodies while both are streamed, at the frame's interpolated instant.
+		void track_critical_statics(double extra_seconds);
+		// Every live strike's static, after the light layer, each arc cut at its own root's row.
+		void draw_critical_statics(renderer& target, bool depth_lit_wanted, int depth_view_tile_y);
 		// One entity's overlay fade on one layer (spells.md 4.47, 4.76): the highest-priority record on `layer`
 		// wins, and `level` eases toward it; on a dead body a departed status drops at once (4.79).
 		void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
@@ -2191,6 +2200,8 @@ namespace hb::client
 		std::vector<status_static_draw> m_status_statics;
 		// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
 		static_electricity m_static_electricity;
+		// The static along critical strikes' paths (HB-0365): its tuning, the strikes in flight and its own drawer.
+		critical_static m_critical_static;
 		// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 		// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 		double m_status_aura_seconds = 0.0;

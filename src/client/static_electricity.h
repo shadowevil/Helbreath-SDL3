@@ -16,8 +16,8 @@ namespace hb::client
 {
 
 	//=============================================================================
-	// STATIC ELECTRICITY - stateless lightning webs over a body (spells.md 4.47), in the Lightning spells' own
-	// geometry with every length a fraction of the body's height.
+	// STATIC ELECTRICITY - stateless lightning webs (spells.md 4.47), in the Lightning spells' own geometry with
+	// every length a fraction of one scale: over a body (its height) or along a critical strike's path (HB-0365).
 	//=============================================================================
 
 	// A hue pair for one arc: the thin bright core and the soft glow around it.
@@ -27,11 +27,12 @@ namespace hb::client
 		color glow{255, 255, 255, 255};
 	};
 
-	// ONE STATIC EFFECT'S AUTHORED LOOK - statuses.json's "static" block (keys documented in status_overlays.cpp).
-	// `arcs` slots root in an ellipse over the torso and head outward; each strikes a new web every dwell.
+	// ONE STATIC EFFECT'S AUTHORED LOOK - statuses.json's "static" block, and critical_static.json's "static" and
+	// "specks" blocks (keys and ranges: tuning_json.cpp read_static_spec). `arcs` slots root where a static_roots
+	// says and head outward; each strikes a new web every dwell.
 	struct static_spec
 	{
-		// HOW MANY, AND HOW BIG. Every length is a fraction of the body's height.
+		// HOW MANY, AND HOW BIG. Every length is a fraction of the roots' scale (a body's height).
 		int arcs = 5;
 		double reach = 0.3;                 // an arc's length
 		double reach_spread = 0.4;          // an arc is rolled between (1 - spread) and 1 of `reach`
@@ -43,7 +44,7 @@ namespace hb::client
 		double branch_reach = 0.55;         // a fork's length against what its parent has left past the fork
 		double branch_angle_radians = 0.87; // the widest a fork turns off its parent (authored in degrees)
 		double branch_alpha = 0.75;         // each tier's brightness against the tier it grew from
-		// WHERE THE ARCS ROOT - an ellipse over the body, as fractions of its height.
+		// WHERE THE ARCS ROOT OVER A BODY - an ellipse, as fractions of its height (unread along a segment).
 		double root_center = 0.5; // the ellipse's centre, above the foot
 		double root_width = 0.45; // its full width
 		double root_height = 0.7; // its full height
@@ -61,17 +62,78 @@ namespace hb::client
 		double flicker_spread = 0.35;
 		double duty = 0.6;
 		double skip_chance = 0.3;
+		// 0 = a body's crackle: out of step, forever, each strike decaying across its dwell. N = a snap (HB-0365):
+		// every arc strikes together from the effect's start, burns steady while lit, and its Nth strike holds until
+		// the owner ends the effect
+		int strikes = 0;
 	};
 
-	// Draws static over bodies. It owns only what a draw needs not to allocate (the strip texture and one scratch
-	// path per web tier), so one instance serves every body on screen.
+	// Where the arcs root: over a body, heading outward from its centre, or scattered in a field around a segment,
+	// each heading at the segment's `to` end (a critical strike's sparks, headed at the target).
+	enum class static_root_shape
+	{
+		ellipse,
+		segment
+	};
+
+	// A per-arc depth compare for a segment: each arc is cut by the sprites in front of its own root's row, so a
+	// building standing in front of part of the path hides only that part. Rows are the depth stamp's (biased).
+	struct static_depth
+	{
+		float row_from = 0.0f; // at the segment's `from` end
+		float row_to = 0.0f;   // at its `to` end
+		float softness = 0.0f; // tile rows the cut ramps over
+	};
+
+	// WHERE ONE STATIC EFFECT'S ARCS ROOT, in WORLD px, and the scale every fractional length multiplies.
+	struct static_roots
+	{
+		static_root_shape shape = static_root_shape::ellipse;
+		double scale = 0.0; // px: a body's height, or the strike's unit
+		// ellipse: rooted uniformly over its area
+		world_point centre{};
+		double radius_x = 0.0;
+		double radius_y = 0.0;
+		// segment: a field of sparks along it, strayed sideways by up to `spread` px, crowded toward `to` by
+		// `impact_bias`, each aimed at `to`; no spark or fork runs past `to` or behind `from`
+		world_point from{};
+		world_point to{};
+		double spread = 0.0;
+		double impact_bias = 0.0; // 0 = even along it; each 1 adds a power of t to the root density
+		double taper = 0.0;       // the share of the segment before `to` over which `spread` narrows to 0
+		// the field heading in as a conveyor: roots are seeded over `lead` (a share of the segment) behind `from` to
+		// `to`, then every one slides `pull` (a share) toward `to`; one still behind `from` or past `to` is not drawn,
+		// so the field stays evenly full while it moves into the target
+		double lead = 0.0;
+		double pull = 0.0;
+		// a fade that SWEEPS from `from` to `to`: a spark behind the front is out, one a `sweep_width` ahead of it is
+		// whole, so the last sparks to die are at `to` (the static absorbed into the target)
+		bool sweeping = false;
+		double sweep_front = 0.0; // 0..1 along the segment, past which sparks still burn
+		double sweep_width = 0.0; // the share of the segment the dying edge is soft over
+		// a front that GROWS the field from `from` to `to`: a spark ahead of it is not lit yet, one a `grow_width`
+		// behind it is whole, so the static reaches the target as the front does
+		bool growing = false;
+		double grow_front = 0.0; // 0..1 along the segment, up to which sparks are lit
+		double grow_width = 0.0; // the share of the segment the leading edge is soft over
+		const static_depth* depth = nullptr; // null = the caller brackets the whole draw (or draws untested)
+
+		// The body crackle's ellipse, from the record's root_* keys: exactly the placement the body always had.
+		[[nodiscard]] static static_roots over_body(const static_spec& spec, world_point foot, double body_height);
+		// A field along `from` -> `to`; the caller sets spread, impact_bias, taper, lead and pull.
+		[[nodiscard]] static static_roots along(world_point from, world_point to, double scale,
+		                                        const static_depth* depth);
+	};
+
+	// Draws static. It owns only what a draw needs not to allocate (the strip texture and one scratch path per web
+	// tier), so one instance serves every body or strike on screen.
 	class static_electricity
 	{
 	public:
-		// One body's crackle: `foot` in WORLD px, `seed` the entity id (bodies out of step), `seconds` a shared
-		// clock. ADDITIVE, so in_game_screen draws it after the light layer's multiply.
-		void draw(renderer& target, const camera& view, const static_spec& spec, world_point foot,
-		          double body_height, std::uint32_t seed, double seconds, double strength);
+		// One effect's crackle: `seed` keeps effects out of step (an entity id, a strike's own seed), `seconds` its
+		// clock. ADDITIVE, so in_game_screen draws it after the light layer's multiply. Returns the arcs drawn.
+		std::size_t draw(renderer& target, const camera& view, const static_spec& spec, const static_roots& roots,
+		                 std::uint32_t seed, double seconds, double strength);
 
 	private:
 		// arc, branch, twig
@@ -95,15 +157,31 @@ namespace hb::client
 		static constexpr double no_width_gain = 1.0;
 		// a path needs an interior point to hang a fork on, besides its two ends
 		static constexpr std::size_t min_forkable_points = 3;
+		// smoothstep's coefficients, 3t^2 - 2t^3: the narrowing eases in and out with no kink
+		static constexpr double smoothstep_square = 3.0;
+		static constexpr double smoothstep_cube = 2.0;
 
 		[[nodiscard]] static double unit(std::mt19937& rng);
 		[[nodiscard]] static double signed_unit(std::mt19937& rng); // [-1, 1)
 		// The bolt style for one palette: no leader and no swell, everything else the record's.
 		[[nodiscard]] static bolt_style style_of(const static_spec& spec, const static_palette& palette);
+		// One arc's root and outward heading, drawn from `rng`; `along` is the root's place on a segment (0..1).
+		// False when a segment's conveyor has the root off the segment (not yet in, or absorbed): skip the arc.
+		[[nodiscard]] static bool place_root(const static_spec& spec, const static_roots& roots, std::mt19937& rng,
+		                       world_point& root, double& heading, double& along);
 
 		// Grows and draws the forks of the path held in m_tiers[tier], one tier deeper per fork.
-		void grow(renderer& target, const camera& view, const static_spec& spec, const bolt_style& style,
-		          std::mt19937& rng, std::size_t tier, double heading, double length, double alpha);
+		void grow(renderer& target, const camera& view, const static_spec& spec, const static_roots& roots,
+		          const bolt_style& style, std::mt19937& rng, std::size_t tier, double heading, double length,
+		          double alpha);
+		// The share of an arc's brightness the growing and sweeping fronts leave it at `along`; 1 when neither runs.
+		[[nodiscard]] static double swept_share(const static_roots& roots, double along);
+		// How lit a spark `past_front` beyond a front's dark side is, across an edge `width` soft (a hard one if 0).
+		[[nodiscard]] static double front_share(double past_front, double width);
+		// A segment's arc shortened so its tip never passes `to` (neither its distance to it nor its place along
+		// the segment) nor falls behind `from`; an ellipse's is returned as it came.
+		[[nodiscard]] static double clipped_length(const static_roots& roots, world_point root, double heading,
+		                                           double length);
 
 		std::unique_ptr<texture> m_strip;
 		std::array<std::vector<world_point>, tier_count> m_tiers;

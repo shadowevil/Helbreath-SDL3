@@ -13,7 +13,7 @@
 - A `gameobjects` content-reload group (`gameobjects`, `gameobject_use_rules`, `gameobject_dialog`, `gameobject_footprints`): a live edit re-applies footprints on every map, rebuilds region maps only where blocking moved, re-streams re-skinned objects and ends object windows whose type stopped being usable; it is refused when it would drop a placed type or block a teleport source or spawn point (HB-0330, HB-0334).
 - Self-tests for the reload group, the login refusal mapping, the spawn fallback and the config diff.
 - The world server refuses a step inside the post-action move hold with `move_reject_reason::action_recovery` (10); the hold runs from a swing's end (accepted attack arrival + `attack_swing_ms`), a cast resolving, or any cast cancel (hit, fizzle, request, re-arm, warp, death), with a 50 ms skew tolerance (`move_hold_skew_tolerance_seconds`, sized from 989 measured steps; hold retuned to 100 ms); self-test `self_test_post_action_move_hold` (19 checks) (HB-0354).
-- Shared: `post_action_move_hold_seconds = 0.25` in `entity_action.h`, the one constant client and server read for the hold (HB-0354).
+- Shared: `post_action_move_hold_seconds = 0.10` in `entity_action.h`, the one constant client and server read for the hold (HB-0354).
 
 **Changed**
 - Cache resources 7 and 8 are built from the server's applied object catalog (`cache_service::supply_structure`) and pushed after each swap, instead of a second database read, so the client always matches the server's blocking (HB-0334).
@@ -43,11 +43,15 @@
 - Teleport haze, glow and mote blooms over a large object follow the same per-tile column-front-row rule (ties in front) on the day pass and the night light layer, so the Blacksmith's door glow shows in front of it (HB-0355).
 - A left or right release clears the world's held-button state before any window can consume it (`in_game_screen::release_held_button`), so a press whose release a window took no longer leaves the player auto-walking toward the cursor (HB-0362).
 - The big map consumes a left release only when it owned the press (close X held or a pan), instead of every release on screen (HB-0362).
+- Holding Alt shows the critical overlay on the stance button in peace stance too, matching the attack code (user ruling 2026-10-05) (HB-0366).
 - One movement gate (cast, swing, hit reaction, post-action hold) sits before the only `send_move_request`, so every step waits; a ground click during a swing, a cast or a hit reaction is ignored instead of walking mid-swing or replacing the path (HB-0354).
 - After a swing ends or a cast resolves or is cancelled, no step is sent for `game::post_action_move_hold_seconds` (100 ms, retuned from 250 after the hand test); a button held through the action (aim and charging presses count) walks once the hold passes, and a held attack keeps its 600 ms cadence (HB-0354).
 - The client stagger is timed from the hit packet instead of the visual impact, and a `staggered` or `action_recovery` reject keeps the goal and re-paths once the timer clears (3 retries in a row, reset on a confirm) instead of ending the walk (HB-0354).
 
 **Added**
+- Critical (Alt) strikes flash a field of thin static sparks along the whole attacker-to-target line for every observer, hit or miss: GO / FLASH / FADE (`travel_ms` / `hold_ms` / `fade_ms`, 140/120/140), sparks aimed at and drifting into the target, the fade sweeping from attacker to target, per-tile density (`critical_static`, `in_game_screen_critical_static.cpp`) (HB-0365).
+- `data/critical_static.json` in `general.hba` tunes counts, density, intensity, `hot_mix`, spread, drift, taper, front widths, timing and the light (needs a client restart); a `render_strike_static` frame-time section and a `critical_static` probe block (HB-0365).
+- `static_electricity` roots arcs through `static_roots` (the body ellipse, verified draw-identical, or a target-aimed segment field) and `static_spec` gains `strikes` (0 = the body's endless crackle); the static readers moved to shared `tuning_json.{h,cpp}` and the arc cap is 96 (HB-0365).
 - The new-account screen states the password length limit (`account.password_hint`) (HB-0107).
 - Kit `draw_kit_button_disabled` with `ui_colors::button_disabled_tint` / `button_label_disabled`.
 - `hb_probe` reports a picked entity's `action`, and `swing_seconds` for players (testing builds only).

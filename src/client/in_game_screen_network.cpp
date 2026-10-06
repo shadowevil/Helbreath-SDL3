@@ -557,6 +557,8 @@ namespace hb::client
 							mark_evaded(impact, evade_source::melee);
 							m_pending_impacts.push_back(impact);
 						}
+						// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
+						start_critical_static(*event, attack_impact_fraction * swing_duration);
 
 						// Killed: the target plays and holds its dying pose; the local player's death opens the revive
 						// flow.
