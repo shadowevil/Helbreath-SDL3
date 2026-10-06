@@ -27,6 +27,7 @@
 - `service_util.h` and the shared `damage.h`, `localization.h` and `spell_magnitude.h` are in their VS projects and filters (HB-0370).
 - Pass-throughs removed (`creature_activity::list_for_save`, the version build-text helpers); `socket_wait_set::clear`, `payload_writer::write_u8`, `rng::seed` and the `world_link` take/abandon wrappers stay as the only access to private state (HB-0370).
 - Duplicated lambdas folded into named functions: `read_tile_position` / `read_npc_offering` in `protocol.cpp` (same reads, same order, wire bytes unchanged), one `by_id` comparator in `cache_service.cpp`, `aspect_parent_lookup` in `spell_service`, and the test-only `write_test_file` and `self_test_tick` (HB-0370).
+- The login server's unseeded-cache and cache-load-failed warnings (and their comments) say clients show no archetype presets and stats are allocated by hand, now that the client's built-in presets are gone (HB-0369).
 
 ### Client
 

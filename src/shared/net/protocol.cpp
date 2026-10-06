@@ -1807,7 +1807,7 @@ namespace hb::shared::net
 		}
 		if (!reader.is_valid())
 		{
-			return {}; // a corrupt blob -> no presets (the creation screen falls back to its built-ins)
+			return {}; // a corrupt blob -> no presets (the creation screen shows none and stats are allocated by hand)
 		}
 		return presets;
 	}

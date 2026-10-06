@@ -634,7 +634,7 @@ namespace hb::server::login
 		}
 
 		// Guards a silent failure: an unseeded hb_world yields three empty-but-valid-hash blobs, so every hash
-		// check passes and the client keeps its built-ins forever with nothing in the log to say why.
+		// check passes and the client shows no archetype presets forever with nothing in the log to say why.
 		bool self_test_cache_cold_start()
 		{
 			hb::shared::util::self_test_checks check;
@@ -665,7 +665,8 @@ namespace hb::server::login
 			}
 			log::warning("cache: char-select cache holds only {} byte(s) across {} entr(y/ies) - hb_world looks "
 			             "unseeded (a cold start that read it before the world server wrote its content). It is "
-			             "rechecked every {:.0f}s and recovers on its own; clients keep their built-ins until then",
+			             "rechecked every {:.0f}s and recovers on its own; until then clients show no archetype "
+			             "presets and stats are allocated by hand",
 			             cache.total_bytes(), cache.entry_count(),
 			             hb::shared::net::cache_recheck_interval_seconds);
 		}
@@ -913,7 +914,7 @@ namespace hb::server::login
 		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{
-			log::warning("cache: char-select cache failed to load - client falls back to its built-ins");
+			log::warning("cache: char-select cache failed to load - clients show no archetype presets and stats are allocated by hand");
 		}
 		// ONE READ IS NOT ENOUGH, and this is where that used to be assumed. The loop below rechecks it.
 		warn_if_cache_looks_unseeded(login_cache);
