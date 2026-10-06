@@ -22,7 +22,7 @@ namespace hb::client
 	inline constexpr int chat_line_height = 13;
 
 	// The top-left FACTION LOG plus the INPUT LINE beneath it (.claude/design/plans/completed/chat_system.md,
-	// phases 3+4). Say never enters the log; it goes straight to `on_say`.
+	// phases 3+4). Say never enters the log; it goes straight to `m_on_say`.
 	class chat_overlay
 	{
 	public:
@@ -31,7 +31,7 @@ namespace hb::client
 		// --- wire in ---
 
 		// One broadcast line, the speaker's own copy included (the client never echoes locally). Faction
-		// lines enter the retained log; say lines go to on_say.
+		// lines enter the retained log; say lines go to m_on_say.
 		void receive(const hb::shared::net::chat_message& incoming);
 		// The server refused the line we just sent (speaker only). EVERY reason renders as a muted notice,
 		// even one the client already prevents: that arrival is client/server drift made visible.
@@ -42,12 +42,12 @@ namespace hb::client
 		// --- wire out ---
 
 		// The input line's send. The invoker is already consumed - `text` is what goes on the wire.
-		std::function<void(hb::shared::net::chat_channel channel, const std::string& text)> on_send;
+		std::function<void(hb::shared::net::chat_channel channel, const std::string& text)> m_on_send;
 		// A say line, which never reaches the log. Unset = say is dropped.
-		std::function<void(const hb::shared::net::chat_message& line)> on_say;
+		std::function<void(const hb::shared::net::chat_message& line)> m_on_say;
 		// Is the viewer DEAD? A predicate, because death and revive are set in several places in the world
 		// screen and a pushed flag that missed one would be worse than none. Unset = alive.
-		std::function<bool()> viewer_dead;
+		std::function<bool()> m_viewer_dead;
 
 		[[nodiscard]] bool input_open() const
 		{

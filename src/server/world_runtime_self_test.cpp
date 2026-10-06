@@ -5661,12 +5661,6 @@ namespace hb::server
 		const game::tile_coord centre = found_field->centre;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto tile = [&centre](int east) { return static_cast<std::int16_t>(centre.x + east); };
 		const auto row = static_cast<std::int16_t>(centre.y);
 
@@ -5694,7 +5688,7 @@ namespace hb::server
 			sim.self_test_enter_player(walker_id, walker_character, field_map, tile(far_east), row);
 
 		// 1. NOBODY IN SIGHT: it keeps to its wander path.
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool wandered_west = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		                           hunter.entity.tile_x() == centre.x - 1 && hunter.path_index < hunter.path.size();
 		check(wandered_west, "creature targeting: with nobody in sight a wanderer takes the next step of its path");
@@ -5702,7 +5696,7 @@ namespace hb::server
 		// 2. A PLAYER STEPS INTO ITS AGGRO RADIUS while path steps remain: acquired at the next decision, and the
 		// next step goes toward the player, not on down the wander path.
 		sim.self_test_place(walker, tile(near_east), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "creature targeting: a wanderer mid-path acquires a hostile player who enters its aggro radius");
 		check(hunter.chase_contact == game::tile_coord{centre.x - 1, centre.y},
@@ -5715,13 +5709,13 @@ namespace hb::server
 		const std::size_t searches_at_acquire = sim.m_report_ai.path_calls;
 		for (int ticks = 0; ticks < held_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(hunter.state == npc::ai_state::chase && hunter.entity.tile_x() == centre.x + near_east - 1 &&
 		          sim.m_report_ai.path_calls == searches_at_acquire,
 		      "creature targeting: a chase walks the path it has - no new search while the target stands still");
 		sim.self_test_place(walker, tile(near_east + 1), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(sim.m_report_ai.path_calls == searches_at_acquire + 1 && hunter.entity.tile_x() == centre.x + near_east,
 		      "creature targeting: the target steps away, and the chase plans once more and follows");
 
@@ -5751,7 +5745,7 @@ namespace hb::server
 		// spawn - past where the spawn leash refused everything - it acquires, and chases a full chase distance.
 		settle(hunter, tile(-contact_west), row);
 		sim.self_test_place(walker, tile(-contact_west), row - sight_gap);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const game::tile_coord far_contact{centre.x - contact_west, centre.y};
 		check(contact_west > leash_tiles && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 		          hunter.chase_contact == far_contact,
@@ -5764,7 +5758,7 @@ namespace hb::server
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_y() > far_contact.y - leash_tiles;
 		     ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			kept_to_the_edge = kept_to_the_edge && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
 		}
 		check(kept_to_the_edge && hunter.entity.tile_y() == far_contact.y - leash_tiles &&
@@ -5774,10 +5768,10 @@ namespace hb::server
 
 		// 3b. ITS NEXT STEP takes it past the leash, and the decision after that drops the chase where it stands,
 		// with the target two tiles away in plain sight. Outside its wander range that is a LEASH PULL.
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool stepped_past = hunter.state == npc::ai_state::chase &&
 		                          hunter.entity.tile_y() == far_contact.y - stray_tiles;
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(stepped_past && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		          hunter.entity.tile_x() == far_contact.x && hunter.entity.tile_y() == far_contact.y - stray_tiles,
 		      "contact point: the chase ends when the creature stands chase_distance + 1 from the contact point, "
@@ -5791,7 +5785,7 @@ namespace hb::server
 		int ticks_ignoring = 0;
 		while (ticks_ignoring < walk_back_tick_limit && hunter.target_id == 0)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			++ticks_ignoring;
 			took_a_target_while_pulled = took_a_target_while_pulled || (hunter.leash_pulled && hunter.target_id != 0);
 			ignored_in_sight = ignored_in_sight ||
@@ -5810,13 +5804,13 @@ namespace hb::server
 		// decision takes the target again from a new contact point ...
 		settle(hunter, tile(-hop_west), row);
 		sim.self_test_place(walker, tile(-hop_west + sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool took_out_west = hunter.target_id == walker_id &&
 		                           hunter.chase_contact == game::tile_coord{centre.x - hop_west, centre.y};
 		// It has run east to the edge of its wander range: past the leash from that contact point.
 		sim.self_test_place(hunter, tile(wander_tiles), row);
 		sim.self_test_place(walker, tile(wander_tiles + sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(took_out_west && hop_west + wander_tiles == stray_tiles && hunter.state == npc::ai_state::chase &&
 		          hunter.target_id == walker_id && !hunter.leash_pulled &&
 		          hunter.chase_contact == game::tile_coord{centre.x + wander_tiles, centre.y},
@@ -5825,7 +5819,7 @@ namespace hb::server
 		const int second_edge = wander_tiles + stray_tiles;
 		sim.self_test_place(walker, tile(second_edge - sight_gap), row + 1);
 		sim.self_test_place(hunter, tile(second_edge), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(second_edge <= field_half && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		          hunter.leash_pulled,
 		      "leash pull: the second drop, outside its wander range, pulls - a kiter is not followed in hops");
@@ -5842,7 +5836,7 @@ namespace hb::server
 		bool left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			left_wander = left_wander || hunter.state != npc::ai_state::wander;
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
@@ -5852,17 +5846,17 @@ namespace hb::server
 		bool stood_still = true;
 		for (int ticks = 0; ticks < posted_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			stood_still = stood_still && hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
 		check(stood_still && sim.m_report_ai.path_calls == searches_at_post,
 		      "creature targeting: on its post it stands, and plans nothing");
 		// And it searches while it walks back: a hostile player stepping into range on the way is acquired.
 		sim.self_test_place(hunter, tile(-back_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool walking_back = hunter.state == npc::ai_state::wander && hunter.path_index < hunter.path.size();
 		sim.self_test_place(walker, tile(-beside_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 		          hunter.chase_contact.x <= centre.x - back_west + 1,
 		      "creature targeting: walking back to its post, never leash-pulled, it still acquires a hostile player");
@@ -5870,11 +5864,11 @@ namespace hb::server
 		// 4a. A POSTED CREATURE'S LEASH PULL ends on its post and nowhere short of it (its post being free).
 		settle(hunter, centre.x, row);
 		sim.self_test_place(walker, tile(sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		sim.self_test_place(walker, tile(stray_tiles + 2), row);
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool posted_pulled = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		                           hunter.leash_pulled && from_spawn() == stray_tiles;
@@ -5883,7 +5877,7 @@ namespace hb::server
 		bool acquired_off_post = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id == 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			acquired_off_post = acquired_off_post || (hunter.target_id != 0 && hunter.chase_contact != centre);
 		}
 		check(posted_pulled && !acquired_off_post && hunter.target_id == walker_id && hunter.chase_contact == centre,
@@ -5894,14 +5888,14 @@ namespace hb::server
 		hunter.leash_radius = creature_template::chase_unlimited;
 		settle(hunter, tile(-away_west), row);
 		sim.self_test_place(walker, tile(-beyond_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "no leash: a creature with no leash acquires where it stands");
 		sim.self_test_place(walker, tile(field_half), row);
 		bool target_kept = true;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + field_half - 1; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 			              !hunter.leash_pulled;
 		}
@@ -5910,13 +5904,13 @@ namespace hb::server
 		      "no leash: a target far past a leash's reach from the contact point is kept and followed, with no pull");
 		walker.dead = true;
 		sim.sync_tile(walker);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled;
 		at_post = false;
 		left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			left_wander = left_wander || hunter.state != npc::ai_state::wander;
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
@@ -6018,7 +6012,7 @@ namespace hb::server
 		bool far_striker_kept = true;
 		for (int ticks = 0; ticks < ticks_to_decide; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			far_striker_kept = far_striker_kept && hunter.state == npc::ai_state::chase &&
 			                   hunter.target_id == walker_id && !hunter.leash_pulled;
 		}
@@ -6030,7 +6024,7 @@ namespace hb::server
 		hunter.next_step_time = now;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled &&
 		          hunter.entity.tile_x() == centre.x + pulled_east - stray_tiles && from_spawn() <= wander_tiles,
@@ -6122,12 +6116,6 @@ namespace hb::server
 		const game::tile_coord field_east{centre.x + field_half, centre.y};
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 
 		// 1. THE SLOW KITER (the measurement HB-0272 asks for): a player stands where the creature will take
 		// them, then retreats east one tile per creature step for 120 simulated seconds.
@@ -6179,7 +6167,7 @@ namespace hb::server
 				const game::tile_coord contact_before = slime.chase_contact;
 				const bool pulled_before = slime.leash_pulled;
 				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				// A give-up and a new take can share one decision, on one tile: the counter tells.
 				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
 				const bool contact_moved = slime.chase_contact != contact_before || gave_up;
@@ -6306,7 +6294,7 @@ namespace hb::server
 		bool pet_kept = true;
 		for (int ticks = 0; ticks < held_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
 		}
 		check(pet_kept && game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), pet_tile.x, pet_tile.y) >
@@ -6316,7 +6304,7 @@ namespace hb::server
 		sim.self_test_place(*prey, owner_tile.x + owner_leash + 1, owner_tile.y);
 		for (int ticks = 0; ticks < held_ticks && pet->target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(pet->target_id == 0 && pet->state == npc::ai_state::follow && !pet->leash_pulled,
 		      "summons unchanged: a target past summon_leash_tiles of the owner is dropped, and the summon heels "
@@ -6364,12 +6352,6 @@ namespace hb::server
 		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto make_slime = [&](const map_identity& map, game::tile_coord at) -> npc&
 		{
 			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
@@ -6439,7 +6421,7 @@ namespace hb::server
 				}
 				result.takes += target_before == 0 && slime.target_id != 0 ? 1 : 0;
 				const std::uint32_t target_struck = slime.target_id;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				result.takes += target_struck == 0 && slime.target_id != 0 ? 1 : 0;
 				result.drops += target_struck != 0 && slime.target_id == 0 ? 1 : 0;
 				result.pulls += !pulled_before && slime.leash_pulled ? 1 : 0;
@@ -6555,12 +6537,6 @@ namespace hb::server
 		const double ignore_seconds = sim.m_combat.creature_give_up_ignore_seconds;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto make_slime = [&](const map_identity& map, game::tile_coord spawn_tile, game::tile_coord at) -> npc&
 		{
 			sim.m_roll.seed(roll_seed);
@@ -6602,7 +6578,7 @@ namespace hb::server
 			const double began = now;
 			while (now - began < open_ground_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			log::info("chase give-up open ground: a creature beside a player it never swings at for {:.0f}s -> {} "
 			          "give-up(s), {} tile(s) from the player, {}",
@@ -6624,7 +6600,7 @@ namespace hb::server
 			sim.self_test_place(bystander, spawn.x, spawn.y + far_gap);
 			slime.ignored_target_id = player_id;
 			slime.ignored_target_until = now + ignore_seconds;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			check(slime.target_id == bystander.entity.id(),
 			      "give-up: acquisition passes over the target it gave up on and takes the farther valid one");
 			sim.remove_npc(slime_guid);
@@ -6632,11 +6608,11 @@ namespace hb::server
 			npc& alone = make_slime(field_map, spawn, spawn);
 			alone.ignored_target_id = player_id;
 			alone.ignored_target_until = now + ignore_seconds;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			const bool none_while_ignored = alone.target_id == 0;
 			alone.ignored_target_until = now;
 			alone.next_decision_time = now;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			check(none_while_ignored && alone.target_id == player_id,
 			      "give-up: with only the ignored target in sight it takes nothing, and takes it once the time is out");
 			sim.remove_npc(slime_guid);
@@ -6673,7 +6649,7 @@ namespace hb::server
 			bool kept = pet->target_id == prey_guid;
 			while (now - began < 2.0 * give_up_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				kept = kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
 			}
 			check(kept && sim.m_report_ai.chase_give_ups == give_ups_before,
@@ -6816,7 +6792,7 @@ namespace hb::server
 				const bool pulled_before = stuck.leash_pulled;
 				const bool home_before = leash_return_done(stuck);
 				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
 				const bool took = stuck.target_id != 0 && (target_before == 0 || gave_up);
 				result.acquisitions += took ? 1 : 0;
@@ -6949,7 +6925,7 @@ namespace hb::server
 			const double began = now;
 			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - began < stuck_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const bool gave_up = sim.m_report_ai.chase_give_ups == give_ups_before + 1;
 			const bool pulled = stuck.leash_pulled && stuck.target_id == 0;
@@ -7029,7 +7005,7 @@ namespace hb::server
 			const double began = now;
 			while (now - last_step_at < stalled_before_root_seconds && now - began < stuck_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				if (last.x != stuck.entity.tile_x() || last.y != stuck.entity.tile_y())
 				{
 					last = {stuck.entity.tile_x(), stuck.entity.tile_y()};
@@ -7045,7 +7021,7 @@ namespace hb::server
 			const double rooted_at = now;
 			while (now - rooted_at < rooted_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const bool held_while_rooted = stuck.target_id == unreachable_id &&
 			                               sim.m_report_ai.chase_give_ups == give_ups_before;
@@ -7053,7 +7029,7 @@ namespace hb::server
 			const double released_at = now;
 			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - released_at < 2.0 * give_up_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const double after_release = now - released_at;
 			log::info("chase give-up rooted: a creature stuck for {:.1f}s, then rooted for {:.0f}s -> {} give-up(s) while "
@@ -7106,7 +7082,7 @@ namespace hb::server
 				bool taken = false;
 				while (now - began < walled_seconds)
 				{
-					tick();
+					sim.self_test_tick(now, tick_seconds);
 					taken = taken || walled.target_id == quarry_id;
 					held = held && (!taken || (walled.target_id == quarry_id && walled.state == npc::ai_state::chase));
 				}
@@ -7122,7 +7098,7 @@ namespace hb::server
 				while (swung_after == 0.0 && now - released_at < released_seconds)
 				{
 					const double swing_before = freed.next_attack_time;
-					tick();
+					sim.self_test_tick(now, tick_seconds);
 					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
 				}
 				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
@@ -7639,12 +7615,6 @@ namespace hb::server
 		const double retry_seconds = sim.m_combat.creature_post_retry_seconds;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto add_blocker = [&](std::uint32_t guid, game::tile_coord at)
 		{
 			// A body of the guard's own faction, asleep: it holds its tile and does nothing else.
@@ -7689,7 +7659,7 @@ namespace hb::server
 		{
 			for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::beside; ++ticks)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			return guard.post == npc::post_stand::beside;
 		};
@@ -7702,7 +7672,7 @@ namespace hb::server
 			int ticks = 0;
 			while (now + tick_seconds < guard.next_post_retry_time)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				++ticks;
 				stood_still = stood_still && guard.entity.tile_x() == stood.x && guard.entity.tile_y() == stood.y &&
 				              guard.post == npc::post_stand::beside;
@@ -7743,8 +7713,8 @@ namespace hb::server
 		const bool stood_first_wait = stands_until_retry();
 		const game::tile_coord beside_tile{guard.entity.tile_x(), guard.entity.tile_y()};
 		const std::size_t searches_before_retry = searches();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(stood_first_wait, "posted: between tries it stands still and runs no path search");
 		check(guard.post == npc::post_stand::beside && guard.entity.tile_x() == beside_tile.x &&
 		          guard.entity.tile_y() == beside_tile.y && searches() == searches_before_retry &&
@@ -7754,7 +7724,7 @@ namespace hb::server
 		// 3. IT TAKES TARGETS from beside its post, and a real leash pull ENDS there: a chase west, past the
 		// leash, the walk back to a held post.
 		sim.self_test_place(walker, beside_tile.x - sight, beside_tile.y);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const game::tile_coord contact = guard.chase_contact;
 		const bool took_beside = guard.state == npc::ai_state::chase && guard.target_id == walker_id &&
 		                         guard.post == npc::post_stand::none && contact == beside_tile;
@@ -7762,7 +7732,7 @@ namespace hb::server
 		sim.self_test_place(walker, post.x - field_half, post.y);
 		for (int ticks = 0; ticks < settle_tick_limit && guard.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool pulled = guard.leash_pulled && guard.target_id == 0 &&
 		                    game::chebyshev_distance(guard.entity.tile_x(), guard.entity.tile_y(), contact.x, contact.y) ==
@@ -7771,7 +7741,7 @@ namespace hb::server
 		const bool evaded_on_the_way = sim.strike_evaded(guard, walker_id);
 		const bool settled_again = settle();
 		const bool pull_held_until_settled = guard.leash_pulled;
-		tick(); // the decision that finds it back
+		sim.self_test_tick(now, tick_seconds); // the decision that finds it back
 		check(pulled && field_half > chase && evaded_on_the_way && settled_again && pull_held_until_settled &&
 		          from_post() == 1,
 		      "posted: leash-pulled, it evades on the way back and stays pulled until it stands beside its held post");
@@ -7787,15 +7757,15 @@ namespace hb::server
 		sim.self_test_place(walker, post.x + field_half, post.y);
 		stand_guard(post.x - 1, post.y);
 		const std::size_t searches_beside = searches();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool settled_in_place = guard.post == npc::post_stand::beside && guard.entity.tile_x() == post.x - 1 &&
 		                              guard.entity.tile_y() == post.y && searches() == searches_beside;
 		check(settled_in_place, "posted: already beside its held post, it settles there with no step and no search");
 		sim.remove_npc(post_blocker_guid);
 		const bool waited_for_the_try = stands_until_retry();
-		tick();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(waited_for_the_try, "posted: its post freed between tries, it still waits for the try");
 		check(guard.entity.tile_x() == post.x && guard.entity.tile_y() == post.y &&
 		          guard.post == npc::post_stand::none && searches() == searches_beside + 1,
@@ -7815,15 +7785,15 @@ namespace hb::server
 		      "posted: with every tile beside its held post taken it stands as near as it can walk, and that "
 		      "counts as returned");
 		const bool stood_outside = stands_until_retry();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(stood_outside && from_post() == 2 && guard.post == npc::post_stand::beside,
 		      "posted: a try that finds the post and every tile beside it taken leaves it standing");
 		sim.remove_npc(ring_blocker_guid + static_cast<std::uint32_t>(game::direction::west));
 		const bool waited_outside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && from_post() != 1; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool moved_beside = settle() && from_post() == 1;
 		check(waited_outside && moved_beside,
@@ -7832,7 +7802,7 @@ namespace hb::server
 		const bool waited_beside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::none; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(waited_beside && from_post() == 0 && guard.post == npc::post_stand::none,
 		      "posted: the post freed, its next try takes it");
@@ -7888,6 +7858,13 @@ namespace hb::server
 	{
 		subject.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 		sync_tile(subject);
+	}
+
+	void world_runtime::self_test_tick(double& now, double seconds)
+	{
+		now += seconds;
+		advance_entities(seconds);
+		tick_npcs(now);
 	}
 
 	bool world_runtime::scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const

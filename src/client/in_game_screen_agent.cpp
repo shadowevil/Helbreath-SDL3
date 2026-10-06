@@ -82,6 +82,14 @@ namespace hb::client
 		});
 	}
 
+	void in_game_screen::journal_map_changed(std::string_view from, int x, int y, std::string_view reason)
+	{
+		journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+		{
+			fields.add("from", from).add("to", m_map_name).add("x", x).add("y", y).add("reason", reason);
+		});
+	}
+
 	void in_game_screen::journal_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin)
 	{
 		journal_record(journal_channel::visual_effect, "spell_cast_begin", [&](journal_fields& fields)

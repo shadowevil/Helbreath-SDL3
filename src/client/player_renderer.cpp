@@ -143,6 +143,13 @@ namespace hb::client
 		blit(set.hair[hair_slot(look, action)], tints.hair);
 	}
 
+	void player_renderer::draw_faded_layers(sex_set& set, std::size_t action, const game::appearance& look,
+	                                        std::size_t frame, int x, int y, std::uint8_t alpha, tinted_blit blit)
+	{
+		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+		                      { (layer.*blit)(m_target, frame, x, y, color{tint.r, tint.g, tint.b, alpha}); });
+	}
+
 	void player_renderer::draw(const game::entity& subject, int x, int y)
 	{
 		const game::appearance& look = subject.look();
@@ -163,10 +170,8 @@ namespace hb::client
 
 		const auto action = static_cast<std::size_t>(subject.action());
 		const std::size_t frame = subject.animation_frame();
-		// each layer keeps its own colour and carries the fade in its alpha (255 reproduces draw())
-		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
-		                      { layer.draw_tinted(m_target, frame, x, y,
-		                                          color{tint.r, tint.g, tint.b, alpha}); });
+		// the fade rides each layer's alpha (255 reproduces draw())
+		draw_faded_layers(set, action, look, frame, x, y, alpha, &sprite::draw_tinted);
 	}
 
 	sprite_collection* player_renderer::equipment_pak(const std::string& model)
@@ -337,9 +342,7 @@ namespace hb::client
 		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 		const auto action = static_cast<std::size_t>(action_id);
 		// additive, so overlapping trail copies brighten and the whole fades as alpha drops
-		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
-		                      { layer.draw_tinted_additive(m_target, frame, x, y,
-		                                                    color{tint.r, tint.g, tint.b, alpha}); });
+		draw_faded_layers(set, action, look, frame, x, y, alpha, &sprite::draw_tinted_additive);
 	}
 
 	void player_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,

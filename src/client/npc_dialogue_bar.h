@@ -37,9 +37,9 @@ namespace hb::client
 		[[nodiscard]] std::uint32_t npc_guid() const { return m_npc_guid; }
 
 		// bar -> wire: the owner points these at its send_npc_* helpers once, right after construction
-		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> on_offering;
-		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> on_choice;
-		std::function<void(std::uint32_t npc_guid)> on_leave;
+		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> m_on_offering;
+		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> m_on_choice;
+		std::function<void(std::uint32_t npc_guid)> m_on_leave;
 
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);

@@ -85,8 +85,9 @@ namespace hb::server
 		[[nodiscard]] std::vector<std::uint32_t> take_changed(std::int64_t map_id, double now);
 		// A creature still awake after its map's step stays listed for the next one.
 		void relist(npc& subject);
-		// A creature whose row went stale while it slept (the boot placement, HB-0268) joins its map's next step.
-		void list_for_save(npc& subject);
+		// Joins its map's next step, once; a summon never does. Also how a creature whose row went stale while it
+		// slept (the boot placement, HB-0268) is listed.
+		void list_changed(npc& subject);
 
 	private:
 		struct map_state
@@ -100,7 +101,6 @@ namespace hb::server
 
 		[[nodiscard]] map_state* state_of(std::int64_t map_id);
 		[[nodiscard]] const map_state* state_of(std::int64_t map_id) const;
-		void list_changed(npc& subject);
 
 		std::vector<map_state> m_maps; // in cycle order
 		std::unordered_map<std::int64_t, std::size_t> m_map_slots;

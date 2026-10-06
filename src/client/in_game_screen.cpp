@@ -104,7 +104,7 @@ namespace hb::client
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
 		// Conversation bar buttons go to the wire senders; shop and spell-shop offerings open their window.
-		m_npc_bar.on_offering = [this](std::uint32_t guid, std::uint32_t id)
+		m_npc_bar.m_on_offering = [this](std::uint32_t guid, std::uint32_t id)
 		{
 			const game::offering_kind kind = offering_kind_of(guid, id);
 			if (kind == game::offering_kind::shop)
@@ -119,17 +119,17 @@ namespace hb::client
 			}
 			send_npc_offering_request(guid, id);
 		};
-		m_npc_bar.on_choice = [this](std::uint32_t guid, std::uint32_t id)
+		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
 		{ send_npc_choice_request(guid, id); };
-		m_npc_bar.on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
 		// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
-		m_chat.on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
+		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 		{ send_chat_request(channel, text); };
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
-		m_chat.on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
+		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
 		// The dead speak on neither channel; a predicate, since death and revive are set in many places.
-		m_chat.viewer_dead = [this]() { return m_player_dead; };
+		m_chat.m_viewer_dead = [this]() { return m_player_dead; };
 		if (!m_connection.begin(world_host, world_port))
 		{
 			mark_enter_failed("world.enter_failed_connect");
@@ -265,16 +265,9 @@ namespace hb::client
 		apply_pending_weather_for_current_map(); // the entry weather rides the same flush as this response
 		m_phase = phase::entered;
 #ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
-		{
-			fields.add("from", previous_map)
-				.add("to", m_map_name)
-				.add("x", spawn.x)
-				.add("y", spawn.y)
-				.add("reason", "entry");
-		});
+		journal_map_changed(previous_map, spawn.x, spawn.y, "entry");
 #endif
-		m_dialogs.close(dialog_id::entering); // we are in the world now: dismiss the "entering" popup
+		m_dialogs.close_by_id(dialog_id::entering); // we are in the world now: dismiss the "entering" popup
 		hb::log::info("entered world '{}' as '{}' (object {}) at ({},{})", spawn.map_name, spawn.name,
 		              spawn.object_id, spawn.x, spawn.y);
 		// Fresh entry: the streamed sets are owned by the spawn/warp reset.
@@ -405,9 +398,9 @@ namespace hb::client
 		if (m_player_dead)
 		{
 			m_player_dead = false;
-			m_dialogs.close(dialog_id::revive);
+			m_dialogs.close_by_id(dialog_id::revive);
 			// A standing resurrection offer goes too: the server clears it silently when the player revives.
-			m_dialogs.close(dialog_id::resurrect_offer);
+			m_dialogs.close_by_id(dialog_id::resurrect_offer);
 		}
 #ifdef DEF_CLAUDE_TESTING
 		const std::string previous_map = m_map_name;
@@ -418,14 +411,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// recorded at the fade MIDPOINT, where the swap actually happens - the same instant the
 		// player's authoritative tile moves, so the event and the visible world agree
-		journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
-		{
-			fields.add("from", previous_map)
-				.add("to", m_map_name)
-				.add("x", warp.x)
-				.add("y", warp.y)
-				.add("reason", "warp");
-		});
+		journal_map_changed(previous_map, warp.x, warp.y, "warp");
 #endif
 
 		load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
@@ -441,8 +427,8 @@ namespace hb::client
 		// A revive is a warp: hold the dying pose through the fade-out and close the death window now.
 		if (m_player_dead)
 		{
-			m_dialogs.close(dialog_id::revive);
-			m_dialogs.close(dialog_id::resurrect_offer); // the offer dies with the death, at the fade's start
+			m_dialogs.close_by_id(dialog_id::revive);
+			m_dialogs.close_by_id(dialog_id::resurrect_offer); // the offer dies with the death, at the fade's start
 		}
 		else
 		{
@@ -761,8 +747,8 @@ namespace hb::client
 		// Stand the body back up; start_rest() lets the stance decide the pose.
 		m_player.start_rest();
 		// Close the death window and any standing resurrection offer (the server clears it silently).
-		m_dialogs.close(dialog_id::revive);
-		m_dialogs.close(dialog_id::resurrect_offer);
+		m_dialogs.close_by_id(dialog_id::revive);
+		m_dialogs.close_by_id(dialog_id::resurrect_offer);
 		hb::log::info("local player revived in place - dead state cleared by the server's status");
 	}
 
@@ -1088,7 +1074,7 @@ namespace hb::client
 		const bool want_minimap = m_context.game.show_minimap && !m_minimap.is_empty();
 		if (want_minimap != m_dialogs.is_open(dialog_id::minimap))
 		{
-			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close(dialog_id::minimap);
+			want_minimap ? m_dialogs.open(dialog_id::minimap) : m_dialogs.close_by_id(dialog_id::minimap);
 		}
 		// feed the minimap window the live facing each step; render() feeds the position (feed_map_windows_player)
 		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))

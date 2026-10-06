@@ -149,10 +149,8 @@ namespace hb::client::packet_journal
 			}
 			if (timing.has_value())
 			{
-				const auto micros = [](std::chrono::steady_clock::duration span)
-				{ return std::chrono::duration_cast<std::chrono::microseconds>(span).count(); };
 				fields.add("read_us", agent_journal::get().micros_at(timing->read_at))
-					.add("read_to_drain_us", micros(timing->drained_at - timing->read_at));
+					.add("read_to_drain_us", journal_micros(timing->drained_at - timing->read_at));
 			}
 		});
 	}

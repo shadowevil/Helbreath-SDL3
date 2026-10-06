@@ -24,6 +24,9 @@
 - `handle_move` cancels an armed cast before the stagger check, so a step sent mid-cast cancels it and is refused by the hold it starts; `cancel_cast` / `handle_spell_cancel` take the request time (HB-0354).
 - 74 one-line `case` / `default` statements in `cache_service.cpp`, `chat_log.cpp`, `world_runtime_casting.cpp` and `world_runtime_death.cpp` put each statement on its own line (HB-0364).
 - Shared: `direction_deltas` in `direction.h` is the one N..NW step table; `direction_delta()` and the `pathfinding.cpp` neighbour loops read it, and `path_neighbour_count/dx/dy` are gone; an A/B harness gave identical paths and no measurable `find_path` cost in Debug or Release (HB-0364).
+- `service_util.h` and the shared `damage.h`, `localization.h` and `spell_magnitude.h` are in their VS projects and filters (HB-0370).
+- Pass-throughs removed (`creature_activity::list_for_save`, the version build-text helpers); `socket_wait_set::clear`, `payload_writer::write_u8`, `rng::seed` and the `world_link` take/abandon wrappers stay as the only access to private state (HB-0370).
+- Duplicated lambdas folded into named functions: `read_tile_position` / `read_npc_offering` in `protocol.cpp` (same reads, same order, wire bytes unchanged), one `by_id` comparator in `cache_service.cpp`, `aspect_parent_lookup` in `spell_service`, and the test-only `write_test_file` and `self_test_tick` (HB-0370).
 
 ### Client
 
@@ -102,6 +105,8 @@
 - `in_game_screen.cpp` split into 20 translation units by responsibility (spells, spell book, network, input, HUD, world draw, lighting, occlusion, overlays, movement, interaction, items, shop, objects, dialogs, audio, debug overlays, the testing bridge), a byte-for-byte move with no header change; the core keeps `update()` and `render()` (HB-0108).
 - `tiles.hba` object sheets 01-03 record their logical size equal to the atlas (01 height 1781 -> 1773, 02 1868 -> 1772, 03 1022x2047 -> 2041x4581); pixels and frames byte-identical (HB-0328).
 - 180 one-line `case` / `default` statements in 17 client files put each statement on its own line: 136 returns in 13 files, then 44 `stmt; break;` forms in the notice, free-cam, spell-book and status-visual switches; none remain in `src` (HB-0364).
+- The `chat_overlay` and `npc_dialogue_bar` callbacks are `m_` members; the pass-throughs `dialog_manager::close(id)` and `doll::update` are gone in favour of `close_by_id` and `subject().advance` (HB-0369).
+- Duplicated lambdas folded into named functions: `journal_micros`, `read_shadow` / `write_shadow` / `assign_preset` in `settings_catalog.cpp`, `player_renderer::draw_faded_layers` and `in_game_screen::journal_map_changed` (HB-0369).
 - `in_game_screen`'s four effect and spell light loops fold into `draw_layer_lights<layer>` (HB-0115).
 - New `client_config.h/.cpp`: named JSON parse flags and `parse_with_comments` (19 sites), one `save_section` read-modify-write for the game, graphics and sound settings, and `name_table` enum helpers so each client.json enum's names are spelled once (HB-0191).
 - `player_renderer` and the character sheet use `item_catalog::model_group_prefix` and `no_frame` instead of restating them (HB-0192); `spell_text` and `item_text` share `lang::localized` / `lang::inject`, and `settings_catalog.cpp` case returns sit on their own lines (HB-0260).

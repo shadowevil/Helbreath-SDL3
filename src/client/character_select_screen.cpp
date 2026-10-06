@@ -465,7 +465,7 @@ namespace hb::client
 		m_anim_elapsed += step_seconds;
 		for (doll& slot_doll : m_slot_dolls)
 		{
-			slot_doll.update(step_seconds); // advance the standing idle animation (no turning)
+			slot_doll.subject().advance(step_seconds); // advance the standing idle animation (no turning)
 		}
 
 		std::vector<hb::shared::net::message> received;

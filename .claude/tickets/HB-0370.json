@@ -1,7 +1,7 @@
 {
   "id": "HB-0370",
   "summary": "Standards audit (server/shared): 4 headers missing from vcxproj, pass-throughs, duplicated lambdas",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-06T14:00:01Z",
-  "updated": "2026-10-06T14:00:01Z",
+  "updated": "2026-10-06T16:39:39Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0243"
     ]
   },
-  "body": "From the HB-0243 read-only audit (2026-10-06).\n\n**VS project gaps:** these tracked headers are included but are in neither the vcxproj nor the filters:\n- `src/server/service_util.h`\n- `src/shared/game/damage.h`\n- `src/shared/game/localization.h`\n- `src/shared/game/spell_magnitude.h`\n\nOtherwise every vcxproj/filters pair matches, and all filters sit under helbreath/engine/window/application.\n\n**Pass-through functions:**\n- `shared/net/tcp_socket.cpp:600` socket_wait_set::clear\n- `shared/net/protocol.cpp:18` write_u8\n- `shared/util/rng.h:21` seed\n- `loginserver/world_link.cpp:284/289/322/327` (take_*_reply, abandon_*)\n- `server/creature_activity.cpp:230` list_for_save -> list_changed\n- `shared/util/version.cpp:118` build_id, `:148` player_build_line\n\n**Duplicated lambdas:**\n- `protocol.cpp:2975` = `:2992` (int16 x/y reads, 36 tokens)\n- `protocol.cpp:1012/1097/1488` (npc_guid + offering_id reads)\n- `world_config.cpp:1122` = `shared/util/config.cpp:792` (ofstream write-file)\n- `cache_service.cpp` `a.id < b.id` x8 (230, 250, 408-414, ...)\n- `world_runtime_self_test.cpp` 5665/6126/6368/6559/7643 (tick loop; test code)\n- Uncertain: `spell_service.cpp:778/1030/1190` parent_of (95%), `world_runtime_death.cpp:300` vs `world_runtime_movement.cpp:273` (90%), `protocol.cpp:541/582` (97%).\n"
+  "body": "From the HB-0243 read-only audit (2026-10-06).\n\n**VS project gaps:** these tracked headers are included but are in neither the vcxproj nor the filters:\n- `src/server/service_util.h`\n- `src/shared/game/damage.h`\n- `src/shared/game/localization.h`\n- `src/shared/game/spell_magnitude.h`\n\nOtherwise every vcxproj/filters pair matches, and all filters sit under helbreath/engine/window/application.\n\n**Pass-through functions:**\n- `shared/net/tcp_socket.cpp:600` socket_wait_set::clear\n- `shared/net/protocol.cpp:18` write_u8\n- `shared/util/rng.h:21` seed\n- `loginserver/world_link.cpp:284/289/322/327` (take_*_reply, abandon_*)\n- `server/creature_activity.cpp:230` list_for_save -> list_changed\n- `shared/util/version.cpp:118` build_id, `:148` player_build_line\n\n**Duplicated lambdas:**\n- `protocol.cpp:2975` = `:2992` (int16 x/y reads, 36 tokens)\n- `protocol.cpp:1012/1097/1488` (npc_guid + offering_id reads)\n- `world_config.cpp:1122` = `shared/util/config.cpp:792` (ofstream write-file)\n- `cache_service.cpp` `a.id < b.id` x8 (230, 250, 408-414, ...)\n- `world_runtime_self_test.cpp` 5665/6126/6368/6559/7643 (tick loop; test code)\n- Uncertain: `spell_service.cpp:778/1030/1190` parent_of (95%), `world_runtime_death.cpp:300` vs `world_runtime_movement.cpp:273` (90%), `protocol.cpp:541/582` (97%).\n\n- 2026-10-06: done (server agent).\n  - VS gaps: the 4 headers were added to their projects and filters.\n  - Pass-throughs:\n    - removed: list_for_save, and the version.cpp build-text helpers folded into build_id / player_build_line;\n    - kept, each guarding private state: socket_wait_set::clear, payload_writer::write_u8, rng::seed, and the world_link take/abandon wrappers.\n  - Lambdas folded:\n    - read_tile_position, read_npc_offering (wire bytes unchanged);\n    - by_id x8;\n    - aspect_parent_lookup;\n    - write_test_file and self_test_tick (test-only).\n  - Left: protocol.cpp:541/582 and the death/movement landing lambdas (different fields/state).\n  - Builds: server Debug clean, loginserver Debug clean, client ClCompile clean.\n  - world_self_test_verify -NoBuild PASS.\n"
 }

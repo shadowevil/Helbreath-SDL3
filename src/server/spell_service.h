@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -288,6 +289,19 @@ namespace hb::server
 	{
 		std::string internal_name; // lowercase; the client labels the CODE through lang.json, never this
 		int parent_id = 0; // 0 = a root (nullable column; NULL also reads as damage_type::none)
+	};
+
+	// A forest as the parent lookup hb::shared::game::aspect_closure_of and damage_model_seeded take: nullopt for a
+	// code the forest does not hold.
+	struct aspect_parent_lookup
+	{
+		const std::unordered_map<int, aspect_node>& nodes;
+
+		[[nodiscard]] std::optional<int> operator()(int type_code) const
+		{
+			const auto node = nodes.find(type_code);
+			return node != nodes.end() ? std::optional<int>(node->second.parent_id) : std::nullopt;
+		}
 	};
 
 	// One entry of the status catalog (hb_world status_effects). A row that only combines the GATE columns

@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <string_view>
 #include <system_error>
@@ -1118,11 +1117,7 @@ namespace hb::server
 		std::filesystem::create_directories(scratch_dir, code);
 		const std::filesystem::path base_file = scratch_dir / "world_config_self_test.json";
 		const std::filesystem::path local_file = hb::shared::config::local_override_of(base_file);
-		const auto put = [](const std::filesystem::path& file, std::string_view text)
-		{
-			std::ofstream out(file, std::ios::binary | std::ios::trunc);
-			out << text;
-		};
+		using hb::shared::util::write_test_file;
 		const auto settle = [](config_reloader& reloader, const held_maxima& maxima)
 		{
 			// a change is acted on at the second poll that sees the same stamp
@@ -1144,18 +1139,19 @@ namespace hb::server
 			config_reloader reloader(base_file, local_file, *booted);
 			check(!reloader.poll(held).has_value() && !reloader.poll(held).has_value(),
 			      "config reload: nothing happens while the files hold still");
-			put(local_file, "{\n  // a tuning session\n  \"creatures\": { \"damage_factor\": 2.0 },\n  \"port\": 12999\n}\n");
+			write_test_file(local_file,
+			                "{\n  // a tuning session\n  \"creatures\": { \"damage_factor\": 2.0 },\n  \"port\": 12999\n}\n");
 			const bool waits = !reloader.poll(held).has_value();
 			const std::optional<world_config> doubled = reloader.poll(held);
 			check(waits && doubled.has_value() && doubled->creatures.damage_factor == 2.0 &&
 			          doubled->combat == seeded.combat,
 			      "config reload: an override saved beside the base file is applied one poll after it stops moving, the "
 			      "restart key in it left alone");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0 \n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0 \n");
 			const std::optional<world_config> broken = settle(reloader, held);
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": \"3.0\" } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": \"3.0\" } }\n");
 			const std::optional<world_config> mistyped = settle(reloader, held);
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": -3.0 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": -3.0 } }\n");
 			const std::optional<world_config> out_of_range = settle(reloader, held);
 			check(!broken.has_value() && !mistyped.has_value() && !out_of_range.has_value(),
 			      "config reload: a syntax error, a wrong type and an out-of-range value are each refused whole");
@@ -1163,7 +1159,7 @@ namespace hb::server
 			static log_capture refused_log;
 			refused_log.lines.clear();
 			hb::log::set_observer(&log_capture::on_line, &refused_log);
-			put(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
 			const std::optional<world_config> typo_refused = settle(reloader, held);
 			hb::log::set_observer(nullptr, nullptr);
 			const auto position_of = [](const std::vector<std::string>& lines, std::string_view text)
@@ -1176,11 +1172,11 @@ namespace hb::server
 			const std::size_t refused_at = position_of(refused_log.lines, "config reload REFUSED");
 			check(!typo_refused.has_value() && warned_at < refused_log.lines.size() && warned_at < refused_at,
 			      "config reload: an unknown key is warned about in a refused save, ahead of the refusal");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
 			const std::optional<world_config> fixed = settle(reloader, held);
 			check(fixed.has_value() && fixed->creatures.damage_factor == 3.0 && fixed->creatures.wander_stay_chance == 0.5,
 			      "config reload: the fixed file is applied, from the value that was kept while it was refused");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
 			check(!settle(reloader, held).has_value(), "config reload: saving the same content again applies nothing");
 			std::filesystem::remove(local_file, code);
 			const std::optional<world_config> removed = settle(reloader, held);
@@ -1188,7 +1184,7 @@ namespace hb::server
 			      "config reload: removing the override puts every key back to the base file's value");
 		}
 		// A bad file at boot is refused, never replaced by defaults.
-		put(local_file, "{ \"creatures\": { \"damage_factor\": } }");
+		write_test_file(local_file, "{ \"creatures\": { \"damage_factor\": } }");
 		check(!hb::shared::config::load_at_boot(table, base_file, local_file, world_config_header()).has_value(),
 		      "config boot: a syntax error in either file refuses the boot (the two REFUSED lines above are this check)");
 		std::filesystem::remove(base_file, code);

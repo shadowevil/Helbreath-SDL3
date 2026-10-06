@@ -774,11 +774,7 @@ namespace hb::server
 			             "damage type a hit could carry",
 			             dropped_aspects);
 		}
-		const auto parent_of = [this](int type_code) -> std::optional<int>
-		{
-			const auto node = m_aspects.find(type_code);
-			return node != m_aspects.end() ? std::optional<int>(node->second.parent_id) : std::nullopt;
-		};
+		const aspect_parent_lookup parent_of{m_aspects};
 		m_damage_model_seeded = game::damage_model_seeded(parent_of);
 
 		if (!m_damage_model_seeded)
@@ -1026,11 +1022,7 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
-		const auto parent_of = [&forest](int type_code) -> std::optional<int>
-		{
-			const auto node = forest.find(type_code);
-			return node != forest.end() ? std::optional<int>(node->second.parent_id) : std::nullopt;
-		};
+		const aspect_parent_lookup parent_of{forest};
 		// No floor (plans/spells.md 4.73b): an empty declaration is an empty set. The union de-duplicates, so
 		// two declared elements share one `elemental`.
 		game::aspect_set carried;
@@ -1184,14 +1176,6 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		const auto code = [](game::damage_type type) { return static_cast<int>(type); };
-		const auto lookup_in = [](const std::unordered_map<int, aspect_node>& nodes)
-		{
-			return [&nodes](int type_code) -> std::optional<int>
-			{
-				const auto node = nodes.find(type_code);
-				return node != nodes.end() ? std::optional<int>(node->second.parent_id) : std::nullopt;
-			};
-		};
 
 		// The 0112 forest, as a fixture rather than read from a database - the contract the seed was written
 		// against (plans/spells.md 4.73b), not a claim to be the seed (self_test_seeded_aspect_sets checks that).
@@ -1312,10 +1296,12 @@ namespace hb::server
 			{code(game::damage_type::arrow), {"arrow", code(game::damage_type::physical)}},
 		};
 		const std::unordered_map<int, aspect_node> no_forest;
-		check(game::damage_model_seeded(lookup_in(forest)), "damage model: the 0112 forest is detected as seeded");
-		check(!game::damage_model_seeded(lookup_in(forest_0111)),
+		check(game::damage_model_seeded(aspect_parent_lookup{forest}),
+		      "damage model: the 0112 forest is detected as seeded");
+		check(!game::damage_model_seeded(aspect_parent_lookup{forest_0111}),
 		      "damage model: an 0111 forest (no `elemental`) is detected as NOT seeded");
-		check(!game::damage_model_seeded(lookup_in(no_forest)), "damage model: no forest at all is NOT seeded");
+		check(!game::damage_model_seeded(aspect_parent_lookup{no_forest}),
+		      "damage model: no forest at all is NOT seeded");
 		// The trap, demonstrated: under 0111 Lightning Bolt's `electric` closes with neither `magic` nor
 		// `elemental`, so a ward keyed on either misses it - why an unseeded database gets the fallback instead.
 		const game::aspect_set trap = aspect_closure(forest_0111, {code(game::damage_type::retired_electric)});

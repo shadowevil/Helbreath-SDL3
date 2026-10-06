@@ -43,6 +43,16 @@ namespace hb::shared::net
 		using outcome_column = spell_outcome_columns;
 		using status_column = status_effect_columns;
 
+		// Every catalog the cache carries is sorted by id, so the same rows always hash the same.
+		struct by_id
+		{
+			template <typename row_type>
+			[[nodiscard]] bool operator()(const row_type& a, const row_type& b) const
+			{
+				return a.id < b.id;
+			}
+		};
+
 		// THE TOLERANT READERS OVER A ROW STILL BEING READ (cell_readers.h has the row_set ones): no column or a NULL
 		// reads as zero or empty, and the text is a view of the driver's row - copy what outlives the visit.
 		[[nodiscard]] std::int64_t cell_int(const live_row& record, std::optional<hb::shared::db::column_index> column)
@@ -226,8 +236,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const item_cache_row& a, const item_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -246,8 +255,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const creature_cache_row& a, const creature_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -404,14 +412,10 @@ namespace hb::shared::net
 				data.choices.push_back(std::move(row));
 				return true;
 			});
-			std::sort(data.offerings.begin(), data.offerings.end(),
-			          [](const npc_offering_row& a, const npc_offering_row& b) { return a.id < b.id; });
-			std::sort(data.greetings.begin(), data.greetings.end(),
-			          [](const npc_greeting_row& a, const npc_greeting_row& b) { return a.id < b.id; });
-			std::sort(data.nodes.begin(), data.nodes.end(),
-			          [](const npc_talk_node_row& a, const npc_talk_node_row& b) { return a.id < b.id; });
-			std::sort(data.choices.begin(), data.choices.end(),
-			          [](const npc_talk_choice_row& a, const npc_talk_choice_row& b) { return a.id < b.id; });
+			std::sort(data.offerings.begin(), data.offerings.end(), by_id{});
+			std::sort(data.greetings.begin(), data.greetings.end(), by_id{});
+			std::sort(data.nodes.begin(), data.nodes.end(), by_id{});
+			std::sort(data.choices.begin(), data.choices.end(), by_id{});
 			return data;
 		}
 
@@ -685,8 +689,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const spell_cache_row& a, const spell_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -751,8 +754,7 @@ namespace hb::shared::net
 				                                             : hb::shared::game::magic_protection_pct_none));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const status_effect_cache_row& a, const status_effect_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 

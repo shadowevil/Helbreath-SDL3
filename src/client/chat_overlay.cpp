@@ -212,7 +212,7 @@ namespace hb::client
 
 	bool chat_overlay::viewer_is_dead() const
 	{
-		return viewer_dead && viewer_dead();
+		return m_viewer_dead && m_viewer_dead();
 	}
 
 	void chat_overlay::receive(const hb::shared::net::chat_message& incoming)
@@ -235,9 +235,9 @@ namespace hb::client
 		if (incoming.channel != chat_channel::faction)
 		{
 			// say never enters the log. It goes over the speaker's head instead (say_bubbles).
-			if (on_say)
+			if (m_on_say)
 			{
-				on_say(incoming);
+				m_on_say(incoming);
 			}
 			return;
 		}
@@ -890,9 +890,9 @@ namespace hb::client
 			fields.add("channel", channel_name(channel)).add("text", payload);
 		});
 #endif
-		if (on_send)
+		if (m_on_send)
 		{
-			on_send(channel, payload);
+			m_on_send(channel, payload);
 		}
 		hb::log::debug("chat: sent {} bytes on the {} channel", payload.size(),
 		               channel_name(channel));

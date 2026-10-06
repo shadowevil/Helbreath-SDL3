@@ -427,7 +427,6 @@ namespace hb::client
 		void register_dialog(dialog_id id, dialog_factory factory);
 		void open(dialog_id id);   // unregistered id => log::warning + no-op (recoverable, never throws)
 		void toggle(dialog_id id); // open if closed, else close
-		void close(dialog_id id) { close_by_id(id); }
 		[[nodiscard]] bool is_open(dialog_id id) { return find(id) != nullptr; }
 
 		void close_by_id(dialog_id id);

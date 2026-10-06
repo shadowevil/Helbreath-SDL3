@@ -21,7 +21,7 @@
 #include "minimap.h"
 #include "npc_dialogue_bar.h"
 #include "portrait.h"
-#include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::on_say
+#include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
 #include "screen.h"
 #include "shadow.h"
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
@@ -1551,6 +1551,8 @@ namespace hb::client
 		void journal_entity_hp(std::uint32_t object_id, int hp, int max_hp);
 		// A streamed entity left: `retired` (a corpse fading out) or `out_of_view`.
 		void journal_entity_left(std::uint32_t object_id, std::string_view reason);
+		// The map swap just applied, from `from` to m_map_name at (x, y): `reason` is `entry` or `warp`.
+		void journal_map_changed(std::string_view from, int x, int y, std::string_view reason);
 		// A wind-up began, ours or a remote caster's, for the server's cast_ms.
 		void journal_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
 		void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
@@ -1971,7 +1973,7 @@ namespace hb::client
 #endif
 
 		// --- chat (chat_system.md, phases 3 + 4) ---
-		// The faction log and input line; say lines go straight to m_say via on_say.
+		// The faction log and input line; say lines go straight to m_say via m_on_say.
 		chat_overlay m_chat{m_context};
 		void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
 		// --- say bubbles (chat_system.md, phase 5) ---

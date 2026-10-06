@@ -2255,6 +2255,8 @@ namespace hb::server
 		// Puts a session or a creature on another tile of its map, as a step would.
 		void self_test_place(client_session& session, int x, int y);
 		void self_test_place(npc& subject, int x, int y);
+		// One world tick for a test: moves `now` on by `seconds`, then glides the entities and runs the creatures.
+		void self_test_tick(double& now, double seconds);
 		// HB-0266: the scans the tile index replaced, kept for the tests to compare it against - every player and
 		// the whole map roster, in their own order.
 		[[nodiscard]] bool scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;

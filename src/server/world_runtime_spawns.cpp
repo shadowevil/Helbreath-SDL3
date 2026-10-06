@@ -270,7 +270,7 @@ namespace hb::server
 		npc& placed = add_npc(std::move(instance), now);
 		if (save_image_of(placed) != placed.saved)
 		{
-			m_activity.list_for_save(placed);
+			m_activity.list_changed(placed);
 		}
 		return placed;
 	}

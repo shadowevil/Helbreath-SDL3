@@ -429,24 +429,24 @@ namespace hb::client
 		switch (button.action)
 		{
 		case button_action::offering:
-			if (on_offering)
+			if (m_on_offering)
 			{
-				on_offering(m_npc_guid, button.id);
+				m_on_offering(m_npc_guid, button.id);
 			}
 			break;
 		case button_action::choice:
-			if (on_choice)
+			if (m_on_choice)
 			{
-				on_choice(m_npc_guid, button.id);
+				m_on_choice(m_npc_guid, button.id);
 			}
 			break;
 		case button_action::back:
 			return_to_menu();
 			break;
 		case button_action::leave:
-			if (on_leave)
+			if (m_on_leave)
 			{
-				on_leave(m_npc_guid);
+				m_on_leave(m_npc_guid);
 			}
 			close(); // snappy local close; the server's npc_interact_end is then a no-op
 			break;

@@ -355,7 +355,7 @@ namespace hb::client
 			return; // a window this client already dropped (it left our view or the map)
 		}
 		m_object_window_id = 0;
-		m_dialogs.close(dialog_id::mailbox);
+		m_dialogs.close_by_id(dialog_id::mailbox);
 		hb::log::info("object window: object {} ended (reason {})", end.object_id, end.reason);
 	}
 
@@ -370,7 +370,7 @@ namespace hb::client
 #endif
 		hb::log::info("object window: object {} closed locally ({})", m_object_window_id, reason);
 		m_object_window_id = 0;
-		m_dialogs.close(dialog_id::mailbox);
+		m_dialogs.close_by_id(dialog_id::mailbox);
 	}
 
 	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()

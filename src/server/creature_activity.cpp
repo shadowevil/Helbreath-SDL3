@@ -226,9 +226,4 @@ namespace hb::server
 		list_changed(subject);
 	}
 
-	void creature_activity::list_for_save(npc& subject)
-	{
-		list_changed(subject);
-	}
-
 } // namespace hb::server

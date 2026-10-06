@@ -98,6 +98,9 @@
     <ClInclude Include="game\creature.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="game\damage.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
     <ClInclude Include="game\day_cycle.h">
       <Filter>helbreath</Filter>
     </ClInclude>
@@ -125,6 +128,9 @@
     <ClInclude Include="game\item.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="game\localization.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
     <ClInclude Include="game\map_file.h">
       <Filter>helbreath</Filter>
     </ClInclude>
@@ -147,6 +153,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\spell.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="game\spell_magnitude.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="game\shop.h">

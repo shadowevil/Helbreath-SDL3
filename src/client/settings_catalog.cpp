@@ -78,6 +78,28 @@ namespace hb::client::settings_catalog
 			return best;
 		}
 
+		// a dropdown pick written back as its preset; an index outside the table leaves the field as it was
+		template <std::size_t N>
+		void assign_preset(const std::array<float, N>& table, setting_value chosen, float& field)
+		{
+			const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
+			if (index < table.size())
+			{
+				field = table[index];
+			}
+		}
+
+		// the shadow-style binding, shared by the Graphics row and its Debug-tab twin
+		setting_value read_shadow(const settings_bundle& values)
+		{
+			return setting_value::from_index(static_cast<int>(values.graphics.shadow));
+		}
+
+		void write_shadow(settings_bundle& values, setting_value chosen)
+		{
+			values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
+		}
+
 		// --- runtime option lists: the display values the surface hands in, as option text ----------------
 
 		// the ratios displays are sold by, as w:h; a mode within aspect_tag_tolerance of one takes its name, so
@@ -224,11 +246,7 @@ namespace hb::client::settings_catalog
 				 return setting_value::from_index(nearest_index_float(ui_scale_presets, values.graphics.ui_scale));
 			 },
 			 [](settings_bundle& values, setting_value chosen) {
-				 const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
-				 if (index < ui_scale_presets.size())
-				 {
-					 values.graphics.ui_scale = ui_scale_presets[index];
-				 }
+				 assign_preset(ui_scale_presets, chosen, values.graphics.ui_scale);
 			 },
 			 ui_scale_change, nullptr, true},
 
@@ -252,11 +270,7 @@ namespace hb::client::settings_catalog
 			 live_graphics},
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.shadow)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
-			 },
-			 live_graphics},
+			 read_shadow, write_shadow, live_graphics},
 
 			// read live by the world draw; the re-apply here is what persists it
 			{setting_id::tree_sway, kind::toggle, "settings.row_tree_sway", "settings.hint_tree_sway",
@@ -394,21 +408,13 @@ namespace hb::client::settings_catalog
 			 session_only},
 			// the SAME setting as the Graphics row, repeated for a side-by-side, with that row's binding and applies
 			{setting_id::debug_shadow, kind::dropdown, "settings.row_debug_shadow", "settings.hint_debug_shadow", {},
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.shadow)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
-			 },
-			 live_graphics},
+			 read_shadow, write_shadow, live_graphics},
 			{setting_id::debug_zoom, kind::dropdown, "settings.row_debug_zoom", "settings.hint_debug_zoom", {},
 			 [](const settings_bundle& values) {
 				 return setting_value::from_index(nearest_index_float(camera_zoom_presets, values.game.debug_camera_zoom));
 			 },
 			 [](settings_bundle& values, setting_value chosen) {
-				 const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
-				 if (index < camera_zoom_presets.size())
-				 {
-					 values.game.debug_camera_zoom = camera_zoom_presets[index];
-				 }
+				 assign_preset(camera_zoom_presets, chosen, values.game.debug_camera_zoom);
 			 },
 			 session_only},
 			{setting_id::debug_minimap, kind::dropdown, "settings.row_debug_minimap", "settings.hint_debug_minimap", {},

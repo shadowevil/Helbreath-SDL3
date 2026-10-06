@@ -3,6 +3,8 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <filesystem>
+#include <fstream>
 #include <string_view>
 
 #ifdef DEF_CLAUDE_TESTING
@@ -36,6 +38,13 @@ namespace hb::shared::util
 	private:
 		bool m_ok = true;
 	};
+
+	// Writes `text` over `file`: the config files a self-test saves and then reads back.
+	inline void write_test_file(const std::filesystem::path& file, std::string_view text)
+	{
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		out << text;
+	}
 
 } // namespace hb::shared::util
 

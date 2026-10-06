@@ -947,13 +947,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 							// how the probe's life splits: game-thread queue -> wire, the wire round trip, and
 							// wire -> this frame's drain (the part the ping no longer includes)
-							const auto micros = [](std::chrono::steady_clock::duration span)
-							{ return std::chrono::duration_cast<std::chrono::microseconds>(span).count(); };
 							journal_record(journal_channel::net_packet, "latency_probe", [&](journal_fields& fields)
 							{
-								fields.add("round_trip_us", micros(timing->read_at - timing->written_at))
-									.add("queue_to_write_us", micros(timing->written_at - m_server_time_sent_at))
-									.add("read_to_drain_us", micros(std::chrono::steady_clock::now() - timing->read_at));
+								fields.add("round_trip_us", journal_micros(timing->read_at - timing->written_at))
+									.add("queue_to_write_us", journal_micros(timing->written_at - m_server_time_sent_at))
+									.add("read_to_drain_us",
+									     journal_micros(std::chrono::steady_clock::now() - timing->read_at));
 							});
 #endif
 						}
@@ -1065,7 +1064,7 @@ namespace hb::client
 							m_shop_npc_guid = 0;
 							m_shop_stock.clear();
 							m_shop_sold.clear();
-							m_dialogs.close(dialog_id::shop);
+							m_dialogs.close_by_id(dialog_id::shop);
 						}
 						// ...and so does a study (magic-shop.md 5c.1): the book returns to what it was - a walk out of
 						// range arrives here too, since the server answers it with npc_interact_end

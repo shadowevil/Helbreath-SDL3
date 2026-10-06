@@ -122,6 +122,7 @@
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="server_services.h" />
+    <ClInclude Include="service_util.h" />
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />

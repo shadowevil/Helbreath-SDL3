@@ -396,7 +396,7 @@ namespace hb::client
 		m_overlay.update(step_seconds);
 		m_boxes.update(step_seconds);
 
-		m_preview_doll.update(step_seconds);
+		m_preview_doll.subject().advance(step_seconds);
 		m_turn_elapsed += step_seconds;
 		if (m_turn_elapsed >= preview_turn_seconds)
 		{

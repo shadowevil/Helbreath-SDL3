@@ -211,8 +211,8 @@ namespace hb::client
 			m_shop_npc_guid = 0;
 			m_shop_stock.clear();
 			m_shop_sold.clear();
-			m_dialogs.close(dialog_id::shop_confirm);
-			m_dialogs.close(dialog_id::shop);
+			m_dialogs.close_by_id(dialog_id::shop_confirm);
+			m_dialogs.close_by_id(dialog_id::shop);
 		}
 		const bool already_studying = m_spell_shop_npc_guid != 0;
 		m_spell_shop_npc_guid = open.npc_guid;
@@ -257,13 +257,13 @@ namespace hb::client
 		m_spell_shop_npc_guid = 0;
 		m_spell_shop_rows.clear();
 		// The pending learn id is kept: a refusal can arrive after npc_interact_end.
-		m_dialogs.close(dialog_id::shop_confirm);
+		m_dialogs.close_by_id(dialog_id::shop_confirm);
 		// Leave the player with what they had: a book from before the study comes back in normal mode.
 		if (m_study_opened_book)
 		{
 			if (!book_already_closed && m_dialogs.is_open(dialog_id::spell_book))
 			{
-				m_dialogs.close(dialog_id::spell_book);
+				m_dialogs.close_by_id(dialog_id::spell_book);
 			}
 		}
 		else

@@ -449,6 +449,12 @@ namespace hb::client
 		journal.append(channel, type, fields.take());
 	}
 
+	// A span in whole microseconds: the unit of every `*_us` journal field.
+	[[nodiscard]] inline std::int64_t journal_micros(std::chrono::steady_clock::duration span)
+	{
+		return std::chrono::duration_cast<std::chrono::microseconds>(span).count();
+	}
+
 } // namespace hb::client
 
 #endif // DEF_CLAUDE_TESTING
