@@ -9,6 +9,7 @@ the measurement before any rule is enforced.
     python .claude/hooks/replay.py --show W1 --sample 20  # dev-server-control hits
     python .claude/hooks/replay.py --show W2 --sample 20  # non-static-resolvable delete hits
     python .claude/hooks/replay.py --show W3 --sample 40  # writes outside the project root
+    python .claude/hooks/replay.py --show G1 --sample 40  # a git command that would stage a path under working/
     python .claude/hooks/replay.py --pre-move --show W5   # a sub-agent calling the Agent tool
     python .claude/hooks/replay.py --pre-move --show S1q --sample 40   # SQL text / native client in the DB layer
     python .claude/hooks/replay.py --pre-move --show A1b --sample 40   # soft art resize (A1c client, A1d no filter)
@@ -34,6 +35,11 @@ everyone. A call counts once even if it has several bad targets. `powershell` (w
 was PowerShell, not Bash) is passed through so a PowerShell comma-array delete target is split the
 same way the live hook splits it; passing it wrong would either miss a real violation (Bash target
 misread as an array) or invent one (PowerShell array misread as one literal path).
+
+G1 ("nothing under working/ is ever tracked") is judged on the command text alone: a git command's paths are read
+against the recorded `cwd`, and the project root is `--project-root` (default CLAUDE_PROJECT_DIR, else this tree's
+own root) for a call made from inside it, a `repos4/Helbreath` prefix of the cwd for the pre-move history, else the cwd.
+`--show G1` prints each hit with the command.
 
 W5 ("agents do not spawn agents") is judged on every Agent/Task call: the transcript record's own
 `agentId` (present only in a subagent's transcript) stands in for the live event's `agent_id`.
@@ -71,6 +77,7 @@ import collections
 import json
 import os
 import random
+import re
 import sys
 import time
 
@@ -78,6 +85,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hooklib import cpp_source  # noqa: E402
 from rules.delete import w2_literal_delete_paths  # noqa: E402
 from rules.dispatch import w5_agent_spawns_agent  # noqa: E402
+from rules.execute import g1_working_untracked  # noqa: E402
 from rules.execute import w1_dev_servers  # noqa: E402
 from rules.write import a1_sharp_scaling  # noqa: E402
 from rules.write import p1_popup_buttons  # noqa: E402
@@ -86,13 +94,25 @@ from rules.write import cpp  # noqa: E402 - importing it registers the C++ rules
 from rules.write import s1_schemata_gap  # noqa: E402
 from rules.write import w3_outside_root  # noqa: E402
 
-MSG = {**cpp.MSG, **w1_dev_servers.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
+MSG = {**cpp.MSG, **w1_dev_servers.MSG, **g1_working_untracked.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
        **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG, **a1_sharp_scaling.MSG,
        **p1_popup_buttons.MSG, **p2_popup_centre.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
 PRE_MOVE_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-repos4-Helbreath")
+PRE_MOVE_REPO = re.compile(r"^(.*?repos4[\\/]Helbreath)", re.I)
+
+
+def g1_project_root(cwd, current_root):
+    """The project root a recorded call's cwd belongs to: this project's, the pre-move repo's, else the cwd itself."""
+    if not cwd:
+        return current_root
+    norm = os.path.normcase(os.path.normpath(cwd))
+    if norm == os.path.normcase(current_root) or norm.startswith(os.path.normcase(current_root) + os.sep):
+        return current_root
+    m = PRE_MOVE_REPO.match(cwd)
+    return m.group(1) if m else cwd
 
 
 def ascii(s):
@@ -136,11 +156,18 @@ def tool_calls(roots, since):
                             yield ts, rec.get("sessionId") or name, block, rec.get("agentId"), rec.get("cwd")
 
 
+def output_repo():
+    from hooklib import output
+    return output.REPO
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", action="append", help="transcript directory (repeatable)")
     ap.add_argument("--pre-move", action="store_true", help="also replay the pre-move repos4 transcripts")
     ap.add_argument("--since", help="YYYY-MM-DD")
+    ap.add_argument("--project-root", default=os.environ.get("CLAUDE_PROJECT_DIR") or output_repo(),
+                    help="this project's root, for G1 (default CLAUDE_PROJECT_DIR)")
     ap.add_argument("--show", help="print hits for this rule id")
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--sample", type=int, help="print a random sample of this many hits")
@@ -160,6 +187,8 @@ def main():
     w2_calls = 0
     w2_hits = 0
     w2_shown = []
+    g1_calls = 0
+    g1_shown = []
     w3_tool_calls = 0
     w3_shell_calls = 0
     w3_shell_hits = 0
@@ -276,6 +305,13 @@ def main():
                     agg["shell"] += 1
                     if args.show == rid:
                         a1_shown.append((ts, session[:12], name, 0, text))
+                if "git" in cmd.lower():
+                    g1_event = dict(event, project_dir=g1_project_root(cwd, os.path.normpath(args.project_root)))
+                    g1_found = g1_working_untracked.evaluate_shell(g1_event)
+                    if g1_found:
+                        g1_calls += 1
+                        for _rid, (seg, sub, target, reason) in g1_found:
+                            g1_shown.append((ts, session, name, sub, target, reason, cmd))
                 found = w2_literal_delete_paths.find_delete_hits(cmd, name == "PowerShell")
                 if found:
                     w2_calls += 1
@@ -325,6 +361,8 @@ def main():
               % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
     print("\nbash/powershell calls: %d, W1 hits: %d  %s"
           % (shell_calls, w1_calls, ascii(MSG["W1"][:70])))
+    print("bash/powershell calls: %d, G1 calls flagged: %d, hits: %d  %s"
+          % (shell_calls, g1_calls, len(g1_shown), ascii(MSG["G1"][:70])))
     print("bash/powershell calls: %d, W2 calls flagged: %d, W2 target hits: %d  %s"
           % (shell_calls, w2_calls, w2_hits, ascii(MSG["W2"][:70])))
     print("write/edit/notebook calls: %d, W3 (tool) flagged: %d  %s"
@@ -340,7 +378,7 @@ def main():
         print("W3 per-call timing (parse+resolve only, no interpreter start-up): min %.3fms  "
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
-    if args.show and args.show not in ("W1", "W2", "W3", "W5"):
+    if args.show and args.show not in ("W1", "W2", "W3", "W5", "G1"):
         all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown
         rows = list(all_hits)
         if args.sample:
@@ -361,6 +399,18 @@ def main():
         print("\nW1: %d hit call(s), showing %d" % (len(w1_shown), len(rows)))
         for ts, session, tool, action, cmd in rows:
             print("  %s %-10s %-12s %-20s %s" % (ts[:10], ascii(session)[:12], tool, action, ascii(cmd)[:120]))
+    if args.show == "G1":
+        rows = g1_shown
+        if args.sample:
+            random.Random(args.seed).shuffle(rows)
+            rows = rows[:args.sample]
+        else:
+            rows = rows[:args.limit]
+        print("\nG1: %d hit(s) in %d call(s), showing %d" % (len(g1_shown), g1_calls, len(rows)))
+        for ts, session, tool, sub, target, reason, cmd in rows:
+            print("  %s %-10s %-12s %-14s %-30s %s" % (ts[:10], ascii(session)[:12], tool, sub,
+                                                       ascii(target)[:30], ascii(reason)[:60]))
+            print("      cmd: %s" % ascii(cmd)[:160])
     if args.show == "W5":
         rows = w5_shown
         if args.sample:

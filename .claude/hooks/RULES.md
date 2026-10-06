@@ -30,7 +30,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
-      rules/execute/      w1_dev_servers.py (W1)
+      rules/execute/      w1_dev_servers.py (W1); g1_working_untracked.py (G1)
       rules/dispatch/     w5_agent_spawns_agent.py (W5)
 
 | sect. | ids | module |
@@ -58,6 +58,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 28 | A1c, A1b, A1d | `rules/write/a1_sharp_scaling.py` |
 | 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
 | 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
+| 31 | G1 | `rules/execute/g1_working_untracked.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -96,10 +97,14 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   (2026-10-03); 948 with sect. 30's P2 module (103 cases), 0 failures (2026-10-05); 997 with the shared waiver parser's cases (+49: P1 17, A1 23, P2 9),
   0 failures (2026-10-05); 1072 with the review lows (+75: the waiver module's own 43, A1 22, P1 6, P2 4), 0 failures (2026-10-05);
   1251 with HB-0172 and HB-0353 (+179: the excerpt module's 105, W2's single-quote and quote-trust cases 73, A1's many-hits timing 1), 0 failures (2026-10-06; 1220 before the review fixes);
+  1365 with sect. 31's G1 module (+114), then 1391 with the round-2 quote fixes (+26: W2's 10 Bash and 4 PowerShell
+  cases, 9 `single_quotes_trusted` assertions, 3 timing shapes), 0 failures except HB-0371 (the A1 timing case
+  `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, takes 1.8-3.0 s on this machine and fails
+  intermittently on the unmodified live hooks too);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p` and `--show P2o`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
 - **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
   the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
   normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
@@ -477,7 +482,26 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   U+201C, U+201D and U+201E as double quotes (a "..." string, where a `'$d'` expands); shlex knows neither. A
   PowerShell segment holding any of the seven trusts no single-quoted word (wider than the token alone: a smart
   double quote elsewhere in the segment can make a `'$d'` word part of an expanding string). Bash has no such
-  quotes, so a Bash word is unaffected. The source writes them as `\u` escapes (ASCII only).
+  quotes, so a Bash word is unaffected. The source writes them as `\u` escapes (ASCII only);
+  (4) a string opened in the middle of a word, and Bash's ANSI-C and locale strings (review round 2, 2026-10-06).
+  shlex opens a quote only at the START of a word; both shells also open one mid-word, and `$'...'` is a quoted
+  string shlex does not see begin. In `rm /c/x/$'a\' '/c/x/$d' /z'` a `\'` is an escape inside `$'...'`, so Bash
+  reads the `'` after the space as the string's end and `$d` as bare, one word that expands `$d`, while shlex ends
+  the string at the `\'` and sees `'/c/x/$d'` as a single-quoted word. The same without any escape: Bash
+  `/c/x/"a '/c/x/$d' /z"` and PowerShell `C:\x\"a 'C:\x\$d' C:\z"` are one word each that expands `$d` (checked in
+  Git Bash and in PowerShell 5.1). Two checks, both in `single_quotes_trusted`: `BASH_QUOTE_ESCAPE` (a `\"`, `\'`,
+  `$'` or `$"` in a Bash segment) and `quotes_in_step`, one pass that reads the segment's quotes as shlex does and
+  withdraws the exemption when a quote opens anywhere but at the start of a word (a closing quote ends the word, as
+  shlex ends it). PowerShell's `-Flag:'value'`, the one mid-word quote written on purpose, stays in step. The
+  explicit `\'`, `$'`, `$"` pattern is redundant with the scan (a `$'` is a mid-word quote); it stays as the literal
+  rule and as defense in depth, like the PowerShell backtick check in (2). The scan runs lazily, only for a segment
+  that has a single-quoted word, once per segment, so it is linear (+15% on the worst 1 MB shapes, 0.8 s).
+  **What stays uncovered, in the safe direction.** The check withdraws the exemption for the whole segment on ANY
+  mid-word quote, so a harmless `--opt="x"` or `a'b'` beside a single-quoted `$` target makes that target fire
+  (a false positive, never a miss); a Bash `\"` or `\'` outside any string does the same. The exemption is read from
+  the segment text only: a quote produced by a command substitution, `eval`, `bash -c "..."`, a PowerShell
+  here-string (`@'...'@`) or `Invoke-Expression` is not seen (the delete verb inside is not seen either: see "Not
+  covered" below), and the heredoc-body handling is the one `split_top_level` already has.
 - **`-LiteralPath` also never globs** (HB-0172). The single-quoted FIRST value of a PowerShell `-LiteralPath`
   (also an abbreviation from `-Li` up - `is_literal_path_flag` accepts any prefix of `-LiteralPath` of three
   characters or more, which Windows PowerShell 5.1 resolves uniquely on `Remove-Item` - and the alias `-PSPath`;
@@ -503,8 +527,8 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   line's words swept in as fake extra targets of the first line's `rm`, fixed by splitting on bare
   newlines too; (2) a glued redirection (`2>nul`, `2>/dev/null`) was read as a positional target, fixed
   by dropping any token matching `^\d*(>>?|<)`.
-- HB-0172 self-test (2026-10-06): `SINGLE_QUOTE_CASES` (Bash, 21: 8 must-not-fire, 13 must-fire) and
-  `PS_SINGLE_QUOTE_CASES` (PowerShell, 38: 11 must-not-fire, 27 must-fire) - the observed refusal, `$`, `${}`,
+- HB-0172 self-test (2026-10-06): `SINGLE_QUOTE_CASES` (Bash, 31: 12 must-not-fire, 19 must-fire) and
+  `PS_SINGLE_QUOTE_CASES` (PowerShell, 42: 13 must-not-fire, 29 must-fire) - the observed refusal, `$`, `${}`,
   `$()` and backtick in single quotes, positional / `-Path` / `-LiteralPath` / colon form / arrays / `-Lit`,
   a `[ ]` literal path with `-Recurse`; and the must-fire sides: double quotes, unquoted, a variable glued
   before or after a quote, a literal relative path, `~`, `%VAR%`, a wildcard under `-Path` or on a second
@@ -512,18 +536,27 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   cases: the colon form `-Path:'..\a'$d''`, `-Recurse:'..'$d''` and `-LiteralPath:'..'$d''`; the escaped double
   quote in Bash and in PowerShell; and each of U+2018, U+2019, U+201A and U+201B (plus a `'..$d'` inside a U+201C
   .. U+201D string, and a smart quote elsewhere withdrawing the `-LiteralPath` wildcard exemption). Their
-  must-not-fire controls: a `\"` or a backtick-quote in ANOTHER segment, and a smart quote in Bash. 13 direct
-  assertions on `single_quotes_trusted` (6 shell cases, then each of the seven smart quotes), plus a check that
-  `delete_verb_targets` still hands W3 plain strings. Mutation-checked: removing the single-quote exemption
+  must-not-fire controls: a `\"` or a backtick-quote in ANOTHER segment, and a smart quote in Bash. Round 2 adds
+  the reviewer's two ANSI-C repros verbatim (`rm /c/x/$'a\' '/c/x/$d' /z'`, `rm -rf /c/x/$'q\' '/c/x/$d' /q'`) and
+  the same under the project root, a glued `"` and a glued `$"` in Bash, a glued `"` in PowerShell (also with
+  `-LiteralPath`) as must-fire, and as must-not-fire an ordinary single-quoted delete (`rm -f '/c/x/data$d.db'`),
+  a word-start `"..."` before a `'...'` in both shells, a `$'` in ANOTHER segment, and the PowerShell colon forms.
+  22 direct assertions on `single_quotes_trusted` (6 shell cases, each of the seven smart quotes, then the 9 round-2
+  shapes), 3 more parse-timing shapes for the quote scan, plus a check that `delete_verb_targets` still hands W3
+  plain strings. Mutation-checked: removing the single-quote exemption
   fails 14 cases, the `-LiteralPath` one 4, marking every word literal 9, dropping the inner-quote test 3,
   dropping the Bash `\"` check 3, the PowerShell backtick-quote check 1 (the direct assertions), the smart-quote
-  check 15.
+  check 15. Round 2: dropping the Bash escape regex fails 2, dropping the quote scan 5, dropping the PowerShell
+  colon-form allowance 5; dropping only the `$'`/`$"` half of the regex fails 0 (the scan covers it).
 - Replay, HB-0172 (2026-10-06, re-run after the review fixes: 30,043 Bash/PowerShell calls, `--pre-move` corpus,
   per-call live vs staged): W2 329 calls / 1,101 target hits before, 328 / 1,100 after (delta -1) - the one
   removed hit is the 2026-09-30 command that prompted this change (`-LiteralPath '...\data$d.db'`). 0 hits
   added; W3 (shell, tool and unresolved) and A1 results identical for every call. A random sample of 14 of the
   625 remaining "variable" hits (first run, 29,883 calls), and a scan of all 625 for a target that sat in single
   quotes, found only genuine unquoted or double-quoted `$var` targets (`$t\x`, `$D/x.py`, `$PWD/$S/p.py`, ...).
+  Round 2 (2026-10-06, 30,142 calls, per-call, stage against the HB-0172/0353 install in commit 246a72e): W2 328
+  calls / 1,100 hits on both sides, delta 0; W3 and A1 identical on every call; G1 0 hits. The quote scan changed no
+  recorded W2 verdict, so it neither added a false positive nor removed a hit on the history.
 - Self-test: 45 cases (25 must-fire, 20 must-not-fire), including a dedicated newline/redirect/heredoc
   block: `git rm`/`git rm --cached`, `rm`/`rmdir` only inside a quoted string (`echo`, `grep`, `sed`),
   `Remove-ItemProperty`/`Remove-Variable` (different cmdlets), `rmdir` as part of a longer word, a
@@ -1351,6 +1384,87 @@ button").
   dead centre of the window" can end with "Hook P2 (log-only, `.claude/hooks/RULES.md` sect. 30) flags a popup placed
   against the view height, hand-rolled centring, a normal-tier popup with no `is_popup()` override, and an `is_popup()`
   opt-out; `// centre-ok: <why>` marks a stated exception."
+
+## 31. nothing under working/ is ever tracked - G1 (class b for the typed commands, log-only)
+
+User, 2026-10-06: "all of working should be untracked by git". Recorded in `.gitignore` (the `working/` rule); all
+642 files that were tracked there were untracked in commit 8707e28 and kept on disk. Before it, only
+`working/.claude-working/` and `working/tahoma.ttf` were ignored.
+
+- **Classification.** (b) hookable for a typed git command: the command text names the path, so a PreToolUse hook on
+  `Bash|PowerShell` can see it before it runs. What it cannot see is the index: after a `git revert 8707e28` (which
+  re-adds all 642 files), a merge or cherry-pick that carries `working/` paths, `git reset --hard <old commit>`,
+  a stash pop, a GUI client or the user's own terminal, the text names no path. So G1 is an early warning on what an
+  agent types, not a guarantee.
+- **A git pre-commit hook fits the invariant better** ("no path under working/ is staged"): it reads the index itself,
+  whatever put the path there, and runs for the user's commits as well as an agent's. Proposed, not built (it is a
+  repository hook, so it needs the user's approval and the review phase, and installing it means a `.git/hooks` write
+  or a `core.hooksPath` setting, which is outside a hooks stage). A sketch:
+
+      #!/bin/sh
+      # refuse a commit that adds or modifies a path under working/ (a deletion is fine: that is the untracking)
+      if git diff --cached --name-only --diff-filter=d | grep -q '^working/'; then
+          echo "pre-commit: working/ is never tracked (user rule 2026-10-06). Unstage it: git rm --cached -r working" >&2
+          exit 1
+      fi
+
+  Keep it in the tree (for example `.claude/hooks/git/pre-commit`, with `git config core.hooksPath` pointing at it)
+  rather than in `.git/hooks`, which does not travel with a clone. It is bypassed by `git commit --no-verify`, so a
+  `git ls-files working` check in a verify script or CI is the backstop. G1 stays useful beside it: it fires at the
+  `git add` step, before the commit, and says why.
+- **What git already does.** An explicit `git add working/x` is refused by git itself while `working/` is ignored
+  ("paths are ignored ... use -f"), and `git add .`, `-A` and `-u` skip ignored paths. So the ways in are the forced
+  ones, and the commands that never ask `.gitignore`. Checked 2026-10-06 in a throwaway repo with `working/` ignored:
+  `git add working/x` and `git add working` exit 1 and stage nothing; `add -A` and `add .` stage nothing; `add -f
+  working/x`, `add -f .` and `update-index --add working/x` stage it; `add -f . ':!working'` and `add -f -n` do not;
+  `checkout HEAD~1 -- working/x` and `restore --source=HEAD~1 --staged working/x` stage it, `restore --source=...`
+  without `--staged` does not; and `git revert` of the untracking commit puts the file back in the index.
+- **Detects** (judges the command text only, per segment, `shell_tokens` + `split_top_level`; git's global options
+  `-C <dir>`, `-c k=v`, `--git-dir`, ... are skipped, `-C` and an earlier `cd`/`Set-Location` in the same command move
+  the directory a relative path is read against, the event's own `cwd` is the start):
+  - `git add -f` / `--force` (also in a cluster, `-fA`) of a pathspec under `working/` - `working/x`, `./working/x`,
+    an absolute or MSYS path, `:/working/x`, `:(top)working/x`, a glob that matches `working` (`work*`, `w*`, `*`);
+  - `git add -f` of a pathspec that includes the root or an ancestor (`.`, `:/`, `..`, the repo path) or `-A`/`--all`,
+    which takes the ignored `working/` with it - unless a `:!working` / `:(exclude)working` pathspec keeps it out;
+  - a plain `git add working/...` (git refuses it; the attempt is logged);
+  - `git update-index --add` / `--cacheinfo` of a `working/` path (it does not honour `.gitignore`);
+  - `git mv <src> working/...` (a tracked file moved in stays tracked there);
+  - `git checkout <rev> -- working/...`, `git restore --source=<rev> --staged working/...` and
+    `git reset <rev other than HEAD> -- working/...`, which stage the old file.
+- **Does not fire on**: a dry run (`-n`), `-u` (it only updates tracked files), an exclusion pathspec, removing from the
+  index (`git rm --cached -r working`), reading (`status`, `diff`, `ls-files`, `log`, `check-ignore`, `clean -n`),
+  unstaging (`git reset HEAD working/x`, `git restore --staged working/x` with no `--source`), `git checkout -- path`
+  (from the index, no other revision), `git restore --source=<rev> working/x` (work tree only, never the index), a
+  name that only starts with `working` (`working-notes.md`) or sits below another directory (`src/working/x`), a path
+  in another repository (`git -C /other add -f working/x`), a pathspec holding a `$` or substitution (not statically
+  resolvable, not judged), and `git ...` that is only text (a commit message, an `echo`, a `grep` pattern).
+- **Not covered** (the pre-commit hook above is the answer to all of these): everything invisible in the text (merge,
+  revert, cherry-pick, rebase, `reset --hard <rev>`, stash, GUI and user terminal), `git add --pathspec-from-file`,
+  `git read-tree`, `git apply --index`, `git am`, a git alias, a wrapper (`sudo`, `xargs`, `bash -c "git add ..."`), and
+  a directory change the parser cannot follow (`cd $dir`, `pushd` with a stack). A command over 300,000 characters is
+  skipped (its segmenting is a per-character loop) and one command reads at most `MAX_PATHSPECS` (1,000) paths and
+  directories; both fail open.
+- **Log-only, never in `ENFORCE`.** Whether to enforce is the user's call. Recommended: enforce after a week of live
+  traffic with no false positive and a review; there is no legitimate use to lose (the rule says never), so a deny
+  costs nothing but the message. Not global: the rule names this project's `working/`; the module takes the root from
+  the event (`project_dir` for tests and replay, then `CLAUDE_PROJECT_DIR`, then `cwd`, as W3 does) and the directory
+  name from one constant (`WORKING_DIR`), so lifting it is a copy.
+- **Self-test: 114 cases.** `GIT_CASES` 88 (41 must-fire, 47 must-not-fire), `PS_CASES` 8 (5 and 3), 7 parse-timing
+  shapes (20,000 paths, 20,000 `cd`s, 20,000 `-C`s, 11,000 and 60,000 segments, 20,000 globs: each under 0.5 s), a
+  non-shell tool, five malformed events, the root falling back to `cwd`, and the log-only checks (a log row, no deny
+  while log-only, a deny and ASCII output when `G1` is passed in `enforce`, `G1` not in the real `ENFORCE`).
+  Mutation-checked, each fails the self-test: no `cd` tracking (3), `-f` ignored (2) or never set (8), the exclusion
+  check off (2), a literal-only match for globs (3), dry run not honoured (3), `reset HEAD` treated as a stage (1),
+  `restore --staged` without `--source` (1), no `-C` (2), `git mv` judging every word (1), no pathspec budget (4), no
+  length cap (1).
+- **Replay** (`replay.py --pre-move --show G1 --project-root <root>`, 30,091 Bash/PowerShell calls): 0 calls, 0 hits.
+  The history holds no staging of a `working/` path by an explicit forced command, so there is no true positive to
+  hand-check; the figure that means something is the false-positive side: all 2,813 git commands in it, including the
+  185 git segments that name `working/` (commit 74, status 40, check-ignore 15, diff 15, show 14, ls-files 10, apply 5,
+  log 5, `-C` 5, `rm` 1, `restore --staged` 1), draw no hit. It also shows the broad forms were real before the ignore:
+  `git add -A -- . ':!bin/server/worldserver.json'` appears repeatedly; unforced, it is safe now that `working/` is
+  ignored, and G1 correctly stays quiet on it. Every other rule's replay line is identical to live. Per call (30,091):
+  median 0.001 ms; the 2,813 git calls median 0.20 ms, p95 0.64 ms, max 4.96 ms.
 
 ## install, 2026-09-28
 

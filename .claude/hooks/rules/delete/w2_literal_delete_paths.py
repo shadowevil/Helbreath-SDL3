@@ -306,6 +306,19 @@ SINGLE_QUOTE_CASES = [
     ("rm -rf \"" + FQP + "/a\\\" '" + FQP + "/$d' " + FQP + "/b\\\"\"", True),
     ("rm -f \"" + FQP + "/a\\\" '" + FQP + "/x$d'", True),              # the same, the string never closes cleanly
     ("echo \\\"x\\\"; rm -f '" + FQP + "/data$d.db'", False),           # `\"` in ANOTHER segment: still literal
+    # review round 2, 2026-10-06: inside ANSI-C `$'...'` a `\'` is an escape, so bash reads the `'` after the space as
+    # the string's end and `$d` as bare (it expands); shlex ends the string at the `\'` and sees `'.../$d'` as a word
+    ("rm /c/x/$'a\\' '/c/x/$d' /z'", True),                              # the reviewer's repros, verbatim
+    ("rm -rf /c/x/$'q\\' '/c/x/$d' /q'", True),
+    ("rm " + FQP + "/$'a\\' '" + FQP + "/$d' /z'", True),               # the same under the project root
+    ("rm -rf " + FQP + "/$'q\\' '" + FQP + "/$d' /q'", True),
+    # the same desync without an escape: both shells open a string in the MIDDLE of a word, shlex only at its start
+    ("rm " + FQP + "/\"a '" + FQP + "/$d' /z\"", True),                  # a glued double quote
+    ("rm " + FQP + "/$\"a '" + FQP + "/$d' /z\"", True),                 # a glued $"..." string
+    ("rm -f '/c/x/data$d.db'", False),                                   # an ordinary single-quoted delete
+    ("rm -f \"" + FQP + "/ok.db\" '" + FQP + "/data$d.db'", False),     # a double-quoted word, then a single-quoted one
+    ("echo $'a'; rm -f '" + FQP + "/data$d.db'", False),                # `$'` in ANOTHER segment: still literal
+    ("rm -f --force '" + FQP + "/data$d.db' '" + FQP + "/b$e.db'", False),
     # the PowerShell-only smart quotes mean nothing to bash: a literal character in a single-quoted word
     ("rm -f '" + FQP + "/a\u2019$d\u2019'", False),
 ]
@@ -348,6 +361,12 @@ PS_SINGLE_QUOTE_CASES = [
     ("Remove-Item \"" + FQW + "\\a`\" '" + FQW + "\\$d' " + FQW + "\\b`\"\"", True),
     ("Remove-Item -LiteralPath \"" + FQW + "\\a`\" '" + FQW + "\\$d' " + FQW + "\\b`\"\"", True),
     ("Write-Host `\"x`\"; Remove-Item '" + FQW + "\\data$d.db'", False),               # in ANOTHER segment: still literal
+    # review round 2, 2026-10-06: PowerShell also opens a string in the middle of a word (`a"b $d c"` is one word
+    # that expands $d), shlex only at the start of one. The `-Flag:'value'` form is the one mid-word quote that is safe.
+    ("Remove-Item " + FQW + "\\\"a '" + FQW + "\\$d' " + FQW + "\\z\"", True),
+    ("Remove-Item -LiteralPath " + FQW + "\\x\"a '" + FQW + "\\$d' " + FQW + "\\z\"", True),
+    ("Remove-Item \"" + FQW + "\\ok.db\" '" + FQW + "\\data$d.db'", False),             # in step: a word-start "..." first
+    ("Remove-Item -Force:$true -LiteralPath:'" + FQW + "\\data$d.db'", False),          # colon forms are in step
     # review, 2026-10-06 (repro 3): PowerShell ends a '...' string at U+2018 U+2019 U+201A U+201B (shlex does not),
     # so the `$d` after one is outside the string and expands; the double smart quotes U+201C-U+201E open a "..."
     # string, where a `'$d'` expands too. A smart quote anywhere in the segment withdraws the exemption.
@@ -369,6 +388,10 @@ PERF_CASES = [
     "echo " + "((" * 20000 + "; ls",
     "((<<" * 20000,
     "A=1 do " * 20000 + "rm -rf $X",
+    # the quote scan (single_quotes_trusted) runs once per segment that holds a single-quoted word: linear
+    "rm -f " + ("'" + FQP + "/a$d' ") * 5000,
+    ("rm -f '" + FQP + "/a$d'; ") * 3000,
+    "rm " + FQP + "/" + "a'b' " * 5000,
 ]
 
 
@@ -416,6 +439,15 @@ def run_self_test():
         ("Remove-Item '" + FQW + "\\a$d'", True, True),
         ("Remove-Item \"" + FQW + "\\a`\" '" + FQW + "\\$d'", True, False),  # PowerShell backtick-escaped `"`
         ("Remove-Item '" + FQW + "\\a$d' \"\\x\\\"", True, True),       # a `\"` is no escape in PowerShell
+        ("rm -f '/c/x/a$d'", False, True),
+        ("rm \"a b\" 'c$d'", False, True),                              # a word-start "..." then a '...': in step
+        ("rm /c/x/$'a\\' '/c/x/$d' /z'", False, False),                 # ANSI-C `\'` (review round 2)
+        ("rm /c/x/$\"a\" '/c/x/$d'", False, False),                     # a `$"` string
+        ("rm /c/x/\"a '/c/x/$d' /z\"", False, False),                   # a quote glued mid-word
+        ("Remove-Item C:\\x\\\"a 'C:\\x\\$d' b\"", True, False),        # the same in PowerShell
+        ("Remove-Item -LiteralPath:'C:\\x$d'", True, True),             # `-Flag:'value'` is in step
+        ("Remove-Item -Force -LiteralPath 'C:\\x$d','C:\\y$e'", True, True),
+        ("Remove-Item -Path:\"C:\\x\" 'C:\\y$d'", True, True),
     ]
     trust_cases += [("Remove-Item '" + FQW + "\\a" + ch + "$d'", True, False)
                     for ch in ("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")]

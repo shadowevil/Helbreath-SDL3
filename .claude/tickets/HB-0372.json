@@ -1,0 +1,22 @@
+{
+  "id": "HB-0372",
+  "summary": "Hooks round-3 nits: W2 NBSP quote-scan bypass, W2 comment-quote false positives, G1 glob/subpath/REV -- . gaps, G1 cap",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "cleanup"
+  ],
+  "author": "pm",
+  "created": "2026-10-06T16:23:46Z",
+  "updated": "2026-10-06T16:23:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0172"
+    ]
+  },
+  "body": "Round-3 review nits (PASS WITH NITS, installed 2026-10-06). All fail-safe or log-only; none can delete anything.\n\n- W2 quote scan: `quotes_in_step` ends a word on any `str.isspace()` char, shlex only on space/tab/CR/LF, so `rm /c/x/a<U+00A0>\"b '/c/x/$d' /z\"` (also VT, FF, FS, NEL, U+2003, U+2028, U+3000) slips through. Fix verified in-process by the reviewer: `c in \" \t\n\n\"`; W2 self-test still 198/198.\n- W2 extra false positives (W2 is enforced, so each one blocks): an apostrophe or double quote in a trailing comment (`rm -f '/c/x/a$d' # don't care`), `2>\"/dev/null\"`, `'...'\"\"`. Rare; safe direction.\n- G1 misses, confirmed against real git: a forced glob add (`git add -f '*.png'` matches across `/`); a subpath exclusion (`git add -f . ':!working/x.png'` stages the rest of working/); whole-tree revision commands (`git checkout REV -- .`, `git reset REV -- .`, `git restore -s REV -S .`); forms G1 cannot see (`command git`, `env git`, `xargs`, `bash -c`, `--pathspec-from-file`, aliases). Suggested: a glob that could match under working/ and a revision-based `-- .` count as hits; a subpath exclusion must name `working` itself.\n- G1 timing on hostile input: one 290 KB token costs about 3.9 s per shell mode (end to end 16.2 s vs 12.5 s live; already past the 10 s fail-open timeout). Lower the 300,000-char cap to about 100,000.\n- A git pre-commit hook would cover what a Claude hook cannot see (revert, merge, GUI, the user's terminal); waiting on the user.\n"
+}
