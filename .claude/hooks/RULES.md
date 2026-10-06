@@ -15,7 +15,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
       shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write
       agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
       replay.py           offline: the same rule modules over recorded transcripts
-      hooklib/            output.py      hit log (build/hooks/hits.jsonl) and the deny JSON
+      hooklib/            output.py      hit log (build/hooks/hits.jsonl), the deny JSON, excerpt() (HB-0353, below)
                           policy.py      ENFORCE
                           paths.py       project root, allow-list, MSYS/8.3/junction resolution
                           shell.py       command segmentation, tokenizing, every delete's targets
@@ -95,10 +95,25 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   sect. 28's A1 module (182 cases), 0 failures (2026-10-03); 845 with sect. 29's P1 module (56 cases), 0 failures
   (2026-10-03); 948 with sect. 30's P2 module (103 cases), 0 failures (2026-10-05); 997 with the shared waiver parser's cases (+49: P1 17, A1 23, P2 9),
   0 failures (2026-10-05); 1072 with the review lows (+75: the waiver module's own 43, A1 22, P1 6, P2 4), 0 failures (2026-10-05);
+  1251 with HB-0172 and HB-0353 (+179: the excerpt module's 105, W2's single-quote and quote-trust cases 73, A1's many-hits timing 1), 0 failures (2026-10-06; 1220 before the review fixes);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
   `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p` and `--show P2o`).
+- **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
+  the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
+  normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
+  of 3,000-4,000 `python -c` scripts) was quadratic: 4,000 hits on a 212 KB line took about 4-5 s, near the
+  10 s hook timeout (which fails open). It now normalises only a slice of the first `EXCERPT_MAX *
+  EXCERPT_SLICE_FACTOR` (4) raw characters, doubling the slice (up to `EXCERPT_SCAN_MAX`, 64 x `EXCERPT_MAX`) only
+  while it holds fewer than `EXCERPT_MAX` normalised characters. The normalised slice is always a prefix of the
+  normalised whole, so the text is identical to the old result for every string except one whose first
+  `EXCERPT_SCAN_MAX` (10,240) raw characters are almost all whitespace. Self-test (`output.run_self_test`, 105
+  cases): 102 strings (empty, blank, runs, the slice edge inside a whitespace run, exactly 160, 640 and 641
+  characters, whitespace-heavy up to the scan bound, 60 seeded random) compared with the whole-string result, a
+  collapse check, a cap check, and 4,000 excerpts of a 203 KB line inside 0.5 s (the old version: about 3 s);
+  `a1_sharp_scaling.run_self_test` adds the same shape end to end, 4,000 A1 hits on a 212 KB line inside 2 s
+  (old: about 4-5 s, now about 0.3-0.4 s).
 - Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
   copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
   5 MB.
@@ -435,6 +450,45 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   also a violation. `-Path`/`-LiteralPath`/positional/multiple targets are all checked; PowerShell
   flags that take a non-path value (`-ErrorAction`, `-Filter`, `-Include`, `-Exclude`, ...) are
   recognised so their value is not misread as a target.
+- **Single quotes are literal** (HB-0172, 2026-10-06). A target wrapped wholly in single quotes (`'...'`) is
+  literal in Bash and in PowerShell alike, so a `$`, `${`, `$(` or backtick inside it is a plain character and
+  no longer "a variable or command substitution": `Remove-Item -LiteralPath '...\bin\server\data$d.db'`
+  (refused on 2026-09-30, the only way through was a final-segment wildcard) is allowed. Double-quoted and
+  unquoted words still expand and still fire. `shell_tokens_q` returns each word as a `Token(text,
+  single_quoted)`; `shell_tokens` is the same list as plain strings. Only a word that is wholly `'...'` counts:
+  shlex ends a quoted word at its closing quote, so `'a'$b` is two words (`'a'`, `$b`, which fires) and a quote
+  glued mid-word (`a'$b'`) is not a single-quoted word (it still fires, the safe direction). Everything else
+  still applies to a single-quoted target: it must still be absolute (`'$HOME/x'` is a literal RELATIVE path and
+  fires), `~` and `%VAR%` still fire (PowerShell resolves `~` even quoted), and a wildcard is judged as before
+  (`-Path` globs whether quoted or not).
+- **When a `'...'` word is NOT trusted** (HB-0172 review, 2026-10-06; each is a way shlex and the shell read the
+  quotes differently, so the word is judged as if unquoted - the safe direction, it can only fire more).
+  `hooklib.shell.is_single_quoted_word` / `single_quotes_trusted`:
+  (1) the colon form: `-Path:'C:\a'$d''` is ONE shlex word that starts and ends with a quote, but `$d` sits
+  outside them. A colon value counts as single-quoted only when it is one `'...'` string with no inner `'`
+  (the same inner-quote test guards every word);
+  (2) an escaped double quote: `rm -rf "/c/a\" '/c/$d' /c/b\""` - inside "..." bash treats `\"` as an escape and
+  stays in the string (so `$d` expands), while shlex (non-posix) ends the string at it and then reads
+  `'/c/$d'` as a single-quoted word. A segment containing `\"` (bash) or a backtick-escaped double quote
+  (PowerShell, `` `" ``) trusts no single-quoted word. For PowerShell this is defense in depth: the backtick
+  stays in the string's own word and already trips the variable check. The check is per segment, so a `\"` in
+  another `;`-separated command changes nothing;
+  (3) PowerShell smart quotes: PowerShell ends a `'...'` string at U+2018, U+2019, U+201A and U+201B and reads
+  U+201C, U+201D and U+201E as double quotes (a "..." string, where a `'$d'` expands); shlex knows neither. A
+  PowerShell segment holding any of the seven trusts no single-quoted word (wider than the token alone: a smart
+  double quote elsewhere in the segment can make a `'$d'` word part of an expanding string). Bash has no such
+  quotes, so a Bash word is unaffected. The source writes them as `\u` escapes (ASCII only).
+- **`-LiteralPath` also never globs** (HB-0172). The single-quoted FIRST value of a PowerShell `-LiteralPath`
+  (also an abbreviation from `-Li` up - `is_literal_path_flag` accepts any prefix of `-LiteralPath` of three
+  characters or more, which Windows PowerShell 5.1 resolves uniquely on `Remove-Item` - and the alias `-PSPath`;
+  `-LP` is accepted too, but it is an alias in PowerShell 7 only and a NamedParameterNotFound error in 5.1, where
+  nothing is deleted; space or colon form; `delete_verb_targets_q` -> `DeleteTarget.literal_path`) is exempt from the wildcard rules as well, so
+  `Remove-Item -LiteralPath 'C:\...\a[1]' -Recurse` (a folder named `a[1]`) is allowed. Only the first value:
+  the rest of a comma array (`'a','b'`) cannot be told from a second positional word (`-Path`, which globs),
+  so it is judged as a plain single-quoted word, and a positional word or an explicit `-Path` after it still
+  fires on a wildcard. `-LiteralPath` is read only for a PowerShell call (the event's `tool_name`).
+  `delete_verb_targets` (W3's view) still returns plain strings, unchanged: W3 reads the same single-quoted
+  `$` target as unresolvable (`W3-unresolved`, log-only), as it did before - W3 was not widened.
 - Not covered (documented, not attempted): a delete verb that is not the first word of its own
   segment, e.g. the `rm` inside `bash -c "... ; rm ..."`; a delete inside `python -c "..."`
   (`os.remove`, `shutil.rmtree`) - neither is a shell command this parser can see. cmd.exe-style
@@ -449,6 +503,27 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   line's words swept in as fake extra targets of the first line's `rm`, fixed by splitting on bare
   newlines too; (2) a glued redirection (`2>nul`, `2>/dev/null`) was read as a positional target, fixed
   by dropping any token matching `^\d*(>>?|<)`.
+- HB-0172 self-test (2026-10-06): `SINGLE_QUOTE_CASES` (Bash, 21: 8 must-not-fire, 13 must-fire) and
+  `PS_SINGLE_QUOTE_CASES` (PowerShell, 38: 11 must-not-fire, 27 must-fire) - the observed refusal, `$`, `${}`,
+  `$()` and backtick in single quotes, positional / `-Path` / `-LiteralPath` / colon form / arrays / `-Lit`,
+  a `[ ]` literal path with `-Recurse`; and the must-fire sides: double quotes, unquoted, a variable glued
+  before or after a quote, a literal relative path, `~`, `%VAR%`, a wildcard under `-Path` or on a second
+  positional or array element, and no `-LiteralPath` at all. The review's three repros (2026-10-06) are must-fire
+  cases: the colon form `-Path:'..\a'$d''`, `-Recurse:'..'$d''` and `-LiteralPath:'..'$d''`; the escaped double
+  quote in Bash and in PowerShell; and each of U+2018, U+2019, U+201A and U+201B (plus a `'..$d'` inside a U+201C
+  .. U+201D string, and a smart quote elsewhere withdrawing the `-LiteralPath` wildcard exemption). Their
+  must-not-fire controls: a `\"` or a backtick-quote in ANOTHER segment, and a smart quote in Bash. 13 direct
+  assertions on `single_quotes_trusted` (6 shell cases, then each of the seven smart quotes), plus a check that
+  `delete_verb_targets` still hands W3 plain strings. Mutation-checked: removing the single-quote exemption
+  fails 14 cases, the `-LiteralPath` one 4, marking every word literal 9, dropping the inner-quote test 3,
+  dropping the Bash `\"` check 3, the PowerShell backtick-quote check 1 (the direct assertions), the smart-quote
+  check 15.
+- Replay, HB-0172 (2026-10-06, re-run after the review fixes: 30,043 Bash/PowerShell calls, `--pre-move` corpus,
+  per-call live vs staged): W2 329 calls / 1,101 target hits before, 328 / 1,100 after (delta -1) - the one
+  removed hit is the 2026-09-30 command that prompted this change (`-LiteralPath '...\data$d.db'`). 0 hits
+  added; W3 (shell, tool and unresolved) and A1 results identical for every call. A random sample of 14 of the
+  625 remaining "variable" hits (first run, 29,883 calls), and a scan of all 625 for a target that sat in single
+  quotes, found only genuine unquoted or double-quoted `$var` targets (`$t\x`, `$D/x.py`, `$PWD/$S/p.py`, ...).
 - Self-test: 45 cases (25 must-fire, 20 must-not-fire), including a dedicated newline/redirect/heredoc
   block: `git rm`/`git rm --cached`, `rm`/`rmdir` only inside a quoted string (`echo`, `grep`, `sed`),
   `Remove-ItemProperty`/`Remove-Variable` (different cmdlets), `rmdir` as part of a longer word, a

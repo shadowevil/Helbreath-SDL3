@@ -3,6 +3,7 @@
 target is written and W3 judges WHERE it lands, over the same raw target list."""
 import re
 import shlex
+from typing import NamedTuple
 
 DELETE_VERBS = {"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"}
 # PowerShell flags that take a following value which is not itself a delete target
@@ -223,6 +224,35 @@ def strip_command_prefix(segment):
     return COMMAND_PREFIX.sub("", segment, count=1)
 
 
+# Where shlex's reading of the quotes can part from the shell's, a `'...'` word is not trusted as literal and the
+# target is judged as if unquoted (the safe direction: it can only fire more). HB-0172 review, 2026-10-06.
+BASH_ESCAPED_DQUOTE = re.compile(r'\\"')  # bash: `\"` inside "..." is an escape, shlex ends the string at it
+PS_ESCAPED_DQUOTE = re.compile(r'`"')  # PowerShell: the same, with the backtick escape
+# PowerShell reads U+2018-U+201B as single quotes (they END a '...' string) and U+201C-U+201E as double quotes
+# (a "..." string, where a `'$d'` expands); shlex knows neither. Written as escapes: source stays ASCII.
+PS_SMART_QUOTE = re.compile("[\u2018-\u201e]")
+
+
+def single_quotes_trusted(segment, powershell):
+    """Whether a `'...'` word of this segment is really single-quoted for the shell that runs it, not only for shlex."""
+    if powershell:
+        return PS_ESCAPED_DQUOTE.search(segment) is None and PS_SMART_QUOTE.search(segment) is None
+    return BASH_ESCAPED_DQUOTE.search(segment) is None
+
+
+def is_single_quoted_word(word, trusted):
+    """Whether word (quotes still on) is ONE `'...'` string: `trusted` (single_quotes_trusted), wrapped in single
+    quotes and with no single quote inside - an inner one means shlex glued several pieces into one word."""
+    return trusted and len(word) >= 2 and word[0] == word[-1] == "'" and "'" not in word[1:-1]
+
+
+class Token(NamedTuple):
+    """One word of a segment: its text with the outer quotes stripped, and whether it was wrapped in single quotes
+    (`'...'` - fully literal in both Bash and PowerShell: no `$`, backtick or substitution inside it expands)."""
+    text: str
+    single_quoted: bool
+
+
 def shell_tokens(segment, powershell=False):
     """segment's words with quotes stripped, redirections (2>nul, >>out.log, ...) dropped, or None
     if it does not tokenize (unbalanced quotes - fails open: the segment is skipped rather than
@@ -230,6 +260,15 @@ def shell_tokens(segment, powershell=False):
     literal comma (`rm x,y` is ONE target named "x,y"), so comma-splitting only runs for a segment
     that is actually PowerShell - callers pass this from the event's own tool_name (bug found in
     review, 2026-09-28: `rm C:\\...\\x,y` was misread as two targets and `y` flagged as relative)."""
+    toks = shell_tokens_q(segment, powershell)
+    return None if toks is None else [t.text for t in toks]
+
+
+def shell_tokens_q(segment, powershell=False):
+    """shell_tokens, but each word is a Token that also says whether it was single-quoted (HB-0172). Only a
+    word that is wholly `'...'` counts: shlex ends a quoted word at its closing quote, so `'a'$b` is the two
+    words `'a'` and `$b`, and a quote glued mid-word (`a'$b'`) makes no single-quoted word at all. Nothing
+    counts in a segment where shlex and the shell can read the quotes differently (single_quotes_trusted)."""
     s = strip_command_prefix(segment).strip()
     s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
     if powershell:
@@ -239,16 +278,42 @@ def shell_tokens(segment, powershell=False):
     except ValueError:
         return None
     out = []
+    trusted = single_quotes_trusted(segment, powershell)
     for t in toks:
         if REDIRECT_TOKEN.match(t):
             continue
+        single = is_single_quoted_word(t, trusted)
         if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):
             t = t[1:-1]
-        out.append(t)
+        out.append(Token(t, single))
     return out
 
 
+class DeleteTarget(NamedTuple):
+    """One target of a delete: its text, whether it was single-quoted, and whether it was the single-quoted value
+    of a PowerShell -LiteralPath (which also never globs, so a wildcard in it is a plain character)."""
+    text: str
+    single_quoted: bool
+    literal_path: bool
+
+
+def is_literal_path_flag(flag):
+    """Whether a PowerShell flag is -LiteralPath, an unambiguous abbreviation of it (-Lit, ...) or an alias."""
+    f = flag.lower()
+    return (len(f) >= 3 and "-literalpath".startswith(f)) or f in ("-lp", "-pspath")
+
+
 def delete_verb_targets(seg, powershell=False):
+    """delete_verb_targets_q with the targets as plain strings: W3 judges where a delete lands, not how its path
+    was quoted. (verb, [target text, ...], is_recursive), or None for a segment that is not a delete."""
+    d = delete_verb_targets_q(seg, powershell)
+    if d is None:
+        return None
+    verb, targets, is_recursive = d
+    return verb, [t.text for t in targets], is_recursive
+
+
+def delete_verb_targets_q(seg, powershell=False):
     """(verb, targets, is_recursive) for an rm/rmdir/Remove-Item/del/erase/rd segment - targets is
     the RAW list (possibly empty for a pipe-fed/no-arg delete), unfiltered by W2's rules, so W3 can
     see every delete target regardless of whether it is a W2 violation. None if this segment is not
@@ -263,16 +328,21 @@ def delete_verb_targets(seg, powershell=False):
     reached `targets` at all, regardless of array position. Fixed by splitting a colon-attached
     flag+value apart FIRST: a value-consuming flag (VALUE_FLAGS) or a boolean literal
     (`-Force:$true`) is still discarded, but any other colon value is a real target, and - matching
-    the space form - every comma-split element that follows it, up to the next flag, is one too."""
-    toks = shell_tokens(seg, powershell)
-    if not toks or toks[0].lower() not in DELETE_VERBS:
+    the space form - every comma-split element that follows it, up to the next flag, is one too.
+
+    HB-0172: each target is a DeleteTarget that also records single-quoting and, for the first value of a
+    PowerShell -LiteralPath (space or colon form), literal_path. Only that first value: the comma-split array
+    after it cannot be told from a second positional (-Path, which does glob), so it is not marked."""
+    toks = shell_tokens_q(seg, powershell)
+    if not toks or toks[0].text.lower() not in DELETE_VERBS:
         return None
-    head_l = toks[0].lower()
     flags = []
     targets = []
+    literal_next = False  # the next positional word is the value of a PowerShell -LiteralPath
+    trusted = single_quotes_trusted(seg, powershell)
     i = 1
     while i < len(toks):
-        t = toks[i]
+        t = toks[i].text
         tl = t.lower()
         if tl == "--":
             i += 1
@@ -281,28 +351,32 @@ def delete_verb_targets(seg, powershell=False):
         if m:
             base_flag = m.group(1)
             value = m.group(2)
+            single = is_single_quoted_word(value, trusted)  # ONE '...' string, else `'a'$d''` would pass
             if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
                 value = value[1:-1]
             flags.append(base_flag)
             if base_flag.lower() in VALUE_FLAGS or PS_BOOL_LITERAL.match(value):
                 i += 1
                 continue
-            targets.append(value)
+            targets.append(DeleteTarget(value, single, single and is_literal_path_flag(base_flag)))
             j = i + 1
-            while j < len(toks) and not toks[j].startswith("-") and not CMD_FLAG.match(toks[j]):
-                targets.append(toks[j])
+            while j < len(toks) and not toks[j].text.startswith("-") and not CMD_FLAG.match(toks[j].text):
+                targets.append(DeleteTarget(toks[j].text, toks[j].single_quoted, False))
                 j += 1
             i = j
+            literal_next = False
             continue
         if t.startswith("-") or CMD_FLAG.match(t):
             flags.append(t)
+            literal_next = powershell and is_literal_path_flag(t)
             i += 2 if tl in VALUE_FLAGS else 1
             continue
-        targets.append(t)
+        targets.append(DeleteTarget(t, toks[i].single_quoted, literal_next and toks[i].single_quoted))
+        literal_next = False
         i += 1
     is_recursive = any(BASH_RECURSIVE.match(f) or PS_RECURSIVE.match(f) or LONG_RECURSIVE.match(f)
                         or CMD_RECURSIVE.match(f) for f in flags)
-    return toks[0], targets, is_recursive
+    return toks[0].text, targets, is_recursive
 
 
 def mask_quotes(s):

@@ -123,6 +123,8 @@
 - `placed-lights.md` marks the screen-merged pool history superseded: live pools draw additively and the screen/max blends are dormant (HB-0114).
 - `load_probe` sizes its reject counters through `move_reject_reason::action_recovery`, so the new reason is no longer counted as `map_unavailable` (HB-0354).
 - `dialog-base-and-routing.md` names `inventory_panel::render_item_tooltip` (HB-0194).
+- Hook W2 treats a single-quoted word as literal, so `'...$d...'` no longer reads as a variable; a `-LiteralPath` first value may carry a wildcard; colon-glued values, escaped double quotes and PowerShell smart quotes withdraw the exemption; replay over 234,661 real commands drops exactly one hit, the HB-0172 command (HB-0172).
+- Hook `excerpt()` is linear instead of quadratic on long commands with many hits: 5.58 s -> 0.02 s for 4,000 excerpts of a 203 KB line; self-test 1,251 cases, reviewed twice (HB-0353).
 - `.claude/agents/test.md` says Alt is injected with `hb_modifiers {alt:true}` (HB-0347), and the playbook's character-created step uses `hb_click_widget overlay.ok` (HB-0102 leftover).
 
 **Added**

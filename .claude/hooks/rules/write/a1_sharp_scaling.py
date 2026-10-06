@@ -79,6 +79,8 @@ RECEIVER = re.compile(r"([A-Za-z_]\w*)\s*$")
 RECEIVER_LOOKBACK = 60  # characters before `.resize(` read to name its receiver
 NOT_PIL_RECEIVERS = frozenset({"self", "cls"})
 SHELL_MAX_CHARS = 300_000  # a shell command past this is skipped: its segmenting is a per-character loop
+MANY_HITS_COMMAND_SCRIPTS = 4000  # self-test: inline scripts on one line, each a hit (HB-0353)
+MANY_HITS_LIMIT_S = 2.0  # ... which must evaluate inside this (the whole-line excerpt took about 5 s)
 PYTHON_COMMAND = re.compile(r"^(?:[\w:./\\-]*[/\\])?(?:python[\d.]*|pythonw|py)(?:\.exe)?$", re.I)
 # the integer values of the filter constants: Pillow's Resampling and OpenCV's INTER_*
 PIL_INTS = {0: "good", 1: "good", 2: "bad", 3: "good", 4: "bad", 5: "bad"}
@@ -752,6 +754,18 @@ def run_self_test():
         failures.append("A1b must fire through PowerShell")
     if evaluate_shell({"tool_name": "Write", "tool_input": {"command": cmd}}):
         failures.append("evaluate_shell judged a non-shell tool")
+    # a 200 KB line of ~4,000 inline scripts, each a hit: every hit's excerpt reads a bounded slice, not the whole line
+    count += 1
+    many = "python -c \"from PIL import Image; im.resize((8,8))\"; " * MANY_HITS_COMMAND_SCRIPTS
+    started = time.perf_counter()
+    many_hits = evaluate_shell({"tool_name": "Bash", "tool_input": {"command": many}})
+    took = time.perf_counter() - started
+    if len(many_hits) != MANY_HITS_COMMAND_SCRIPTS or len(many) > SHELL_MAX_CHARS:
+        failures.append("the many-hits command no longer yields %d hits within SHELL_MAX_CHARS (%d hits, %d chars)"
+                        % (MANY_HITS_COMMAND_SCRIPTS, len(many_hits), len(many)))
+    elif took > MANY_HITS_LIMIT_S:
+        failures.append("%d A1 hits on a %d-char line took %.2fs (limit %.1fs)"
+                        % (len(many_hits), len(many), took, MANY_HITS_LIMIT_S))
     # an edit is judged on the lines it adds
     for old, new, rid, want in EDIT_CASES:
         count += 1
