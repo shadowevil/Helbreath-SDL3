@@ -380,7 +380,8 @@ good you are with it.
 `.claude/design/plans/spells.md` section 8 records the open question, and `spell_system.md:870-875` recommends
 "implement the roll with a `worldserver.json` `magic_mastery_default` that seeds to 100 (never fizzle)".
 **That stand-in is confirmed as correct for the spell slice, and this plan replaces its SOURCE rather
-than its shape.** Verbatim, from `PlayerMagicHandler`:
+than its shape.** (2026-10-06: the stand-in shipped as `spell_success_chance`, 100 at every INT, rolled at the
+release - see spell_system.md open question 3, HB-0261.) Verbatim, from `PlayerMagicHandler`:
 
 Cast success (`Game.cpp:17632-17705`):
 

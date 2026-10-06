@@ -4,6 +4,9 @@ Status: **Catalog COMPLETE** - every effect pak identified + labelled (section 5
 batch 2). ~135 effect sprites across 17 paks; the two `MagicWand` paks are weapon item art (excluded).
 Next phases: bake -> pack `effects.hba` (semantic labels, one-effect-per-sheet, splits applied) -> author
 `effects.json` (base blocks + `fx` recipes) -> spell-book preview dialog -> engine. This is a living doc.
+**(2026-10-06: those phases have shipped in the TWO-layer form - `stage/client/data/effects.hba` is packed and
+`effects.json` + `spells.json` are played by `effect_player` / `spell_player`; the `fx` recipe layer was never
+built. Section 6 is the schema as built; sections 7 and 9 still read as the pre-build plan.)**
 
 **Focus of this catalog:** *identify and label the effects* - for each, capture (1) **what it is**
 (visual identity), (2) **what the original used it for** (a hint from the source, not an exact binding),

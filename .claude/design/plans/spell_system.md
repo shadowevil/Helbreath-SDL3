@@ -914,6 +914,11 @@ Each has a recommendation. None is settled; all are the PM's or the user's to ca
    seeds to 100 (never fizzle) so the feature is playable now, and the curve is already there when
    skills land. Do NOT implement the roll as always-succeed - that deletes the mechanic rather than
    deferring it.
+   **Ruled 2026-10-06 (user, HB-0261):** magic failure is not built yet, so no cast fizzles at any INT; when it
+   is built the roll is made once at the RELEASE (the target click), never during the wind-up, against INT and
+   later the skill value. Built as `spell_success_chance` (constexpr stand-ins in `world_runtime.h`, not a
+   `worldserver.json` key), which returns 100 until skills land; the INT term was clamped at 0 because it
+   had made INT below 50 fizzle.
 
 4. **How is a spell acquired in DEV?** There is no wizard tower, no magic-shop offering, and
    `character_spells` starts empty, so nobody can cast anything on day one. *Recommend:* a

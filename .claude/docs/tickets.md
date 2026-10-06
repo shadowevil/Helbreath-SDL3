@@ -95,6 +95,7 @@ python src/tools/tickets/tickets.py list --active --owner client
 python src/tools/tickets/tickets.py list --tag bridge --severity high,medium --text widget
 python src/tools/tickets/tickets.py show HB-0105
 python src/tools/tickets/tickets.py validate
+python src/tools/tickets/tickets.py import working/.claude-working/<role>/records.json --dry-run
 ```
 
 - `new` takes the next free id; `--body-file -` reads the body from stdin. Defaults: `--status open`,
@@ -109,6 +110,8 @@ python src/tools/tickets/tickets.py validate
   bad value) and leaves the file untouched.
 - `list` filters: `--status` (comma list), `--active` (open, in_progress, in_review, blocked), `--severity`,
   `--owner`, `--target`, `--tag` (all must match), `--text` (summary or body).
+- `import <file>` creates one ticket per record of a JSON array, all or none (`--dry-run` validates and prints the
+  id range; `--abort-interrupted` cleans up after a killed run). `tickets.py import --help` lists the record fields.
 - `validate` checks every file against the schema, file name = id, duplicate ids, tags defined in
   `tags.json`, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
@@ -277,9 +280,9 @@ the schema format, the `tickets` skill, this doc's template, the optional hooks,
 our board**: the tickets, their status, `config.json`, `tags.json`, our `owner_area` / `author` enums, the
 skill's Settings rows and the running viewer. Nobody else edits them.
 
-We run **release 1.2.1** (tag `tickets-v1.2.1`, 2026-09-30: only the optional hooks' self-test changed, so the skill's
-version row was the whole upgrade; 1.2.0 under HB-0231, 1.1.0 under HB-0211), recorded in the skill's
-Settings table. Before it we ran 1.0.0 (tag `tickets-v1.0.0`; `release.py identify` 17/17 on 2026-09-30).
+We run **release 1.2.2**, recorded in the skill's Settings table (1.2.1, tag `tickets-v1.2.1`, 2026-09-30: only the
+optional hooks' self-test changed, so the skill's version row was the whole upgrade; 1.2.0 under HB-0231, 1.1.0 under
+HB-0211). Before it we ran 1.0.0 (tag `tickets-v1.0.0`; `release.py identify` 17/17 on 2026-09-30).
 
 - **A fault in the ticket system, or a change we want in it, goes to Ticket Master as a plain message**, sent
   by the PM: what we saw against what we expected, recreation steps, and the version we run. **Ticket Master

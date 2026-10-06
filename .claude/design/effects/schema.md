@@ -25,7 +25,7 @@ _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers
 | `frame_start` / `frames` | which slice of a SHARED sheet this effect is - several effects, one sheet, no re-bake |
 | `frame_ms` | per-frame delay, authored to match the original's `m_dwFrameTime`. **A single number** - the loader does not accept a per-frame array, whatever the old text claimed |
 | `frames_per_direction` | greater than 0 marks a directional sheet (8 facings x N frames) |
-| `blend` | `add` / `alpha` / `none` |
+| `blend` | `add` (the default) / `blend` (alpha) / `none`. **Spelled `blend`, not `alpha`, in this file**: `effect_player::load` reads any other value - `"alpha"` included - as additive. (A spells.json layer's `blend` accepts `alpha` or `blend`, `add` or `additive`, and `none`; an unknown value there falls back to the effect's own.) |
 | `tint` | sprite colour multiply - a green poison recolour of a shared sheet, no re-bake |
 | `shadow` | draw a sun-directional drop shadow of the sprite |
 | `one_per_tile` | a second cast on the same tile refreshes rather than stacks |
@@ -33,7 +33,9 @@ _Split out of `.claude/design/effects.md` to keep lookups cheap. Section numbers
 | `light` | the emitter: `threshold`, `gain`, `tint`, `height`, `produces_shadows` |
 
 **Layer 2 - `data/spells.json`**, read by `spell_player` (`src/client/spell_player.h`, parsed in
-`spell_player::load`). One record per spell, composing layer-1 effects into choreography.
+`spell_player::parse_manifest`, which `spell_player::load` calls). One record per spell, composing layer-1
+effects into choreography. It is CLIENT-only: the server never reads `spells.json` - its spells are the
+`spells` / `spell_outcomes` tables (`src/server/spell_service.cpp`), and `display_id` is the one key the two share.
 
 Spell level:
 
@@ -111,9 +113,29 @@ the repeating one, and a `position` emitter: `offsets`, `count`, `tiles` (+ `spa
 `along_path` + `start_tiles`, `scatter` (elliptical, as a fraction of the effect's own sprite radius),
 and its own `jitter_ms`.
 
-Any layer may carry a full procedural lightning `beam`: both endpoints anchored to caster or target
-with a pixel offset, `splits` / `wander` / `roughness` / `forks`, `core_width` / `glow_width`, three
-colours, and a four-phase strike (leader, surge, hold, fade) with its own millisecond timings.
+Where those keys apply, as the loader reads them (`spell_player::parse_manifest`, checked 2026-10-06):
+
+- `frame_start` / `frames` default to 0 and 1 - they are NOT inherited from the effect, so a layer
+  that omits them plays frame 0 only (a stage selection that resolves nothing falls back to the
+  effect's whole window). `frame_ms` defaults to the effect's own.
+- `repeat` is read on PROJECTILE layers only (true/false or 1/0, default true); an impact layer
+  ignores it.
+- `stages` is IMPACT-only; on a projectile or beam layer it is warned and ignored.
+- `spawn_point`: only `"target"` changes anything, and only on a projectile layer; on an impact layer
+  it is warned and ignored.
+- `scatter` is an object `{ "enabled": true, "min": ..., "max": ... }` - **`enabled` defaults to
+  false**, so a `scatter` without it does nothing.
+- the `light` override also accepts `false` / `null` (off) or a bare number (on, with that threshold).
+- legacy keys still read: a layer's `spawn_offset: [x, y]` (one offset), and `projectile.speed_tiles` /
+  `projectile.count` as fallbacks for the spell-level keys. A `spread` or `end_burst` block is on unless
+  it says `"enabled": false`.
+
+Any layer may carry a full procedural lightning `beam`: endpoints `from` / `to`, each
+`{ "anchor": "caster" | "target", "offset": [x, y] }` (anchor default `target`), `splits` / `wander` /
+`roughness` / `forks`, `core_width` / `glow_width`, three colours (`core`, `glow`, `hot`, with `hot_mix`
+and `hot_width_gain`), `path_light` (effect-light.md), and a four-phase strike: the LEADER is
+`flicker_ms` x `flashes` (drawn at `leader_alpha`; there is no `leader_ms` key), then `surge_ms`,
+`hold_ms` and `fade_ms`.
 
 So: **layer 1 is the art and how one piece plays; layer 2 is the choreography.** There is no
 intermediate `fx.*` recipe layer and no override mechanism - a spell composes effects directly.
@@ -148,6 +170,17 @@ None of that is code.
 
 Items 1-4 are the status work; item 5 is the multi-hit work; item 6 is polish.
 
+**Where these stand (checked against the code 2026-10-06; the list above is the 2026-09-04 reading).**
+Items 1, 3 and most of 2 were met by the status presentation layer, OUTSIDE this schema: status auras are
+drawn at the entity's current position every frame, so they follow and die with it, anchored on the ground,
+over the body or overhead (`in_game_screen_status_visuals.cpp`, `push_status_auras`, from `statuses.json`),
+and status body tints and alpha go through `resolve_status_body`; `entity_renderer` now also has
+`draw_ghost` and `draw_silhouette`. Item 4: `spell_player` instances still have no owner - "is this entity
+burning" is answered by the entity's status list, which drives the auras. Item 5 is met by
+`spell_player::cast_beat` and `cast_volley_beat`, which place a beat where and when the server says. Item 6 is
+still open: no camera shake anywhere in `src/`. A `spells.json` layer itself still cannot attach to an entity -
+`spell_player::cast` still takes pixels.
+
 ### Where the authoritative spec lives
 
 **This document.** The header comment inside `data/spells.json` was the de-facto spec while this file
@@ -156,5 +189,6 @@ with it in the same change set - a schema documented only in the data it describ
 outside the file can find.
 
 Related: `.claude/design/plans/spell_rendering.md` (what the renderer must be TOLD, and the multi-hit render
-contract), `.claude/design/plans/spell_decisions.md` (the settled vocabulary: **effect** = visual,
-**outcome** = what a cast does, **status** = a timed state on an entity).
+contract), `.claude/design/plans/spells.md` sect. 3 (the settled vocabulary: **effect** = visual,
+**outcome** = what a cast does, **status** = a timed state on an entity; this pointer used to name a
+`spell_decisions.md` that is not in the repo).

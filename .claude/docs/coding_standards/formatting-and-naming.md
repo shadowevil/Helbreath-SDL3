@@ -286,14 +286,14 @@ namespace hb::shared::limits   { }  // Shared game limits
 namespace hb::client::combat   { }  // Client combat system
 namespace hb::client::ui       { }  // Client UI
 namespace hb::server::entity   { }  // Server entity management
-namespace hb::tools::pak       { }  // Tooling (asset pipeline, paktool, gamedriver)
+namespace hb::tools          { }  // Offline tooling under src/tools/ (load_probe, map_timing, ...)
 ```
 
 Scopes:
 - `hb::shared::` — code used by both client and server (lives in `shared/`)
 - `hb::client::` — client-only code
 - `hb::server::` — server-only code (game server and login server)
-- `hb::tools::` — offline tooling under `tools/`
+- `hb::tools::` — offline tooling under `src/tools/`
 
 ### Files
 

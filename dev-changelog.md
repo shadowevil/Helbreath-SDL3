@@ -137,6 +137,14 @@
 - Hook `excerpt()` is linear instead of quadratic on long commands with many hits: 5.58 s -> 0.02 s for 4,000 excerpts of a 203 KB line; self-test 1,251 cases, reviewed twice (HB-0353).
 - `.claude/agents/test.md` says Alt is injected with `hb_modifiers {alt:true}` (HB-0347), and the playbook's character-created step uses `hb_click_widget overlay.ok` (HB-0102 leftover).
 - `wire-data-logging.md` records the `lang.json` placeholder ruling: positional (`std::vformat`) and named (`lang::inject`) are both allowed, chosen for what keeps the message understandable; translated fragments are never concatenated.
+- Docs accuracy sweep (working rules): `database_versioning.md` gives the real boot order, before_schema migrations first and then the schema pass that takes the DEV `__pd_` copy, and says to take a `db_snapshot.ps1` save before a row-rewriting before_schema migration (HB-0324). It also corrects the 0008 data baseline and the parser and `probe` locations. `environment.md`, `team_workflow.md`, `tickets.md` and `documentation_standards.md` lose stale line cites after the file splits, and gain the 240 s player-save interval, `tickets.py import`, ticket release 1.2.2, the untracked `working/` rule, G1 and W2's single-quote rule.
+- `performance_measurement.md` pins measurement runs to the P-cores (logical 0-11, mask `0xFFF`, found via `GetSystemCpuSetInformation`) and runs `map_timing` with its cwd under `build/map_timing`; the two stray `map_timing.log` files are deleted (HB-0166).
+- Docs accuracy sweep (standards and tools):
+  - the playbook, `ui-kit.md` and `window-resolution-ui.md` get current file and line references;
+  - the Workbench MCP guide gets the drifted tool arguments;
+  - the standards get the `log::initialize` signature, `font_combat`, the sqlite/paktool retirements, the C21 hook range and the five `general.hba` data entries;
+  - the playbook gains "No spell fizzles yet" (HB-0261).
+- Docs accuracy sweep (design): `effects/schema.md` matches the client loaders. The effects.json alpha blend is spelled `blend`, the beam leader is `flicker_ms` x `flashes`, `scatter` needs `enabled`, the per-layer key scopes are listed, and the "still needs code" list is updated. `decisions.md` and the effects index have current pointers and status. `spell_system.md` and `skills.md` record the fizzle ruling.
 
 **Added**
 - agent_mcp `hb_widgets` rows show `[COVERED by <owner>]` (HB-0122).

@@ -8,9 +8,10 @@ staged or patterned effect, not one you consult for a single fact._
 
 ## 10. Staged effects - an effect with a beginning, a middle that holds, and an end
 
-§6 above is the ORIGINAL design sketch and has not been built as written - there is no `fx.<name>`
-composition layer, and the `"loop": true` in its example was never implemented (nothing reads it). What
-follows is the schema that IS implemented, added for the fire spells.
+When this section was written, §6 (now `schema.md`) was still the ORIGINAL design sketch, never built as
+written - there is no `fx.<name>` composition layer, and the `"loop": true` in its example was never
+implemented (nothing reads it). §6 has since been rewritten to the schema as built (2026-09-04). What
+follows extends it with stages, added for the fire spells.
 
 Most effects play their frames once and end. A fire has a life cycle instead: it catches, it burns for
 as long as the spell lasts, then it dies down. That needs a middle section that repeats for a duration
@@ -88,6 +89,13 @@ agree, or which spell cast second would decide whether they stack. Off by defaul
 SHOULD stack, since two explosions on a tile read as two hits.
 
 ### 10b. An impact with no projectile still waits
+
+> **SUPERSEDED (spells.md 4.51; checked against the code 2026-10-06).** A spell with no active
+> projectile layer no longer waits: `spell_player::spawn_shot` sets the arrival to 0 when nothing is in
+> the air, so the impact lands on its beat whatever `speed_tiles` says, and the high-`speed_tiles` advice
+> below is a retired idiom. A falling layer (`spawn_point: target` + `fall_ms`) still uses `speed_tiles`
+> as a floor under the fall - `schema.md` sect. 6 carries the current rule. The text below is the record
+> of the old behaviour.
 
 `speed_tiles` is easy to forget on a spell that has no projectile, and the default (9 tiles/sec) is
 not "instant": an impact's start delay is `volley delay + flight time`, and the flight is computed

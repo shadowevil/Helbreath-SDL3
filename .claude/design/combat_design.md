@@ -5,6 +5,9 @@ Planning spec for the combat slice (Phase 4). Grounded in the byte-frozen origin
 data-driven. No code yet - this is the agreed shape before implementation. Tunable numbers live in
 `bin/server/worldserver.json` (so non-technical edits need no DB tool); per-creature data stays in
 `world.db`; per-character live state stays in `player.db`.
+_(2026-10-06: "No code yet" is the planning-time status; combat has been built since - see the pointer under
+Contents. The SQLite files `world.db` / `player.db` are now the MySQL schemas `hb_world` / `hb_player`
+(MySQL plan P4-P6, 2026-09-29/30).)_
 
 Terminology is split so "combat" is never overloaded:
 - **faction** - which team an entity belongs to.

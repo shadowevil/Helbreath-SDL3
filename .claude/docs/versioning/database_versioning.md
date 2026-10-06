@@ -34,11 +34,12 @@ A schema's content comes from three places, and only one of them is a versioned 
   every file, and a sha256 of every file against `src/tools/scripts/db_legacy_chain.sha256`, which catches
   an edited, added or deleted file by name) and `world_boot_verify.ps1`'s header re-lint.
 - **Data migrations** hold only what a schema differ cannot work out - seed content, backfills.
-  Today only `world` ships any: `0001` to `0003_seed_world_content.sql` (superseded) and
-  `0004_seed_world_content.sql` and `0005_seed_world_content.sql` (superseded; 0005 corrected 10 teleport destinations
-  and btfield's start point, HB-0152) and `0006_seed_world_content.sql`, the current baseline (2026-10-03, HB-0321: the
-  object catalog `gameobjects` + `gameobject_spawns`), all in the MySQL merge form, plus `0007` (before_schema: empties
-  the old placements so the table can be reshaped). `player/data/` and
+  Today only `world` ships any: `0001` to `0006_seed_world_content.sql` (all superseded; 0005 corrected 10 teleport
+  destinations and btfield's start point, HB-0152, and 0006 stated the object catalog `gameobjects` +
+  `gameobject_spawns`, HB-0321), `0007` (before_schema: empties the old placements so the table can be reshaped),
+  `0008_seed_world_content.sql`, the current baseline (2026-10-03, MySQL merge form), and the files after it, which
+  run on top of it: `0009_mailbox_interactions.sql` and `0010` to `0013_object_footprints.sql` (the blocked tiles
+  of every object type). `player/data/` and
   `gamedata/data/` hold only a README, since `hb_player` and `hb_gamedata` start empty and are
   throwaway. `stage/server/db/world/data/README.md` is the authoring guide for the seed. The proof that
   a live `hb_world` still equals the seed:
@@ -70,7 +71,7 @@ processes (`ensure_world_side` and `ensure_login_side`, `src/schema/schema.h`):
   bounded by `database.ready_wait_seconds` (default 300 - it must outlast a cold world seed) and logged by
   schema name; a wait that runs out refuses to start. A server listens only when every schema it reads is
   ready. So the two servers start TOGETHER: "world first, then login once it listens" deadlocks.
-- A waiter looks at a schema with `probe` (`src/schema/ensure.h`, `look_at`): `absent`, `building` (no
+- A waiter looks at a schema with `probe` (`src/schema/schema.h`; `look_at` in `ensure.h`): `absent`, `building` (no
   stamp or fingerprint yet), `fingerprint_mismatch`, `migrations_pending`, `wrong_environment` (fatal, never
   waited on) or `ready`.
 - **The link check.** The login <-> world connection exchanges a hash of the built `hb_schema.lib`
@@ -89,15 +90,19 @@ For a schema it owns, `ensure_owned` does, in order:
 2. **Stamp check**, before any write: a schema stamped for another channel is refused, and so is a
    schema that has tables and no stamp (never adopted; drop it if it is this server's to rebuild). An
    empty schema is built as new.
-3. **DEV opt-in only**: read the drift and, if any of it is destructive, copy the schema first (below).
-4. **Data migrations, `-- phase: before_schema`** - carry existing rows into the shape the model is about
-   to take. On a brand-new schema they are recorded without running.
-5. **Schema pass** (`schemata::ensure_schema`): additive and widening changes are applied; anything that
-   could lose a row or a column is **refused by name** and the boot fails, unless the opt-in is on. When
-   the recorded fingerprint already matches, the live schema is not even read. Logs
+3. **Data migrations, `-- phase: before_schema`** - carry existing rows into the shape the model is about
+   to take. On a brand-new schema they are recorded without running. They run BEFORE the schema pass, so
+   before any `__pd_` copy (step 4): rows one of them rewrites or deletes are not in the copy. A boot that
+   will run a row-rewriting `before_schema` migration should first take a snapshot with
+   `src/tools/scripts/db_snapshot.ps1 save -Label <name> -Schemas <schema...>` (HB-0324).
+4. **Schema pass** (`schemata::ensure_schema`): additive and widening changes are applied; anything that
+   could lose a row or a column is **refused by name** and the boot fails, unless the DEV opt-in is on. With
+   the opt-in (an existing schema only) the live schema is read whatever the fingerprint says and, if any
+   change is destructive, Schemata copies the schema inside its lock before the first of them (below). When
+   the recorded fingerprint already matches (no opt-in), the live schema is not even read. Logs
    `schema matches the model` or `schema brought in line with the model - N statement(s) applied`.
-6. **Stamp** the schema for this build's channel (`stamped for the DEV channel`), once, when it has none.
-7. **Data migrations, after the schema pass** (the default phase) - seeds and backfills.
+5. **Stamp** the schema for this build's channel (`stamped for the DEV channel`), once, when it has none.
+6. **Data migrations, after the schema pass** (the default phase) - seeds and backfills.
 
 It ends with `ready (DEV, model <fingerprint>, N data migration(s) recorded)`. Any failure logs and
 returns false; a server must not run on a schema that could not be brought into line.
@@ -112,10 +117,12 @@ Edit the **model**. Nothing else is versioned. A change is one of:
   - is honoured **only on a DEV build** - on any other channel it is refused outright;
   - is per server, for the schemas that server owns: `worldserver --allow-destructive-schema` for
     `hb_world` and `hb_gamedata`, `loginserver --allow-destructive-schema` for `hb_player`;
-  - logs every destructive operation it is about to apply, then copies the schema, rows and all, to
-    `<schema>__pd_<UTC yyyymmdd>t<hhmmss>z` and logs its name (Schemata's `copy_schema` through `DiffOptions::backup_schema`, taken inside the ensure lock from one
-    consistent snapshot, so the copy keeps the old shape and carries no foreign keys). The copy is the
-    only way back; the server never deletes it;
+  - copies the schema, rows and all, to `<schema>__pd_<UTC yyyymmdd>t<hhmmss>z` (Schemata's `copy_schema`
+    through `DiffOptions::backup_schema`, taken inside the ensure lock from one consistent snapshot, so the
+    copy keeps the old shape and carries no foreign keys), then logs its name and each destructive
+    operation it applied. The copy is taken AFTER the `before_schema` data migrations (step 3 above), so it
+    is the way back for the schema's shape and for rows those migrations did not touch - not for rows they
+    rewrote or deleted; take a `db_snapshot.ps1` snapshot first for those. The server never deletes it;
   - is a per-launch opt-in for the moment a model change needs one, never a setting to leave on.
 
 In DEV, dropping a schema is also a valid rebuild: the servers recreate it from the model, and only
@@ -140,10 +147,11 @@ UPDATE creatures SET ...;
   ([`release_versioning.md`](release_versioning.md)). It is not a Build ID: a Build ID names a
   source state, not a release, and never appears in tracked source.
 - The header is read from the leading comment block - the first line that is neither blank nor a `--`
-  comment ends the search (`read_header`, `src/schema/data_migrations.cpp`). Three lines mean something:
+  comment ends the search (Schemata's `list_migration_directory`, called by `collect_data_migrations` in
+  `src/schema/data_migrations.cpp`). Three lines mean something:
   `-- release: <version>`, `-- baseline` and `-- phase: before_schema`. **`before_schema` is the only phase
-  line** - any other value is an error that aborts the boot - and a file without it runs after the schema
-  pass.
+  line** - `-- phase: any` is an error that aborts the boot (`collect_data_migrations`), as is any value
+  Schemata does not know - and a file without it runs after the schema pass.
 - A missing or empty release declaration is a **warning** (`declares no "-- release:" header`), and the
   migration is recorded as `unspecified`. It is not fatal: a comment line is not a reason to refuse
   to start a server.
@@ -213,7 +221,7 @@ freshest precise description of the system.
 | 4 | an unchanged reboot is a no-op: no DDL, no new history row, no fingerprint change |
 | 5 | the cross-schema keys: X1-X11 and X13 in `information_schema.REFERENTIAL_CONSTRAINTS` with the agreed ON DELETE and nothing else crossing schemas; one refused orphan insert per schema pair; one cascade |
 | 6 | a destructive model drift in `player` is refused by name on an ordinary boot (schema untouched, no copy), and under the DEV opt-in applied after a `__pd_` copy that keeps the old shape and rows; the history is kept |
-| 7 | an **edited** applied data migration is refused - fatal, naming it - and restoring the file boots again |
+| 7 | an **edited** applied data migration is refused - fatal, naming it - and restoring the file boots again; a **deleted** applied one is refused by name the same way |
 | 8 | two data migrations at one prefix abort the boot |
 | 9 | the name guard: a schema name outside the admitted set (the live three, or `hb_verify_*`) is refused before connecting |
 

@@ -10,7 +10,7 @@ Verified by scanning the archives:
 
 | Archive | Data entries |
 |---|---|
-| `general.hba` | `data/lang.json` - all client UI strings; `data/emoji.json` - the shipped emoji set (§5) |
+| `general.hba` | `data/lang.json` - all client UI strings; `data/emoji.json` - the shipped emoji set (§5); `data/critical_static.json` and `data/teleport_smoke.json` - effect tuning; `data/ui_frame_sizes.json` - per-sheet frame sizes for mixed-density UI art |
 | `items.hba` | `data/items.json` |
 | `entities.hba` | `data/entity_registry.json` |
 | `effects.hba` | `data/effects.json`, `data/spells.json`, `data/statuses.json` |

@@ -1,7 +1,7 @@
 {
   "id": "HB-0372",
   "summary": "Hooks round-3 nits: W2 NBSP quote-scan bypass, W2 comment-quote false positives, G1 glob/subpath/REV -- . gaps, G1 cap",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-06T16:23:46Z",
-  "updated": "2026-10-06T16:23:46Z",
+  "updated": "2026-10-06T16:25:43Z",
   "links": {
     "commits": [],
     "files": [],

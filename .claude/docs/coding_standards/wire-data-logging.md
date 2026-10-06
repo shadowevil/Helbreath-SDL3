@@ -21,6 +21,10 @@ struct player_appearance
 
 This convention is **only** for packed protocol structures. All other structs follow standard naming.
 
+Current state (checked 2026-10-06): no `#pragma pack` struct exists in `src/`. Every packet is a plain
+`snake_case` struct with `serialize()` / `deserialize()` over `payload_writer` / `payload_reader`
+(`src/shared/net/protocol.h`), so the Hungarian exception is allowed but currently unused.
+
 The 2026-09-28 type rules (sect. 8) apply here too: a fixed-size text or array field is a
 `std::array<char, N>` / `std::array<T, N>`, which is layout-identical to the raw array it replaces, so
 the packet's bytes do not change; `static_assert(sizeof(...))` on the struct proves it.
@@ -42,7 +46,7 @@ places to translate and one more thing that can drift.
 - **`world.faction.*`** is the faction namespace. The bare town names `world.faction.aresden` and
   `world.faction.elvine` are the canonical labels: use them for anything that has to name a side.
   The compound forms beside them (`world.faction.aresden_civilian` / `_combatant` / `_criminal`, plus
-  `traveler`, `neutral`, `enemy`) are the hover nameplate's own phrasing and are deliberately whole
+  the bare `criminal`, `traveler`, `neutral`, `enemy`) are the hover nameplate's own phrasing and are deliberately whole
   strings - do NOT recompose them from the bare names, because word order varies by language.
 - Added 2026-09-04 when the chat system minted a private `chat.side.*` pair for the same two words.
   It was deleted and pointed here. Anything that needs a side's name next joins this namespace.
@@ -85,12 +89,12 @@ log::error("connection lost: {}", reason);
   timestamp, color-coded level tag) and `<application>.log` in the working directory
   (full `YYYY-MM-DD HH:MM:SS.mmm` timestamps, truncated each run, flushed per line).
 - **Crashes always produce `runtime_error.log` in the working directory.** Every entry
-  point follows the pattern: `log::initialize("<app>")` as the first line of `main()`,
+  point follows the pattern: `log::initialize("<app>", <component>)` as the first line of `main()`,
   body in `try`, `catch` calls `log::report_crash(error.what())`. `initialize` also
   installs a `std::terminate` handler that captures crashes which never reach that catch.
 - Direct `std::cout` / `printf` is **highly unadvisable**; permitted only when genuinely
-  necessary. Sanctioned exception: a CLI tool's *primary data output* (e.g. paktool's
-  results on stdout, which exist to be piped) — its diagnostics still go through `log`.
+  necessary. Sanctioned exception: a CLI tool's *primary data output* (results on
+  stdout, which exist to be piped) — its diagnostics still go through `log`.
 - No per-frame logging in hot paths (game loop, rendering) outside `log::debug`.
 
 ---

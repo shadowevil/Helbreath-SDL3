@@ -21,7 +21,8 @@ written in parallel. Where the two meet, this file names the seam and stops. It 
 `effects.json` / `spells.json`, which are the VISUAL layer
 ([`.claude/design/effects.md`](../effects.md), [`.claude/design/effects/schema.md`](../effects/schema.md)).
 
-**[`.claude/design/plans/spell_decisions.md`](spell_decisions.md) outranks this file.** Those are the user's
+**`.claude/design/plans/spell_decisions.md` outranks this file.** (That file is no longer in the repo; the
+decisions it carried live in [`spells.md`](spells.md) sect. 4, which outranks this file in its place.) Those are the user's
 own decisions, taken after this review was dispatched. This document has been reconciled with them
 (the `internal_name` convention in sect. 4, the cache shape in sect. 10 q.10); the one place they
 collide is the home of damage / hit count / area, called out in sect. 4 and open question 11.
@@ -368,7 +369,7 @@ Ordering is data; the loop that walks it is code.
 
 ### The seam with `spells` - one collision to arbitrate
 
-`.claude/design/plans/spell_decisions.md` sect. 1 (the user's, and later than this review's brief, so it
+`.claude/design/plans/spell_decisions.md` sect. 1 (no longer in the repo; settled since as `spells.md` 4.5) (the user's, and later than this review's brief, so it
 wins where they disagree) lists the `world.db.spells` mechanics columns as *"INT requirement, mana,
 cast speed, cooldown, range, damage, hit count, area"*. Three of those - **damage, hit count,
 area** - are outcome properties, and they would then exist in two places.
@@ -811,7 +812,7 @@ Neither flow contains a special case for either content item.
     arguably not `spell_outcomes` (the server resolves them) - except for the tooltip line "Heals 5-35 HP",
     which needs the magnitude. *Recommend caching `spell_outcomes` and `status_effects` as structure resources,
     plus a `loc_status` string resource keyed `status_effect.<internal_name>.name`* - the same
-    three-part shape `spell_decisions.md` sect. 2 sets out for `loc_spell`. It also lets the tooltip
+    three-part shape `spell_decisions.md` sect. 2 (now `spells.md` 4.2) sets out for `loc_spell`. It also lets the tooltip
     stop shipping `effect_value1/2` on the wire, per that plan's stated goal.
 11. **Do damage / hit count / area live on `spells` or on the outcome set?** See sect. 4's seam
     note. *Recommend the outcome set*, because one `area` column cannot express a spell whose centre

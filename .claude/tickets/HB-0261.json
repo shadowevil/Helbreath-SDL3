@@ -1,7 +1,7 @@
 {
   "id": "HB-0261",
   "summary": "Heal fizzle roll (INT 26 -> 88% success) is undocumented; playbook and world_runtime.h:268 say nothing fizzles",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "client",
   "created": "2026-10-01T07:43:36Z",
-  "updated": "2026-10-04T23:59:11Z",
+  "updated": "2026-10-06T18:18:18Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Seen once by the client agent in the HB-0243 smoke, 2026-10-01. Unverified.\n\nA Heal released about 600 ms into its wind-up came back `spell_cast_cancelled` with \"Your casting failed.\"; a second, released after the wind-up, resolved. No creature was attacking. `.claude/docs/agent_bridge_playbook.md` says a mid-wind-up release should not fail.\n\nEither the server has a failure roll or a timing rule the playbook does not describe, or this is a fault.\n\n**Next:** read the release path in `world_runtime.cpp` for what cancels a cast on an early release, then repeat 20 early releases and 20 late ones and count failures. Fix the playbook or the server, whichever is wrong.\n"
+  "body": "Seen once by the client agent in the HB-0243 smoke, 2026-10-01. Unverified.\n\nA Heal released about 600 ms into its wind-up came back `spell_cast_cancelled` with \"Your casting failed.\"; a second, released after the wind-up, resolved. No creature was attacking. `.claude/docs/agent_bridge_playbook.md` says a mid-wind-up release should not fail.\n\nEither the server has a failure roll or a timing rule the playbook does not describe, or this is a fault.\n\n**Next:** read the release path in `world_runtime.cpp` for what cancels a cast on an early release, then repeat 20 early releases and 20 late ones and count failures. Fix the playbook or the server, whichever is wrong.\n\n- 2026-10-06: resolved by user ruling: magic failure is not built yet, so nothing fizzles; when it is built, the roll happens at the target click (release), never during the wind-up, against INT and later the skill value.\n- Cause of the report: release gate 9 rolled clamp(100 + (INT - 50)/2) for INT below 50 (INT 26 = 88%). It was luck, not timing.\n- Fixed (c62b1bd): spell_success_chance clamps the INT term at >= 0, so the chance is 100 at every INT. The roll site stays at release. Self-test self_test_spell_success_chance runs INT 12/26/50 (12 = MIN(required_int) in hb_world) at 100% over 10,000 seeded rolls. server Debug clean, world_self_test PASS, dev servers restarted.\n- Playbook: a new 'No spell fizzles yet' entry. Closed.\n"
 }

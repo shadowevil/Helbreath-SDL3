@@ -1,7 +1,7 @@
 {
   "id": "HB-0166",
   "summary": "performance_measurement.md: pin to performance cores; map_timing leaves stray logs",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,11 +10,11 @@
   ],
   "author": "client",
   "created": "2026-09-30T12:47:20Z",
-  "updated": "2026-10-05T00:04:52Z",
+  "updated": "2026-10-06T18:16:55Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "- Unpinned, a Debug replica run slowed **1.6x** partway through (hybrid CPU, work moved to efficiency cores). `performance_measurement.md` says nothing about pinning to performance cores.\n- The doc says to run `map_timing.exe` from the repo root, which leaves a `map_timing.log` there. Two strays exist (gitignored): one at the repo root and one in `bin/client/data/`.\n\n**Done when:** the doc covers pinning, map_timing writes its log under `build/`, and the two strays are removed (absolute paths).\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n"
+  "body": "- Unpinned, a Debug replica run slowed **1.6x** partway through (hybrid CPU, work moved to efficiency cores). `performance_measurement.md` says nothing about pinning to performance cores.\n- The doc says to run `map_timing.exe` from the repo root, which leaves a `map_timing.log` there. Two strays exist (gitignored): one at the repo root and one in `bin/client/data/`.\n\n**Done when:** the doc covers pinning, map_timing writes its log under `build/`, and the two strays are removed (absolute paths).\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n- 2026-10-06: done (docs sweep A). performance_measurement.md documents P-core pinning: i7-12700H, logical 0-11 are P (EfficiencyClass 1 via GetSystemCpuSetInformation), mask 0xFFF (0x555 for one thread per core), with a start /affinity launch command. map_timing now runs pinned with cwd under build/map_timing, so its log stays out of the root. Both stray map_timing.log files were deleted by the PM by absolute path. No code change.\n"
 }

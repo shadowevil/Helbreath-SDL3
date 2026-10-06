@@ -52,12 +52,13 @@ for the parent file's stem. This was already the house style at `.claude/design/
   to hit a number.
 - **The metric is index + ONE target versus the old monolith**, not the index's own size. Concretely:
   `.claude/design/decisions.md` was 79,397 B (~19,900 tokens) for any lookup; it is now a 12,590 B index plus
-  a typical 4,000 B section, about 4,150 tokens - roughly 4.8x cheaper.
+  a typical 4,000 B section, about 4,150 tokens - roughly 4.8x cheaper (the index has since grown to 25,290 B,
+  2026-10-06, as decisions were added; still one hop and one section).
 - **If an index outgrows usefulness, add another level of the same pattern** - a domain index
   pointing at per-domain indexes. Never shorten entries instead. Two hops has its own cost, so one
   level is preferable while it works: `.claude/design/decisions.md` points at
-  `.claude/design/decisions/creatures-and-npcs.md`, which indexes that area's nine phase files, because
-  listing all nine in the top index would have duplicated the area index.
+  `.claude/design/decisions/creatures-and-npcs.md`, which indexes that area's twelve phase files (nine when this
+  was written), because listing them all in the top index would have duplicated the area index.
 
 ## 3. Index entries
 
@@ -171,7 +172,7 @@ something, just not the thing it was written about. A function name survives eve
 rename or delete the function, and when it IS renamed the citation fails LOUDLY - a grep returns
 nothing and the reader knows to go looking.
 
-    GOOD   world_runtime.cpp, world_runtime::handle_spell_release, gate 8
+    GOOD   world_runtime_casting.cpp, world_runtime::handle_spell_release, gate 8
     BAD    world_runtime.cpp:4900
 
 **If a line number is genuinely useful for navigation, parenthesise it and date it** - `(line 4900 as

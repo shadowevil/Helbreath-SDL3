@@ -1,7 +1,7 @@
 {
   "id": "HB-0371",
   "summary": "Hook self-test: A1 '20000 unclosed resize calls' timing check flaky (1.8-3.0 s vs 2.0 s limit)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-06T14:01:28Z",
-  "updated": "2026-10-06T14:01:28Z",
+  "updated": "2026-10-06T16:25:43Z",
   "links": {
     "commits": [],
     "files": [],

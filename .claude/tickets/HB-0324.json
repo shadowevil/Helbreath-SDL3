@@ -1,7 +1,7 @@
 {
   "id": "HB-0324",
   "summary": "DEV __pd_ copy is taken after before_schema migrations, doc says before",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "sql",
   "created": "2026-10-03T23:46:01Z",
-  "updated": "2026-10-05T00:04:55Z",
+  "updated": "2026-10-06T18:16:55Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0321"
     ]
   },
-  "body": "`database_versioning.md` (\"How a schema is brought up\", steps 3-4) says the DEV destructive opt-in copies the schema\nto `<schema>__pd_<stamp>` BEFORE the `-- phase: before_schema` data migrations run. The code does the opposite:\n`ensure_steps` (`src/schema/ensure.cpp`) runs the before_schema pass first (step 3 in its comments) and only then\ncalls `schemata::ensure_schema` with `DiffOptions::backup_schema`, which takes the copy inside its lock before the\nfirst destructive operation - i.e. AFTER every before_schema migration has already changed rows.\n\nConsequence: any rows a before_schema migration rewrites or deletes are NOT in the `__pd_` copy, so the copy is not\n\"the only way back\" for them. Found while designing HB-0321 (its proposed before_schema `DELETE FROM gameobjects`\nwould leave the copy holding an empty table; the plan mitigates with a `db_snapshot.ps1` save first).\n\nDecide which is intended: either correct the doc (copy follows the before_schema pass; take a `db_snapshot.ps1`\nsnapshot before a boot that runs a row-rewriting before_schema migration), or move the copy ahead of the\nbefore_schema pass (if Schemata cannot express \"copy before my migrations\" through its shipped API, that is a\nSchemata requirement, not something to build ourselves).\n"
+  "body": "`database_versioning.md` (\"How a schema is brought up\", steps 3-4) says the DEV destructive opt-in copies the schema\nto `<schema>__pd_<stamp>` BEFORE the `-- phase: before_schema` data migrations run. The code does the opposite:\n`ensure_steps` (`src/schema/ensure.cpp`) runs the before_schema pass first (step 3 in its comments) and only then\ncalls `schemata::ensure_schema` with `DiffOptions::backup_schema`, which takes the copy inside its lock before the\nfirst destructive operation - i.e. AFTER every before_schema migration has already changed rows.\n\nConsequence: any rows a before_schema migration rewrites or deletes are NOT in the `__pd_` copy, so the copy is not\n\"the only way back\" for them. Found while designing HB-0321 (its proposed before_schema `DELETE FROM gameobjects`\nwould leave the copy holding an empty table; the plan mitigates with a `db_snapshot.ps1` save first).\n\nDecide which is intended: either correct the doc (copy follows the before_schema pass; take a `db_snapshot.ps1`\nsnapshot before a boot that runs a row-rewriting before_schema migration), or move the copy ahead of the\nbefore_schema pass (if Schemata cannot express \"copy before my migrations\" through its shipped API, that is a\nSchemata requirement, not something to build ourselves).\n\n- 2026-10-06: doc corrected to the code (docs sweep A). ensure.cpp runs before_schema (step 3) and then schemata::ensure_schema with DiffOptions::backup_schema (step 4), so the __pd_ copy is taken AFTER the before_schema migrations. database_versioning.md now says so, and tells you to take db_snapshot.ps1 save -Label <name> -Schemas <schema...> before a boot that runs a row-rewriting before_schema migration. Moving the copy ahead would be a Schemata requirement; not pursued. Closed.\n"
 }

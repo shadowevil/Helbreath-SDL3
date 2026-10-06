@@ -52,9 +52,9 @@ section 2a. A single-client session never has to think about any of this.
      -WorkingDirectory (Resolve-Path '.\bin\client') -PassThru
    ```
    **Do not set `SDL_VIDEODRIVER=offscreen`.** The renderer asks for SDL's `gpu` backend on `vulkan`
-   (`sdl_renderer.cpp:70,118-121`) and the offscreen video driver offers only the SOFTWARE renderer
-   (`sdl_renderer.cpp:287`), so renderer creation falls back (`sdl_renderer.cpp:166-173`) and every
-   shader path switches itself off (`... exposes no GPU device`, `sdl_renderer.cpp:1340-1347`). It does
+   (`sdl_renderer.h:191-192`, `sdl_renderer.cpp:88-92`) and the offscreen video driver offers only the SOFTWARE renderer
+   (`sdl_renderer.cpp:187-188`), so renderer creation falls back (`sdl_renderer.cpp:125-134`) and every
+   shader path switches itself off (`... exposes no GPU device`, `sdl_renderer.cpp:1131`). It does
    not crash - **that is the trap**: the client starts, the bridge answers, screenshots come back, all
    off a backend no player runs. Minimize the window once it is up, or park it behind another; nothing hides it. Do not rely on
    `-WindowStyle Minimized`: a window that starts minimized is forced back to shown before the renderer
@@ -125,7 +125,7 @@ seen by an observer, two players contesting a tile. Verified 2026-09-05 with **e
 clients driven from one MCP server.
 
 **No client change is needed.** The client already parses `--agent-bridge-port N`
-(`application.cpp:112`) and listens on whatever it is given. All the addressing lives in
+(`application.cpp:93`) and listens on whatever it is given. All the addressing lives in
 `agent_mcp.py`.
 
 1. **Launch one client per port**, each from `bin/client`:
@@ -307,11 +307,11 @@ Highlights:
   (section 3a), it does not fake death locally.
 - `hb_key` names: `up down left right enter escape backspace delete home end tab` and letters
   `a c g h m o p r s u v w x z` and `plus minus`. `tab` toggles combat stance in-world.
-  **`c`, `h`, `g`, `v` and `p` are NOT ordinary keys in a Debug world** (`in_game_screen.cpp`, the
+  **`c`, `h`, `g`, `v` and `p` are NOT ordinary keys in a Debug world** (`in_game_screen_input.cpp`, the
   `DEF_CLAUDE_TESTING` block): `c` toggles the debug FREE CAMERA (the camera detaches from the player and the
   arrows pan it, so `world_tile` probes and click-to-move resolve against the detached view until `c` again
   - HB-0319; the character sheet is `hud.character`, not `c`), `h` toggles the tile tints (teleport / object / non-walkable), `g` the grid, `v`
-  the overview, `p` the path overlay. Press one only to drive that overlay, and press it again to put it back.
+  the overview, `p` the path overlay (and `z` steps the dev camera zoom). Press one only to drive that overlay, and press it again to put it back.
 - **The arrow keys do NOT move the player.** They are accepted and do nothing in-world (bar panning the
   debug free camera, above) - measured
   2026-09-03, 8 presses produced zero journal events of any kind, not even a rejection. **Movement
@@ -404,7 +404,7 @@ what has actually bitten someone. All of it was measured 2026-09-03.
 - **Movement journal events** are on `state.player`, NOT `state.entity`: `player_moved` with `from_x`,
   `from_y`, `to_x`, `to_y`, `direction`, `running` and `predicted` (true for a step the client took).
   A server reject records the same type with `predicted: false`, `reason: "move_reject"`,
-  `reject_reason` and `repathed` (`in_game_screen.cpp`). So wait for arrival on a tile with
+  `reject_reason` and `repathed` (`in_game_screen_movement.cpp`). So wait for arrival on a tile with
   `{"channel": "state.player", "type": "player_moved", "match": {"to_x": 131, "to_y": 39}}` - a
   `state.entity` condition with `tile_x` / `tile_y` never fires (measured 2026-09-15).
 - **Walk events** (batch 2) are on `state.player` too, for EVERY walk (a ground click, a click on a creature, an
@@ -459,7 +459,7 @@ what has actually bitten someone. All of it was measured 2026-09-03.
   previously said the shape was unknown and that `channel` had been rejected; that was wrong, and it
   sent a session polling `hb_journal_drain` for no reason. The tool's own DESCRIPTION was the fault:
   it said `{class, type, match?}`, and `class` is a key the client has never parsed
-  (`agent_bridge.cpp:942` reads `channel`, then an optional string `type`, then an optional object
+  (`agent_bridge.cpp:1426` reads `channel`, then an optional string `type`, then an optional object
   `match`). Corrected in the schema 2026-09-05. `match` must be an OBJECT - `{"id": "x"}`, never
   `"x"` - and every key in it has to agree for the condition to fire. A channel with no `type`
   matches any type on that channel:
@@ -768,7 +768,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   point - `attackable` follows the melee one and reads TRUE when it is false.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
-  (`src/client/window.cpp:203-211`), so a bridge event's `shift`/`ctrl` flags decorate that one event
+  (`window::current_modifiers`, `src/client/window.cpp:124-131`), so a bridge event's `shift`/`ctrl` flags decorate that one event
   and are erased everywhere else; there is no `key_up` in the client's vocabulary either. The latch
   is ORed over the hardware state in `set_input_modifiers`, which is what makes Alt criticals, Shift
   run/dash and held-Ctrl force attack reachable at all. Built 2026-09-05 - this entry previously said
@@ -804,6 +804,10 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   cost you a click, not the cast. `cast_interrupted` / `cast_failed` disarm. To cast at a creature, NPC or player,
   use `hb_cast_at` (sect. 3c) - it does both clicks and reports the outcome; `hb_get_state` `armed_spell` says what is
   armed, so no probe or screenshot is needed to find out. Aiming at a TILE by hand is still possible but unreliable.
+- **No spell fizzles yet** (user ruling, 2026-10-06, HB-0261). Magic failure is not built: `spell_success_chance` is 100
+  at every INT (the lowest spell requirement is INT 12). When it lands, the roll is made once at the RELEASE (the target
+  click), never during the wind-up, against INT and later a skill value; release timing will not change the odds. A
+  `cast_failed` ("Your casting failed.") today therefore means the spell was unimplemented when armed, not a roll.
 - **`cast_click_ignored` now has a THREE-value `reason`**, not two: `"charging"` (a local dev-page
   cast still predicting its own wind-up), `"cancel_too_early"` (a right click after the aim is on the
   wire - that cast is committed), and `"aim_sent"` (a further world click while a release is already
@@ -894,7 +898,7 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   `hb_tile_to_screen` reports as not `on_self`.
 - **Picking up is a click on your OWN sprite, standing still ON the item's tile.** For example,
   `hb_click {960,500, space:"window"}` at 1920x1080. `begin_pickup` silently does nothing while you
-  are moving or busy (`in_game_screen.cpp:7892-7896`), or when your tile holds no item (`:7919`).
+  are moving or busy (`in_game_screen_interaction.cpp:423-427`), and sends no request when your tile holds no item (`:451`).
   Walk onto the tile (`hb_walk_to {x, y, wait:true}`; an item row in `hb_entities` gives the tile), then click.
   Measured 2026-09-28: `pickup_request` 17 ms after the click.
 

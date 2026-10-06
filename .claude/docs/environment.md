@@ -32,6 +32,9 @@ Two shells are available and they are not interchangeable.
   `C:\Users\ShadowEvil\.claude` (user: "Memory folders should be allowed by default" and "this entire
   folder should be allowed"). Programs a command runs (MSBuild's temp files, git's own internals) are
   not typed writes and are out of scope. Hook: `W3`, enforced (`.claude/hooks/RULES.md`).
+- **Nothing under `working/` is tracked** (user rule, 2026-10-06: "all of working should be untracked by git";
+  the `working/` rule in `.gitignore`). Never `git add -f` there. Hook `G1` (log-only, `RULES.md` sect. 31)
+  flags a typed git command that names a path under it.
 - Write temp scripts to `working/.claude-working/<role>/` (the PM's: `working/.claude-working/pm/`), never
   the system temp scratchpad. PowerShell quoting mangles inline Python
   with braces or quotes - put it in a file and run the file.
@@ -44,7 +47,9 @@ Two shells are available and they are not interchangeable.
   are allowed, but only for files. Directories and paths up to the file need to be fully qualified"): a
   wildcard may appear in the FINAL, file-name segment only (`C:\...\probe\*.log`), never in a directory
   segment, and never with a recursive flag (`-r`, `-rf`, `-Recurse`, `/s`) or on `rmdir`/`rd`, since those
-  would sweep directories too (PM reading). Hook: `W2`, enforced. To delete several directories, name each path. Scripts that delete computed paths
+  would sweep directories too (PM reading). Hook: `W2`, enforced. **A target wholly in single quotes is literal**
+  (HB-0172, 2026-10-06): a `$` or backtick inside `'...'` is a plain character, so `'C:\...\data$d.db'` passes -
+  but it must still be absolute. To delete several directories, name each path. Scripts that delete computed paths
   internally (`backup.ps1 purge`, the verify scripts' throwaway directories) are unchanged; the rule is
   about the command line.
   **The PowerShell tool refuses `Remove-Item` under `.claude*` as a `protected path`, even for a literal
@@ -64,7 +69,7 @@ Output lands in `build/bin/x64/debug/`. `hba.lib` and `zstd.lib` LNK4099 warning
 
 **Code change -> build AND deploy; asset-only change -> just deploy** (user rule, 2026-07-26). A build
 is minutes of compile for nothing when the change is data inside a `.hba`: the client project's
-`DeployClientAssets` runs `AfterTargets="Build"` (`client.vcxproj:309`), so building "to be safe" works
+`DeployClientAssets` target runs `AfterTargets="Build"` (`client.vcxproj`), so building "to be safe" works
 but only wastes the time. After editing a stage asset run `deploy_assets.ps1 -Side client -Dest
 bin\client` (below) and hash `stage/client/data/*.hba` against `bin/client/data/*.hba`. Touch a
 `.cpp`/`.h` and the build is required, since the client exe redeploys only on a real build.
@@ -120,7 +125,7 @@ does not change the Build ID.
 | Side | What the build deploys | How the exe gets to `bin/` |
 |---|---|---|
 | client | exe + dlls + assets (`client.vcxproj` post-build) | every build |
-| server | assets only (`server.vcxproj:101-102`) | ONLY when `dev_servers.ps1` restarts |
+| server | assets only (`server.vcxproj`, the `DeployServerAssets` target) | ONLY when `dev_servers.ps1` restarts |
 | loginserver | nothing (no post-build step) | ONLY when `dev_servers.ps1` restarts |
 
 So running `bin/server/worldserver.exe` by hand after a build runs the OLD binary. Note the server
@@ -146,7 +151,7 @@ Run it from **PowerShell**, never Git Bash: Bash eats the backslash and `-Dest b
 
 The copy is robocopy `/E`, not `/MIR`, so deleted archives linger in `bin/client/data` forever. Anything
 there without a `stage/` counterpart is dead weight and is not mounted. The client mounts archives once
-at startup (`asset_archives.cpp:16-18`: general, items, entities, tiles, sounds, minimaps, effects), so
+at startup (`category_names` in `asset_archives.h`: general, items, entities, tiles, sounds, minimaps, effects), so
 an asset change always needs a client restart.
 
 After deploying, confirm the bytes actually moved - compare a hash of the `stage/` and `bin/client` copy
@@ -154,7 +159,7 @@ rather than trusting the build log.
 
 ## 3. Running the game
 
-**Client flags** (`application.cpp:82-101`) - this is the complete list:
+**Client flags** (`parse_arguments` in `application.cpp`) - this is the complete list:
 
 - `--asset-root <path>`
 - `--start-screen <name>`, `--no-agent-bridge`, `--agent-bridge-port <n>` (all `DEF_CLAUDE_TESTING` only)
@@ -173,9 +178,9 @@ splash with only a log warning.
 
 Launch from `bin/client` (not `build/`), or the asset root and HUD scale resolve wrong. It needs a
 **real window**: `SDL_VIDEODRIVER=offscreen` no longer runs the renderer a player does. The client asks
-for SDL's `gpu` backend on `vulkan` (`sdl_renderer.cpp:70,118-121`) and the offscreen video driver offers
-only the SOFTWARE renderer (`sdl_renderer.cpp:287`), so creation falls back (`sdl_renderer.cpp:166-173`)
-and the shader paths disable themselves (`sdl_renderer.cpp:1340-1347`). Nothing crashes - the client
+for SDL's `gpu` backend on `vulkan` (`preferred_gpu_driver`, `sdl_renderer.cpp`) and the offscreen video driver
+offers only the SOFTWARE renderer (`log_backend_capabilities`), so creation falls back ("falling back to the
+default") and the shader paths disable themselves (`m_probe_failed`). Nothing crashes - the client
 starts and the bridge answers, which is exactly what makes it a trap. There is no headless mode.
 **Minimizing is safe; minimize AFTER launch.** A minimized window used to crash inside the NVIDIA driver
 (`nvoglv64.dll`, integer divide-by-zero) because the GPU swapchain was created or resized against a 0x0
@@ -188,8 +193,8 @@ normally and minimize it as a separate step once it is up.
 exe is locked. Track the PIDs you launch yourself and stop only those - never a blanket
 `Stop-Process -Name client`. If a client you did not launch holds it, ask the user to close it.
 
-**Dev servers**: `src/tools/scripts/dev_servers.ps1` is a *supervisor*, not a launcher. It loops forever
-(so a foreground call hangs until timeout - background it), writes nothing to stdout (everything goes to
+**Dev servers**: `src/tools/scripts/dev_servers.ps1` is a *supervisor*, not a launcher. It loops until it
+is stopped, hits a crash loop or a refused config (so a foreground call hangs until timeout - background it), writes nothing to stdout (everything goes to
 `bin/server/supervisor.log`), copies the exes out of `build/bin/x64/<config>` at each restart, and on
 startup force-kills any rival supervisor plus any running `worldserver`/`loginserver` - including a
 session the user is mid-test on. Check whether they are already up before starting your own.
@@ -304,7 +309,7 @@ orphan rows (HB-0142; a dump replays `FOREIGN_KEY_CHECKS = 0`), and orphans fail
 
 **What is in them.** `hb_world` holds the game's authored content (maps, creatures, items, spells, the
 dialogue tree, localization), carried by the data migrations in `stage/server/db/world/data/` - the
-newest baseline is `0006_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
+newest baseline is `0008_seed_world_content.sql`. `hb_player` (accounts, characters, their items and
 spells) and `hb_gamedata` (runtime state: ground items, spawned creatures, sky, buy-back) start empty and
 are throwaway. The proof that an `hb_world` still holds the seed's content:
 
@@ -336,17 +341,18 @@ Editing a spawn definition in `hb_world` does not touch already-spawned instance
 `hb_gamedata` - stop the server, delete the stale `spawned_creatures` rows, restart. (Deleting the spawn
 itself cascades to them, through the cross-schema key.)
 
-**A live session OVERWRITES what you write to `hb_player`, about once a minute.** `save_all_players`
-runs `save_player` for every entered session at each world save, writing `cur_mp`, `cur_hp` and
+**A live session OVERWRITES what you write to `hb_player`, every few minutes.** `save_all_players`
+runs `save_player` for every entered session at each world save (every `world_save_interval_seconds`, 240 s, in
+`world_runtime.h`, and `save_player` also runs on a death, a map move and a leave), writing `cur_mp`, `cur_hp` and
 position from the session's own memory. So editing a character's row while ANY session holds that
 character - including a forgotten raw-wire probe from an earlier task - is silently reverted, and the
-row you read back is whichever session saved last. Measured 2026-09-06: three mana top-ups were each
-undone within a minute by a leftover probe process nobody remembered starting. **Before writing to
+row you read back is whichever session saved last. Measured 2026-09-06 (when saves came about once a minute):
+three mana top-ups were each undone within a minute by a leftover probe process nobody remembered starting. **Before writing to
 `hb_player`, check for entered sessions in `worldserver.log` and for stray `python`/`client`
 processes.**
 
 **`player entered:` now prints CURRENT/MAXIMUM for all three pools**, e.g.
-`[hp 62/80 mp 12/239 sp 54/54 hunger 88/100]` (`world_runtime.cpp:855`). It used to print the maxima
+`[hp 62/80 mp 12/239 sp 54/54 hunger 88/100]` (`world_runtime_sessions.cpp`). It used to print the maxima
 under bare `hp`/`mp`/`sp` labels, which produced one confident wrong reading of a live session's mana
 (2026-09-06) and is why the labels were changed on 2026-09-08. So the line now DOES answer whether a
 character has the mana to cast something - read the first number.
