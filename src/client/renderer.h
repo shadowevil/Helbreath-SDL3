@@ -35,6 +35,14 @@ namespace hb::client
 		std::uint8_t a = 255;
 	};
 
+	// One quad of a draw_quads_additive batch: its corners (TL, TR, BR, BL) and its tint.
+	struct tinted_quad
+	{
+		quad_corners xs{};
+		quad_corners ys{};
+		color tint{};
+	};
+
 	inline constexpr color untinted_color{255, 255, 255, 255}; // white at full alpha: the identity modulation
 
 	// How a tinted blit combines with the target - the vocabulary the status body treatments are built from.
@@ -286,6 +294,10 @@ namespace hb::client
 		virtual void draw_quad_additive(const texture& source_texture, const rect& source,
 		                                const quad_corners& corner_xs, const quad_corners& corner_ys,
 		                                const color& tint) = 0;
+		// Many such quads, one texture and one source, in ONE draw: the same triangles in the same order as one
+		// draw_quad_additive each, so the pixels match, for one call's overhead instead of one per quad.
+		virtual void draw_quads_additive(const texture& source_texture, const rect& source,
+		                                 std::span<const tinted_quad> quads) = 0;
 
 		// The world's LIGHT LAYER (inside the world layer): starts BLACK and opaque, every source ADDS, and
 		// end MULTIPLIES it over the world. The focus light is added after the cloud pass on purpose.

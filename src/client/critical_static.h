@@ -130,6 +130,9 @@ namespace hb::client
 			double delay_seconds = 0.0; // until the blow lands; nothing draws or lights before
 			double age_seconds = 0.0;   // since it landed
 			std::uint32_t seed = 0;
+			// the sparks' and the specks' random words, rolled on the first frame that needs them and replayed after
+			static_cache sparks_words;
+			static_cache specks_words;
 		};
 
 		// Reads the tuning. A missing or broken file keeps the defaults and logs why; it never fails the caller.
@@ -158,7 +161,7 @@ namespace hb::client
 
 		// One strike's sparks and specks, additively over the lit world. `depth` holds the stamp's rows at the two
 		// FEET (null = drawn untested); each spark is then cut at its own root's row.
-		void draw(renderer& target, const camera& view, const strike& subject, const static_depth* depth);
+		void draw(renderer& target, const camera& view, strike& subject, const static_depth* depth);
 
 		// --- read-outs for the agent probe ---
 		[[nodiscard]] bool enabled() const
@@ -186,6 +189,14 @@ namespace hb::client
 		{
 			return m_lights_declared;
 		}
+
+#ifdef DEF_CLAUDE_TESTING
+		// where the strikes' draws spent their time since the client started (the cost split, HB-0365)
+		[[nodiscard]] const static_electricity::cost_split& cost() const
+		{
+			return m_arcs.cost();
+		}
+#endif
 
 		void begin_frame_counts()
 		{

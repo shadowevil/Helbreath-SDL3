@@ -68,7 +68,7 @@ namespace hb::client
 
 	void in_game_screen::draw_critical_statics(renderer& target, bool depth_lit_wanted, int depth_view_tile_y)
 	{
-		for (const critical_static::strike& subject : m_critical_static.strikes())
+		for (critical_static::strike& subject : m_critical_static.strikes())
 		{
 			// the rows at the two feet; the effect interpolates each spark's own row between them
 			const static_depth depth{

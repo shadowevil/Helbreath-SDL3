@@ -5,12 +5,19 @@
 #include "camera.h"        // world_point
 #include "renderer.h"      // color, renderer, texture
 
+#include "shared/util/claude_testing.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <random>
 #include <vector>
+
+#ifdef DEF_CLAUDE_TESTING
+#include <chrono>
+#endif
 
 namespace hb::client
 {
@@ -125,17 +132,90 @@ namespace hb::client
 		                                        const static_depth* depth);
 	};
 
-	// Draws static. It owns only what a draw needs not to allocate (the strip texture and one scratch path per web
-	// tier), so one instance serves every body or strike on screen.
+	// ONE EFFECT'S RANDOM WORDS, kept across frames so a frame replays them instead of seeding a generator per
+	// arc (HB-0365: the seeding was most of a strike's cost). Every number an arc rolls comes from the same
+	// mt19937 words as before, so a cached effect draws exactly what an uncached one would. Only a snap (strikes >
+	// 0) keeps one: its steps are bounded, a body's crackle is not.
+	struct static_cache
+	{
+		struct slot_words
+		{
+			std::vector<std::uint32_t> slot;               // the slot's dwell and start
+			std::vector<std::vector<std::uint32_t>> steps; // each strike's shape, by step
+		};
+
+		std::vector<slot_words> slots;
+	};
+
+	// A 32-bit engine with mt19937's range and words: it replays `cache` (when given) and draws the rest from a live
+	// mt19937(seed), appending them to `cache`, so the first frame fills what later frames replay.
+	class static_words
+	{
+	public:
+		using result_type = std::mt19937::result_type;
+
+		static_words(std::uint32_t seed, std::vector<result_type>* cache) : m_seed(seed), m_cache(cache)
+		{
+		}
+
+		[[nodiscard]] static constexpr result_type min()
+		{
+			return std::mt19937::min();
+		}
+
+		[[nodiscard]] static constexpr result_type max()
+		{
+			return std::mt19937::max();
+		}
+
+		result_type operator()();
+
+	private:
+		std::uint32_t m_seed = 0;
+		std::vector<result_type>* m_cache = nullptr; // null: every word is drawn live, nothing kept
+		std::size_t m_next = 0;                      // the next word's place in the stream
+		std::optional<std::mt19937> m_live;          // seeded only once the cache runs out
+	};
+
+	// Draws static. It owns only what a draw needs not to allocate (the strip texture, one scratch path per web
+	// tier and one arc's quads), so one instance serves every body or strike on screen.
 	class static_electricity
 	{
 	public:
 		// One effect's crackle: `seed` keeps effects out of step (an entity id, a strike's own seed), `seconds` its
 		// clock. ADDITIVE, so in_game_screen draws it after the light layer's multiply. Returns the arcs drawn.
+		// `cache` (a snap's, one per seed and spec; null for none) keeps its random words from frame to frame.
 		std::size_t draw(renderer& target, const camera& view, const static_spec& spec, const static_roots& roots,
-		                 std::uint32_t seed, double seconds, double strength);
+		                 std::uint32_t seed, double seconds, double strength, static_cache* cache = nullptr);
+
+#ifdef DEF_CLAUDE_TESTING
+		// Where this instance's draws spent their time, summed since the client started (the agent probe reads it).
+		struct cost_split
+		{
+			std::uint64_t rolls_ns = 0; // seeding the slot and step generators, and the slot's rolls
+			std::uint64_t build_ns = 0; // placing the roots, clipping, building the paths
+			std::uint64_t depth_ns = 0; // the per-arc depth-test binds
+			std::uint64_t quads_ns = 0; // the glow and core quads
+			std::uint64_t draws = 0;    // draw calls (one per effect per frame)
+			std::uint64_t arcs = 0;     // arcs drawn
+		};
+
+		[[nodiscard]] const cost_split& cost() const
+		{
+			return m_cost;
+		}
+#endif
 
 	private:
+		// the cost split's buckets (filled in testing builds only)
+		enum class cost_bucket
+		{
+			rolls,
+			build,
+			depth,
+			quads
+		};
+
 		// arc, branch, twig
 		static constexpr std::size_t tier_count = 3;
 
@@ -161,19 +241,22 @@ namespace hb::client
 		static constexpr double smoothstep_square = 3.0;
 		static constexpr double smoothstep_cube = 2.0;
 
-		[[nodiscard]] static double unit(std::mt19937& rng);
-		[[nodiscard]] static double signed_unit(std::mt19937& rng); // [-1, 1)
+		[[nodiscard]] static double unit(static_words& rng);
+		[[nodiscard]] static double signed_unit(static_words& rng); // [-1, 1)
 		// The bolt style for one palette: no leader and no swell, everything else the record's.
 		[[nodiscard]] static bolt_style style_of(const static_spec& spec, const static_palette& palette);
 		// One arc's root and outward heading, drawn from `rng`; `along` is the root's place on a segment (0..1).
 		// False when a segment's conveyor has the root off the segment (not yet in, or absorbed): skip the arc.
-		[[nodiscard]] static bool place_root(const static_spec& spec, const static_roots& roots, std::mt19937& rng,
-		                       world_point& root, double& heading, double& along);
+		[[nodiscard]] static bool place_root(const static_spec& spec, const static_roots& roots, static_words& rng,
+		                                     world_point& root, double& heading, double& along);
 
-		// Grows and draws the forks of the path held in m_tiers[tier], one tier deeper per fork.
-		void grow(renderer& target, const camera& view, const static_spec& spec, const static_roots& roots,
-		          const bolt_style& style, std::mt19937& rng, std::size_t tier, double heading, double length,
-		          double alpha);
+		// Grows the forks of the path held in m_tiers[tier], one tier deeper per fork, adding their quads to the
+		// arc's own (m_quads), after their parent's.
+		void grow(const camera& view, const static_spec& spec, const static_roots& roots, const bolt_style& style,
+		          static_words& rng, std::size_t tier, double heading, double length, double alpha);
+		// One path's quads, in draw order, added to the arc's own (m_quads).
+		void add_quads(const camera& view, const std::vector<world_point>& path, const bolt_style& style,
+		               double alpha);
 		// The share of an arc's brightness the growing and sweeping fronts leave it at `along`; 1 when neither runs.
 		[[nodiscard]] static double swept_share(const static_roots& roots, double along);
 		// How lit a spark `past_front` beyond a front's dark side is, across an edge `width` soft (a hard one if 0).
@@ -183,8 +266,18 @@ namespace hb::client
 		[[nodiscard]] static double clipped_length(const static_roots& roots, world_point root, double heading,
 		                                           double length);
 
+		// The time since the last lap, charged to `bucket` (testing builds only; nothing otherwise).
+		void lap(cost_bucket bucket);
+
 		std::unique_ptr<texture> m_strip;
 		std::array<std::vector<world_point>, tier_count> m_tiers;
+		// one arc's quads - its path, then its forks, each glow then core, all additive with the one strip - drawn
+		// as one batch: the same quads in the same order one draw each would have made
+		std::vector<tinted_quad> m_quads;
+#ifdef DEF_CLAUDE_TESTING
+		cost_split m_cost;
+		std::chrono::steady_clock::time_point m_lap_start{};
+#endif
 	};
 
 } // namespace hb::client

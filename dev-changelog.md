@@ -51,6 +51,9 @@
 
 **Added**
 - Critical (Alt) strikes flash a field of thin static sparks along the whole attacker-to-target line for every observer, hit or miss: GO / FLASH / FADE (`travel_ms` / `hold_ms` / `fade_ms`, 140/120/140), sparks aimed at and drifting into the target, the fade sweeping from attacker to target, per-tile density (`critical_static`, `in_game_screen_critical_static.cpp`) (HB-0365).
+- The critical-strike static caches each strike's random values instead of re-seeding per spark per frame, and draws each spark (path plus forks) in one batched `draw_quads_additive` call; hash-identical draws, in-game CPU per strike frame 1.23 -> 0.49 ms (Debug), harness Release 523 -> 100 us at 6 tiles (HB-0365).
+- The depth-test light shader uses a bounded pool of 64 render states, so a new light row no longer forces an SDL batch flush (HB-0365).
+- The client's pre-entry fallback critical reach is 3, matching the server default (HB-0367).
 - `data/critical_static.json` in `general.hba` tunes counts, density, intensity, `hot_mix`, spread, drift, taper, front widths, timing and the light (needs a client restart); a `render_strike_static` frame-time section and a `critical_static` probe block (HB-0365).
 - `static_electricity` roots arcs through `static_roots` (the body ellipse, verified draw-identical, or a target-aimed segment field) and `static_spec` gains `strikes` (0 = the body's endless crackle); the static readers moved to shared `tuning_json.{h,cpp}` and the arc cap is 96 (HB-0365).
 - The new-account screen states the password length limit (`account.password_hint`) (HB-0107).

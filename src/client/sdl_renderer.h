@@ -4,6 +4,7 @@
 #include "window.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -13,6 +14,7 @@
 struct SDL_Renderer;
 struct SDL_Texture;
 struct SDL_FRect;
+struct SDL_Vertex;
 // SDL GPU types forward-declared so this header does not pull SDL_gpu.h into every includer.
 struct SDL_GPUDevice;
 struct SDL_GPUShader;
@@ -135,6 +137,8 @@ namespace hb::client
 		               const quad_corners& corner_ys, const color& tint) override;
 		void draw_quad_additive(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                        const quad_corners& corner_ys, const color& tint) override;
+		void draw_quads_additive(const texture& source_texture, const rect& source,
+		                         std::span<const tinted_quad> quads) override;
 		void fill_rect(const rect& area, const color& fill) override;
 
 		// clip and scale scopes
@@ -312,8 +316,8 @@ namespace hb::client
 		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
 		void note_draw_bounds(float x, float y, float width, float height);
 
-		// The warm half of begin_depth_lit: push this light's row and bind the state.
-		[[nodiscard]] bool set_depth_lit_uniforms(float light_row, float row_softness);
+		// The warm half of begin_depth_lit: push this light's row to the pool's `depth_state` and bind it.
+		[[nodiscard]] bool set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness);
 
 		// True when the backend name contains depth_lit_blocked_gpu_driver; logs once the first time.
 		[[nodiscard]] bool depth_lit_backend_blocked() const;
@@ -342,6 +346,10 @@ namespace hb::client
 		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
 		void render_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                 const quad_corners& corner_ys, const color& tint, bool additive);
+		// One quad's four vertices into `out` (render_quad's own: per-vertex tint, UI-scale applied) and its
+		// bounds noted, exactly as render_quad does for a single quad.
+		void quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
+		                   const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out);
 
 		// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 		void apply_ui_present();
@@ -357,10 +365,20 @@ namespace hb::client
 		bool m_probe_failed = false; // tried once and could not; do not retry every frame
 #endif
 
-		// The depth-aware light shader and its state. Outside the testing guard: occlusion is a game feature,
-		// and begin_depth_stamp drops the state wherever it recreates the texture the state binds.
+		// The depth-aware light shader and a bounded POOL of states for it, taken in turn: SDL flushes its queued
+		// draws whenever a state already used in the current batch is given new uniforms, so one state per light
+		// row cost one flush per bind (HB-0365's sparks bind one row each). With a pool, a bind gives its uniforms
+		// to a state the batch has not used yet; past depth_state_pool_size binds in one batch the turn comes back
+		// round to a used state, and SDL's own flush-before-new-uniforms keeps that correct, as before. Outside the
+		// testing guard: occlusion is a game feature, and begin_depth_stamp drops every state wherever it
+		// recreates the texture they bind.
+		static constexpr std::size_t depth_state_pool_size = 64;
 		SDL_GPUShader* m_depth_shader = nullptr;
-		SDL_GPURenderState* m_depth_state = nullptr;
+		std::array<SDL_GPURenderState*, depth_state_pool_size> m_depth_states{};
+		std::size_t m_depth_state_next = 0; // the pool's next turn
+		// draw_quads_additive's vertex and index scratch, kept so a batch never allocates once warm
+		std::vector<SDL_Vertex> m_quad_batch_vertices;
+		std::vector<int> m_quad_batch_indices;
 		SDL_GPUSampler* m_point_sampler = nullptr; // shared by every stamp reader
 		bool m_depth_shader_failed = false; // same one-shot rule as the probe
 		// any custom state bound between a begin and its end (one at a time); present() sweeps a leak

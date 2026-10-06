@@ -624,7 +624,10 @@ namespace hb::client
 	{
 		// GPU objects before the renderer that owns their device: states are renderer-scoped, shaders and
 		// samplers belong to the device
-		destroy_stamp_reader(m_depth_state);
+		for (SDL_GPURenderState*& depth_state : m_depth_states)
+		{
+			destroy_stamp_reader(depth_state);
+		}
 		destroy_stamp_reader(m_walk_state);
 		destroy_stamp_reader(m_smoke_depth_state);
 		if (m_column_state != nullptr)
@@ -964,7 +967,11 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		const std::array readers{&m_depth_state};
+		std::array<SDL_GPURenderState**, depth_state_pool_size> readers{};
+		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
+		{
+			readers[turn] = &m_depth_states[turn];
+		}
 		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
@@ -1248,10 +1255,12 @@ namespace hb::client
 		{
 			return false;
 		}
-		// the warm path, once per emitter per frame: a uniform upload and a bind
-		if (m_depth_state != nullptr)
+		// the next state in turn; the warm path, once per emitter per frame, is a uniform upload and a bind
+		SDL_GPURenderState*& depth_state = m_depth_states[m_depth_state_next];
+		m_depth_state_next = (m_depth_state_next + 1) % depth_state_pool_size;
+		if (depth_state != nullptr)
 		{
-			return set_depth_lit_uniforms(light_row, row_softness);
+			return set_depth_lit_uniforms(depth_state, light_row, row_softness);
 		}
 		// refuse the driver that reports success and drops the draws; latched, below the warm return
 		if (depth_lit_backend_blocked())
@@ -1271,22 +1280,22 @@ namespace hb::client
 			m_depth_shader_failed = true;
 			return false;
 		}
-		m_depth_state = create_render_state(m_depth_shader, m_depth.texture, "depth-aware light");
-		if (m_depth_state == nullptr)
+		depth_state = create_render_state(m_depth_shader, m_depth.texture, "depth-aware light");
+		if (depth_state == nullptr)
 		{
 			m_depth_shader_failed = true;
 			return false;
 		}
-		return set_depth_lit_uniforms(light_row, row_softness);
+		return set_depth_lit_uniforms(depth_state, light_row, row_softness);
 	}
 
-	bool sdl_renderer::set_depth_lit_uniforms(float light_row, float row_softness)
+	bool sdl_renderer::set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness)
 	{
 		// the depth texel size (pixel position -> UV), then this light's row and softness
 		const std::array<float, depth_uniform_floats> params{1.0f / static_cast<float>(m_depth.width),
 		                                                     1.0f / static_cast<float>(m_depth.height), light_row,
 		                                                     row_softness};
-		if (!bind_render_state(m_depth_state, params, "depth-aware light"))
+		if (!bind_render_state(depth_state, params, "depth-aware light"))
 		{
 			m_depth_shader_failed = true;
 			return false;
@@ -2139,13 +2148,23 @@ namespace hb::client
 		const float v0 = static_cast<float>(source.y) / texture_h;
 		const float u1 = static_cast<float>(source.x + source.width) / texture_w;
 		const float v1 = static_cast<float>(source.y + source.height) / texture_h;
-		const SDL_FColor vertex_color{
-			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
-			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
-		// corners arrive TL, TR, BR, BL; an active UI-scale scope transforms each about its pivot
+		// corners arrive TL, TR, BR, BL
 		const quad_corners corner_us{u0, u1, u1, u0};
 		const quad_corners corner_vs{v0, v0, v1, v1};
 		std::array<SDL_Vertex, quad_corner_count> vertices{};
+		quad_vertices(corner_xs, corner_ys, tint, corner_us, corner_vs, vertices.data());
+		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
+		                   quad_index_count);
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+	}
+
+	void sdl_renderer::quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
+	                                 const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out)
+	{
+		const SDL_FColor vertex_color{
+			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
+			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
+		// an active UI-scale scope transforms each corner about its pivot
 		for (std::size_t corner = 0; corner < quad_corner_count; ++corner)
 		{
 			float x = corner_xs[corner];
@@ -2153,17 +2172,55 @@ namespace hb::client
 			float unused_w = 0.0f;
 			float unused_h = 0.0f;
 			apply_ui_scale(x, y, unused_w, unused_h);
-			vertices[corner].position = SDL_FPoint{x, y};
-			vertices[corner].color = vertex_color;
-			vertices[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
+			out[corner].position = SDL_FPoint{x, y};
+			out[corner].color = vertex_color;
+			out[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
 		}
-		const auto [min_x, max_x] = std::ranges::minmax(
-			{vertices[0].position.x, vertices[1].position.x, vertices[2].position.x, vertices[3].position.x});
-		const auto [min_y, max_y] = std::ranges::minmax(
-			{vertices[0].position.y, vertices[1].position.y, vertices[2].position.y, vertices[3].position.y});
+		const auto [min_x, max_x] =
+			std::ranges::minmax({out[0].position.x, out[1].position.x, out[2].position.x, out[3].position.x});
+		const auto [min_y, max_y] =
+			std::ranges::minmax({out[0].position.y, out[1].position.y, out[2].position.y, out[3].position.y});
 		note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
-		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
-		                   quad_index_count);
+	}
+
+	void sdl_renderer::draw_quads_additive(const texture& source_texture, const rect& source,
+	                                       std::span<const tinted_quad> quads)
+	{
+		if (quads.empty())
+		{
+			return;
+		}
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		float texture_w = 0.0f;
+		float texture_h = 0.0f;
+		if (!SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f || texture_h <= 0.0f)
+		{
+			return;
+		}
+		const float u0 = static_cast<float>(source.x) / texture_w;
+		const float v0 = static_cast<float>(source.y) / texture_h;
+		const float u1 = static_cast<float>(source.x + source.width) / texture_w;
+		const float v1 = static_cast<float>(source.y + source.height) / texture_h;
+		const quad_corners corner_us{u0, u1, u1, u0};
+		const quad_corners corner_vs{v0, v0, v1, v1};
+		// every quad's own four vertices and its own two triangles, in order: one quad per draw, batched
+		m_quad_batch_vertices.resize(quads.size() * quad_corner_count);
+		m_quad_batch_indices.resize(quads.size() * quad_index_count);
+		for (std::size_t index = 0; index < quads.size(); ++index)
+		{
+			const tinted_quad& quad = quads[index];
+			const std::size_t first_vertex = index * quad_corner_count;
+			quad_vertices(quad.xs, quad.ys, quad.tint, corner_us, corner_vs, &m_quad_batch_vertices[first_vertex]);
+			for (std::size_t corner = 0; corner < quad_indices.size(); ++corner)
+			{
+				m_quad_batch_indices[index * quad_index_count + corner] =
+					static_cast<int>(first_vertex) + quad_indices[corner];
+			}
+		}
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
+		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
+		                   static_cast<int>(m_quad_batch_indices.size()));
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 

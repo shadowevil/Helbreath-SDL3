@@ -5,12 +5,58 @@
 
 namespace hb::client
 {
-	double static_electricity::unit(std::mt19937& rng)
+	void static_electricity::lap([[maybe_unused]] cost_bucket bucket)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		const auto now = std::chrono::steady_clock::now();
+		const auto spent =
+			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now - m_lap_start).count());
+		m_lap_start = now;
+		switch (bucket)
+		{
+		case cost_bucket::rolls:
+			m_cost.rolls_ns += spent;
+			break;
+		case cost_bucket::build:
+			m_cost.build_ns += spent;
+			break;
+		case cost_bucket::depth:
+			m_cost.depth_ns += spent;
+			break;
+		case cost_bucket::quads:
+			m_cost.quads_ns += spent;
+			break;
+		}
+#endif
+	}
+
+	static_words::result_type static_words::operator()()
+	{
+		if (m_cache != nullptr && m_next < m_cache->size())
+		{
+			return (*m_cache)[m_next++];
+		}
+		if (!m_live.has_value())
+		{
+			// seeded only now, and wound on past the words already replayed: the stream continues unbroken
+			m_live.emplace(m_seed);
+			m_live->discard(m_next);
+		}
+		const result_type word = (*m_live)();
+		if (m_cache != nullptr)
+		{
+			m_cache->push_back(word);
+		}
+		++m_next;
+		return word;
+	}
+
+	double static_electricity::unit(static_words& rng)
 	{
 		return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
 	}
 
-	double static_electricity::signed_unit(std::mt19937& rng)
+	double static_electricity::signed_unit(static_words& rng)
 	{
 		return unit(rng) * 2.0 - 1.0;
 	}
@@ -99,7 +145,7 @@ namespace hb::client
 		return reach;
 	}
 
-	bool static_electricity::place_root(const static_spec& spec, const static_roots& roots, std::mt19937& rng,
+	bool static_electricity::place_root(const static_spec& spec, const static_roots& roots, static_words& rng,
 	                                    world_point& root, double& heading, double& along)
 	{
 		if (roots.shape == static_root_shape::ellipse)
@@ -142,7 +188,7 @@ namespace hb::client
 
 	std::size_t static_electricity::draw(renderer& target, const camera& view, const static_spec& spec,
 	                                     const static_roots& roots, std::uint32_t seed, double seconds,
-	                                     double strength)
+	                                     double strength, static_cache* cache)
 	{
 		std::size_t drawn = 0;
 		if (strength <= 0.0 || roots.scale <= 0.0 || spec.arcs <= 0 || spec.intensity == 0 || spec.duty <= 0.0)
@@ -157,20 +203,32 @@ namespace hb::client
 				return drawn;
 			}
 		}
+#ifdef DEF_CLAUDE_TESTING
+		++m_cost.draws;
+		m_lap_start = std::chrono::steady_clock::now();
+#endif
 		const bolt_style primary = style_of(spec, spec.primary);
 		const bolt_style accent = style_of(spec, spec.accent);
 		const double peak = std::clamp(strength, 0.0, 1.0) * static_cast<double>(spec.intensity) / channel_max;
+		const bool snap = spec.strikes > 0;
+		// only a snap's words are kept: its steps stop at `strikes`, a body's crackle steps on for ever
+		static_cache* const kept = snap ? cache : nullptr;
+		if (kept != nullptr && kept->slots.size() < static_cast<std::size_t>(spec.arcs))
+		{
+			kept->slots.resize(static_cast<std::size_t>(spec.arcs));
+		}
 		for (int slot = 0; slot < spec.arcs; ++slot)
 		{
+			static_cache::slot_words* const slot_kept =
+				kept != nullptr ? &kept->slots[static_cast<std::size_t>(slot)] : nullptr;
 			// the slot's own dwell and start, rolled from the body and slot alone so it holds for the body's life
 			const std::uint32_t slot_seed =
 				(seed * seed_mix) ^ ((static_cast<std::uint32_t>(slot) + 1u) * slot_salt);
-			std::mt19937 slot_rng(slot_seed);
+			static_words slot_rng(slot_seed, slot_kept != nullptr ? &slot_kept->slot : nullptr);
 			const double dwell = std::max(min_dwell_seconds,
 			                              spec.flicker_seconds * (1.0 + signed_unit(slot_rng) * spec.flicker_spread));
 			// out of step forever over a body; a limited snap strikes every slot together at its start
 			const double phase = unit(slot_rng);
-			const bool snap = spec.strikes > 0;
 			const double clock = seconds / dwell + (snap ? 0.0 : phase);
 			const double last_step = static_cast<double>(spec.strikes - 1);
 			// a snap's last strike holds, lit, until its owner ends the effect
@@ -182,7 +240,17 @@ namespace hb::client
 				continue; // dark for the rest of this dwell
 			}
 			// this dwell's shape, rolled from the step, so a lit arc holds still until the next dwell strikes anew
-			std::mt19937 rng(slot_seed ^ (static_cast<std::uint32_t>(static_cast<std::int64_t>(step)) * seed_mix));
+			const std::int64_t step_index = static_cast<std::int64_t>(step);
+			std::vector<std::uint32_t>* step_kept = nullptr;
+			if (slot_kept != nullptr)
+			{
+				if (slot_kept->steps.size() < static_cast<std::size_t>(spec.strikes))
+				{
+					slot_kept->steps.resize(static_cast<std::size_t>(spec.strikes));
+				}
+				step_kept = &slot_kept->steps[static_cast<std::size_t>(step_index)];
+			}
+			static_words rng(slot_seed ^ (static_cast<std::uint32_t>(step_index) * seed_mix), step_kept);
 			if (unit(rng) < spec.skip_chance)
 			{
 				continue;
@@ -194,8 +262,10 @@ namespace hb::client
 			world_point root{};
 			double heading = 0.0;
 			double along = 0.0;
+			lap(cost_bucket::rolls);
 			if (!place_root(spec, roots, rng, root, heading, along))
 			{
+				lap(cost_bucket::build);
 				continue;
 			}
 			// the growing front has not reached this spark yet, or the sweeping fade has passed it: nothing to draw
@@ -208,25 +278,43 @@ namespace hb::client
 				clipped_length(roots, root, heading, roots.scale * spec.reach * (1.0 - spec.reach_spread * unit(rng)));
 			const world_point tip{root.x + std::cos(heading) * length, root.y + std::sin(heading) * length};
 			build_bolt_path(m_tiers[0], root, tip, spec.splits, length * spec.wander, spec.roughness, rng);
+			lap(cost_bucket::build);
 			// a segment's arc is cut at its own root's row; an ellipse's caller brackets the whole body at the foot
 			const bool depth_tested =
 				roots.depth != nullptr &&
 				target.begin_depth_lit(std::lerp(roots.depth->row_from, roots.depth->row_to, static_cast<float>(along)),
 				                       roots.depth->softness);
-			draw_bolt_path(target, *m_strip, view, m_tiers[0], style, lit_alpha, fully_lit);
-			grow(target, view, spec, roots, style, rng, 0, heading, length, lit_alpha);
+			lap(cost_bucket::depth);
+			m_quads.clear();
+			add_quads(view, m_tiers[0], style, lit_alpha);
+			lap(cost_bucket::quads);
+			grow(view, spec, roots, style, rng, 0, heading, length, lit_alpha);
+			target.draw_quads_additive(*m_strip, bolt_strip_source, m_quads);
+			lap(cost_bucket::quads);
 			if (depth_tested)
 			{
 				target.end_depth_lit();
 			}
+			lap(cost_bucket::depth);
 			++drawn;
 		}
+#ifdef DEF_CLAUDE_TESTING
+		m_cost.arcs += drawn;
+#endif
 		return drawn;
 	}
 
-	void static_electricity::grow(renderer& target, const camera& view, const static_spec& spec,
-	                              const static_roots& roots, const bolt_style& style, std::mt19937& rng,
-	                              std::size_t tier, double heading, double length, double alpha)
+	void static_electricity::add_quads(const camera& view, const std::vector<world_point>& path,
+	                                   const bolt_style& style, double alpha)
+	{
+		for_each_bolt_quad(view, path, style, alpha, fully_lit,
+		                   [this](const quad_corners& xs, const quad_corners& ys, const color& tint)
+		                   { m_quads.push_back(tinted_quad{xs, ys, tint}); });
+	}
+
+	void static_electricity::grow(const camera& view, const static_spec& spec, const static_roots& roots,
+	                              const bolt_style& style, static_words& rng, std::size_t tier, double heading,
+	                              double length, double alpha)
 	{
 		const int forks = tier == 0 ? spec.branches : (tier == 1 ? spec.twigs : 0);
 		if (forks <= 0 || tier + 1 >= tier_count)
@@ -256,8 +344,10 @@ namespace hb::client
 			                      root.y + std::sin(fork_heading) * fork_length};
 			build_bolt_path(m_tiers[tier + 1], root, tip, fork_splits, fork_length * spec.wander, spec.roughness,
 			                rng);
-			draw_bolt_path(target, *m_strip, view, m_tiers[tier + 1], style, fork_alpha, fully_lit);
-			grow(target, view, spec, roots, style, rng, tier + 1, fork_heading, fork_length, fork_alpha);
+			lap(cost_bucket::build);
+			add_quads(view, m_tiers[tier + 1], style, fork_alpha);
+			lap(cost_bucket::quads);
+			grow(view, spec, roots, style, rng, tier + 1, fork_heading, fork_length, fork_alpha);
 		}
 	}
 

@@ -1663,7 +1663,7 @@ namespace hb::client
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_defense_k = 60;
 		static constexpr int placeholder_defense_cap_per_mille = 800;
-		static constexpr int placeholder_crit_attack_range = 2;
+		static constexpr int placeholder_crit_attack_range = 3;
 		struct stat_state
 		{
 			std::array<int, hb::shared::net::character_stat_count> attributes{}; // str, vit, dex, int, mag, spi, agi

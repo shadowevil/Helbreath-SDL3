@@ -294,6 +294,15 @@ namespace hb::client
 		                            {"arcs_drawn", m_critical_static.arcs_drawn()},
 		                            {"specks_drawn", m_critical_static.specks_drawn()},
 		                            {"lights", m_critical_static.lights_declared()}};
+		// and where their draws spent their time since the client started, in microseconds
+		constexpr std::uint64_t nanoseconds_per_microsecond = 1000;
+		const static_electricity::cost_split& strike_cost = m_critical_static.cost();
+		probe["critical_static"]["cost_us"] = {{"rolls", strike_cost.rolls_ns / nanoseconds_per_microsecond},
+		                                       {"build", strike_cost.build_ns / nanoseconds_per_microsecond},
+		                                       {"depth", strike_cost.depth_ns / nanoseconds_per_microsecond},
+		                                       {"quads", strike_cost.quads_ns / nanoseconds_per_microsecond},
+		                                       {"draws", strike_cost.draws},
+		                                       {"arcs", strike_cost.arcs}};
 		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
 		// TRUE means protected (4.58).
 		probe["safe_attack"] = melee_safe_attack_armed();

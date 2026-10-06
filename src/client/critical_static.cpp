@@ -253,7 +253,7 @@ namespace hb::client
 		}
 	}
 
-	void critical_static::draw(renderer& target, const camera& view, const strike& subject,
+	void critical_static::draw(renderer& target, const camera& view, strike& subject,
 	                           const static_depth* depth)
 	{
 		if (!m_tuning.enabled || subject.delay_seconds > 0.0)
@@ -313,13 +313,14 @@ namespace hb::client
 		sparks.arcs = static_cast<int>(
 			std::ceil(arcs_for(m_tuning.spark_density, field_tiles, m_tuning.arcs.arcs) * seeded_share));
 		field.spread = m_tuning.arc_spread_tiles * tile;
-		m_arcs_drawn += m_arcs.draw(target, view, sparks, field, subject.seed, subject.age_seconds, full_strength);
+		m_arcs_drawn += m_arcs.draw(target, view, sparks, field, subject.seed, subject.age_seconds, full_strength,
+		                            &subject.sparks_words);
 		static_spec specks = m_tuning.specks;
 		specks.arcs = static_cast<int>(
 			std::ceil(arcs_for(m_tuning.speck_density, field_tiles, m_tuning.specks.arcs) * seeded_share));
 		field.spread = m_tuning.speck_spread_tiles * tile;
 		m_specks_drawn += m_arcs.draw(target, view, specks, field, subject.seed ^ speck_salt, subject.age_seconds,
-		                              full_strength);
+		                              full_strength, &subject.specks_words);
 	}
 
 } // namespace hb::client
