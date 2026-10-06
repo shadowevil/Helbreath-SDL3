@@ -132,7 +132,8 @@ namespace hb::client
 		return true;
 	}
 
-	bool sprite::draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y)
+	bool sprite::draw_sharp_tiled(renderer& target, std::size_t frame_index, const rect& dest, int step_x, int step_y,
+	                              const color& tint)
 	{
 		if (m_resampler == nullptr)
 		{
@@ -180,7 +181,7 @@ namespace hb::client
 			for (int tx = area.x; tx < right; tx += tile.width)
 			{
 				const int w = std::min(tile.width, right - tx); // the last tile is cut, not squeezed
-				target.draw_at_pixels(*resampled, rect{0, 0, w, h}, rect{tx, ty, w, h}, untinted_color,
+				target.draw_at_pixels(*resampled, rect{0, 0, w, h}, rect{tx, ty, w, h}, tint,
 				                      pixel_blend::alpha, 0.0);
 			}
 		}
@@ -299,7 +300,7 @@ namespace hb::client
 		target.end_overlay();
 	}
 
-	void sprite::draw_tiled(renderer& target, std::size_t frame_index, const rect& dest)
+	void sprite::draw_tiled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint)
 	{
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
 		if (frame == nullptr || dest.width <= 0 || dest.height <= 0 || frame->width <= 0 || frame->height <= 0)
@@ -309,7 +310,7 @@ namespace hb::client
 		const rect source{frame->x, frame->y, frame->width, frame->height};
 		const int step_x = frame->logical_width(); // the LOGICAL tile size (== atlas size for legacy frames)
 		const int step_y = frame->logical_height();
-		if (draw_sharp_tiled(target, frame_index, dest, step_x, step_y))
+		if (draw_sharp_tiled(target, frame_index, dest, step_x, step_y, tint))
 		{
 			return;
 		}
@@ -322,13 +323,12 @@ namespace hb::client
 			{
 				if (unity)
 				{
-					target.draw(*m_sheet, source, tx, ty); // 1:1 (legacy / hd_scale 1)
+					target.draw_tinted(*m_sheet, source, tx, ty, tint); // 1:1 (legacy / hd_scale 1)
 					continue;
 				}
 				// HD atlas: each tile samples the dense source into a design-sized, window-snapped dest
 				target.draw_tinted_scaled(*m_sheet, source, static_cast<float>(tx), static_cast<float>(ty),
-				                          static_cast<float>(step_x), static_cast<float>(step_y),
-				                          untinted_color, true);
+				                          static_cast<float>(step_x), static_cast<float>(step_y), tint, true);
 			}
 		}
 		target.pop_clip();

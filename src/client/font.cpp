@@ -457,6 +457,24 @@ namespace hb::client
 		           m_ttf_label, pixel_height, device_scale, m_line_height);
 	}
 
+	float font::run_font_to_window(const renderer& target, float scale) const
+	{
+		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f; // dialog scale (1 = none)
+		// window px per logical FONT unit. While a UI scale is active, round the font's pixel HEIGHT to the nearest
+		// half/whole window pixel and scale the whole run to match, so the rendered size is a clean value.
+		float font_to_window = scale * target.logical_scale() * ui;
+		if (ui != 1.0f && m_pixel_height > 0.0f)
+		{
+			const float natural_height = m_pixel_height * font_to_window; // the font's height in window px
+			if (natural_height > 0.0f)
+			{
+				const float snapped_height = std::round(natural_height * 2.0f) / 2.0f; // nearest half/whole window px
+				font_to_window *= snapped_height / natural_height;
+			}
+		}
+		return font_to_window;
+	}
+
 	void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
 	                          const color& text_color, bool additive)
 	{
@@ -472,18 +490,7 @@ namespace hb::client
 		// the text top-left in window px (the caller's logical origin through the dialog scale + presentation)
 		const float origin_window_x = (pivot_x + (x - pivot_x) * ui) * present;
 		const float origin_window_y = (pivot_y + (y - pivot_y) * ui) * present;
-		// window px per logical FONT unit. While a UI scale is active, round the font's pixel HEIGHT to the nearest
-		// half/whole window pixel and scale the whole run to match, so the rendered size is a clean value.
-		float font_to_window = scale * to_window;
-		if (ui != 1.0f && m_pixel_height > 0.0f)
-		{
-			const float natural_height = m_pixel_height * font_to_window; // the font's height in window px
-			if (natural_height > 0.0f)
-			{
-				const float snapped_height = std::round(natural_height * 2.0f) / 2.0f; // nearest half/whole window px
-				font_to_window *= snapped_height / natural_height;
-			}
-		}
+		const float font_to_window = run_font_to_window(target, scale);
 		// inverse map: window -> the logical dest apply_ui_scale turns back into that exact window position
 		const auto to_logical = [&](float window_position, float pivot)
 		{
@@ -526,6 +533,36 @@ namespace hb::client
 			}
 			pen_window += current->advance * font_to_window;
 		}
+	}
+
+	void font::draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color)
+	{
+		// atlas pixels per logical font unit: offsets and advances are logical, sources are atlas pixels
+		const float to_pixels = m_atlas_scale;
+		const float baseline = static_cast<float>(y) + std::round(m_ascent * to_pixels);
+		float pen = static_cast<float>(x);
+		for (const char character : text)
+		{
+			const glyph* current = find_glyph(character);
+			if (current == nullptr)
+			{
+				continue;
+			}
+			if (current->source.width > 0)
+			{
+				const float glyph_x = std::round(pen + current->x_offset * to_pixels);
+				const float glyph_y = std::round(baseline + current->y_offset * to_pixels);
+				target.draw_tinted_scaled(*m_atlas, current->source, glyph_x, glyph_y,
+				                          static_cast<float>(current->source.width),
+				                          static_cast<float>(current->source.height), text_color);
+			}
+			pen += current->advance * to_pixels;
+		}
+	}
+
+	int font::line_height_pixels() const
+	{
+		return static_cast<int>(std::lround(static_cast<float>(m_line_height) * m_atlas_scale));
 	}
 
 	void font::draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color)
@@ -597,7 +634,7 @@ namespace hb::client
 		                          [this](std::string_view candidate) { return measure_text(candidate); });
 	}
 
-	int font::measure_text(std::string_view text) const
+	float font::run_advance(std::string_view text) const
 	{
 		float width = 0.0f;
 		for (const char character : text)
@@ -607,7 +644,23 @@ namespace hb::client
 				width += current->advance;
 			}
 		}
-		return static_cast<int>(std::ceil(width));
+		return width;
+	}
+
+	int font::measure_text(std::string_view text) const
+	{
+		return static_cast<int>(std::ceil(run_advance(text)));
+	}
+
+	int font::measure_text_drawn(const renderer& target, std::string_view text) const
+	{
+		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f;
+		const float to_window = target.logical_scale() * ui; // window px per logical (UI) px
+		if (to_window <= 0.0f)
+		{
+			return measure_text(text);
+		}
+		return static_cast<int>(std::ceil(run_advance(text) * run_font_to_window(target, 1.0f) / to_window));
 	}
 
 	void font::draw_text_centered(renderer& target, std::string_view text, int left, int width, int y,

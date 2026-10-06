@@ -15,6 +15,7 @@
 #include <numeric> // std::gcd (the aspect-ratio label reduces w:h)
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client::settings_catalog
@@ -77,31 +78,59 @@ namespace hb::client::settings_catalog
 			return best;
 		}
 
+		// a dropdown pick written back as its preset; an index outside the table leaves the field as it was
+		template <std::size_t N>
+		void assign_preset(const std::array<float, N>& table, setting_value chosen, float& field)
+		{
+			const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
+			if (index < table.size())
+			{
+				field = table[index];
+			}
+		}
+
+		// the shadow-style binding, shared by the Graphics row and its Debug-tab twin
+		setting_value read_shadow(const settings_bundle& values)
+		{
+			return setting_value::from_index(static_cast<int>(values.graphics.shadow));
+		}
+
+		void write_shadow(settings_bundle& values, setting_value chosen)
+		{
+			values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
+		}
+
 		// --- runtime option lists: the display values the surface hands in, as option text ----------------
 
-		// e.g. "1920 x 1080 (16:9)": the aspect tag names the common ratios, else the reduced w:h. The 16:10 and
-		// 21:9 tests can never match a gcd-reduced pair (HB-0184)
+		// the ratios displays are sold by, as w:h; a mode within aspect_tag_tolerance of one takes its name, so
+		// 1920x1200 reads 16:10, 2560x1080 (64:27), 3440x1440 (43:18) and 3840x1600 (12:5) read 21:9, 1366x768 reads 16:9
+		constexpr std::array<std::pair<int, int>, 6> aspect_tags{
+			{{4, 3}, {5, 4}, {3, 2}, {16, 10}, {16, 9}, {21, 9}}};
+		// relative width/height slack: wide enough for the 21:9 family (12:5 is 2.9% off), narrow enough to keep
+		// neighbours apart (16:10 and 5:3 differ by 4.2%)
+		constexpr double aspect_tag_tolerance = 0.03;
+
+		// e.g. "1920 x 1080 (16:9)": the nearest named ratio within tolerance, else the reduced w:h
 		std::string resolution_label(int width, int height)
 		{
 			const int divisor = std::max(1, std::gcd(width, height));
-			const int ratio_w = width / divisor;
-			const int ratio_h = height / divisor;
-			std::string tag;
-			if (ratio_w == 4 && ratio_h == 3)
-				tag = "4:3";
-			else if (ratio_w == 16 && ratio_h == 9)
-				tag = "16:9";
-			else if (ratio_w == 16 && ratio_h == 10)
-				tag = "16:10";
-			else if (ratio_w == 5 && ratio_h == 4)
-				tag = "5:4";
-			else if (ratio_w == 3 && ratio_h == 2)
-				tag = "3:2";
-			else if (ratio_w == 21 && ratio_h == 9)
-				tag = "21:9";
-			else
-				tag = std::to_string(ratio_w) + ":" + std::to_string(ratio_h);
-			return std::to_string(width) + " x " + std::to_string(height) + " (" + tag + ")";
+			std::string tag = std::format("{}:{}", width / divisor, height / divisor);
+			if (height > 0)
+			{
+				const double aspect = static_cast<double>(width) / static_cast<double>(height);
+				double best_error = aspect_tag_tolerance;
+				for (const auto& [tag_w, tag_h] : aspect_tags)
+				{
+					const double tag_aspect = static_cast<double>(tag_w) / static_cast<double>(tag_h);
+					const double error = std::abs(aspect - tag_aspect) / tag_aspect;
+					if (error <= best_error)
+					{
+						best_error = error;
+						tag = std::format("{}:{}", tag_w, tag_h);
+					}
+				}
+			}
+			return std::vformat(lang::get("settings.value_resolution_ratio"), std::make_format_args(width, height, tag));
 		}
 
 		std::vector<std::string> resolution_option_texts(const runtime_options& display)
@@ -217,11 +246,7 @@ namespace hb::client::settings_catalog
 				 return setting_value::from_index(nearest_index_float(ui_scale_presets, values.graphics.ui_scale));
 			 },
 			 [](settings_bundle& values, setting_value chosen) {
-				 const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
-				 if (index < ui_scale_presets.size())
-				 {
-					 values.graphics.ui_scale = ui_scale_presets[index];
-				 }
+				 assign_preset(ui_scale_presets, chosen, values.graphics.ui_scale);
 			 },
 			 ui_scale_change, nullptr, true},
 
@@ -245,11 +270,7 @@ namespace hb::client::settings_catalog
 			 live_graphics},
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.shadow)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
-			 },
-			 live_graphics},
+			 read_shadow, write_shadow, live_graphics},
 
 			// read live by the world draw; the re-apply here is what persists it
 			{setting_id::tree_sway, kind::toggle, "settings.row_tree_sway", "settings.hint_tree_sway",
@@ -387,21 +408,13 @@ namespace hb::client::settings_catalog
 			 session_only},
 			// the SAME setting as the Graphics row, repeated for a side-by-side, with that row's binding and applies
 			{setting_id::debug_shadow, kind::dropdown, "settings.row_debug_shadow", "settings.hint_debug_shadow", {},
-			 [](const settings_bundle& values) { return setting_value::from_index(static_cast<int>(values.graphics.shadow)); },
-			 [](settings_bundle& values, setting_value chosen) {
-				 values.graphics.shadow = static_cast<shadow_mode>(chosen.as_index());
-			 },
-			 live_graphics},
+			 read_shadow, write_shadow, live_graphics},
 			{setting_id::debug_zoom, kind::dropdown, "settings.row_debug_zoom", "settings.hint_debug_zoom", {},
 			 [](const settings_bundle& values) {
 				 return setting_value::from_index(nearest_index_float(camera_zoom_presets, values.game.debug_camera_zoom));
 			 },
 			 [](settings_bundle& values, setting_value chosen) {
-				 const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
-				 if (index < camera_zoom_presets.size())
-				 {
-					 values.game.debug_camera_zoom = camera_zoom_presets[index];
-				 }
+				 assign_preset(camera_zoom_presets, chosen, values.game.debug_camera_zoom);
 			 },
 			 session_only},
 			{setting_id::debug_minimap, kind::dropdown, "settings.row_debug_minimap", "settings.hint_debug_minimap", {},
@@ -516,20 +529,32 @@ namespace hb::client::settings_catalog
 
 		switch (which)
 		{
-		case setting_id::window_mode: return window_mode_options;
-		case setting_id::aspect_ratio: return aspect_options;
-		case setting_id::shadows: return shadow_options;
-		case setting_id::ui_scale: return ui_scale_options;
-		case setting_id::stat_format: return stat_format_options;
-		case setting_id::exp_format: return exp_format_options;
-		case setting_id::fps_readout: return fps_readout_options;
-		case setting_id::ground_names: return ground_names_options;
+		case setting_id::window_mode:
+			return window_mode_options;
+		case setting_id::aspect_ratio:
+			return aspect_options;
+		case setting_id::shadows:
+			return shadow_options;
+		case setting_id::ui_scale:
+			return ui_scale_options;
+		case setting_id::stat_format:
+			return stat_format_options;
+		case setting_id::exp_format:
+			return exp_format_options;
+		case setting_id::fps_readout:
+			return fps_readout_options;
+		case setting_id::ground_names:
+			return ground_names_options;
 #ifdef DEF_CLAUDE_TESTING
-		case setting_id::debug_shadow: return shadow_options; // the Graphics row's setting, so its list
-		case setting_id::debug_zoom: return debug_zoom_options;
-		case setting_id::debug_minimap: return debug_minimap_options;
+		case setting_id::debug_shadow:
+			return shadow_options; // the Graphics row's setting, so its list
+		case setting_id::debug_zoom:
+			return debug_zoom_options;
+		case setting_id::debug_minimap:
+			return debug_minimap_options;
 #endif
-		default: return {}; // not a dropdown, or a list the display supplies at runtime
+		default:
+			return {}; // not a dropdown, or a list the display supplies at runtime
 		}
 	}
 
@@ -551,12 +576,18 @@ namespace hb::client::settings_catalog
 	{
 		switch (which)
 		{
-		case category::system: return "settings.tab_system";
-		case category::graphics: return "settings.tab_graphics";
-		case category::game: return "settings.tab_game";
-		case category::sound: return "settings.tab_sound";
-		case category::debug: return "settings.tab_debug";
-		default: return {};
+		case category::system:
+			return "settings.tab_system";
+		case category::graphics:
+			return "settings.tab_graphics";
+		case category::game:
+			return "settings.tab_game";
+		case category::sound:
+			return "settings.tab_sound";
+		case category::debug:
+			return "settings.tab_debug";
+		default:
+			return {};
 		}
 	}
 

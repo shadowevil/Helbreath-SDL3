@@ -56,6 +56,8 @@
     <ClCompile Include="agent_bridge.cpp" />
     <ClCompile Include="agent_journal.cpp" />
     <ClCompile Include="frame_timing.cpp" />
+    <ClCompile Include="packet_journal.cpp" />
+    <ClCompile Include="process_memory.cpp" />
     <ClCompile Include="ambient_director.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
@@ -103,6 +105,7 @@
     <ClCompile Include="player_renderer.cpp" />
     <ClCompile Include="font.cpp" />
     <ClCompile Include="font_cache.cpp" />
+    <ClCompile Include="client_config.cpp" />
     <ClCompile Include="game_settings.cpp" />
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
@@ -119,9 +122,12 @@
     <ClCompile Include="spell_player.cpp" />
     <ClCompile Include="bolt_geometry.cpp" />
     <ClCompile Include="static_electricity.cpp" />
+    <ClCompile Include="critical_static.cpp" />
+    <ClCompile Include="tuning_json.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
+    <ClCompile Include="version_stamp.cpp" />
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
@@ -130,6 +136,26 @@
     <ClCompile Include="helbreath_game.cpp" />
     <ClCompile Include="light_emitters.cpp" />
     <ClCompile Include="in_game_screen.cpp" />
+    <ClCompile Include="in_game_screen_agent.cpp" />
+    <ClCompile Include="in_game_screen_audio.cpp" />
+    <ClCompile Include="in_game_screen_debug_overlays.cpp" />
+    <ClCompile Include="in_game_screen_dialogs.cpp" />
+    <ClCompile Include="in_game_screen_hud.cpp" />
+    <ClCompile Include="in_game_screen_input.cpp" />
+    <ClCompile Include="in_game_screen_interaction.cpp" />
+    <ClCompile Include="in_game_screen_items.cpp" />
+    <ClCompile Include="in_game_screen_lighting.cpp" />
+    <ClCompile Include="in_game_screen_movement.cpp" />
+    <ClCompile Include="in_game_screen_network.cpp" />
+    <ClCompile Include="in_game_screen_objects.cpp" />
+    <ClCompile Include="in_game_screen_occlusion.cpp" />
+    <ClCompile Include="in_game_screen_overlays.cpp" />
+    <ClCompile Include="in_game_screen_shop.cpp" />
+    <ClCompile Include="in_game_screen_spell_book.cpp" />
+    <ClCompile Include="in_game_screen_spells.cpp" />
+    <ClCompile Include="in_game_screen_status_visuals.cpp" />
+    <ClCompile Include="in_game_screen_critical_static.cpp" />
+    <ClCompile Include="in_game_screen_world_draw.cpp" />
     <ClCompile Include="loading_screen.cpp" />
     <ClCompile Include="login_screen.cpp" />
     <ClCompile Include="main.cpp" />
@@ -170,6 +196,7 @@
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
+    <ClCompile Include="teleport_smoke.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
@@ -193,12 +220,15 @@
     <ClInclude Include="agent_bridge.h" />
     <ClInclude Include="agent_journal.h" />
     <ClInclude Include="frame_timing.h" />
+    <ClInclude Include="packet_journal.h" />
+    <ClInclude Include="process_memory.h" />
     <ClInclude Include="agent_widget.h" />
     <ClInclude Include="ambient_director.h" />
     <ClInclude Include="angles.h" />
     <ClInclude Include="application.h" />
     <ClInclude Include="asset_archives.h" />
     <ClInclude Include="camera.h" />
+    <ClInclude Include="cover_fit.h" />
     <ClInclude Include="character_create_screen.h" />
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />
@@ -244,9 +274,12 @@
     <ClInclude Include="spell_player.h" />
     <ClInclude Include="bolt_geometry.h" />
     <ClInclude Include="static_electricity.h" />
+    <ClInclude Include="critical_static.h" />
+    <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />
+    <ClInclude Include="version_stamp.h" />
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
@@ -272,6 +305,7 @@
     <ClInclude Include="font.h" />
     <ClInclude Include="font_cache.h" />
     <ClInclude Include="game.h" />
+    <ClInclude Include="client_config.h" />
     <ClInclude Include="game_settings.h" />
     <ClInclude Include="graphics_settings.h" />
     <ClInclude Include="helbreath_game.h" />
@@ -280,6 +314,7 @@
     <ClInclude Include="light_emitters.h" />
     <ClInclude Include="light_field.h" />
     <ClInclude Include="light_shaders.h" />
+    <ClInclude Include="smoke_shader.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
@@ -315,6 +350,7 @@
     <ClInclude Include="tile_sheet_cache.h" />
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
+    <ClInclude Include="teleport_smoke.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />

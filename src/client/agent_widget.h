@@ -6,6 +6,7 @@
 
 #include "renderer.h" // rect
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -80,6 +81,46 @@ namespace hb::client
 		rect bounds{};
 		bool enabled = true; // false = drawn but inert; still reported, since "dead" and "missing" differ
 		std::optional<std::string> value; // only where the widget carries one, so "" never means "none"
+		// the owner of what a click at the widget's centre reaches first when that is NOT this widget's own surface
+		// (another window over it, a modal, the action bar); empty = the click lands on it (HB-0122)
+		std::string covered_by;
+		// false = laid out but scrolled out of the window's viewport: a click at it would not reach it (HB-0158)
+		bool visible = true;
+		// dropdown: every option's text, and the pick's index; while the list is open, each option's click rect
+		std::vector<std::string> options;
+		std::optional<int> selected;
+		std::optional<int> option_first; // the index of option_rects[0]: only the rows the open list shows are given
+		std::vector<rect> option_rects;
+		// slider: the rail the thumb runs on and the thumb itself (a click on the rail jumps to that step)
+		std::optional<rect> track;
+		std::optional<rect> thumb;
+		// item slot (HB-0124): its index, the item's definition id (absent = empty slot), its stack size
+		std::optional<int> slot;
+		std::optional<int> item_id;
+		std::optional<int> quantity;
+	};
+
+	// What a point on screen reaches first, for the probe's `front` and the click reply's `consumed_by`.
+	// `kind` is a CLOSED set; `owner` names the surface ("screen:in_game", "dialog:<id>").
+	namespace front_kind
+	{
+		constexpr std::string_view world = "world";           // nothing in front: the click reaches the play field
+		constexpr std::string_view screen = "screen";         // a menu screen: its own controls take it
+		constexpr std::string_view window = "window";         // a normal-tier window
+		constexpr std::string_view modal = "modal";           // a modal, which swallows everything
+		constexpr std::string_view minimap = "minimap";       // the corner minimap window
+		constexpr std::string_view big_map = "big_map";       // the full-screen map (swallows world clicks)
+		constexpr std::string_view action_bar = "action_bar"; // the HUD bar
+		constexpr std::string_view npc_bar = "npc_bar";       // an open NPC conversation eats world clicks
+		constexpr std::string_view shop_lock = "shop_lock";   // an open shop pins the player and eats world clicks
+		constexpr std::string_view dead = "dead";             // a dead player's world clicks are swallowed
+		constexpr std::string_view widget = "widget";         // widget_click: the named control itself
+	}
+
+	struct agent_front
+	{
+		std::string kind{front_kind::world};
+		std::string owner;
 	};
 
 	// Appends one widget, so a report site reads as a list of widgets rather than struct fills.
@@ -116,6 +157,59 @@ namespace hb::client
 	{
 		return on ? checkbox_on_value : checkbox_off_value;
 	}
+
+	// The bridge's WORLD commands (HB-0103 / HB-0121 / HB-0319): the bridge reads the arguments, the active
+	// screen answers. A menu screen answers none of them.
+	enum class agent_world_command : std::uint8_t
+	{
+		entities,        // the streamed entities, each with a click point the pick really resolves
+		tile_to_screen,  // a map tile's centre in the click spaces, and whether it is on screen
+		walk_to,         // the click-to-move path to a tile on this map
+		set_time_of_day, // freeze the client's sky and lighting time, or follow the server again
+	};
+
+	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
+	namespace entity_kind
+	{
+		constexpr std::string_view player = "player";     // another player's character
+		constexpr std::string_view npc = "npc";           // a creature with authored dialogue (a shopkeeper, a guard)
+		constexpr std::string_view creature = "creature"; // any other creature, monsters and the practice dummy
+		constexpr std::string_view item = "item";         // the top item of a ground stack
+	}
+	inline constexpr std::array<std::string_view, 4> entity_kind_names{entity_kind::player, entity_kind::npc,
+	                                                                   entity_kind::creature, entity_kind::item};
+
+	struct agent_world_request
+	{
+		agent_world_command command = agent_world_command::entities;
+		int tile_x = 0; // tile_to_screen / walk_to
+		int tile_y = 0;
+		// entities: kind names to keep (empty = all), a Chebyshev radius from the player, a row cap, on-screen only
+		std::vector<std::string> kinds;
+		std::optional<int> radius_tiles;
+		std::optional<std::size_t> max_count;
+		bool on_screen_only = false;
+		// set_time_of_day: the frozen t (0..1), or nullopt to follow the server again
+		std::optional<double> time01;
+	};
+
+	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.
+	inline void clip_widget_to(agent_widget& widget, const rect& viewport)
+	{
+		widget.visible = viewport.contains(widget.bounds.x + widget.bounds.width / 2,
+		                                   widget.bounds.y + widget.bounds.height / 2);
+	}
+
+	// The bridge's set_audio request (HB-0181): every field optional, all absent = a read-back. Volumes are the
+	// user-facing 0..100 percentages; `persist` also writes client.json's audio section (off by default).
+	struct agent_audio_request
+	{
+		std::optional<bool> master_muted;
+		std::optional<int> master;
+		std::optional<int> music;   // the music channel's volume
+		std::optional<int> effects; // the effect channel's volume
+		bool persist = false;
+	};
 
 	// Stamps `owner` onto every widget appended since `first`, so a surface names itself once.
 	inline void set_widget_owner(std::vector<agent_widget>& out, std::size_t first, std::string_view owner)

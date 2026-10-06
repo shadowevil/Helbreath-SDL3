@@ -43,6 +43,9 @@
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="gameobject_catalog.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
     <ClCompile Include="map_service.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
@@ -80,6 +83,69 @@
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="world_config.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_casting.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_chat.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_combat.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_creature_ai.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_death.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_fields.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_ground_items.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_inventory.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_leveling.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_login_link.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_movement.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_npc_interaction.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_persistence.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_sessions.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_shops.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_spawns.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_spell_outcomes.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_spell_targeting.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_statuses.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_streaming.cpp">
+      <Filter>helbreath</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_summons.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_content.cpp">
@@ -121,6 +187,9 @@
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="leveling.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="gameobject_catalog.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="map_service.h">
@@ -167,6 +236,9 @@
     </ClInclude>
     <ClInclude Include="server_services.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="service_util.h">
+      <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="spell_shop_service.h">
       <Filter>helbreath</Filter>

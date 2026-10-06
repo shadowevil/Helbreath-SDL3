@@ -14,9 +14,11 @@
 #include "login_screen.h"
 #include "main_menu_screen.h"
 #include "map_environment.h"
+#include "process_memory.h"
 #include "settings_screen.h"
 #include "sound_bindings.h"
 #include "sound_catalog.h"
+#include "sound_settings.h"
 #include "splash_screen.h"
 
 #include "shared/util/claude_testing.h"
@@ -27,6 +29,7 @@
 #endif
 
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -403,6 +406,37 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	// The mixer as the bridge reports it (get_state `audio` and the set_audio reply): the names set_audio takes.
+	static nlohmann::json agent_audio_json(const sound_settings& mixer)
+	{
+		return nlohmann::json{{"master_muted", mixer.master_muted},
+		                      {"master", mixer.master_volume},
+		                      {"music", mixer.volume(sound_channel::music)},
+		                      {"effects", mixer.volume(sound_channel::effect)}};
+	}
+
+	// get_state `memory`: the process's own counters and the sizes of the client's caches, in kilobytes
+	// except the byte-exact clip cache the 32 MiB bound is verified against.
+	static nlohmann::json agent_memory_json(const screen_context& context)
+	{
+		constexpr std::size_t bytes_per_kilobyte = 1024;
+		nlohmann::json memory = nlohmann::json::object();
+		const process_memory_usage process = query_process_memory();
+		if (process.available)
+		{
+			memory["working_set_kb"] = process.working_set_bytes / bytes_per_kilobyte;
+			memory["commit_kb"] = process.commit_bytes / bytes_per_kilobyte;
+			memory["peak_working_set_kb"] = process.peak_working_set_bytes / bytes_per_kilobyte;
+		}
+		const sound_manager::clip_cache_usage clips = context.audio.clip_cache_stats();
+		memory["clip_cache_bytes"] = clips.bytes;
+		memory["clip_cache_entries"] = clips.entries;
+		memory["clip_cache_budget_bytes"] = clips.budget_bytes;
+		memory["tile_sheet_cache_bytes"] = context.world.tiles.resident_bytes();
+		memory["minimap_cache_bytes"] = context.world.minimaps.resident_bytes();
+		return memory;
+	}
+
 	std::string helbreath_game::agent_state_json()
 	{
 		// the get_state snapshot: the screen, a transition in flight, the cursor, the tracked mouse
@@ -429,19 +463,26 @@ namespace hb::client
 		{
 			state["mouse_x"] = m_screen_context->mouse_x;
 			state["mouse_y"] = m_screen_context->mouse_y;
+			state["audio"] = agent_audio_json(m_screen_context->sound);
+			state["memory"] = agent_memory_json(*m_screen_context);
 		}
 		// the modifier latch as FLAT keys, since a wait_for condition reads only top-level keys
 		state["latch_shift"] = m_agent_modifier_latch.shift;
 		state["latch_ctrl"] = m_agent_modifier_latch.ctrl;
 		state["latch_alt"] = m_agent_modifier_latch.alt;
-		// what the font size cache holds: a size cache can only be checked by looking at it
-		if (m_fonts.has_value())
+		// the world's own keys (map, sky_time01, spawned, windows); a menu adds none
+		state["spawned"] = false;
+		const nlohmann::json screen_state = nlohmann::json::parse(m_screen_manager.current_screen_state(), nullptr, false);
+		if (screen_state.is_object())
 		{
-			state["font_cache"] = m_fonts->debug_summary();
-			state["font_cache_entries"] = m_fonts->entry_count();
-			state["font_cache_bytes"] = m_fonts->atlas_bytes();
+			state.update(screen_state);
 		}
 		return state.dump();
+	}
+
+	agent_front helbreath_game::agent_front_at(int logical_x, int logical_y)
+	{
+		return m_screen_manager.current_screen_front_at(logical_x, logical_y);
 	}
 
 	std::string helbreath_game::agent_probe(int logical_x, int logical_y)
@@ -482,6 +523,65 @@ namespace hb::client
 	std::vector<agent_widget> helbreath_game::agent_widgets()
 	{
 		return m_screen_manager.current_screen_widgets();
+	}
+
+	void helbreath_game::agent_frame_presented()
+	{
+		m_screen_manager.note_frame_presented();
+	}
+
+	bool helbreath_game::agent_set_audio(const agent_audio_request& request, std::string& reply_json,
+	                                     std::string& error)
+	{
+		if (!m_screen_context.has_value())
+		{
+			error = "set_audio needs a running client";
+			return false;
+		}
+		sound_settings& mixer = m_screen_context->sound;
+		const auto in_range = [](int percent) { return percent >= min_sound_volume && percent <= max_sound_volume; };
+		if ((request.master && !in_range(*request.master)) || (request.music && !in_range(*request.music)) ||
+		    (request.effects && !in_range(*request.effects)))
+		{
+			error = std::format("set_audio volumes are percentages, {}..{}", min_sound_volume, max_sound_volume);
+			return false;
+		}
+		const bool changes = request.master_muted || request.master || request.music || request.effects;
+		if (request.master_muted)
+		{
+			mixer.master_muted = *request.master_muted;
+		}
+		if (request.master)
+		{
+			mixer.master_volume = *request.master;
+		}
+		if (request.music)
+		{
+			mixer.channel_volume[static_cast<std::size_t>(sound_channel::music)] = *request.music;
+		}
+		if (request.effects)
+		{
+			mixer.channel_volume[static_cast<std::size_t>(sound_channel::effect)] = *request.effects;
+		}
+		// the same two callbacks the Settings sliders run: playing voices adopt the mix now, the file only on request
+		if (changes && m_screen_context->apply_audio_settings)
+		{
+			m_screen_context->apply_audio_settings();
+		}
+		const bool persisted = request.persist && changes && m_screen_context->persist_sound_settings;
+		if (persisted)
+		{
+			m_screen_context->persist_sound_settings();
+		}
+		nlohmann::json reply = agent_audio_json(mixer);
+		reply["persisted"] = persisted;
+		reply_json = reply.dump();
+		return true;
+	}
+
+	bool helbreath_game::agent_world(const agent_world_request& request, std::string& reply_json, std::string& error)
+	{
+		return m_screen_manager.current_screen_world(request, reply_json, error);
 	}
 
 	input_modifiers helbreath_game::agent_set_modifier_latch(std::optional<bool> shift, std::optional<bool> ctrl,

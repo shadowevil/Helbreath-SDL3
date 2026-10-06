@@ -1,7 +1,7 @@
 {
   "id": "HB-0114",
   "summary": "Collapse sdl_renderer.cpp's near-identical blend draw wrappers",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-06T14:07:04Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 8 (2026-09-08 review) - a one-sitting job for someone who can eyeball the result, not\nreview work.\n\nThe eight near-identical draw wrappers collapse into one private helper taking\n`(blend_id, unsupported_flag&, blend_name)`, ~60 lines. Left because it is the light/blend hot path, it is eight\nfunctions so doing half is worse than doing none, and there is no way to verify a blend change short of eyeballing\nevery effect. The long comments recording real on-screen failures (the REV_SUBTRACT trap, the ONE_MINUS_DST_COLOR\nalpha-factor warning) stay at the call sites.\n\n### Current code\nStill separate: `draw_tinted_additive` (`:1388`), `subtractive` (`:1404`), `scaled_additive` (`:1452`),\n`scaled_max` (`:1468`), `scaled_screen` (`:1503`), `draw_quad_additive` (`:1545`); the subtractive, max and screen\nones carry their own `m_*_blend_unsupported` flags (`:1418`, `:1483`, `:1519`).\n\nMeasure Debug and Release before and after (`.claude/docs/performance_measurement.md`).\n"
+  "body": "From `cleanup_backlog.md` 8 (2026-09-08 review) - a one-sitting job for someone who can eyeball the result, not\nreview work.\n\nThe eight near-identical draw wrappers collapse into one private helper taking\n`(blend_id, unsupported_flag&, blend_name)`, ~60 lines. Left because it is the light/blend hot path, it is eight\nfunctions so doing half is worse than doing none, and there is no way to verify a blend change short of eyeballing\nevery effect. The long comments recording real on-screen failures (the REV_SUBTRACT trap, the ONE_MINUS_DST_COLOR\nalpha-factor warning) stay at the call sites.\n\n### Current code\nStill separate: `draw_tinted_additive` (`:1388`), `subtractive` (`:1404`), `scaled_additive` (`:1452`),\n`scaled_max` (`:1468`), `scaled_screen` (`:1503`), `draw_quad_additive` (`:1545`); the subtractive, max and screen\nones carry their own `m_*_blend_unsupported` flags (`:1418`, `:1483`, `:1519`).\n\nMeasure Debug and Release before and after (`.claude/docs/performance_measurement.md`).\n\n## 2026-10-05: code landed, two checks left\n- `draw_blended` + `warn_blend_unsupported` collapse the five remaining wrappers (draw_quad_additive was already folded into render_quad). Signatures, comments and the additive fallback are kept. Debug and Release ClCompile clean. The stance-hover screen blend was checked live.\n- **Left:**\n  - eyeball the night light pools (max and additive) on a day/night map;\n  - Debug and Release frame timing before and after, per `performance_measurement.md`. No baseline was taken; the pre-change source is commit a9df513.\n\n- 2026-10-05 batch 2: the night lamp pools look the same before and after, with no blend warning in the log. The max (lighten) path was not seen drawing. Timing is still unmeasured.\n\n## Done (2026-10-06)\n- **Premise corrected:** `draw_tinted_scaled_max` and `_screen` have no caller (dormant on purpose, per renderer-contract.md). Live pools draw additively. `placed-lights.md` now carries a SUPERSEDED note.\n- **Live check:** Debug-only perf marks per `draw_blended` blend, over 480 midnight frames on default: additive 31 per frame (37-41 during a shield cast), lighten, screen and subtractive 0. No \"blend unsupported\" log line, and the look is unchanged.\n- **Harness:** a03e harness of the a9df513 wrappers vs current against a recording SDL stub. The SDL call and log sequences are identical for all 7 scenarios on custom-blend backends. On a no-blend backend only the refusal path differs: same log lines, plus one no-op restore. The cost is +1 to 7 ns per call at /O2 (under 0.25 us per frame). `render_lights` p50 is 0.42 ms in Debug.\n"
 }

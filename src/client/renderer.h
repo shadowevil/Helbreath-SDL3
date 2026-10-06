@@ -35,6 +35,14 @@ namespace hb::client
 		std::uint8_t a = 255;
 	};
 
+	// One quad of a draw_quads_additive batch: its corners (TL, TR, BR, BL) and its tint.
+	struct tinted_quad
+	{
+		quad_corners xs{};
+		quad_corners ys{};
+		color tint{};
+	};
+
 	inline constexpr color untinted_color{255, 255, 255, 255}; // white at full alpha: the identity modulation
 
 	// How a tinted blit combines with the target - the vocabulary the status body treatments are built from.
@@ -92,6 +100,38 @@ namespace hb::client
 		float margin = 0.0f;  // the whole fade reaches this far past the core
 		float feather = 0.0f; // then eases out (smoothstep) over this
 		float amount = 0.0f;  // how much of the art fades where the fade is whole
+	};
+
+	// The teleport smoke's noise for one frame (HB-0348), in draw space: where it sits, how it drifts, its shape.
+	struct smoke_noise
+	{
+		float origin_x = 0.0f;      // the world pixel at draw (0,0)
+		float origin_y = 0.0f;
+		float cell_pixels = 1.0f;   // world px per noise cell
+		float period_cells = 1.0f;  // the noise repeats every this many cells
+		float broad_drift_x = 0.0f; // the broad layer's drift in cells, wrapped to the period
+		float broad_drift_y = 0.0f;
+		float fine_drift_x = 0.0f;  // the fine layer's
+		float fine_drift_y = 0.0f;
+		float fine_scale = 1.0f;    // the fine layer's cells per broad cell
+		float contrast = 0.0f;      // how far the noise mottles the body (0 = flat)
+		float erosion = 0.0f;       // how much of the thin edge the noise may eat
+	};
+
+	// Which pixels of a ground-level draw the occluder stamp lets through (HB-0355). The stamp only says which large
+	// object owns a pixel; whether the ground draws in front of that object is decided per source tile by the caller.
+	enum class ground_cover
+	{
+		open,     // only where no large object stands; each object then gets its own draw
+		over_art, // only the owner's pixels: the draw made for one large object
+	};
+
+	// A ground-level draw's mask from the occluder stamp (HB-0355), in draw space.
+	struct ground_depth
+	{
+		ground_cover cover = ground_cover::open;
+		const column_depth_rows* owner = nullptr; // over_art: the object, its stamped rows per tile column
+		rect owner_art{};                         // over_art: that object's art rect
 	};
 
 	// How a character hidden behind a nearer column shows inside the bubble.
@@ -254,6 +294,10 @@ namespace hb::client
 		virtual void draw_quad_additive(const texture& source_texture, const rect& source,
 		                                const quad_corners& corner_xs, const quad_corners& corner_ys,
 		                                const color& tint) = 0;
+		// Many such quads, one texture and one source, in ONE draw: the same triangles in the same order as one
+		// draw_quad_additive each, so the pixels match, for one call's overhead instead of one per quad.
+		virtual void draw_quads_additive(const texture& source_texture, const rect& source,
+		                                 std::span<const tinted_quad> quads) = 0;
 
 		// The world's LIGHT LAYER (inside the world layer): starts BLACK and opaque, every source ADDS, and
 		// end MULTIPLIES it over the world. The focus light is added after the cloud pass on purpose.
@@ -322,13 +366,26 @@ namespace hb::client
 		[[nodiscard]] virtual bool begin_bubble_fade() = 0;
 		virtual void end_bubble_fade() = 0;
 
+		// --- teleport smoke (HB-0348) ---
+		// Whether the smoke shader can run here; false = the density field draws as a plain soft haze.
+		[[nodiscard]] virtual bool smoke_available() const = 0;
+		// Wraps the smoke field draws: each drawn texel's alpha is the field's density broken up by the drifting noise.
+		// False = draw the field plainly. Must balance, and wraps the field draws only.
+		[[nodiscard]] virtual bool begin_smoke(const smoke_noise& noise) = 0;
+		virtual void end_smoke() = 0;
+		// Whether ground draws can be masked by the occluder stamp (HB-0355); false = they draw unmasked.
+		[[nodiscard]] virtual bool ground_depth_available() const = 0;
+		// begin_smoke under the occluder mask; a null `noise` draws the texture plainly (sprite x tint). False =
+		// nothing is masked (no stamp this frame, or no shader). Closed by end_smoke.
+		[[nodiscard]] virtual bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) = 0;
+
 		// Collects the union of every textured draw's destination rect (draw space) until the end; false when
 		// nothing was drawn. The bubble measures the local player's layers with it. Not nestable.
 		virtual void begin_draw_bounds() = 0;
 		[[nodiscard]] virtual bool end_draw_bounds(rect& bounds) = 0;
 
 #ifdef DEF_CLAUDE_TESTING
-		// Blits the depth stamp over the current target: red = row, green = column, transparent = ground.
+		// Blits the depth stamp over the current target: red = whole tile row, green = fraction of a row, transparent = ground.
 		virtual void debug_blit_depth() = 0;
 
 		// Reads one pixel of the occluder stamp (world-target pixels) back to the CPU; false when it holds nothing.
@@ -361,6 +418,14 @@ namespace hb::client
 
 		// Applies or clears the green probe fragment shader; a no-op on a backend with no GPU device.
 		virtual void set_shader_probe(bool enabled) = 0;
+
+		// The bridge's injected mouse (UI-logical): the drawn cursor sits there until the real mouse moves.
+		virtual void agent_set_cursor(int logical_x, int logical_y) = 0;
+
+		// The bridge's inverse projections: the OUTPUT pixel (a screenshot pixel) output_to_logical maps onto a
+		// UI-logical point, and map_ui_to_world undone (world-logical back to UI-logical).
+		virtual void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const = 0;
+		virtual void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const = 0;
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;

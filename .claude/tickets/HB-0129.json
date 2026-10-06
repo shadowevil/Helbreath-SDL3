@@ -1,7 +1,7 @@
 {
   "id": "HB-0129",
   "summary": "A second client's bridge takes ~10 s to become discoverable",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T17:51:13Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29): a second client's bridge takes ~10 s to be discoverable. Not re-measured\nsince; measure where the time goes (client bridge start vs `hb_clients discover`) before changing anything.\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29): a second client's bridge takes ~10 s to be discoverable. Not re-measured\nsince; measure where the time goes (client bridge start vs `hb_clients discover`) before changing anything.\n\nClosed by bridge triage (2026-10-05): the bridge listens only after m_game.initialize returns (application.cpp:166-175), so the delay is client boot, and hb_flow launch already polls (client_process.py:140-151).\n"
 }

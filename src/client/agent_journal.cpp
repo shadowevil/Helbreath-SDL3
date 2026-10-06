@@ -100,6 +100,73 @@ namespace hb::client
 	}
 
 	//-----------------------------------------------------------------------------
+	// journal_data_filter
+	//-----------------------------------------------------------------------------
+
+	void journal_data_filter::set_object_id(std::int64_t object_id)
+	{
+		m_object_id_needles.clear();
+		for (const std::string_view key : journal_object_id_keys)
+		{
+			m_object_id_needles.push_back(std::format("\"{}\":{}", key, object_id));
+		}
+	}
+
+	void journal_data_filter::set_message_contains(std::string needle)
+	{
+		m_message_contains = std::move(needle);
+	}
+
+	bool journal_data_filter::admits(std::string_view data) const
+	{
+		if (!m_object_id_needles.empty())
+		{
+			// journal_fields writes `"key":value` with no spaces, so the needle is exact text
+			const auto names_object = [data](const std::string& needle)
+			{
+				for (std::size_t at = data.find(needle); at != std::string_view::npos; at = data.find(needle, at + 1))
+				{
+					const std::size_t past = at + needle.size();
+					if (past < data.size() && (data[past] == ',' || data[past] == '}'))
+					{
+						return true;
+					}
+				}
+				return false;
+			};
+			if (std::ranges::none_of(m_object_id_needles, names_object))
+			{
+				return false;
+			}
+		}
+		if (m_message_contains.empty())
+		{
+			return true;
+		}
+		return std::ranges::any_of(journal_message_openings, [this, data](std::string_view opening)
+		                           { return string_field_contains(data, opening); });
+	}
+
+	bool journal_data_filter::string_field_contains(std::string_view data, std::string_view opening) const
+	{
+		const std::size_t start = data.find(opening);
+		if (start == std::string_view::npos)
+		{
+			return false;
+		}
+		// the string value runs to the first UNESCAPED quote
+		const std::size_t value_start = start + opening.size();
+		std::size_t value_end = value_start;
+		bool escaped = false;
+		while (value_end < data.size() && (escaped || data[value_end] != '"'))
+		{
+			escaped = !escaped && data[value_end] == '\\';
+			++value_end;
+		}
+		return data.substr(value_start, value_end - value_start).find(m_message_contains) != std::string_view::npos;
+	}
+
+	//-----------------------------------------------------------------------------
 	// agent_journal
 	//-----------------------------------------------------------------------------
 
@@ -179,6 +246,16 @@ namespace hb::client
 		return static_cast<std::uint64_t>(elapsed.count());
 	}
 
+	std::uint64_t agent_journal::micros_at(std::chrono::steady_clock::time_point instant) const
+	{
+		if (instant <= m_started_at)
+		{
+			return 0;
+		}
+		return static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::microseconds>(instant - m_started_at).count());
+	}
+
 	void agent_journal::note_evicted(const journal_event& evicted)
 	{
 		if (evicted.seq >= m_read_cursor)
@@ -242,7 +319,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			if (!selector.matches(candidate.channel, candidate.type))
+			if (!selector.matches(candidate))
 			{
 				continue;
 			}
@@ -311,7 +388,7 @@ namespace hb::client
 				break;  // seq only falls from here, so nothing further can be admitted
 			}
 			// t_ms is only NEARLY monotonic (read before the lock), so time bounds skip rather than stop
-			if (!window.admits(candidate) || !selector.matches(candidate.channel, candidate.type))
+			if (!window.admits(candidate) || !selector.matches(candidate))
 			{
 				continue;
 			}

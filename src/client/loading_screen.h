@@ -46,9 +46,6 @@ namespace hb::client
 
 		static constexpr color loading_text_color{236, 226, 206, 255};
 		static constexpr color loading_text_shadow{12, 10, 8, 255};
-		static constexpr color version_color{140, 150, 165, 255};
-		static constexpr int version_x = 8;
-		static constexpr int version_y = 460;
 
 		// the bar's label when there are no phases to run (a context that built no load list)
 		static constexpr std::string_view fallback_label = "loading.step_ready";

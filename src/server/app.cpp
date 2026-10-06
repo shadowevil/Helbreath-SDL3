@@ -57,20 +57,21 @@ namespace hb::server
 
 			using namespace hb::shared::game;
 
-			const auto valid = maps.resolve_spawn(starting_map_name, position_use_initial_point,
+			const std::int64_t starting_map_id = maps.id_of(starting_map_name).value_or(no_map_id);
+			const auto valid = maps.resolve_spawn(starting_map_id, position_use_initial_point,
 			                                      position_use_initial_point, default_spawn_direction);
 			check(valid.has_value(), "initial-point spawn resolves");
-			const map_data* map = maps.map_of(starting_map_name);
+			const map_data* map = maps.map_of(starting_map_id);
 			check(map != nullptr, "starting map loaded");
 			if (valid.has_value() && map != nullptr)
 			{
 				check(map->is_walkable(valid->x, valid->y), "resolved spawn is walkable");
 			}
 
-			check(!maps.resolve_spawn("nosuchmap", position_use_initial_point, position_use_initial_point,
+			check(!maps.resolve_spawn(no_map_id, position_use_initial_point, position_use_initial_point,
 			                          default_spawn_direction).has_value(),
 			      "unknown map rejected");
-			check(!maps.resolve_spawn(starting_map_name, 100000, 100000, default_spawn_direction).has_value(),
+			check(!maps.resolve_spawn(starting_map_id, 100000, 100000, default_spawn_direction).has_value(),
 			      "out-of-bounds spawn rejected");
 
 			// Object catalog (HB-0321): the catalog loaded, an unknown id resolves to nothing, and every placed
@@ -80,13 +81,13 @@ namespace hb::server
 			bool placements_resolve = true;
 			for (const map_identity& loaded : maps.loaded_maps())
 			{
-				const map_data* loaded_data = maps.map_of(loaded.name);
+				const map_data* loaded_data = maps.map_of(loaded.id);
 				if (loaded_data == nullptr)
 				{
 					continue;
 				}
 				std::vector<map_object_instance> placed;
-				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				maps.objects_in_interest(loaded.id, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
 				for (const map_object_instance& object : placed)
 				{
 					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
@@ -103,13 +104,13 @@ namespace hb::server
 			std::set<gameobject_category> categories_probed;
 			for (const map_identity& loaded : maps.loaded_maps())
 			{
-				const map_data* loaded_data = maps.map_of(loaded.name);
+				const map_data* loaded_data = maps.map_of(loaded.id);
 				if (loaded_data == nullptr)
 				{
 					continue;
 				}
 				std::vector<map_object_instance> placed;
-				maps.objects_in_interest(loaded.name, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
+				maps.objects_in_interest(loaded.id, 0, 0, std::max(loaded_data->width, loaded_data->height), placed);
 				for (const map_object_instance& object : placed)
 				{
 					const gameobject_definition* definition = maps.gameobject_of(object.gameobject_id);
@@ -126,9 +127,9 @@ namespace hb::server
 						continue;
 					}
 					std::vector<map_object_instance> at_edge;
-					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles, object.y, at_edge);
+					maps.objects_streamed_to(loaded.id, object.x + object.stream_radius_tiles, object.y, at_edge);
 					std::vector<map_object_instance> past_edge;
-					maps.objects_streamed_to(loaded.name, object.x + object.stream_radius_tiles + 1, object.y,
+					maps.objects_streamed_to(loaded.id, object.x + object.stream_radius_tiles + 1, object.y,
 					                         past_edge);
 					const auto holds = [&object](const std::vector<map_object_instance>& streamed)
 					{
@@ -155,7 +156,7 @@ namespace hb::server
 					{
 						if (map->is_blocked(x, y))
 						{
-							check(!maps.resolve_spawn(starting_map_name, x, y, default_spawn_direction).has_value(),
+							check(!maps.resolve_spawn(starting_map_id, x, y, default_spawn_direction).has_value(),
 							      "blocked tile spawn rejected");
 							tested_blocked = true;
 						}
@@ -225,6 +226,8 @@ namespace hb::server
 			// HB-0321: placed objects block their footprint tiles, and the client is served the same footprints.
 			check(map_service::self_test_object_footprints(),
 			      "object footprints: apply, overlap, removal, the cache blob and the boot refusal");
+			check(map_service::self_test_catalog_reload(),
+			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(maps.self_test_footprints_applied(world),
 			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
@@ -302,6 +305,8 @@ namespace hb::server
 			// The gate refused the right casts but named the wrong stat: Resurrection (INT 100/SPI 200) told an
 			// INT-200 character their intelligence was insufficient (found 2026-09-09; decisions/world-self-test.md).
 			check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
+			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
+			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
 			// plans/completed/magic-shop.md sect. 8: the wire carries one verdict, so a multi-gate refusal's
 			// order is the message.
 			check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");
@@ -387,8 +392,15 @@ namespace hb::server
 			// HB-0253: the server reloads a changed catalog before any client is sent the new blob.
 			check(world_runtime::self_test_content_refresh(),
 			      "content reload: a live creature and a held item take the new definition, pools clamped");
-			check(world_runtime::self_test_content_reload(world),
+			check(world_runtime::self_test_content_reload(world, maps),
 			      "content reload: swap before push, a refused reload keeps both sides, an unchanged check is idle");
+			check(world_runtime::self_test_shop_sell_refusals(world, maps),
+			      "shop sell: every refusal sends its notice (or closes a stale shop) and nothing is sold");
+			check(world_runtime::self_test_spawn_tile_pick(world, maps),
+			      "spawn tile pick: a walled rectangle still yields its one usable tile, a full one yields none");
+			check(world_runtime::self_test_preload_duplicate(world, maps),
+			      "preload: a character still in the world is refused as already_in_game");
+			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
 
@@ -524,21 +536,22 @@ namespace hb::server
 		}
 		hb::shared::db::database& world = database_connection.view(hb::shared::db::schema_kind::world);
 
+		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
+		// has moved since, so an edit landing between the two is picked up by the first check, never missed. The
+		// object catalog loads with the maps, so this comes first.
+		content_fingerprints loaded_at{};
+		std::size_t fingerprint_statements = 0;
+		for (const content_group group : all_content_groups)
+		{
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
+		}
+
 		// Load the active maps the world admits players to, and confirm the starting map's
 		// initial point is a valid spawn (the enter-game path uses this same resolution).
 		map_service maps;
 		if (!maps.load(assets_dir / "maps", world))
 		{
 			return 1;
-		}
-
-		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
-		// has moved since, so an edit landing between the two is picked up by the first check, never missed.
-		content_fingerprints loaded_at{};
-		std::size_t fingerprint_statements = 0;
-		for (const content_group group : all_content_groups)
-		{
-			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
 		}
 
 		// Load the creature templates + their map spawns (the live population is built from these at boot).
@@ -587,7 +600,7 @@ namespace hb::server
 		{
 			return 1;
 		}
-		const auto spawn = maps.resolve_spawn(hb::shared::game::starting_map_name,
+		const auto spawn = maps.resolve_spawn(maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id),
 		                                      hb::shared::game::position_use_initial_point,
 		                                      hb::shared::game::position_use_initial_point,
 		                                      hb::shared::game::default_spawn_direction);
@@ -681,13 +694,13 @@ namespace hb::server
 		// A map whose teleports lead to exactly one other map is a building, whose weather reference is that
 		// map; sky_service resolves the chain transitively (building -> hall -> town).
 		const std::vector<map_identity> loaded_maps = maps.loaded_maps();
-		std::unordered_map<std::string, std::string> references;
+		std::unordered_map<std::int64_t, std::int64_t> references;
 		for (const map_identity& map : loaded_maps)
 		{
-			const std::vector<std::string> dests = maps.dest_maps_of(map.name);
+			const std::vector<std::int64_t> dests = maps.dest_maps_of(map.id);
 			if (dests.size() == 1)
 			{
-				references.emplace(map.name, dests.front());
+				references.emplace(map.id, dests.front());
 			}
 		}
 		log::info("sky: {} building map(s) inherit weather from a reference", references.size());

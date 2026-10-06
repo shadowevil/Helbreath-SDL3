@@ -53,7 +53,7 @@ by name) untouched. Regenerated 0010 + world.db.
 
 **Phase 4a melee polish 4 - dash/critical/reach/respawn + dev aids (2026-06-17).** Reach model (verified vs
 original HGServer Game.cpp:10074-10089): bare-hand basic = 1 tile (constant `hand_melee_reach_tiles`); the
-CRITICAL is the only attack that overrides that, reaching `combat.hand.crit_attack_range` (default 2,
+CRITICAL is the only attack that overrides that, reaching `combat.hand.crit_attack_range` (default 3 since the user ruling of 2026-10-05, "Make 3 the default"; was 2,
 streamed in `world_enter_response.crit_attack_range`); the DASH is a fixed 2-tile lunge. **Dash now a true
 move+attack** (original DEF_OBJECTATTACKMOVE): client `engage_target` on Shift+click a target EXACTLY 2 tiles
 away predicts `entity::start_lunge` - a one-tile slide that plays the attack action while sliding (new

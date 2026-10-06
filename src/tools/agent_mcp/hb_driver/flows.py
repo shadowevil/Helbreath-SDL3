@@ -4,11 +4,12 @@ Every flow starts from wherever the client is, drives it with widget ids (never 
 and ends by PROVING where it landed (screen id, widget values, get_state.character). A flow that
 cannot reach its goal raises common.flow_error saying where it stopped.
 
-Overlay messages ("Account created", "Name taken", ...) are not visible to the bridge: no widget, no
-journal event. While one is up the page's own widgets report DISABLED, which is how resolve_request
-tells it is there; it is dismissed with a left click on a point no widget covers (Enter would be
-unsafe - on character select Enter ENTERS THE GAME). The reason for a refusal is read from the
-login server's log, which states it.
+Overlay messages ("Account created", "Name taken", ...) report `overlay.ok` (a request in flight
+reports `overlay.cancel` once its delay passes), listed first in hb_widgets. While one is up the
+page's own widgets report DISABLED, which is how resolve_request tells it is there; it is dismissed
+by clicking `overlay.ok` by name (Enter would be unsafe - on character select Enter ENTERS THE GAME).
+A client build without those widgets is dismissed with a left click on a point no widget covers. The
+reason for a refusal is read from the login server's log, which states it.
 """
 
 import time
@@ -42,6 +43,14 @@ spawn_poll_s = 0.005
 checkbox_on = "on"
 checkbox_off = "off"
 
+# The front-end overlay's widgets (overlay.cpp): ok dismisses a message, cancel aborts a pending request.
+overlay_ok = "overlay.ok"
+overlay_prefix = "overlay."
+# The entering popup's back button, shown when entering the world failed.
+entering_back = "entering.back"
+# Screens a client is logged in on: the main-menu-only Settings proof cannot run from them.
+logged_in_screens = (in_game, character_select, character_create)
+
 login_refusal_needles = ("login rejected",)
 account_refusal_needles = ("account create rejected",)
 character_refusal_needles = ("character create rejected",)
@@ -61,6 +70,27 @@ def neutral_point(listing):
 		if not any(_contains(widget, x, y) for widget in widgets):
 			return x, y
 	raise common.flow_error("no widget-free point to dismiss the overlay with")
+
+
+def dismiss_overlay(sess, listing):
+	"""Dismiss a front-end message overlay. True when a click was made.
+
+	Clicks `overlay.ok` by name. Other `overlay.*` widgets alone (a pending request's cancel) mean a
+	request is still in flight: nothing to dismiss, and cancelling it would be wrong, so no click. A
+	client build that reports no overlay widgets at all gets the widget-free corner click instead.
+	"""
+	ids = sess.widget_map(listing)
+	ok = ids.get(overlay_ok)
+	if ok is not None:
+		if not ok.get("enabled", True):
+			return False
+		sess.click_widget(overlay_ok)
+		return True
+	if any(widget_id.startswith(overlay_prefix) for widget_id in ids):
+		return False
+	x, y = neutral_point(listing)
+	sess.click(x, y)
+	return True
 
 
 def _watch(path):
@@ -109,9 +139,8 @@ def resolve_request(sess, origin, gate_widget, succeeded, timeout_s=default_time
 		if gate_live and now - started > message_grace_s:
 			return False  # no overlay came up at all: the click did not submit anything
 		if not gate_live and now - last_dismiss > message_grace_s:
-			x, y = neutral_point(listing)
-			sess.click(x, y)
-			dismissals += 1
+			if dismiss_overlay(sess, listing):
+				dismissals += 1
 			last_dismiss = now
 		time.sleep(poll_s)
 	raise common.flow_error("request on '{}' did not resolve within {:g}s".format(origin, timeout_s))
@@ -165,8 +194,7 @@ def go_to_main_menu(sess, timeout_s=default_timeout_s):
 				sess.click_widget(panel_close)
 				continue
 			if leave is None or not leave.get("enabled", True):
-				x, y = neutral_point(listing)  # a modal message is up: dismiss it first
-				sess.click(x, y)
+				dismiss_overlay(sess, listing)  # a modal message is up: dismiss it first
 				time.sleep(message_grace_s)
 				continue
 			sess.click_widget(leave_widgets[screen])
@@ -186,7 +214,13 @@ def _sound_category(ids):
 	raise common.flow_error("no Sound category among the Settings widgets: {}".format(sorted(ids)))
 
 
+# The master mute checkbox's id (settings.sound_<master|ambiance|effect|music|ui>_enabled, client batch 3-4).
+master_enabled_id = "settings.sound_master_enabled"
+
+
 def _master_enabled(ids):
+	if master_enabled_id in ids:
+		return master_enabled_id
 	for widget_id in ids:
 		if widget_id.startswith("settings.") and "master" in widget_id and widget_id.endswith("_enabled"):
 			return widget_id
@@ -198,15 +232,16 @@ def set_master_mute(sess, muted, client_json=None, leave_session=False, timeout_
 
 	The in-game Settings window reports no setting rows (HB-0158), so this runs from the main menu,
 	whose Settings screen reports every row by id. Located by id pattern, not pixels: the category
-	`settings.cat_*sound*`, then the tick `settings.*master*_enabled` whose value is `on` when sound
-	PLAYS. It SETS the state (never a blind toggle - client.json may already hold either). When
-	`client_json` is given, the persisted `audio.master_muted` is checked too. A client in the world
-	or on character select is refused unless leave_session=True (it would be logged out).
-	Returns {previous_muted, muted, clicked, widget}. Ends on the main menu.
+	`settings.cat_*sound*`, then the tick `settings.sound_master_enabled` (older builds: any
+	`settings.*master*_enabled`) whose value is `on` when sound PLAYS. It SETS the state (never a blind
+	toggle - client.json may already hold either). When `client_json` is given, the persisted
+	`audio.master_muted` is checked too. A client in the world or on character select is muted live with
+	the bridge's `set_audio` instead (no logout, `via: set_audio`); leave_session=True takes the Settings
+	route anyway, logging it out first. Returns {previous_muted, muted, clicked, widget, via}. The Settings
+	route ends on the main menu.
 	"""
-	if sess.screen() in (in_game, character_select, character_create) and not leave_session:
-		raise common.flow_error("set_master_mute runs from the main menu; this client is logged in (pass "
-		                        "leave_session=True to log it out first - HB-0158)")
+	if sess.screen() in logged_in_screens and not leave_session:
+		return set_audio_mute(sess, muted, client_json, timeout_s)
 	go_to_main_menu(sess, timeout_s)
 	sess.click_widget("main_menu.settings")
 	sess.wait_screen(settings_screen, timeout_s)
@@ -233,7 +268,62 @@ def set_master_mute(sess, muted, client_json=None, leave_session=False, timeout_
 			raise common.flow_error("{} audio.master_muted is not {}".format(client_json, bool(muted)))
 	sess.click_widget("settings.back")
 	sess.wait_screen(main_menu, timeout_s)
-	return {"previous_muted": before == checkbox_off, "muted": bool(muted), "clicked": clicked, "widget": tick_id}
+	return {"previous_muted": before == checkbox_off, "muted": bool(muted), "clicked": clicked, "widget": tick_id,
+	        "via": "settings"}
+
+
+def set_audio_mute(sess, muted, client_json=None, timeout_s=default_timeout_s):
+	"""Mute / unmute the master volume on a logged-in client through the bridge's set_audio, proven by its
+	read-back (and by client.json when given - it is then saved with persist). Raises for a client that has
+	no set_audio. Returns the set_master_mute shape with via set_audio."""
+	try:
+		before = sess.set_audio()
+		reply = sess.set_audio(master_muted=bool(muted), persist=bool(client_json))
+	except bridge.bridge_error as error:
+		if "unknown cmd" in str(error):
+			raise common.flow_error("this client has no set_audio and is logged in: pass leave_session=True to "
+			                        "mute through the Settings screen instead (it logs the client out)")
+		raise
+	if reply.get("master_muted") is not bool(muted):
+		raise common.flow_error("set_audio did not change master_muted to {} (reads {})".format(bool(muted), reply))
+	if client_json:
+		def persisted():
+			try:
+				return common.read_json_file(client_json).get("audio", {}).get("master_muted") == bool(muted)
+			except (OSError, ValueError):
+				return False
+		if not common.poll_until(persisted, timeout_s, poll_s):
+			raise common.flow_error("{} audio.master_muted is not {}".format(client_json, bool(muted)))
+	return {"previous_muted": bool(before.get("master_muted")), "muted": bool(muted),
+	        "clicked": before.get("master_muted") is not bool(muted), "widget": None, "via": "set_audio",
+	        "audio": reply}
+
+
+def read_config_mute(client_json, timeout_s=default_timeout_s):
+	"""Prove a config mute from `audio.master_muted` in client.json alone (no UI), for a client that
+	is not on the main menu (HB-0217). Returns the same shape as set_master_mute, with widget None."""
+	def persisted():
+		try:
+			return common.read_json_file(client_json).get("audio", {}).get("master_muted") is True
+		except (OSError, ValueError):
+			return False
+	if not common.poll_until(persisted, timeout_s, poll_s):
+		raise common.flow_error("{} audio.master_muted is not true".format(client_json))
+	return {"previous_muted": None, "muted": True, "clicked": False, "widget": None, "proof": "client.json"}
+
+
+def prove_launch_mute(sess, mode, client_json, timeout_s=default_timeout_s):
+	"""The mute proof for a freshly launched client. `mode` is "config" or "bridge" (running.mute_modes).
+
+	On the main menu (or any screen that can walk back to it) the Settings tick is read back. On a
+	logged-in start screen (charselect, charcreate) the tick is unreachable without logging out
+	(HB-0158), so a config mute is proven from client.json, and a bridge mute is made with set_audio.
+	"""
+	if sess.screen() in logged_in_screens:
+		if mode != "config":
+			return set_audio_mute(sess, True, client_json, timeout_s)
+		return read_config_mute(client_json, timeout_s)
+	return set_master_mute(sess, True, client_json=client_json, timeout_s=timeout_s)
 
 
 # --- account and login -----------------------------------------------------------------------------
@@ -428,10 +518,12 @@ def entry_conditions():
 def wait_spawned(sess, timeout_s=default_timeout_s):
 	"""Poll get_state until `object_id` appears: in_game_screen reports it only once apply_spawn has
 	run, so this holds whether the spawn lands before the screen swap (drained during the fade,
-	HB-0156) or after it. Returns the state."""
+	HB-0156) or after it. Where the client reports `spawned` (the first world frame has run, so a probe
+	is meaningful) that must be true too; a client without the field is judged by object_id alone.
+	Returns the state."""
 	def spawned():
 		current = sess.state()
-		return current if current.get("object_id") else None
+		return current if current.get("object_id") and current.get("spawned", True) else None
 	state = common.poll_until(spawned, timeout_s, spawn_poll_s)
 	if not state:
 		raise common.flow_error("no spawn (get_state has no object_id) within {:g}s".format(timeout_s))
@@ -453,6 +545,10 @@ def enter_world(sess, name=None, login_log=None, timeout_ms=enter_world_timeout_
 		reason = _refusal(watch, enter_refusal_needles)
 		if sess.screen() == character_select:
 			try:
+				# the entering popup reports `entering.back` once the entry failed; then the refusal message
+				back = sess.widget(entering_back)
+				if back is not None and back.get("enabled", True):
+					sess.click_widget(entering_back)
 				# dismiss the refusal message so the page is usable again
 				resolve_request(sess, character_select, "char_select.log_out", lambda state, listing: False)
 			except common.flow_error:

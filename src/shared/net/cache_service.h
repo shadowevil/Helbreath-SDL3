@@ -124,6 +124,13 @@ namespace hb::shared::net
 		// one. The caller sends each to every connected client that handles cache_update.
 		[[nodiscard]] std::vector<cache_update> apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale);
 
+		// A STRUCTURE RESOURCE ITS OWNER SERIALIZES FROM STATE IT HOLDS, never read from hb_world here: the world
+		// server's applied object catalog (resources 7 and 8, HB-0334), so a client gets exactly what the server
+		// applies. Stored as given; the update to push when its hash moved. Refused (logged) for a localized resource
+		// or one `owned` reads from the tables, which would be two sources for one resource.
+		[[nodiscard]] std::optional<cache_update> supply_structure(cache_resource resource,
+		                                                           std::vector<std::uint8_t> bytes);
+
 		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded hb_world can say so
 		// (loginserver/app.cpp's cold-start check).
 		[[nodiscard]] std::size_t total_bytes() const;

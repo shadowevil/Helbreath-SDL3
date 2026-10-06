@@ -37,9 +37,9 @@ namespace hb::client
 		[[nodiscard]] std::uint32_t npc_guid() const { return m_npc_guid; }
 
 		// bar -> wire: the owner points these at its send_npc_* helpers once, right after construction
-		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> on_offering;
-		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> on_choice;
-		std::function<void(std::uint32_t npc_guid)> on_leave;
+		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> m_on_offering;
+		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> m_on_choice;
+		std::function<void(std::uint32_t npc_guid)> m_on_leave;
 
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
@@ -98,6 +98,12 @@ namespace hb::client
 		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
 		// true when the current node is the entry node of one of this NPC's talk offerings
 		[[nodiscard]] bool at_talk_root() const;
+		// true when `node_id` is the entry node of one of this NPC's talk offerings
+		[[nodiscard]] bool is_talk_root(std::uint32_t node_id) const;
+#ifdef DEF_CLAUDE_TESTING
+		// a data-authored "(back)": a branch choice of the current node that leads to a talk root (HB-0361)
+		[[nodiscard]] bool is_back_choice(std::uint32_t choice_id) const;
+#endif
 		void return_to_menu(); // the talk root's Back: the offering menu again, same rolled greeting
 		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
 		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);

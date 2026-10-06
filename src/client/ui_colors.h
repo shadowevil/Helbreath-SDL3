@@ -34,9 +34,10 @@ namespace hb::client::ui_colors
 	// ORIGINAL: character-select slot text (Game.cpp::UpdateScreen_OnSelectCharacter).
 	inline constexpr color charselect_text{51, 0, 51, 255};
 
-	// REMAKE: dark inks for form text on the parchment/stone dialog art (character creation, password form).
-	inline constexpr color parchment_ink{5, 5, 5, 255};
-	inline constexpr color parchment_value_ink{25, 35, 25, 255};
+	// REMAKE: the dropdown's flat dark field. The closed box keeps a little of the panel behind it; the open option
+	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
+	inline constexpr color dropdown_field_fill{18, 16, 14, 215};
+	inline constexpr color dropdown_popup_fill{18, 16, 14, 255};
 
 	// REMAKE: the big map panel's rim parchment, filled under the map where a narrow map leaves the open area bare.
 	inline constexpr color bigmap_backing{137, 112, 77, 255};
@@ -49,6 +50,9 @@ namespace hb::client::ui_colors
 	// feedback greens/reds are the dark-panel siblings of form_good/form_bad above.
 	inline constexpr color button_label{245, 238, 222, 255};
 	inline constexpr color button_label_shadow{18, 12, 8, 255};
+	// REMAKE (HB-0104): a disabled kit button - its normal frame modulated darker, and a greyed label.
+	inline constexpr color button_disabled_tint{110, 104, 96, 255};
+	inline constexpr color button_label_disabled = checkbox_ink_disabled;
 	inline constexpr color title_on_label{46, 38, 28, 255};
 	inline constexpr color dialog_good{120, 205, 120, 255};
 	inline constexpr color dialog_bad{226, 130, 130, 255};

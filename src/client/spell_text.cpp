@@ -21,21 +21,6 @@ namespace hb::client::spell_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-		// lang.json id -> string; the translated value for the id (item_text's helper, same job)
-		std::string localized(std::string_view id)
-		{
-			return std::string(lang::get(id));
-		}
-
-		// replaces every occurrence of `key` in `text` with `value`
-		void inject(std::string& text, std::string_view key, std::string_view value)
-		{
-			for (std::size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size()))
-			{
-				text.replace(at, key.size(), value);
-			}
-		}
-
 		[[nodiscard]] bool is_space(char c)
 		{
 			return c == ' ' || c == '\t' || c == '\n' || c == '\r';
@@ -85,15 +70,15 @@ namespace hb::client::spell_text
 		switch (which)
 		{
 		case hb::shared::game::damage_element::magic:
-			return localized("spell.element.magic");
+			return lang::localized("spell.element.magic");
 		case hb::shared::game::damage_element::earth:
-			return localized("spell.element.earth");
+			return lang::localized("spell.element.earth");
 		case hb::shared::game::damage_element::lightning:
-			return localized("spell.element.lightning");
+			return lang::localized("spell.element.lightning");
 		case hb::shared::game::damage_element::fire:
-			return localized("spell.element.fire");
+			return lang::localized("spell.element.fire");
 		case hb::shared::game::damage_element::ice:
-			return localized("spell.element.ice");
+			return lang::localized("spell.element.ice");
 		default:
 			return {}; // a code this client does not know (see spell_text.h) - omitted, never guessed
 		}
@@ -104,9 +89,9 @@ namespace hb::client::spell_text
 		switch (lock)
 		{
 		case spell_lock::insufficient_int:
-			return localized("spell.locked.insufficient_int");
+			return lang::localized("spell.locked.insufficient_int");
 		case spell_lock::insufficient_spirit:
-			return localized("spell.locked.insufficient_spirit");
+			return lang::localized("spell.locked.insufficient_spirit");
 		case spell_lock::none:
 		default:
 			return {};
@@ -119,8 +104,8 @@ namespace hb::client::spell_text
 		{
 			return {}; // a spell that costs nothing says nothing about mana
 		}
-		std::string text = localized("spell.tooltip.mana");
-		inject(text, "{n}", std::to_string(mana));
+		std::string text = lang::localized("spell.tooltip.mana");
+		lang::inject(text, "{n}", std::to_string(mana));
 		return text;
 	}
 
@@ -131,8 +116,8 @@ namespace hb::client::spell_text
 		{
 			return {};
 		}
-		std::string text = localized("spell.tooltip.element");
-		inject(text, "{name}", name);
+		std::string text = lang::localized("spell.tooltip.element");
+		lang::inject(text, "{name}", name);
 		return text;
 	}
 
@@ -142,8 +127,8 @@ namespace hb::client::spell_text
 		{
 			return {};
 		}
-		std::string text = localized("spell.tooltip.required_int");
-		inject(text, "{n}", std::to_string(required_int));
+		std::string text = lang::localized("spell.tooltip.required_int");
+		lang::inject(text, "{n}", std::to_string(required_int));
 		return text;
 	}
 
@@ -153,8 +138,8 @@ namespace hb::client::spell_text
 		{
 			return {};
 		}
-		std::string text = localized("spell.tooltip.required_spirit");
-		inject(text, "{n}", std::to_string(required_spirit));
+		std::string text = lang::localized("spell.tooltip.required_spirit");
+		lang::inject(text, "{n}", std::to_string(required_spirit));
 		return text;
 	}
 
@@ -183,9 +168,9 @@ namespace hb::client::spell_text
 			value = std::to_string(whole) + "." + std::to_string(tenths);
 		}
 		// singular and plural are separate entries: the plural rule is the translator's, not a suffixed "s"
-		std::string text = localized(milliseconds == integer_milliseconds_per_second ? "spell.duration.second"
+		std::string text = lang::localized(milliseconds == integer_milliseconds_per_second ? "spell.duration.second"
 		                                                                            : "spell.duration.seconds");
-		inject(text, "{n}", value);
+		lang::inject(text, "{n}", value);
 		return text;
 	}
 

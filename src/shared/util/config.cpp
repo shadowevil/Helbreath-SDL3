@@ -788,11 +788,7 @@ namespace hb::shared::config
 		std::filesystem::create_directories(scratch_dir, code);
 		const std::filesystem::path base_file = scratch_dir / "config_self_test.json";
 		const std::filesystem::path local_file = local_override_of(base_file);
-		const auto put = [](const std::filesystem::path& file, std::string_view text)
-		{
-			std::ofstream out(file, std::ios::binary | std::ios::trunc);
-			out << text;
-		};
+		using util::write_test_file;
 		const std::array files = {base_file, local_file};
 		check(local_file.filename() == "config_self_test.local.json",
 		      "config table: the override sits beside its base as <name>.local.json");
@@ -801,8 +797,9 @@ namespace hb::shared::config
 		const candidate missing = load_candidate(table, files);
 		check(missing.faults.size() == 1 && missing.files.empty(),
 		      "config load: a missing base file is a fault; a missing override is not");
-		put(base_file, "// a comment\n{\n  \"game\": { \"speed\": 7, /* inline */ \"terms\": { \"a\": 9.0 } },\n"
-		               "  \"link\": { \"host\": \"base\" }\n}\n");
+		write_test_file(base_file,
+		                "// a comment\n{\n  \"game\": { \"speed\": 7, /* inline */ \"terms\": { \"a\": 9.0 } },\n"
+		                "  \"link\": { \"host\": \"base\" }\n}\n");
 		const candidate base_only = load_candidate(table, files);
 		check(base_only.faults.empty() && base_only.files.size() == 1 &&
 		          *key_table::value_at(base_only.document, "game.speed") == 7 &&
@@ -811,7 +808,7 @@ namespace hb::shared::config
 		          *key_table::value_at(base_only.document, "link") == nlohmann::json({{"host", "base"}, {"port", 1}}),
 		      "config load: // and /* */ comments are read past; a file key lies over its default, a map whole, a block "
 		      "merged");
-		put(local_file, "{ \"game\": { \"speed\": 9 }, \"port\": 200 }");
+		write_test_file(local_file, "{ \"game\": { \"speed\": 9 }, \"port\": 200 }");
 		const candidate layered = load_candidate(table, files);
 		check(layered.faults.empty() && layered.files.size() == files.size() &&
 		          *key_table::value_at(layered.document, "game.speed") == 9 &&
@@ -823,16 +820,16 @@ namespace hb::shared::config
 		      "config load: the same bytes hash the same, so an unchanged save reloads nothing");
 
 		// REFUSED WHOLE: a syntax error or a bad value in either file is a fault, with the line for a syntax error.
-		put(local_file, "{ \"game\": { \"speed\": 9, }");
+		write_test_file(local_file, "{ \"game\": { \"speed\": 9, }");
 		const candidate broken = load_candidate(table, files);
 		check(broken.faults.size() == 1 && broken.faults.front().starts_with("config_self_test.local.json: not valid JSON") &&
 		          broken.faults.front().find("line 1") != std::string::npos,
 		      "config load: a syntax error is one fault naming the file and the line");
-		put(local_file, "{ \"game\": { \"speed\": 99 } }");
+		write_test_file(local_file, "{ \"game\": { \"speed\": 99 } }");
 		const candidate out_of_range = load_candidate(table, files);
 		check(out_of_range.faults.size() == 1 && *key_table::value_at(out_of_range.document, "game.speed") == 7,
 		      "config load: a file with a bad value is a fault and none of it is laid over");
-		put(local_file, "");
+		write_test_file(local_file, "");
 		check(!load_candidate(table, files).faults.empty(), "config load: an empty (half-written) file is a fault");
 
 		// THE DIFF: only the keys that moved, in table order, each with its reload tag.
@@ -845,18 +842,18 @@ namespace hb::shared::config
 		      "config table: the diff names each moved key with its old and new value");
 
 		// THE WATCH: nothing while the stamps hold, and a change is reported once, a poll after it stops moving.
-		put(local_file, "{}");
+		write_test_file(local_file, "{}");
 		file_watch watch({base_file, local_file});
 		const bool quiet = !watch.poll() && !watch.poll();
-		put(local_file, "{ \"port\": 300 }");
+		write_test_file(local_file, "{ \"port\": 300 }");
 		const bool first_seen = watch.poll();
 		const bool settled = watch.poll();
 		const bool once = !watch.poll();
 		check(quiet && !first_seen && settled && once,
 		      "config watch: a changed file is reported once, after its stamp held for one more poll");
-		put(local_file, "{ \"port\": 3000 }");
+		write_test_file(local_file, "{ \"port\": 3000 }");
 		const bool moving = watch.poll();
-		put(local_file, "{ \"port\": 30000, \"name\": \"y\" }");
+		write_test_file(local_file, "{ \"port\": 30000, \"name\": \"y\" }");
 		const bool still_moving = watch.poll();
 		check(!moving && !still_moving && watch.poll(), "config watch: a file still being written is not read");
 		std::filesystem::remove(local_file, code);

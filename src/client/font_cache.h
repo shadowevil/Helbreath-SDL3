@@ -71,6 +71,12 @@ namespace hb::client
 		bool drop(font_face face, float logical_height, float draw_scale = unit_scale);
 		std::size_t drop_idle(double idle_seconds);
 
+		// The display magnification the lazy path bakes at: device pixels per logical pixel.
+		[[nodiscard]] float device_scale() const
+		{
+			return m_device_scale;
+		}
+
 		[[nodiscard]] std::size_t entry_count() const;
 		[[nodiscard]] std::size_t lazy_entry_count() const;
 		[[nodiscard]] std::size_t atlas_bytes() const;

@@ -106,6 +106,15 @@ namespace hb::client
 			return static_cast<std::uint8_t>(std::clamp(fraction, 0.0f, 1.0f) * channel_full + channel_rounding);
 		}
 
+		// a kit button's label centred on its frame, in `ink`
+		void draw_kit_button_label(renderer& target, font& label_font, const rect& area, std::string_view label,
+		                           const color& ink)
+		{
+			const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;
+			const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
+			label_font.draw_text_shadowed(target, label, tx, ty, ink, ui_colors::button_label_shadow);
+		}
+
 	} // namespace
 
 	void draw_content_box(renderer& target, sprite& box, const rect& area, const content_box_style& style)
@@ -222,6 +231,23 @@ namespace hb::client
 		{
 			draw_content_box_close_button(target, box, area, style);
 		}
+	}
+
+	int content_box_header_rise(sprite& box, int header)
+	{
+		if (header == content_box_header_ornate)
+		{
+			return box.get_frame(ui_widgets::cb_header1_left).logical_height() - header1_drop;
+		}
+		if (header == content_box_header_bar)
+		{
+			// the label plate rides above the bar's top edge, so it sets the top of what is drawn
+			rect label;
+			label_geometry(box, rect{}, 0, label);
+			const int bar_rise = box.get_frame(ui_widgets::cb_header2_left).logical_height() - header2_drop;
+			return std::max(bar_rise, -label.y);
+		}
+		return 0;
 	}
 
 	void draw_content_box_close_button(renderer& target, sprite& box, const rect& area,
@@ -423,10 +449,14 @@ namespace hb::client
 			frame = base_frame + button_frame_hover_offset;
 		}
 		buttons.draw(target, frame, area.x, area.y);
-		const int tx = area.x + (area.width - label_font.measure_text(label)) / 2;
-		const int ty = area.y + (area.height - label_font.get_line_height()) / 2;
-		label_font.draw_text_shadowed(target, label, tx, ty, ui_colors::button_label,
-		                              ui_colors::button_label_shadow);
+		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label);
+	}
+
+	void draw_kit_button_disabled(renderer& target, sprite& buttons, font& label_font, const rect& area,
+	                              std::string_view label, std::size_t base_frame)
+	{
+		buttons.draw_tinted(target, base_frame, area.x, area.y, ui_colors::button_disabled_tint);
+		draw_kit_button_label(target, label_font, area, label, ui_colors::button_label_disabled);
 	}
 
 	void draw_kit_button(renderer& target, sprite& buttons, const kit_button_faces& faces, const rect& area,
@@ -492,7 +522,8 @@ namespace hb::client
 		                 dest);
 	}
 
-	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& f, const rect& dest)
+	void draw_eight_slice(renderer& target, sprite& kit, const eight_slice_frames& f, const rect& dest,
+	                      const color& tint)
 	{
 		// eight_slice_frames positions
 		constexpr std::size_t slice_tl = 0;
@@ -519,24 +550,26 @@ namespace hb::client
 		const int ayb = dest.y + dest.height;
 		const int mid_w = dest.width - lw - rw;
 		const int mid_h = dest.height - th - bh;
+		// the bands tuck under the corners opaque; translucent, they butt against them instead
+		const bool translucent = tint.a < untinted_color.a;
+		const int underlap = translucent ? 0 : slice_underlap;
+		const int underlap_both = underlap * 2;
 
 		// edges, then corners on top, each band under the piece that covers it
 		if (mid_w > 0)
 		{
-			kit.draw_tiled(target, f[slice_t], rect{ax + lw - slice_underlap, ay, mid_w + slice_underlap_both, th});
-			kit.draw_tiled(target, f[slice_b],
-			               rect{ax + lw - slice_underlap, ayb - bh, mid_w + slice_underlap_both, bh});
+			kit.draw_tiled(target, f[slice_t], rect{ax + lw - underlap, ay, mid_w + underlap_both, th}, tint);
+			kit.draw_tiled(target, f[slice_b], rect{ax + lw - underlap, ayb - bh, mid_w + underlap_both, bh}, tint);
 		}
 		if (mid_h > 0)
 		{
-			kit.draw_tiled(target, f[slice_l], rect{ax, ay + th - slice_underlap, lw, mid_h + slice_underlap_both});
-			kit.draw_tiled(target, f[slice_r],
-			               rect{axr - rw, ay + th - slice_underlap, rw, mid_h + slice_underlap_both});
+			kit.draw_tiled(target, f[slice_l], rect{ax, ay + th - underlap, lw, mid_h + underlap_both}, tint);
+			kit.draw_tiled(target, f[slice_r], rect{axr - rw, ay + th - underlap, rw, mid_h + underlap_both}, tint);
 		}
-		kit.draw(target, f[slice_tl], ax, ay);
-		kit.draw(target, f[slice_tr], axr - rw, ay);
-		kit.draw(target, f[slice_bl], ax, ayb - bh);
-		kit.draw(target, f[slice_br], axr - rw, ayb - bh);
+		kit.draw_tinted(target, f[slice_tl], ax, ay, tint);
+		kit.draw_tinted(target, f[slice_tr], axr - rw, ay, tint);
+		kit.draw_tinted(target, f[slice_bl], ax, ayb - bh, tint);
+		kit.draw_tinted(target, f[slice_br], axr - rw, ayb - bh, tint);
 	}
 
 	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,

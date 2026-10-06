@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -144,6 +145,11 @@ namespace hb::client
 		[[nodiscard]] int selected() const { return m_selected; }
 		[[nodiscard]] std::string_view selected_text() const;
 		[[nodiscard]] bool is_open() const { return m_open; }
+		// the option list and an option's click rect while the list is open (widget discovery reports them)
+		[[nodiscard]] const std::vector<std::string>& options() const { return m_options; }
+		[[nodiscard]] rect option_bounds(std::size_t index) const { return option_rect(index); }
+		// the first option the open list shows and how many it shows (a long list scrolls the rest)
+		[[nodiscard]] std::pair<int, int> visible_option_span() const { return {m_scroll, visible_rows()}; }
 		void close() { m_open = false; }
 		// Whether a click at (x, y) is this dropdown's, so the owner can keep only ONE dropdown open.
 		[[nodiscard]] bool captures_point(int x, int y) const
@@ -174,8 +180,8 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
-		// a flat dark field with a 1px border (the closed box and the open list)
-		static void draw_field_box(renderer& target, const rect& box, bool hot);
+		// a flat dark field in `fill` with a 1px border (the closed box and the open list)
+		static void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill);
 		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
 		static void draw_caret(renderer& target, const rect& box);
 
@@ -205,6 +211,10 @@ namespace hb::client
 		void set_range(float min_value, float max_value, float step);
 		void set_value(float value); // snapped to the nearest step
 		[[nodiscard]] float value() const { return m_value; }
+		// the value readout the control draws on its right ("75%"), so a report can quote what a player reads
+		[[nodiscard]] std::string readout_text() const;
+		[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
+		[[nodiscard]] rect thumb_rect() const;
 
 		void set_bounds(const rect& box) { m_box = box; } // the track plus the right-hand value readout
 		[[nodiscard]] const rect& bounds() const { return m_box; }
@@ -216,8 +226,6 @@ namespace hb::client
 
 	private:
 		[[nodiscard]] int step_count() const;
-		[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
-		[[nodiscard]] rect thumb_rect() const;
 		[[nodiscard]] float value_at(int mouse_x) const; // the snapped value for a track x
 		bool apply_from_mouse(int mouse_x, bool& changed);
 		bool handle_press(const event& incoming, bool& changed);

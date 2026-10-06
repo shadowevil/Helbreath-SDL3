@@ -15,6 +15,10 @@
 #include "shared/game/item.h"
 #include "shared/util/units.h"
 
+#ifdef DEF_CLAUDE_TESTING
+#include "shop_dialog.h" // item_display_name: the name a slot row reports
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -39,16 +43,25 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::pants: return layer_leggings;
-		case ep::arms: return layer_shirt;
-		case ep::leggings: return layer_feet;
-		case ep::body: return layer_chest_armor;
-		case ep::head: return layer_helm;
-		case ep::back: return layer_cape;
+		case ep::pants:
+			return layer_leggings;
+		case ep::arms:
+			return layer_shirt;
+		case ep::leggings:
+			return layer_feet;
+		case ep::body:
+			return layer_chest_armor;
+		case ep::head:
+			return layer_helm;
+		case ep::back:
+			return layer_cape;
 		case ep::right_hand:
-		case ep::two_hand: return layer_main_hand;
-		case ep::left_hand: return layer_off_hand;
-		default: return layer_undrawn;
+		case ep::two_hand:
+			return layer_main_hand;
+		case ep::left_hand:
+			return layer_off_hand;
+		default:
+			return layer_undrawn;
 		}
 	}
 
@@ -112,7 +125,8 @@ namespace hb::client
 			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-			  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
+			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
+			                                                     std::make_format_args(combat.attack_speed))},
 			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
 			  // "65 (+15)" while a status adds to it (signed, so an affliction reads "(-5)"): the total the server
 			  // mitigates with, and the buff beside it
@@ -149,19 +163,32 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::head: return "item.equip.head";
-		case ep::body: return "item.equip.body";
-		case ep::arms: return "item.equip.arms";
-		case ep::pants: return "item.equip.pants";
-		case ep::leggings: return "item.equip.leggings";
-		case ep::neck: return "item.equip.neck";
-		case ep::back: return "item.equip.back";
-		case ep::right_hand: return "item.equip.right_hand";
-		case ep::two_hand: return "item.equip.two_hand";
-		case ep::left_hand: return "item.equip.left_hand";
-		case ep::right_finger: return "item.equip.right_finger";
-		case ep::left_finger: return "item.equip.left_finger";
-		default: return "item.equip.head";
+		case ep::head:
+			return "item.equip.head";
+		case ep::body:
+			return "item.equip.body";
+		case ep::arms:
+			return "item.equip.arms";
+		case ep::pants:
+			return "item.equip.pants";
+		case ep::leggings:
+			return "item.equip.leggings";
+		case ep::neck:
+			return "item.equip.neck";
+		case ep::back:
+			return "item.equip.back";
+		case ep::right_hand:
+			return "item.equip.right_hand";
+		case ep::two_hand:
+			return "item.equip.two_hand";
+		case ep::left_hand:
+			return "item.equip.left_hand";
+		case ep::right_finger:
+			return "item.equip.right_finger";
+		case ep::left_finger:
+			return "item.equip.left_finger";
+		default:
+			return "item.equip.head";
 		}
 	}
 
@@ -340,8 +367,10 @@ namespace hb::client
 			}
 		}
 		const int sex = m_look.sex % game::appearance_sex_count;
-		const int pack_frame = worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : -1; // the PACK icon floats
-		if (worn == nullptr || pack_frame < 0)
+		// the PACK icon floats
+		const int pack_frame =
+			worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : item_catalog::no_frame;
+		if (worn == nullptr || pack_frame == item_catalog::no_frame)
 		{
 			m_armed_guid = 0;
 			return;
@@ -916,5 +945,29 @@ namespace hb::client
 		m_pulse_phase += step_seconds * pulse_speed;
 		m_points_pulse = 0.5 + 0.5 * std::sin(m_pulse_phase);
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// (see .claude/design/decisions/agent-test-harness.md)
+	void character_sheet_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// the 11 equip slots in layout order (the slot index); an empty one is reported too, disabled, because it is a
+		// drop target and not a source. `value` names the slot (Head, Body, ...), `label` the worn item
+		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
+		{
+			const slot_rect& cell = m_slot_rects[i];
+			const panel_item* worn = equipped_in(cell.equip_position);
+			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
+			                 worn != nullptr ? item_display_name(ctx, *worn) : std::string{}, cell.area,
+			                 std::string(lang::get(slot_lang_id(cell.equip_position))), worn != nullptr);
+			agent_widget& widget = out.back();
+			widget.slot = static_cast<int>(i);
+			if (worn != nullptr)
+			{
+				widget.item_id = worn->item_id;
+				widget.quantity = worn->quantity;
+			}
+		}
+	}
+#endif
 
 } // namespace hb::client

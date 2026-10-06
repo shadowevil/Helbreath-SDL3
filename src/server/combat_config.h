@@ -121,7 +121,7 @@ namespace hb::server
 		int attack_swing_ms = 600;        // ms per melee swing and the minimum interval between swings
 		int dash_flat_bonus = 0;          // flat damage on a dash (attack_type 1) (see decisions/server-tuning.md)
 		int critical_flat_bonus = 0;      // flat damage on a critical (attack_type 2) (see decisions/server-tuning.md)
-		int crit_attack_range = 2;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
+		int crit_attack_range = 3;        // tiles (Chebyshev) a critical's reach overrides the 1-tile melee range with
 
 		double str_damage_bonus_max = 1.0; // melee damage multiplier at max STR (1.0 = +100%), linear from the floor
 		int defense_k = 60;                 // mitigation = min(cap, defense/(defense+k)); larger k = weaker defense

@@ -192,6 +192,22 @@ namespace hb::shared::net
 			return value;
 		}
 
+		// A tile position on the wire: x then y, each a signed 16-bit.
+		template <typename message_type>
+		void read_tile_position(payload_reader& reader, message_type& value)
+		{
+			value.x = static_cast<std::int16_t>(reader.read_u16());
+			value.y = static_cast<std::int16_t>(reader.read_u16());
+		}
+
+		// The npc_guid + offering_id pair every offering request opens with.
+		template <typename message_type>
+		void read_npc_offering(payload_reader& reader, message_type& request)
+		{
+			request.npc_guid = reader.read_u32();
+			request.offering_id = reader.read_u32();
+		}
+
 		// appearance travels as its five raw bytes (protocol principles: no bit-packing)
 		void write_appearance(payload_writer& writer, const hb::shared::game::appearance& look)
 		{
@@ -1008,11 +1024,7 @@ namespace hb::shared::net
 
 	std::optional<npc_offering_request> npc_offering_request::deserialize(const message& received)
 	{
-		return read_message<npc_offering_request>(received, [](payload_reader& reader, auto& request)
-		{
-			request.npc_guid = reader.read_u32();
-			request.offering_id = reader.read_u32();
-		});
+		return read_message<npc_offering_request>(received, read_npc_offering<npc_offering_request>);
 	}
 
 	message npc_talk_state::serialize() const
@@ -1093,11 +1105,7 @@ namespace hb::shared::net
 
 	std::optional<shop_open_request> shop_open_request::deserialize(const message& received)
 	{
-		return read_message<shop_open_request>(received, [](payload_reader& reader, auto& request)
-		{
-			request.npc_guid = reader.read_u32();
-			request.offering_id = reader.read_u32();
-		});
+		return read_message<shop_open_request>(received, read_npc_offering<shop_open_request>);
 	}
 
 	message shop_open::serialize() const
@@ -1484,11 +1492,7 @@ namespace hb::shared::net
 
 	std::optional<spell_shop_open_request> spell_shop_open_request::deserialize(const message& received)
 	{
-		return read_message<spell_shop_open_request>(received, [](payload_reader& reader, auto& request)
-		{
-			request.npc_guid = reader.read_u32();
-			request.offering_id = reader.read_u32();
-		});
+		return read_message<spell_shop_open_request>(received, read_npc_offering<spell_shop_open_request>);
 	}
 
 	message spell_shop_open::serialize() const
@@ -1803,7 +1807,7 @@ namespace hb::shared::net
 		}
 		if (!reader.is_valid())
 		{
-			return {}; // a corrupt blob -> no presets (the creation screen falls back to its built-ins)
+			return {}; // a corrupt blob -> no presets (the creation screen shows none and stats are allocated by hand)
 		}
 		return presets;
 	}
@@ -2971,11 +2975,7 @@ namespace hb::shared::net
 
 	std::optional<teleport_tile_appeared> teleport_tile_appeared::deserialize(const message& received)
 	{
-		return read_message<teleport_tile_appeared>(received, [](payload_reader& reader, auto& value)
-		{
-			value.x = static_cast<std::int16_t>(reader.read_u16());
-			value.y = static_cast<std::int16_t>(reader.read_u16());
-		});
+		return read_message<teleport_tile_appeared>(received, read_tile_position<teleport_tile_appeared>);
 	}
 
 	message teleport_tile_vanished::serialize() const
@@ -2988,11 +2988,7 @@ namespace hb::shared::net
 
 	std::optional<teleport_tile_vanished> teleport_tile_vanished::deserialize(const message& received)
 	{
-		return read_message<teleport_tile_vanished>(received, [](payload_reader& reader, auto& value)
-		{
-			value.x = static_cast<std::int16_t>(reader.read_u16());
-			value.y = static_cast<std::int16_t>(reader.read_u16());
-		});
+		return read_message<teleport_tile_vanished>(received, read_tile_position<teleport_tile_vanished>);
 	}
 
 	//============================================================================

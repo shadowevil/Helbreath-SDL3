@@ -86,11 +86,27 @@ namespace hb::client
 			return std::string(name);
 		}
 
+		// Agent bridge: called after every present; journals `first_frame_presented` once per screen change (the
+		// first present with the new screen current), on ui.screen.
+		void note_frame_presented();
+
 		// Agent bridge: the active screen's coordinate probe (see screen::agent_probe).
 		[[nodiscard]] std::string current_screen_probe(int logical_x, int logical_y)
 		{
 			return m_current != nullptr ? m_current->agent_probe(logical_x, logical_y)
 			                            : std::string(empty_json_object);
+		}
+
+		// Agent bridge: the active screen's extra get_state keys (see screen::agent_state).
+		[[nodiscard]] std::string current_screen_state()
+		{
+			return m_current != nullptr ? m_current->agent_state() : std::string(empty_json_object);
+		}
+
+		// Agent bridge: what a click at a logical point reaches first (see screen::agent_front_at).
+		[[nodiscard]] agent_front current_screen_front_at(int logical_x, int logical_y)
+		{
+			return m_current != nullptr ? m_current->agent_front_at(logical_x, logical_y) : agent_front{};
 		}
 
 		// Agent bridge: the character the active screen plays (see screen::agent_local_identity); empty if none.
@@ -125,6 +141,18 @@ namespace hb::client
 		{
 			return m_current != nullptr ? m_current->agent_widgets() : std::vector<agent_widget>{};
 		}
+
+		// Agent bridge: a world command for the active screen (see screen::agent_world).
+		[[nodiscard]] bool current_screen_world(const agent_world_request& request, std::string& reply_json,
+		                                        std::string& error)
+		{
+			if (m_current == nullptr)
+			{
+				error = "no active screen";
+				return false;
+			}
+			return m_current->agent_world(request, reply_json, error);
+		}
 #endif
 
 	private:
@@ -153,6 +181,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// journals the screen the agent bridge now reports
 		void record_screen_change(std::string_view previous_screen);
+		bool m_present_pending = false; // a screen change whose first present has not happened yet
 #endif
 
 		screen_context* m_context = nullptr;

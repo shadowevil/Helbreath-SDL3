@@ -109,7 +109,6 @@ namespace hb::client
 		static constexpr std::string_view underwear_group_female = "sprites/underwear_female";
 		static constexpr std::string_view hair_group_male = "sprites/hair_male";
 		static constexpr std::string_view hair_group_female = "sprites/hair_female";
-		static constexpr std::string_view equipment_group_prefix = "sprites/items/";
 
 		// The per-facing layering rules.
 		[[nodiscard]] static int equip_layer_rank(int equip_position);
@@ -143,6 +142,11 @@ namespace hb::client
 		template <typename blit_fn>
 		void draw_character_layers(sex_set& set, std::size_t action,
 		                           const hb::shared::game::appearance& look, const blit_fn& blit);
+		// One tinted sprite blit: &sprite::draw_tinted or &sprite::draw_tinted_additive.
+		using tinted_blit = void (sprite::*)(renderer&, std::size_t, int, int, const color&);
+		// The composite with each layer keeping its own colour and carrying `alpha`, painted by `blit`.
+		void draw_faded_layers(sex_set& set, std::size_t action, const hb::shared::game::appearance& look,
+		                       std::size_t frame, int x, int y, std::uint8_t alpha, tinted_blit blit);
 
 		// The worn pieces.
 		// Loads + caches an equipment pak by model; nullptr (also cached) when the model has none.

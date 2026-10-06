@@ -13,7 +13,13 @@ first word of its own segment even so - `bash -c "... ; rm ..."`'s inner `rm` is
 the outer `bash` segment, not a segment of its own - or a delete inside `python -c "..."`
 (os.remove, shutil.rmtree), since neither is a shell command this parser can see; see RULES.md.
 
-Raw target extraction (delete_verb_targets) lives in hooklib.shell, shared with W3 (a delete is a
+A target written in single quotes is literal (Bash and PowerShell alike): a `$` or backtick inside it is a
+plain character, not a variable (HB-0172). The single-quoted value of a PowerShell -LiteralPath also never
+globs, so a wildcard in it is a plain character too; every other rule still applies to it.
+A `'...'` word is not trusted where shlex and the shell can read the quotes differently (an escaped double
+quote, a PowerShell smart quote, a colon value that is not one quoted string): see hooklib.shell.single_quotes_trusted.
+
+Raw target extraction (delete_verb_targets_q, with delete_verb_targets for W3) lives in hooklib.shell, shared with W3 (a delete is a
 write to the filesystem too, and W3 judges where it lands)."""
 import json
 import re
@@ -22,13 +28,15 @@ import time
 from hooklib.fixtures import FQP, FQW
 from hooklib.output import deny, excerpt
 from hooklib.policy import ENFORCE, MODE
-from hooklib.shell import VAR_OR_SUBST, delete_verb_targets, shell_tokens, split_top_level
+from hooklib.shell import (VAR_OR_SUBST, delete_verb_targets, delete_verb_targets_q, shell_tokens,
+                          single_quotes_trusted, split_top_level)
 
 MSG = {
     "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
           "\"fully qualified paths not static-unresolvable targets\"). Rewrite the target as a literal "
           "absolute path (C:\\... , \\\\server\\... , or /c/...) naming every directory - never a "
-          "relative path, $variable, ${...}, $env:, %VAR%, ~, $(...) or backtick substitution, a delete "
+          "relative path, $variable, ${...}, $env:, %VAR%, ~, $(...) or backtick substitution (a '...' "
+          "single-quoted target is literal, so a $ inside it is fine), a delete "
           "fed by a pipe, or a delete with no path at all. A wildcard (* ? [...]) is fine only in the "
           "final file-name segment of an otherwise literal path, and never together with a recursive "
           "flag (-r, -rf, -Recurse, /s) or on rmdir/rd, which always resolve to directories.",
@@ -45,17 +53,19 @@ WILDCARD = re.compile(r"[*?\[\]]")
 WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]")
 
 
-def bad_delete_target(verb, is_recursive, path):
-    """Why `path` is not a safe, fully-qualified delete target for this `verb`, or None if it is fine."""
+def bad_delete_target(verb, is_recursive, path, single_quoted=False, literal_path=False):
+    """Why `path` is not a safe, fully-qualified delete target for this `verb`, or None if it is fine.
+    `single_quoted`: the word was wrapped in single quotes, so nothing in it expands. `literal_path`: it was the
+    single-quoted value of a PowerShell -LiteralPath, which does not glob either."""
     if not path:
         return "an empty target"
-    if VAR_OR_SUBST.search(path):
+    if VAR_OR_SUBST.search(path) and not single_quoted:
         return "a variable or command substitution"
     if PERCENT_VAR.search(path):
         return "a %VAR% reference"
     if TILDE_HOME.match(path):
         return "a ~ home-dir reference"
-    if WILDCARD.search(path):
+    if WILDCARD.search(path) and not literal_path:
         if verb in RMDIR_VERBS:
             return "a wildcard on rmdir/rd (always resolves to directories)"
         if is_recursive:
@@ -90,7 +100,7 @@ def find_delete_hits(cmd, powershell=False):
                 if toks[i].lower() == "-exec" and toks[i + 1].lower() == "rm":
                     out.append((seg.strip(), "find", None, "a find -exec rm (target is not a static path)"))
             continue
-        d = delete_verb_targets(seg, powershell)
+        d = delete_verb_targets_q(seg, powershell)
         if d is None:
             continue
         verb, targets, is_recursive = d
@@ -98,9 +108,9 @@ def find_delete_hits(cmd, powershell=False):
             out.append((seg.strip(), verb, None, "no explicit path (possibly pipe-fed)"))
             continue
         for t in targets:
-            why = bad_delete_target(head_l, is_recursive, t)
+            why = bad_delete_target(head_l, is_recursive, t.text, t.single_quoted, t.literal_path)
             if why:
-                out.append((seg.strip(), verb, t, why))
+                out.append((seg.strip(), verb, t.text, why))
     return out
 
 
@@ -270,6 +280,106 @@ PS_COMMA_CASES = [
     ("Remove-Item -Force:$true -LiteralPath '" + FQW + "\\a'", False),  # -Force:$true not a target
 ]
 
+# HB-0172: a single-quoted word is literal in Bash (tested with powershell=False) - a `$` or backtick in it is a
+# plain character - while a double-quoted word, an unquoted word and a quote that does not wrap the whole word
+# still expand, and every other rule (relative, ~, %VAR%, wildcard) still applies to a single-quoted target.
+SINGLE_QUOTE_CASES = [
+    ("rm -f '" + FQP + "/data$d.db'", False),                           # `$` in single quotes: literal
+    ("rm -f '" + FQP + "/data`x`.db'", False),                          # backtick in single quotes: literal
+    ("rm -f '" + FQP + "/${x}/f.db'", False),                           # ${...} in single quotes: literal
+    ("rm -f '" + FQP + "/$(pwd)/f.db'", False),                         # $(...) in single quotes: literal
+    ("rm -f '" + FQP + "/a$x' '" + FQP + "/b$y'", False),               # several single-quoted targets
+    ("rm -rf '" + FQP + "/build/$tmp'", False),                         # literal, recursive, no wildcard
+    ("rm -f \"" + FQP + "/data$d.db\"", True),                          # double quotes still expand
+    ("rm -f \"" + FQP + "/data`x`.db\"", True),                         # ... and so does a backtick in them
+    ("rm -f " + FQP + "/data$d.db", True),                              # unquoted still expands
+    ("rm -f '" + FQP + "/a'$X", True),                                  # a variable glued after the quote
+    ("rm -f $X'" + FQP + "/a'", True),                                  # a variable glued before it
+    ("rm -f '" + FQP + "/a' \"$d\"", True),                             # a double-quoted second word
+    ("rm -f '$HOME/x'", True),                                          # literal, but a relative path
+    ("rm -rf '" + FQP + "/probe/*'", True),                             # single quotes do not stop a wildcard + -r
+    ("rm -f '" + FQP + "/pr*be/x.db'", True),                           # ... nor one in a directory segment
+    ("rm -f '~/x'", True),                                              # ... nor a ~
+    ("rm -f '%TEMP%\\x'", True),                                        # ... nor a %VAR%
+    # review, 2026-10-06 (repro 2): `\"` inside "..." is a bash escape that shlex does not know, so shlex reads
+    # `'.../$d'` as single-quoted while bash is still inside the double quotes and expands $d
+    ("rm -rf \"" + FQP + "/a\\\" '" + FQP + "/$d' " + FQP + "/b\\\"\"", True),
+    ("rm -f \"" + FQP + "/a\\\" '" + FQP + "/x$d'", True),              # the same, the string never closes cleanly
+    ("echo \\\"x\\\"; rm -f '" + FQP + "/data$d.db'", False),           # `\"` in ANOTHER segment: still literal
+    # review round 2, 2026-10-06: inside ANSI-C `$'...'` a `\'` is an escape, so bash reads the `'` after the space as
+    # the string's end and `$d` as bare (it expands); shlex ends the string at the `\'` and sees `'.../$d'` as a word
+    ("rm /c/x/$'a\\' '/c/x/$d' /z'", True),                              # the reviewer's repros, verbatim
+    ("rm -rf /c/x/$'q\\' '/c/x/$d' /q'", True),
+    ("rm " + FQP + "/$'a\\' '" + FQP + "/$d' /z'", True),               # the same under the project root
+    ("rm -rf " + FQP + "/$'q\\' '" + FQP + "/$d' /q'", True),
+    # the same desync without an escape: both shells open a string in the MIDDLE of a word, shlex only at its start
+    ("rm " + FQP + "/\"a '" + FQP + "/$d' /z\"", True),                  # a glued double quote
+    ("rm " + FQP + "/$\"a '" + FQP + "/$d' /z\"", True),                 # a glued $"..." string
+    ("rm -f '/c/x/data$d.db'", False),                                   # an ordinary single-quoted delete
+    ("rm -f \"" + FQP + "/ok.db\" '" + FQP + "/data$d.db'", False),     # a double-quoted word, then a single-quoted one
+    ("echo $'a'; rm -f '" + FQP + "/data$d.db'", False),                # `$'` in ANOTHER segment: still literal
+    ("rm -f --force '" + FQP + "/data$d.db' '" + FQP + "/b$e.db'", False),
+    # the PowerShell-only smart quotes mean nothing to bash: a literal character in a single-quoted word
+    ("rm -f '" + FQP + "/a\u2019$d\u2019'", False),
+]
+
+# HB-0172, tested with powershell=True: a single-quoted string never expands in PowerShell, and the single-quoted
+# value of -LiteralPath (or an abbreviation / alias of it) is not globbed either. Only the FIRST value after the
+# flag is marked literal: the rest of a comma array cannot be told from a second positional (-Path, which globs).
+PS_SINGLE_QUOTE_CASES = [
+    ("Remove-Item -LiteralPath '" + FQW + "\\bin\\server\\data$d.db'", False),         # the observed 2026-09-30 refusal
+    ("Remove-Item '" + FQW + "\\bin\\server\\data$d.db'", False),                      # positional (-Path)
+    ("Remove-Item -Path '" + FQW + "\\bin\\server\\data$d.db' -Force", False),         # -Path
+    ("Remove-Item -LiteralPath:'" + FQW + "\\data$d.db'", False),                      # colon form
+    ("Remove-Item -LiteralPath '" + FQW + "\\a$d.db','" + FQW + "\\b$e.db'", False),   # array: `$` literal in each
+    ("Remove-Item -LiteralPath '" + FQW + "\\data`x`.db'", False),                     # a backtick is no escape in '...'
+    ("Remove-Item -LiteralPath '" + FQW + "\\a[1]\\f.txt'", False),                    # [ ] in a directory: literal path
+    ("Remove-Item -LiteralPath '" + FQW + "\\a[1]' -Recurse -Force", False),           # ... even with -Recurse
+    ("Remove-Item -Lit '" + FQW + "\\a[1]\\f.txt'", False),                            # abbreviated flag
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a[1]\\f.txt'", False),                    # colon form, wildcard
+    ("Remove-Item -LiteralPath \"" + FQW + "\\data$d.db\"", True),                     # double quotes still expand
+    ("Remove-Item -LiteralPath " + FQW + "\\data$d.db", True),                         # unquoted still expands
+    ("Remove-Item -Path \"" + FQW + "\\data$d.db\"", True),                            # -Path, double quotes
+    ("Remove-Item -LiteralPath '" + FQW + "\\a' $d", True),                            # an unquoted variable after it
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a',$d", True),                            # ... as an array element
+    ("Remove-Item -LiteralPath '$env:TEMP\\x'", True),                                 # literal, but a relative path
+    ("Remove-Item -LiteralPath '~\\x'", True),                                         # a ~ still resolves
+    ("Remove-Item -LiteralPath '%TEMP%\\x'", True),                                    # %VAR% is still refused
+    ("Remove-Item -Path '" + FQW + "\\Shadow*\\x.db'", True),                          # -Path globs, quoted or not
+    ("Remove-Item -Path '" + FQW + "\\a[1]\\f.txt'", True),                            # ... [ ] included
+    ("Remove-Item -LiteralPath '" + FQW + "\\a' '" + FQW + "\\dir*\\f'", True),        # 2nd word is positional -Path
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a','" + FQW + "\\dir*\\f'", True),        # 2nd array element: not marked
+    ("Remove-Item -LiteralPath '" + FQW + "\\a' -Path '" + FQW + "\\dir*\\f'", True),  # an explicit -Path after it
+    ("Remove-Item -Force '" + FQW + "\\dir*\\f'", True),                               # no -LiteralPath at all
+    # review, 2026-10-06 (repro 1): a colon value counts as single-quoted only when it is ONE '...' string. The
+    # whole `-Flag:'a'$d''` is one shlex word that starts and ends with a quote, but `$d` sits outside them
+    ("Remove-Item -Path:'" + FQW + "\\a'$d''", True),
+    ("Remove-Item -Recurse:'" + FQW + "\\ok'$d''", True),
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a'$d''", True),
+    # review, 2026-10-06 (repro 2): a backtick-escaped quote inside "..." - shlex ends the string, PowerShell does not.
+    # These also fire on the backtick itself (VAR_OR_SUBST), so single_quotes_trusted is asserted directly below too.
+    ("Remove-Item \"" + FQW + "\\a`\" '" + FQW + "\\$d' " + FQW + "\\b`\"\"", True),
+    ("Remove-Item -LiteralPath \"" + FQW + "\\a`\" '" + FQW + "\\$d' " + FQW + "\\b`\"\"", True),
+    ("Write-Host `\"x`\"; Remove-Item '" + FQW + "\\data$d.db'", False),               # in ANOTHER segment: still literal
+    # review round 2, 2026-10-06: PowerShell also opens a string in the middle of a word (`a"b $d c"` is one word
+    # that expands $d), shlex only at the start of one. The `-Flag:'value'` form is the one mid-word quote that is safe.
+    ("Remove-Item " + FQW + "\\\"a '" + FQW + "\\$d' " + FQW + "\\z\"", True),
+    ("Remove-Item -LiteralPath " + FQW + "\\x\"a '" + FQW + "\\$d' " + FQW + "\\z\"", True),
+    ("Remove-Item \"" + FQW + "\\ok.db\" '" + FQW + "\\data$d.db'", False),             # in step: a word-start "..." first
+    ("Remove-Item -Force:$true -LiteralPath:'" + FQW + "\\data$d.db'", False),          # colon forms are in step
+    # review, 2026-10-06 (repro 3): PowerShell ends a '...' string at U+2018 U+2019 U+201A U+201B (shlex does not),
+    # so the `$d` after one is outside the string and expands; the double smart quotes U+201C-U+201E open a "..."
+    # string, where a `'$d'` expands too. A smart quote anywhere in the segment withdraws the exemption.
+    ("Remove-Item '" + FQW + "\\a\u2019$d\u2019'", True),
+    ("Remove-Item '" + FQW + "\\a\u2018$d\u2018'", True),
+    ("Remove-Item '" + FQW + "\\a\u201a$d\u201a'", True),
+    ("Remove-Item '" + FQW + "\\a\u201b$d\u201b'", True),
+    ("Remove-Item -LiteralPath '" + FQW + "\\a\u2019$d\u2019'", True),
+    ("Remove-Item -LiteralPath:'" + FQW + "\\a\u2019$d\u2019'", True),
+    ("Remove-Item " + FQW + "\\a\u201c '" + FQW + "\\x$d' " + FQW + "\\b\u201d", True),  # '..$d' inside a smart "..."
+    ("Remove-Item -LiteralPath '" + FQW + "\\a[1]\\f' " + FQW + "\\x\u2019", True),          # a smart quote elsewhere withdraws the -LiteralPath wildcard exemption
+]
+
 
 # Parser timing (review, 2026-09-29): each must parse under PERF_LIMIT_S, or the hook stalls every
 # call. A regex tried from every `((` took 12.8 s on the first; a prefix loop was quadratic on the third.
@@ -278,6 +388,10 @@ PERF_CASES = [
     "echo " + "((" * 20000 + "; ls",
     "((<<" * 20000,
     "A=1 do " * 20000 + "rm -rf $X",
+    # the quote scan (single_quotes_trusted) runs once per segment that holds a single-quoted word: linear
+    "rm -f " + ("'" + FQP + "/a$d' ") * 5000,
+    ("rm -f '" + FQP + "/a$d'; ") * 3000,
+    "rm " + FQP + "/" + "a'b' " * 5000,
 ]
 
 
@@ -305,6 +419,45 @@ def run_self_test():
             failures.append("W2 (powershell=True) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
     if not any(c[1] for c in PS_COMMA_CASES) or not any(not c[1] for c in PS_COMMA_CASES):
         failures.append("W2 PS_COMMA_CASES lacks a must-fire or must-not-fire case")
+    for cmd, want in SINGLE_QUOTE_CASES:
+        got = bool(find_delete_hits(cmd))
+        if got != want:
+            failures.append("W2 (single quotes) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in SINGLE_QUOTE_CASES) or not any(not c[1] for c in SINGLE_QUOTE_CASES):
+        failures.append("W2 SINGLE_QUOTE_CASES lacks a must-fire or must-not-fire case")
+    for cmd, want in PS_SINGLE_QUOTE_CASES:
+        got = bool(find_delete_hits(cmd, powershell=True))
+        if got != want:
+            failures.append("W2 (powershell, single quotes) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    if not any(c[1] for c in PS_SINGLE_QUOTE_CASES) or not any(not c[1] for c in PS_SINGLE_QUOTE_CASES):
+        failures.append("W2 PS_SINGLE_QUOTE_CASES lacks a must-fire or must-not-fire case")
+    # single_quotes_trusted: the per-segment switch behind the exemption (review, 2026-10-06)
+    trust_cases = [
+        ("rm -f '" + FQP + "/a$d'", False, True),
+        ("rm -rf \"" + FQP + "/a\\\" '" + FQP + "/$d'", False, False),   # bash `\"`
+        ("rm -f '" + FQP + "/a\u2019$d'", False, True),                 # smart quotes mean nothing to bash
+        ("Remove-Item '" + FQW + "\\a$d'", True, True),
+        ("Remove-Item \"" + FQW + "\\a`\" '" + FQW + "\\$d'", True, False),  # PowerShell backtick-escaped `"`
+        ("Remove-Item '" + FQW + "\\a$d' \"\\x\\\"", True, True),       # a `\"` is no escape in PowerShell
+        ("rm -f '/c/x/a$d'", False, True),
+        ("rm \"a b\" 'c$d'", False, True),                              # a word-start "..." then a '...': in step
+        ("rm /c/x/$'a\\' '/c/x/$d' /z'", False, False),                 # ANSI-C `\'` (review round 2)
+        ("rm /c/x/$\"a\" '/c/x/$d'", False, False),                     # a `$"` string
+        ("rm /c/x/\"a '/c/x/$d' /z\"", False, False),                   # a quote glued mid-word
+        ("Remove-Item C:\\x\\\"a 'C:\\x\\$d' b\"", True, False),        # the same in PowerShell
+        ("Remove-Item -LiteralPath:'C:\\x$d'", True, True),             # `-Flag:'value'` is in step
+        ("Remove-Item -Force -LiteralPath 'C:\\x$d','C:\\y$e'", True, True),
+        ("Remove-Item -Path:\"C:\\x\" 'C:\\y$d'", True, True),
+    ]
+    trust_cases += [("Remove-Item '" + FQW + "\\a" + ch + "$d'", True, False)
+                    for ch in ("\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e")]
+    for cmd, ps, want in trust_cases:
+        if single_quotes_trusted(cmd, ps) != want:
+            failures.append("single_quotes_trusted(powershell=%s) must be %s: %r" % (ps, want, cmd[:90]))
+    # W3 reads the same targets as plain text: the single-quoted ones come back unchanged, quotes stripped
+    d = delete_verb_targets("Remove-Item -LiteralPath '" + FQW + "\\a$d.db','" + FQW + "\\b.db' -Force", True)
+    if d != ("Remove-Item", [FQW + "\\a$d.db", FQW + "\\b.db"], False):
+        failures.append("delete_verb_targets (W3's view) changed: %r" % (d,))
     # evaluate_shell itself gates powershell off event["tool_name"], not a caller-supplied flag
     ev_bash_comma = {"tool_name": "Bash", "tool_input": {"command": "rm " + FQP + "/x,y"}}
     if any(r == "W2" for r, _ in evaluate_shell(ev_bash_comma)):
@@ -335,4 +488,5 @@ def run_self_test():
     out3_live = (verdict3_live or {}).get("hookSpecificOutput", {})
     if out3_live.get("permissionDecision") != "deny" or "W2" not in out3_live.get("permissionDecisionReason", ""):
         failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
-    return len(DELETE_CASES) + len(PS_COMMA_CASES) + len(PERF_CASES), failures
+    return (len(DELETE_CASES) + len(PS_COMMA_CASES) + len(SINGLE_QUOTE_CASES) + len(PS_SINGLE_QUOTE_CASES)
+            + len(PERF_CASES) + 1 + len(trust_cases), failures)

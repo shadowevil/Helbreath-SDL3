@@ -93,7 +93,7 @@ namespace hb::tools
 
 		// reporting: one reject slot per move_reject_reason
 		static constexpr std::size_t reject_reason_count =
-			static_cast<std::size_t>(hb::shared::net::move_reject_reason::map_unavailable) + 1;
+			static_cast<std::size_t>(hb::shared::net::move_reject_reason::action_recovery) + 1;
 		static constexpr double fraction_p50 = 0.50;
 		static constexpr double fraction_p90 = 0.90;
 		static constexpr double fraction_p99 = 0.99;

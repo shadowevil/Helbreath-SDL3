@@ -10,10 +10,10 @@
 #include "login_screen.h"
 #include "screen_manager.h"
 #include "settings_screen.h"
+#include "version_stamp.h"
 
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/log.h"
-#include "shared/util/version.h"
 
 #include <array>
 #include <cstddef>
@@ -263,27 +263,7 @@ namespace hb::client
 			                ui_widgets::kit_btn_l_normal, i == m_focus, static_cast<int>(i) == m_pressed);
 		}
 
-		// the version stamp in the WINDOW's bottom-left corner: output space measures real pixels, so the run
-		// draws at logical_scale(); formatted once
-		static const std::string version_line = std::format("client {}", hb::shared::version_string(hb::shared::component::client));
-		const float pixel_scale = target.logical_scale();
-		// the 1999 client drew its version in the gauge digits: the same face here, at the body text's size
-		font& version_font = m_context.fonts.at(font_face::digits, m_context.font_regular.get_pixel_height());
-		const float footer_x = static_cast<float>(version_margin) * pixel_scale;
-		const float footer_y =
-			static_cast<float>(out_h)
-			- static_cast<float>(version_margin + version_font.get_line_height()) * pixel_scale;
-
-		target.begin_overlay();
-		for (const auto& [shadow_dx, shadow_dy] : version_shadow_offsets)
-		{
-			version_font.draw_text_scaled(target, version_line,
-			                              footer_x + static_cast<float>(shadow_dx) * pixel_scale,
-			                              footer_y + static_cast<float>(shadow_dy) * pixel_scale, pixel_scale,
-			                              version_shadow);
-		}
-		version_font.draw_text_scaled(target, version_line, footer_x, footer_y, pixel_scale, version_color);
-		target.end_overlay();
+		draw_version_stamp(target, m_context); // the shared stamp: the window's bottom-left corner
 	}
 
 #ifdef DEF_CLAUDE_TESTING

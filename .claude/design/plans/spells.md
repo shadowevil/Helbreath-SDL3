@@ -1487,7 +1487,7 @@ touches a combat number. Then Magic Protection (which invents spell mitigation) 
 Shield pair (which touches three melee sites and the character sheet) are independent of each other.
 
 **Arrow Protection must NOT get an `arrow_damage_pct` column.** Archery does not exist - no bow, no
-ammo, no ranged path. A column reading 0 or 100 is exactly the failure `.claude/design/bugs/0018` documents
+ammo, no ranged path. A column reading 0 or 100 is exactly the failure `.claude/design/bugs/0018-creature-columns-that-are-loaded-and-never-applied.md` documents
 twice over: authored content that looks wired and is silently dead. The ABSENCE of the column is the
 documentation, and its localized description must promise an aura rather than protection.
 

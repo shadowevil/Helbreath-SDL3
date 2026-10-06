@@ -30,6 +30,54 @@ Release, and it was the one route both configurations agreed on.
 "a Debug phantom". It is not: 2329 ms Debug -> **293 ms Release**. Eight times smaller than it
 looked, but still the largest single boot item measured. Do not dismiss it.
 
+## Pin the run to the performance cores (HB-0166)
+
+This machine's CPU is hybrid (12th-gen Intel i7-12700H: 6 performance cores with two threads each, 8 efficiency
+cores, 20 logical processors). Unpinned, the scheduler can move a long run onto an efficiency core partway: a Debug
+replica of the map-entry load slowed **1.6x** mid-run that way (client agent, 2026-09-30). So pin every timing run to
+the performance cores, and keep the same pin on both arms of an A/B.
+
+- **Which cores are which** (measured 2026-10-06): `GetSystemCpuSetInformation` reports an `EfficiencyClass` per
+  logical processor, and the higher class is the performance core. Here logical 0-11 report class 1 (the P-cores, two
+  threads each) and 12-19 report class 0 (the E-cores). That makes the mask `0xFFF`; `0x555` is one thread per P-core.
+  Another machine, or a BIOS change, can differ, so re-read it before reusing the mask. Save this to
+  `working/.claude-working/<role>/cpusets.ps1` and run it with `powershell -NoProfile -File`:
+
+```powershell
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class HbCpuSets
+{
+	[DllImport("kernel32.dll")]
+	static extern bool GetSystemCpuSetInformation(IntPtr buffer, uint length, out uint returned, IntPtr process, uint flags);
+
+	// one SYSTEM_CPU_SET_INFORMATION per logical processor: Size at +0, LogicalProcessorIndex at +14, EfficiencyClass at +18
+	public static void Print()
+	{
+		uint length;
+		GetSystemCpuSetInformation(IntPtr.Zero, 0, out length, IntPtr.Zero, 0);
+		IntPtr buffer = Marshal.AllocHGlobal((int)length);
+		GetSystemCpuSetInformation(buffer, length, out length, IntPtr.Zero, 0);
+		for (int at = 0; at < length; at += Marshal.ReadInt32(buffer, at))
+		{
+			Console.WriteLine("logical {0} efficiency_class {1}", Marshal.ReadByte(buffer, at + 14), Marshal.ReadByte(buffer, at + 18));
+		}
+		Marshal.FreeHGlobal(buffer);
+	}
+}
+'@
+[HbCpuSets]::Print()
+```
+
+- **Launch pinned**: `cmd /c start "" /affinity FFF /wait /b [/d <dir>] <exe> <args>` (the mask is hex; `/wait` blocks
+  until the run ends, `/b` keeps the output in this console). The mask is inherited by the child (checked: a child
+  `powershell` reported `ProcessorAffinity` 4095). A process already running is pinned with
+  `(Get-Process -Id <pid>).ProcessorAffinity = 0xFFF`. The `<exe>` path resolves against the directory the command
+  is typed in, not against `/d`.
+- `load_measure.ps1` does not pin anything (it only raises the world to High priority). Whether to pin a ladder is
+  a per-run choice, not measured: the probe's up-to-eight worker threads would share the same logical processors.
+
 ## The instrument
 
 `src/tools/map_timing` (`map_timing.exe`, built by `map_timing.vcxproj`). It exists because the
@@ -60,11 +108,18 @@ Release**, which is the only build whose numbers rank anything.
 - It is a separate tools exe with **no post-build step**, so it never reaches `bin/client` and never
   ships. It uses no testing macro.
 
-Run it from the repo root; it finds `bin/client` itself:
+Run it from the repo root in PowerShell, pinned (above) and with its working directory under `build/`: `hb::log`
+writes `map_timing.log` into the working directory, so a run from the repo root leaves a stray `map_timing.log` there
+(and one from `bin/client/data` leaves one in the asset tree). The tool walks up from its working directory (up to
+six levels) to find `bin/client`, so `build/map_timing/` works without `--asset-root`:
 
 ```
-.\build\bin\x64\release\map_timing.exe --repeat 4
+New-Item -ItemType Directory -Force build\map_timing | Out-Null
+cmd /c 'start "" /affinity FFF /wait /b /d build\map_timing build\bin\x64\release\map_timing.exe --repeat 4'
 ```
+
+The log is then `build\map_timing\map_timing.log` (truncated each run; `build/` is gitignored). Checked 2026-10-06
+with the release exe.
 
 (`--entry sprites/tiles1` measures only the first part of the group.)
 

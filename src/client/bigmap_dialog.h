@@ -37,7 +37,8 @@ namespace hb::client
 		[[nodiscard]] bool blocks_world_input() const override { return false; } // no veil: you can still move
 		[[nodiscard]] bool scales_with_ui_scale() const override { return false; } // full-screen: ignore the UI scale
 		[[nodiscard]] int page_content_height(int /*page*/) const override { return 0; }
-		[[nodiscard]] bool page_is_capturing() const override { return m_panning; } // keep events mid-pan
+		// keep events mid-pan, and while the X is held so its release always arrives
+		[[nodiscard]] bool page_is_capturing() const override { return m_panning || m_close_held; }
 		void layout_page(int /*page*/, const rect& /*area*/, int /*top_y*/, screen_context& /*ctx*/) override {}
 		void render_background(renderer& target, screen_context& ctx) override;
 		void render_contents(renderer& /*t*/, int /*p*/, const rect& /*a*/, screen_context& /*c*/) override {}
@@ -108,6 +109,8 @@ namespace hb::client
 		int m_pan_last_x = 0;
 		int m_pan_last_y = 0;
 		close_state m_close_state = close_state::normal;
+		// a left press began on the X and has not been released: a move only redraws it, never disarms it (HB-0189)
+		bool m_close_held = false;
 	};
 
 } // namespace hb::client

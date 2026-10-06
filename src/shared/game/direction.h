@@ -1,5 +1,9 @@
 #pragma once
 
+#include "shared/game/animation.h" // direction_count
+
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace hb::shared::game
@@ -29,29 +33,22 @@ namespace hb::shared::game
 		int dy = 0;
 	};
 
+	// THE step table, indexed by direction: the pathfinder's eight neighbours walk it in this order.
+	inline constexpr std::array<tile_delta, direction_count> direction_deltas = {{
+		{0, -1},  // north
+		{1, -1},  // north_east
+		{1, 0},   // east
+		{1, 1},   // south_east
+		{0, 1},   // south
+		{-1, 1},  // south_west
+		{-1, 0},  // west
+		{-1, -1}, // north_west
+	}};
+
 	constexpr tile_delta direction_delta(direction facing)
 	{
-		switch (facing)
-		{
-		case direction::north:
-			return {0, -1};
-		case direction::north_east:
-			return {1, -1};
-		case direction::east:
-			return {1, 0};
-		case direction::south_east:
-			return {1, 1};
-		case direction::south:
-			return {0, 1};
-		case direction::south_west:
-			return {-1, 1};
-		case direction::west:
-			return {-1, 0};
-		case direction::north_west:
-			return {-1, -1};
-		default:
-			return {0, 0};
-		}
+		const std::size_t index = static_cast<std::size_t>(facing);
+		return index < direction_deltas.size() ? direction_deltas[index] : tile_delta{};
 	}
 
 	// The facing of an EXACT single-tile step (each axis's sign is taken), for walking a path; direction_to would

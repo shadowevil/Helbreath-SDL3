@@ -3,6 +3,7 @@
 #include "asset_ids.h"
 #include "content_box.h" // draw_three_slice_h - the name banner
 #include "font.h"
+#include "lang.h"
 #include "minimap.h"
 #include "screen.h"
 #include "sprite.h"
@@ -140,7 +141,8 @@ namespace hb::client
 		}
 		chrome.draw_scaled(target, ui_widgets::bigmap_panel, m_panel);
 
-		draw_header_banner(target, ctx, m_map_name.empty() ? std::string("Map") : m_map_name);
+		draw_header_banner(target, ctx,
+		                   m_map_name.empty() ? std::string(lang::get("world.bigmap_unnamed_title")) : m_map_name);
 		const std::size_t close_frame = ui_widgets::bigmap_close_normal + static_cast<std::size_t>(m_close_state);
 		chrome.draw_scaled(target, close_frame, close_button_rect(ctx, close_frame));
 	}
@@ -161,7 +163,14 @@ namespace hb::client
 				clamp_camera(open_area);
 				return true;
 			}
-			m_close_state = close_rect.contains(incoming.x, incoming.y) ? close_state::hover : close_state::normal;
+			const bool over_close = close_rect.contains(incoming.x, incoming.y);
+			if (m_close_held)
+			{
+				// held: pressed while over the X, normal off it; the release decides
+				m_close_state = over_close ? close_state::pressed : close_state::normal;
+				return true;
+			}
+			m_close_state = over_close ? close_state::hover : close_state::normal;
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
@@ -169,6 +178,7 @@ namespace hb::client
 			if (close_rect.contains(incoming.x, incoming.y))
 			{
 				m_close_state = close_state::pressed;
+				m_close_held = true;
 				return true;
 			}
 			if (open_area.contains(incoming.x, incoming.y))
@@ -182,13 +192,17 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
 		{
-			if (m_close_state == close_state::pressed && close_rect.contains(incoming.x, incoming.y))
+			// only a release whose press this window took is its own: a world press made beside the map must get its
+			// release back, or the world's button stays held (HB-0362)
+			const bool owned = m_close_held || m_panning;
+			if (m_close_held && close_rect.contains(incoming.x, incoming.y))
 			{
 				request_close();
 			}
+			m_close_held = false;
 			m_close_state = close_state::normal;
 			m_panning = false;
-			return true;
+			return owned;
 		}
 		if (incoming.type == event_type::mouse_wheel && incoming.wheel != 0 &&
 		    m_panel.contains(incoming.x, incoming.y))

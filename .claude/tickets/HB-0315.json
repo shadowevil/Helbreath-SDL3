@@ -1,14 +1,16 @@
 {
   "id": "HB-0315",
   "summary": "Remote players animate melee swings at the default timing, not the server's attack_swing_ms",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "bug"
+  ],
   "author": "pm",
   "created": "2026-10-03T22:02:07Z",
-  "updated": "2026-10-03T22:02:07Z",
+  "updated": "2026-10-05T00:44:01Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +18,5 @@
       "HB-0311"
     ]
   },
-  "body": "Found by the server agent during the HB-0311 design (2026-10-03), not measured in game.\n\nOnly m_player is retimed by the server swing (set_attack_swing_seconds, fed from combat.attack_swing_ms). Other players on screen animate their swings at the client default timing, so with a non-default attack_swing_ms a remote player's swing animation runs at a different pace from their real attack rate.\n\nFix direction: apply the pushed world_rules swing to every player entity the client animates, not only the local player. Out of scope for HB-0311.\n"
+  "body": "Found by the server agent during the HB-0311 design (2026-10-03), not measured in game.\n\nOnly m_player is retimed by the server swing (set_attack_swing_seconds, fed from combat.attack_swing_ms). Other players on screen animate their swings at the client default timing, so with a non-default attack_swing_ms a remote player's swing animation runs at a different pace from their real attack rate.\n\nFix direction: apply the pushed world_rules swing to every player entity the client animates, not only the local player. Out of scope for HB-0311.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

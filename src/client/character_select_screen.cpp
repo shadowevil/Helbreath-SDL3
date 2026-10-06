@@ -76,22 +76,19 @@ namespace hb::client
 		return rect{button_x, button_y, query_button_width, query_button_height}.contains(x, y);
 	}
 
-	void character_select_screen::draw_select_glow(renderer& target, sprite& glow, const rect& area,
-	                                               std::uint8_t alpha)
+	bool character_select_screen::has_selected_character() const
 	{
-		const color tint{255, 255, 255, alpha};
-		const int cw = glow.get_frame(ui_widgets::glow_tl).logical_width();
-		const int ch = glow.get_frame(ui_widgets::glow_tl).logical_height();
-		const int rx = area.x + area.width - cw;
-		const int by = area.y + area.height - ch;
-		glow.draw_tinted(target, ui_widgets::glow_tl, area.x, area.y, tint);
-		glow.draw_tinted(target, ui_widgets::glow_tr, rx, area.y, tint);
-		glow.draw_tinted(target, ui_widgets::glow_bl, area.x, by, tint);
-		glow.draw_tinted(target, ui_widgets::glow_br, rx, by, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_t, rect{area.x + cw, area.y, area.width - 2 * cw, ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_b, rect{area.x + cw, by, area.width - 2 * cw, ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_l, rect{area.x, area.y + ch, cw, area.height - 2 * ch}, tint);
-		glow.draw_tinted_scaled(target, ui_widgets::glow_r, rect{rx, area.y + ch, cw, area.height - 2 * ch}, tint);
+		return m_selected_slot >= 0 && static_cast<std::size_t>(m_selected_slot) < m_context.session.characters.size();
+	}
+
+	bool character_select_screen::nav_button_enabled(int button) const
+	{
+		const auto which = static_cast<nav_button>(button);
+		if (which == button_start || which == button_delete_character)
+		{
+			return has_selected_character();
+		}
+		return true;
 	}
 
 	character_select_screen::character_select_screen(screen_context& context)
@@ -274,7 +271,7 @@ namespace hb::client
 			return;
 		}
 		const int button = button_at(x, y);
-		if (button >= 0)
+		if (button >= 0 && nav_button_enabled(button))
 		{
 			activate_button(button);
 		}
@@ -468,7 +465,7 @@ namespace hb::client
 		m_anim_elapsed += step_seconds;
 		for (doll& slot_doll : m_slot_dolls)
 		{
-			slot_doll.update(step_seconds); // advance the standing idle animation (no turning)
+			slot_doll.subject().advance(step_seconds); // advance the standing idle animation (no turning)
 		}
 
 		std::vector<hb::shared::net::message> received;
@@ -789,7 +786,9 @@ namespace hb::client
 		if (m_mode == panel_mode::none && hover_slot >= 0 && hover_slot != m_selected_slot &&
 		    static_cast<std::size_t>(hover_slot) < m_slot_dolls.size())
 		{
-			draw_select_glow(target, glow, entry_rect(hover_slot), hover_glow_alpha);
+			// the shared 8-slice, every piece modulated by the glow alpha
+			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(hover_slot),
+			                 color{255, 255, 255, hover_glow_alpha});
 		}
 
 		// the selected card's pulsing glow, under the doll and text
@@ -797,7 +796,8 @@ namespace hb::client
 		{
 			const double pulse = glow_pulse_base + glow_pulse_depth * std::sin(m_anim_elapsed * glow_pulse_speed);
 			const auto alpha = static_cast<std::uint8_t>(std::clamp(pulse, 0.0, 1.0) * full_alpha + round_to_nearest);
-			draw_select_glow(target, glow, entry_rect(m_selected_slot), alpha);
+			draw_eight_slice(target, glow, ui_widgets::select_glow_frames, entry_rect(m_selected_slot),
+			                 color{255, 255, 255, alpha});
 		}
 
 		render_character_cards(target);
@@ -811,6 +811,12 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			const rect r = nav_button_rect(i);
+			if (!nav_button_enabled(i))
+			{
+				draw_kit_button_disabled(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
+				                         ui_widgets::kit_btn_xl_normal);
+				continue;
+			}
 			const bool over = m_mode == panel_mode::none && r.contains(m_context.mouse_x, m_context.mouse_y);
 			draw_kit_button(target, nav, m_context.font_general_label, r, lang::get(nav_button_ids[i]),
 			                ui_widgets::kit_btn_xl_normal, over, false);
@@ -888,7 +894,7 @@ namespace hb::client
 		for (int i = 0; i < button_count; ++i)
 		{
 			add_widget(out, std::string(nav_ids[i]), widget_kind::button, lang::get(nav_button_ids[i]),
-			           nav_button_rect(i), page_live);
+			           nav_button_rect(i), page_live && nav_button_enabled(i));
 		}
 		set_widget_owner(out, 0, "screen:character_select");
 		m_overlay.agent_widgets(out);

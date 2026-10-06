@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -87,6 +88,24 @@ namespace hb::client
 			return false;
 		}
 		out = found->get<bool>();
+		return true;
+	}
+
+	bool agent_bridge::read_optional_int(const json& args, std::string_view key, std::optional<int>& out,
+	                                     std::string& error)
+	{
+		out.reset();
+		const auto found = args.find(key);
+		if (found == args.end() || found->is_null())
+		{
+			return true;
+		}
+		if (!found->is_number_integer())
+		{
+			error = std::string(key) + " must be a whole number";
+			return false;
+		}
+		out = found->get<int>();
 		return true;
 	}
 
@@ -164,7 +183,25 @@ namespace hb::client
 	{
 		return read_string_list(args, "channels", "channel prefixes", out.channels, error) &&
 		       read_string_list(args, "types", "event type names", out.types, error) &&
-		       read_string_list(args, "exclude_types", "event type names", out.exclude_types, error);
+		       read_string_list(args, "exclude_types", "event type names", out.exclude_types, error) &&
+		       read_data_filter(args, out.data, error);
+	}
+
+	bool agent_bridge::read_data_filter(const json& args, journal_data_filter& out, std::string& error)
+	{
+		std::optional<std::uint64_t> object_id;
+		std::string message_contains;
+		if (!read_optional_bound(args, "object_id", object_id, error) ||
+		    !read_arg(args, "message_contains", std::string{}, message_contains, error))
+		{
+			return false;
+		}
+		if (object_id)
+		{
+			out.set_object_id(static_cast<std::int64_t>(*object_id));
+		}
+		out.set_message_contains(std::move(message_contains));
+		return true;
 	}
 
 	bool agent_bridge::read_journal_window(const json& args, journal_window& out, std::string& error)
@@ -315,6 +352,55 @@ namespace hb::client
 		{
 			out["value"] = *widget.value;
 		}
+		if (!widget.covered_by.empty())
+		{
+			out["covered_by"] = widget.covered_by;
+		}
+		// reported only when false, so a plain widget's row stays exactly as it was
+		if (!widget.visible)
+		{
+			out["visible"] = false;
+		}
+		const auto rect_json = [](const rect& box)
+		{
+			return json{{"x", box.x}, {"y", box.y}, {"w", box.width}, {"h", box.height}};
+		};
+		if (!widget.options.empty())
+		{
+			out["options"] = widget.options;
+		}
+		if (widget.selected.has_value())
+		{
+			out["selected"] = *widget.selected;
+		}
+		if (!widget.option_rects.empty())
+		{
+			json rects = json::array();
+			for (const rect& box : widget.option_rects)
+			{
+				rects.push_back(rect_json(box));
+			}
+			out["option_rects"] = std::move(rects);
+			out["option_first"] = widget.option_first.value_or(0);
+		}
+		if (widget.track.has_value())
+		{
+			out["track"] = rect_json(*widget.track);
+		}
+		if (widget.thumb.has_value())
+		{
+			out["thumb"] = rect_json(*widget.thumb);
+		}
+		if (widget.slot.has_value())
+		{
+			out["slot"] = *widget.slot;
+			// an empty slot says so: item_id is simply absent
+			out["quantity"] = widget.quantity.value_or(0);
+			if (widget.item_id.has_value())
+			{
+				out["item_id"] = *widget.item_id;
+			}
+		}
 		return out;
 	}
 
@@ -426,12 +512,13 @@ namespace hb::client
 		return false;
 	}
 
-	void agent_bridge::poll(game& active_game, renderer& target)
+	void agent_bridge::poll(game& active_game, renderer& target, bool frame_rendered)
 	{
 		if (!m_listener.is_open())
 		{
 			return;
 		}
+		m_frame_rendered = frame_rendered;
 
 		// accept a single client (the MCP server); further connections wait until it drops
 		if (!m_client.is_open())
@@ -555,7 +642,8 @@ namespace hb::client
 	bool agent_bridge::run_command(const std::string& cmd, const json& request, const json& args,
 	                               game& active_game, renderer& target, json& result, std::string& error)
 	{
-		switch (command_from_name(cmd))
+		const command which = command_from_name(cmd);
+		switch (which)
 		{
 		case command::ping:
 			run_ping(result);
@@ -576,13 +664,13 @@ namespace hb::client
 			run_mouse_move(args, active_game, target, error);
 			break;
 		case command::click:
-			run_click(args, active_game, target, error);
+			run_click(args, active_game, target, result, error);
 			break;
 		case command::mouse_down:
-			run_mouse_button(args, active_game, target, true, error);
+			run_mouse_button(args, active_game, target, true, result, error);
 			break;
 		case command::mouse_up:
-			run_mouse_button(args, active_game, target, false, error);
+			run_mouse_button(args, active_game, target, false, result, error);
 			break;
 		case command::wheel:
 			run_wheel(args, active_game, target, error);
@@ -606,10 +694,13 @@ namespace hb::client
 			run_widgets(active_game, target, result);
 			break;
 		case command::widget_click:
-			run_widget_click(args, active_game, result, error);
+			run_widget_click(args, active_game, target, result, error);
 			break;
 		case command::modifiers:
 			run_modifiers(args, active_game, result, error);
+			break;
+		case command::set_audio:
+			run_set_audio(args, active_game, result, error);
 			break;
 		case command::journal_drain:
 			run_journal_drain(args, result, error);
@@ -619,6 +710,12 @@ namespace hb::client
 			break;
 		case command::journal_config:
 			run_journal_config(args, result, error);
+			break;
+		case command::entities:
+		case command::tile_to_screen:
+		case command::walk_to:
+		case command::set_time_of_day:
+			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
 			// registered = answered by settle_waits later; only a rejected request answers now
@@ -647,12 +744,14 @@ namespace hb::client
 		result["commit"] = hb::shared::commit_sha();
 	}
 
-	void agent_bridge::run_get_state(game& active_game, json& result, std::string& error)
+	void agent_bridge::run_get_state(game& active_game, json& result, std::string& error) const
 	{
 		// the game returns a JSON object as a string; embed it as a real object
 		try
 		{
 			result = json::parse(active_game.agent_state_json());
+			// false while minimized: nothing is drawn, and hb_screenshot refuses rather than return a stale frame
+			result["frame_rendered"] = m_frame_rendered;
 		}
 		catch (const std::exception&)
 		{
@@ -713,7 +812,7 @@ namespace hb::client
 		}
 	}
 
-	void agent_bridge::run_screenshot(const json& args, renderer& target, json& result, std::string& error)
+	void agent_bridge::run_screenshot(const json& args, renderer& target, json& result, std::string& error) const
 	{
 		std::string path;
 		if (!read_arg(args, "path", std::string{}, path, error))
@@ -723,6 +822,10 @@ namespace hb::client
 		if (path.empty())
 		{
 			error = "screenshot requires 'path'";
+		}
+		else if (!m_frame_rendered)
+		{
+			error = "window is minimized: no frame is being rendered, so a screenshot would be stale";
 		}
 		else if (target.save_screenshot(path))
 		{
@@ -745,10 +848,26 @@ namespace hb::client
 		{
 			return;
 		}
+		target.agent_set_cursor(x, y);
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 	}
 
-	void agent_bridge::run_click(const json& args, game& active_game, renderer& target, std::string& error)
+	void agent_bridge::report_click_front(const agent_front& front, int x, int y, std::string_view button, json& result)
+	{
+		result["consumed_by"] = {{"kind", front.kind}, {"owner", front.owner}};
+		// the world and a menu are where a click is MEANT to land; anything else took it from the world
+		if (front.kind == front_kind::world || front.kind == front_kind::screen)
+		{
+			return;
+		}
+		journal_record(journal_channel::ui_window, "click_consumed", [&](journal_fields& fields)
+		{
+			fields.add("x", x).add("y", y).add("button", button).add("kind", front.kind).add("owner", front.owner);
+		});
+	}
+
+	void agent_bridge::run_click(const json& args, game& active_game, renderer& target, json& result,
+	                             std::string& error)
 	{
 		int x = 0;
 		int y = 0;
@@ -759,11 +878,14 @@ namespace hb::client
 		{
 			return;
 		}
+		// asked BEFORE the click lands: a window the click closes would otherwise answer "world"
+		target.agent_set_cursor(x, y);
+		report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
 		inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
 	}
 
 	void agent_bridge::run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
-	                                    std::string& error)
+	                                    json& result, std::string& error)
 	{
 		int x = 0;
 		int y = 0;
@@ -775,6 +897,11 @@ namespace hb::client
 			return;
 		}
 		const mouse_button button = right ? mouse_button::right : mouse_button::left;
+		target.agent_set_cursor(x, y);
+		if (press)
+		{
+			report_click_front(active_game.agent_front_at(x, y), x, y, right ? "right" : "left", result);
+		}
 		// move first, as click does: a press lands on settled hover, and a release at a NEW point ends a drag
 		inject_mouse(active_game, event_type::mouse_move, x, y, mouse_button::other, shift, ctrl);
 		inject_mouse(active_game, press ? event_type::mouse_button_down : event_type::mouse_button_up, x, y, button,
@@ -790,6 +917,7 @@ namespace hb::client
 		{
 			return;
 		}
+		target.agent_set_cursor(x, y);
 		event move;
 		move.type = event_type::mouse_move;
 		move.x = x;
@@ -914,7 +1042,8 @@ namespace hb::client
 		result["widgets"] = std::move(list);
 	}
 
-	void agent_bridge::run_widget_click(const json& args, game& active_game, json& result, std::string& error)
+	void agent_bridge::run_widget_click(const json& args, game& active_game, renderer& target, json& result,
+	                                    std::string& error)
 	{
 		std::string id;
 		bool shift = false;
@@ -942,14 +1071,62 @@ namespace hb::client
 			// an error, never a silent no-op click - "nothing happened" is what this command removes
 			error = "widget is disabled: " + id;
 		}
+		else if (!found->covered_by.empty())
+		{
+			// the click would land on whatever is in front, and reporting ok would be false evidence (HB-0122)
+			error = "widget is covered by " + found->covered_by + ": " + id;
+		}
+		else if (!found->visible)
+		{
+			// a row scrolled out of its window's viewport takes no press; scroll it into view first
+			error = "widget is scrolled out of view: " + id;
+		}
 		else
 		{
 			const int x = found->bounds.x + found->bounds.width / 2;
 			const int y = found->bounds.y + found->bounds.height / 2;
+			target.agent_set_cursor(x, y);
 			inject_click(active_game, x, y, right ? mouse_button::right : mouse_button::left, shift, ctrl);
+			result["consumed_by"] = {{"kind", std::string(front_kind::widget)}, {"owner", found->owner}};
 			result["id"] = id;
+			// journalled as a plain click on another surface is, so a widget click is visible in the trail too
+			journal_record(journal_channel::ui_window, "click_consumed", [&](journal_fields& fields)
+			{
+				fields.add("x", x)
+					.add("y", y)
+					.add("button", right ? "right" : "left")
+					.add("kind", front_kind::widget)
+					.add("owner", found->owner)
+					.add("id", id);
+			});
 			result["x"] = x;
 			result["y"] = y;
+		}
+	}
+
+	void agent_bridge::run_set_audio(const json& args, game& active_game, json& result, std::string& error)
+	{
+		agent_audio_request request;
+		if (!read_optional_bool(args, "master_muted", request.master_muted, error) ||
+		    !read_optional_int(args, "master", request.master, error) ||
+		    !read_optional_int(args, "music", request.music, error) ||
+		    !read_optional_int(args, "effects", request.effects, error) ||
+		    !read_arg(args, "persist", false, request.persist, error))
+		{
+			return;
+		}
+		std::string reply;
+		if (!active_game.agent_set_audio(request, reply, error))
+		{
+			return;
+		}
+		try
+		{
+			result = json::parse(reply);
+		}
+		catch (const std::exception&)
+		{
+			error = "set_audio serialization failed";
 		}
 	}
 
@@ -968,6 +1145,118 @@ namespace hb::client
 		result["shift"] = latch.shift;
 		result["ctrl"] = latch.ctrl;
 		result["alt"] = latch.alt;
+	}
+
+	//-----------------------------------------------------------------------------
+	// the world commands
+	//-----------------------------------------------------------------------------
+
+	bool agent_bridge::read_entities_filter(const json& args, agent_world_request& out, std::string& error)
+	{
+		bool on_screen = false;
+		if (!read_string_list(args, "kinds", "entity kind names", out.kinds, error) ||
+		    !read_arg(args, "on_screen", false, on_screen, error))
+		{
+			return false;
+		}
+		for (const std::string& kind : out.kinds)
+		{
+			if (std::ranges::find(entity_kind_names, kind) == entity_kind_names.end())
+			{
+				error = "unknown entity kind: " + kind + " (player, npc, creature, item)";
+				return false;
+			}
+		}
+		out.on_screen_only = on_screen;
+		std::optional<std::uint64_t> radius;
+		std::optional<std::uint64_t> max_count;
+		if (!read_optional_bound(args, "radius", radius, error) || !read_optional_bound(args, "max", max_count, error))
+		{
+			return false;
+		}
+		if (radius)
+		{
+			out.radius_tiles = static_cast<int>(std::min<std::uint64_t>(*radius, std::numeric_limits<int>::max()));
+		}
+		if (max_count)
+		{
+			out.max_count = static_cast<std::size_t>(*max_count);
+		}
+		return true;
+	}
+
+	bool agent_bridge::read_time_of_day(const json& args, agent_world_request& out, std::string& error)
+	{
+		const auto found = args.find("t01");
+		if (found == args.end() || found->is_null())
+		{
+			error = "set_time_of_day needs 't01': a number in [0, 1], or \"off\"";
+			return false;
+		}
+		if (found->is_string() && found->get<std::string>() == time_of_day_off)
+		{
+			out.time01.reset();
+			return true;
+		}
+		if (!found->is_number())
+		{
+			error = "t01 must be a number in [0, 1], or \"off\"";
+			return false;
+		}
+		const double time01 = found->get<double>();
+		if (!(time01 >= time_of_day_min && time01 <= time_of_day_max))
+		{
+			error = "t01 must be in [0, 1]";
+			return false;
+		}
+		// 1.0 is midnight again: the sky clock lives in [0, 1)
+		out.time01 = time01 >= time_of_day_max ? time_of_day_min : time01;
+		return true;
+	}
+
+	bool agent_bridge::read_world_request(const json& args, command which, agent_world_request& out, std::string& error)
+	{
+		switch (which)
+		{
+		case command::entities:
+			out.command = agent_world_command::entities;
+			return read_entities_filter(args, out, error);
+		case command::tile_to_screen:
+		case command::walk_to:
+			out.command = which == command::walk_to ? agent_world_command::walk_to : agent_world_command::tile_to_screen;
+			if (!args.contains("x") || !args.contains("y"))
+			{
+				error = "needs the map tile 'x' and 'y'";
+				return false;
+			}
+			return read_arg(args, "x", 0, out.tile_x, error) && read_arg(args, "y", 0, out.tile_y, error);
+		case command::set_time_of_day:
+			out.command = agent_world_command::set_time_of_day;
+			return read_time_of_day(args, out, error);
+		default:
+			error = "not a world command";
+			return false;
+		}
+	}
+
+	void agent_bridge::run_world(const json& args, command which, game& active_game, json& result, std::string& error)
+	{
+		agent_world_request request;
+		if (!read_world_request(args, which, request, error))
+		{
+			return;
+		}
+		std::string reply;
+		if (!active_game.agent_world(request, reply, error))
+		{
+			return;
+		}
+		result = json::parse(reply, nullptr, false);
+		if (result.is_discarded() || !result.is_object())
+		{
+			result = json::object();
+			error = "world reply serialization failed";
+		}
 	}
 
 	//-----------------------------------------------------------------------------
@@ -1149,6 +1438,11 @@ namespace hb::client
 					error = "condition " + std::to_string(index) + " has a non-object 'match'";
 					return false;
 				}
+				if (!read_data_filter(entry, condition.data, error))
+				{
+					error = "condition " + std::to_string(index) + ": " + error;
+					return false;
+				}
 			}
 			else if (const auto state = entry.find("state"); state != entry.end() && state->is_string())
 			{
@@ -1205,6 +1499,10 @@ namespace hb::client
 			return false;
 		}
 		if (!condition.type.empty() && condition.type != recorded.type)
+		{
+			return false;
+		}
+		if (!condition.data.admits(recorded.data))
 		{
 			return false;
 		}

@@ -1,0 +1,1176 @@
+#include "in_game_screen.h"
+
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_cache.h"
+#include "dialogs.h"
+#include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
+
+#include "shared/game/creature.h"
+#include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/entity_registry.h"
+#include "shared/game/item.h"
+#include "shared/game/relationship.h"
+#include "shared/game/tile_geometry.h"
+#include "shared/net/protocol.h"
+#include "shared/util/log.h"
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The in-game screen's network: the server message pump (poll_network), AOI stream filtering and chat send.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace game = hb::shared::game;
+
+	bool in_game_screen::is_streamed_aoi(hb::shared::net::message_id id)
+	{
+		using msg = hb::shared::net::message_id;
+		switch (id)
+		{
+		case msg::entity_appeared:
+		case msg::entity_moved:
+		case msg::entity_vanished:
+		case msg::entity_stopped:
+		case msg::entity_equipment_updated:
+		case msg::entity_status_changed:
+		case msg::object_appeared:
+		case msg::object_vanished:
+		case msg::ground_item_appeared:
+		case msg::ground_item_vanished:
+		// Field cells must buffer too: the midpoint swap's m_spells.clear() would wipe the destination's cells.
+		case msg::ground_field_appeared:
+		case msg::ground_field_vanished:
+		case msg::teleport_tile_appeared:
+		case msg::teleport_tile_vanished:
+#ifdef DEF_CLAUDE_TESTING
+		case msg::creature_spawn_region:
+#endif
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	void in_game_screen::send_chat_request(hb::shared::net::chat_channel channel, const std::string& text)
+	{
+		if (!m_networked)
+		{
+			return; // chat is server-routed; a local test has nobody to broadcast it
+		}
+		hb::shared::net::chat_send_request request;
+		request.channel = channel;
+		request.text = text;
+		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::poll_network()
+	{
+		if (m_connection_closed_on_purpose)
+		{
+			return; // we left the world: nothing more arrives, and the closed link is not a lost one
+		}
+		// Probe the server clock and latency; the network thread stamps the send and the reply, so the ping
+		// is the wire round trip rather than whole frames.
+		if (m_connection.is_established()
+		    && (m_server_time_token == 0
+		        || std::chrono::duration<double>(std::chrono::steady_clock::now() - m_server_time_sent_at).count()
+		               >= server_time_probe_interval_seconds))
+		{
+			++m_server_time_token;
+			hb::shared::net::server_time_request request;
+			request.client_token = m_server_time_token;
+			// stamped before the hand-over: the network thread may have written it by the time queue returns
+			m_server_time_sent_at = std::chrono::steady_clock::now();
+			m_connection.queue(request.serialize());
+		}
+
+		std::vector<hb::shared::net::message> received;
+		const bool alive = m_connection.pump(received);
+		// A warp swap just completed: replay the buffered AOI ahead of this pump's messages.
+		if (m_warp_replay_ready)
+		{
+			received.insert(received.begin(), m_warp_aoi_buffer.begin(), m_warp_aoi_buffer.end());
+			m_warp_aoi_buffer.clear();
+			m_warp_replay_ready = false;
+		}
+		for (const auto& incoming : received)
+		{
+			const auto id = hb::shared::net::peek_message_id(incoming);
+			// Content cache handshake or live push; re-localizes names next frame, in any phase.
+			if (id == hb::shared::net::message_id::cache_sync_response)
+			{
+				if (const auto response = hb::shared::net::cache_sync_response::deserialize(incoming))
+				{
+					m_context.content.apply(*response);
+				}
+				continue;
+			}
+			if (id == hb::shared::net::message_id::cache_update)
+			{
+				if (const auto update = hb::shared::net::cache_update::deserialize(incoming))
+				{
+					m_context.content.apply(*update);
+				}
+				continue;
+			}
+			// The rules follow world_enter_response and re-arrive on a config reload, so handle them in any phase.
+			if (id == hb::shared::net::message_id::world_rules)
+			{
+				if (const auto rules = hb::shared::net::world_rules::deserialize(incoming))
+				{
+					apply_world_rules(*rules);
+				}
+				continue;
+			}
+			// The spell book arrives in the entry burst, so handle it in any phase. Additive, never revoked (4.17).
+			if (id == hb::shared::net::message_id::spell_learned)
+			{
+				if (const auto learned = hb::shared::net::spell_learned::deserialize(incoming))
+				{
+					if (static_cast<hb::shared::game::spell_learn_result>(learned->result) ==
+					    hb::shared::game::spell_learn_result::learned)
+					{
+						if (m_learned_spells.insert(learned->spell_id).second)
+						{
+							m_spell_book_dirty = true;
+							// Auto-advance fires on this trigger only (magic-shop.md 5c.1).
+							m_spell_study_advance_pending = true;
+						}
+					}
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::state_player, "spell_learned", [&](journal_fields& fields)
+					{
+						fields.add("spell", learned->spell_id)
+							.add("result", static_cast<int>(learned->result))
+							.add("known", m_learned_spells.size());
+					});
+#endif
+					// Speak only the answer to our own pending learn, matched by id.
+					if (m_pending_learn_spell_id != 0 && learned->spell_id == m_pending_learn_spell_id)
+					{
+						m_pending_learn_spell_id = 0;
+						announce_spell_learn_result(learned->spell_id,
+						                            static_cast<hb::shared::game::spell_learn_result>(learned->result));
+					}
+				}
+				continue;
+			}
+			if (m_phase == phase::connecting)
+			{
+				const auto spawn = hb::shared::net::world_enter_response::deserialize(incoming);
+				if (!spawn.has_value())
+				{
+					continue;
+				}
+				if (spawn->result == hb::shared::net::world_enter_result::ok)
+				{
+					apply_spawn(*spawn);
+				}
+				else
+				{
+					hb::log::warning("world entry denied (result {})", static_cast<int>(spawn->result));
+					mark_enter_failed(enter_refusal_reason_id(spawn->result));
+				}
+				continue;
+			}
+			if (m_phase == phase::entered)
+			{
+				// During a warp fade-out, buffer the new map's AOI for replay after the swap.
+				if (m_warp_fade == warp_fade::out && id && is_streamed_aoi(*id))
+				{
+					m_warp_aoi_buffer.push_back(incoming);
+					continue;
+				}
+				// Mid-teleport, drop movement reconciliation: it refers to a pre-warp step.
+				if (m_warp_fade != warp_fade::none &&
+				    (id == hb::shared::net::message_id::move_confirm ||
+				     id == hb::shared::net::message_id::move_reject))
+				{
+					continue;
+				}
+				// reconcile predicted movement against the server's verdict
+				if (id == hb::shared::net::message_id::move_confirm)
+				{
+					if (m_unconfirmed_moves > 0)
+					{
+						--m_unconfirmed_moves; // the prediction held; retire one in-flight step
+					}
+					m_timed_reject_retries = 0; // a step got through: the timed-reject retry budget starts over
+				}
+				else if (id == hb::shared::net::message_id::move_reject)
+				{
+					if (const auto reject = hb::shared::net::move_reject::deserialize(incoming))
+					{
+						reconcile_reject(reject->x, reject->y, reject->direction, reject->reason);
+					}
+				}
+				// remote entities streamed from the server's interest area
+				else if (id == hb::shared::net::message_id::entity_appeared)
+				{
+					if (const auto appeared = hb::shared::net::entity_appeared::deserialize(incoming))
+					{
+						const bool is_creature = appeared->kind == hb::shared::net::entity_kind::creature;
+						remote_entity& remote = m_remote_entities[appeared->object_id];
+						remote.is_creature = is_creature;
+						if (is_creature)
+						{
+							// build the right shared subclass for this art (amphis -> amphis, else creature)
+							remote.sim = game::make_entity(m_context.entity_registry, appeared->display_id);
+							// key its animation clock to the real per-action frame counts of its pak, so
+							// frame_index strides by the true sheet width (else the facing is wrong)
+							m_context.creatures.configure_entity(*remote.sim);
+							// The attack animation keeps its speed; the gap between strikes is the server's attack
+							// cadence. A fresh creature already stands; no appearance to apply.
+						}
+						else
+						{
+							auto player = std::make_unique<game::player>();
+							player->look() = appeared->look;
+							player->set_attack_swing_seconds(m_attack_swing_seconds); // world-wide (HB-0315)
+							player->start_action(game::entity_action::stand_peace);
+							remote.sim = std::move(player);
+							remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
+						}
+						remote.display_name = appeared->name;      // the player's name (empty for creatures)
+						remote.creature_id = appeared->creature_id; // creatures: keys the localized name in the cache
+						remote.sim->set_id(appeared->object_id);
+						remote.sim->set_tile(static_cast<std::int16_t>(appeared->x),
+						                     static_cast<std::int16_t>(appeared->y));
+						remote.sim->set_direction(appeared->direction);
+						// identity for relationship() (nameplate color + cursor). faction + invulnerable live on
+						// every entity; engagement + criminal are player-only (set on the player subclass).
+						remote.sim->set_faction(static_cast<game::faction>(appeared->faction));
+						remote.sim->set_invulnerable(appeared->invulnerable != 0);
+						if (!is_creature)
+						{
+							auto* remote_player = static_cast<game::player*>(remote.sim.get());
+							remote_player->set_engagement(static_cast<game::engagement>(appeared->engagement));
+							remote_player->set_criminal_count(appeared->criminal_count);
+						}
+						// Streamed in as a corpse: flag it dead and hold the dying pose.
+						if (appeared->dead != 0)
+						{
+							remote.dead = true;
+							remote.sim->start_action(is_creature
+							                             ? static_cast<std::uint8_t>(game::creature_action::dying)
+							                             : static_cast<std::uint8_t>(game::entity_action::dying));
+						}
+						hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
+						              is_creature ? "creature" : "player", appeared->object_id,
+						              appeared->display_id, appeared->x, appeared->y);
+#ifdef DEF_CLAUDE_TESTING
+						frame_timing::get().note(frame_mark::entities_appeared);
+						journal_record(journal_channel::state_entity, "entity_appeared", [&](journal_fields& fields)
+						{
+							fields.add("object_id", appeared->object_id)
+								.add("kind", is_creature ? "creature" : "player")
+								.add("display_id", appeared->display_id)
+								.add("name", remote.display_name)
+								.add("creature_id", remote.creature_id)
+								.add("x", appeared->x)
+								.add("y", appeared->y)
+								.add("dead", appeared->dead != 0);
+						});
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_moved)
+				{
+					if (const auto moved = hb::shared::net::entity_moved::deserialize(incoming))
+					{
+						const auto found = m_remote_entities.find(moved->object_id);
+						if (found != m_remote_entities.end())
+						{
+							found->second.sim->slide_to(static_cast<std::int16_t>(moved->x),
+							                            static_cast<std::int16_t>(moved->y),
+							                            static_cast<game::direction>(moved->direction),
+							                            moved->running != 0);
+							hb::log::debug("remote entity moved: object {} -> ({},{})", moved->object_id,
+							               moved->x, moved->y);
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_moved(moved->object_id, moved->x, moved->y, moved->running != 0);
+#endif
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_vanished)
+				{
+					if (const auto vanished = hb::shared::net::entity_vanished::deserialize(incoming))
+					{
+						const auto found = m_remote_entities.find(vanished->object_id);
+						if (found != m_remote_entities.end() && found->second.dead &&
+						    found->second.fade_elapsed < 0.0)
+						{
+							// a slain creature or player the server is retiring: fade the corpse out (update()
+							// removes it when the fade completes) rather than popping it instantly
+							found->second.fade_elapsed = 0.0;
+							hb::log::info("remote entity {} retired (corpse fading)", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_left(vanished->object_id, "retired");
+#endif
+						}
+						else
+						{
+							// A live entity that left our interest area: drop it at once, with its rune circle
+							// (IS-0011).
+							if (found != m_remote_entities.end())
+							{
+								end_remote_charge(found->second);
+							}
+							m_remote_entities.erase(vanished->object_id);
+							hb::log::info("remote entity vanished: object {}", vanished->object_id);
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_left(vanished->object_id, "out_of_view");
+#endif
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_stopped)
+				{
+					if (const auto stopped = hb::shared::net::entity_stopped::deserialize(incoming))
+					{
+						const auto found = m_remote_entities.find(stopped->object_id);
+						if (found != m_remote_entities.end())
+						{
+							found->second.sim->start_rest(); // movement ended: leave the walk animation
+							hb::log::debug("remote entity stopped: object {}", stopped->object_id);
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_stopped(stopped->object_id, found->second.sim->tile_x(),
+							                       found->second.sim->tile_y());
+#endif
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_facing_changed)
+				{
+					// An entity turned in place: facing only, no walk and no slide reset; applied live during a warp.
+					if (const auto turned = hb::shared::net::entity_facing_changed::deserialize(incoming))
+					{
+						const bool is_self = turned->object_id == m_player.id();
+						if (is_self)
+						{
+							// Our own turn's echo is adopted only while we are not driving the facing with a held right
+							// button.
+							if (!m_right_held)
+							{
+								m_player.set_direction(turned->direction);
+							}
+						}
+						else if (const auto found = m_remote_entities.find(turned->object_id);
+						         found != m_remote_entities.end())
+						{
+							found->second.sim->set_direction(turned->direction);
+						}
+						hb::log::debug("entity {} turned to face {}", turned->object_id,
+						               static_cast<int>(turned->direction));
+#ifdef DEF_CLAUDE_TESTING
+						journal_entity_facing(turned->object_id, turned->direction, is_self);
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_equipment_updated)
+				{
+					if (const auto changed = hb::shared::net::entity_equipment_updated::deserialize(incoming))
+					{
+						// a visible player equipped/unequipped: override its cached worn overlay (full replace)
+						const auto found = m_remote_entities.find(changed->object_id);
+						if (found != m_remote_entities.end())
+						{
+							found->second.worn = worn_to_panel_items(changed->worn);
+							hb::log::debug("remote entity {} equipment updated ({} worn)", changed->object_id,
+							               changed->worn.size());
+#ifdef DEF_CLAUDE_TESTING
+							journal_entity_equipment(changed->object_id, changed->worn.size());
+#endif
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_status_changed)
+				{
+					// A visible entity's mutable identity or stance changed; the whole set arrives, so assign it.
+					if (const auto status = hb::shared::net::entity_status_changed::deserialize(incoming))
+					{
+						const bool is_self = status->object_id == m_player.id();
+						game::entity* subject = nullptr;
+						remote_entity* remote = nullptr;
+						if (is_self)
+						{
+							subject = &m_player;
+						}
+						else
+						{
+							const auto found = m_remote_entities.find(status->object_id);
+							if (found != m_remote_entities.end())
+							{
+								remote = &found->second;
+								subject = found->second.sim.get();
+							}
+						}
+						if (subject != nullptr)
+						{
+							subject->set_faction(static_cast<game::faction>(status->faction));
+							// Engagement and criminal are player-only state.
+							if (is_self || (remote != nullptr && !remote->is_creature))
+							{
+								auto& as_player = static_cast<game::player&>(*subject);
+								as_player.set_engagement(static_cast<game::engagement>(status->engagement));
+								as_player.set_criminal_count(status->criminal_count);
+								// The peace/combat pose; set_combat_stance swaps variants mid-slide without a hitch.
+								const bool combat = status->combat_stance != 0;
+								if (as_player.is_combat_stance() != combat)
+								{
+									as_player.set_combat_stance(combat);
+								}
+							}
+							// Dead / revived: the only channel for either on a remote.
+							const bool now_dead = status->dead != 0;
+							if (remote != nullptr && now_dead != remote->dead)
+							{
+								remote->dead = now_dead;
+								if (now_dead)
+								{
+									remote->fade_elapsed = -1.0; // a fresh body: not retired, so not fading
+									subject->start_action(
+										remote->is_creature
+											? static_cast<std::uint8_t>(game::creature_action::dying)
+											: static_cast<std::uint8_t>(game::entity_action::dying));
+								}
+								else
+								{
+									// Revived: stop the corpse fade and stand up once the dying one-shot has finished.
+									remote->fade_elapsed = -1.0;
+									subject->start_rest();
+								}
+							}
+							else if (is_self && now_dead != m_player_dead)
+							{
+								// Our own live/dead state is authoritative both ways now: Resurrection revives in place
+								// with no warp.
+								if (now_dead)
+								{
+									mark_local_player_dead();
+								}
+								else if (m_warp_fade == warp_fade::none)
+								{
+									// Not during a warp: the Revive button's path stands the body up at the fade
+									// midpoint.
+									mark_local_player_revived();
+								}
+							}
+						}
+#ifdef DEF_CLAUDE_TESTING
+						journal_entity_status(*status, is_self);
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::attack_event)
+				{
+					if (const auto event = hb::shared::net::attack_event::deserialize(incoming))
+					{
+						// locate the attacker + target among the local player and the streamed remotes
+						const auto find_remote = [&](std::uint32_t obj_id) -> remote_entity*
+						{
+							const auto found = m_remote_entities.find(obj_id);
+							return found != m_remote_entities.end() ? &found->second : nullptr;
+						};
+						remote_entity* attacker_remote =
+							event->attacker_id != m_player.id() ? find_remote(event->attacker_id) : nullptr;
+						game::entity* attacker =
+							event->attacker_id == m_player.id()
+								? &m_player
+								: (attacker_remote != nullptr ? attacker_remote->sim.get() : nullptr);
+						remote_entity* target_remote =
+							event->target_id != m_player.id() ? find_remote(event->target_id) : nullptr;
+						game::entity* target =
+							event->target_id == m_player.id()
+								? &m_player
+								: (target_remote != nullptr ? target_remote->sim.get() : nullptr);
+
+						// Play a remote attacker's swing, faced at its target; the local player's was predicted on the
+						// click.
+						if (attacker != nullptr && event->attacker_id != m_player.id())
+						{
+							if (target != nullptr)
+							{
+								const game::direction face = game::direction_from_delta(
+									target->tile_x() - attacker->tile_x(), target->tile_y() - attacker->tile_y());
+								attacker->set_direction(static_cast<std::uint8_t>(face));
+							}
+							if (attacker_remote != nullptr && attacker_remote->is_creature)
+							{
+								attacker->start_action(static_cast<std::uint8_t>(game::creature_action::attack));
+							}
+							else
+							{
+								// The pose comes from the event's stance, not from whether the blow landed.
+								const bool combat_swing = event->stance == stance_combat;
+								if (attacker_remote != nullptr && !attacker_remote->is_creature)
+								{
+									// and it is authoritative for the attacker's stance, so the pose they SETTLE
+									// into after the swing matches the one they swung in
+									auto& as_player = static_cast<game::player&>(*attacker);
+									if (as_player.is_combat_stance() != combat_swing)
+									{
+										as_player.set_combat_stance(combat_swing);
+									}
+								}
+								attacker->start_action(static_cast<std::uint8_t>(
+									combat_swing ? game::entity_action::attack_combat
+									             : game::entity_action::attack_peace));
+							}
+						}
+
+						// the swing, the impact and the victim's voice - all bound in data, all positional so
+						// the mixer pans them against the camera-centre listener
+						play_attack_sounds(*event, attacker, target, attacker_remote, target_remote);
+						// HB-0354: a surviving blow with damage staggers us on the server from now, ahead of the impact
+						if (event->target_id == m_player.id() && event->damage > 0 && event->killed == 0)
+						{
+							note_local_stagger();
+						}
+
+						// The damage number appears at the strike's impact, and only when the local player dealt or
+						// took it; the impact is still queued for others, since the same queue plays the flinch.
+						const double swing_duration =
+							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+						if (event->hit == hb::shared::net::attack_hit_landed && event->damage > 0 && target != nullptr)
+						{
+							const bool local_is_involved = event->attacker_id == m_player.id() ||
+							                               event->target_id == m_player.id();
+							m_pending_impacts.push_back({event->target_id, event->damage,
+							                             attack_impact_fraction * swing_duration,
+							                             local_is_involved});
+						}
+						else if (event->hit == hb::shared::net::attack_hit_evaded && target != nullptr)
+						{
+							// The word lands where the blow would have; no flinch and no impact or pain sound.
+							pending_impact impact;
+							impact.target_id = event->target_id;
+							impact.remaining_seconds = attack_impact_fraction * swing_duration;
+							mark_evaded(impact, evade_source::melee);
+							m_pending_impacts.push_back(impact);
+						}
+						// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
+						start_critical_static(*event, attack_impact_fraction * swing_duration);
+
+						// Killed: the target plays and holds its dying pose; the local player's death opens the revive
+						// flow.
+						if (event->killed != 0 && target != nullptr)
+						{
+							if (event->target_id == m_player.id())
+							{
+								mark_local_player_dead();
+								play_sound_at(m_player, sound_bindings::character(
+									sound_bindings::character_sound::dying, m_player.look().sex));
+							}
+							else if (target_remote != nullptr)
+							{
+								target_remote->dead = true;
+								target->start_action(target_remote->is_creature
+								                         ? static_cast<std::uint8_t>(game::creature_action::dying)
+								                         : static_cast<std::uint8_t>(game::entity_action::dying));
+								// the death cry: a creature's own, or the player voice for its sex
+								if (target_remote->is_creature)
+								{
+									play_creature_sound(*target_remote, sound_bindings::creature_sound::dying);
+								}
+								else
+								{
+									play_sound_at(*target, sound_bindings::character(
+										sound_bindings::character_sound::dying, target->look().sex));
+								}
+							}
+						}
+#ifdef DEF_CLAUDE_TESTING
+						journal_attack_event(*event);
+#endif
+					}
+				}
+				// --- spells (protocol.h 0x00BB-0x00BF; spell_learned is handled above, in any phase) --------
+				else if (id == hb::shared::net::message_id::spell_cast_begin)
+				{
+					if (const auto begin = hb::shared::net::spell_cast_begin::deserialize(incoming))
+					{
+						handle_spell_cast_begin(*begin);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_cast_cancelled)
+				{
+					if (const auto cancelled = hb::shared::net::spell_cast_cancelled::deserialize(incoming))
+					{
+						handle_spell_cast_cancelled(*cancelled);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_cast_resolved)
+				{
+					if (const auto resolved = hb::shared::net::spell_cast_resolved::deserialize(incoming))
+					{
+						handle_spell_cast_resolved(*resolved);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_hit)
+				{
+					if (const auto hit = hb::shared::net::spell_hit::deserialize(incoming))
+					{
+						handle_spell_hit(*hit);
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_status_effects)
+				{
+					if (const auto statuses = hb::shared::net::entity_status_effects::deserialize(incoming))
+					{
+						handle_status_effects(*statuses);
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_hp)
+				{
+					// A vitals push: the local player's drives the HUD; a remote's is only recorded (1999 drew no bar).
+					if (const auto hp = hb::shared::net::entity_hp::deserialize(incoming))
+					{
+						if (hp->object_id != m_player.id())
+						{
+							const auto found = m_remote_entities.find(hp->object_id);
+							if (found != m_remote_entities.end())
+							{
+								found->second.hp = hp->hp;
+								found->second.max_hp = hp->max_hp;
+#ifdef DEF_CLAUDE_TESTING
+								journal_entity_hp(hp->object_id, hp->hp, hp->max_hp);
+#endif
+							}
+						}
+						else
+						{
+							const int prev_hp = m_vitals.hp;
+							m_vitals.hp = hp->hp;
+							m_vitals.max_hp = hp->max_hp;
+							// An HP gain floats a green "+N" at the pool anchor: the local player's only heal readout
+							// (user, 2026-09-06). prev > 0 skips a respawn.
+							if (hp->hp > prev_hp && prev_hp > 0)
+							{
+								const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+								spawn_damage_number(m_player.id(), hp->hp - prev_hp, foot.x, foot.y, true);
+							}
+							// defensive: an hp update that drops us to 0 also opens the revive flow (the killing
+							// attack_event is the usual trigger; this covers a death that arrives without one).
+							if (hp->hp <= 0)
+							{
+								mark_local_player_dead();
+							}
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::vitals_update)
+				{
+					// the player's stamina + hunger changed (running spends SP; eating restores hunger). No other
+					// message carries these incrementally, so mirror them here and let the HUD bars ease over.
+					if (const auto v = hb::shared::net::vitals_update::deserialize(incoming))
+					{
+						m_vitals.mp = v->mp;
+						m_vitals.max_mp = v->max_mp;
+						m_vitals.sp = v->sp;
+						m_vitals.max_sp = v->max_sp;
+						m_vitals.hunger = v->hunger;
+						m_vitals.max_hunger = v->max_hunger;
+					}
+				}
+				else if (id == hb::shared::net::message_id::entity_experience)
+				{
+					// Level/experience changed; a level-up carries the recomputed, full-healed pools.
+					if (const auto xp = hb::shared::net::entity_experience::deserialize(incoming))
+					{
+						if (xp->object_id == m_player.id())
+						{
+							const int new_level = static_cast<int>(xp->level);
+							if (m_vitals.level > 0 && new_level > m_vitals.level)
+							{
+								// the local player gained a level: play the one-shot level-up burst at their feet
+								const double px = m_player.tile_x() * tile_pixels + tile_pixels / 2.0;
+								const double py = m_player.tile_y() * tile_pixels + tile_pixels / 2.0;
+								m_effects.spawn_once("player_levelup", px, py, m_context.target, m_context.archives);
+								// the level-up sting, plus the character's own cheer (the original layered both)
+								m_context.audio.play(sound_bindings::event("stat_gain"));
+								play_sound_at(m_player, sound_bindings::character(
+									sound_bindings::character_sound::cheer, m_player.look().sex));
+							}
+							m_vitals.level = new_level;
+							m_vitals.experience = xp->experience;
+							m_vitals.experience_next = xp->experience_next;
+							m_vitals.hp = xp->hp;
+							m_vitals.max_hp = xp->max_hp;
+							m_vitals.mp = xp->mp;
+							m_vitals.max_mp = xp->max_mp;
+							m_vitals.sp = xp->sp;
+							m_vitals.max_sp = xp->max_sp;
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::stats_updated)
+				{
+					// Authoritative progression state after a level-up or allocate attempt: adopt it wholesale.
+					if (const auto update = hb::shared::net::stats_updated::deserialize(incoming))
+					{
+						bool attributes_moved = false;
+						for (std::size_t i = 0; i < m_stats.attributes.size(); ++i)
+						{
+							const int value = static_cast<int>(update->stats[i]);
+							attributes_moved = attributes_moved || m_stats.attributes[i] != value;
+							m_stats.attributes[i] = value;
+						}
+						// Book tooltips quote stat-scaled ranges (spells.md 4.74): rebuild only on a real change.
+						if (attributes_moved)
+						{
+							m_spell_book_dirty = true;
+						}
+						m_stats.unspent_points = static_cast<int>(update->unspent_stat_points);
+						m_vitals.hp = update->hp;
+						m_vitals.max_hp = update->max_hp;
+						m_vitals.mp = update->mp;
+						m_vitals.max_mp = update->max_mp;
+						m_vitals.sp = update->sp;
+						m_vitals.max_sp = update->max_sp;
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_appeared)
+				{
+					// a static map object entered our interest area (server-streamed); store it for drawing
+					if (const auto appeared = hb::shared::net::object_appeared::deserialize(incoming))
+					{
+						// a re-sent id replaces the old placement, so its old footprint goes first
+						map_object& object = m_map_objects[appeared->object_id];
+						unblock_object_tiles(appeared->object_id, object);
+						object = map_object{appeared->display_id, appeared->x, appeared->y, appeared->gameobject_id, {}};
+						block_object_tiles(appeared->object_id, object);
+#ifdef DEF_CLAUDE_TESTING
+						frame_timing::get().note(frame_mark::objects_appeared);
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_vanished)
+				{
+					if (const auto vanished = hb::shared::net::object_vanished::deserialize(incoming))
+					{
+						if (const auto found = m_map_objects.find(vanished->object_id); found != m_map_objects.end())
+						{
+							unblock_object_tiles(found->first, found->second);
+							m_map_objects.erase(found);
+						}
+						// an object out of view takes its window and any walk toward it with it
+						if (vanished->object_id == m_object_window_id)
+						{
+							close_object_window_locally("object_vanished");
+						}
+						if (vanished->object_id == m_pending_object_use_id)
+						{
+							set_pending_object_use(0, pending_use_object_vanished);
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_dialog_open)
+				{
+					if (const auto open = hb::shared::net::object_dialog_open::deserialize(incoming))
+					{
+						handle_object_dialog_open(*open);
+					}
+				}
+				else if (id == hb::shared::net::message_id::object_dialog_end)
+				{
+					if (const auto end = hb::shared::net::object_dialog_end::deserialize(incoming))
+					{
+						handle_object_dialog_end(*end);
+					}
+				}
+				else if (id == hb::shared::net::message_id::world_clock)
+				{
+					// The server's clock is a periodic correction; update() walks t every frame.
+					if (const auto clock = hb::shared::net::world_clock::deserialize(incoming))
+					{
+						apply_world_clock(clock->time_scaled, clock->day_seconds, clock->night_seconds);
+					}
+				}
+				else if (id == hb::shared::net::message_id::map_weather)
+				{
+					// A map's sky levels, cached per map name since the push can precede the switch; applied now if
+					// current.
+					if (const auto weather = hb::shared::net::map_weather::deserialize(incoming))
+					{
+						m_pending_weather_by_map[weather->map_name] = {weather->clouds, weather->weather};
+						const bool current_map = weather->map_name == m_map_name;
+						if (current_map)
+						{
+							m_sky_clouds01 = weather->clouds / weather_level_max;
+							m_sky_weather01 = weather->weather / weather_level_max;
+						}
+#ifdef DEF_CLAUDE_TESTING
+						// the levels the push carries, and whether they took effect here (a push can race a warp)
+						journal_record(journal_channel::state_map, "weather_changed", [&](journal_fields& fields)
+						{
+							fields.add("map", weather->map_name)
+								.add("clouds", weather->clouds)
+								.add("weather", weather->weather)
+								.add("clouds01", m_sky_clouds01)
+								.add("weather01", m_sky_weather01)
+								.add("applied", current_map);
+						});
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::ground_item_appeared)
+				{
+					// an item lying on the ground entered our interest area: track it (the renderer draws the top
+					// of each tile's stack; begin_pickup grabs the top)
+					if (const auto appeared = hb::shared::net::ground_item_appeared::deserialize(incoming))
+					{
+						ground_item gi;
+						const hb::shared::net::item_cache_row* def = m_context.content.item_of(static_cast<std::uint16_t>(appeared->item_id)); // display_id + name are definitional (items cache)
+						gi.display_id = def != nullptr ? def->display_id : 0;
+						gi.tile_x = appeared->x;
+						gi.tile_y = appeared->y;
+						gi.z = appeared->z;
+						gi.item_id = appeared->item_id;
+						gi.owner_id = appeared->owner_id;
+						gi.owner_protect_until = appeared->owner_protect_until;
+						gi.quantity = appeared->quantity;
+						gi.item_name = def != nullptr ? def->item_name : std::string{};
+						m_ground_items[appeared->ground_instance_id] = std::move(gi);
+					}
+				}
+				else if (id == hb::shared::net::message_id::ground_item_vanished)
+				{
+					if (const auto vanished = hb::shared::net::ground_item_vanished::deserialize(incoming))
+					{
+						m_ground_items.erase(vanished->ground_instance_id);
+					}
+				}
+				else if (id == hb::shared::net::message_id::ground_field_appeared)
+				{
+					// one burning cell of a persistent hazard - placed just now, or streamed in already alight
+					if (const auto appeared = hb::shared::net::ground_field_appeared::deserialize(incoming))
+					{
+						handle_ground_field_appeared(*appeared);
+					}
+				}
+				else if (id == hb::shared::net::message_id::ground_field_vanished)
+				{
+					if (const auto vanished = hb::shared::net::ground_field_vanished::deserialize(incoming))
+					{
+						handle_ground_field_vanished(*vanished);
+					}
+				}
+				else if (id == hb::shared::net::message_id::action_notice)
+				{
+					// a brief reason an action was rejected (drop onto a full tile, full bag, not-your-loot, ...)
+					if (const auto notice = hb::shared::net::action_notice::deserialize(incoming))
+					{
+						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
+						apply_cast_notice(code);
+						show_notice(code);
+#ifdef DEF_CLAUDE_TESTING
+						// an object request answered with a refusal (range, level, faction, item, cooldown)
+						if (m_object_request_in_flight != 0)
+						{
+							journal_object_use("object_use_refused", m_object_request_in_flight,
+							                   std::to_string(notice->code));
+							m_object_request_in_flight = 0;
+						}
+#endif
+					}
+				}
+				else if (id == hb::shared::net::message_id::resurrect_offer)
+				{
+					// someone cast Resurrection on our corpse: the question goes on OUR screen and nobody
+					// else's, and the answer is ours (spells.md 4.50 item 8)
+					if (const auto offer = hb::shared::net::resurrect_offer::deserialize(incoming))
+					{
+						handle_resurrect_offer(*offer);
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_scan_result)
+				{
+					// the Scan answer, to the CASTER alone: a snapshot of the target's pools, composed here
+					// from a lang.json template because the values ride and the sentence does not (4.60)
+					if (const auto result = hb::shared::net::spell_scan_result::deserialize(incoming))
+					{
+						handle_spell_scan_result(*result);
+					}
+				}
+				else if (id == hb::shared::net::message_id::world_warp)
+				{
+					// the server teleported us to another map: play the fade transition (the map switch
+					// happens at full black, mid-fade), rather than snapping instantly
+					if (const auto warp = hb::shared::net::world_warp::deserialize(incoming))
+					{
+						begin_warp(*warp);
+					}
+				}
+				else if (id == hb::shared::net::message_id::teleport_tile_appeared)
+				{
+					// a teleport tile entered our interest area (server-authoritative; we only mark it)
+					if (const auto appeared = hb::shared::net::teleport_tile_appeared::deserialize(incoming))
+					{
+						m_teleport_tiles.insert(pack_tile(appeared->x, appeared->y));
+						m_teleport_smoke.invalidate();
+					}
+				}
+				else if (id == hb::shared::net::message_id::teleport_tile_vanished)
+				{
+					if (const auto vanished = hb::shared::net::teleport_tile_vanished::deserialize(incoming))
+					{
+						m_teleport_tiles.erase(pack_tile(vanished->x, vanished->y));
+						m_teleport_smoke.invalidate();
+					}
+				}
+				else if (id == hb::shared::net::message_id::server_time_response)
+				{
+					// world-server clock + latency: store the server time + when we synced (the System tab
+					// extrapolates a live value); if the token matches our last probe, record the round-trip.
+					if (const auto reply = hb::shared::net::server_time_response::deserialize(incoming))
+					{
+						// both stamps come off the network thread; a reply it did not time falls back to now
+						const auto timing = m_connection.probe_timing_of(reply->client_token);
+						const auto reply_at = timing.has_value() ? timing->read_at : std::chrono::steady_clock::now();
+						m_context.session.has_server_time = true;
+						m_context.session.server_unix_seconds = reply->unix_seconds;
+						m_context.session.server_synced_at = reply_at;
+						if (reply->client_token == m_server_time_token && timing.has_value())
+						{
+							m_context.session.has_server_ping = true;
+							m_context.session.server_ping_ms =
+								std::chrono::duration<double, std::milli>(timing->read_at - timing->written_at).count();
+#ifdef DEF_CLAUDE_TESTING
+							// how the probe's life splits: game-thread queue -> wire, the wire round trip, and
+							// wire -> this frame's drain (the part the ping no longer includes)
+							journal_record(journal_channel::net_packet, "latency_probe", [&](journal_fields& fields)
+							{
+								fields.add("round_trip_us", journal_micros(timing->read_at - timing->written_at))
+									.add("queue_to_write_us", journal_micros(timing->written_at - m_server_time_sent_at))
+									.add("read_to_drain_us",
+									     journal_micros(std::chrono::steady_clock::now() - timing->read_at));
+							});
+#endif
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::inventory_update)
+				{
+					// The full owned-item snapshot: rebuild the bag view wholesale.
+					if (const auto update = hb::shared::net::inventory_update::deserialize(incoming))
+					{
+						m_owned_items.clear();
+						m_equipped_items.clear();
+						m_inventory_received = true;
+						for (const auto& owned : update->items)
+						{
+							// The wire carries per-instance state; the definition resolves from the items cache (raw
+							// name kept).
+							const hb::shared::net::item_cache_row* def =
+								m_context.content.item_of(static_cast<std::uint16_t>(owned.item_id));
+							panel_item entry;
+							entry.guid = owned.guid;
+							entry.item_id = static_cast<int>(owned.item_id);
+							entry.location = owned.location;
+							entry.pos_x = owned.pos_x;
+							entry.pos_y = owned.pos_y;
+							entry.pos_z = owned.pos_z;
+							entry.quantity = static_cast<int>(owned.quantity);
+							// per-instance wear rides the wire (.claude/design/plans/completed/shop-dialog.md): 0 of a positive max =
+							// broken (red icon, equip/use blocked, repairable at a blacksmith)
+							entry.current_durability = static_cast<int>(owned.current_durability);
+							entry.max_durability = static_cast<int>(owned.max_durability);
+							if (def != nullptr)
+							{
+								apply_item_definition(entry, *def);
+							}
+							else
+							{
+								// Cache miss: a placeholder icon rather than a crash.
+								hb::log::warning("inventory: item_id {} not in the items cache (placeholder)",
+								                 owned.item_id);
+							}
+							// the description is resolved from loc_item at render (no interim wire placeholder now
+							// that the loc cache is delivered); leave it empty as the fallback.
+							entry.description.clear();
+							if (owned.location == static_cast<std::uint8_t>(game::item_location::equipped))
+							{
+								m_equipped_items.push_back(std::move(entry));
+							}
+							else if (owned.location == static_cast<std::uint8_t>(game::item_location::inventory))
+							{
+								m_owned_items.push_back(std::move(entry));
+							}
+						}
+						hb::log::info("inventory: received {} item(s) ({} in bag, {} equipped)",
+						              update->items.size(), m_owned_items.size(), m_equipped_items.size());
+						// gold and wear only ever change through a snapshot: refresh the shop wallet read-outs
+						// and re-resolve the repair slot so an open shop tracks the new truth
+						refresh_shop_wallet();
+						if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+						{
+							shop->refresh_repair_slot();
+						}
+						// a studying book colours its prices against this wallet: a learn's debit (sent BEFORE its
+						// spell_learned) or any other gold move re-judges every unknown row on the next update
+						if (m_spell_shop_npc_guid != 0)
+						{
+							m_spell_book_dirty = true;
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_interact_open)
+				{
+					// an NPC interaction opened: the server rolled the greeting; everything displayable
+					// resolves from the dialogue cache by id (.claude/design/decisions/npc-dialogue.md)
+					if (const auto open = hb::shared::net::npc_interact_open::deserialize(incoming))
+					{
+						hb::log::info("npc talk: opened with npc {} (greeting {})", open->npc_guid,
+						              open->greeting_id);
+						// the bar needs the creature TEMPLATE id (its cache key) - read it off the streamed remote
+						if (const auto remote = m_remote_entities.find(open->npc_guid);
+						    remote != m_remote_entities.end())
+						{
+							m_npc_bar.open_menu(open->npc_guid, remote->second.creature_id, open->greeting_id);
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_talk_state)
+				{
+					// the conversation moved to a talk node (tree entry or a branch)
+					if (const auto state = hb::shared::net::npc_talk_state::deserialize(incoming))
+					{
+						hb::log::info("npc talk: npc {} at node {}", state->npc_guid, state->node_id);
+						m_npc_bar.show_node(state->npc_guid, state->node_id);
+					}
+				}
+				else if (id == hb::shared::net::message_id::npc_interact_end)
+				{
+					// the conversation is over (leave acknowledged, a close choice, or a server force-end)
+					if (const auto end = hb::shared::net::npc_interact_end::deserialize(incoming))
+					{
+						hb::log::info("npc talk: ended with npc {}", end->npc_guid);
+						if (m_npc_bar.active() && m_npc_bar.npc_guid() == end->npc_guid)
+						{
+							m_npc_bar.close();
+						}
+						// an open shop lives inside the interaction: ending it closes the window too
+						if (m_shop_npc_guid == end->npc_guid)
+						{
+							m_shop_npc_guid = 0;
+							m_shop_stock.clear();
+							m_shop_sold.clear();
+							m_dialogs.close_by_id(dialog_id::shop);
+						}
+						// ...and so does a study (magic-shop.md 5c.1): the book returns to what it was - a walk out of
+						// range arrives here too, since the server answers it with npc_interact_end
+						if (m_spell_shop_npc_guid == end->npc_guid)
+						{
+							end_spell_study(false);
+						}
+					}
+				}
+				else if (id == hb::shared::net::message_id::spell_shop_open)
+				{
+					// the picked Spell Shop offering was honoured: the player's own book opens STUDYING with the
+					// teacher's list (.claude/design/plans/completed/magic-shop.md sect. 5c.1)
+					if (const auto open = hb::shared::net::spell_shop_open::deserialize(incoming))
+					{
+						begin_spell_study(*open);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_open)
+				{
+					// the picked Shop offering was honoured: open the window with the shop's tabs, wares, and
+					// the character's buy-back pool (.claude/design/plans/completed/shop-dialog.md, phase 3)
+					if (const auto open = hb::shared::net::shop_open::deserialize(incoming))
+					{
+						// ONE SHOP AT A TIME INSIDE AN INTERACTION: the server closed a running study when it opened
+						// this shop, so the book goes back to what it was before the study began
+						end_spell_study(false);
+						m_shop_npc_guid = open->npc_guid;
+						m_shop_stock.assign(open->stock.begin(), open->stock.end());
+						m_shop_sold.assign(open->sold.begin(), open->sold.end());
+						// the window replaces the conversation bar (the bar's plate would cover the window's
+						// bottom tab strip); closing the window leaves the keeper, like the bar's Leave
+						if (m_npc_bar.active() && m_npc_bar.npc_guid() == open->npc_guid)
+						{
+							m_npc_bar.close();
+						}
+						if (!m_dialogs.is_open(dialog_id::shop))
+						{
+							m_dialogs.open(dialog_id::shop);
+						}
+						if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+						{
+							shop->set_capabilities(open->can_buy != 0, open->can_sell != 0, open->can_repair != 0);
+						}
+						refresh_shop_lists();
+						hb::log::info("shop: opened shop {} at npc {} ({} ware(s), {} buy-back row(s))",
+						              open->shop_id, open->npc_guid, open->stock.size(), open->sold.size());
+					}
+				}
+				else if (id == hb::shared::net::message_id::chat_message)
+				{
+					// a broadcast line, OUR OWN INCLUDED - the client never echoes locally, so this is the
+					// single path every message renders through (.claude/design/plans/completed/chat_system.md)
+					if (const auto line = hb::shared::net::chat_message::deserialize(incoming))
+					{
+						m_chat.receive(*line);
+					}
+				}
+				else if (id == hb::shared::net::message_id::chat_rejected)
+				{
+					// The line we sent was refused, to us only (see chat_overlay::reject).
+					if (const auto notice = hb::shared::net::chat_rejected::deserialize(incoming))
+					{
+						m_chat.reject(notice->reason);
+					}
+				}
+				else if (id == hb::shared::net::message_id::shop_state)
+				{
+					// the buy-back pool changed (a sell / buy-back landed): adopt the new list; the item and
+					// gold moves themselves arrive on the accompanying inventory_update
+					if (const auto state = hb::shared::net::shop_state::deserialize(incoming))
+					{
+						if (m_shop_npc_guid == state->npc_guid)
+						{
+							m_shop_sold.assign(state->sold.begin(), state->sold.end());
+							refresh_shop_lists();
+						}
+					}
+				}
+#ifdef DEF_CLAUDE_TESTING
+				else if (id == hb::shared::net::message_id::creature_spawn_region)
+				{
+					// DEBUG: a creature spawn region for the tint overlay (home anchor + spawn rectangle)
+					if (const auto region = hb::shared::net::creature_spawn_region::deserialize(incoming))
+					{
+						m_creature_spawns.push_back({region->anchor_x, region->anchor_y, region->rect_x,
+						                             region->rect_y, region->rect_w, region->rect_h});
+					}
+				}
+#endif
+			}
+		}
+#ifdef DEF_CLAUDE_TESTING
+		// ONE place catches every path that can move a stat (entry, entity_hp, vitals_update,
+		// entity_experience, an accepted allocate) instead of four hand-maintained emission sites
+		journal_stat_deltas();
+#endif
+		if (!alive && m_phase == phase::connecting)
+		{
+			hb::log::warning("world connection dropped before entry");
+			mark_enter_failed("world.enter_failed_connect");
+		}
+		// A drop after entry (mid-warp included); mark_connection_lost moves the phase, so it fires once.
+		else if (!alive && m_phase == phase::entered)
+		{
+			mark_connection_lost();
+		}
+	}
+} // namespace hb::client

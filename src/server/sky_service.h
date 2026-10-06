@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -62,10 +63,10 @@ namespace hb::server
 		// its place in the day (HB-0311). True when the phase lengths moved, so the clock must be pushed now.
 		[[nodiscard]] bool reconfigure(const sky_config& config);
 
-		// `references` maps a building to its outdoor reference map, so buildings inherit their town's weather; each
-		// map's id is held for checkpoint_unit(). Boot only: reads `gamedata` and writes any cold row.
+		// `references` maps a building's id to its outdoor reference map's, so buildings inherit their town's weather.
+		// Boot only: reads `gamedata` and writes any cold row.
 		void load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,
-		          const std::unordered_map<std::string, std::string>& references = {});
+		          const std::unordered_map<std::int64_t, std::int64_t>& references = {});
 
 		// Advances the clock and, on its own sim cadence, every map's weather. now_seconds is the
 		// runtime's monotonic clock.
@@ -92,10 +93,10 @@ namespace hb::server
 			std::uint8_t clouds = 0;
 			std::uint8_t weather = 0;
 		};
-		[[nodiscard]] sky_levels levels_of(std::string_view map_name) const;
+		[[nodiscard]] sky_levels levels_of(std::int64_t map_id) const;
 
-		// The maps whose weather moved since the last call (the runtime pushes those to their players).
-		[[nodiscard]] std::vector<std::string> consume_dirty();
+		// The maps whose weather moved since the last call, by id (the runtime pushes those to their players).
+		[[nodiscard]] std::vector<std::int64_t> consume_dirty();
 
 		// Whether the periodic checkpoint is due. checkpoint_unit() restamps the timer and is ONE atomic unit for the
 		// persistence worker: the clock if it moved, and one multi-row write of the maps whose row differs from what
@@ -136,6 +137,7 @@ namespace hb::server
 		struct map_sky
 		{
 			std::int64_t map_id = 0; // the sky_state key, held from load
+			std::string name;        // the internal name, for log text only
 			level_state clouds;
 			level_state weather;
 			bool dirty = false;
@@ -197,9 +199,10 @@ namespace hb::server
 		double m_day_phase_seconds = 0.0;
 		double m_night_phase_seconds = 0.0;
 		phase_durations m_wire_phase_durations;
-		std::unordered_map<std::string, map_sky> m_maps;
-		// building map -> its outdoor reference map (see load); levels_of resolves this chain outward
-		std::unordered_map<std::string, std::string> m_references;
+		// By map id, walked in ascending id order: the weather draws never depend on a hash order.
+		std::map<std::int64_t, map_sky> m_maps;
+		// building map id -> its outdoor reference map's id (see load); levels_of resolves this chain outward
+		std::unordered_map<std::int64_t, std::int64_t> m_references;
 		double m_time01 = 0.5; // noon until load() resumes the stored clock
 		// The clock the last checkpoint wrote; empty = unknown, so the next one writes it.
 		std::optional<double> m_saved_time01;

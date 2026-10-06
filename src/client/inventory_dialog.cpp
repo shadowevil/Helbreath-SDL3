@@ -15,6 +15,10 @@
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/claude_testing.h"
 
+#ifdef DEF_CLAUDE_TESTING
+#include "shop_dialog.h" // item_display_name: the name a slot row reports
+#endif
+
 #include <algorithm>
 #include <cstdlib>
 #include <numeric>
@@ -115,15 +119,17 @@ namespace hb::client
 			pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,
 			                                ui_colors::item_hover_highlight);
 		}
-		if (item.quantity > 1)
-		{
-			draw_stack_count(target, ctx, item, frame, x, y);
-		}
 	}
 
-	void inventory_dialog::draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item, int frame,
-	                                        int x, int y)
+	void inventory_dialog::draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item)
 	{
+		const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
+		if (item.quantity <= 1 || frame < 0)
+		{
+			return;
+		}
+		const int x = m_panel.x + item.pos_x;
+		const int y = m_panel.y + item.pos_y;
 		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
 		const hb::shared::sprite_sheet::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
@@ -190,6 +196,11 @@ namespace hb::client
 		{
 			const panel_item& item = m_items[idx];
 			draw_pack_item(target, ctx, item, m_drag_guid == 0 && item.guid == m_hover_guid);
+		}
+		// every count above every icon: a count belongs to its stack, never to whatever overlaps it
+		for (const std::size_t idx : order)
+		{
+			draw_stack_count(target, ctx, m_items[idx]);
 		}
 	}
 
@@ -511,5 +522,36 @@ namespace hb::client
 			m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
 		}
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	// (see .claude/design/decisions/agent-test-harness.md)
+	void inventory_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// the bag has no fixed grid: each carried item floats at its own position, so one slot row per item, in the
+		// order the owner fed them (the slot index), bounded by the opaque art a click's pick resolves against
+		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		for (std::size_t i = 0; i < m_items.size(); ++i)
+		{
+			const panel_item& item = m_items[i];
+			const int origin_x = m_panel.x + item.pos_x;
+			const int origin_y = m_panel.y + item.pos_y;
+			rect bounds{origin_x, origin_y, missing_icon_size, missing_icon_size};
+			const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
+			int left = 0;
+			int top = 0;
+			int right = 0;
+			int bottom = 0;
+			if (frame >= 0 && m_item_masks.content_bounds(frame, left, top, right, bottom))
+			{
+				bounds = rect{origin_x + left, origin_y + top, right - left, bottom - top};
+			}
+			add_widget(out, "slot" + std::to_string(i), widget_kind::slot, item_display_name(ctx, item), bounds);
+			agent_widget& widget = out.back();
+			widget.slot = static_cast<int>(i);
+			widget.item_id = item.item_id;
+			widget.quantity = item.quantity;
+		}
+	}
+#endif
 
 } // namespace hb::client

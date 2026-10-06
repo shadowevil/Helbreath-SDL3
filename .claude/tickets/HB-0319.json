@@ -1,20 +1,25 @@
 {
   "id": "HB-0319",
   "summary": "Bridge harness gaps found in the HB-0311 test run",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "tooling"
+  ],
   "author": "test",
   "created": "2026-10-03T22:57:44Z",
-  "updated": "2026-10-04T01:15:07Z",
+  "updated": "2026-10-05T19:29:14Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": [
-      "HB-0311"
+      "HB-0311",
+      "HB-0356",
+      "HB-0361",
+      "HB-0362"
     ]
   },
-  "body": "Reported by the test agent, 2026-10-03 (HB-0311 verify run).\n1. Playbook / README list `c` as a usable key; in-world it toggles the debug free camera (in_game_screen.cpp ~7382), freezing world_tile probes and click-to-move. Docs should say c = debug free cam; the sheet is hud.character. (The PM could not find the exact doc line; locate and fix.)\n2. hb_flow click_tile picks pixels under the minimap or HUD rects and reports no_answer; it should avoid or refuse those rects.\n3. Stale MCP registrations (hb0288 on 8795, c1 on 8791) blocked a fresh client name; hb_clients could name who holds a socket.\n4. The journal ring evicted 14,000+ events in one 25 s wait during a slime fight.\n5. world_clock content is invisible to the bridge; exposing sky time (state.player or get_state) would make time-of-day continuity verifiable.\n6. hb_probe / clicks while the character sheet is open silently hit the dialog.\n7. hb_flow CLI --backup-dir must be absolute; the MCP holds the socket, so a CLI flow cannot share a port with a registered client.\n\n## More gaps (HB-0326 tester, 2026-10-03)\n\n- `hb_screenshot` draws the software cursor at (0,0), not the injected mouse position - hover cursors cannot be captured; add the logical mouse position to the capture, or `cursor_frame` + `cursor_pos` to `hb_get_state`.\n- `hb_batch` saves screenshots but returns no image.\n- `hb_flow click_tile` takes x/y top-level (not in `args`), is `click-tile` on the CLI; a blocked target returns `no_answer` / `arrived: null` with no error.\n- `window_closed` reports `via:\"close\"` for both Close and Esc; `pending_object_use` is a probe field only, no journal record.\n- `hb_flow stop` exited 255 after a correct stop + restore.\n"
+  "body": "Reported by the test agent, 2026-10-03 (HB-0311 verify run).\n1. Playbook / README list `c` as a usable key; in-world it toggles the debug free camera (in_game_screen.cpp ~7382), freezing world_tile probes and click-to-move. Docs should say c = debug free cam; the sheet is hud.character. (The PM could not find the exact doc line; locate and fix.)\n2. hb_flow click_tile picks pixels under the minimap or HUD rects and reports no_answer; it should avoid or refuse those rects.\n3. Stale MCP registrations (hb0288 on 8795, c1 on 8791) blocked a fresh client name; hb_clients could name who holds a socket.\n4. The journal ring evicted 14,000+ events in one 25 s wait during a slime fight.\n5. world_clock content is invisible to the bridge; exposing sky time (state.player or get_state) would make time-of-day continuity verifiable.\n6. hb_probe / clicks while the character sheet is open silently hit the dialog.\n7. hb_flow CLI --backup-dir must be absolute; the MCP holds the socket, so a CLI flow cannot share a port with a registered client.\n\n## More gaps (HB-0326 tester, 2026-10-03)\n\n- `hb_screenshot` draws the software cursor at (0,0), not the injected mouse position - hover cursors cannot be captured; add the logical mouse position to the capture, or `cursor_frame` + `cursor_pos` to `hb_get_state`.\n- `hb_batch` saves screenshots but returns no image.\n- `hb_flow click_tile` takes x/y top-level (not in `args`), is `click-tile` on the CLI; a blocked target returns `no_answer` / `arrived: null` with no error.\n- `window_closed` reports `via:\"close\"` for both Close and Esc; `pending_object_use` is a probe field only, no journal record.\n- `hb_flow stop` exited 255 after a correct stop + restore.\n\nDecisions (user, 2026-10-05): time of day becomes readable over the bridge, plus a CLIENT-ONLY testing override that freezes the client's lighting at a chosen time (no server clock change, no packet). The bridge stays single-connection; the playbook says to use the MCP hb_flow tool once a client is registered.\n\nBatch 1 (2026-10-05) landed the bridge-side items (covered_by/consumed_by, get_state fields, hb_flow strictness and batching, screenshot options, cursor, via:esc). Remaining: batch 2 (entities, walk_to, time override, on_self_box) and the non-bridge items routed separately.\n\n### Closed (2026-10-05, user: split and close)\nBridge items landed in bridge batches 1-4 (commit 5c1e6e5). Leftovers split into HB-0356 (test fixtures), HB-0357 (raw wire chat client), HB-0358 (spell cooldowns all 0), HB-0359 (dev tooling papercuts), HB-0360 (server diagnostics), HB-0361 (bridge leftovers), HB-0362 (big-map held-button auto-walk bug); the hit-reaction / armed-spell questions became HB-0354.\n"
 }

@@ -63,6 +63,12 @@
     <ClCompile Include="frame_timing.cpp">
       <Filter>application\testing</Filter>
     </ClCompile>
+    <ClCompile Include="packet_journal.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="process_memory.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
     <ClCompile Include="ambient_director.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -150,6 +156,9 @@
     <ClCompile Include="font_cache.cpp">
       <Filter>engine\assets</Filter>
     </ClCompile>
+    <ClCompile Include="client_config.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
     <ClCompile Include="game_settings.cpp">
       <Filter>application</Filter>
     </ClCompile>
@@ -198,6 +207,12 @@
     <ClCompile Include="static_electricity.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>
+    <ClCompile Include="critical_static.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="tuning_json.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
     <ClCompile Include="spell_book_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
@@ -207,10 +222,16 @@
     <ClCompile Include="tooltip_style.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="version_stamp.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
     <ClCompile Include="panel.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
     <ClCompile Include="fog_field.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="teleport_smoke.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="particle_system.cpp">
@@ -229,6 +250,66 @@
       <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_agent.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_audio.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_debug_overlays.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_dialogs.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_hud.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_input.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_interaction.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_items.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_lighting.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_movement.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_network.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_objects.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_occlusion.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_overlays.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_shop.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_spell_book.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_spells.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_status_visuals.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_critical_static.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_world_draw.cpp">
       <Filter>helbreath\screens</Filter>
     </ClCompile>
     <ClCompile Include="loading_screen.cpp">
@@ -376,6 +457,12 @@
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="frame_timing.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="packet_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="process_memory.h">
       <Filter>application\testing</Filter>
     </ClInclude>
     <ClInclude Include="agent_widget.h">
@@ -528,6 +615,12 @@
     <ClInclude Include="static_electricity.h">
       <Filter>helbreath\spells</Filter>
     </ClInclude>
+    <ClInclude Include="critical_static.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="tuning_json.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
     <ClInclude Include="spell_book_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
@@ -537,13 +630,22 @@
     <ClInclude Include="tooltip_style.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
+    <ClInclude Include="version_stamp.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
     <ClInclude Include="panel.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="fog_field.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
+    <ClInclude Include="teleport_smoke.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
     <ClInclude Include="angles.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="cover_fit.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="particle_system.h">
@@ -615,6 +717,9 @@
     <ClInclude Include="game.h">
       <Filter>application</Filter>
     </ClInclude>
+    <ClInclude Include="client_config.h">
+      <Filter>application</Filter>
+    </ClInclude>
     <ClInclude Include="game_settings.h">
       <Filter>application</Filter>
     </ClInclude>
@@ -637,6 +742,9 @@
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="light_shaders.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="smoke_shader.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="light_source.h">

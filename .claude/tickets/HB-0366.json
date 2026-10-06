@@ -1,0 +1,23 @@
+{
+  "id": "HB-0366",
+  "summary": "Alt critical overlay on the stance button should also show in peace stance",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "bug"
+  ],
+  "author": "user",
+  "created": "2026-10-06T01:56:21Z",
+  "updated": "2026-10-06T02:32:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0365"
+    ]
+  },
+  "body": "User, 2026-10-05: \"when we hold alt - the overlay doesn't show when in peace mode - it should\".\n\nToday `in_game_screen.cpp:2428` draws `hud_stance_critical` only when `m_player.is_combat_stance() && m_context.alt_down`. That follows an earlier ruling, recorded in the comment above it as \"user ruling 2026-10-03\"; this new ruling supersedes it. Alt arms a critical strike in either stance (`in_game_screen_interaction.cpp:497` ignores stance), so the overlay should show whenever Alt is held. Update the comment to cite this ruling.\n\n## Done (2026-10-05)\nThe `hud_stance_critical` overlay draws whenever Alt is held, in either stance; the comment now cites the 2026-10-05 ruling. Shots: peace face with the overlay, combat face with the overlay, no Alt with no overlay. Debug build and Release ClCompile clean. Shipped with the HB-0365 build; the user tested both in the same session.\n"
+}

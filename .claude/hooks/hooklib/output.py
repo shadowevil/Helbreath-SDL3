@@ -14,12 +14,67 @@ BREADCRUMB_TAIL_BYTES = 16 * 1024  # how much of the log's end is checked for re
 BREADCRUMB_REPEAT_MAX = 5  # identical breadcrumbs kept in that tail; a rule that raises on every call stops growing the log
 SAMPLE_MAX = 3
 EXCERPT_MAX = 160
+EXCERPT_SLICE_FACTOR = 4  # raw characters read per excerpt character, first try: room for collapsed whitespace
+EXCERPT_SCAN_MAX = EXCERPT_MAX * 64  # most raw characters ever read; a text this blank is not worth more
+EXCERPT_PERF_HITS = 4000  # self-test: excerpts taken of one long line (the 2026-10-05 review's worst case)
+EXCERPT_PERF_LIMIT_S = 0.5  # ... which must finish inside this (the whole-line version took about 4 s)
+MSG = {}  # no rule ids of its own; the collector's message loop wants the attribute
 
 
 def excerpt(s):
-    s = " ".join(s.split())
-    return s[:EXCERPT_MAX]
+    """The first EXCERPT_MAX characters of s with every whitespace run collapsed to one space. Only a bounded
+    slice of s is normalised, so a long line with many hits is not scanned in full once per hit (HB-0353). The
+    slice grows (doubling, up to EXCERPT_SCAN_MAX) until it holds EXCERPT_MAX normalised characters, because the
+    normalised slice is always a prefix of the normalised whole: the text equals the whole-string result."""
+    n = EXCERPT_MAX * EXCERPT_SLICE_FACTOR
+    while True:
+        text = " ".join(s[:n].split())
+        if len(text) >= EXCERPT_MAX or n >= len(s) or n >= EXCERPT_SCAN_MAX:
+            return text[:EXCERPT_MAX]
+        n *= 2
 
+
+def run_self_test():
+    """(case count, [failure, ...]) for excerpt(): the text is exactly what normalising the whole string gave,
+    and many excerpts of one long line stay fast (HB-0353)."""
+    import random
+    failures = []
+
+    def whole_string_excerpt(s):
+        return " ".join(s.split())[:EXCERPT_MAX]
+
+    chunk = EXCERPT_MAX * EXCERPT_SLICE_FACTOR
+    words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "x"]
+    gaps = ["", " ", "   ", "\n", "\t\t", " \r\n "]
+    rng = random.Random(EXCERPT_MAX)
+    corpus = ["", " ", "\n\t ", "x", "rm -rf build", "  leading and   inner   runs  ", "line one\nline two\n"]
+    for n in (EXCERPT_MAX - 1, EXCERPT_MAX, EXCERPT_MAX + 1, chunk - 1, chunk, chunk + 1, chunk * 2, chunk * 3 + 7):
+        corpus.append("a" * n)
+        corpus.append("ab " * n)
+        corpus.append("a" * (EXCERPT_MAX - 3) + " " * n + "tail words here")
+        corpus.append(" " * n + "after the blank")
+    corpus.append("w" * (chunk - 1) + " " * 50 + "w" * 400)  # the slice edge falls inside a whitespace run
+    corpus.append("w" * (chunk - 1) + " " + "w" * 400)  # ... and on the single space after a word
+    corpus.append("\t" * (EXCERPT_SCAN_MAX - 10) + "x")  # blank, but inside the scan bound
+    for _ in range(60):
+        corpus.append("".join(rng.choice(words) + rng.choice(gaps) for _ in range(rng.randrange(1, 400))))
+    for text in corpus:
+        if excerpt(text) != whole_string_excerpt(text):
+            failures.append("excerpt text changed for a %d-char string: %r" % (len(text), text[:40]))
+    if excerpt("a b\n\tc") != "a b c":
+        failures.append("excerpt did not collapse whitespace")
+    if len(excerpt("x" * 10 * EXCERPT_MAX)) != EXCERPT_MAX:
+        failures.append("excerpt is not capped at EXCERPT_MAX")
+    # a 200 KB single line excerpted for ~4,000 hits: quadratic (the whole line normalised per hit) took seconds
+    line = "python -c \"x.resize((8,8))\"; " * 7000
+    started = time.perf_counter()
+    for _ in range(EXCERPT_PERF_HITS):
+        excerpt(line)
+    took = time.perf_counter() - started
+    if took > EXCERPT_PERF_LIMIT_S:
+        failures.append("%d excerpts of a %d-char line took %.2fs (limit %.1fs)"
+                        % (EXCERPT_PERF_HITS, len(line), took, EXCERPT_PERF_LIMIT_S))
+    return len(corpus) + 3, failures
 
 def append_rows(rows):
     """Append hit rows to HITS_PATH, one JSON object per line, rotating the file to .1 past

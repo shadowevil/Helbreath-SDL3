@@ -49,8 +49,11 @@ namespace hb::client
 		state_player,     // player_moved, player_stat_changed, stance_changed
 		state_map,        // map_changed
 		state_entity,     // entity_appeared, entity_left
+		state_entity_motion, // entity_moved, entity_stopped: a monster field floods them, so they switch off alone
+		                  // (state.entity.motion; "state.entity" still selects both)
 		audio_sound,      // sound_play (successful triggers only; a refusal is a client warning), sound_stop, field_loop,
-		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once)
+		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once),
+		                  // music_start / music_stop (the track id and a reason)
 		visual_damage,    // damage_number, evade_word
 		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
 		render_bubble,    // bubble_changed: the see-through bubble around the local player (HB-0342)
@@ -58,8 +61,9 @@ namespace hb::client
 		                  // off and on again opens a new frame-time measurement window
 		net_packet,       // packet_in, packet_out - ordinary traffic is observational, not diagnostic
 		chat_message,     // chat_line (a broadcast arrived, own lines included), chat_send (the input line sent)
-		ui_screen,        // screen_changed
-		ui_window,        // window_opened, window_closed
+		ui_screen,        // screen_changed, and the one-off readiness markers: screen_active (the fade-in ended),
+		                  // first_frame_presented (first present after a change), world_ready (the spawn frame ended)
+		ui_window,        // window_opened, window_closed (via close / dismissed / esc), click_consumed
 		ui_button,        // button_activated
 		client_warnings,  // sound_refused, log_line (warning), and future recoverable client faults
 		client_errors,    // log_line (error), and future hard client faults
@@ -70,6 +74,7 @@ namespace hb::client
 	// Every channel in enum order - the iteration order of journal_config's reply.
 	inline constexpr std::array journal_channels{
 		journal_channel::state_player,    journal_channel::state_map,     journal_channel::state_entity,
+		journal_channel::state_entity_motion,
 		journal_channel::audio_sound,     journal_channel::visual_damage,  journal_channel::visual_effect,
 		journal_channel::render_bubble,   journal_channel::perf_frame,
 		journal_channel::net_packet,      journal_channel::chat_message,   journal_channel::ui_screen,
@@ -88,6 +93,8 @@ namespace hb::client
 			return "state.map";
 		case journal_channel::state_entity:
 			return "state.entity";
+		case journal_channel::state_entity_motion:
+			return "state.entity.motion";
 		case journal_channel::audio_sound:
 			return "audio.sound";
 		case journal_channel::visual_damage:
@@ -157,22 +164,50 @@ namespace hb::client
 		std::string data;
 	};
 
-	// What one drain selects: `channels` by dotted-segment prefix, `types` then `exclude_types` by EXACT type.
-	// An empty list is no restriction. Filtered inside the drain, so `max` counts only events returned.
+	// The data keys that name an entity: an `object_id` filter admits an event carrying the id under any of them.
+	inline constexpr std::array<std::string_view, 5> journal_object_id_keys{"object_id", "attacker_id", "target_id",
+	                                                                        "caster", "anchor"};
+	// Where a `message_contains` filter reads: the `message` string (a packet's message name, a log line's text) or
+	// the `text` string (a chat line's words); either containing the needle admits the event.
+	inline constexpr std::array<std::string_view, 2> journal_message_openings{"\"message\":\"", "\"text\":\""};
+
+	// Filters on an event's DATA text, read without parsing it: `object_id` as any journal_object_id_keys
+	// value, `message_contains` as a substring of the `message` or `text` string. Empty = no restriction.
+	class journal_data_filter
+	{
+	public:
+		// Admits only events naming this object id.
+		void set_object_id(std::int64_t object_id);
+		void set_message_contains(std::string needle);
+
+		[[nodiscard]] bool admits(std::string_view data) const;
+
+	private:
+		// `"key":<id>` per id key, built once; a hit must end at ',' or '}' so 5 never matches 57.
+		std::vector<std::string> m_object_id_needles;
+		// true when the first string value under `opening` contains the needle
+		[[nodiscard]] bool string_field_contains(std::string_view data, std::string_view opening) const;
+		std::string m_message_contains;
+	};
+
+	// What one drain selects: `channels` by dotted-segment prefix, `types` then `exclude_types` by EXACT type,
+	// then the data filter. An empty list is no restriction. Filtered inside the drain, so `max` counts only
+	// events returned.
 	struct journal_selector
 	{
 		std::vector<std::string> channels;
 		std::vector<std::string> types;
 		std::vector<std::string> exclude_types;
+		journal_data_filter data;
 
-		[[nodiscard]] bool matches(journal_channel channel, std::string_view type) const
+		[[nodiscard]] bool matches(const journal_event& candidate) const
 		{
 			if (!channels.empty())
 			{
 				bool wanted = false;
 				for (const std::string& selector : channels)
 				{
-					if (journal_channel_matches(channel, selector))
+					if (journal_channel_matches(candidate.channel, selector))
 					{
 						wanted = true;
 						break;
@@ -183,11 +218,15 @@ namespace hb::client
 					return false;
 				}
 			}
-			if (!types.empty() && std::ranges::find(types, type) == types.end())
+			if (!types.empty() && std::ranges::find(types, candidate.type) == types.end())
 			{
 				return false;
 			}
-			return std::ranges::find(exclude_types, type) == exclude_types.end();
+			if (std::ranges::find(exclude_types, candidate.type) != exclude_types.end())
+			{
+				return false;
+			}
+			return data.admits(candidate.data);
 		}
 	};
 
@@ -356,6 +395,8 @@ namespace hb::client
 
 		// Milliseconds since the journal came up: the clock every event's t_ms is read from.
 		[[nodiscard]] std::uint64_t elapsed_ms() const;
+		// The same clock in microseconds, for an instant taken elsewhere (a network-thread read stamp); 0 before it.
+		[[nodiscard]] std::uint64_t micros_at(std::chrono::steady_clock::time_point instant) const;
 
 	private:
 		agent_journal();
@@ -406,6 +447,12 @@ namespace hb::client
 		journal_fields fields;
 		build(fields);
 		journal.append(channel, type, fields.take());
+	}
+
+	// A span in whole microseconds: the unit of every `*_us` journal field.
+	[[nodiscard]] inline std::int64_t journal_micros(std::chrono::steady_clock::duration span)
+	{
+		return std::chrono::duration_cast<std::chrono::microseconds>(span).count();
 	}
 
 } // namespace hb::client

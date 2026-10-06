@@ -26,11 +26,6 @@ namespace hb::client
 		set_size(panel_width, panel_height);
 	}
 
-	void stat_allocate_dialog::on_open(screen_context& ctx)
-	{
-		center_in(ctx.target.ui_width(), dialog_view_height);
-	}
-
 	void stat_allocate_dialog::set_state(const attribute_values& attributes, int unspent, int cap, int total_max)
 	{
 		m_attributes = attributes;

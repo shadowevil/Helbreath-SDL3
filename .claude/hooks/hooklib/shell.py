@@ -3,6 +3,7 @@
 target is written and W3 judges WHERE it lands, over the same raw target list."""
 import re
 import shlex
+from typing import NamedTuple
 
 DELETE_VERBS = {"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"}
 # PowerShell flags that take a following value which is not itself a delete target
@@ -223,6 +224,75 @@ def strip_command_prefix(segment):
     return COMMAND_PREFIX.sub("", segment, count=1)
 
 
+# Where shlex's reading of the quotes can part from the shell's, a `'...'` word is not trusted as literal and the
+# target is judged as if unquoted (the safe direction: it can only fire more). HB-0172 review, 2026-10-06.
+# bash: `\"` inside "..." and `\'` inside $'...' are escapes, shlex ends the string at them; `$'...'` (ANSI-C) and
+# `$"..."` (locale) are quoted strings shlex does not see opening, as it opens a quote only at the START of a word
+BASH_QUOTE_ESCAPE = re.compile(r"""\\["']|\$["']""")
+PS_ESCAPED_DQUOTE = re.compile(r'`"')  # PowerShell: the same, with the backtick escape
+# PowerShell reads U+2018-U+201B as single quotes (they END a '...' string) and U+201C-U+201E as double quotes
+# (a "..." string, where a `'$d'` expands); shlex knows neither. Written as escapes: source stays ASCII.
+PS_SMART_QUOTE = re.compile("[\u2018-\u201e]")
+PS_FLAG_COLON_WORD = re.compile(r"^-[A-Za-z]+:$")  # `-LiteralPath:` glued to its quoted value: the one quote PowerShell code makes mid-word on purpose
+
+
+def quotes_in_step(text, powershell):
+    """Whether every quote in text opens at the START of a word, as shlex reads them. Both shells also open a string
+    in the MIDDLE of a word (`a"b $d c"` is one word that expands `$d`; Bash's `$'a\\' '/x/$d' /z'` is one word too),
+    which shlex reads as a bare character and then takes a later `'...'` inside that string for a single-quoted word of
+    its own. One pass, in the order shlex reads; a closing quote ends the word, as shlex ends it. PowerShell's
+    `-Flag:'value'` is the single mid-word quote it writes on purpose, so it stays in step."""
+    quote = None
+    in_word = False
+    word_start = 0
+    for i, c in enumerate(text):
+        if quote:
+            if c == quote:
+                quote = None
+                in_word = False
+        elif c.isspace():
+            in_word = False
+        elif c == "'" or c == '"':
+            if in_word and not (powershell and PS_FLAG_COLON_WORD.match(text[word_start:i])):
+                return False
+            quote = c
+            in_word = False
+        elif not in_word:
+            in_word = True
+            word_start = i
+    return True
+
+
+def single_quotes_trusted(segment, powershell):
+    """Whether a `'...'` word of this segment is really single-quoted for the shell that runs it, not only for shlex:
+    no escape or string form shlex cannot see (BASH_QUOTE_ESCAPE; PowerShell's backtick-escaped quote and smart quotes)
+    and every quote opens at the start of a word (quotes_in_step). Any doubt withdraws the exemption: the target is
+    judged as if unquoted, which can only fire more."""
+    if powershell:
+        if PS_ESCAPED_DQUOTE.search(segment) or PS_SMART_QUOTE.search(segment):
+            return False
+    elif BASH_QUOTE_ESCAPE.search(segment):
+        return False
+    return quotes_in_step(prepared_text(segment, powershell), powershell)
+
+
+def is_single_quoted_word(word, trusted):
+    """Whether word (quotes still on) is ONE `'...'` string: wrapped in single quotes with no single quote inside
+    (an inner one means shlex glued several pieces into one word), and `trusted` - a bool, or a no-argument callable
+    (single_quotes_trusted for the segment) that is only called once the word has the right shape, so a segment with
+    no single-quoted word is never scanned."""
+    if len(word) < 2 or word[0] != "'" or word[-1] != "'" or "'" in word[1:-1]:
+        return False
+    return trusted() if callable(trusted) else trusted
+
+
+class Token(NamedTuple):
+    """One word of a segment: its text with the outer quotes stripped, and whether it was wrapped in single quotes
+    (`'...'` - fully literal in both Bash and PowerShell: no `$`, backtick or substitution inside it expands)."""
+    text: str
+    single_quoted: bool
+
+
 def shell_tokens(segment, powershell=False):
     """segment's words with quotes stripped, redirections (2>nul, >>out.log, ...) dropped, or None
     if it does not tokenize (unbalanced quotes - fails open: the segment is skipped rather than
@@ -230,25 +300,76 @@ def shell_tokens(segment, powershell=False):
     literal comma (`rm x,y` is ONE target named "x,y"), so comma-splitting only runs for a segment
     that is actually PowerShell - callers pass this from the event's own tool_name (bug found in
     review, 2026-09-28: `rm C:\\...\\x,y` was misread as two targets and `y` flagged as relative)."""
+    toks = shell_tokens_q(segment, powershell)
+    return None if toks is None else [t.text for t in toks]
+
+
+def prepared_text(segment, powershell):
+    """The text shlex is given for a segment: its command prefix and a leading call operator removed, a PowerShell
+    comma list split into words."""
     s = strip_command_prefix(segment).strip()
     s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
-    if powershell:
-        s = expand_ps_commas(s)
+    return expand_ps_commas(s) if powershell else s
+
+
+def lazy_trust(segment, powershell):
+    """A no-argument callable giving single_quotes_trusted(segment, powershell), computed at most once."""
+    cache = []
+
+    def trusted():
+        if not cache:
+            cache.append(single_quotes_trusted(segment, powershell))
+        return cache[0]
+    return trusted
+
+
+def shell_tokens_q(segment, powershell=False):
+    """shell_tokens, but each word is a Token that also says whether it was single-quoted (HB-0172). Only a
+    word that is wholly `'...'` counts: shlex ends a quoted word at its closing quote, so `'a'$b` is the two
+    words `'a'` and `$b`, and a quote glued mid-word (`a'$b'`) makes no single-quoted word at all. Nothing
+    counts in a segment where shlex and the shell can read the quotes differently (single_quotes_trusted)."""
+    s = prepared_text(segment, powershell)
     try:
         toks = shlex.split(s, posix=False)  # posix=False: never eats backslashes in C:\... paths
     except ValueError:
         return None
     out = []
+    trusted = lazy_trust(segment, powershell)
     for t in toks:
         if REDIRECT_TOKEN.match(t):
             continue
+        single = is_single_quoted_word(t, trusted)
         if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):
             t = t[1:-1]
-        out.append(t)
+        out.append(Token(t, single))
     return out
 
 
+class DeleteTarget(NamedTuple):
+    """One target of a delete: its text, whether it was single-quoted, and whether it was the single-quoted value
+    of a PowerShell -LiteralPath (which also never globs, so a wildcard in it is a plain character)."""
+    text: str
+    single_quoted: bool
+    literal_path: bool
+
+
+def is_literal_path_flag(flag):
+    """Whether a PowerShell flag is -LiteralPath, an unambiguous abbreviation of it (-Lit, ...) or an alias."""
+    f = flag.lower()
+    return (len(f) >= 3 and "-literalpath".startswith(f)) or f in ("-lp", "-pspath")
+
+
 def delete_verb_targets(seg, powershell=False):
+    """delete_verb_targets_q with the targets as plain strings: W3 judges where a delete lands, not how its path
+    was quoted. (verb, [target text, ...], is_recursive), or None for a segment that is not a delete."""
+    d = delete_verb_targets_q(seg, powershell)
+    if d is None:
+        return None
+    verb, targets, is_recursive = d
+    return verb, [t.text for t in targets], is_recursive
+
+
+def delete_verb_targets_q(seg, powershell=False):
     """(verb, targets, is_recursive) for an rm/rmdir/Remove-Item/del/erase/rd segment - targets is
     the RAW list (possibly empty for a pipe-fed/no-arg delete), unfiltered by W2's rules, so W3 can
     see every delete target regardless of whether it is a W2 violation. None if this segment is not
@@ -263,16 +384,21 @@ def delete_verb_targets(seg, powershell=False):
     reached `targets` at all, regardless of array position. Fixed by splitting a colon-attached
     flag+value apart FIRST: a value-consuming flag (VALUE_FLAGS) or a boolean literal
     (`-Force:$true`) is still discarded, but any other colon value is a real target, and - matching
-    the space form - every comma-split element that follows it, up to the next flag, is one too."""
-    toks = shell_tokens(seg, powershell)
-    if not toks or toks[0].lower() not in DELETE_VERBS:
+    the space form - every comma-split element that follows it, up to the next flag, is one too.
+
+    HB-0172: each target is a DeleteTarget that also records single-quoting and, for the first value of a
+    PowerShell -LiteralPath (space or colon form), literal_path. Only that first value: the comma-split array
+    after it cannot be told from a second positional (-Path, which does glob), so it is not marked."""
+    toks = shell_tokens_q(seg, powershell)
+    if not toks or toks[0].text.lower() not in DELETE_VERBS:
         return None
-    head_l = toks[0].lower()
     flags = []
     targets = []
+    literal_next = False  # the next positional word is the value of a PowerShell -LiteralPath
+    trusted = lazy_trust(seg, powershell)
     i = 1
     while i < len(toks):
-        t = toks[i]
+        t = toks[i].text
         tl = t.lower()
         if tl == "--":
             i += 1
@@ -281,28 +407,32 @@ def delete_verb_targets(seg, powershell=False):
         if m:
             base_flag = m.group(1)
             value = m.group(2)
+            single = is_single_quoted_word(value, trusted)  # ONE '...' string, else `'a'$d''` would pass
             if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
                 value = value[1:-1]
             flags.append(base_flag)
             if base_flag.lower() in VALUE_FLAGS or PS_BOOL_LITERAL.match(value):
                 i += 1
                 continue
-            targets.append(value)
+            targets.append(DeleteTarget(value, single, single and is_literal_path_flag(base_flag)))
             j = i + 1
-            while j < len(toks) and not toks[j].startswith("-") and not CMD_FLAG.match(toks[j]):
-                targets.append(toks[j])
+            while j < len(toks) and not toks[j].text.startswith("-") and not CMD_FLAG.match(toks[j].text):
+                targets.append(DeleteTarget(toks[j].text, toks[j].single_quoted, False))
                 j += 1
             i = j
+            literal_next = False
             continue
         if t.startswith("-") or CMD_FLAG.match(t):
             flags.append(t)
+            literal_next = powershell and is_literal_path_flag(t)
             i += 2 if tl in VALUE_FLAGS else 1
             continue
-        targets.append(t)
+        targets.append(DeleteTarget(t, toks[i].single_quoted, literal_next and toks[i].single_quoted))
+        literal_next = False
         i += 1
     is_recursive = any(BASH_RECURSIVE.match(f) or PS_RECURSIVE.match(f) or LONG_RECURSIVE.match(f)
                         or CMD_RECURSIVE.match(f) for f in flags)
-    return toks[0], targets, is_recursive
+    return toks[0].text, targets, is_recursive
 
 
 def mask_quotes(s):

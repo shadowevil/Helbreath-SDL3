@@ -5,6 +5,7 @@
 #include "shared/util/log.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "packet_journal.h" // gated internally by DEF_CLAUDE_TESTING
 
 #include <chrono>
 #include <cstddef>
@@ -19,33 +20,6 @@
 
 namespace hb::client
 {
-#ifdef DEF_CLAUDE_TESTING
-	std::string world_connection::message_type_name(const hb::shared::net::message& carried)
-	{
-		const auto id = hb::shared::net::peek_message_id(carried);
-		if (!id.has_value())
-		{
-			return std::string(unnamed_message_type);
-		}
-		for (const auto& [known, name] : message_type_names)
-		{
-			if (known == *id)
-			{
-				return std::string(name);
-			}
-		}
-		return std::format("0x{:04x}", static_cast<std::uint16_t>(*id));
-	}
-
-	void world_connection::record_packet(std::string_view journal_type, const hb::shared::net::message& carried)
-	{
-		journal_record(journal_channel::net_packet, journal_type, [&](journal_fields& fields)
-		{
-			fields.add("message", message_type_name(carried)).add("bytes", carried.payload.size());
-		});
-	}
-#endif // DEF_CLAUDE_TESTING
-
 	world_connection::~world_connection()
 	{
 		close();
@@ -75,6 +49,9 @@ namespace hb::client
 			const std::scoped_lock lock(m_mutex);
 			m_outbox.clear();
 			m_inbox.clear();
+#ifdef DEF_CLAUDE_TESTING
+			m_inbox_read_at.clear();
+#endif
 			m_alive = true;
 			m_established = false;
 			m_probe = probe_state{};
@@ -110,7 +87,7 @@ namespace hb::client
 			m_wake.signal();
 		}
 #ifdef DEF_CLAUDE_TESTING
-		record_packet("packet_out", outgoing);
+		packet_journal::record(packet_journal::packet_out, outgoing);
 #endif
 	}
 
@@ -123,6 +100,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// `out` may already hold messages (a warp replay prepends buffered AOI); record only this pump's
 		const std::size_t already_held = out.size();
+		std::vector<std::chrono::steady_clock::time_point> read_stamps; // the network thread's, one per message
 #endif
 		bool alive = false;
 		[[maybe_unused]] bool established = false;
@@ -130,13 +108,24 @@ namespace hb::client
 			const std::scoped_lock lock(m_mutex);
 			out.insert(out.end(), std::make_move_iterator(m_inbox.begin()), std::make_move_iterator(m_inbox.end()));
 			m_inbox.clear();
+#ifdef DEF_CLAUDE_TESTING
+			read_stamps.swap(m_inbox_read_at);
+#endif
 			alive = m_alive;
 			established = m_established;
 		}
 #ifdef DEF_CLAUDE_TESTING
+		// the drain instant is one per pump; the read instant is each message's own, stamped on the network thread
+		const auto drained_at = std::chrono::steady_clock::now();
 		for (std::size_t i = already_held; i < out.size(); ++i)
 		{
-			record_packet("packet_in", out[i]);
+			const std::size_t stamp = i - already_held;
+			std::optional<packet_journal::arrival> timing;
+			if (stamp < read_stamps.size())
+			{
+				timing = packet_journal::arrival{read_stamps[stamp], drained_at};
+			}
+			packet_journal::record(packet_journal::packet_in, out[i], {}, timing);
 		}
 		if (!alive && !m_drop_recorded)
 		{
@@ -175,6 +164,9 @@ namespace hb::client
 		const std::scoped_lock lock(m_mutex);
 		m_outbox.clear();
 		m_inbox.clear();
+#ifdef DEF_CLAUDE_TESTING
+		m_inbox_read_at.clear();
+#endif
 		m_alive = false;
 		m_established = false;
 	}
@@ -283,6 +275,9 @@ namespace hb::client
 				}
 			}
 			m_inbox.push_back(std::move(received));
+#ifdef DEF_CLAUDE_TESTING
+			m_inbox_read_at.push_back(pass.read_at);
+#endif
 		}
 		incoming.clear();
 		m_alive = pass.alive;

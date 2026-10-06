@@ -16,8 +16,6 @@ namespace hb::client
 
 		hb::shared::game::entity& subject() { return *m_subject; }
 
-		void update(double step_seconds) { m_subject->advance(step_seconds); }
-
 		void render(entity_renderer& sprites)
 		{
 			sprites.draw(*m_subject, m_x, m_y);

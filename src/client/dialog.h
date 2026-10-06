@@ -72,6 +72,12 @@ namespace hb::client
 		void set_content_size(int content_w, int content_h, screen_context& ctx);
 		void set_position(int x, int y);
 		void center_in(int view_width, int view_height);
+		// Seats the whole drawn box (header art above the panel, tabs below it) on the exact centre of the WINDOW
+		// (the full UI view, never the 4:3 sub-view), allowing for the UI scale it draws about its panel centre.
+		void center_in_window(screen_context& ctx);
+		// Whether this is a popup / alert: the manager keeps it on the window centre, on open and on every change of
+		// window size, UI scale or panel size. Modal notifications are; a window the player moves or docks is not.
+		[[nodiscard]] virtual bool is_popup() const { return m_tier == dialog_tier::modal; }
 		void select_tab(int index); // open straight to a given page (e.g. Settings -> Graphics)
 
 		[[nodiscard]] const rect& panel() const { return m_panel; }
@@ -119,6 +125,9 @@ namespace hb::client
 		// Agent-bridge widget discovery in LOGICAL screen space: the base chrome plus agent_page_widgets, mapped
 		// through the window's UI scale here. NOT virtual, so no window can skip the mapping.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
+		// the owner name its widgets carry ("dialog:<id>"), and whether a LOGICAL screen point lands on the window
+		[[nodiscard]] std::string agent_owner() const;
+		[[nodiscard]] bool agent_hits_screen_point(const screen_context& ctx, int x, int y) const;
 #endif
 
 	protected:
@@ -172,6 +181,9 @@ namespace hb::client
 		// the controls it lays out there on demand.
 		[[nodiscard]] rect agent_footer_rect(screen_context& ctx);
 		[[nodiscard]] rect agent_header_rect(screen_context& ctx);
+		// The visible scroll viewport of the active page, as the last layout pass left it: a scrolled row whose centre
+		// is outside it takes no press (press_reaches_page), so a report marks it not visible.
+		[[nodiscard]] rect agent_scroll_viewport(screen_context& ctx);
 
 		// The derived window's own controls in its UNSCALED LOCAL space, with bare ids ("confirm");
 		// agent_widgets() prefixes the dialog_id name and maps them to screen space. Default: none.
@@ -275,6 +287,9 @@ namespace hb::client
 		// out of view never fires and the press falls through to the window drag.
 		bool press_reaches_page(const event& press, int page, const page_bands& bands, screen_context& ctx);
 
+		// Re-seats a popup on the window centre when the window, UI scale or panel size changed since the last time.
+		void keep_centred(screen_context& ctx);
+
 		void panel_pivot(int& pivot_x, int& pivot_y) const;
 		// a raw logical screen point -> this window's unscaled local space (the inverse of the render scale)
 		void screen_to_local(float scale, int screen_x, int screen_y, int& local_x, int& local_y) const;
@@ -293,8 +308,23 @@ namespace hb::client
 		rect m_tab_band{};      // the bottom tabs' hit band (they hang below the panel like ornaments)
 		std::vector<std::unique_ptr<dialog>> m_pending_children;
 
+		// What a popup was last centred for: a change of any field re-centres it, a drag leaves it where it is.
+		struct centred_for
+		{
+			int view_width = 0;
+			int view_height = 0;
+			int panel_width = 0;
+			int panel_height = 0;
+			float scale = 0.0f;
+			bool operator==(const centred_for&) const = default;
+		};
+		std::optional<centred_for> m_centred_for;
+
 		drag_broker* m_broker = nullptr; // non-owning; the manager wires it in when this dialog is installed
 		bool m_opened = false;           // the manager has run on_open() (+ position restore) once - see prime()
+#ifdef DEF_CLAUDE_TESTING
+		bool m_closed_by_escape = false; // Escape was routed here and it closed: window_closed says via "esc"
+#endif
 		friend class dialog_manager;     // so install()/prime() reach m_broker / m_opened without public mutators
 	};
 
@@ -395,10 +425,8 @@ namespace hb::client
 		// Registry: only a registered id can be opened. Re-registering replaces (debug log); re-opening an open id
 		// mints a fresh instance at the front.
 		void register_dialog(dialog_id id, dialog_factory factory);
-		[[nodiscard]] bool is_registered(dialog_id id) const;
 		void open(dialog_id id);   // unregistered id => log::warning + no-op (recoverable, never throws)
 		void toggle(dialog_id id); // open if closed, else close
-		void close(dialog_id id) { close_by_id(id); }
 		[[nodiscard]] bool is_open(dialog_id id) { return find(id) != nullptr; }
 
 		void close_by_id(dialog_id id);
@@ -455,8 +483,26 @@ namespace hb::client
 
 #ifdef DEF_CLAUDE_TESTING
 		// Every open window's controls, front to back in click hit-test order (modal tier first, then normal in
-		// z-order), so the list reads as "what a click would reach first".
+		// z-order), so the list reads as "what a click would reach first". A control another window covers carries
+		// that window in covered_by.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
+		// The owner of the window a click at a LOGICAL screen point reaches first: the front-most window under it,
+		// any modal when one is open (a modal swallows every click), or empty when no window takes it.
+		[[nodiscard]] std::string agent_front_owner_at(const screen_context& ctx, int x, int y) const;
+		// The window behind that answer (agent_front_owner_at's own rule), or nullptr when none takes the point.
+		[[nodiscard]] const dialog* agent_front_dialog_at(const screen_context& ctx, int x, int y) const;
+		// The open window whose cover swallows world clicks (the big map), or nullptr.
+		[[nodiscard]] const dialog* agent_world_blocker() const;
+
+		// One open window as get_state lists it: the registry name, whether it is modal, and its LOGICAL screen rect.
+		struct agent_window
+		{
+			std::string name;
+			bool modal = false;
+			rect bounds{};
+		};
+		// Every open window, back to front (the last entry is the front-most).
+		[[nodiscard]] std::vector<agent_window> agent_open_windows(const screen_context& ctx) const;
 #endif
 
 	private:

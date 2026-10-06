@@ -41,8 +41,9 @@ def launch_client(port, exe=None, work_dir=None, start_screen=client_process.def
                   mute="config", pid_file=None, backup_dir=None, restore_window=True):
 	"""Launch a debug client on `port` and yield a running_client; always clean up.
 
-	mute: see mute_modes. With "config" the bridge still READS the Settings tick back as proof (it is
-	on the main menu at launch). restore_window: un-minimize it (a minimized client returns stale
+	mute: see mute_modes. With "config" the Settings tick is READ back as proof on the main menu; on a
+	logged-in start screen (charselect, charcreate) the proof is client.json's audio.master_muted
+	instead (flows.prove_launch_mute, HB-0217). restore_window: un-minimize it (a minimized client returns stale
 	screenshots and can mis-map probes). backup_dir (under working/) also writes the file copies.
 	"""
 	if mute not in mute_modes:
@@ -64,7 +65,7 @@ def launch_client(port, exe=None, work_dir=None, start_screen=client_process.def
 			process.restore_window()
 		if mute:
 			# "config": already muted, so this only proves it (no click); "bridge": it clicks
-			run.mute = flows.set_master_mute(run.session, True, client_json=run.client_json())
+			run.mute = flows.prove_launch_mute(run.session, mute, run.client_json())
 		yield run
 	finally:
 		try:

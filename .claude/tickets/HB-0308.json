@@ -1,20 +1,24 @@
 {
   "id": "HB-0308",
   "summary": "Bridge screenshot captures only the 4:3 presentation rect on front-end screens at 16:9 (and 1919 px wide in-world)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "tooling"
+  ],
   "author": "test",
   "created": "2026-10-03T18:24:43Z",
-  "updated": "2026-10-03T18:24:43Z",
+  "updated": "2026-10-05T17:51:13Z",
   "links": {
     "commits": [],
     "files": [
       "src/client/sdl_renderer.cpp"
     ],
-    "tickets": []
+    "tickets": [
+      "HB-0352"
+    ]
   },
-  "body": "Found by the test agent during the HB-0295 UI sweep (2026-10-03). This is a harness gap, not a game fault.\n\n1. `hb_screenshot` / the wire `screenshot` (`sdl_renderer::save_screenshot`, `SDL_RenderReadPixels(m_renderer, nullptr)`) returns only the logical presentation rect on the 4:3 front-end screens. At a 1920x1080 window the capture was 1440x1080: it missed the 240 px on each side, where the wide backdrop is drawn, and it cut the window-space version stamp (`client 0.3.1-alpha:DEV...`) down to `EV.36688+27472`. An OS-level grab of the same window showed the full 1920-wide frame with the version stamp complete. A tester reading the bridge capture would report a clipped version line that the player never sees.\n2. In-world at 1920x1080 the same call returned 1919x1080, one column short.\n\nThe workaround used: a `PrintWindow(PW_CLIENTONLY|PW_RENDERFULLCONTENT)` grab of the client area by PID. It reads pixels only and works while the window is occluded. Hover and press captures differed from the normal ones, so it was not returning stale frames.\n\nWanted: the screenshot command reads the whole output target (set the viewport / logical presentation aside for the readback), or it reports the rect it captured.\n"
+  "body": "Found by the test agent during the HB-0295 UI sweep (2026-10-03). This is a harness gap, not a game fault.\n\n1. `hb_screenshot` / the wire `screenshot` (`sdl_renderer::save_screenshot`, `SDL_RenderReadPixels(m_renderer, nullptr)`) returns only the logical presentation rect on the 4:3 front-end screens. At a 1920x1080 window the capture was 1440x1080: it missed the 240 px on each side, where the wide backdrop is drawn, and it cut the window-space version stamp (`client 0.3.1-alpha:DEV...`) down to `EV.36688+27472`. An OS-level grab of the same window showed the full 1920-wide frame with the version stamp complete. A tester reading the bridge capture would report a clipped version line that the player never sees.\n2. In-world at 1920x1080 the same call returned 1919x1080, one column short.\n\nThe workaround used: a `PrintWindow(PW_CLIENTONLY|PW_RENDERFULLCONTENT)` grab of the client area by PID. It reads pixels only and works while the window is occluded. Hover and press captures differed from the normal ones, so it was not returning stale frames.\n\nWanted: the screenshot command reads the whole output target (set the viewport / logical presentation aside for the readback), or it reports the rect it captured.\n\nFixed by HB-0352 (2026-10-05): save_screenshot enters output space and reads the whole output (sdl_renderer.cpp:2345-2358); the window-corner version stamp was captured at 1920x1080 on a pillarboxed menu.\n"
 }

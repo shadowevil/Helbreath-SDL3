@@ -84,14 +84,6 @@ namespace hb::client
 
 		static constexpr std::uint8_t darkening_opacity = 255; // the bottom darkening overlay opacity
 
-		// The footer version stamp (versioning/version_display.md), in OUTPUT space so it hugs the window's
-		// corner rather than the pillarboxed 4:3 view; the margin is logical and scales with the window.
-		static constexpr color version_color{140, 150, 165, 255};
-		static constexpr color version_shadow{12, 10, 8, 255};
-		static constexpr int version_margin = 8;
-		// the original's three-pass drop shadow (font::draw_text_shadowed), which has no scaled variant
-		static constexpr std::array<std::pair<int, int>, 3> version_shadow_offsets{{{0, 1}, {1, 1}, {1, 0}}};
-
 		// The two wall lanterns, in SOURCE-IMAGE pixels of the 1920x1080 gate art, followed through the cover
 		// fit (estimated from the art). The style is backdrop_flame_style's defaults: other screens dim from it.
 		static constexpr std::array<backdrop_flame, 2> torches{{

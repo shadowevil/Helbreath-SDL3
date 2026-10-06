@@ -2,6 +2,7 @@
 
 #include "shared/game/entity.h"
 #include "shared/game/entity_registry.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -35,6 +36,20 @@ namespace hb::client
 		// Top of the current silhouette relative to the foot anchor (negative = above), for a label over the head.
 		// A safe default when the art is unavailable.
 		[[nodiscard]] int silhouette_top(const hb::shared::game::entity& subject, bool is_player);
+
+#ifdef DEF_CLAUDE_TESTING
+		// One solid pixel of the current frame, relative to the foot anchor (hit_test's rel_x / rel_y).
+		struct solid_point
+		{
+			int rel_x = 0;
+			int rel_y = 0;
+		};
+
+		// Up to `max_count` solid pixels of the current frame, nearest the silhouette's centroid first: the
+		// bridge's aim points for an entity. Empty when the art is unavailable.
+		[[nodiscard]] std::vector<solid_point> aim_points(const hb::shared::game::entity& subject, bool is_player,
+		                                                  std::size_t max_count);
+#endif
 
 	private:
 		// one animation frame's solid-pixel mask plus the pivot the renderer draws it with

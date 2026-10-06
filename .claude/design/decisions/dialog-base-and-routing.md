@@ -201,7 +201,7 @@ _From the 2026-09-30 wave 3 sweep of `drop_confirm_dialog`, `quantity_dialog`, `
   the density instances are indexed in `fonts-and-text.md`.)
 - **A tooltip clamps to the PRE-IMAGE of the view under the active scope** (`cursor_overlay_bounds`), not to the view
   itself. The overlay draws scaled about the cursor, so clamping to the raw view stops the box (1 - scale) x (its
-  distance from the cursor) short of the real screen edge. (`inventory_panel::draw_item_tooltip`.)
+  distance from the cursor) short of the real screen edge. (`inventory_panel::render_item_tooltip`.)
 - **The tooltip is enlarged as a WHOLE, by one factor** (`tooltip_style::readability_scale`, 1.25: the original metrics
   were hard to read at 100% UI scale). Every metric that defines the content box moves together, the text post-scales AND
   the paddings, gaps and column widths, because scaling only the text would leave the description wrapping in an unchanged

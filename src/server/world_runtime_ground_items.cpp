@@ -1,0 +1,548 @@
+#include "world_runtime.h"
+
+#include "shared/util/log.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// The world runtime's ground items: spawn, load, stream, drop, pickup and despawn.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace unix_time = hb::shared::util;
+
+	hb::shared::net::ground_item_appeared world_runtime::make_ground_item_appeared(const ground_item& item) const
+	{
+		hb::shared::net::ground_item_appeared message;
+		message.ground_instance_id = item.instance_id;
+		message.x = static_cast<std::int16_t>(item.x);
+		message.y = static_cast<std::int16_t>(item.y);
+		message.z = static_cast<std::uint16_t>(item.z);
+		message.item_id = static_cast<std::uint32_t>(item.item_id);
+		// The wire speaks object ids: the owning character's live id, or 0 while offline (protocol.h accepts it).
+		if (item.owner_character_id.has_value())
+		{
+			if (const client_session* owner = find_session_by_character(*item.owner_character_id))
+			{
+				message.owner_id = owner->entity.id();
+			}
+		}
+		if (item.owner_protect_until.has_value())
+		{
+			message.owner_protect_until = unix_time::to_wire_millis(*item.owner_protect_until);
+		}
+		message.quantity = static_cast<std::uint32_t>(item.quantity);
+		// display_id + internal name are DEFINITIONAL - the client resolves them from the items cache by item_id
+		return message;
+	}
+
+	world_runtime::ground_item_windows world_runtime::ground_windows_for(unix_time::unix_millis now,
+	                                                                     std::chrono::milliseconds lifetime,
+	                                                                     std::chrono::milliseconds owner_protect,
+	                                                                     bool owned)
+	{
+		ground_item_windows windows;
+		windows.dropped_at = std::chrono::floor<std::chrono::seconds>(now);
+		windows.despawn_at = unix_time::deadline_after(now, lifetime);
+		if (owned)
+		{
+			windows.owner_protect_until = unix_time::deadline_after(now, owner_protect);
+		}
+		return windows;
+	}
+
+	bool world_runtime::clamp_ground_windows(ground_item& item, unix_time::unix_millis now,
+	                                         std::chrono::milliseconds lifetime,
+	                                         std::chrono::milliseconds owner_protect)
+	{
+		bool clamped = false;
+		const unix_time::unix_seconds latest_despawn = unix_time::deadline_after(now, lifetime);
+		if (item.despawn_at > latest_despawn)
+		{
+			item.despawn_at = latest_despawn;
+			clamped = true;
+		}
+		if (item.owner_protect_until.has_value())
+		{
+			const unix_time::unix_seconds latest_protect = unix_time::deadline_after(now, owner_protect);
+			if (*item.owner_protect_until > latest_protect)
+			{
+				item.owner_protect_until = latest_protect;
+				clamped = true;
+			}
+		}
+		return clamped;
+	}
+
+	void world_runtime::load_ground_items(hb::shared::db::database& gamedata)
+	{
+		m_ground_items.clear();
+		std::size_t resumed = 0;
+		std::size_t removed = 0;
+		std::size_t clamped = 0;
+		const unix_time::unix_millis now = unix_time::now_unix_millis();
+		const std::chrono::milliseconds lifetime{m_ground.lifetime_ms};
+		const std::chrono::milliseconds owner_protect{m_ground.owner_protect_ms};
+		const hb::shared::db::row_set ground_rows = gamedata.select_rows("ground_items", {}, {});
+		const hb::shared::db::column_index ground_instance_id_at = ground_rows.column("ground_instance_id");
+		const hb::shared::db::column_index item_id_at = ground_rows.column("item_id");
+		const hb::shared::db::column_index map_id_at = ground_rows.column("map_id");
+		const hb::shared::db::column_index x_at = ground_rows.column("x");
+		const hb::shared::db::column_index y_at = ground_rows.column("y");
+		const hb::shared::db::column_index z_at = ground_rows.column("z");
+		const hb::shared::db::column_index quantity_at = ground_rows.column("quantity");
+		const hb::shared::db::column_index current_durability_at = ground_rows.column("current_durability");
+		const hb::shared::db::column_index owner_character_id_at = ground_rows.column("owner_character_id");
+		const hb::shared::db::column_index dropped_at_at = ground_rows.column("dropped_at");
+		const hb::shared::db::column_index despawn_at_at = ground_rows.column("despawn_at");
+		const hb::shared::db::column_index owner_protect_until_at = ground_rows.column("owner_protect_until");
+		for (const hb::shared::db::row_set::row_view row : ground_rows)
+		{
+			ground_item item;
+			item.instance_id = static_cast<std::uint32_t>(as_int64(row.cell(ground_instance_id_at)));
+			item.item_id = static_cast<int>(as_int64(row.cell(item_id_at)));
+			const std::int64_t map_id = as_int64(row.cell(map_id_at));
+			if (m_maps.name_of(map_id) == nullptr)
+			{
+				// defence in depth like the unknown item below: the ground_items key to maps removes such rows first
+				log::warning("ground item {}: unknown map id {} (removed)", item.instance_id, map_id);
+				gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				++removed;
+				continue;
+			}
+			item.map_id = map_id;
+			item.x = static_cast<int>(as_int64(row.cell(x_at)));
+			item.y = static_cast<int>(as_int64(row.cell(y_at)));
+			item.z = static_cast<int>(as_int64(row.cell(z_at)));
+			item.quantity = static_cast<int>(as_int64(row.cell(quantity_at)));
+			if (const std::optional<std::int64_t> durability = as_nullable_int64(row.cell(current_durability_at)))
+			{
+				item.current_durability = static_cast<int>(*durability);
+			}
+			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
+			item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.cell(dropped_at_at)));
+			item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.cell(despawn_at_at)));
+			if (const std::optional<std::int64_t> protect = as_nullable_int64(row.cell(owner_protect_until_at)))
+			{
+				item.owner_protect_until = unix_time::unix_seconds_from_db(*protect);
+			}
+			// An unknown id is removed: defence in depth, since the ground_items key to items removes such rows first.
+			const item_definition* def = m_items.definition_of(item.item_id);
+			if (def == nullptr)
+			{
+				log::warning("ground item {}: unknown item_id {} (removed)", item.instance_id, item.item_id);
+				gamedata.remove("ground_items", {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				++removed;
+				continue;
+			}
+			item.display_id = def->display_id;
+			item.item_name = def->item_name;
+			if (clamp_ground_windows(item, now, lifetime, owner_protect))
+			{
+				// persisted too, so the clamp is made once rather than re-made (and re-logged) at every boot
+				std::optional<std::int64_t> protect;
+				if (item.owner_protect_until.has_value())
+				{
+					protect = unix_time::to_db(*item.owner_protect_until);
+				}
+				gamedata.update("ground_items",
+				                {{"despawn_at", unix_time::to_db(item.despawn_at)},
+				                 {"owner_protect_until", nullable_cell(protect)}},
+				                {{"ground_instance_id", static_cast<std::int64_t>(item.instance_id)}});
+				++clamped;
+			}
+			if (item.instance_id >= m_next_ground_item_id)
+			{
+				m_next_ground_item_id = item.instance_id + 1; // keep the allocator past every persisted id
+			}
+			m_ground_items.push_back(std::move(item));
+			++resumed;
+		}
+		log::info("ground items: resumed {} item(s), removed {} with unknown definitions, clamped {} deadline(s) "
+		          "past the configured window",
+		          resumed, removed, clamped);
+	}
+
+	void world_runtime::stream_ground_items(client_session& observer)
+	{
+		namespace game = hb::shared::game;
+		const int ox = observer.entity.tile_x();
+		const int oy = observer.entity.tile_y();
+
+		// appeared: every item in range, not just tile tops, so the next is revealed the instant a top is taken.
+		std::unordered_set<std::uint32_t> in_range_ids;
+		in_range_ids.reserve(m_ground_items.size());
+		for (const ground_item& item : m_ground_items)
+		{
+			if (item.map_id != observer.map_id)
+			{
+				continue;
+			}
+			if (game::chebyshev_distance(ox, oy, item.x, item.y) > object_aoi_radius_tiles)
+			{
+				continue;
+			}
+			in_range_ids.insert(item.instance_id);
+			if (known_contains(observer.known_ground_item_ids, item.instance_id))
+			{
+				continue;
+			}
+			observer.conn.queue_message(make_ground_item_appeared(item).serialize());
+			observer.known_ground_item_ids.push_back(item.instance_id);
+		}
+
+		// vanished: known but no longer in range (swap-erase; order does not matter)
+		for (std::size_t i = 0; i < observer.known_ground_item_ids.size();)
+		{
+			const std::uint32_t id = observer.known_ground_item_ids[i];
+			if (in_range_ids.contains(id))
+			{
+				++i;
+				continue;
+			}
+			hb::shared::net::ground_item_vanished message;
+			message.ground_instance_id = id;
+			observer.conn.queue_message(message.serialize());
+			observer.known_ground_item_ids[i] = observer.known_ground_item_ids.back();
+			observer.known_ground_item_ids.pop_back();
+		}
+	}
+
+	void world_runtime::broadcast_ground_item_vanished(std::uint32_t instance_id)
+	{
+		hb::shared::net::ground_item_vanished message;
+		message.ground_instance_id = instance_id;
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && known_contains(observer.known_ground_item_ids, instance_id))
+			{
+				observer.conn.queue_message(message.serialize());
+				std::erase(observer.known_ground_item_ids, instance_id);
+			}
+		}
+	}
+
+	void world_runtime::keep_or_remove_owned_stack(client_session& session,
+	                                               std::vector<hb::shared::net::inventory_item>::iterator found,
+	                                               int remaining, unix_time::unix_seconds now, write_unit& unit)
+	{
+		const std::uint64_t guid = found->guid;
+		if (remaining <= 0)
+		{
+			unit.ops.push_back(item_row_remove(guid));
+			session.item_usage_counts.erase(guid);
+			session.worn_item_guids.erase(guid);
+			session.inventory.erase(found);
+		}
+		else
+		{
+			found->quantity = static_cast<std::uint32_t>(remaining);
+			unit.ops.push_back(item_row_update(
+				guid, {{"quantity", static_cast<std::int64_t>(remaining)}, {"last_updated", unix_time::to_db(now)}}));
+		}
+	}
+
+	std::uint32_t world_runtime::spawn_ground_item(std::int64_t map_id, int x, int y,
+	                                               const item_definition& def, int quantity,
+	                                               std::optional<int> durability,
+	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit)
+	{
+		// The one way an item reaches the ground (drops and Create Food). Returns the placed id, or 0 when the
+		// tile's stack is at its cap.
+		int on_tile = 0;
+		int top_z = -1;
+		for (const ground_item& existing : m_ground_items)
+		{
+			if (existing.map_id == map_id && existing.x == x && existing.y == y)
+			{
+				++on_tile;
+				top_z = std::max(top_z, existing.z);
+			}
+		}
+		if (on_tile >= m_ground.per_tile_max)
+		{
+			return 0;
+		}
+		if (m_maps.name_of(map_id) == nullptr)
+		{
+			log::error("ground item not placed: map id {} is not in hb_world", map_id);
+			return 0;
+		}
+
+		// Whole-second windows that ceil, so neither is ever shorter than configured.
+		const ground_item_windows windows =
+			ground_windows_for(unix_time::now_unix_millis(), std::chrono::milliseconds{m_ground.lifetime_ms},
+			                   std::chrono::milliseconds{m_ground.owner_protect_ms}, owner_character_id.has_value());
+		ground_item item;
+		item.instance_id = m_next_ground_item_id++;
+		item.item_id = def.id;
+		item.display_id = def.display_id;
+		item.item_name = def.item_name;
+		item.map_id = map_id;
+		item.x = x;
+		item.y = y;
+		item.z = top_z + 1; // the new top of the tile's stack
+		item.quantity = quantity;
+		item.current_durability = durability;
+		item.owner_character_id = owner_character_id; // the owning CHARACTER; nullopt = free for all
+		item.dropped_at = windows.dropped_at;
+		item.despawn_at = windows.despawn_at;
+		item.owner_protect_until = windows.owner_protect_until; // set exactly when there is an owner
+
+		std::optional<std::int64_t> stored_durability;
+		if (item.current_durability.has_value())
+		{
+			stored_durability = static_cast<std::int64_t>(*item.current_durability);
+		}
+		std::optional<std::int64_t> stored_protect;
+		if (item.owner_protect_until.has_value())
+		{
+			stored_protect = unix_time::to_db(*item.owner_protect_until);
+		}
+		unit.ops.push_back(ground_row_insert(static_cast<std::int64_t>(item.instance_id),
+		                                     {{"item_id", static_cast<std::int64_t>(item.item_id)},
+		                                      {"map_id", map_id},
+		                                      {"x", static_cast<std::int64_t>(item.x)},
+		                                      {"y", static_cast<std::int64_t>(item.y)},
+		                                      {"z", static_cast<std::int64_t>(item.z)},
+		                                      {"quantity", static_cast<std::int64_t>(item.quantity)},
+		                                      {"current_durability", nullable_cell(stored_durability)},
+		                                      {"owner_character_id", nullable_cell(item.owner_character_id)},
+		                                      {"dropped_at", unix_time::to_db(item.dropped_at)},
+		                                      {"despawn_at", unix_time::to_db(item.despawn_at)},
+		                                      {"owner_protect_until", nullable_cell(stored_protect)}}));
+		const std::uint32_t placed_id = item.instance_id;
+		m_ground_items.push_back(std::move(item));
+
+		// stream it to every observer in range on that map (the placer included) by reconciling their sets
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && observer.map_id == map_id)
+			{
+				stream_ground_items(observer);
+			}
+		}
+		return placed_id;
+	}
+
+	void world_runtime::handle_drop(client_session& session, const hb::shared::net::drop_item_request& request)
+	{
+		if (session.dead)
+		{
+			return; // a dead player cannot drop items onto the world - only revive
+		}
+		// Any owned item may be dropped, equipped ones included (the slot is freed implicitly).
+		const auto found = find_inventory_item(session, request.guid);
+		if (found == session.inventory.end())
+		{
+			log::warning("drop from character {} for unowned item guid {} (ignored)", session.character_id,
+			             request.guid);
+			return;
+		}
+		const bool was_equipped = (found->location == location_equipped);
+
+		const int dx = session.entity.tile_x();
+		const int dy = session.entity.tile_y();
+
+		// the definition, needed for the display id and the internal name the ground item carries
+		const int item_id_local = static_cast<int>(found->item_id);
+		const int quantity_local = static_cast<int>(found->quantity);
+		const item_definition* def = m_items.definition_of(item_id_local);
+		if (def == nullptr)
+		{
+			log::warning("drop from character {} for item {} with no definition (ignored)", session.character_id,
+			             item_id_local);
+			return;
+		}
+
+		// The picked amount, clamped to the stack; 0 or over drops it all, less splits it.
+		int drop_qty = static_cast<int>(request.quantity);
+		if (drop_qty <= 0 || drop_qty > quantity_local)
+		{
+			drop_qty = quantity_local;
+		}
+		const bool drop_all = drop_qty >= quantity_local;
+
+		// Place first, then take it from the bag, so a full tile never destroys it. Wear travels with the
+		// instance, so the ground cannot launder a broken item. The ground row and the bag change are one unit.
+		write_unit unit = atomic_unit(unit_drop);
+		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
+		                                               static_cast<int>(found->current_durability),
+		                                               session.character_id, unit);
+		if (placed == 0)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
+			return;
+		}
+		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
+		keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
+		                           unix_time::now_unix_seconds(), unit);
+		enqueue_player_unit(session.character_id, std::move(unit));
+		send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
+		if (was_equipped)
+		{
+			broadcast_equipment_change(session); // it left the worn set: observers drop the on-character overlay
+		}
+		log::info("ground items: character {} dropped {}x item guid {} at {} ({},{}) instance {} (kept {})",
+		          session.character_id, drop_qty, request.guid, m_maps.label_of(session.map_id), dx, dy, placed,
+		          drop_all ? 0 : quantity_local - drop_qty);
+	}
+
+	void world_runtime::handle_pickup(client_session& session, const hb::shared::net::pickup_request& request)
+	{
+		if (session.dead)
+		{
+			return; // a dead player cannot pick up items - only revive
+		}
+		// A status that blocks picking up answers with status_forbids (nothing seeded sets it yet).
+		if (gates_of(session.statuses).blocks_pickup)
+		{
+			log::debug("pickup refused: player {} is gated by a status", session.entity.id());
+			send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+			return;
+		}
+		static_cast<void>(request.ground_instance_id); // the server re-resolves the authoritative top, ignoring it
+
+		// Shared with Possession (#26, a remote pickup) so the two can never disagree; only the own-tile
+		// position and the blocks_pickup gate are hand-pickup specific.
+		std::string detail;
+		static_cast<void>(take_top_ground_item(session, session.map_id, session.entity.tile_x(),
+		                                       session.entity.tile_y(), true, detail));
+	}
+
+	bool world_runtime::take_top_ground_item(client_session& session, std::int64_t map_id, int x,
+	                                         int y, bool enforce_owner_window, std::string& detail)
+	{
+		namespace game = hb::shared::game;
+		const int px = x;
+		const int py = y;
+
+		// re-resolve the TOP (highest z) item on the named tile
+		ground_item* top = nullptr;
+		for (ground_item& item : m_ground_items)
+		{
+			if (item.map_id == map_id && item.x == px && item.y == py &&
+			    (top == nullptr || item.z > top->z))
+			{
+				top = &item;
+			}
+		}
+		if (top == nullptr)
+		{
+			detail = "nothing on the tile";
+			send_action_notice(session, hb::shared::net::notice_code::item_gone);
+			return false;
+		}
+
+		const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
+		// Owner window, by character id so a relogged owner keeps the claim. Possession respects it too
+		// (enforce_owner_window is the one switch if theft should ever be total).
+		if (enforce_owner_window && top->owner_character_id.has_value() &&
+		    *top->owner_character_id != session.character_id && top->owner_protect_until.has_value() &&
+		    now_ms < *top->owner_protect_until)
+		{
+			detail = "still inside the owner's protection window";
+			send_action_notice(session, hb::shared::net::notice_code::not_owner_yet);
+			return false;
+		}
+		const item_definition* def = m_items.definition_of(top->item_id);
+		if (def == nullptr)
+		{
+			detail = "the ground instance names an item that is not in the catalog";
+			send_action_notice(session, hb::shared::net::notice_code::item_gone);
+			return false;
+		}
+		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).
+		const int ground_quantity = top->quantity;
+		const bag_intake intake = bag_intake_of(session, *def, ground_quantity);
+		if (intake.accepted <= 0)
+		{
+			detail = "the taker's bag is full";
+			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+			return false;
+		}
+
+		// NULL durability enters full; anything else is restored as dropped (broken stays broken).
+		const int pickup_durability = top->current_durability.has_value()
+		                                  ? std::clamp(*top->current_durability, 0, def->max_durability)
+		                                  : def->max_durability;
+
+		// The bag's rows and the ground row's removal (or its smaller quantity) are one unit: a crash either
+		// moved the units into the bag or left them on the ground.
+		write_unit unit = atomic_unit(unit_pickup);
+		const int taken = grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
+		                             std::chrono::floor<std::chrono::seconds>(now_ms), unit);
+		const int left = ground_quantity - taken;
+		const std::uint32_t ground_id = top->instance_id;
+		if (left > 0)
+		{
+			top->quantity = left;
+			unit.ops.push_back(ground_row_update(static_cast<std::int64_t>(ground_id),
+			                                     {{"quantity", static_cast<std::int64_t>(left)}}));
+		}
+		else
+		{
+			unit.ops.push_back(ground_row_remove(static_cast<std::int64_t>(ground_id)));
+			std::erase_if(m_ground_items, [&](const ground_item& g) { return g.instance_id == ground_id; });
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
+		broadcast_ground_item_vanished(ground_id);
+		if (left > 0)
+		{
+			// The smaller stack is shown again under its own id: the appear carries the quantity.
+			for (client_session& observer : m_clients)
+			{
+				if (observer.entered && observer.map_id == map_id)
+				{
+					stream_ground_items(observer);
+				}
+			}
+			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+		}
+
+		send_inventory_snapshot(session);
+		detail = std::format("took {}x '{}' (instance {}, {} merged, {} in {} new stack(s), {} left on the ground)",
+		                     taken, def->item_name, ground_id, intake.topped_up, taken - intake.topped_up,
+		                     intake.slots, left);
+		log::info("ground items: character {} picked up {}x ground item {} at {} ({},{}) ({} merged, {} in {} "
+		          "new stack(s), {} left on the ground)",
+		          session.character_id, taken, ground_id, m_maps.label_of(map_id), px, py, intake.topped_up,
+		          taken - intake.topped_up, intake.slots, left);
+		return true;
+	}
+
+	void world_runtime::despawn_ground_items()
+	{
+		if (m_ground_items.empty())
+		{
+			return;
+		}
+		const unix_time::unix_millis now = unix_time::now_unix_millis();
+		for (std::size_t i = 0; i < m_ground_items.size();)
+		{
+			if (now < m_ground_items[i].despawn_at)
+			{
+				++i;
+				continue;
+			}
+			const std::uint32_t id = m_ground_items[i].instance_id;
+			// Its insert went through the same queue (db_off_tick P3), so FIFO order lands the insert first.
+			m_persistence.enqueue(
+				single_statement_unit(unit_ground_despawn, ground_row_remove(static_cast<std::int64_t>(id))));
+			broadcast_ground_item_vanished(id); // observers drop it; does not touch m_ground_items
+			m_ground_items[i] = std::move(m_ground_items.back());
+			m_ground_items.pop_back();
+			// do not advance i: the swapped-in element still needs checking
+		}
+	}
+} // namespace hb::server

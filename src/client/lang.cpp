@@ -1,4 +1,5 @@
 #include "lang.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -52,7 +53,7 @@ namespace hb::client::lang
 		}
 		try
 		{
-			return populate(nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true),
+			return populate(client_config::parse_with_comments(bytes.begin(), bytes.end()),
 			                "lang.json (archive)");
 		}
 		catch (const std::exception& error)
@@ -75,6 +76,19 @@ namespace hb::client::lang
 			log::warning("missing language id: {} (showing the id itself)", id);
 		}
 		return id;
+	}
+
+	std::string localized(std::string_view id)
+	{
+		return std::string(get(id));
+	}
+
+	void inject(std::string& text, std::string_view key, std::string_view value)
+	{
+		for (std::size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + value.size()))
+		{
+			text.replace(at, key.size(), value);
+		}
 	}
 
 } // namespace hb::client::lang

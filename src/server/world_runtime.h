@@ -252,6 +252,10 @@ namespace hb::server
 		static constexpr int hand_melee_reach_tiles = 1;
 		static constexpr int dash_distance_tiles = 2;
 		static constexpr double attack_swing_grace_seconds = 0.15; // absorbs tick quantization + client frame jitter
+		// HB-0354: the post-action hold refuses a step only inside (hold - this). Sized to the measured arrival skew
+		// between two client packets (dev log 2026-10-05, steady walk: earliest 41 ms ahead of pace, p1 30 ms), so an
+		// honest client is never refused; a modified one gains at most this much of the hold.
+		static constexpr double move_hold_skew_tolerance_seconds = 0.05;
 		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; no per-step flicker
 		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
 		static constexpr std::uint8_t attack_type_dash = 1;
@@ -265,7 +269,9 @@ namespace hb::server
 		// --- spell resolution ---
 		static constexpr int max_wire_stacks = 255;   // entity_status_effects.stacks is a u8
 		static constexpr double percent_full = 100.0; // magic_protection_pct divisor
-		static constexpr int spell_mastery_default = 100; // no skill system yet; mastery 100 means nothing fizzles
+		// Magic failure is not built yet, so nothing fizzles. It will roll at the release (the target click), never during
+		// the wind-up: INT and, later, the skill value against the chance. The INT term below never subtracts for now.
+		static constexpr int spell_mastery_default = 100; // stand-in for the skill value: certain success
 		static constexpr int spell_int_roll_floor = 50;
 		static constexpr int spell_int_roll_divisor = 2;
 		static constexpr int spell_success_min_pct = 5;   // never certain failure
@@ -290,7 +296,7 @@ namespace hb::server
 		// --- chat ---
 		static constexpr std::string_view chat_trim_bytes = " \t\r\n\v\f";
 
-		// --- faction-home revive maps (internal map names) ---
+		// --- faction-home revive maps (internal map names, resolved to ids once at construction) ---
 		static constexpr std::string_view aresden_home_map = hb::shared::game::aresden_faction_name;
 		static constexpr std::string_view elvine_home_map = hb::shared::game::elvine_faction_name;
 
@@ -430,13 +436,12 @@ namespace hb::server
 			std::int64_t character_id = 0;
 			std::int64_t account_id = 0; // owning account (player_items rows minted on pickup need it)
 			std::string name;
-			std::string map_name; // the map the character is on (for move validation against its tiles)
 			hb::shared::game::player entity;
 			double last_move_seconds = 0.0;   // last accepted step (diagnostics, warp settle; NOT the speedhack test)
 			// Pre-entry watchdog: a FIXED deadline from accept, never refreshed; only enter_request_received
 			// retires it.
 			double accepted_at_seconds = 0.0;
-			std::int64_t map_id = 0; // hb_world maps.id of map_name, set wherever map_name is
+			std::int64_t map_id = 0; // hb_world maps.id the character is on (move validation against its tiles)
 			// Its place in m_clients, which is in accept order: the tie order of a nearest search, and how the
 			// tile index finds the session again. Its listing there is written by sync_tile alone.
 			std::uint64_t accept_sequence = 0;
@@ -456,6 +461,9 @@ namespace hb::server
 			// remote stopping mid-journey keeps walking on other screens (1999's DEF_OBJECTSTOP).
 			bool moving_streamed = false;
 			double flinch_until = 0.0;        // staggered by a hit until this time: moves are rejected while it plays
+			// HB-0354: the post-action hold - no step before this (less the skew tolerance); set by a swing, a cast
+			// resolving or a cast cancelled, and read only through recovery_refusal.
+			double move_hold_until = 0.0;
 			// Arrival grace deadline (HB-0151), 0 when none: set on world entry and on a map change, cleared by
 			// the player's first input. Read only through arrival_protected.
 			double arrival_grace_until = 0.0;
@@ -602,7 +610,7 @@ namespace hb::server
 			int item_id = 0;               // hb_world items(id)
 			int display_id = 0;            // resolved from the item definition (the wire icon)
 			std::string item_name;         // internal name, resolved from the definition (the Alt label / future cache)
-			std::string map_name;
+			std::int64_t map_id = 0;       // hb_world maps.id (ground_items.map_id)
 			int x = 0;
 			int y = 0;
 			int z = 0;
@@ -649,7 +657,7 @@ namespace hb::server
 			// keys on the character id. 0 matches nobody.
 			std::int64_t caster_character_id = 0;
 			std::uint32_t cast_id = 0; // the cast that placed it, for the log line only
-			std::string map_name;      // NEVER re-read from the caster's session, which may warp
+			std::int64_t map_id = 0;   // NEVER re-read from the caster's session, which may warp
 			int spell_id = 0;
 			std::string spell_name;    // internal name, for the log line
 			int element = 0;           // hb::shared::game::damage_element, stamped onto every spell_hit
@@ -716,7 +724,7 @@ namespace hb::server
 		{
 			std::uint32_t cast_id = 0;
 			std::uint32_t caster_id = 0;
-			std::string map_name; // the map the cast landed on - NEVER re-read from the session, which may warp
+			std::int64_t map_id = 0; // the map the cast landed on - NEVER re-read from the session, which may warp
 			spell_definition spell;
 			stat_block caster_stats;                              // snapshot: the cast's power was set when it fired
 			hb::shared::game::combatant_identity caster_identity; // snapshot: a brand earned by an early beat
@@ -814,6 +822,13 @@ namespace hb::server
 		// Validates a one-tile step (origin, adjacency, standable, unoccupied, the anti-speedhack budget) and
 		// queues a confirm or a snap-back. `now` is when the request arrived.
 		void handle_move(client_session& session, const hb::shared::net::move_request& request, double now);
+		// HB-0354: starts (or extends) the post-action move hold from `action_end` - a swing's end, a cast's
+		// resolve or cancel. Never shortens one already running.
+		static void hold_movement_after(client_session& session, double action_end);
+		// The recovery refusals in their order: a running stagger first, then the post-action hold (refused only
+		// inside hold - move_hold_skew_tolerance_seconds); nullopt when neither holds the step.
+		[[nodiscard]] static std::optional<hb::shared::net::move_reject_reason>
+		recovery_refusal(const client_session& session, double now);
 		// This session's movement floor right now: the base floor stretched by any slowing status. One place,
 		// because the budget test, the budget stamp and the revive/resurrect reset must all use the same number.
 		[[nodiscard]] double move_floor_of(const client_session& session) const;
@@ -823,13 +838,10 @@ namespace hb::server
 
 		// --- entity streaming / area of interest ---
 		// Two tiles on one map within the interest radius (Chebyshev): the primitive every visibility test uses.
-		[[nodiscard]] bool within_interest(const std::string& map_a, int ax, int ay, const std::string& map_b,
-		                                   int bx, int by) const;
-		// True when any OTHER entity (player session or npc) on map_name stands on (x, y); exclude_id is the
+		[[nodiscard]] bool within_interest(std::int64_t map_a, int ax, int ay, std::int64_t map_b, int bx,
+		                                   int by) const;
+		// True when any OTHER entity (player session or npc) on map_id stands on (x, y); exclude_id is the
 		// mover's own object id so it never blocks itself.
-		[[nodiscard]] bool tile_occupied(const std::string& map_name, int x, int y,
-		                                 std::uint32_t exclude_id) const;
-		// The same by the map's integer id, as the creature tick asks it; the name form resolves to this.
 		[[nodiscard]] bool tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
 		// THE TILE INDEX (HB-0266). Called wherever a session's or a creature's tile, map, entered or dead state
 		// changes: it lists an entered, living player and a live creature on the tile they stand on, and nothing
@@ -840,7 +852,7 @@ namespace hb::server
 		[[nodiscard]] client_session* find_session_by_sequence(std::uint64_t accept_sequence);
 		// Reconciles one observer's interest in a subject (appeared/vanished); returns whether it was already
 		// visible, so the caller can add a moved message.
-		bool stream_to(client_session& observer, std::uint32_t subject_id, const std::string& subject_map,
+		bool stream_to(client_session& observer, std::uint32_t subject_id, std::int64_t subject_map_id,
 		               const hb::shared::game::entity& subject, const std::string& subject_name,
 		               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
 
@@ -1065,8 +1077,8 @@ namespace hb::server
 		// Takes the top ground item on one tile into one player's bag - the whole of a pickup, with the tile as a
 		// parameter so Possession (#26; spells.md 4.50 item 29) is the same code. `detail` gets a one-line account.
 		// A stack that only partly fits is taken in part: the rest stays on the ground (user, 2026-10-01).
-		[[nodiscard]] bool take_top_ground_item(client_session& session, const std::string& map_name, int x,
-		                                        int y, bool enforce_owner_window, std::string& detail);
+		[[nodiscard]] bool take_top_ground_item(client_session& session, std::int64_t map_id, int x, int y,
+		                                        bool enforce_owner_window, std::string& detail);
 		// Remove every ground item whose despawn_at has passed (a per-tick sweep, independent per item): delete
 		// its row and broadcast its vanish to observers who knew it.
 		void despawn_ground_items();
@@ -1077,7 +1089,7 @@ namespace hb::server
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
 		// The one way an item reaches the ground (a drop or a conjured item): z-stacked and streamed, its insert
 		// appended to `unit`. Returns the instance id, or 0 at per_tile_max; a nullopt owner/durability is NULL.
-		std::uint32_t spawn_ground_item(const std::string& map_name, int x, int y, const item_definition& def,
+		std::uint32_t spawn_ground_item(std::int64_t map_id, int x, int y, const item_definition& def,
 		                                int quantity, std::optional<int> durability,
 		                                std::optional<std::int64_t> owner_character_id, write_unit& unit);
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
@@ -1299,10 +1311,16 @@ namespace hb::server
 		// a fresh guid, standing and facing south. Does NOT persist or enlist it.
 		[[nodiscard]] npc roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
 		                                int y);
-		// A passable, unoccupied tile inside a spawn's rectangle (a few random attempts, then the anchor as a
-		// fallback). nullopt only if even the anchor is unusable.
+		// A passable, unoccupied tile inside a spawn's rectangle: a few random attempts, then a uniform pick among
+		// the rectangle's usable tiles (HB-0279: a walled dungeon rectangle misses often), then the anchor, then
+		// the rings around it. nullopt only when none of them has a usable tile.
 		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_spawn_tile(
 			const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
+		// One tile picked uniformly among the usable tiles of (x, y, width, height) clipped to the map: one count
+		// pass, one roll, one pass to the picked tile. nullopt when the rectangle has none.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_usable_tile_in(
+			const hb::shared::game::map_data& map, std::int64_t map_id, int origin_x, int origin_y, int width,
+			int height);
 		// The columns of its row the world save keeps current.
 		[[nodiscard]] static creature_save_image save_image_of(const npc& instance);
 		// The gamedata.spawned_creatures row as the boot population and the world save write it: every column.
@@ -1351,8 +1369,6 @@ namespace hb::server
 		};
 		// The live creature with an id, or nullptr; how a save step reaches the creatures it was handed.
 		using npc_lookup = std::function<npc*(std::uint32_t)>;
-		// hb_world maps.id of a map by name, 0 when hb_world has no such map.
-		[[nodiscard]] std::int64_t map_id_of(std::string_view map_name) const;
 		// Enlists a rolled or resumed instance: the list, its id slot, its map's roster and its spawn's head count.
 		npc& add_npc(npc instance, double now);
 		// Drops a reaped instance from the list and every index.
@@ -1369,8 +1385,8 @@ namespace hb::server
 		[[nodiscard]] static bool summon_left_behind(const npc& summon, std::int64_t owner_character_id,
 		                                             std::int64_t owner_map_id);
 		// Lands a summon at heel on (x, y) of its owner's map: rosters, tile and a clean follow state.
-		static void move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id,
-		                                 const std::string& map_name, int x, int y, double now);
+		static void move_summon_to_owner(creature_activity& activity, npc& summon, std::int64_t map_id, int x, int y,
+		                                 double now);
 		// Every creature the gate passes, as the shutdown save's one unit.
 		[[nodiscard]] static write_unit take_all_creature_saves(std::vector<npc>& population, double now, bool force);
 		// THE ONE SAVE GATE, for the sleep save, the map step and shutdown alike: the creature's row when its image
@@ -1659,10 +1675,14 @@ namespace hb::server
 		void resolve_pending_casts(double now);
 		// The one way a cast ends without firing: clears it and sends spell_cast_cancelled to the begin's audience.
 		// `reason` only for world causes (4.35f: cast_interrupted); a no-op with nothing armed.
-		void cancel_cast(client_session& session, std::optional<hb::shared::net::notice_code> reason);
+		void cancel_cast(client_session& session, std::optional<hb::shared::net::notice_code> reason, double now);
+		// cancel_cast's state half: clears an armed cast and starts the post-action move hold at `now`. False (and
+		// nothing touched) with nothing armed, so a re-arm over an empty slot starts no hold.
+		static bool end_cast(client_session& session, double now);
 		// The player let go of the aim (spell_cancel_request): cancels whatever THIS caster has armed, as a player
 		// route (no notice). Nothing armed is a no-op, not an error - a right-click racing the resolution is innocent.
-		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request);
+		void handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request& request,
+		                         double now);
 		// The resolution: spends mana and cooldown once, turns the outcome set into a beat SCHEDULE and sends one
 		// spell_cast_resolved. Nothing is applied here (4.4a) but retarget_each_tick = 0 casts, drained at once.
 		void resolve_spell_cast(client_session& session, const spell_definition& spell, double now);
@@ -1735,18 +1755,18 @@ namespace hb::server
 		                                       bool on_logical_tile);
 		// Everyone on (x, y) now, each with the share of them there (zero shares skipped). Skips the dead, so
 		// resurrect uses dead_player_at instead.
-		void collect_tile_occupants(const std::string& map_name, int x, int y, double now,
+		void collect_tile_occupants(std::int64_t map_id, int x, int y, double now,
 		                            std::vector<tile_occupancy>& occupants);
 		// The dead player lying on (x, y), or nullptr: collect_tile_occupants' mirror for resurrect, tile-based like
 		// every footprint (spells.md 4.56). A corpse never straddles, so there is one at most.
-		[[nodiscard]] client_session* dead_player_at(const std::string& map_name, int x, int y);
+		[[nodiscard]] client_session* dead_player_at(std::int64_t map_id, int x, int y);
 
 		// --- SUMMON CREATURE (#31; spells.md 4.50 item 7) ---
 
 		// Places one conjured creature near the caster (never the aim) with the caster's faction, or returns nullptr
 		// and why in `note`. A pet since 2026-09-08 (owner link, follow, target inheritance); its kills pay nobody.
-		npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome,
-		                     const std::string& map_name, double now, std::string& note);
+		npc* summon_creature(const client_session& caster, const spell_outcome_def& outcome, std::int64_t map_id,
+		                     double now, std::string& note);
 		// --- where a conjured body goes (user, 2026-09-08) ---
 
 		// Rings out from the origin by Chebyshev distance to the first tile `is_free` accepts; ring 0, the
@@ -1922,8 +1942,8 @@ namespace hb::server
 
 		// May this caster raise this body? Pure, since a resurrection that silently does nothing looks, in play,
 		// exactly like one never cast.
-		[[nodiscard]] static bool may_resurrect(std::uint32_t caster_id, const std::string& caster_map,
-		                                        std::uint32_t target_id, const std::string& target_map,
+		[[nodiscard]] static bool may_resurrect(std::uint32_t caster_id, std::int64_t caster_map,
+		                                        std::uint32_t target_id, std::int64_t target_map,
 		                                        bool target_dead, bool target_entered);
 		// Stamps the offer on the dead player's session and sends resurrect_offer to them alone; a newer offer
 		// replaces the old, so one cast cannot lock a body.
@@ -1955,6 +1975,9 @@ namespace hb::server
 		// The anti-speedhack budget's one line of arithmetic: where the budget stands after charging a step at
 		// `now`, never further back than move_burst_steps floors behind real time.
 		[[nodiscard]] static double advance_move_budget(double ready_at, double now, double floor_seconds);
+		// The release roll's success chance in percent for a caster's INT. 100 for every INT while magic failure is
+		// unbuilt; pure, so the self-test pins it.
+		[[nodiscard]] static int spell_success_chance(int intelligence);
 		// The cast gate's stat backstop as a pure verdict: the FIRST failed requirement, INT -> level -> SPI (see
 		// the caller's gate 4), or nullopt. The order is the rule, so it is testable.
 		[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
@@ -2082,6 +2105,8 @@ namespace hb::server
 		// The cast gate's stat backstop and its order (2026-09-09): Resurrection (INT 100 / SPI 200) cast by INT 200
 		// / SPI 10 must say spirit_too_low. The wire carries one code, so the order is the message.
 		[[nodiscard]] static bool self_test_stat_gate_notice();
+		// No release fizzles at any INT while magic failure is unbuilt (HB-0261): the chance is 100 at INT 12, 26 and 50.
+		[[nodiscard]] static bool self_test_spell_success_chance();
 		// The magic shop's learn gate and its order (magic-shop.md sect. 8): each refusal in turn, stats before gold
 		// (INT 90, 10,000 gold asking for Armor Break hears int_too_low), and the spell_learn_result wire values.
 		[[nodiscard]] static bool self_test_spell_learn_gate();
@@ -2132,8 +2157,21 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_content_refresh();
 		// HB-0253, against the self-test's own hb_verify_ world schema (skipped on any other): a changed item,
 		// spell, creature and shop row reaches its catalog before anything is pushed; a refused reload swaps and
-		// pushes nothing; an unchanged check swaps nothing.
-		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world);
+		// pushes nothing; an unchanged check swaps nothing. HB-0330/0334: a footprint and a use range edit reach
+		// the maps' catalog, and a refused footprint keeps the old one.
+		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world, map_service& maps);
+		// HB-0133: each shop sell refusal is told to the player - a stale shop closed, a missing item and an
+		// unsellable one answered with their notice - and nothing is sold.
+		[[nodiscard]] static bool self_test_shop_sell_refusals(hb::shared::db::database& world, map_service& maps);
+		// HB-0279: a rectangle whose random rolls all miss still yields its one usable tile, and a rectangle,
+		// anchor and rings with none yield nothing.
+		[[nodiscard]] static bool self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps);
+		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
+		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
+		// HB-0354: the post-action move hold through the real handlers - a step inside it is refused as
+		// action_recovery, one from hold - tolerance is accepted, a cancel starts it (an empty one does not), a held
+		// attack is not slowed, and the stagger refusal is unchanged.
+		[[nodiscard]] static bool self_test_post_action_move_hold(hb::shared::db::database& world, map_service& maps);
 		// HB-0265, pure: the sight floor lifts an aggressive creature's aggro radius and no other's, at spawn and
 		// on a content reload.
 		[[nodiscard]] static bool self_test_creature_sight_floor();
@@ -2224,6 +2262,8 @@ namespace hb::server
 		// Puts a session or a creature on another tile of its map, as a step would.
 		void self_test_place(client_session& session, int x, int y);
 		void self_test_place(npc& subject, int x, int y);
+		// One world tick for a test: moves `now` on by `seconds`, then glides the entities and runs the creatures.
+		void self_test_tick(double& now, double seconds);
 		// HB-0266: the scans the tile index replaced, kept for the tests to compare it against - every player and
 		// the whole map roster, in their own order.
 		[[nodiscard]] bool scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const;
@@ -2312,8 +2352,8 @@ namespace hb::server
 		                                             int rolled);
 		// The entered player / live creature standing on this tile, or nullptr. The resolver's counterpart to
 		// tile_occupied, which answers only whether a tile is taken.
-		[[nodiscard]] client_session* player_at(const std::string& map_name, int x, int y);
-		[[nodiscard]] npc* npc_at(const std::string& map_name, int x, int y);
+		[[nodiscard]] client_session* player_at(std::int64_t map_id, int x, int y);
+		[[nodiscard]] npc* npc_at(std::int64_t map_id, int x, int y);
 		// Sends a spell_hit to every client that knows the caster or the target, plus those two: a union of streamed
 		// sets, as broadcast_attack does.
 		void broadcast_spell_hit(const hb::shared::net::spell_hit& event);
@@ -2578,6 +2618,9 @@ namespace hb::server
 		// Sell an owned bag item: sellable (sell_price > 0, never currency) -> remove it, credit the gold,
 		// track a buy-back row while the pool has room, audit-log, snapshot + shop_state.
 		void handle_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request);
+		// One refused sale: the notice that tells the player why, and the audit line naming the refusal (HB-0133).
+		void refuse_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request,
+		                      hb::shared::net::notice_code notice, std::string_view reason);
 		// Buy a tracked sale back at the shared marked-up price: debit gold, re-grant the items, delete the
 		// row, snapshot + shop_state.
 		void handle_shop_buyback(client_session& session, const hb::shared::net::shop_buyback_request& request);
@@ -2694,6 +2737,13 @@ namespace hb::server
 		void refresh_inventories();
 		// A spell the catalog no longer holds leaves every entered character's book in memory (its row stays).
 		void prune_known_spells();
+		// The object catalog was replaced and the maps re-applied it (HB-0330, HB-0334): region maps rebuilt where the
+		// blocking moved, placements whose art changed shown again, stream radii and object dialogs re-checked, and
+		// resources 7 and 8 re-supplied from it and pushed.
+		void refresh_object_catalog();
+		// Cache resources 7 and 8 serialized from the catalog the maps apply, so a client is served exactly what the
+		// server enforces; the updates whose hash moved, for the caller to push.
+		[[nodiscard]] std::vector<hb::shared::net::cache_update> supply_object_catalog_cache();
 		// Which open NPC windows a reload made stale; `conversations` is every open interaction, shops included.
 		struct stale_npc_windows
 		{
@@ -2717,6 +2767,10 @@ namespace hb::server
 		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 		persistence_worker& m_persistence; // the write-behind worker: every runtime write, and the barriers
 		persistence_worker& m_cache_reader; // the cache recheck's own reader thread (the writer itself in a TESTING run)
+		// The maps content constants name, resolved once at construction; 0 when hb_world lacks one.
+		std::int64_t m_starting_map_id = no_map_id;     // hb::shared::game::starting_map_name
+		std::int64_t m_aresden_home_map_id = no_map_id; // aresden_home_map
+		std::int64_t m_elvine_home_map_id = no_map_id;  // elvine_home_map
 #ifdef DEF_CLAUDE_TESTING
 		bool m_resave_every_creature = false; // set_resave_every_creature
 #endif

@@ -68,19 +68,6 @@ namespace hb::shared
 			}
 		}
 
-		// The build line every component shares.
-		const std::string& shared_build_text()
-		{
-			static const std::string built = build_id_text();
-			return built;
-		}
-
-		const std::string& shared_player_build_text()
-		{
-			static const std::string built = std::format("Build {}", build_id_text());
-			return built;
-		}
-
 	} // namespace
 
 	build_channel channel()
@@ -114,9 +101,11 @@ namespace hb::shared
 		return generated::build_id_low;
 	}
 
+	// The build line every component shares, built once.
 	std::string_view build_id()
 	{
-		return shared_build_text();
+		static const std::string built = build_id_text();
+		return built;
 	}
 
 	bool source_clean()
@@ -146,7 +135,8 @@ namespace hb::shared
 
 	std::string_view player_build_line()
 	{
-		return shared_player_build_text();
+		static const std::string built = std::format("Build {}", build_id_text());
+		return built;
 	}
 
 } // namespace hb::shared

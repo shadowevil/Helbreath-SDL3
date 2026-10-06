@@ -89,6 +89,7 @@
     <ClInclude Include="game\animation.h" />
     <ClInclude Include="game\appearance.h" />
     <ClInclude Include="game\creature.h" />
+    <ClInclude Include="game\damage.h" />
     <ClInclude Include="game\day_cycle.h" />
     <ClInclude Include="game\dialogue.h" />
     <ClInclude Include="game\direction.h" />
@@ -98,6 +99,7 @@
     <ClInclude Include="game\gameobject.h" />
     <ClInclude Include="game\holiday.h" />
     <ClInclude Include="game\item.h" />
+    <ClInclude Include="game\localization.h" />
     <ClInclude Include="game\map_file.h" />
     <ClInclude Include="game\map_repository.h" />
     <ClInclude Include="game\object_footprint.h" />
@@ -106,6 +108,7 @@
     <ClInclude Include="game\player.h" />
     <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\spell.h" />
+    <ClInclude Include="game\spell_magnitude.h" />
     <ClInclude Include="game\shop.h" />
     <ClInclude Include="game\tile_geometry.h" />
     <ClInclude Include="game\spawn.h" />

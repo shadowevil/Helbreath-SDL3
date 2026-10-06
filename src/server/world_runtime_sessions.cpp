@@ -1,0 +1,746 @@
+#include "world_runtime.h"
+
+#include "shared/game/spell.h"
+#include "shared/net/timing.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The world runtime's client sessions: accept, world entry, arrival grace, request dispatch, lookups.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace unix_time = hb::shared::util;
+	namespace units = hb::shared::units;
+
+	void world_runtime::accept_clients()
+	{
+		for (int i = 0; i < max_accepts_per_tick; ++i)
+		{
+			hb::shared::net::tcp_socket incoming;
+			if (m_game_listener.accept(incoming) != hb::shared::net::socket_result::ok)
+			{
+				break;
+			}
+			m_clients.push_back(client_session{hb::shared::net::connection(std::move(incoming)), false, 0, 0,
+			                                   std::string{}, hb::shared::game::player{}, 0.0});
+			// stamps the fixed pre-entry deadline now, not at its 0.0 default - see client_session::
+			// accepted_at_seconds and world_enter_deadline_seconds.
+			m_clients.back().accepted_at_seconds = m_now_seconds;
+			m_clients.back().accept_sequence = ++m_accept_sequence;
+			log::info("client connected ({} session(s))", m_clients.size());
+		}
+	}
+
+	hb::shared::net::world_enter_response world_runtime::handle_world_enter(
+		client_session& session, const hb::shared::net::world_enter_request& request)
+	{
+		using hb::shared::net::world_enter_result;
+		hb::shared::net::world_enter_response response;
+
+		auto claimed = m_pending.claim(request.ticket);
+		if (!claimed.has_value() || claimed->character_name != request.character)
+		{
+			log::warning("world enter rejected: bad/expired ticket or name mismatch [ticket {}]",
+			             request.ticket);
+			response.result = world_enter_result::bad_ticket;
+			return response;
+		}
+
+		// Occupancy is re-checked at CLAIM time: preload validates terrain only, so two entries could claim one
+		// tile. Same rule as a move (tile_occupied); same-tick claims resolve in processing order.
+		const std::int64_t enter_map_id = claimed->map_id;
+		const hb::shared::game::map_data* enter_map = m_maps.map_of(enter_map_id);
+		int land_x = claimed->spawn.x;
+		int land_y = claimed->spawn.y;
+		const bool landed =
+			enter_map != nullptr &&
+			resolve_landing_tile(
+				claimed->spawn.x, claimed->spawn.y, tile_recovery_radius_tiles,
+				[this, enter_map, enter_map_id](int x, int y)
+				{ return enter_map->is_passable(x, y) && !tile_occupied(enter_map_id, x, y, 0); },
+				land_x, land_y);
+		if (!landed)
+		{
+			// No result value means "tile taken" (adding one is a wire change), so this is server_error.
+			log::warning("world enter rejected: no free tile within {} of ({},{}) on '{}' for character {} "
+			             "('{}')",
+			             tile_recovery_radius_tiles, claimed->spawn.x, claimed->spawn.y,
+			             m_maps.label_of(claimed->map_id),
+			             claimed->character_id, claimed->character_name);
+			response.result = world_enter_result::server_error;
+			return response;
+		}
+		if (land_x != claimed->spawn.x || land_y != claimed->spawn.y)
+		{
+			log::info("world enter: ({},{}) on '{}' was occupied - landed character {} ('{}') at ({},{}) "
+			          "instead",
+			          claimed->spawn.x, claimed->spawn.y, m_maps.label_of(claimed->map_id), claimed->character_id,
+			          claimed->character_name, land_x, land_y);
+			claimed->spawn.x = land_x;
+			claimed->spawn.y = land_y;
+		}
+
+		// The character the preload read (db_off_tick P4): nothing here reads the database.
+		stored_character& preloaded = claimed->character;
+		const stored_character_row& row = preloaded.row;
+
+		hb::shared::game::appearance look;
+		look.sex = static_cast<std::uint8_t>(row.sex);
+		look.skin = static_cast<std::uint8_t>(row.skin);
+		look.hair_style = static_cast<std::uint8_t>(row.hair_style);
+		look.hair_color = static_cast<std::uint8_t>(row.hair_color);
+		look.underwear_color = static_cast<std::uint8_t>(row.underwear_color);
+		const std::string name = row.name;
+		const auto level = static_cast<std::uint16_t>(row.level);
+
+		// Pool MAXIMA derive from the stats; the current pools are restored from the row below, clamped to them.
+		stat_block stats;
+		stats.strength = static_cast<int>(row.strength);
+		stats.vitality = static_cast<int>(row.vitality);
+		stats.dexterity = static_cast<int>(row.dexterity);
+		stats.intelligence = static_cast<int>(row.intelligence);
+		stats.magic = static_cast<int>(row.magic);
+		stats.spirit = static_cast<int>(row.spirit);
+		stats.agility = static_cast<int>(row.agility);
+		stats.level = static_cast<int>(level);
+		int unspent_points = static_cast<int>(row.unspent_stat_points);
+
+		// Stats are enforced, never refused (user, 2026-10-03): a build that fails the check goes back to the base
+		// with every earned point to spend again; a sound one only has its unspent pool reconciled.
+		const stat_block stored_stats = stats;
+		const stat_check checked = check_entry_stats(stats, m_combat.stat_cap_per, m_leveling.points_per_level);
+		const bool stats_reset = !checked.reasons.empty();
+		if (stats_reset)
+		{
+			const std::array<int, hb::shared::game::primary_stat_count> old = primary_stats_of(stored_stats);
+			log::warning("stat enforcement: character {} ('{}') level {}: {} - stats str {} vit {} dex {} int {} mag {} "
+			             "spi {} agi {} reset to {} each; unspent {} -> {}",
+			             claimed->character_id, row.name, stats.level, checked.reasons, old[0], old[1], old[2], old[3],
+			             old[4], old[5], old[6], hb::shared::net::character_stat_base, unspent_points, checked.unspent);
+			unspent_points = checked.unspent;
+		}
+		else if (checked.unspent != unspent_points)
+		{
+			log::info("world enter: character {} point reconcile (stored unspent {} -> {}; allocated {}, earned {})",
+			          claimed->character_id, unspent_points, checked.unspent, checked.allocated, checked.earned);
+			unspent_points = checked.unspent;
+		}
+
+		const int max_hp = m_combat.max_hp.evaluate(stats);
+		const int max_mp = m_combat.max_mp.evaluate(stats);
+		const int max_sp = m_combat.max_sp.evaluate(stats);
+		// a reload may have lowered the bar while the character was away
+		const int hunger = std::clamp(static_cast<int>(row.hunger), 0, m_combat.hunger_max);
+
+		const std::uint32_t object_id = m_next_object_id++;
+		session.entered = true;
+		session.character_id = claimed->character_id;
+		session.account_id = claimed->account_id;
+		session.name = name;
+		session.map_id = claimed->map_id;
+		session.entity.set_id(object_id);
+		session.entity.set_tile(static_cast<std::int16_t>(claimed->spawn.x),
+		                        static_cast<std::int16_t>(claimed->spawn.y));
+		sync_tile(session);
+		session.entity.set_direction(static_cast<std::uint8_t>(claimed->spawn.direction));
+		session.entity.look() = look;
+		// identity: team + PvP state from the character row (default traveler/civilian/innocent for now).
+		const auto player_faction =
+			static_cast<hb::shared::game::faction>(static_cast<std::uint8_t>(row.faction));
+		session.entity.set_faction(player_faction);
+		session.entity.set_engagement(
+			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
+		// A count, never a flag (was is_criminal until the standards wave).
+		session.entity.set_criminal_count(static_cast<int>(row.criminal_count));
+		session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
+		m_held.raise(stats);
+		session.unspent_stat_points = unspent_points;
+		if (stats_reset)
+		{
+			persist_stats(session); // the reset build is saved now, through the normal stats unit
+		}
+		// Restore the saved pools clamped to the max; NULL (never saved, a fresh character) starts full.
+		const auto restore_pool = [](const std::optional<std::int64_t>& stored, int maximum)
+		{
+			return stored.has_value() ? std::clamp(static_cast<int>(*stored), 0, maximum) : maximum;
+		};
+		recompute_max_pools(session);
+		session.current_hp = restore_pool(row.cur_hp, max_hp);
+		session.current_mp = restore_pool(row.cur_mp, max_mp);
+		session.current_sp = restore_pool(row.cur_sp, max_sp);
+		// Nobody enters dead: death is never persisted, and a loaded hp of 0 (a crash before the save) revives to full.
+		if (session.current_hp <= 0)
+		{
+			session.current_hp = max_hp;
+		}
+		// experience earned into the current level (per-level storage); clamp negatives away
+		session.experience = static_cast<std::uint64_t>(std::max<std::int64_t>(0, row.experience));
+		session.hunger = hunger;
+		session.max_hunger = m_combat.hunger_max;
+		// A curve changed while the character was away may owe it levels (HB-0311): settled as a kill would settle
+		// them, before the response, so it already carries the new level, points and pools.
+		if (settle_level(session))
+		{
+			log::info("world enter: character {} reached level {} under the current experience curve",
+			          claimed->character_id, session.stats.level);
+		}
+		session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
+		session.spawn_y = claimed->spawn.y;
+
+		// Owned items, held as the ready-to-send wire shape. An unknown item_id stays in the database but is not
+		// served (the cross-db reference contract).
+		session.inventory.clear();
+		session.item_usage_counts.clear();
+		session.worn_item_guids.clear();
+		// The load's own repairs (a NULL durability made concrete, a broken piece taken off), queued write-behind.
+		write_unit fixups = atomic_unit(unit_enter_fixup);
+		const std::int64_t fixup_stamp = unix_time::to_db(unix_time::now_unix_seconds());
+		for (const stored_item& item_row : preloaded.items)
+		{
+			const int item_id = static_cast<int>(item_row.item_id);
+			const item_definition* def = m_items.definition_of(item_id);
+			if (def == nullptr)
+			{
+				log::warning("inventory: character {} owns unknown item_id {} (kept in db, not served)",
+				             claimed->character_id, item_id);
+				continue;
+			}
+			// The wire carries per-instance state only; the client resolves the definition from its items cache.
+			hb::shared::net::inventory_item item;
+			item.guid = static_cast<std::uint64_t>(item_row.guid);
+			item.item_id = static_cast<std::uint32_t>(item_id);
+			item.quantity = static_cast<std::uint32_t>(item_row.quantity);
+			item.location = static_cast<std::uint8_t>(item_row.location);
+			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
+			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
+			item.pos_z = static_cast<std::uint8_t>(item_row.pos_z);
+			// A NULL durability takes the definition's max once and is written back; an indestructible item (max 0,
+			// a stackable like gold) reads 0/0 and keeps its NULL, so a load never rewrites stored data.
+			const std::optional<std::int64_t>& stored_durability = item_row.current_durability;
+			int durability = def->max_durability;
+			if (stored_durability.has_value())
+			{
+				durability = static_cast<int>(*stored_durability);
+			}
+			else if (def->max_durability > 0)
+			{
+				fixups.ops.push_back(
+					item_row_update(item.guid, {{"current_durability", static_cast<std::int64_t>(durability)}}));
+			}
+			durability = std::clamp(durability, 0, def->max_durability);
+			item.current_durability = static_cast<std::uint16_t>(durability);
+			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
+			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
+			// repaired here on load rather than refused by every reader.
+			if (item.location == location_equipped && item.max_durability > 0 && item.current_durability == 0)
+			{
+				item.location = location_inventory;
+				fixups.ops.push_back(item_row_update(
+					item.guid,
+					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
+				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
+				          "load (a broken item is never worn)",
+				          claimed->character_id, item.guid);
+			}
+			const int usage_count = static_cast<int>(item_row.usage_count);
+			if (usage_count != 0)
+			{
+				session.item_usage_counts[item.guid] = usage_count;
+			}
+			session.inventory.push_back(item);
+		}
+		log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
+		session.buyback_pool = std::move(preloaded.buyback);
+
+		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
+		session.statuses.clear();
+		session.cast_armed = false;
+		session.cast_released = false;
+		load_character_spells(session, preloaded.spells);
+		// the client now loads the map and cannot act: nothing hunts or harms the character until it can
+		begin_arrival_grace(session, m_now_seconds);
+		enqueue_player_unit(session.character_id, std::move(fixups));
+
+		response.result = world_enter_result::ok;
+		response.object_id = object_id;
+		response.map_name = std::string(m_maps.label_of(claimed->map_id));
+		response.x = claimed->spawn.x;
+		response.y = claimed->spawn.y;
+		response.direction = static_cast<std::uint8_t>(claimed->spawn.direction);
+		response.look = look;
+		response.name = name;
+		response.level = static_cast<std::uint16_t>(session.stats.level);
+		// Experience into the level plus the next requirement (0 at the cap), so the client's bar is a pure ratio.
+		response.experience = session.experience;
+		response.experience_next = m_levels.bracket(session.stats.level);
+		response.stats = to_wire_stats(session.stats);
+		response.unspent_stat_points = static_cast<std::uint16_t>(std::max(0, session.unspent_stat_points));
+		response.hp = session.current_hp;
+		response.max_hp = session.max_hp;
+		response.mp = session.current_mp;
+		response.max_mp = session.max_mp;
+		response.sp = session.current_sp;
+		response.max_sp = session.max_sp;
+		response.hunger = session.hunger;
+		response.max_hunger = session.max_hunger;
+		// the rules (caps, swing, reach, sheet maths, shop rates) follow in world_rules (admit_to_world)
+		response.faction = static_cast<std::uint8_t>(session.entity.get_faction());
+		response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
+		response.criminal_count = session.entity.get_criminal_count();
+		response.damage_allowed = m_maps.damage_allowed(claimed->map_id) ? 1 : 0;
+
+		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
+		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",
+		          name, object_id, claimed->spawn.x, claimed->spawn.y, m_maps.label_of(claimed->map_id),
+		          session.current_hp,
+		          session.max_hp, session.current_mp, session.max_mp, session.current_sp, session.max_sp,
+		          session.hunger, session.max_hunger);
+		return response;
+	}
+
+	bool world_runtime::arrival_grace_active(double grace_until, bool dead, double now)
+	{
+		return !dead && now < grace_until;
+	}
+
+	bool world_runtime::input_ends_arrival_grace(hb::shared::net::message_id id)
+	{
+		using hb::shared::net::message_id;
+		return id != message_id::server_time_request && id != message_id::move_request;
+	}
+
+	bool world_runtime::arrival_protected(const client_session& session, double now)
+	{
+		return arrival_grace_active(session.arrival_grace_until, session.dead, now);
+	}
+
+	void world_runtime::hold_movement_after(client_session& session, double action_end)
+	{
+		session.move_hold_until =
+			std::max(session.move_hold_until, action_end + hb::shared::game::post_action_move_hold_seconds);
+	}
+
+	std::optional<hb::shared::net::move_reject_reason> world_runtime::recovery_refusal(const client_session& session,
+	                                                                                  double now)
+	{
+		if (now < session.flinch_until)
+		{
+			return hb::shared::net::move_reject_reason::staggered;
+		}
+		if (now < session.move_hold_until - move_hold_skew_tolerance_seconds)
+		{
+			return hb::shared::net::move_reject_reason::action_recovery;
+		}
+		return std::nullopt;
+	}
+
+	void world_runtime::begin_arrival_grace(client_session& session, double now)
+	{
+		session.arrival_grace_until = now + m_player_tuning.arrival_grace_seconds;
+		log::debug("arrival grace: '{}' on '{}' is protected for {:.0f} s or until its first input", session.name,
+		           m_maps.label_of(session.map_id), m_player_tuning.arrival_grace_seconds);
+	}
+
+	void world_runtime::end_arrival_grace(client_session& session, std::string_view input, double now)
+	{
+		if (session.arrival_grace_until == 0.0)
+		{
+			return;
+		}
+		const double deadline = session.arrival_grace_until;
+		session.arrival_grace_until = 0.0;
+		// The deadline is only cleared here, so a grace that ran out is told apart from one the input cut short.
+		if (now >= deadline)
+		{
+			log::debug("arrival grace: '{}' ended (expired {:.1f} s before the {})", session.name, now - deadline,
+			           input);
+			return;
+		}
+		log::debug("arrival grace: '{}' ended ({}, {:.1f} s early)", session.name, input, deadline - now);
+	}
+
+	bool world_runtime::pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds, double now,
+	                                        double timeout_seconds)
+	{
+		// Reaps a connection that never tries to enter. The deadline is fixed from accept: only a received
+		// world_enter_request retires it, so a trickle of other traffic cannot hold the socket open.
+		return !enter_request_received && (now - accepted_at_seconds) > timeout_seconds;
+	}
+
+	void world_runtime::service_clients(double tick_now)
+	{
+		// The simulation runs on the tick's stamp, but each request is timed by its own service time: a stale
+		// tick stamp refused normal walking as too_fast (user report 2026-09-08).
+		const double service_lag = monotonic_seconds() - tick_now;
+		if (service_lag >= loop_hitch_warn_seconds)
+		{
+			log::warning("world: tick hitch - {:.0f} ms of work before servicing clients (sim {:.0f} ms, "
+			             "cache recheck {:.0f} ms, sky {:.0f} ms, resolvers {:.0f} ms, persistence {:.0f} ms)",
+			             service_lag * units::milliseconds_per_second, m_phase_sim_seconds * units::milliseconds_per_second,
+			             m_phase_cache_seconds * units::milliseconds_per_second,
+			             m_phase_sky_seconds * units::milliseconds_per_second,
+			             m_phase_resolver_seconds * units::milliseconds_per_second,
+			             m_phase_persistence_seconds * units::milliseconds_per_second);
+		}
+
+		std::vector<hb::shared::net::message> received;
+		for (auto client = m_clients.begin(); client != m_clients.end();)
+		{
+			received.clear();
+			const bool alive = client->conn.pump_receive(received);
+			bool drop = false;
+			if (!client->entered && !client->enter_request_received)
+			{
+				// Peek before the deadline check, so a request arriving on the tick the deadline trips still counts.
+				// Only this id retires the deadline.
+				for (const auto& incoming : received)
+				{
+					if (hb::shared::net::peek_message_id(incoming) == hb::shared::net::message_id::world_enter_request)
+					{
+						client->enter_request_received = true;
+						break;
+					}
+				}
+			}
+			if (pre_entry_timed_out(client->enter_request_received, client->accepted_at_seconds, tick_now,
+			                        hb::shared::net::world_enter_deadline_seconds))
+			{
+				// No peer address yet (tcp_socket has no accessor); queued for plans/network-dual-connection.md 3.11.
+				log::warning("world: closing pre-entry session - no world_enter_request within {:.0f}s of "
+				             "connecting ({} session(s) open)",
+				             hb::shared::net::world_enter_deadline_seconds, m_clients.size());
+				drop = true;
+			}
+			for (const auto& incoming : received)
+			{
+				const double now = monotonic_seconds(); // this request's arrival time, one read per message
+				const auto id = hb::shared::net::peek_message_id(incoming);
+				if (id.has_value() && hb::shared::net::is_interserver_message(*id))
+				{
+					// The login server's half of the protocol never arrives on a game socket, so a sender is forging:
+					// refused before routing, unanswered, connection kept (decisions/enter-game-handoff.md).
+					log::warning("world: refused inter-server message 0x{:04x} on a client connection (character {})",
+					             static_cast<std::uint16_t>(*id), client->character_id);
+					continue;
+				}
+				if (id == hb::shared::net::message_id::cache_sync_request)
+				{
+					// stateless, so served before OR after entry: the client primes its cache on the loading screen
+					// (see decisions/enter-game-handoff.md)
+					route_request<hb::shared::net::cache_sync_request, &world_runtime::handle_cache_sync>(*client,
+					                                                                                     incoming);
+					continue;
+				}
+				if (client->entered)
+				{
+					if (id.has_value())
+					{
+						dispatch_entered_message(*client, *id, incoming, now);
+					}
+					continue;
+				}
+				if (!admit_to_world(*client, incoming))
+				{
+					drop = true; // a rejected enter: send the reason, then drop the connection
+				}
+			}
+			if (!alive || !client->conn.flush() || drop)
+			{
+				if (client->entered)
+				{
+					save_player(*client);    // persist the final position before the session is gone
+					announce_leave(*client); // tell nearby clients this entity is gone
+				}
+				client->entered = false; // gone: off the tile it held
+				sync_tile(*client);
+				client->conn.close();
+				client = m_clients.erase(client);
+				log::info("client session closed ({} session(s))", m_clients.size());
+				continue;
+			}
+			++client;
+		}
+	}
+
+	template <typename request_type,
+	          void (world_runtime::*handler)(world_runtime::client_session&, const request_type&)>
+	void world_runtime::route_request(client_session& session, const hb::shared::net::message& incoming)
+	{
+		if (const auto request = request_type::deserialize(incoming))
+		{
+			(this->*handler)(session, *request);
+		}
+	}
+
+	template <typename request_type,
+	          void (world_runtime::*handler)(world_runtime::client_session&, const request_type&, double)>
+	void world_runtime::route_timed_request(client_session& session, const hb::shared::net::message& incoming,
+	                                        double now)
+	{
+		if (const auto request = request_type::deserialize(incoming))
+		{
+			(this->*handler)(session, *request, now);
+		}
+	}
+
+	void world_runtime::dispatch_entered_message(client_session& session, hb::shared::net::message_id id,
+	                                             const hb::shared::net::message& incoming, double now)
+	{
+		using namespace hb::shared::net;
+
+		// the player acting ends their arrival grace, before the action is judged
+		if (input_ends_arrival_grace(id))
+		{
+			end_arrival_grace(session, "first input", now);
+		}
+
+		switch (id)
+		{
+		case message_id::move_request:
+			route_timed_request<move_request, &world_runtime::handle_move>(session, incoming, now);
+			break;
+		case message_id::attack_request:
+			route_timed_request<attack_request, &world_runtime::handle_attack>(session, incoming, now);
+			break;
+		case message_id::stance_change_request:
+			route_timed_request<stance_change_request, &world_runtime::handle_stance_change>(session, incoming, now);
+			break;
+		case message_id::facing_change_request:
+			route_timed_request<facing_change_request, &world_runtime::handle_facing_change>(session, incoming, now);
+			break;
+		case message_id::spell_arm_request:
+			route_timed_request<spell_arm_request, &world_runtime::handle_spell_arm>(session, incoming, now);
+			break;
+		case message_id::spell_release_request:
+			route_timed_request<spell_release_request, &world_runtime::handle_spell_release>(session, incoming, now);
+			break;
+		case message_id::spell_cancel_request:
+			route_timed_request<spell_cancel_request, &world_runtime::handle_spell_cancel>(session, incoming, now);
+			break;
+		case message_id::server_time_request:
+			route_request<server_time_request, &world_runtime::handle_server_time>(session, incoming);
+			break;
+		case message_id::pickup_request:
+			route_request<pickup_request, &world_runtime::handle_pickup>(session, incoming);
+			break;
+		case message_id::drop_item_request:
+			route_request<drop_item_request, &world_runtime::handle_drop>(session, incoming);
+			break;
+		case message_id::inventory_move_request:
+			route_request<inventory_move_request, &world_runtime::handle_inventory_move>(session, incoming);
+			break;
+		case message_id::equip_request:
+			route_request<equip_request, &world_runtime::handle_equip>(session, incoming);
+			break;
+		case message_id::unequip_request:
+			route_request<unequip_request, &world_runtime::handle_unequip>(session, incoming);
+			break;
+		case message_id::use_item_request:
+			route_timed_request<use_item_request, &world_runtime::handle_use_item>(session, incoming, now);
+			break;
+		case message_id::revive_request:
+			route_timed_request<revive_request, &world_runtime::handle_revive>(session, incoming, now);
+			break;
+		case message_id::resurrect_answer:
+			route_timed_request<resurrect_answer, &world_runtime::handle_resurrect_answer>(session, incoming, now);
+			break;
+		case message_id::allocate_stats_request:
+			route_request<allocate_stats_request, &world_runtime::handle_allocate_stats>(session, incoming);
+			break;
+		case message_id::npc_interact_request:
+			route_request<npc_interact_request, &world_runtime::handle_npc_interact>(session, incoming);
+			break;
+		case message_id::object_interact_request:
+			route_timed_request<object_interact_request, &world_runtime::handle_object_interact>(session, incoming, now);
+			break;
+		case message_id::object_dialog_close_request:
+			route_request<object_dialog_close_request, &world_runtime::handle_object_dialog_close>(session, incoming);
+			break;
+		case message_id::npc_offering_request:
+			route_request<npc_offering_request, &world_runtime::handle_npc_offering>(session, incoming);
+			break;
+		case message_id::npc_choice_request:
+			route_request<npc_choice_request, &world_runtime::handle_npc_choice>(session, incoming);
+			break;
+		case message_id::npc_leave_request:
+			route_request<npc_leave_request, &world_runtime::handle_npc_leave>(session, incoming);
+			break;
+		case message_id::shop_open_request:
+			route_request<shop_open_request, &world_runtime::handle_shop_open>(session, incoming);
+			break;
+		case message_id::shop_buy_request:
+			route_request<shop_buy_request, &world_runtime::handle_shop_buy>(session, incoming);
+			break;
+		case message_id::shop_sell_request:
+			route_request<shop_sell_request, &world_runtime::handle_shop_sell>(session, incoming);
+			break;
+		case message_id::shop_buyback_request:
+			route_request<shop_buyback_request, &world_runtime::handle_shop_buyback>(session, incoming);
+			break;
+		case message_id::shop_repair_request:
+			route_request<shop_repair_request, &world_runtime::handle_shop_repair>(session, incoming);
+			break;
+		case message_id::spell_shop_open_request:
+			route_request<spell_shop_open_request, &world_runtime::handle_spell_shop_open>(session, incoming);
+			break;
+		case message_id::spell_learn_request:
+			route_request<spell_learn_request, &world_runtime::handle_spell_learn>(session, incoming);
+			break;
+		case message_id::chat_send_request:
+			route_timed_request<chat_send_request, &world_runtime::handle_chat>(session, incoming, now);
+			break;
+#ifdef DEF_CLAUDE_TESTING
+		case message_id::debug_kill_request:
+			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
+			break;
+#endif
+		default:
+			break; // no in-world meaning (world_enter_request included): ignored, never answered
+		}
+	}
+
+	void world_runtime::handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request)
+	{
+		session.conn.queue_message(m_cache.handle(request).serialize());
+	}
+
+	void world_runtime::handle_server_time(client_session& session,
+	                                       const hb::shared::net::server_time_request& request)
+	{
+		hb::shared::net::server_time_response response;
+		response.unix_seconds = static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+				.count());
+		response.client_token = request.client_token;
+		session.conn.queue_message(response.serialize());
+	}
+
+	bool world_runtime::admit_to_world(client_session& session, const hb::shared::net::message& incoming)
+	{
+		// Receipt already retired the pre-entry deadline, so a malformed body is simply ignored
+		// (see decisions/enter-game-handoff.md).
+		const auto request = hb::shared::net::world_enter_request::deserialize(incoming);
+		if (!request.has_value())
+		{
+			return true;
+		}
+		session.conn.queue_message(handle_world_enter(session, *request).serialize());
+		if (!session.entered)
+		{
+			return false;
+		}
+		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
+		announce_enter(session); // exchange appearances with everyone already in range
+		send_entry_snapshot(session);
+		return true;
+	}
+
+	void world_runtime::send_entry_snapshot(client_session& session)
+	{
+		// the initial inventory: a full-state message, re-sent on any later change
+		hb::shared::net::inventory_update inventory;
+		inventory.items = session.inventory;
+		session.conn.queue_message(inventory.serialize());
+		// The spell book as one spell_learned per known spell (see decisions/enter-game-handoff.md).
+		for (const int known : session.known_spells)
+		{
+			hb::shared::net::spell_learned learned;
+			learned.spell_id = static_cast<std::uint16_t>(known);
+			learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
+			session.conn.queue_message(learned.serialize());
+		}
+		// The sky as it stands, phase durations included (see decisions/enter-game-handoff.md).
+		const sky_service::phase_durations phases = m_sky.wire_phase_durations();
+		session.conn.queue_message(
+			hb::shared::net::world_clock{.time_scaled = m_sky.time_scaled(),
+			                             .day_seconds = phases.day_seconds,
+			                             .night_seconds = phases.night_seconds}
+				.serialize());
+		hb::shared::net::map_weather weather;
+		weather.map_name = std::string(m_maps.label_of(session.map_id));
+		const sky_service::sky_levels levels = m_sky.levels_of(session.map_id);
+		weather.clouds = levels.clouds;
+		weather.weather = levels.weather;
+		session.conn.queue_message(weather.serialize());
+	}
+
+	world_runtime::client_session* world_runtime::find_session_by_sequence(std::uint64_t accept_sequence)
+	{
+		const auto found = std::lower_bound(m_clients.begin(), m_clients.end(), accept_sequence,
+		                                    [](const client_session& client, std::uint64_t sequence)
+		                                    { return client.accept_sequence < sequence; });
+		return found != m_clients.end() && found->accept_sequence == accept_sequence && found->entered ? &*found
+		                                                                                              : nullptr;
+	}
+
+	void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code)
+	{
+		hb::shared::net::action_notice notice;
+		notice.code = static_cast<std::uint16_t>(code);
+		session.conn.queue_message(notice.serialize());
+	}
+
+	world_runtime::client_session* world_runtime::find_session(std::uint32_t object_id)
+	{
+		for (client_session& client : m_clients)
+		{
+			if (client.entered && client.entity.id() == object_id)
+			{
+				return &client;
+			}
+		}
+		return nullptr;
+	}
+
+	const world_runtime::client_session* world_runtime::find_session_by_character(std::int64_t character_id) const
+	{
+		for (const client_session& client : m_clients)
+		{
+			if (client.entered && client.character_id == character_id)
+			{
+				return &client;
+			}
+		}
+		return nullptr;
+	}
+
+	npc* world_runtime::find_npc(std::uint32_t object_id)
+	{
+		const auto found = m_npc_slots.find(object_id);
+		return found != m_npc_slots.end() ? &m_npcs[found->second] : nullptr;
+	}
+
+	const npc* world_runtime::find_npc(std::uint32_t object_id) const
+	{
+		const auto found = m_npc_slots.find(object_id);
+		return found != m_npc_slots.end() ? &m_npcs[found->second] : nullptr;
+	}
+
+	world_runtime::client_session* world_runtime::find_session_by_character(std::int64_t character_id)
+	{
+		if (character_id == 0)
+		{
+			return nullptr; // 0 is the "no character" sentinel, and it matches nobody (ground_field's reading)
+		}
+		for (client_session& client : m_clients)
+		{
+			if (client.entered && client.character_id == character_id)
+			{
+				return &client;
+			}
+		}
+		return nullptr;
+	}
+} // namespace hb::server

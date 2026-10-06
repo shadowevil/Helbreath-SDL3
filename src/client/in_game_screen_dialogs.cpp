@@ -1,0 +1,209 @@
+#include "in_game_screen.h"
+
+#include "dialogs.h"
+#include "sound_manager.h" // the positional-audio listener rides the camera center
+#include "world_assets.h"
+
+#include "shared/game/tile_geometry.h"
+#include "shared/net/protocol.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string_view>
+#include <utility>
+
+// The in-game screen's windows: dialog registration and the inventory, character, stat, minimap and big map windows.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	void in_game_screen::register_dialogs()
+	{
+		// the registry is the explicit gate: only these ids can ever be opened, and each factory is the single
+		// place an instance is built + wired. Registered once per screen entry, before any open().
+		m_dialogs.register_dialog(dialog_id::inventory, [this]() { return make_inventory_dialog(); });
+		m_dialogs.register_dialog(dialog_id::character_sheet, [this]() { return make_character_sheet_dialog(); });
+		m_dialogs.register_dialog(dialog_id::minimap, [this]() { return make_minimap_dialog(); });
+		m_dialogs.register_dialog(dialog_id::big_map, [this]() { return make_big_map_dialog(); });
+		m_dialogs.register_dialog(dialog_id::settings, [this]()
+		                          {
+			                          auto settings = std::make_unique<settings_dialog>(m_context);
+			                          // the System-tab session actions: Switch Character returns to character select
+			                          // (still signed in), Logout returns to the main menu. Both drop the world link.
+			                          settings->set_session_actions([this]() { switch_character(); },
+			                                                         [this]() { leave_to_menu(); });
+			                          return settings;
+		                          });
+		// "You have died" window: opened when the local player is killed, closed when the revive warp lands. Its
+		// Revive button asks the server to revive us at the home-town spawn.
+		m_dialogs.register_dialog(dialog_id::revive, [this]()
+		                          { return std::make_unique<revive_dialog>([this]() { revive_character(); }); });
+		// The dead player's Yes/No on a resurrection offer; closed by its answer, its lapse or the revive warp.
+		m_dialogs.register_dialog(dialog_id::resurrect_offer, [this]()
+		                          { return std::make_unique<resurrect_offer_dialog>(
+		                                [this](bool accept) { send_resurrect_answer(accept); }); });
+		// the Level-Up window: opened from the Character sheet, submits a staged stat-point batch to the server.
+		m_dialogs.register_dialog(dialog_id::stat_allocate, [this]() { return make_stat_allocate_dialog(); });
+		// the Shop window: opened by the server's shop_open (.claude/design/plans/completed/shop-dialog.md); its tabs follow the
+		// shop's capability flags and every action routes back over the wire.
+		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
+		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
+		// the Mailbox: opened by the server's object_dialog_open; Close and Escape ask the server to end it
+		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
+		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and
+		// is reported. Effects and lightmaps load on the loading screen, never at map entry (user ruling).
+		m_spells.load(m_context.archives, m_context.world.spells);
+		m_spells.preload(m_context.target, m_context.archives); // load the effects the spells compose, up front
+		// data/statuses.json (the same archive): the colour each status casts over the entity carrying it.
+		// Nothing to preload - the overlay reuses the silhouette bakes the depth stamp already keeps warm.
+		if (!m_context.world.statuses_loaded)
+		{
+			m_context.world.statuses_loaded = true;
+			static_cast<void>(m_status_overlays.load(m_context.archives));
+		}
+		// general.hba -> the status icon row above the action bar. A failure leaves the row drawing nothing
+		// (it warns for itself), which costs the icons but never the screen.
+		static_cast<void>(m_status_icons.load());
+		// A cast's sounds play at their world point; the spell layer decides when, the screen owns the mixer.
+		spell_player::sound_hooks spell_sounds;
+		spell_sounds.play = [this](std::string_view sound_id, double world_x, double world_y,
+		                           spell_player::sound_overlap overlap)
+		{
+			const voice_cap_policy cap_policy = overlap == spell_player::sound_overlap::restart_oldest_at_cap
+			                                        ? voice_cap_policy::restart_oldest
+			                                        : voice_cap_policy::refuse_newest;
+			m_context.audio.play(sound_id, world_x, world_y, no_sound_source, cap_policy);
+		};
+		spell_sounds.start_loop = [this](std::string_view sound_id, double world_x, double world_y)
+		{ return static_cast<spell_player::sound_loop>(m_context.audio.play_loop(sound_id, world_x, world_y)); };
+		spell_sounds.move_loop = [this](spell_player::sound_loop loop, double world_x, double world_y)
+		{ m_context.audio.set_voice_position(static_cast<voice_handle>(loop), world_x, world_y); };
+		spell_sounds.stop_loop = [this](spell_player::sound_loop loop)
+		{ m_context.audio.stop(static_cast<voice_handle>(loop)); };
+		m_spells.set_sound_hooks(std::move(spell_sounds));
+		m_dialogs.register_dialog(dialog_id::entering, [this]()
+		                          { return std::make_unique<entering_dialog>([this]() { switch_character(); }); });
+		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
+		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
+		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
+		                          { return std::make_unique<drop_confirm_dialog>(
+		                                [this](bool confirmed, bool dont_ask) { on_drop_confirm(confirmed, dont_ask); }); });
+		// one amount-picker instance serves every use (drop / sell / future transfers); each open sets its own
+		// result callback via set_on_result, so there is no need for a second registration or dialog_id.
+		m_dialogs.register_dialog(dialog_id::quantity, [this]()
+		                          { return std::make_unique<quantity_dialog>(m_context.dialog_font_regular); });
+		// the world is the fallback drop target: a drop on no dialog lands on the player's tile (a future seam).
+		m_dialogs.broker().set_world_drop_handler(
+			[this](const drag_payload& payload) { return drop_item_on_player_tile(payload); });
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_inventory_dialog()
+	{
+		auto inv = std::make_unique<inventory_dialog>();
+		inv->set_wearer_sex(m_player.look().sex);
+		// Drag moves and double-click equips; the move applies optimistically so the icon does not snap back.
+		inv->set_move_handler([this](std::uint64_t guid, int x, int y, int z)
+		                      {
+			                      if (m_player_dead)
+			                      {
+				                      return; // no rearranging the bag while dead: skip the optimistic move so the
+				                              // next frame's set_items snaps the icon back (the server rejects it too)
+			                      }
+			                      for (panel_item& owned : m_owned_items)
+			                      {
+				                      if (owned.guid == guid)
+				                      {
+					                      owned.pos_x = x;
+					                      owned.pos_y = y;
+					                      owned.pos_z = z;
+					                      break;
+				                      }
+			                      }
+			                      send_inventory_move(guid, x, y, z);
+		                      });
+		inv->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
+		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
+		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
+		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+		return inv;
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_character_sheet_dialog()
+	{
+		auto sheet = std::make_unique<character_sheet_dialog>();
+		// taking a worn item off (double-click a slot, or drag it to the bag) sends an unequip; dragging a bag
+		// item onto the window equips it; the live look / items / banner / stats are fed each frame from update().
+		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
+		sheet->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+		// the Level-Up button opens the allocate window (the manager mints + wires it via its factory)
+		sheet->set_level_up_handler([this]() { m_dialogs.open(dialog_id::stat_allocate); });
+		// persist the two stat-column category selections across close/open (the dialog is recreated each open): seed
+		// it with the last choice and record every switch back onto the screen.
+		sheet->set_selected_categories(m_sheet_cat_left, m_sheet_cat_right);
+		sheet->set_category_change_handler([this](int left, int right)
+		                                   { m_sheet_cat_left = left; m_sheet_cat_right = right; });
+		sheet->center_in(m_context.target.ui_width(), ui_view_height);
+		return sheet;
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_stat_allocate_dialog()
+	{
+		auto allocate = std::make_unique<stat_allocate_dialog>();
+		// Apply submits the staged per-stat batch; the server validates + recomputes + re-sends the truth (stats_updated).
+		allocate->set_apply_handler([this](const std::array<int, hb::shared::net::character_stat_count>& deltas)
+		                            { send_allocate_stats(deltas); });
+		return allocate;
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_minimap_dialog()
+	{
+		auto mm = std::make_unique<minimap_dialog>();
+		mm->set_minimap(&m_minimap);
+		// a wheel-zoom over the minimap mirrors into the Settings Debug tab's minimap-zoom control (one source).
+		mm->set_zoom_changed_handler(
+			[this]() { m_context.game.debug_minimap_zoom = static_cast<int>(m_minimap.zoom()); });
+		return mm;
+	}
+
+	std::unique_ptr<dialog> in_game_screen::make_big_map_dialog()
+	{
+		auto bm = std::make_unique<bigmap_dialog>();
+		bm->set_minimap(&m_minimap); // the near-full-screen map draws the same per-map LOD pyramid, zoomed + panned
+		return bm;
+	}
+
+	void in_game_screen::feed_map_windows_player(double extra_seconds)
+	{
+		// entity_render_center is the tile CENTRE the camera follows, in world px; the maps take the tile index
+		constexpr double tile_centre = 0.5;
+		const world_point centre = entity_render_center(m_player, extra_seconds, tile_pixels);
+		const double tile_x = centre.x / tile_pixels - tile_centre;
+		const double tile_y = centre.y / tile_pixels - tile_centre;
+		if (auto* mm = m_dialogs.find_as<minimap_dialog>(dialog_id::minimap))
+		{
+			mm->set_player(tile_x, tile_y);
+			mm->set_coordinates(m_player.tile_x(), m_player.tile_y()); // the tab shows the tile, not the glide
+		}
+		if (auto* bm = m_dialogs.find_as<bigmap_dialog>(dialog_id::big_map))
+		{
+			bm->set_player(tile_x, tile_y);
+		}
+	}
+
+	void in_game_screen::send_allocate_stats(const std::array<int, hb::shared::net::character_stat_count>& deltas)
+	{
+		if (!m_networked)
+		{
+			return; // stat allocation is server-authoritative; a local test has no server to validate + persist it
+		}
+		hb::shared::net::allocate_stats_request request;
+		for (std::size_t i = 0; i < request.deltas.size(); ++i)
+		{
+			request.deltas[i] = static_cast<std::int16_t>(deltas[i]);
+		}
+		m_connection.queue(request.serialize());
+	}
+} // namespace hb::client

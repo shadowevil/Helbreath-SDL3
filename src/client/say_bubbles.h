@@ -2,7 +2,7 @@
 
 #include "chat_overlay.h" // chat_line_height - the bubble rides the log's row pitch, one chat density
 
-#include "shared/net/protocol.h" // chat_message (the say line off chat_overlay::on_say)
+#include "shared/net/protocol.h" // chat_message (the say line off chat_overlay::m_on_say)
 
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +41,7 @@ namespace hb::client
 		using anchor_resolver =
 			std::function<bool(std::uint32_t speaker_id, float& center_x, float& foot_y)>;
 
-		// one say line, straight off chat_overlay::on_say (faction lines never reach here)
+		// one say line, straight off chat_overlay::m_on_say (faction lines never reach here)
 		void speak(const hb::shared::net::chat_message& line);
 
 		// A cast announcement (spells.md 4.11): the localized name plus `!`, in its own slot and clock beside

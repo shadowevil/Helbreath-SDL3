@@ -32,7 +32,7 @@ the scene leaks through at the widescreen sides. (This was the most repeated wid
 
 A UI-layer overlay placed over a world entity - a nameplate, a floating damage number - computes its
 screen x from the camera (`to_screen_x(world) / zoom`, a 640-logical x) but is drawn in the UI present,
-which now fills the window. Scale that x by `ui_width() / view_width` so it stays over the entity;
+which now fills the window. Scale that x by `ui_width() / native_width` (`in_game_screen::overlay_scale()`) so it stays over the entity;
 otherwise it drifts left in widescreen. The vertical (480) needs no adjustment. (Entity SPRITES are not
 affected - they draw inside the world layer, which fills the output on its own.)
 

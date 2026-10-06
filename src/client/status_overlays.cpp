@@ -1,7 +1,9 @@
 #include "status_overlays.h"
 
 #include "asset_archives.h"
+#include "client_config.h"
 #include "light_emitters.h" // flame_flicker_max - a status light breathes within the lamps' own ceiling
+#include "tuning_json.h"    // read_ranged, read_rgb, read_static_spec - shared with critical_static.json
 
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -12,7 +14,6 @@
 #include <array>
 #include <cstdint>
 #include <format>
-#include <numbers>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,71 +24,12 @@ namespace hb::client
 
 	namespace
 	{
-		// the loader's helpers take nlohmann::json, which no client header includes
+		// every warning this file logs opens with this, the shared readers' included
+		constexpr std::string_view statuses_source = "statuses";
 
 		[[nodiscard]] std::uint8_t channel_of(const nlohmann::json& array, std::size_t index)
 		{
 			return array[index].get<std::uint8_t>();
-		}
-
-		// One optional number from a block, kept only when it is a number inside [low, high]. Anything else is
-		// reported by status, block and key, and `value` keeps its default.
-		template <typename T>
-		void read_ranged(const nlohmann::json& block, std::string_view key, T low, T high, T& value,
-		                 std::string_view name, std::string_view group)
-		{
-			const auto found = block.find(key);
-			if (found == block.end())
-			{
-				return;
-			}
-			if (!found->is_number())
-			{
-				log::warning("statuses: '{}' {} '{}' is not a number - kept {}", name, group, key, value);
-				return;
-			}
-			const T authored = found->get<T>();
-			if (authored < low || authored > high)
-			{
-				log::warning("statuses: '{}' {} '{}' {} outside {}..{} - kept {}", name, group, key, authored, low, high,
-				             value);
-				return;
-			}
-			value = authored;
-		}
-
-		// One optional [r, g, b] from a block, opaque. Absent, malformed or out of range keeps `out`.
-		void read_rgb(const nlohmann::json& block, std::string_view key, color& out, std::string_view name,
-		              std::string_view group)
-		{
-			const auto found = block.find(key);
-			if (found == block.end())
-			{
-				return;
-			}
-			if (!found->is_array() || found->size() < aura_tint_channel_count)
-			{
-				log::warning("statuses: '{}' {} '{}' is not [r,g,b] - kept", name, group, key);
-				return;
-			}
-			std::array<int, aura_tint_channel_count> channels{};
-			for (std::size_t index = 0; index < aura_tint_channel_count; ++index)
-			{
-				if (!(*found)[index].is_number())
-				{
-					log::warning("statuses: '{}' {} '{}' has a channel that is not a number - kept", name, group, key);
-					return;
-				}
-				channels[index] = (*found)[index].get<int>();
-				if (channels[index] < 0 || channels[index] > max_channel_value)
-				{
-					log::warning("statuses: '{}' {} '{}' channel {} outside 0..{} - kept", name, group, key,
-					             channels[index], max_channel_value);
-					return;
-				}
-			}
-			out = color{static_cast<std::uint8_t>(channels[channel_r]), static_cast<std::uint8_t>(channels[channel_g]),
-			            static_cast<std::uint8_t>(channels[channel_b]), static_cast<std::uint8_t>(max_channel_value)};
 		}
 
 		// The "light" block: `tint` and `radius` are required. Disabled when unusable or when it lights nothing.
@@ -101,92 +43,27 @@ namespace hb::client
 			constexpr double min_light_flicker_ms = 100.0;
 			constexpr double max_light_flicker_ms = 10000.0;
 
-			constexpr std::string_view group = "light";
+			const tuning_origin origin{statuses_source, name, "light"};
 			status_light light;
 			if (!block.is_object() || block.find("tint") == block.end() || block.find("radius") == block.end())
 			{
 				log::warning("statuses: '{}' authors a light without both a tint and a radius - ignored", name);
 				return light;
 			}
-			read_rgb(block, "tint", light.tint, name, group);
-			read_ranged(block, "intensity", 0.0, max_light_intensity, light.intensity, name, group);
-			read_ranged(block, "radius", min_light_radius, max_light_radius, light.radius, name, group);
+			read_rgb(block, "tint", light.tint, origin);
+			read_ranged(block, "intensity", 0.0, max_light_intensity, light.intensity, origin);
+			read_ranged(block, "radius", min_light_radius, max_light_radius, light.radius, origin);
 			// round by default: a body stands up out of the floor, so a squashed pool would leave the head dark
 			light.radius_y = light.radius;
-			read_ranged(block, "radius_y", min_light_radius, max_light_radius, light.radius_y, name, group);
-			read_ranged(block, "lift", -max_light_lift, max_light_lift, light.lift, name, group);
-			read_ranged(block, "flicker", 0.0, static_cast<double>(light_emitters::flame_flicker_max), light.flicker, name,
-			            group);
+			read_ranged(block, "radius_y", min_light_radius, max_light_radius, light.radius_y, origin);
+			read_ranged(block, "lift", -max_light_lift, max_light_lift, light.lift, origin);
+			read_ranged(block, "flicker", 0.0, static_cast<double>(light_emitters::flame_flicker_max), light.flicker,
+			            origin);
 			double flicker_ms = light.flicker_seconds * units::milliseconds_per_second;
-			read_ranged(block, "flicker_ms", min_light_flicker_ms, max_light_flicker_ms, flicker_ms, name, group);
+			read_ranged(block, "flicker_ms", min_light_flicker_ms, max_light_flicker_ms, flicker_ms, origin);
 			light.flicker_seconds = flicker_ms / units::milliseconds_per_second;
 			light.enabled = light.intensity > 0.0 && light.radius >= min_light_radius;
 			return light;
-		}
-
-		// The "static" block: every key optional, keeping static_spec's default. True when it leaves anything to draw.
-		[[nodiscard]] bool read_static(const nlohmann::json& block, std::string_view name, static_spec& out)
-		{
-			// the "static" block's ranges: lengths are fractions of the body's height; roughness matches the beam's
-			constexpr int max_static_arcs = 16;
-			constexpr int max_static_forks = 6;
-			constexpr double min_static_fraction = 0.01;
-			constexpr double max_static_fraction = 2.0;
-			constexpr double max_static_spread = 0.9;
-			constexpr double min_static_roughness = 0.3;
-			constexpr double max_static_roughness = 0.9;
-			constexpr double max_static_branch_degrees = 150.0;
-			constexpr double min_static_width = 0.5;
-			constexpr double max_static_width = 24.0;
-			constexpr double min_static_flicker_ms = 20.0;
-			constexpr double max_static_flicker_ms = 2000.0;
-			constexpr double min_static_duty = 0.05;
-			constexpr double degrees_per_radian = 180.0 / std::numbers::pi;
-
-			constexpr std::string_view group = "static";
-			if (!block.is_object())
-			{
-				log::warning("statuses: '{}' authors a static block that is not an object - ignored", name);
-				return false;
-			}
-			static_spec spec;
-			read_ranged(block, "arcs", 1, max_static_arcs, spec.arcs, name, group);
-			read_ranged(block, "reach", min_static_fraction, max_static_fraction, spec.reach, name, group);
-			read_ranged(block, "reach_spread", 0.0, max_static_spread, spec.reach_spread, name, group);
-			read_ranged(block, "splits", 1, bolt_max_splits, spec.splits, name, group);
-			read_ranged(block, "wander", 0.0, max_static_fraction, spec.wander, name, group);
-			read_ranged(block, "roughness", min_static_roughness, max_static_roughness, spec.roughness, name, group);
-			read_ranged(block, "branches", 0, max_static_forks, spec.branches, name, group);
-			read_ranged(block, "twigs", 0, max_static_forks, spec.twigs, name, group);
-			read_ranged(block, "branch_reach", min_static_fraction, max_static_fraction, spec.branch_reach, name, group);
-			// authored in degrees, stored as radians
-			double branch_degrees = spec.branch_angle_radians * degrees_per_radian;
-			read_ranged(block, "branch_angle", 0.0, max_static_branch_degrees, branch_degrees, name, group);
-			spec.branch_angle_radians = branch_degrees / degrees_per_radian;
-			read_ranged(block, "branch_alpha", 0.0, 1.0, spec.branch_alpha, name, group);
-			read_ranged(block, "root_center", 0.0, max_static_fraction, spec.root_center, name, group);
-			read_ranged(block, "root_width", 0.0, max_static_fraction, spec.root_width, name, group);
-			read_ranged(block, "root_height", 0.0, max_static_fraction, spec.root_height, name, group);
-			read_ranged(block, "core_width", min_static_width, max_static_width, spec.core_width, name, group);
-			read_ranged(block, "glow_width", min_static_width, max_static_width, spec.glow_width, name, group);
-			read_rgb(block, "core", spec.primary.core, name, group);
-			read_rgb(block, "glow", spec.primary.glow, name, group);
-			read_rgb(block, "accent_core", spec.accent.core, name, group);
-			read_rgb(block, "accent_glow", spec.accent.glow, name, group);
-			read_ranged(block, "accent_share", 0.0, 1.0, spec.accent_share, name, group);
-			read_rgb(block, "hot", spec.hot, name, group);
-			read_ranged(block, "hot_mix", 0.0, 1.0, spec.hot_mix, name, group);
-			int intensity = spec.intensity;
-			read_ranged(block, "intensity", 0, max_channel_value, intensity, name, group);
-			spec.intensity = static_cast<std::uint8_t>(intensity);
-			double flicker_ms = spec.flicker_seconds * units::milliseconds_per_second;
-			read_ranged(block, "flicker_ms", min_static_flicker_ms, max_static_flicker_ms, flicker_ms, name, group);
-			spec.flicker_seconds = flicker_ms / units::milliseconds_per_second;
-			read_ranged(block, "flicker_spread", 0.0, max_static_spread, spec.flicker_spread, name, group);
-			read_ranged(block, "duty", min_static_duty, 1.0, spec.duty, name, group);
-			read_ranged(block, "skip_chance", 0.0, max_static_spread, spec.skip_chance, name, group);
-			out = spec;
-			return spec.intensity > 0;
 		}
 
 		// The "ripple" block: `pixels` is required. An unusable block leaves the ripple disabled.
@@ -199,16 +76,16 @@ namespace hb::client
 			constexpr float max_ripple_speed = 10.0f;
 			constexpr float max_ripple_waves = 4.0f;
 
-			constexpr std::string_view group = "ripple";
+			const tuning_origin origin{statuses_source, name, "ripple"};
 			status_ripple ripple;
 			if (!block.is_object() || block.find("pixels") == block.end())
 			{
 				log::warning("statuses: '{}' authors a ripple without a 'pixels' reach - ignored", name);
 				return ripple;
 			}
-			read_ranged(block, "pixels", min_ripple_pixels, max_ripple_pixels, ripple.pixels, name, group);
-			read_ranged(block, "speed", min_ripple_speed, max_ripple_speed, ripple.speed, name, group);
-			read_ranged(block, "waves", 0.0f, max_ripple_waves, ripple.waves, name, group);
+			read_ranged(block, "pixels", min_ripple_pixels, max_ripple_pixels, ripple.pixels, origin);
+			read_ranged(block, "speed", min_ripple_speed, max_ripple_speed, ripple.speed, origin);
+			read_ranged(block, "waves", 0.0f, max_ripple_waves, ripple.waves, origin);
 			return ripple;
 		}
 
@@ -314,7 +191,7 @@ namespace hb::client
 		try
 		{
 			// ignore_comments, matching effects.json and spells.json: the catalogue is hand-authored
-			doc = nlohmann::json::parse(bytes, nullptr, true, true);
+			doc = client_config::parse_with_comments(bytes);
 		}
 		catch (const nlohmann::json::exception& error)
 		{
@@ -472,7 +349,8 @@ namespace hb::client
 			}
 			if (const auto static_found = record.find("static"); static_found != record.end())
 			{
-				entry.has_static = read_static(*static_found, name, entry.static_charge);
+				const tuning_origin origin{statuses_source, name, "static"};
+				entry.has_static = read_static_spec(*static_found, origin, entry.static_charge);
 			}
 			// a record authoring nothing is always a mistake; an aura tint, an aura sheet or static each counts
 			if (!entry.treats_body() && !entry.has_aura_tint && entry.aura_effect.empty() &&

@@ -115,6 +115,9 @@ namespace hb::client
 		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void update(double step_seconds) override;
+#ifdef DEF_CLAUDE_TESTING
+		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; } // accepts a bag item -> equip
 		void clear_hover() override
 		{

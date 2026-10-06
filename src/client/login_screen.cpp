@@ -206,7 +206,7 @@ namespace hb::client
 			m_fetching_cache = true;
 			return;
 		}
-		enter_character_select(); // could not open the cache request: proceed with the on-disk / built-in fallback
+		enter_character_select(); // could not open the cache request: proceed with the on-disk copy, if any
 	}
 
 	void login_screen::enter_character_select()
@@ -254,8 +254,8 @@ namespace hb::client
 
 	void login_screen::update_cache_sync(double step_seconds)
 	{
-		// an answer, a failure or a timeout all enter character select (the on-disk copy / built-in fallback
-		// covers a miss), so login never stalls on the cache
+		// an answer, a failure or a timeout all enter character select (the on-disk copy covers a miss), so
+		// login never stalls on the cache
 		std::vector<hb::shared::net::message> cache_received;
 		const server_request::status cache_state = m_cache_request.update(step_seconds, cache_received);
 		for (const auto& incoming : cache_received)

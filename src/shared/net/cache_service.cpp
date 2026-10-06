@@ -43,6 +43,16 @@ namespace hb::shared::net
 		using outcome_column = spell_outcome_columns;
 		using status_column = status_effect_columns;
 
+		// Every catalog the cache carries is sorted by id, so the same rows always hash the same.
+		struct by_id
+		{
+			template <typename row_type>
+			[[nodiscard]] bool operator()(const row_type& a, const row_type& b) const
+			{
+				return a.id < b.id;
+			}
+		};
+
 		// THE TOLERANT READERS OVER A ROW STILL BEING READ (cell_readers.h has the row_set ones): no column or a NULL
 		// reads as zero or empty, and the text is a view of the driver's row - copy what outlives the visit.
 		[[nodiscard]] std::int64_t cell_int(const live_row& record, std::optional<hb::shared::db::column_index> column)
@@ -71,16 +81,25 @@ namespace hb::shared::net
 		{
 			switch (resource)
 			{
-			case cache_resource::loc_archetype: return "archetype";
-			case cache_resource::loc_item: return "item";
-			case cache_resource::loc_effect: return "effect";
-			case cache_resource::loc_map: return "map";
-			case cache_resource::loc_creature: return "creature";
-			case cache_resource::loc_dialogue: return "dialogue";
-			case cache_resource::loc_spell: return "spell";
-			case cache_resource::loc_status: return "status_effect";
+			case cache_resource::loc_archetype:
+				return "archetype";
+			case cache_resource::loc_item:
+				return "item";
+			case cache_resource::loc_effect:
+				return "effect";
+			case cache_resource::loc_map:
+				return "map";
+			case cache_resource::loc_creature:
+				return "creature";
+			case cache_resource::loc_dialogue:
+				return "dialogue";
+			case cache_resource::loc_spell:
+				return "spell";
+			case cache_resource::loc_status:
+				return "status_effect";
 			case cache_resource::archetype_presets:
-			default: return {};
+			default:
+				return {};
 			}
 		}
 
@@ -217,8 +236,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const item_cache_row& a, const item_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -237,8 +255,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const creature_cache_row& a, const creature_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -395,14 +412,10 @@ namespace hb::shared::net
 				data.choices.push_back(std::move(row));
 				return true;
 			});
-			std::sort(data.offerings.begin(), data.offerings.end(),
-			          [](const npc_offering_row& a, const npc_offering_row& b) { return a.id < b.id; });
-			std::sort(data.greetings.begin(), data.greetings.end(),
-			          [](const npc_greeting_row& a, const npc_greeting_row& b) { return a.id < b.id; });
-			std::sort(data.nodes.begin(), data.nodes.end(),
-			          [](const npc_talk_node_row& a, const npc_talk_node_row& b) { return a.id < b.id; });
-			std::sort(data.choices.begin(), data.choices.end(),
-			          [](const npc_talk_choice_row& a, const npc_talk_choice_row& b) { return a.id < b.id; });
+			std::sort(data.offerings.begin(), data.offerings.end(), by_id{});
+			std::sort(data.greetings.begin(), data.greetings.end(), by_id{});
+			std::sort(data.nodes.begin(), data.nodes.end(), by_id{});
+			std::sort(data.choices.begin(), data.choices.end(), by_id{});
 			return data;
 		}
 
@@ -676,8 +689,7 @@ namespace hb::shared::net
 				rows.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const spell_cache_row& a, const spell_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -742,8 +754,7 @@ namespace hb::shared::net
 				                                             : hb::shared::game::magic_protection_pct_none));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(),
-			          [](const status_effect_cache_row& a, const status_effect_cache_row& b) { return a.id < b.id; });
+			std::sort(rows.begin(), rows.end(), by_id{});
 			return rows;
 		}
 
@@ -754,16 +765,24 @@ namespace hb::shared::net
 		{
 			switch (resource)
 			{
-			case cache_resource::archetype_presets: return serialize_archetype_blob(load_archetype_presets(world));
-			case cache_resource::items: return serialize_items_blob(load_items(world));
-			case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
-			case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
-			case cache_resource::spells: return serialize_spells_blob(load_spells(world));
-			case cache_resource::status_effects: return serialize_status_effects_blob(load_status_effects(world));
+			case cache_resource::archetype_presets:
+				return serialize_archetype_blob(load_archetype_presets(world));
+			case cache_resource::items:
+				return serialize_items_blob(load_items(world));
+			case cache_resource::creatures:
+				return serialize_creatures_blob(load_creatures(world));
+			case cache_resource::npc_dialogue:
+				return serialize_npc_dialogue_blob(load_npc_dialogue(world));
+			case cache_resource::spells:
+				return serialize_spells_blob(load_spells(world));
+			case cache_resource::status_effects:
+				return serialize_status_effects_blob(load_status_effects(world));
 			case cache_resource::gameobject_interactions:
 				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
-			case cache_resource::object_footprints: return serialize_object_footprints_blob(load_object_footprints(world));
-			default: return {};
+			case cache_resource::object_footprints:
+				return serialize_object_footprints_blob(load_object_footprints(world));
+			default:
+				return {};
 			}
 		}
 
@@ -932,6 +951,20 @@ namespace hb::shared::net
 			}
 		}
 		return updates;
+	}
+
+	std::optional<cache_update> cache_service::supply_structure(cache_resource resource, std::vector<std::uint8_t> bytes)
+	{
+		if (is_localized(resource) || std::find(m_owned.begin(), m_owned.end(), resource) != m_owned.end())
+		{
+			log::error("cache: resource {} cannot be supplied - it is localized or read from hb_world by this service",
+			           static_cast<std::uint16_t>(resource));
+			return std::nullopt;
+		}
+		rebuilt_resource supplied;
+		supplied.resource = resource;
+		supplied.entries.emplace_back(std::string(), make_entry(std::move(bytes)));
+		return apply_rebuild(std::move(supplied), std::string());
 	}
 
 	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)

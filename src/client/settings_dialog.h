@@ -145,6 +145,26 @@ namespace hb::client
 		static constexpr int tab_side_inset = 8;      // dialog.cpp tab_left_inset, mirrored on the right
 		static constexpr int panel_height = 340;
 
+#ifdef DEF_CLAUDE_TESTING
+		// --- widget discovery (HB-0158): one id per control, derived from its lang key so it stays stable ---
+		static constexpr std::string_view row_label_prefix = "settings.row_";     // a catalog row's label key
+		static constexpr std::string_view sound_label_prefix = "settings.sound_"; // a Sound row's label key
+		static constexpr std::string_view sound_id_prefix = "sound_";
+		static constexpr std::string_view volume_id_suffix = "_volume";
+		static constexpr std::string_view enabled_id_suffix = "_enabled"; // checked = plays
+		[[nodiscard]] static std::string widget_id_from(std::string_view lang_key, std::string_view strip_prefix,
+		                                                std::string_view add_prefix, std::string_view add_suffix);
+		static void report_toggle(std::vector<agent_widget>& out, std::string id, std::string_view label,
+		                          const toggle& control, const rect& viewport);
+		static void report_dropdown(std::vector<agent_widget>& out, std::string id, std::string_view label,
+		                            const dropdown& control, const rect& viewport);
+		static void report_slider(std::vector<agent_widget>& out, std::string id, std::string_view label,
+		                          const slider& control, const rect& viewport);
+		void report_row(std::vector<agent_widget>& out, const bound_setting& row, const rect& viewport) const;
+		void report_sound_rows(std::vector<agent_widget>& out, const rect& viewport) const;
+		void report_footer(std::vector<agent_widget>& out, screen_context& ctx);
+#endif
+
 		static constexpr int master_rows = 1;             // the Sound page's master row, above the channels
 		// the volume sliders run 0..100% in 5% steps (the percent mapping lives in sound_settings.h)
 		static constexpr float volume_slider_min = 0.0f;

@@ -84,6 +84,29 @@ def _checked_name(name):
 	return name
 
 
+def logout_proof_around(action, proof_file, name, timeout_s=server_logs.logout_save_wait_s, db_config=None):
+	"""Run `action()` (a logout, switch or quit); with `proof_file`, wait for `name`'s logout save in the world
+	log and write the proof there (under working/). The log watch is marked BEFORE the action, and the file
+	and name are checked before it too, so a bad argument never costs a logout. Returns the action's result
+	dict with `logout_proof` added (and `logout_proof_file`)."""
+	watch = None
+	if proof_file:
+		if not name:
+			raise common.flow_error("proof_file needs name (the character logging out)")
+		common.require_scratch_path(proof_file, "proof file")
+		watch = server_logs.log_watch(common.world_log_path)
+	result = action()
+	if proof_file:
+		row = character_row(db_connection(db_config), name)
+		if row is None:
+			raise common.flow_error("no character {!r} in hb_player".format(name))
+		proof = server_logs.wait_logout_saved(watch, row["id"], timeout_s)
+		common.write_json_file(proof_file, proof)
+		result["logout_proof"] = proof
+		result["logout_proof_file"] = proof_file
+	return result
+
+
 def character_row(db, name):
 	"""{id, account_id, account} for a character name, or None."""
 	rows = db.query("SELECT c.id, c.account_id, a.name FROM characters c JOIN accounts a ON a.id = c.account_id "

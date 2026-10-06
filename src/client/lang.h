@@ -34,4 +34,10 @@ namespace hb::client::lang
 	// warn once, so missing entries are visible but never fatal.
 	[[nodiscard]] std::string_view get(std::string_view id);
 
+	// The same lookup as an owned string, for text that is built up or stored.
+	[[nodiscard]] std::string localized(std::string_view id);
+
+	// Replaces every occurrence of the placeholder `key` ("{n}") in `text` with `value`.
+	void inject(std::string& text, std::string_view key, std::string_view value);
+
 } // namespace hb::client::lang

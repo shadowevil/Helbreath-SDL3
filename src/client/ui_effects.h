@@ -1,5 +1,6 @@
 #pragma once
 
+#include "angles.h"
 #include "cover_fit.h" // cover_fit (backdrop-anchored flame glows map through it)
 #include "renderer.h"  // renderer, texture
 
@@ -276,11 +277,9 @@ namespace hb::client
 		std::vector<std::uint8_t> pixels = square_rgba_pixels(size);
 		const double center = texture_center(size);
 		constexpr double min_cone_degrees = 1.0;
-		constexpr double full_turn_degrees = 360.0;
-		constexpr double half_turn_degrees = 180.0;
 		constexpr double min_rim_radians = 1e-6; // a zero-width rim never divides by zero
 		const double half_angle =
-			std::clamp(cone_degrees, min_cone_degrees, full_turn_degrees) * 0.5 * std::numbers::pi / half_turn_degrees;
+			std::clamp(cone_degrees, min_cone_degrees, full_circle_degrees) * 0.5 * radians_per_degree;
 		// the angle held at FULL strength before the rim starts; the rest of the half-angle is the fade
 		const double solid_angle = half_angle * (1.0 - std::clamp(softness, 0.0, 1.0));
 		for (int y = 0; y < size; ++y)

@@ -27,7 +27,6 @@ namespace hb::client
 		  m_on_answer(std::move(on_answer))
 	{
 		set_size(placeholder_width, placeholder_height);
-		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in fit()
 	}
 
 	void resurrect_offer_dialog::fit(screen_context& ctx)
@@ -36,7 +35,6 @@ namespace hb::client
 		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad + button_h +
 		              content_pad;
 		set_content_size(button_w * 2 + button_gap, m_content_h, ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window, not the 4:3 world view
 	}
 
 	void resurrect_offer_dialog::on_open(screen_context& ctx)

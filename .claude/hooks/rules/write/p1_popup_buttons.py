@@ -14,7 +14,8 @@ P1k: a changed line that fetches a localization key naming a keystroke prompt (c
 
 A rule reports only what the write changes, like the C++ rules: a new file, a write that removes the last
 button call, or a write that touches the reported line. Whole files only (an Edit snippet is quiet).
-Waiver: `// popup-ok: <why>` on or up to WAIVER_COMMENT_LINES lines above the reported line (for a file the
+Waiver: a real `// popup-ok: <why>` comment (hooklib/waiver.py: a reason, not inside a string) on the reported line or in the
+unbroken run of up to waiver.WAIVER_COMMENT_LINES comment lines above it (for a file the
 heuristics take for a popup and is not one). A busy / waiting popup is NOT waivable: the 2026-10-03 clause
 "Waiting popups get their Cancel late" gives it a Cancel after one shared delay, so it needs a button call too.
 The delay itself, its single shared constant and the Cancel's return screen are not visible to a write hook.
@@ -26,6 +27,7 @@ from hooklib.cpp_source import build_source, read_file
 from hooklib.fixtures import C
 from hooklib.output import SAMPLE_MAX, excerpt
 from hooklib.policy import ENFORCE, MODE
+from hooklib import waiver
 
 MSG = {
     "P1d": "A popup with no button. Every popup carries at least one clickable kit button (draw_kit_button); "
@@ -44,7 +46,6 @@ MSG = {
 
 CLIENT_PREFIX = "src/client/"
 WAIVER = "popup-ok"
-WAIVER_COMMENT_LINES = 3  # a waiver may sit in the comment lines directly above the reported line
 TEXT_MAX_CHARS = 1_000_000  # a text past this is skipped, so a hostile file cannot outrun the hook timeout
 INIT_WINDOW = 3  # lines of a constructor initializer read for dialog_tier::modal
 
@@ -62,14 +63,6 @@ LANG_GET = re.compile(r"\blang::get\s*\(\s*\"(?P<key>[\w.]+)\"")
 # keystroke-PROMPT shapes only: a bare esc/escape or a click_/press_/tap_ prefix is a keybinding or setting label
 PROMPT_KEY = re.compile(r"continue_hint|dismiss_hint|click_to_continue|(?:^|_)press_(?:any|esc)|"
                         r"(?:^|_)esc(?:ape)?_(?:to|hint)|(?:^|_)any_key")
-
-
-def waived(raw, i):
-    """Whether line i, or one of the comment lines directly above it, carries the popup-ok waiver."""
-    for j in range(i, max(-1, i - 1 - WAIVER_COMMENT_LINES), -1):
-        if WAIVER + ":" in raw[j] and (j == i or raw[j].lstrip().startswith("//")):
-            return True
-    return False
 
 
 def popup_evidence(src, header_text):
@@ -108,7 +101,7 @@ def popup_lines(src, header_text, old_text):
     lost_button = old_text is not None and BUTTON_CALL.search(old_text) is not None
     out = []
     for i, _why in evidence:
-        if (lost_button or src.is_changed(i)) and not waived(src.raw, i):
+        if (lost_button or src.is_changed(i)) and not waiver.for_source(src, WAIVER).covers(i):
             out.append((i, excerpt(src.raw[i])))
     return out
 
@@ -120,7 +113,7 @@ def prompt_key_lines(src):
         if not src.is_changed(i) or "lang::get" not in code:
             continue
         m = LANG_GET.search(src.raw[i])
-        if m and PROMPT_KEY.search(m.group("key").rsplit(".", 1)[-1]) and not waived(src.raw, i):
+        if m and PROMPT_KEY.search(m.group("key").rsplit(".", 1)[-1]) and not waiver.for_source(src, WAIVER).covers(i):
             out.append((i, excerpt(src.raw[i])))
     return out
 
@@ -247,6 +240,31 @@ CASES = [
     ("P1k", C, "// lang::get(\"overlay.continue_hint\") is gone\nint a = 0;\n", None, False),
     ("P1k", C, "const auto t = lang::get(\"overlay.continue_hint\"); // popup-ok: beside the OK button\n", None, False),
     ("P1k", "src/server/x.cpp", "const auto t = lang::get(\"overlay.continue_hint\");\n", None, False),
+    # the shared waiver parser (hooklib/waiver.py, 2026-10-05): a real `//` comment, `popup-ok:` leading, a reason after it
+    ("P1d", C, "x::x()\n\t// popup-ok:\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t// popup-ok:    \n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t: notification_dialog(a, \"// popup-ok: why\")\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t: notification_dialog(a, b) // popup-ok:\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t: notification_dialog(a, b) // popup-ok: a dim veil\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t//popup-ok: a dim veil\n\t: notification_dialog(a, b)\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t// not popup-ok: a dim veil\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t/* popup-ok: a dim veil */\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\t// and nothing more\n\t: notification_dialog(a, b)\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\tint a = 0;\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "const char* s = R\"(\n// popup-ok: why\n)\"; x::x() : notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "const char* s = R\"(\nplain\n)\"; x::x() : notification_dialog(a, b) // popup-ok: why\n{\n}\n", None, False),
+    ("P1k", C, "const auto t = lang::get(\"overlay.continue_hint\"); // popup-ok:\n", None, True),
+    ("P1k", C, "const auto t = lang::get(\"overlay.continue_hint\"); // popup-ok:   \n", None, True),
+    ("P1k", C, "const auto t = lang::get(\"overlay.continue_hint\"); const char* s = \"// popup-ok: why\";\n", None, True),
+    ("P1k", C, "// popup-ok: beside the OK button\nconst auto t = lang::get(\"overlay.continue_hint\");\n", None, False),
+    # a line that is only comment tokens is a comment line: `/* x */ // popup-ok: why` waives, a block-comment line keeps the run
+    ("P1d", C, "x::x()\n\t/* x */ // popup-ok: a dim veil\n\t: notification_dialog(a, b)\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t/* x */ // popup-ok:\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\t/* the veil */\n\t: notification_dialog(a, b)\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\t/* the\n\t   veil */\n\t: notification_dialog(a, b)\n{\n}\n", None, False),
+    ("P1d", C, "x::x()\n\t// popup-ok: a dim veil\n\tint a = 0; /* x */\n\t: notification_dialog(a, b)\n{\n}\n", None, True),
+    ("P1k", C, "/* x */ // popup-ok: beside the button\nconst auto t = lang::get(\"overlay.continue_hint\");\n", None, False),
 ]
 
 

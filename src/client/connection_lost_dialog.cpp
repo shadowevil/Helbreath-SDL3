@@ -32,7 +32,6 @@ namespace hb::client
 		const int line_step = body.get_line_height() + line_gap;
 		m_block_height = m_lines.empty() ? 0 : static_cast<int>(m_lines.size()) * line_step - line_gap;
 		set_content_size(content_width, page_content_height(0), ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
 	std::optional<color> connection_lost_dialog::modal_backdrop() const

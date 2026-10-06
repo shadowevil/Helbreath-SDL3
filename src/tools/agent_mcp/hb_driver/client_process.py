@@ -97,6 +97,9 @@ class client_process:
 	def __init__(self, port, exe=None, work_dir=None, start_screen=default_start_screen, extra_args=(),
 	             pid_file=None):
 		self.port = int(port)
+		if pid_file:
+			# refused up front: record_pid runs AFTER the launch, so a bad path used to fail with a client running
+			common.require_scratch_path(pid_file, "pid file")
 		self.exe = pick_client_exe(exe)
 		self.work_dir = os.path.abspath(work_dir or common.client_dir)
 		self.start_screen = start_screen

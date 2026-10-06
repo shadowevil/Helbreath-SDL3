@@ -21,6 +21,12 @@ namespace hb::client::map_environment
 		night,  // pinned to full night, whatever the world clock says
 	};
 
+	// The data file's own spelling of a light mode (the bridge's get_state reports it).
+	[[nodiscard]] constexpr std::string_view map_light_name(map_light light)
+	{
+		return light == map_light::indoor ? "indoor" : (light == map_light::night ? "night" : "cycle");
+	}
+
 	// The process-wide store the loaders fill.
 	struct environment_store
 	{
@@ -36,7 +42,5 @@ namespace hb::client::map_environment
 
 	// The named map's lighting environment.
 	[[nodiscard]] map_light light_of(std::string_view map_name);
-
-	[[nodiscard]] std::size_t listed_count();
 
 } // namespace hb::client::map_environment

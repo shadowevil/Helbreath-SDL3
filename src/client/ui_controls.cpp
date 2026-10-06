@@ -248,6 +248,11 @@ namespace hb::client
 		return rect{x, y, slider_thumb_w, slider_thumb_h};
 	}
 
+	std::string slider::readout_text() const
+	{
+		return std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+	}
+
 	void slider::render(renderer& target, sprite& kit, font& label_font) const
 	{
 		constexpr int slider_rail_h = 8; // rail thickness (matches the scrollbar rail)
@@ -259,7 +264,7 @@ namespace hb::client
 		// the draggable knob (lit while hovered or dragged)
 		draw_nine_slice(target, kit, m_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
 		// the value readout (e.g. "75%"), right-aligned in the reserved area
-		const std::string text = std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
+		const std::string text = readout_text();
 		const int text_x = m_box.x + m_box.width - label_font.measure_text(text);
 		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
 		label_font.draw_text(target, text, text_x, text_y, ui_colors::panel_body);
@@ -459,13 +464,12 @@ namespace hb::client
 
 	// ------------------------------------------------------------------ dropdown
 
-	void dropdown::draw_field_box(renderer& target, const rect& box, bool hot)
+	void dropdown::draw_field_box(renderer& target, const rect& box, bool hot, const color& fill)
 	{
 		// form controls (dropdown box + list): a flat dark field with a 1px border
-		constexpr color field_fill{18, 16, 14, 215};
 		constexpr color field_border_hot{150, 128, 92, 255};
 
-		target.fill_rect(box, field_fill);
+		target.fill_rect(box, fill);
 		const color border = hot ? field_border_hot : field_border;
 		target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
 		target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
@@ -572,11 +576,11 @@ namespace hb::client
 		if (!m_enabled)
 		{
 			// grayed-out: muted text and no caret, so it reads as "not applicable here"
-			draw_field_box(target, m_box, false);
+			draw_field_box(target, m_box, false, ui_colors::dropdown_field_fill);
 			label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, field_text_disabled);
 			return;
 		}
-		draw_field_box(target, m_box, m_open);
+		draw_field_box(target, m_box, m_open, ui_colors::dropdown_field_fill);
 		label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, ui_colors::panel_body);
 		draw_caret(target, m_box);
 	}
@@ -591,7 +595,7 @@ namespace hb::client
 			return;
 		}
 		const rect pr = popup_rect();
-		draw_field_box(target, pr, true);
+		draw_field_box(target, pr, true, ui_colors::dropdown_popup_fill);
 		const int rows = static_cast<int>(m_options.size());
 		const int visible = visible_rows();
 		// only the visible window of options - each lands inside pr by construction, so no clip is needed

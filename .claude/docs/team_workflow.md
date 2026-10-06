@@ -91,7 +91,7 @@ The PM alone:
 
 - **ONE AGENT PER ROLE AT A TIME** (user rule, 2026-09-06). A role is an ownership boundary -
   `client` owns `src/client/**` - so two agents of one role are two authors of the same files. It has
-  already cost real work: two client agents were mid-edit on `in_game_screen.cpp` at once, one built the
+  already cost real work: two client agents were mid-edit on `in_game_screen.cpp` at once (since split into `in_game_screen_*.cpp`), one built the
   other's half-finished header change as a compile error, and a message meant for one was consumed by
   the other.
   - **Before dispatching - or resuming a finished agent with `SendMessage` - run `ListAgents`.** Each
@@ -269,7 +269,7 @@ identifies a source state rather than a release (`.claude/docs/versioning/`). A 
 declaration still applies, but is recorded as `unspecified` and logged as a warning.
 
 Every applied data migration is recorded by Schemata in the schema's own history table,
-`__schemata_migrations`: the migration's id (the file stem), the release as its note, the Build ID as
+`__schemata_migrations`: the migration's id (the file stem), the release as its note, the SQL component's version string (release plus Build ID) as
 `applied_by`, and a `content_hash` of the file's bytes - an applied file whose bytes later change is
 refused, fatally. The SQLite-era `schema_migrations` table was retired 2026-09-30 (HB-0227); history is
 `__schemata_migrations` alone, and the verify scripts assert the old table is absent. See `.claude/docs/versioning/database_versioning.md`.

@@ -1,0 +1,747 @@
+#include "world_runtime.h"
+
+#include "shared/game/relationship.h"
+#include "shared/game/spell.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The world runtime's spell casting: the spell book, arm / release / cancel and pending casts.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace unix_time = hb::shared::util;
+	namespace units = hb::shared::units;
+
+	void world_runtime::load_character_spells(client_session& session, const std::vector<stored_spell>& spells)
+	{
+		session.known_spells.clear();
+		for (const stored_spell& row : spells)
+		{
+			const auto spell_id = static_cast<int>(row.spell_id);
+			if (m_spells.definition_of(spell_id) == nullptr)
+			{
+				// The key to spells removes a row whose spell left hb_world, so this spell exists but was skipped at
+				// load. The row is kept (player data is never destroyed for a content fault) and not served.
+				log::warning("spells: character {} holds spell id {}, which the spell catalog did not load - kept in "
+				             "the book table, not served",
+				             session.character_id, spell_id);
+				continue;
+			}
+			session.known_spells.push_back(spell_id);
+		}
+		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
+	}
+
+	int world_runtime::spell_success_chance(int intelligence)
+	{
+		// INT only adds: magic failure is not built, so a low INT must not pull mastery below certain.
+		const int int_bonus = std::max(0, (intelligence - spell_int_roll_floor) / spell_int_roll_divisor);
+		return std::clamp(spell_mastery_default + int_bonus, spell_success_min_pct, spell_success_max_pct);
+	}
+
+	bool world_runtime::knows_spell(const client_session& session, int spell_id) const
+	{
+		return std::find(session.known_spells.begin(), session.known_spells.end(), spell_id) !=
+		       session.known_spells.end();
+	}
+
+	bool world_runtime::grant_spell(client_session& session, const spell_definition& spell, std::int64_t gold_cost)
+	{
+		if (knows_spell(session, spell.id))
+		{
+			return false; // already in the book; UNIQUE (character_id, spell_id) would refuse it too
+		}
+		// The debit and the book row are one atomic unit (magic-shop.md sect. 8; db_off_tick 3d): they land
+		// together or not at all, and the session changes now since nothing waits on MySQL.
+		const std::optional<std::vector<gold_debit_step>> debit = plan_gold_debit(session, gold_cost);
+		if (!debit.has_value())
+		{
+			log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
+			             gold_cost, spell.spell_name);
+			return false;
+		}
+		write_unit unit = atomic_unit(unit_spell_learn);
+		queue_gold_debit(*debit, unix_time::now_unix_seconds(), unit);
+		unit.ops.push_back(spell_row_insert(session.account_id, session.character_id, spell.id));
+		enqueue_player_unit(session.character_id, std::move(unit));
+		apply_gold_debit(session, *debit);
+		session.known_spells.push_back(spell.id);
+		if (gold_cost > 0)
+		{
+			send_inventory_snapshot(session); // the debit rides inventory_update, ahead of spell_learned
+		}
+		// Acquisition only: spell_learned never revokes (spells.md 4.17).
+		hb::shared::net::spell_learned learned;
+		learned.spell_id = static_cast<std::uint16_t>(spell.id);
+		learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
+		session.conn.queue_message(learned.serialize());
+		log::info("spells: character {} learned '{}'", session.character_id, spell.spell_name);
+		return true;
+	}
+
+	void world_runtime::handle_spell_arm(client_session& session,
+	                                     const hb::shared::net::spell_arm_request& request, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// Step 1 of 2 (spells.md 4.32): the five aimless gates. A player-reachable refusal answers with a notice,
+		// an anti-cheat one is dropped silently; mana is spent at resolution, and a refusal arms nothing.
+
+		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
+		cancel_cast(session, std::nullopt, now);
+
+		// 1. alive, entered, not flinching - and not gated by a status
+		if (session.dead || now < session.flinch_until)
+		{
+			return;
+		}
+		if (gates_of(session.statuses).blocks_cast)
+		{
+			// Refused with status_forbids: nothing was interrupted, and the client disarms its optimistic row.
+			log::debug("arm refused: player {} is silenced by a status - '{}' not armed", session.entity.id(),
+			           request.spell_id);
+			send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+			return;
+		}
+
+		// 2. the spell exists AND the character has learned it. Both halves are anti-cheat, so both are silent.
+		const spell_definition* spell = m_spells.definition_of(static_cast<int>(request.spell_id));
+		if (spell == nullptr)
+		{
+			log::debug("cast dropped: player {} named unknown spell {}", session.entity.id(), request.spell_id);
+			return;
+		}
+		if (!knows_spell(session, spell->id))
+		{
+			// Silent and logged (the explicit rule of spells.md 4.32 wins over its spell_not_known code).
+			log::debug("cast dropped: player {} does not know '{}'", session.entity.id(), spell->spell_name);
+			return;
+		}
+		if (spell->behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
+		{
+			// Seeded but not built: reachable only by racing a content edit, so it is said.
+			send_action_notice(session, hb::shared::net::notice_code::cast_failed);
+			return;
+		}
+
+		// 3. cooldown
+		const auto cooling = session.spell_cooldown_until.find(spell->id);
+		if (cooling != session.spell_cooldown_until.end() && now < cooling->second)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::spell_on_cooldown);
+			return;
+		}
+
+		// 4. INT, level, SPI: defence in depth behind the learn gate. Three codes since 2026-09-09; the first
+		//    unmet wins, in the order stat_gate_notice pins (see decisions/world-self-test.md).
+		const std::optional<hb::shared::net::notice_code> unmet =
+		    stat_gate_notice(session.stats.intelligence, session.stats.level, session.stats.spirit,
+		                     spell->required_int, spell->required_level, spell->required_spirit);
+		if (unmet.has_value())
+		{
+			log::debug("cast refused: player {} fails a stat requirement for '{}' (notice {}) - "
+			           "int {}/{} level {}/{} spi {}/{}",
+			           session.entity.id(), spell->spell_name, static_cast<int>(*unmet),
+			           session.stats.intelligence, spell->required_int, session.stats.level,
+			           spell->required_level, session.stats.spirit, spell->required_spirit);
+			send_action_notice(session, *unmet);
+			return;
+		}
+
+		// 5. mana: checked here, spent at resolution.
+		if (session.current_mp < spell->mana_cost)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
+			return;
+		}
+
+		// Armed. Holding still is the player's choice, never a lock: a move cancels (spells.md 4.35b).
+		session.cast_armed = true;
+		session.cast_released = false;
+		session.cast_spell_id = spell->id;
+		session.cast_target_id = 0; // no aim yet - it arrives on spell_release_request
+		session.cast_tile_x = session.entity.tile_x();
+		session.cast_tile_y = session.entity.tile_y();
+		session.cast_resolve_seconds = now + static_cast<double>(spell->cast_ms) / units::milliseconds_per_second;
+		session.cast_id = m_next_cast_id++;
+		// No aim yet: the reported facing, wrapped to 0-7, until the release brings a real aim.
+		session.entity.set_direction(request.direction);
+		// casting breaks off any open conversation, exactly as swinging does
+		end_npc_interaction(session, true);
+
+		// The wind-up breaks a concealment (user, 2026-09-08; see decisions/world-self-test.md): after the aimless
+		// gates, before spell_cast_begin, so an enemy is shown the caster before the rune circle.
+		if (break_statuses_on_cast(session.statuses))
+		{
+			log::debug("statuses: player {} broke a status by winding up '{}'", session.entity.id(),
+			           spell->spell_name);
+			broadcast_status_effects(session.entity.id(), session.statuses, now);
+		}
+
+		hb::shared::net::spell_cast_begin begin;
+		begin.caster_id = session.entity.id();
+		begin.spell_id = static_cast<std::uint16_t>(spell->id);
+		// No aim at arm time: no target and the caster's own tile, where the rune circle spawns anyway.
+		begin.target_id = 0;
+		begin.tile_x = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_x())));
+		begin.tile_y = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_y())));
+		begin.direction = session.entity.facing();
+		// Authoritative: observers pace the rune circle to this, never a client constant.
+		begin.cast_ms = static_cast<std::uint16_t>(std::clamp(spell->cast_ms, 0, wire_u16_max));
+		broadcast_to_observers_of(session.entity.id(), begin.serialize(), true);
+		log::debug("cast armed: player {} wound up '{}' ({} ms) - holds until cast or cancelled",
+		           session.entity.id(), spell->spell_name, spell->cast_ms);
+	}
+
+	// --- spell diagnostics: enum names for log lines only, kept here so nothing on the wire depends on them ---
+	[[nodiscard]] std::string_view world_runtime::outcome_kind_name(int kind)
+	{
+		switch (static_cast<hb::shared::game::outcome_kind>(kind))
+		{
+		case hb::shared::game::outcome_kind::none:
+			return "none";
+		case hb::shared::game::outcome_kind::damage:
+			return "damage";
+		case hb::shared::game::outcome_kind::heal:
+			return "heal";
+		case hb::shared::game::outcome_kind::restore_pool:
+			return "restore_pool";
+		case hb::shared::game::outcome_kind::drain_pool:
+			return "drain_pool";
+		case hb::shared::game::outcome_kind::satiate_hunger:
+			return "satiate_hunger";
+		case hb::shared::game::outcome_kind::apply_status:
+			return "apply_status";
+		case hb::shared::game::outcome_kind::remove_status:
+			return "remove_status";
+		case hb::shared::game::outcome_kind::create_item:
+			return "create_item";
+		case hb::shared::game::outcome_kind::summon:
+			return "summon";
+		case hb::shared::game::outcome_kind::teleport:
+			return "teleport";
+		case hb::shared::game::outcome_kind::resurrect:
+			return "resurrect";
+		case hb::shared::game::outcome_kind::place_field:
+			return "place_field";
+		case hb::shared::game::outcome_kind::scan_vitals:
+			return "scan_vitals";
+		case hb::shared::game::outcome_kind::steal_ground_item:
+			return "steal_ground_item";
+		case hb::shared::game::outcome_kind::damage_durability:
+			return "damage_durability";
+		}
+		return "unknown";
+	}
+
+	[[nodiscard]] std::string_view world_runtime::stat_pool_name(int pool)
+	{
+		switch (static_cast<hb::shared::game::stat_pool>(pool))
+		{
+		case hb::shared::game::stat_pool::none:
+			return "none";
+		case hb::shared::game::stat_pool::hp:
+			return "hp";
+		case hb::shared::game::stat_pool::mp:
+			return "mp";
+		case hb::shared::game::stat_pool::sp:
+			return "sp";
+		}
+		return "unknown";
+	}
+
+	[[nodiscard]] std::string_view world_runtime::outcome_target_name(int target)
+	{
+		switch (static_cast<hb::shared::game::outcome_target>(target))
+		{
+		case hb::shared::game::outcome_target::caster:
+			return "caster";
+		case hb::shared::game::outcome_target::target_entity:
+			return "target_entity";
+		case hb::shared::game::outcome_target::target_tile:
+			return "target_tile";
+		case hb::shared::game::outcome_target::area_around_target:
+			return "area_around_target";
+		case hb::shared::game::outcome_target::area_around_caster:
+			return "area_around_caster";
+		case hb::shared::game::outcome_target::line_caster_to_target:
+			return "line_caster_to_target";
+		}
+		return "unknown";
+	}
+
+	// The beat mode for the resolution record, leading space included; per_tile prints blank, and the modes
+	// that draw less than the footprint are named, since their beat counts look like faults (spells.md 4.42).
+	[[nodiscard]] std::string_view world_runtime::beat_mode_note(beat_draw_mode mode)
+	{
+		switch (mode)
+		{
+		case beat_draw_mode::none:
+			return " UNDRAWN";
+		case beat_draw_mode::single_at_aim:
+			return " ONE-BEAT-AT-AIM";
+		case beat_draw_mode::direct_only:
+			return " DIRECT-ONLY";
+		case beat_draw_mode::per_tile:
+			return "";
+		}
+		return "";
+	}
+
+	// A volley's strike tiles for the resolution record (spells.md 4.48), capped like the victim notes.
+	[[nodiscard]] std::string world_runtime::strike_list_note(const std::vector<strike_point>& strikes,
+	                                                           int strike_step_ms)
+	{
+		std::string note;
+		std::size_t printed = 0;
+		for (const strike_point& strike : strikes)
+		{
+			if (printed >= spell_debug_max_strike_notes)
+			{
+				note += std::format("(+{} more)", strikes.size() - printed);
+				break;
+			}
+			// The stagger prints with the tile when authored: it explains which strikes landed together.
+			note += strike_step_ms > 0
+			            ? std::format("({},{})@{}ms", strike.tile.x, strike.tile.y,
+			                          strike.roll_index * strike_step_ms)
+			            : std::format("({},{})", strike.tile.x, strike.tile.y);
+			++printed;
+		}
+		return note.empty() ? std::string("none") : note;
+	}
+
+	[[nodiscard]] std::string_view world_runtime::attack_permission_name(
+		hb::shared::game::attack_permission permission)
+	{
+		switch (permission)
+		{
+		case hb::shared::game::attack_permission::allowed:
+			return "allowed";
+		case hb::shared::game::attack_permission::needs_force:
+			return "needs_force";
+		case hb::shared::game::attack_permission::forbidden:
+			return "forbidden";
+		}
+		return "unknown";
+	}
+
+	void world_runtime::handle_spell_release(client_session& session,
+	                                         const hb::shared::net::spell_release_request& request, double now)
+	{
+		namespace game = hb::shared::game;
+
+		// Step 2 of 2: the aim gates. A refusal refuses this click only and leaves the cast armed (spells.md
+		// 4.35a); only the fizzle roll spends it.
+
+		// Nothing armed, or a different spell: unreachable from a correct client, so silent and logged.
+		if (!session.cast_armed || session.dead)
+		{
+			log::debug("release dropped: player {} has nothing armed", session.entity.id());
+			return;
+		}
+		if (session.cast_released)
+		{
+			log::debug("release dropped: player {} already released cast {}", session.entity.id(),
+			           session.cast_id);
+			return;
+		}
+		if (static_cast<int>(request.spell_id) != session.cast_spell_id)
+		{
+			log::debug("release dropped: player {} released spell {} but armed {}", session.entity.id(),
+			           request.spell_id, session.cast_spell_id);
+			return;
+		}
+		const spell_definition* spell = m_spells.definition_of(session.cast_spell_id);
+		if (spell == nullptr)
+		{
+			// the catalog changed under a live wind-up (a cache force-push after a content edit)
+			cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+			return;
+		}
+
+		// 5b. The silence re-asked where a cast is spent (spells.md 4.50 item 19), since an arm has no expiry. It
+		//     refuses the click and holds the arm (4.35a2), answering status_forbids; the gates feed the roll too.
+		const status_gates gates = gates_of(session.statuses);
+		if (gates.blocks_cast)
+		{
+			log::debug("release refused: player {} is silenced by a status - '{}' held armed, nothing spent",
+			           session.entity.id(), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+			return;
+		}
+
+		// Safe attack mode, sampled at the release (the cast's swing; spells.md 4.58) and snapshot onto the cast.
+		const bool safe_attack = request.safe_attack != 0;
+
+		// 6. The aim: an in-bounds tile within range - deliberately not walkable (user, 2026-09-06): a spell may
+		//    land on water or a wall.
+		int aim_x = static_cast<int>(request.tile_x);
+		int aim_y = static_cast<int>(request.tile_y);
+		// An entity only chooses a tile (spells.md 4.56): the server resolves the id to its own tile. An unknown
+		// id refuses an entity-aimed spell but falls back to the sent tile for a ground-aimed one.
+		const bool entity_aimed = spell->target_kind == static_cast<int>(game::spell_target::entity);
+		client_session* target_player = nullptr;
+		npc* target_npc = nullptr;
+		// The id that resolved, re-read by the one-tile tolerance; 0 once the aim fell back to the tile.
+		std::uint32_t aimed_entity_id = 0;
+		if (request.target_id != 0)
+		{
+			const bool aimed_at_self = request.target_id == session.entity.id();
+			target_npc = find_npc(request.target_id);
+			if (target_npc == nullptr && !aimed_at_self)
+			{
+				target_player = find_session(request.target_id);
+			}
+			if (target_npc != nullptr)
+			{
+				aim_x = target_npc->entity.tile_x();
+				aim_y = target_npc->entity.tile_y();
+				aimed_entity_id = request.target_id;
+			}
+			else if (target_player != nullptr)
+			{
+				aim_x = target_player->entity.tile_x();
+				aim_y = target_player->entity.tile_y();
+				aimed_entity_id = request.target_id;
+			}
+			else if (aimed_at_self)
+			{
+				// The caster's own id, resolved to their real tile; kept out of target_player so the permission
+				// gate never asks about ourselves.
+				aim_x = session.entity.tile_x();
+				aim_y = session.entity.tile_y();
+				aimed_entity_id = request.target_id;
+			}
+			else if (entity_aimed)
+			{
+				// Each refusal logs itself; the arm is still held.
+				log::debug("release refused: player {} aimed at unknown entity {}", session.entity.id(),
+				           request.target_id);
+				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+				return;
+			}
+			else
+			{
+				log::debug("release: player {} named unknown entity {} aiming '{}' - ground-aimed, so the cast "
+				           "falls back to the sent tile ({}, {})",
+				           session.entity.id(), request.target_id, spell->spell_name, aim_x, aim_y);
+			}
+		}
+		if (spell->target_kind == static_cast<int>(game::spell_target::self))
+		{
+			aim_x = session.entity.tile_x();
+			aim_y = session.entity.tile_y();
+		}
+		const game::map_data* map = m_maps.map_of(session.map_id);
+		if (map == nullptr)
+		{
+			log::debug("release refused: player {} is on unknown map '{}'", session.entity.id(),
+			           m_maps.label_of(session.map_id));
+			return; // a server-side state fault; nothing the player did
+		}
+		// Range first, so an out-of-range aim always answers out_of_range.
+		const int aim_reach =
+			game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), aim_x, aim_y);
+		if (aim_reach > spell->cast_range_tiles)
+		{
+			log::debug("release refused: player {} aimed '{}' at ({}, {}) - {} tiles away, range {}",
+			           session.entity.id(), spell->spell_name, aim_x, aim_y, aim_reach,
+			           spell->cast_range_tiles);
+			send_action_notice(session, hb::shared::net::notice_code::out_of_range);
+			return;
+		}
+		if (!map->in_bounds(aim_x, aim_y))
+		{
+			log::debug("release refused: player {} aimed '{}' off the map at ({}, {})", session.entity.id(),
+			           spell->spell_name, aim_x, aim_y);
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+
+		// 7. ZONE, at the action gate where the actor is known (spells.md 4.31); creatures are never zone-gated.
+		//    castable_in_no_damage_zone exempts a spell (spells.md 4.57): the zone stops damage, not offence.
+		{
+			const bool zone_forbids =
+				!m_maps.damage_allowed(session.map_id) ||
+				map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
+				map->is_nodamage(aim_x, aim_y);
+			if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
+			{
+				log::debug("release refused: player {} - no-damage zone (map '{}' allows {}, caster tile {}, "
+				           "aim tile {}, castable_in_no_damage_zone {})",
+				           session.entity.id(), m_maps.label_of(session.map_id),
+				           m_maps.damage_allowed(session.map_id) ? 1 : 0,
+				           map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ? "nodamage"
+				                                                                             : "ok",
+				           map->is_nodamage(aim_x, aim_y) ? "nodamage" : "ok",
+				           spell->castable_in_no_damage_zone ? 1 : 0);
+				send_action_notice(session, hb::shared::net::notice_code::magic_forbidden);
+				return;
+			}
+		}
+
+		// 7b. A field spell is not castable in safe attack mode (user rule, 2026-09-07): a placed field burns
+		//     everyone, its caster included, so it cannot keep safe mode's promise. Keyed on the outcome kind.
+		if (safe_attack && spell_places_a_field(*spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - it places a ground field and safe attack "
+			           "mode is on",
+			           session.entity.id(), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::safe_mode_forbids);
+			return;
+		}
+
+		// 8. Permission, for an entity-aimed spell's named target only (melee's pair); a ground spell's aim names
+		//    a tile, and its victims are judged at the beat.
+		if (entity_aimed && spell->category == static_cast<int>(game::spell_category::offensive) &&
+		    (target_player != nullptr || target_npc != nullptr))
+		{
+			const game::attack_permission permission = game::attack_permission_of(
+				game::identity_of_player(session.entity),
+				target_player != nullptr ? game::identity_of_player(target_player->entity)
+				                         : game::identity_of_creature(target_npc->entity),
+				m_combat.pvp);
+			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
+			// target (spells.md 4.58), outright like melee, holding the arm.
+			if (permission == game::attack_permission::forbidden ||
+			    (permission == game::attack_permission::needs_force &&
+			     (safe_attack || !spell->can_target_friendly)))
+			{
+				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
+				           "(safe_attack {}, can_target_friendly {})",
+				           session.entity.id(), spell->spell_name, target_player != nullptr ? "player" : "npc",
+				           request.target_id, attack_permission_name(permission), safe_attack ? 1 : 0,
+				           spell->can_target_friendly ? 1 : 0);
+				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+				return;
+			}
+		}
+
+		// 8b. Bag slots for grants to the caster, judged before the cost; a roll group counts its heaviest member.
+		//     apply_spell_beat re-checks what this cannot see.
+		{
+			const int slots_wanted = self_grant_slots_wanted(session, *spell);
+			const int slots_used = bag_slots_used(session);
+			if (slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
+			{
+				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s) and the cast "
+				           "would take {} more",
+				           session.entity.id(), spell->spell_name, slots_used, m_ground.inventory_item_max,
+				           slots_wanted);
+				send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+				return;
+			}
+		}
+
+		// 8c. One ward at a time (spells.md 4.46): refused, not replaced, before anything is spent (1999 charged
+		//     the mana first, Game.cpp:19327).
+		{
+			std::string blocked_by;
+			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, now, blocked_by))
+			{
+				log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
+				           spell->spell_name, blocked_by);
+				send_action_notice(session, hb::shared::net::notice_code::already_protected);
+				return;
+			}
+		}
+
+		// 8d. No free tile for a summon (user, 2026-09-08): refused before the cost; summon_creature re-checks.
+		//     no_valid_target is the nearest existing code (a dedicated one is a wire change).
+		if (summon_placement_blocked(session, *spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - no free tile within {} of ({}, {})",
+			           session.entity.id(), spell->spell_name, m_combat.spells.summon_placement_radius_tiles,
+			           session.entity.tile_x(), session.entity.tile_y());
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+
+		// No concealment break here, deliberately: it moved to the wind-up (handle_spell_arm).
+
+		// 9. The success roll, the one gate that spends the cast. It lives here, at the target click, never in the
+		//    wind-up. A fizzle costs no mana (1999); none can happen yet (spell_success_chance), and no status
+		//    shifts the roll since legacy world 0106.
+		const int success_chance = spell_success_chance(session.stats.intelligence);
+		if (m_roll.range(1, spell_success_max_pct) > success_chance)
+		{
+			log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",
+			           session.entity.id(), spell->spell_name, success_chance);
+			cancel_cast(session, hb::shared::net::notice_code::cast_failed, now);
+			return;
+		}
+
+		// Every gate passed; the cast resolves at the wind-up fixed at arm time, never as fast as the player clicks.
+		session.cast_released = true;
+		// The resolved id, not the requested one.
+		session.cast_target_id = aimed_entity_id;
+		session.cast_tile_x = aim_x;
+		session.cast_tile_y = aim_y;
+		// The safe mode it was released under, carried rather than re-read a wind-up later.
+		session.cast_safe_attack = safe_attack;
+		// Face the aim (a self-cast keeps its facing).
+		if (aim_x != session.entity.tile_x() || aim_y != session.entity.tile_y())
+		{
+			session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
+				aim_x - session.entity.tile_x(), aim_y - session.entity.tile_y())));
+		}
+		log::debug("cast released: player {} aimed '{}' at ({}, {}) via {}, resolving in {} ms",
+		           session.entity.id(), spell->spell_name, aim_x, aim_y,
+		           aimed_entity_id != 0 ? std::format("entity {}", aimed_entity_id)
+		                                : std::format("the sent tile ({}, {})", static_cast<int>(request.tile_x),
+		                                              static_cast<int>(request.tile_y)),
+		           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * units::milliseconds_per_second));
+	}
+
+	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&,
+	                                        double now)
+	{
+		cancel_cast(session, std::nullopt, now);
+	}
+
+	bool world_runtime::end_cast(client_session& session, double now)
+	{
+		if (!session.cast_armed)
+		{
+			return false;
+		}
+		session.cast_armed = false;
+		session.cast_released = false;
+		session.cast_spell_id = 0;
+		session.cast_target_id = 0;
+		session.cast_id = 0;
+		// Any cancel, by any route, starts the post-action move hold (HB-0354).
+		hold_movement_after(session, now);
+		return true;
+	}
+
+	void world_runtime::cancel_cast(client_session& session,
+	                                std::optional<hb::shared::net::notice_code> reason, double now)
+	{
+		if (!end_cast(session, now))
+		{
+			return;
+		}
+		if (!session.entered)
+		{
+			return;
+		}
+		// The retraction, on every route (spells.md 4.35e), to the begin's audience including the caster.
+		hb::shared::net::spell_cast_cancelled cancelled;
+		cancelled.caster_id = session.entity.id();
+		broadcast_to_observers_of(session.entity.id(), cancelled.serialize(), true);
+		// A player-caused cancel is silent; a world-caused one (death, a warp) explains itself.
+		if (reason.has_value())
+		{
+			send_action_notice(session, *reason);
+		}
+	}
+
+	void world_runtime::resolve_pending_casts(double now)
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || !session.cast_armed)
+			{
+				continue;
+			}
+			// An unreleased arm has no expiry (spells.md 4.35a): every exit is under the player's hand.
+			if (!session.cast_released)
+			{
+				continue;
+			}
+			// RELEASED, but the wind-up may still be running: a release that beat it waits out the remainder.
+			if (now < session.cast_resolve_seconds)
+			{
+				continue;
+			}
+			const spell_definition* spell = m_spells.definition_of(session.cast_spell_id);
+			if (spell == nullptr)
+			{
+				// the catalog changed under a live wind-up (a cache force-push after a content edit)
+				cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+				continue;
+			}
+			session.cast_armed = false;
+			session.cast_released = false;
+			// Resolved at this poll, the moment spell_cast_resolved goes out: the hold's cast anchor (HB-0354).
+			hold_movement_after(session, now);
+			resolve_spell_cast(session, *spell, now);
+		}
+		// Then drain the scheduled beats (spells.md 4.4a), on the same poll so t = 0 beats land this pass.
+		advance_pending_casts(now);
+	}
+
+	void world_runtime::advance_pending_casts(double now)
+	{
+		// Indexed, not ranged: an index survives a reallocation where a reference would not.
+		for (std::size_t index = 0; index < m_pending_casts.size(); ++index)
+		{
+			pending_cast& pending = m_pending_casts[index];
+			while (!pending.abandoned && pending.next < pending.applications.size())
+			{
+				const scheduled_application& application = pending.applications[pending.next];
+				if (now < pending.started_at + application.offset_ms / units::milliseconds_per_second)
+				{
+					break; // sorted by offset, so the first one that is not due ends the drain
+				}
+				// The caster is found by id per beat, never held: dead or warped, the beats land on the cast's map;
+				// gone, the rest is abandoned, since a null caster cannot be branded for a kill.
+				client_session* caster = find_session(pending.caster_id);
+				if (caster == nullptr)
+				{
+					pending.abandoned = true;
+					break;
+				}
+				apply_spell_beat(pending, application, *caster, now);
+				++pending.next;
+			}
+		}
+
+		// The record, one line per retiring cast: sweep, off-map, cap truncation, and every victim's outcome.
+		for (const pending_cast& pending : m_pending_casts)
+		{
+			if (!pending.abandoned && pending.next < pending.applications.size())
+			{
+				continue;
+			}
+			// Walk-outs: anchored at the resolve but never reached (4.4a), stated rather than inferred.
+			std::string walked_out;
+			for (const std::uint32_t anchored_id : pending.anchored)
+			{
+				if (pending.found.contains(anchored_id))
+				{
+					continue;
+				}
+				walked_out += walked_out.empty() ? std::format("{}", anchored_id) : std::format(",{}", anchored_id);
+			}
+			log::debug("spell resolve: caster {} '{}' cast {} {}{} | victims: {}{}{}", pending.caster_id,
+			           pending.spell.spell_name, pending.cast_id, pending.schedule_note,
+			           pending.abandoned
+			               ? std::format(" | ABANDONED after {}/{} (caster gone)", pending.next,
+			                             pending.applications.size())
+			               : std::string(),
+			           pending.victim_notes.empty() ? std::string("none") : pending.victim_notes,
+			           pending.victim_notes_dropped > 0
+			               ? std::format(" (+{} more not shown)", pending.victim_notes_dropped)
+			               : std::string(),
+			           walked_out.empty() ? std::string()
+			                              : std::format(" | WALKED-OUT (anchored, never reached): {}", walked_out));
+		}
+		std::erase_if(m_pending_casts, [](const pending_cast& pending)
+		              { return pending.abandoned || pending.next >= pending.applications.size(); });
+	}
+} // namespace hb::server

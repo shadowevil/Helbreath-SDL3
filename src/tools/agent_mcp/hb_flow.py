@@ -42,6 +42,12 @@ from hb_driver import world  # noqa: E402
 bridge.agent_mcp.log = lambda message: None
 
 
+def repo_path(value):
+	"""A path argument as an absolute path: a relative one is resolved against the repo root (not the
+	cwd), so `working/.claude-working/x/backup` works from anywhere."""
+	return value if os.path.isabs(value) else os.path.normpath(os.path.join(common.repo_root, value))
+
+
 def _session(args):
 	return bridge.session.connect(args.port, args.host, timeout_s=args.connect_timeout)
 
@@ -49,26 +55,18 @@ def _session(args):
 def _proof_around(args, action):
 	"""Run `action(sess)` with a world-log watch marked first; when --proof-file is given, wait for the
 	character's logout save and write the proof there."""
-	watch = server_logs.log_watch(common.world_log_path) if args.proof_file else None
-	with _session(args) as sess:
-		result = action(sess)
-	if args.proof_file:
-		if not args.name:
-			raise common.flow_error("--proof-file needs --name (the character logging out)")
-		common.require_scratch_path(args.proof_file, "proof file")
-		row = player_db.character_row(player_db.db_connection(args.db_config), args.name)
-		if row is None:
-			raise common.flow_error("no character {!r} in hb_player".format(args.name))
-		proof = server_logs.wait_logout_saved(watch, row["id"], args.save_timeout)
-		common.write_json_file(args.proof_file, proof)
-		result["logout_proof"] = proof
-	return result
+	def run():
+		with _session(args) as sess:
+			return action(sess)
+	return player_db.logout_proof_around(run, args.proof_file, args.name, args.save_timeout, args.db_config)
 
 
 # --- one function per flow -------------------------------------------------------------------------
 
 def run_launch(args):
+	# both checked BEFORE anything launches: a bad --pid-file used to fail only after the client was up
 	common.require_scratch_path(args.backup_dir, "--backup-dir")
+	common.require_scratch_path(args.pid_file, "--pid-file")
 	guard = client_files.client_files_guard(client_files.default_client_files(), args.backup_dir)
 	hashes = guard.save()
 	process = client_process.client_process(args.port, exe=args.exe, start_screen=args.start_screen,
@@ -83,7 +81,7 @@ def run_launch(args):
 		process.restore_window()
 		mute = None
 		if args.mute != "none":
-			mute = flows.set_master_mute(sess, True, client_json=client_json)
+			mute = flows.prove_launch_mute(sess, args.mute, client_json)
 		ping = sess.ping()
 		sess.close()
 	except Exception:
@@ -223,12 +221,18 @@ def run_player_tile(args):
 
 def run_step(args):
 	with _session(args) as sess:
-		return world.step(sess, args.dir, arrive=not args.no_arrive)
+		fallback = False if args.no_walk_fallback else (True if args.walk_fallback else None)
+		return world.step(sess, args.dir, arrive=not args.no_arrive, walk_fallback=fallback)
 
 
 def run_click_tile(args):
 	with _session(args) as sess:
 		return world.click_tile(sess, (args.x, args.y), arrive=not args.no_arrive)
+
+
+def run_walk_to(args):
+	with _session(args) as sess:
+		return world.walk_to(sess, (args.x, args.y), arrive=not args.no_arrive)
 
 
 def run_time_entry(args):
@@ -257,14 +261,16 @@ def build_parser():
 		return sub
 
 	def add_proof(sub):
-		sub.add_argument("--proof-file", help="write the logout-save proof here (under working/); needs --name")
+		sub.add_argument("--proof-file", type=repo_path, help="write the logout-save proof here (under working/); needs --name")
 		sub.add_argument("--name", help="the character that is logging out (for --proof-file)")
 		sub.add_argument("--save-timeout", type=float, default=server_logs.logout_save_wait_s)
 		sub.add_argument("--db-config", default=None, help="json with the database block (default worldserver.json)")
 
 	sub = add("launch", run_launch, "launch a debug client (existing exe path), wait for its bridge, mute it")
-	sub.add_argument("--pid-file", required=True, help="append 'pid port' here (under working/)")
-	sub.add_argument("--backup-dir", required=True, help="byte copies of client.json etc. (under working/)")
+	sub.add_argument("--pid-file", required=True, type=repo_path,
+	                 help="append 'pid port' here (under working/; relative = from the repo root)")
+	sub.add_argument("--backup-dir", required=True, type=repo_path,
+	                 help="byte copies of client.json etc. (under working/; relative = from the repo root)")
 	sub.add_argument("--exe", help="client exe (default: bin/client/client.exe if Debug, else the Debug build)")
 	sub.add_argument("--start-screen", default=client_process.default_start_screen)
 	sub.add_argument("--mute", choices=("config", "bridge", "none"), default="config",
@@ -273,24 +279,24 @@ def build_parser():
 
 	sub = add("stop", run_stop, "stop PIDs this tooling launched (from the pid file) and restore client files",
 	          bridge_port=False)
-	sub.add_argument("--pid-file", required=True)
+	sub.add_argument("--pid-file", required=True, type=repo_path)
 	sub.add_argument("--pid", type=int, help="only this one (default: every pid in the file)")
-	sub.add_argument("--backup-dir", help="restore client.json etc. from this launch backup and verify")
+	sub.add_argument("--backup-dir", type=repo_path, help="restore client.json etc. from this launch backup and verify")
 
 	sub = add("restore-client-files", run_restore_client_files, "restore client.json etc. from a backup dir",
 	          bridge_port=False)
-	sub.add_argument("--backup-dir", required=True)
+	sub.add_argument("--backup-dir", required=True, type=repo_path)
 
 	sub = add("identity-new", run_identity_new, "generate a throwaway account/password/characters file",
 	          bridge_port=False)
-	sub.add_argument("--file", required=True)
+	sub.add_argument("--file", required=True, type=repo_path)
 	sub.add_argument("--account-prefix", default=identity.default_account_prefix)
 	sub.add_argument("--character-prefix", default=identity.default_character_prefix)
 	sub.add_argument("--characters", type=int, default=1)
 	sub.add_argument("--email", default="")
 	for name, handler, text in (("identity-show", run_identity_show, "print an identity (password masked)"),
 	                            ("identity-delete", run_identity_delete, "delete an identity file")):
-		add(name, handler, text, bridge_port=False).add_argument("--file", required=True)
+		add(name, handler, text, bridge_port=False).add_argument("--file", required=True, type=repo_path)
 
 	add("state", run_state, "get_state")
 	add("widgets", run_widgets, "the widgets on screen")
@@ -304,17 +310,17 @@ def build_parser():
 	sub.add_argument("--after-seq", type=int, default=0)
 	sub.add_argument("--channels", nargs="*")
 	add("main-menu", run_main_menu, "walk back to the main menu from anywhere")
-	for name, handler, text in (("mute", run_mute, "Settings > Master muted (front-end Settings screen)"),
-	                            ("unmute", run_unmute, "Settings > Master playing")):
+	for name, handler, text in (("mute", run_mute, "master muted: the Settings tick on the main menu, set_audio when logged in"),
+	                            ("unmute", run_unmute, "master playing (same routes as mute)")):
 		sub = add(name, handler, text)
 		sub.add_argument("--client-json", default=os.path.join(common.client_dir, common.client_json_name))
-		sub.add_argument("--leave-session", action="store_true", help="log out first if in the world")
+		sub.add_argument("--leave-session", action="store_true", help="use the Settings screen even when logged in: log out first (default: set_audio, no logout)")
 
 	for name, handler, text in (("create-account", run_create_account, "New Account page"),
 	                            ("login", run_login, "log in (main menu or login screen)")):
-		add(name, handler, text).add_argument("--identity", required=True)
+		add(name, handler, text).add_argument("--identity", required=True, type=repo_path)
 	sub = add("create-character", run_create_character, "create a character on the logged-in account")
-	sub.add_argument("--identity", required=True)
+	sub.add_argument("--identity", required=True, type=repo_path)
 	sub.add_argument("--name")
 	sub.add_argument("--preset", help="archetype label (e.g. Warrior) or index")
 	sub.add_argument("--appearance", help='JSON, e.g. {"gender": 1, "hair_style": 2}')
@@ -325,14 +331,16 @@ def build_parser():
 	                            ("quit", run_quit, "main menu > Exit")):
 		add_proof(add(name, handler, text))
 	sub = add("delete-character", run_delete_character, "delete a character this tooling created")
-	sub.add_argument("--identity", required=True)
+	sub.add_argument("--identity", required=True, type=repo_path)
 	sub.add_argument("--name", required=True)
 
 	sub = add("position-read", run_position_read, "hb_player character_position", bridge_port=False)
 	sub.add_argument("--name", required=True)
 	sub.add_argument("--db-config", default=None)
 	sub = add("position-write", run_position_write, "guarded character_position write (test.md)", bridge_port=False)
-	for flag in ("--identity", "--name", "--map", "--proof-file"):
+	sub.add_argument("--identity", required=True, type=repo_path)
+	sub.add_argument("--proof-file", required=True, type=repo_path)
+	for flag in ("--name", "--map"):
 		sub.add_argument(flag, required=True)
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)
@@ -345,7 +353,16 @@ def build_parser():
 	sub = add("step", run_step, "one tile: n ne e se s sw w nw")
 	sub.add_argument("--dir", required=True, choices=sorted(world.directions))
 	sub.add_argument("--no-arrive", action="store_true")
+	sub.add_argument("--no-walk-fallback", action="store_true",
+	                 help="never walk (walk_to) instead of clicking: fail even for the tile north of you")
+	sub.add_argument("--walk-fallback", action="store_true",
+	                 help="walk (walk_to) whenever no click can reach the tile; by default only the click-on-self "
+	                      "box (the tile north of you) does")
 	sub = add("click-tile", run_click_tile, "click-to-move to a visible tile")
+	sub.add_argument("--x", type=int, required=True)
+	sub.add_argument("--y", type=int, required=True)
+	sub.add_argument("--no-arrive", action="store_true")
+	sub = add("walk-to", run_walk_to, "walk to a map tile by the client's own pathing (no pixel; any tile)")
 	sub.add_argument("--x", type=int, required=True)
 	sub.add_argument("--y", type=int, required=True)
 	sub.add_argument("--no-arrive", action="store_true")

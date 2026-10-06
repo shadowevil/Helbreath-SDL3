@@ -3,6 +3,7 @@
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
+#include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "dialog.h"
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
@@ -20,7 +21,7 @@
 #include "minimap.h"
 #include "npc_dialogue_bar.h"
 #include "portrait.h"
-#include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::on_say
+#include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
 #include "screen.h"
 #include "shadow.h"
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
@@ -28,6 +29,7 @@
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
+#include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
 #include "weather.h"
@@ -52,6 +54,7 @@
 #include <map>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -218,8 +221,15 @@ namespace hb::client
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		// Agent-bridge widgets: in handle_event's click order, HUD rects mapped through hud_scale_rect.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
+		// Agent-bridge state: the map, sky clock, weather, spawned flag and open windows.
+		[[nodiscard]] std::string agent_state() override;
+		// Agent-bridge click routing: what a click reaches first, in handle_event's order.
+		[[nodiscard]] agent_front agent_front_at(int logical_x, int logical_y) override;
 		// Agent-bridge pivot reload: the object art rects and walk-behind columns are re-measured on next sight.
 		void agent_pivots_reloaded() override;
+		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
+		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                               std::string& error) override;
 #endif
 
 	private:
@@ -242,7 +252,6 @@ namespace hb::client
 		static constexpr int ui_view_height = 480; // the UI view is always 480 tall (renderer: ui_width() x 480)
 
 		// creature name labels + floating damage numbers (combat feedback overlay)
-		static constexpr color creature_name_color{226, 226, 210, 255};
 		// near-opaque black so the label reads over any background
 		static constexpr color creature_name_shadow{0, 0, 0, 240};
 		// gap from the feet down to the nameplate (drawn below the entity)
@@ -485,7 +494,8 @@ namespace hb::client
 		// A damage readout's rise at `age`; shared by the draw and the slot search so the two cannot disagree.
 		[[nodiscard]] static double damage_number_rise_at(double age);
 
-		// What a floating figure says; shared by the draw and the side-column measure. Combat notation, not lang.
+		// What a floating figure says; shared by the draw and the side-column measure. Damage reads lang.json's
+		// world.damage_readout ("-12 pts", user ruling 2026-10-06); a heal is the bare "+12".
 		[[nodiscard]] static std::string damage_readout_text(int amount, bool is_heal);
 
 		// teleport fade transition: fade to black, switch maps at full black, fade back in (0.20s total,
@@ -613,6 +623,8 @@ namespace hb::client
 		static constexpr int walk_behind_subject_half_width = 3 * tile_pixels;
 		static constexpr int walk_behind_subject_height = 6 * tile_pixels;
 		static constexpr int walk_behind_subject_depth = tile_pixels; // below the foot point
+		// HB-0355: the tile columns either side of a character its art can reach - the subject box's half width
+		static constexpr int walk_behind_subject_reach_tiles = walk_behind_subject_half_width / tile_pixels;
 
 		// HB-0342 see-through bubble, an oval (user, 2026-10-04): whole fade out to 32 px past the model, then a gentle
 		// ease out over the feather beyond it. Art px, so it scales with the zoom like the art does.
@@ -703,9 +715,7 @@ namespace hb::client
 		// Normalised to the emitter's pool centre, so only shape, distance and intensity decide it.
 		static constexpr double lamp_shadow_authority = 1.0;
 
-		// "Throws everywhere": the cone angle of a fitting with no projection cone.
-		static constexpr double full_circle_degrees = 360.0;
-		static constexpr double half_circle_degrees = 180.0; // pi radians
+		// "Throws everywhere" is a cone of full_circle_degrees (angles.h): a fitting with no projection cone.
 		// The narrowest cone edge a claim ramps over, which keeps that ramp's divisor off zero.
 		static constexpr double min_cone_edge_radians = 1e-6;
 
@@ -892,6 +902,34 @@ namespace hb::client
 		private:
 			const hb::shared::game::map_data& m_map;
 			const std::unordered_set<std::uint32_t>& m_occupied;
+		};
+
+		// Click-to-move walkability (HB-0348): a teleport tile is a wall unless it is in the goal's own cluster, since
+		// stepping on one always warps. Wraps the map's own passability; the shared pathfinder is untouched.
+		class teleport_avoiding_passability final : public hb::shared::game::passability
+		{
+		public:
+			teleport_avoiding_passability(const hb::shared::game::passability& inner,
+			                              const std::unordered_set<std::uint32_t>& teleports,
+			                              const std::unordered_set<std::uint32_t>& goal_cluster)
+				: m_inner(inner), m_teleports(teleports), m_goal_cluster(goal_cluster)
+			{
+			}
+
+			[[nodiscard]] bool is_walkable(int x, int y) const override
+			{
+				if (!m_inner.is_walkable(x, y))
+				{
+					return false;
+				}
+				const std::uint32_t key = pack_tile(x, y);
+				return !m_teleports.contains(key) || m_goal_cluster.contains(key);
+			}
+
+		private:
+			const hb::shared::game::passability& m_inner;
+			const std::unordered_set<std::uint32_t>& m_teleports;
+			const std::unordered_set<std::uint32_t>& m_goal_cluster;
 		};
 
 		// The AOI-streamed messages, buffered during a warp fade-out and replayed at the midpoint swap.
@@ -1127,9 +1165,23 @@ namespace hb::client
 		                                                 std::string_view& out_key);
 		// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 		void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+		// One effect layer's per-pixel lights (effect_player or spell_player): each lit sprite's lightmap at `tier`,
+		// depth-compared on the sprite's own row. The spill tier then draws the sprite additively over its lightmap
+		// so night cannot dim it; the core tier is the lightmap alone.
+		template <typename layer_player>
+		void draw_layer_lights(renderer& target, const layer_player& layer, effect_player::light_tier tier,
+		                       bool depth_lit_wanted, int depth_view_tile_y);
 		// Every gathered body's static electricity, after the light layer, through the frame's depth compare.
 		void draw_status_statics(renderer& target, double extra_seconds, bool depth_lit_wanted,
 		                         int depth_view_tile_y);
+		// HB-0365: a critical swing's attack_event starts its static at the blow's impact, hit or miss.
+		void start_critical_static(const hb::shared::net::attack_event& event, double impact_seconds);
+		// A streamed body's live foot and measured height, as the lightning-hit static reads them; false when gone.
+		[[nodiscard]] bool locate_critical_body(std::uint32_t id, double extra_seconds, critical_static::body& out);
+		// The strikes' feet follow their bodies while both are streamed, at the frame's interpolated instant.
+		void track_critical_statics(double extra_seconds);
+		// Every live strike's static, after the light layer, each arc cut at its own root's row.
+		void draw_critical_statics(renderer& target, bool depth_lit_wanted, int depth_view_tile_y);
 		// One entity's overlay fade on one layer (spells.md 4.47, 4.76): the highest-priority record on `layer`
 		// wins, and `level` eases toward it; on a dead body a departed status drops at once (4.79).
 		void advance_status_overlay(std::span<const hb::shared::net::active_status_entry> statuses,
@@ -1184,9 +1236,14 @@ namespace hb::client
 		void collect_walk_behind_occluders();
 		// The occluder stamp: every large object in view, its whole silhouette, each column at its own row.
 		void draw_world_occluders(renderer& target);
-		// Opens the column scope for one large object's silhouette; false = stamp its single row as before.
-		[[nodiscard]] bool begin_object_columns(renderer& target, const walk_behind_occluder& occluder,
-		                                        int view_tile_y);
+		// One large object's rows per tile column, in stamp units, for the column stamp and the smoke repaint. The
+		// span is m_column_rows: valid until the next call.
+		[[nodiscard]] column_depth_rows object_column_rows(const walk_behind_occluder& occluder, int view_tile_y);
+		// HB-0355: a large object's front row per world tile column - the one comparison the sort and the smoke share.
+		[[nodiscard]] static object_front_rows front_rows_of(const map_object& object, const object_depth_columns& columns);
+		// HB-0355: everything on a tile in front of a large object's column (the object sorts on its anchor row) moves
+		// to just after that object, so the walk-behind test decides it; run on the list before the sort.
+		static void raise_over_large_objects(std::vector<draw_item>& items);
 		// Opens the walk-behind test for a character whose art can meet a nearer column; false = draw as before.
 		// `item_index` is its slot in m_draw_items; `bubble` false keeps the old discard (the depth stamp).
 		[[nodiscard]] bool begin_subject_walk_behind(renderer& target, const world_point& foot, int view_tile_y,
@@ -1355,6 +1412,9 @@ namespace hb::client
 		// Settings System-tab actions: revive at home, or return to character select (still signed in).
 		void revive_character();
 		void switch_character();
+		// Copies what the world has told this session - map, level, worn gear - into the login list's summary of the
+		// character, so character select and its Start prefetch read the current state, not login's (HB-0178).
+		void refresh_character_summary();
 		// Local death: start the dying animation, freeze input, and drop any in-flight move/attack/pickup so the
 		// player holds still until revive. Idempotent (guards on m_player_dead).
 		void mark_local_player_dead();
@@ -1395,7 +1455,13 @@ namespace hb::client
 		// facing paths); a no-op when the cursor is over the player's own tile.
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
+		// Teleports are routed around unless the goal is one (HB-0348); a goal only a teleport leads to is refused.
 		void issue_move_to(int tile_x, int tile_y);
+		// The teleport tiles 8-connected to `tile` (itself included), or empty when it is not a teleport: one
+		// cluster has one destination, so any of its tiles is the same warp.
+		[[nodiscard]] std::unordered_set<std::uint32_t> teleport_cluster_at(hb::shared::game::tile_coord tile) const;
+		// Drops the move intent of a refused click: nothing new is walked, and a step in flight settles at its tile.
+		void refuse_move(hb::shared::game::tile_coord goal);
 
 		// --- ILLUSION (spells.md 4.50 items 25-28): both halves read the local player's own statuses ---
 		// Is a status carrying `flag` live on the local player? An unresolved status contributes nothing.
@@ -1445,6 +1511,14 @@ namespace hb::client
 		// Reset the session-only dev view-state and run latch on a fresh enter; the perf overlay persists.
 		void reset_session_view_state();
 
+		// The teleport smoke (HB-0348): rebuilds its field when the teleport set changed, then advances its clocks.
+		void update_teleport_smoke(renderer& target, double frame_seconds);
+		// The smoke's mask from the occluder stamp this frame (HB-0355); false = no stamp, so it draws unmasked.
+		[[nodiscard]] bool teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const;
+		// The smoke of the tiles on or in front of one large object's anchor row, over that object's own art (HB-0355):
+		// the drawn smoke straight after the object, or its light in the light layer.
+		void draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder, bool light_layer);
+
 #ifdef DEF_CLAUDE_TESTING
 		// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
 		// stands on, so seamless ground can be checked for alignment. Toggled with the 'g' key.
@@ -1478,6 +1552,8 @@ namespace hb::client
 		void journal_entity_hp(std::uint32_t object_id, int hp, int max_hp);
 		// A streamed entity left: `retired` (a corpse fading out) or `out_of_view`.
 		void journal_entity_left(std::uint32_t object_id, std::string_view reason);
+		// The map swap just applied, from `from` to m_map_name at (x, y): `reason` is `entry` or `warp`.
+		void journal_map_changed(std::string_view from, int x, int y, std::string_view reason);
 		// A wind-up began, ours or a remote caster's, for the server's cast_ms.
 		void journal_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
 		void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
@@ -1590,7 +1666,7 @@ namespace hb::client
 		static constexpr int placeholder_attack_swing_ms = 600;
 		static constexpr int placeholder_defense_k = 60;
 		static constexpr int placeholder_defense_cap_per_mille = 800;
-		static constexpr int placeholder_crit_attack_range = 2;
+		static constexpr int placeholder_crit_attack_range = 3;
 		struct stat_state
 		{
 			std::array<int, hb::shared::net::character_stat_count> attributes{}; // str, vit, dex, int, mag, spi, agi
@@ -1645,6 +1721,8 @@ namespace hb::client
 		std::array<float, column_depth_max_columns> m_column_rows{};
 		// the occluder stamp was drawn this frame, so characters may be tested against it
 		bool m_walk_behind_live = false;
+		// HB-0355: the smoke's ground pass was tested this frame, so each large object repaints it over its own art
+		bool m_teleport_smoke_tested = false;
 
 		// HB-0342: the local player's last drawn box (relative to its foot) and the box the bubble eases toward it
 		bubble_extent m_bubble_measured{};
@@ -1696,6 +1774,8 @@ namespace hb::client
 #endif
 		// This map's teleport tiles as packed keys, streamed; the teleport decision is server-side.
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
+		// The smoke drawn over them (HB-0348); told whenever the set above changes.
+		teleport_smoke m_teleport_smoke;
 
 		// Ground items keyed by ground instance id; only the top of a tile's stack is drawn and picked.
 		std::unordered_map<std::uint32_t, ground_item> m_ground_items;
@@ -1762,6 +1842,7 @@ namespace hb::client
 		// The bag and equipped items, rebuilt wholesale from each inventory_update.
 		std::vector<panel_item> m_owned_items;
 		std::vector<panel_item> m_equipped_items;
+		bool m_inventory_received = false; // an inventory_update has landed, so m_equipped_items is the real worn set
 		// Run = shift or the Ctrl+R toggle, read only at step start.
 		// Flips each running step so the dust alternates sides.
 		bool m_run_dust_left_foot = false;
@@ -1866,6 +1947,21 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<dialog> make_mailbox_dialog();
 		// the object being walked to for a click-to-use (0 = none); cleared by any other world click
 		std::uint32_t m_pending_object_use_id = 0;
+		// The one writer of m_pending_object_use_id; `reason` says why it changed (journalled in testing builds).
+		void set_pending_object_use(std::uint32_t object_id, std::string_view reason);
+		// set_pending_object_use's reasons: why a walk-to-use started, was spent or was dropped
+		static constexpr std::string_view pending_use_walk_in = "walk_in";             // out of range: walking in
+		static constexpr std::string_view pending_use_consumed = "consumed";           // arrived: the request is sent
+		static constexpr std::string_view pending_use_used_in_range = "used_in_range"; // a use that needed no walk
+		static constexpr std::string_view pending_use_out_of_reach = "out_of_reach";   // the walk ended short
+		static constexpr std::string_view pending_use_object_gone = "object_gone";     // streamed out or unusable
+		static constexpr std::string_view pending_use_object_vanished = "object_vanished";
+		static constexpr std::string_view pending_use_map_left = "map_left";
+		static constexpr std::string_view pending_use_attack = "attack";
+		static constexpr std::string_view pending_use_talk = "talk";
+		static constexpr std::string_view pending_use_dead = "dead";
+		static constexpr std::string_view pending_use_ground_click = "ground_click";
+		static constexpr std::string_view pending_use_walk_to = "walk_to"; // the bridge's walk_to order
 		// the object whose window is open (0 = none): set by object_dialog_open, cleared by object_dialog_end
 		std::uint32_t m_object_window_id = 0;
 #ifdef DEF_CLAUDE_TESTING
@@ -1878,7 +1974,7 @@ namespace hb::client
 #endif
 
 		// --- chat (chat_system.md, phases 3 + 4) ---
-		// The faction log and input line; say lines go straight to m_say via on_say.
+		// The faction log and input line; say lines go straight to m_say via m_on_say.
 		chat_overlay m_chat{m_context};
 		void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
 		// --- say bubbles (chat_system.md, phase 5) ---
@@ -2107,6 +2203,8 @@ namespace hb::client
 		std::vector<status_static_draw> m_status_statics;
 		// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
 		static_electricity m_static_electricity;
+		// The static along critical strikes' paths (HB-0365): its tuning, the strikes in flight and its own drawer.
+		critical_static m_critical_static;
 		// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 		// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 		double m_status_aura_seconds = 0.0;
@@ -2157,6 +2255,8 @@ namespace hb::client
 			float scale_x = 1.0f; // the background's actual per-axis scale (dest size / 640 x 82)
 			float scale_y = 1.0f;
 		};
+		// The Action-bar size setting, capped so the scaled bar never runs past the window's width (HB-0299).
+		[[nodiscard]] float fitted_action_bar_scale() const;
 		[[nodiscard]] hud_transform hud_bg_transform() const;
 		// Map a HUD-local rect to its on-screen rect. The transform is frame-constant, so the render path
 		// computes it ONCE and passes it to the overload; the plain wrapper recomputes it for one-off callers.
@@ -2165,6 +2265,8 @@ namespace hb::client
 		void hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const;
 		// The action bar's own press, offered before the dialog stack since it draws above normal windows.
 		bool handle_hud_press(const event& incoming);
+		// A button release ends that button's held state before any window can consume it (HB-0362).
+		void release_held_button(const event& incoming);
 
 		// How a HUD number sits in its anchor: right, centred, or badge-centred (differs by up to 1px).
 		enum class hud_number_align
@@ -2200,7 +2302,7 @@ namespace hb::client
 			double world_x = 0.0; // foot anchor in world pixels, fixed at spawn (the number rises from here)
 			double world_y = 0.0;
 			double age_seconds = 0.0;
-			bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
+			bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-N pts"
 			// Whether a spell made this readout (spell_id != 0); never the element, since 0 is Magic (4.73b).
 			bool from_spell = false;
 			// The spell's element, which tints the FIGURE when from_spell (ui_colors::element_color): a Blizzard
@@ -2241,6 +2343,41 @@ namespace hb::client
 		double m_player_flinch_seconds = 0.0;
 		// A local-only cast's hold: the caster stands still until it counts down. 0 = free to move.
 		double m_cast_lock_seconds = 0.0;
+
+		// --- movement input rules (HB-0354, user rules 2026-10-05) ---
+		// After a swing or a cast ends (resolved, or cancelled by any means) movement waits
+		// game::post_action_move_hold_seconds (shared/game/entity_action.h, the server's too); a button held through it
+		// then moves the player with no second click.
+		// consecutive staggered / action_recovery move rejects that re-path before the walk is given up (a refusal
+		// cannot loop)
+		static constexpr int max_timed_reject_retries = 3;
+		// what stops a move order or a step right now, in priority order; none = free to move
+		enum class move_gate : std::uint8_t
+		{
+			none,
+			cast,         // armed, winding up, or the aim is on the wire
+			swing,        // a swing animation is playing
+			hit_reaction, // the server's stagger or the visual hit flinch
+			hold,         // game::post_action_move_hold_seconds after a swing or a cast
+		};
+		[[nodiscard]] move_gate movement_gate() const;
+		[[nodiscard]] bool swing_playing() const;
+		[[nodiscard]] bool cast_in_progress() const { return has_cancellable_cast() || m_cast_lock_seconds > 0.0; }
+		// a surviving harmful hit on the local player: the server refuses steps for action_duration(hit) from it
+		void note_local_stagger();
+		// ages the hold and the stagger, and starts the hold on the falling edge of a swing or a cast
+		void update_move_hold(double step_seconds);
+		// the server's stagger window, timed from the hit packet (the visual flinch starts later, at the impact)
+		double m_server_stagger_seconds = 0.0;
+		double m_move_hold_seconds = 0.0;
+		move_gate m_last_action_gate = move_gate::none; // swing or cast on the previous update, for the edge
+		int m_timed_reject_retries = 0;
+#ifdef DEF_CLAUDE_TESTING
+		[[nodiscard]] static std::string_view move_gate_name(move_gate gate);
+		[[nodiscard]] double move_gate_remaining_seconds(move_gate gate) const;
+		// an ignored move order: state.player move_gated {reason, remaining_ms, source}
+		void journal_move_gated(move_gate gate, std::string_view source) const;
+#endif
 		// --- the wind-up (the server's, and the only one there is) ---
 		// The hb_world spell id behind the armed display id (0 = a local-only arm; nothing is sent).
 		std::uint16_t m_cast_spell_row_id = 0;
@@ -2278,6 +2415,9 @@ namespace hb::client
 
 		// The critical's reach in tiles, from world_rules.
 		int m_crit_attack_range = placeholder_crit_attack_range;
+		// One melee swing in seconds, from world_rules (a world-wide rule: every player swings at it); 0 until the
+		// first push, which leaves the default animation timing in place.
+		double m_attack_swing_seconds = 0.0;
 
 		// What an evaded blow was: attack_event hit attack_hit_evaded, or spell_hit result evaded.
 		enum class evade_source : std::uint8_t
@@ -2372,6 +2512,89 @@ namespace hb::client
 		std::string m_agent_preview_status_name;
 #endif
 		std::uint32_t m_player_statuses_revision = 0;
+#ifdef DEF_CLAUDE_TESTING
+		// true once the entered world has drawn a frame: get_state's `spawned`
+		bool m_agent_world_frame_drawn = false;
+		// world_ready has been journalled: once per in-world screen, at the end of the first drawn world frame
+		bool m_agent_world_ready_recorded = false;
+		// the front answer for a window (minimap, big_map, modal or plain window)
+		[[nodiscard]] static agent_front agent_front_of_window(const dialog& window);
+
+		// One point in the bridge's two click spaces: UI-logical, and the OUTPUT pixel (a screenshot pixel, the
+		// bridge's space:"window") that output_to_logical maps onto it.
+		struct agent_click_point
+		{
+			int logical_x = 0;
+			int logical_y = 0;
+			int window_x = 0;
+			int window_y = 0;
+		};
+		// An entity's click point as a click really resolves it, or why there is none.
+		struct agent_entity_aim
+		{
+			bool found = false;
+			agent_click_point point;  // the verified point, else the nearest-to-centre candidate tried
+			std::string blocked_by;   // off_screen, no_art, self, entity:<id>, or the owner a front surface names
+		};
+		// How many aim candidates an entity is tried at, spread from the silhouette's middle outward.
+		static constexpr std::size_t agent_aim_tries = 16;
+
+		// A world-VIEW pixel (the zoomed world the entities draw in) in the click spaces: pick_at's mapping undone.
+		[[nodiscard]] agent_click_point agent_point_from_view(int view_x, int view_y) const;
+		[[nodiscard]] bool agent_view_on_screen(int view_x, int view_y) const;
+		// Tries the entity's solid pixels through the bridge's own path (output pixel -> logical -> pick_at).
+		[[nodiscard]] agent_entity_aim agent_aim_at(std::uint32_t object_id, const remote_entity& remote);
+		// The entity kind a remote reports as (entity_kind): player, npc or creature.
+		[[nodiscard]] std::string_view agent_entity_kind(const remote_entity& remote) const;
+		// What a left click on a picked entity does: attack, talk, else what the ground click falls through to.
+		[[nodiscard]] std::string_view agent_click_action(const cursor_pick& hit, int logical_x, int logical_y);
+		// pointer_on_self's sprite box (one tile wide, 52 px up), corner to corner in the click spaces.
+		void agent_self_box(agent_click_point& top_left, agent_click_point& bottom_right) const;
+		[[nodiscard]] std::string agent_self_box_json() const;
+		// get_state's armed_spell: {id, name, display_id, state} for the armed spell, or null when none is armed
+		[[nodiscard]] std::string agent_armed_spell_json() const;
+
+		// The world commands, each answering a JSON object.
+		[[nodiscard]] std::string agent_entities(const agent_world_request& request);
+		[[nodiscard]] std::string agent_tile_to_screen(int tile_x, int tile_y);
+		[[nodiscard]] bool agent_walk_to(int tile_x, int tile_y, std::string& reply_json, std::string& error);
+		[[nodiscard]] std::string agent_set_time_of_day(std::optional<double> time01);
+
+		// WALK TRACKING (HB-0103): every move order journals walk_started, then exactly one walk_arrived or
+		// walk_stopped on state.player. A re-path to the same goal is the same walk.
+		struct agent_walk_track
+		{
+			bool active = false;
+			hb::shared::game::tile_coord goal{};
+			std::string map;            // the map the walk was ordered on
+			std::string_view stop_hint; // why the path was cleared, set where it is; empty = inferred
+		};
+		// What issue_move_to made of the last order, for walk_to's reply.
+		enum class agent_walk_outcome : std::uint8_t
+		{
+			none,    // an early return: dead, teleporting or casting
+			started, // a path was adopted
+			here,    // the goal is the player's own tile
+			refused, // only a teleport leads there (HB-0348)
+			no_path, // no step leads any nearer
+		};
+		// The source a walk_started names: an ordinary order (a click, an approach) or the bridge's walk_to.
+		static constexpr std::string_view agent_walk_source_order = "order";
+		static constexpr std::string_view agent_walk_source_bridge = "walk_to";
+		// Called where issue_move_to adopts a path: opens the walk, or continues it for the same goal.
+		void agent_walk_ordered();
+		// Remembers why the path was cleared, for the walk_stopped the watch then journals.
+		void agent_walk_hint(std::string_view reason);
+		// Journals the walk's end (`arrived` as walk_arrived, anything else as walk_stopped) and closes it.
+		void agent_walk_end(std::string_view reason);
+		// Per update: settles a walk whose path is spent and whose body has stopped.
+		void agent_walk_watch();
+		agent_walk_track m_agent_walk;
+		agent_walk_outcome m_agent_walk_outcome = agent_walk_outcome::none;
+		std::string_view m_agent_walk_source = agent_walk_source_order;
+		// set_time_of_day (HB-0319): the frozen sky t, or nullopt to follow the server's clock. Lighting only.
+		std::optional<double> m_agent_sky_time_override;
+#endif
 		// When the local player's last entity_status_effects arrived; every countdown is measured from it.
 		std::chrono::steady_clock::time_point m_player_statuses_received_at{};
 		// The icon row above the action bar, drawn from m_player_statuses. It lays out in HUD-LOCAL space and

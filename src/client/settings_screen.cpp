@@ -244,8 +244,8 @@ namespace hb::client
 		case setting_id::info_renderer:
 			return std::string(m_context.target.get_backend_name());
 		case setting_id::info_resolution:
-			return std::to_string(m_context.graphics.output_width) + " x " +
-			       std::to_string(m_context.graphics.output_height);
+			return std::vformat(lang::get("settings.value_resolution"),
+			                    std::make_format_args(m_context.graphics.output_width, m_context.graphics.output_height));
 		case setting_id::info_window:
 			return std::string(lang::get(m_context.graphics.mode == window_mode::windowed
 			                                 ? "settings.value_windowed"

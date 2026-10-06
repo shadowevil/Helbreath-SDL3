@@ -1,0 +1,446 @@
+#include "world_runtime.h"
+
+#include "shared/net/timing.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The world runtime's saves: players, stats, worn durability, creatures and the sky checkpoint.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	namespace unix_time = hb::shared::util;
+	namespace units = hb::shared::units;
+
+	std::size_t world_runtime::save_player(client_session& session)
+	{
+		if (!session.entered || session.character_id == 0)
+		{
+			return 0;
+		}
+		// Death is never persisted (user rule): a dead player saves the state they revive into, full hp at home.
+		std::int64_t save_map = session.map_id;
+		int save_x = session.entity.tile_x();
+		int save_y = session.entity.tile_y();
+		int save_dir = session.entity.facing();
+		int save_hp = session.current_hp;
+		if (session.dead)
+		{
+			save_hp = session.max_hp;
+			const map_teleport home = revive_destination(session);
+			if (const auto spawn =
+			        m_maps.resolve_spawn(home.dest_map_id, home.dest_x, home.dest_y, default_spawn_facing))
+			{
+				save_map = home.dest_map_id;
+				save_x = spawn->x;
+				save_y = spawn->y;
+				save_dir = spawn->direction;
+			}
+			// An unresolvable home saves full hp at the current tile: still a live state.
+		}
+		// One atomic unit: position, pools, identity and stats land together, with the wear worn since the last
+		// flush, so a crash never restores a position from one moment and pools from another.
+		write_unit unit = atomic_unit(unit_player_save);
+		// A session's map always came from the catalog, so a miss is a fault: the position stays as last saved.
+		if (m_maps.name_of(save_map) != nullptr)
+		{
+			unit.ops.push_back(position_row_update(session.character_id,
+			                                       {{"map_id", save_map},
+			                                        {"x", static_cast<std::int64_t>(save_x)},
+			                                        {"y", static_cast<std::int64_t>(save_y)},
+			                                        {"direction", static_cast<std::int64_t>(save_dir)}}));
+		}
+		else
+		{
+			log::error("save position skipped for character {} ('{}'): map id {} is not in hb_world",
+			           session.character_id, session.name, save_map);
+		}
+		// The pools and the PvP identity (once loaded but never written back).
+		unit.ops.push_back(
+			character_row_update(session.character_id,
+			                     {{"cur_hp", static_cast<std::int64_t>(save_hp)},
+			                      {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
+			                      {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+			                      {"hunger", static_cast<std::int64_t>(session.hunger)},
+			                      {"level", static_cast<std::int64_t>(session.stats.level)},
+			                      {"experience", static_cast<std::int64_t>(session.experience)},
+			                      {"engagement", static_cast<std::int64_t>(session.entity.get_engagement())},
+			                      {"criminal_count", static_cast<std::int64_t>(session.entity.get_criminal_count())}}));
+		// The stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
+		unit.ops.push_back(stats_statement(session));
+		take_worn_durability(session, unit);
+		const std::size_t statements = unit.ops.size();
+		enqueue_player_unit(session.character_id, std::move(unit));
+		log::debug("save queued: character {} -> '{}' ({},{}) dir {}{} - {} statement(s)", session.character_id,
+		           save_map, save_x, save_y, save_dir, session.dead ? " (dead -> revived state)" : "", statements);
+		return statements;
+	}
+
+	write_op world_runtime::stats_statement(const client_session& session)
+	{
+		return character_row_update(
+			session.character_id,
+			{{"strength", static_cast<std::int64_t>(session.stats.strength)},
+			 {"vitality", static_cast<std::int64_t>(session.stats.vitality)},
+			 {"dexterity", static_cast<std::int64_t>(session.stats.dexterity)},
+			 {"intelligence", static_cast<std::int64_t>(session.stats.intelligence)},
+			 {"magic", static_cast<std::int64_t>(session.stats.magic)},
+			 {"spirit", static_cast<std::int64_t>(session.stats.spirit)},
+			 {"agility", static_cast<std::int64_t>(session.stats.agility)},
+			 {"unspent_stat_points", static_cast<std::int64_t>(std::max(0, session.unspent_stat_points))}});
+	}
+
+	void world_runtime::persist_stats(const client_session& session)
+	{
+		if (!session.entered || session.character_id == 0)
+		{
+			return;
+		}
+		m_held.raise(session.stats); // an allocation may be the new highest stat a cap must stay above
+		write_unit unit = atomic_unit(unit_player_stats);
+		unit.ops.push_back(stats_statement(session));
+		enqueue_player_unit(session.character_id, std::move(unit));
+	}
+
+	std::size_t world_runtime::save_all_players()
+	{
+		std::size_t statements = 0;
+		for (client_session& session : m_clients)
+		{
+			if (session.entered)
+			{
+				statements += save_player(session);
+			}
+		}
+		return statements;
+	}
+
+	void world_runtime::save_world(std::string_view trigger, bool with_creatures)
+	{
+		// Runs after service_clients in the loop, so the tick hitch warning never sees it: timed and reported here.
+		// Rows are only queued for the worker; the periodic save is players only (creatures: step_creature_saves).
+		const double started = monotonic_seconds();
+		const std::size_t player_statements = save_all_players();
+		const double players_done = monotonic_seconds();
+		const std::size_t creatures = with_creatures ? save_all_creatures(started) : 0;
+		const double finished = monotonic_seconds();
+		const double total_seconds = finished - started;
+		const bool hitch = total_seconds >= loop_hitch_warn_seconds;
+		const std::string creature_part =
+			with_creatures ? std::format("{} moved creature(s) queued in {:.1f} ms", creatures,
+			                             (finished - players_done) * units::milliseconds_per_second)
+			               : std::string("creatures are saved by the map cycle");
+		const std::string line = std::format(
+			"world save ({}): {:.1f} ms on the tick for {} statement(s) - {} player statement(s) queued in {:.1f} ms, {}{}",
+			trigger, total_seconds * units::milliseconds_per_second, player_statements + creatures, player_statements,
+			(players_done - started) * units::milliseconds_per_second, creature_part, hitch ? " - HITCH" : "");
+		if (hitch)
+		{
+			log::warning("{}", line);
+		}
+		else
+		{
+			log::info("{}", line);
+		}
+	}
+
+	void world_runtime::enqueue_player_unit(std::int64_t character_id, write_unit unit)
+	{
+		if (unit.ops.empty())
+		{
+			return;
+		}
+		// The serial the barriers compare against: a character's last unit queued (sect. 4.5).
+		m_character_last_write[character_id] = ++m_write_serial;
+		m_persistence.enqueue(std::move(unit));
+	}
+
+	void world_runtime::take_worn_durability(client_session& session, write_unit& unit)
+	{
+		if (session.worn_item_guids.empty())
+		{
+			return;
+		}
+		const std::int64_t stamp = unix_time::to_db(unix_time::now_unix_seconds());
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (session.worn_item_guids.contains(item.guid))
+			{
+				unit.ops.push_back(item_row_update(
+					item.guid, {{"current_durability", static_cast<std::int64_t>(item.current_durability)},
+					            {"last_updated", stamp}}));
+			}
+		}
+		session.worn_item_guids.clear(); // a guid no longer owned left with its row
+	}
+
+	void world_runtime::flush_worn_durability()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || session.worn_item_guids.empty())
+			{
+				continue;
+			}
+			write_unit unit = atomic_unit(unit_durability);
+			take_worn_durability(session, unit);
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+	}
+
+	bool world_runtime::seed_row_id_sequences(hb::shared::db::database& player, hb::shared::db::database& gamedata)
+	{
+		// MAX + 1, read once before the world serves; the world is the one writer of both tables (user Q5).
+		const std::int64_t item_max =
+			player.max_of(std::string(player_items_table), std::string(player_items_key));
+		const std::int64_t buyback_max =
+			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
+		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
+		{
+			log::error("world: could not read the highest player_items guid / buyback_history id - the world cannot "
+			           "number new rows and will not serve");
+			return false;
+		}
+		log::info("world: new player_items guids from {}, buyback_history ids from {} (MAX + 1)", item_max + 1,
+		          buyback_max + 1);
+		return true;
+	}
+
+	creature_save_image world_runtime::save_image_of(const npc& instance)
+	{
+		return creature_save_image{.x = instance.entity.tile_x(),
+		                           .y = instance.entity.tile_y(),
+		                           .direction = static_cast<int>(instance.entity.facing()),
+		                           .current_hp = instance.current_hp,
+		                           .current_mp = instance.current_mp};
+	}
+
+	void world_runtime::enqueue_sky_checkpoint()
+	{
+		std::optional<write_unit> unit = m_sky.checkpoint_unit();
+		if (!unit.has_value())
+		{
+			return; // nothing moved since the last one
+		}
+		unit->on_refused = [this] { on_sky_checkpoint_refused(); };
+		m_persistence.enqueue(std::move(*unit));
+	}
+
+	void world_runtime::on_sky_checkpoint_refused()
+	{
+		m_sky.checkpoint_refused();
+		// A map deleted from hb_world takes its sky_state row with it, and the key to maps then refuses the
+		// upsert: ask which maps are left, so the next checkpoint goes without the missing ones.
+		m_persistence.enqueue(read_job{
+			std::string(job_sky_maps), [this](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				connection_row_source source(connection);
+				std::optional<std::vector<std::int64_t>> present = sky_service::read_world_map_ids(source);
+				if (!present.has_value())
+				{
+					return {}; // the read failed (logged); the next refusal asks again
+				}
+				return [this, present = std::move(*present)] { m_sky.drop_missing_maps(present); };
+			}});
+	}
+
+	const row_shape& world_runtime::creature_row_shape()
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::gamedata,
+		                             std::string(spawned_creatures_table),
+		                             {"guid", "spawn_id", "creature_id", "x", "y", "direction", "max_hp", "current_hp",
+		                              "max_mp", "current_mp", "defense"},
+		                             {"guid"}};
+		return shape;
+	}
+
+	hb::shared::db::value_row world_runtime::creature_row(const npc& instance, const creature_save_image& image)
+	{
+		// In creature_row_shape's column order.
+		return {static_cast<std::int64_t>(instance.entity.id()),
+		        static_cast<std::int64_t>(instance.spawn_id),
+		        static_cast<std::int64_t>(instance.creature_id),
+		        static_cast<std::int64_t>(image.x),
+		        static_cast<std::int64_t>(image.y),
+		        static_cast<std::int64_t>(image.direction),
+		        static_cast<std::int64_t>(instance.max_hp),
+		        static_cast<std::int64_t>(image.current_hp),
+		        static_cast<std::int64_t>(instance.max_mp),
+		        static_cast<std::int64_t>(image.current_mp),
+		        static_cast<std::int64_t>(instance.defense)};
+	}
+
+	write_op world_runtime::take_creature_insert(npc& instance, double now)
+	{
+		instance.saved = save_image_of(instance);
+		instance.last_synced_seconds = now;
+		return shaped_row(write_kind::insert, creature_row_shape(), creature_row(instance, instance.saved));
+	}
+
+	std::optional<write_op> world_runtime::take_creature_save(npc& instance, double now, bool force)
+	{
+		if (instance.dead || instance.is_summon())
+		{
+			return std::nullopt; // a corpse is about to be reaped (its row removed); a summon has no row
+		}
+		const creature_save_image image = save_image_of(instance);
+		if (image == instance.saved && !force)
+		{
+			return std::nullopt;
+		}
+		instance.saved = image;
+		instance.last_synced_seconds = now;
+		return shaped_row(write_kind::overwrite, creature_row_shape(), creature_row(instance, image));
+	}
+
+	write_unit world_runtime::take_all_creature_saves(std::vector<npc>& population, double now, bool force)
+	{
+		write_unit moved;
+		moved.label = std::string(unit_creature_save);
+		moved.report = true;
+		for (npc& instance : population)
+		{
+			if (std::optional<write_op> row = take_creature_save(instance, now, force))
+			{
+				moved.ops.push_back(std::move(*row));
+			}
+		}
+		return moved;
+	}
+
+	std::size_t world_runtime::save_all_creatures(double now)
+	{
+		// Shutdown only: every creature the gate passes, as one unit behind every insert queued before it.
+		bool resave = false;
+#ifdef DEF_CLAUDE_TESTING
+		resave = m_resave_every_creature;
+#endif
+		write_unit moved = take_all_creature_saves(m_npcs, now, resave);
+		const std::size_t queued = moved.ops.size();
+		if (queued != 0)
+		{
+			m_persistence.enqueue(std::move(moved));
+		}
+		return queued;
+	}
+
+	world_runtime::creature_save_step world_runtime::save_map_creatures(creature_activity& activity,
+	                                                                    std::int64_t map_id, const npc_lookup& find,
+	                                                                    persistence_worker& persistence, double now,
+	                                                                    bool resave_all)
+	{
+		creature_save_step step;
+		write_unit unit;
+		unit.label = std::format("{} (map {})", unit_creature_map_save, map_id);
+		unit.report = true;
+		const auto examine = [&step, &unit, now, resave_all](npc& subject)
+		{
+			++step.examined;
+			if (!subject.dead && !subject.is_summon() && save_image_of(subject) != subject.saved)
+			{
+				++step.changed;
+			}
+			if (std::optional<write_op> row = take_creature_save(subject, now, resave_all))
+			{
+				unit.ops.push_back(std::move(*row));
+			}
+		};
+		// One lookup per listed creature, and no other: the step's cost is what was awake, never the map or world.
+		for (const std::uint32_t id : activity.take_changed(map_id, now))
+		{
+			npc* subject = find(id);
+			if (subject == nullptr)
+			{
+				continue;
+			}
+			// Whoever is still awake may change again, so it stays listed for the map's next step.
+			subject->save_listed = false;
+			if (subject->awake)
+			{
+				activity.relist(*subject);
+			}
+			if (!resave_all)
+			{
+				examine(*subject);
+			}
+		}
+		if (resave_all)
+		{
+			// The Debug full resave: the whole map, changed or not.
+			for (const std::uint32_t id : activity.roster_of(map_id))
+			{
+				if (npc* subject = find(id))
+				{
+					examine(*subject);
+				}
+			}
+		}
+		step.written = unit.ops.size();
+		if (step.written != 0)
+		{
+			persistence.enqueue(std::move(unit));
+		}
+		return step;
+	}
+
+	void world_runtime::step_creature_saves(double now)
+	{
+		const std::optional<std::int64_t> due = m_activity.take_due_map(now);
+		if (!due.has_value())
+		{
+			return;
+		}
+		bool resave = false;
+#ifdef DEF_CLAUDE_TESTING
+		resave = m_resave_every_creature;
+#endif
+		// Runs after service_clients, where the tick hitch warning does not look: timed and reported here.
+		const double started = monotonic_seconds();
+		const creature_save_step step = save_map_creatures(
+			m_activity, *due, [this](std::uint32_t id) { return find_npc(id); }, m_persistence, now, resave);
+		const double spent = monotonic_seconds() - started;
+		++m_save_cycle.steps;
+		if (step.examined == 0)
+		{
+			++m_save_cycle.skipped; // nothing on the map was awake since its last step: nothing was scanned
+		}
+		m_save_cycle.examined += step.examined;
+		m_save_cycle.changed += step.changed;
+		m_save_cycle.written += step.written;
+		m_save_cycle.largest_unit = std::max(m_save_cycle.largest_unit, step.written);
+		m_save_cycle.worst_step_seconds = std::max(m_save_cycle.worst_step_seconds, spent);
+		if (step.examined != 0)
+		{
+			log::debug("world: creature save step - map {}: {} creature(s) examined, {} changed, {} row(s) queued in "
+			           "{:.2f} ms",
+			           *due, step.examined, step.changed, step.written, spent * units::milliseconds_per_second);
+		}
+		if (spent >= loop_hitch_warn_seconds)
+		{
+			log::warning("world: creature save step - map {} took {:.1f} ms on the tick for {} row(s) - HITCH", *due,
+			             spent * units::milliseconds_per_second, step.written);
+		}
+		if (m_activity.cycle_wrapped())
+		{
+			log::info("world: creature save cycle - {} map step(s), {} skipped unscanned, {} creature(s) examined, {} "
+			          "changed, {} row(s) queued (largest unit {}), worst step {:.2f} ms on the tick; {} woke, {} "
+			          "slept with {} sleep save(s)",
+			          m_save_cycle.steps, m_save_cycle.skipped, m_save_cycle.examined, m_save_cycle.changed,
+			          m_save_cycle.written, m_save_cycle.largest_unit,
+			          m_save_cycle.worst_step_seconds * units::milliseconds_per_second, m_save_cycle.woken,
+			          m_save_cycle.slept, m_save_cycle.sleep_saves);
+			m_save_cycle = creature_save_cycle{};
+		}
+	}
+} // namespace hb::server

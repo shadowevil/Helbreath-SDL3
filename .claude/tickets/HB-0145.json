@@ -1,6 +1,6 @@
 {
   "id": "HB-0145",
-  "summary": "A client can only reach the live login server (compile-time 127.0.0.1:18100)",
+  "summary": "Client login server address is compile-time 127.0.0.1:12100 (net::login_server_port); no override",
   "status": "open",
   "severity": "high",
   "owner_area": "client",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-04T23:59:10Z",
   "links": {
     "commits": [],
     "files": [

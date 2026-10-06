@@ -1637,8 +1637,8 @@ namespace hb::server
 		// A second caster that is not the body: `healer + 1` is 42 and IS
 		// the body, which would test the not-self term instead of factions.
 		constexpr std::uint32_t other_healer = 77;
-		const std::string here = "aresden";
-		const std::string elsewhere = "elvine";
+		constexpr std::int64_t here = 1;      // any two distinct map ids: the rule compares, it never looks up
+		constexpr std::int64_t elsewhere = 2;
 
 		// The one row that must be true: a rule of only refusals passes a one-sided test while the spell does nothing.
 		check(may_resurrect(healer, here, body, here, true, true),
@@ -1806,6 +1806,37 @@ namespace hb::server
 		          static_cast<int>(notice_code::spirit_too_low) == 23,
 		      "stat gate: the three notice codes hold their frozen wire values 18 / 22 / 23");
 
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_spell_success_chance()
+	{
+		hb::shared::util::self_test_checks check;
+
+		// HB-0261: magic failure is unbuilt, so no release fizzles at any INT. 12 is the lowest INT any spell asks
+		// for (the arm gate refuses below it), 26 the dev kit's INT (it once read 88%), 50 the INT term's floor.
+		constexpr std::array<int, 3> casters_int = {12, 26, 50};
+		constexpr int rolls_per_int = 10'000;
+		constexpr std::uint64_t roll_seed = 20261006;
+
+		hb::shared::util::rng dice(roll_seed);
+		for (const int intelligence : casters_int)
+		{
+			const int chance = spell_success_chance(intelligence);
+			check(chance == spell_success_max_pct, std::format("spell success: INT {} has a certain chance (got {})",
+			                                                     intelligence, chance));
+			// The release's own test, over many rolls, so a roll that can exceed 100 is caught too.
+			int fizzles = 0;
+			for (int roll = 0; roll < rolls_per_int; ++roll)
+			{
+				if (dice.range(1, spell_success_max_pct) > chance)
+				{
+					++fizzles;
+				}
+			}
+			check(fizzles == 0, std::format("spell success: INT {} never fizzles over {} rolls (got {})", intelligence,
+			                                  rolls_per_int, fizzles));
+		}
 		return check.ok();
 	}
 
@@ -4869,8 +4900,8 @@ namespace hb::server
 		check(summon_left_behind(pet, owner_character, town_map) && !summon_left_behind(pet, owner_character, field_map) &&
 		          !summon_left_behind(pet, stranger_character, town_map) && !summon_left_behind(wolf, 0, town_map),
 		      "creature activity: only a live summon of that owner on another map is brought along");
-		move_summon_to_owner(activity, pet, town_map, "town", heel_x, heel_y, later);
-		check(pet.map_id == town_map && pet.map_name == "town" && pet.entity.tile_x() == heel_x &&
+		move_summon_to_owner(activity, pet, town_map, heel_x, heel_y, later);
+		check(pet.map_id == town_map && pet.entity.tile_x() == heel_x &&
 		          pet.entity.tile_y() == heel_y && pet.state == npc::ai_state::follow && pet.target_id == 0 && pet.awake &&
 		          listed(activity.roster_of(town_map), pet_guid) && !listed(activity.roster_of(field_map), pet_guid) &&
 		          !summon_left_behind(pet, owner_character, town_map),
@@ -5503,7 +5534,7 @@ namespace hb::server
 
 		for (const std::string_view name : probe_maps)
 		{
-			const game::map_data* map = maps.map_of(name);
+			const game::map_data* map = maps.map_of(maps.id_of(name).value_or(no_map_id));
 			check(map != nullptr, "path identity: the probe map is loaded");
 			if (map == nullptr)
 			{
@@ -5661,18 +5692,11 @@ namespace hb::server
 		const game::tile_coord centre = found_field->centre;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto tile = [&centre](int east) { return static_cast<std::int16_t>(centre.x + east); };
 		const auto row = static_cast<std::int16_t>(centre.y);
 
 		// A hostile wanderer on its spawn point, awake, part way down a wander path that leads WEST.
 		npc rolled = self_test_creature(hunter_guid, field_map.id, centre.x, centre.y);
-		rolled.map_name = field_map.name;
 		rolled.spawn_x = centre.x;
 		rolled.spawn_y = centre.y;
 		rolled.is_aggressive = true;
@@ -5695,7 +5719,7 @@ namespace hb::server
 			sim.self_test_enter_player(walker_id, walker_character, field_map, tile(far_east), row);
 
 		// 1. NOBODY IN SIGHT: it keeps to its wander path.
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool wandered_west = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		                           hunter.entity.tile_x() == centre.x - 1 && hunter.path_index < hunter.path.size();
 		check(wandered_west, "creature targeting: with nobody in sight a wanderer takes the next step of its path");
@@ -5703,7 +5727,7 @@ namespace hb::server
 		// 2. A PLAYER STEPS INTO ITS AGGRO RADIUS while path steps remain: acquired at the next decision, and the
 		// next step goes toward the player, not on down the wander path.
 		sim.self_test_place(walker, tile(near_east), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "creature targeting: a wanderer mid-path acquires a hostile player who enters its aggro radius");
 		check(hunter.chase_contact == game::tile_coord{centre.x - 1, centre.y},
@@ -5716,13 +5740,13 @@ namespace hb::server
 		const std::size_t searches_at_acquire = sim.m_report_ai.path_calls;
 		for (int ticks = 0; ticks < held_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(hunter.state == npc::ai_state::chase && hunter.entity.tile_x() == centre.x + near_east - 1 &&
 		          sim.m_report_ai.path_calls == searches_at_acquire,
 		      "creature targeting: a chase walks the path it has - no new search while the target stands still");
 		sim.self_test_place(walker, tile(near_east + 1), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(sim.m_report_ai.path_calls == searches_at_acquire + 1 && hunter.entity.tile_x() == centre.x + near_east,
 		      "creature targeting: the target steps away, and the chase plans once more and follows");
 
@@ -5752,7 +5776,7 @@ namespace hb::server
 		// spawn - past where the spawn leash refused everything - it acquires, and chases a full chase distance.
 		settle(hunter, tile(-contact_west), row);
 		sim.self_test_place(walker, tile(-contact_west), row - sight_gap);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const game::tile_coord far_contact{centre.x - contact_west, centre.y};
 		check(contact_west > leash_tiles && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 		          hunter.chase_contact == far_contact,
@@ -5765,7 +5789,7 @@ namespace hb::server
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_y() > far_contact.y - leash_tiles;
 		     ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			kept_to_the_edge = kept_to_the_edge && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id;
 		}
 		check(kept_to_the_edge && hunter.entity.tile_y() == far_contact.y - leash_tiles &&
@@ -5775,10 +5799,10 @@ namespace hb::server
 
 		// 3b. ITS NEXT STEP takes it past the leash, and the decision after that drops the chase where it stands,
 		// with the target two tiles away in plain sight. Outside its wander range that is a LEASH PULL.
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool stepped_past = hunter.state == npc::ai_state::chase &&
 		                          hunter.entity.tile_y() == far_contact.y - stray_tiles;
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(stepped_past && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		          hunter.entity.tile_x() == far_contact.x && hunter.entity.tile_y() == far_contact.y - stray_tiles,
 		      "contact point: the chase ends when the creature stands chase_distance + 1 from the contact point, "
@@ -5792,7 +5816,7 @@ namespace hb::server
 		int ticks_ignoring = 0;
 		while (ticks_ignoring < walk_back_tick_limit && hunter.target_id == 0)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			++ticks_ignoring;
 			took_a_target_while_pulled = took_a_target_while_pulled || (hunter.leash_pulled && hunter.target_id != 0);
 			ignored_in_sight = ignored_in_sight ||
@@ -5811,13 +5835,13 @@ namespace hb::server
 		// decision takes the target again from a new contact point ...
 		settle(hunter, tile(-hop_west), row);
 		sim.self_test_place(walker, tile(-hop_west + sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool took_out_west = hunter.target_id == walker_id &&
 		                           hunter.chase_contact == game::tile_coord{centre.x - hop_west, centre.y};
 		// It has run east to the edge of its wander range: past the leash from that contact point.
 		sim.self_test_place(hunter, tile(wander_tiles), row);
 		sim.self_test_place(walker, tile(wander_tiles + sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(took_out_west && hop_west + wander_tiles == stray_tiles && hunter.state == npc::ai_state::chase &&
 		          hunter.target_id == walker_id && !hunter.leash_pulled &&
 		          hunter.chase_contact == game::tile_coord{centre.x + wander_tiles, centre.y},
@@ -5826,7 +5850,7 @@ namespace hb::server
 		const int second_edge = wander_tiles + stray_tiles;
 		sim.self_test_place(walker, tile(second_edge - sight_gap), row + 1);
 		sim.self_test_place(hunter, tile(second_edge), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(second_edge <= field_half && hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		          hunter.leash_pulled,
 		      "leash pull: the second drop, outside its wander range, pulls - a kiter is not followed in hops");
@@ -5843,7 +5867,7 @@ namespace hb::server
 		bool left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			left_wander = left_wander || hunter.state != npc::ai_state::wander;
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
@@ -5853,17 +5877,17 @@ namespace hb::server
 		bool stood_still = true;
 		for (int ticks = 0; ticks < posted_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			stood_still = stood_still && hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
 		check(stood_still && sim.m_report_ai.path_calls == searches_at_post,
 		      "creature targeting: on its post it stands, and plans nothing");
 		// And it searches while it walks back: a hostile player stepping into range on the way is acquired.
 		sim.self_test_place(hunter, tile(-back_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool walking_back = hunter.state == npc::ai_state::wander && hunter.path_index < hunter.path.size();
 		sim.self_test_place(walker, tile(-beside_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(walking_back && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 		          hunter.chase_contact.x <= centre.x - back_west + 1,
 		      "creature targeting: walking back to its post, never leash-pulled, it still acquires a hostile player");
@@ -5871,11 +5895,11 @@ namespace hb::server
 		// 4a. A POSTED CREATURE'S LEASH PULL ends on its post and nowhere short of it (its post being free).
 		settle(hunter, centre.x, row);
 		sim.self_test_place(walker, tile(sight_gap), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		sim.self_test_place(walker, tile(stray_tiles + 2), row);
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool posted_pulled = hunter.state == npc::ai_state::wander && hunter.target_id == 0 &&
 		                           hunter.leash_pulled && from_spawn() == stray_tiles;
@@ -5884,7 +5908,7 @@ namespace hb::server
 		bool acquired_off_post = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id == 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			acquired_off_post = acquired_off_post || (hunter.target_id != 0 && hunter.chase_contact != centre);
 		}
 		check(posted_pulled && !acquired_off_post && hunter.target_id == walker_id && hunter.chase_contact == centre,
@@ -5895,14 +5919,14 @@ namespace hb::server
 		hunter.leash_radius = creature_template::chase_unlimited;
 		settle(hunter, tile(-away_west), row);
 		sim.self_test_place(walker, tile(-beyond_west), row);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		check(hunter.state == npc::ai_state::chase && hunter.target_id == walker_id,
 		      "no leash: a creature with no leash acquires where it stands");
 		sim.self_test_place(walker, tile(field_half), row);
 		bool target_kept = true;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.entity.tile_x() < centre.x + field_half - 1; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			target_kept = target_kept && hunter.state == npc::ai_state::chase && hunter.target_id == walker_id &&
 			              !hunter.leash_pulled;
 		}
@@ -5911,13 +5935,13 @@ namespace hb::server
 		      "no leash: a target far past a leash's reach from the contact point is kept and followed, with no pull");
 		walker.dead = true;
 		sim.sync_tile(walker);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool lost_to_death = hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled;
 		at_post = false;
 		left_wander = false;
 		for (int ticks = 0; ticks < walk_back_tick_limit && !at_post; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			left_wander = left_wander || hunter.state != npc::ai_state::wander;
 			at_post = hunter.entity.tile_x() == centre.x && hunter.entity.tile_y() == centre.y;
 		}
@@ -5961,7 +5985,7 @@ namespace hb::server
 			pending_cast cast;
 			cast.cast_id = cast_id;
 			cast.caster_id = walker_id;
-			cast.map_name = field_map.name;
+			cast.map_id = field_map.id;
 			cast.caster_identity = game::identity_of_player(walker.entity);
 			cast.safe_attack = false;
 			cast.spell.category = static_cast<int>(game::spell_category::offensive);
@@ -6019,7 +6043,7 @@ namespace hb::server
 		bool far_striker_kept = true;
 		for (int ticks = 0; ticks < ticks_to_decide; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			far_striker_kept = far_striker_kept && hunter.state == npc::ai_state::chase &&
 			                   hunter.target_id == walker_id && !hunter.leash_pulled;
 		}
@@ -6031,7 +6055,7 @@ namespace hb::server
 		hunter.next_step_time = now;
 		for (int ticks = 0; ticks < walk_back_tick_limit && hunter.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(hunter.state == npc::ai_state::wander && hunter.target_id == 0 && !hunter.leash_pulled &&
 		          hunter.entity.tile_x() == centre.x + pulled_east - stray_tiles && from_spawn() <= wander_tiles,
@@ -6057,7 +6081,7 @@ namespace hb::server
 		const int field_side = 2 * field_half + 1;
 		for (const map_identity& candidate : maps.loaded_maps())
 		{
-			const game::map_data* map = maps.map_of(candidate.name);
+			const game::map_data* map = maps.map_of(candidate.id);
 			if (map == nullptr)
 			{
 				continue;
@@ -6123,12 +6147,6 @@ namespace hb::server
 		const game::tile_coord field_east{centre.x + field_half, centre.y};
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 
 		// 1. THE SLOW KITER (the measurement HB-0272 asks for): a player stands where the creature will take
 		// them, then retreats east one tile per creature step for 120 simulated seconds.
@@ -6154,7 +6172,6 @@ namespace hb::server
 			sim.m_roll.seed(kite_roll_seed);
 			sim.m_combat.creature_chase_give_up_seconds = give_up_seconds;
 			npc rolled = self_test_creature(slime_guid, field_map.id, spawn.x, spawn.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = spawn.x;
 			rolled.spawn_y = spawn.y;
 			rolled.is_aggressive = true;
@@ -6181,7 +6198,7 @@ namespace hb::server
 				const game::tile_coord contact_before = slime.chase_contact;
 				const bool pulled_before = slime.leash_pulled;
 				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				// A give-up and a new take can share one decision, on one tile: the counter tells.
 				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
 				const bool contact_moved = slime.chase_contact != contact_before || gave_up;
@@ -6281,7 +6298,6 @@ namespace hb::server
 		}
 		sim.self_test_place(*owner, owner_tile.x, owner_tile.y);
 		npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x + pet_heel_east, owner_tile.y);
-		conjured.map_name = field_map.name;
 		conjured.summoner_character_id = kiter_character;
 		conjured.entity.set_faction(game::faction::aresden);
 		conjured.is_aggressive = false; // it takes only what its owner hands it
@@ -6292,7 +6308,6 @@ namespace hb::server
 		conjured.next_attack_time = never;
 		sim.add_npc(std::move(conjured), now);
 		npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x + owner_leash, owner_tile.y);
-		marked.map_name = field_map.name;
 		marked.entity.set_faction(game::faction::enemy);
 		marked.is_aggressive = false;
 		sim.add_npc(std::move(marked), now);
@@ -6310,7 +6325,7 @@ namespace hb::server
 		bool pet_kept = true;
 		for (int ticks = 0; ticks < held_ticks; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			pet_kept = pet_kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
 		}
 		check(pet_kept && game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), pet_tile.x, pet_tile.y) >
@@ -6320,7 +6335,7 @@ namespace hb::server
 		sim.self_test_place(*prey, owner_tile.x + owner_leash + 1, owner_tile.y);
 		for (int ticks = 0; ticks < held_ticks && pet->target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(pet->target_id == 0 && pet->state == npc::ai_state::follow && !pet->leash_pulled,
 		      "summons unchanged: a target past summon_leash_tiles of the owner is dropped, and the summon heels "
@@ -6368,16 +6383,9 @@ namespace hb::server
 		const game::tile_coord spawn{centre.x - spawn_west, centre.y};
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto make_slime = [&](const map_identity& map, game::tile_coord at) -> npc&
 		{
 			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
-			rolled.map_name = map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = true;
@@ -6444,7 +6452,7 @@ namespace hb::server
 				}
 				result.takes += target_before == 0 && slime.target_id != 0 ? 1 : 0;
 				const std::uint32_t target_struck = slime.target_id;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				result.takes += target_struck == 0 && slime.target_id != 0 ? 1 : 0;
 				result.drops += target_struck != 0 && slime.target_id == 0 ? 1 : 0;
 				result.pulls += !pulled_before && slime.leash_pulled ? 1 : 0;
@@ -6560,17 +6568,10 @@ namespace hb::server
 		const double ignore_seconds = sim.m_combat.creature_give_up_ignore_seconds;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto make_slime = [&](const map_identity& map, game::tile_coord spawn_tile, game::tile_coord at) -> npc&
 		{
 			sim.m_roll.seed(roll_seed);
 			npc rolled = self_test_creature(slime_guid, map.id, at.x, at.y);
-			rolled.map_name = map.name;
 			rolled.spawn_x = spawn_tile.x;
 			rolled.spawn_y = spawn_tile.y;
 			rolled.is_aggressive = true;
@@ -6608,7 +6609,7 @@ namespace hb::server
 			const double began = now;
 			while (now - began < open_ground_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			log::info("chase give-up open ground: a creature beside a player it never swings at for {:.0f}s -> {} "
 			          "give-up(s), {} tile(s) from the player, {}",
@@ -6630,7 +6631,7 @@ namespace hb::server
 			sim.self_test_place(bystander, spawn.x, spawn.y + far_gap);
 			slime.ignored_target_id = player_id;
 			slime.ignored_target_until = now + ignore_seconds;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			check(slime.target_id == bystander.entity.id(),
 			      "give-up: acquisition passes over the target it gave up on and takes the farther valid one");
 			sim.remove_npc(slime_guid);
@@ -6638,11 +6639,11 @@ namespace hb::server
 			npc& alone = make_slime(field_map, spawn, spawn);
 			alone.ignored_target_id = player_id;
 			alone.ignored_target_until = now + ignore_seconds;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			const bool none_while_ignored = alone.target_id == 0;
 			alone.ignored_target_until = now;
 			alone.next_decision_time = now;
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 			check(none_while_ignored && alone.target_id == player_id,
 			      "give-up: with only the ignored target in sight it takes nothing, and takes it once the time is out");
 			sim.remove_npc(slime_guid);
@@ -6653,7 +6654,6 @@ namespace hb::server
 		{
 			const game::tile_coord owner_tile{player.entity.tile_x(), player.entity.tile_y()};
 			npc conjured = self_test_creature(pet_guid, field_map.id, owner_tile.x - 1, owner_tile.y);
-			conjured.map_name = field_map.name;
 			conjured.summoner_character_id = player_character;
 			conjured.entity.set_faction(game::faction::aresden);
 			conjured.is_aggressive = false;
@@ -6663,7 +6663,6 @@ namespace hb::server
 			conjured.next_attack_time = never;
 			sim.add_npc(std::move(conjured), now);
 			npc marked = self_test_creature(prey_guid, field_map.id, owner_tile.x - pet_east, owner_tile.y);
-			marked.map_name = field_map.name;
 			marked.entity.set_faction(game::faction::enemy);
 			marked.is_aggressive = false;
 			marked.max_hp = sturdy_hp;
@@ -6681,7 +6680,7 @@ namespace hb::server
 			bool kept = pet->target_id == prey_guid;
 			while (now - began < 2.0 * give_up_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				kept = kept && pet->state == npc::ai_state::chase && pet->target_id == prey_guid;
 			}
 			check(kept && sim.m_report_ai.chase_give_ups == give_ups_before,
@@ -6702,7 +6701,7 @@ namespace hb::server
 		{
 			for (const map_identity& candidate : maps.loaded_maps())
 			{
-				const game::map_data* map = maps.map_of(candidate.name);
+				const game::map_data* map = maps.map_of(candidate.id);
 				const game::region_map* regions = sim.regions_of(candidate.id);
 				if (map == nullptr || regions == nullptr)
 				{
@@ -6743,7 +6742,7 @@ namespace hb::server
 		{
 			return check.ok();
 		}
-		const game::map_data* cut_map = maps.map_of(pair->map.name);
+		const game::map_data* cut_map = maps.map_of(pair->map.id);
 		const game::region_map* cut_regions = sim.regions_of(pair->map.id);
 		// A spawn tile the creature can walk to, far enough off that the stuck creature stands outside its wander
 		// range, and farther from the target than its sight so it is not taken again from home.
@@ -6824,7 +6823,7 @@ namespace hb::server
 				const bool pulled_before = stuck.leash_pulled;
 				const bool home_before = leash_return_done(stuck);
 				const std::size_t give_ups_before = sim.m_report_ai.chase_give_ups;
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				const bool gave_up = sim.m_report_ai.chase_give_ups != give_ups_before;
 				const bool took = stuck.target_id != 0 && (target_before == 0 || gave_up);
 				result.acquisitions += took ? 1 : 0;
@@ -6957,7 +6956,7 @@ namespace hb::server
 			const double began = now;
 			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - began < stuck_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const bool gave_up = sim.m_report_ai.chase_give_ups == give_ups_before + 1;
 			const bool pulled = stuck.leash_pulled && stuck.target_id == 0;
@@ -7037,7 +7036,7 @@ namespace hb::server
 			const double began = now;
 			while (now - last_step_at < stalled_before_root_seconds && now - began < stuck_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				if (last.x != stuck.entity.tile_x() || last.y != stuck.entity.tile_y())
 				{
 					last = {stuck.entity.tile_x(), stuck.entity.tile_y()};
@@ -7053,7 +7052,7 @@ namespace hb::server
 			const double rooted_at = now;
 			while (now - rooted_at < rooted_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const bool held_while_rooted = stuck.target_id == unreachable_id &&
 			                               sim.m_report_ai.chase_give_ups == give_ups_before;
@@ -7061,7 +7060,7 @@ namespace hb::server
 			const double released_at = now;
 			while (sim.m_report_ai.chase_give_ups == give_ups_before && now - released_at < 2.0 * give_up_seconds)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			const double after_release = now - released_at;
 			log::info("chase give-up rooted: a creature stuck for {:.1f}s, then rooted for {:.0f}s -> {} give-up(s) while "
@@ -7096,7 +7095,6 @@ namespace hb::server
 					const game::tile_delta step = game::direction_delta(static_cast<game::direction>(index));
 					const std::uint32_t guid = first_wall_guid + static_cast<std::uint32_t>(index);
 					npc body = self_test_creature(guid, field_map.id, spawn.x + step.dx, spawn.y + step.dy);
-					body.map_name = field_map.name;
 					body.spawn_x = spawn.x + step.dx;
 					body.spawn_y = spawn.y + step.dy;
 					body.wander_radius = 0; // on its post: it stands
@@ -7115,7 +7113,7 @@ namespace hb::server
 				bool taken = false;
 				while (now - began < walled_seconds)
 				{
-					tick();
+					sim.self_test_tick(now, tick_seconds);
 					taken = taken || walled.target_id == quarry_id;
 					held = held && (!taken || (walled.target_id == quarry_id && walled.state == npc::ai_state::chase));
 				}
@@ -7131,7 +7129,7 @@ namespace hb::server
 				while (swung_after == 0.0 && now - released_at < released_seconds)
 				{
 					const double swing_before = freed.next_attack_time;
-					tick();
+					sim.self_test_tick(now, tick_seconds);
 					swung_after = freed.next_attack_time != swing_before ? now - released_at : 0.0;
 				}
 				log::info("chase give-up walled in ({}): a creature ringed by 8 standing creatures, a player {} tiles off on "
@@ -7214,7 +7212,7 @@ namespace hb::server
 			const double started = monotonic_seconds();
 			for (const creature_spawn_def& spawn : rig.creatures.spawns())
 			{
-				const game::map_data* map = maps.map_of(spawn.map_name);
+				const game::map_data* map = maps.map_of(spawn.map_id);
 				const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
 				if (map == nullptr || tmpl == nullptr)
 				{
@@ -7241,12 +7239,13 @@ namespace hb::server
 					{
 						log::info("boot placement: spawner {} on '{}' (limit {}, rectangle {}x{} at {},{}, anchor {},{}) had "
 						          "no free tile for its creature {} of {}",
-						          spawn.id, spawn.map_name, spawn.spawn_limit, spawn.range_width, spawn.range_height,
+						          spawn.id, maps.label_of(spawn.map_id), spawn.spawn_limit, spawn.range_width,
+						          spawn.range_height,
 						          spawn.range_x, spawn.range_y, spawn.point_x, spawn.point_y, index + 1, spawn.spawn_limit);
 						continue;
 					}
 					free_tiles = free_tiles && map->is_passable(placed.tile.x, placed.tile.y) &&
-					             !sim.tile_occupied(spawn.map_name, placed.tile.x, placed.tile.y, 0);
+					             !sim.tile_occupied(spawn.map_id, placed.tile.x, placed.tile.y, 0);
 					const npc& instance = sim.resume_creature(row, spawn, *tmpl, placed.tile, boot);
 					identity_kept = identity_kept && instance.entity.id() == row.guid && instance.spawn_id == spawn.id &&
 					                instance.creature_id == tmpl->id && instance.max_hp == saved_max_hp &&
@@ -7346,7 +7345,7 @@ namespace hb::server
 		}
 		sim.m_roll.seed(roll_seed);
 		const map_identity& field_map = found_field->identity;
-		const game::map_data* field = maps.map_of(field_map.name);
+		const game::map_data* field = maps.map_of(field_map.id);
 		const game::tile_coord post = found_field->centre;
 		const game::tile_coord far_tile{post.x - saved_west, post.y};
 		std::uint32_t next_guid = creature_guid_base + 1;
@@ -7365,7 +7364,7 @@ namespace hb::server
 		};
 		// A zero-size spawner is its anchor: the post of whatever it spawns.
 		creature_spawn_def post_spawn = rig.creatures.spawns().front();
-		post_spawn.map_name = field_map.name;
+		post_spawn.map_id = field_map.id;
 		post_spawn.point_x = post.x;
 		post_spawn.point_y = post.y;
 		post_spawn.range_x = 0;
@@ -7400,7 +7399,6 @@ namespace hb::server
 				if (!sim.tile_occupied(field_map.id, tile.x, tile.y, 0))
 				{
 					npc blocker = self_test_creature(next_guid++, field_map.id, tile.x, tile.y);
-					blocker.map_name = field_map.name;
 					sim.add_npc(std::move(blocker), boot);
 				}
 			}
@@ -7449,7 +7447,7 @@ namespace hb::server
 		self_test_rig rig(world, maps);
 		world_runtime& sim = *rig.sim;
 		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
-		const game::map_data* map = found_field.has_value() ? maps.map_of(found_field->identity.name) : nullptr;
+		const game::map_data* map = found_field.has_value() ? maps.map_of(found_field->identity.id) : nullptr;
 		check(rig.loaded && map != nullptr, "acquisition: the catalogs load and a map has clear ground to test on");
 		if (!rig.loaded || map == nullptr)
 		{
@@ -7464,7 +7462,6 @@ namespace hb::server
 		const auto add_creature = [&](std::uint32_t guid, game::tile_coord at, game::faction team) -> npc&
 		{
 			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -7649,17 +7646,10 @@ namespace hb::server
 		const double retry_seconds = sim.m_combat.creature_post_retry_seconds;
 
 		double now = 1000.0;
-		const auto tick = [&sim, &now]()
-		{
-			now += tick_seconds;
-			sim.advance_entities(tick_seconds);
-			sim.tick_npcs(now);
-		};
 		const auto add_blocker = [&](std::uint32_t guid, game::tile_coord at)
 		{
 			// A body of the guard's own faction, asleep: it holds its tile and does nothing else.
 			npc rolled = self_test_creature(guid, field_map.id, at.x, at.y);
-			rolled.map_name = field_map.name;
 			rolled.spawn_x = at.x;
 			rolled.spawn_y = at.y;
 			rolled.is_aggressive = false;
@@ -7668,7 +7658,6 @@ namespace hb::server
 		};
 
 		npc rolled = self_test_creature(guard_guid, field_map.id, post.x - away_west, post.y);
-		rolled.map_name = field_map.name;
 		rolled.spawn_x = post.x;
 		rolled.spawn_y = post.y;
 		rolled.is_aggressive = true;
@@ -7701,7 +7690,7 @@ namespace hb::server
 		{
 			for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::beside; ++ticks)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 			}
 			return guard.post == npc::post_stand::beside;
 		};
@@ -7714,7 +7703,7 @@ namespace hb::server
 			int ticks = 0;
 			while (now + tick_seconds < guard.next_post_retry_time)
 			{
-				tick();
+				sim.self_test_tick(now, tick_seconds);
 				++ticks;
 				stood_still = stood_still && guard.entity.tile_x() == stood.x && guard.entity.tile_y() == stood.y &&
 				              guard.post == npc::post_stand::beside;
@@ -7755,8 +7744,8 @@ namespace hb::server
 		const bool stood_first_wait = stands_until_retry();
 		const game::tile_coord beside_tile{guard.entity.tile_x(), guard.entity.tile_y()};
 		const std::size_t searches_before_retry = searches();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(stood_first_wait, "posted: between tries it stands still and runs no path search");
 		check(guard.post == npc::post_stand::beside && guard.entity.tile_x() == beside_tile.x &&
 		          guard.entity.tile_y() == beside_tile.y && searches() == searches_before_retry &&
@@ -7766,7 +7755,7 @@ namespace hb::server
 		// 3. IT TAKES TARGETS from beside its post, and a real leash pull ENDS there: a chase west, past the
 		// leash, the walk back to a held post.
 		sim.self_test_place(walker, beside_tile.x - sight, beside_tile.y);
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const game::tile_coord contact = guard.chase_contact;
 		const bool took_beside = guard.state == npc::ai_state::chase && guard.target_id == walker_id &&
 		                         guard.post == npc::post_stand::none && contact == beside_tile;
@@ -7774,7 +7763,7 @@ namespace hb::server
 		sim.self_test_place(walker, post.x - field_half, post.y);
 		for (int ticks = 0; ticks < settle_tick_limit && guard.target_id != 0; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool pulled = guard.leash_pulled && guard.target_id == 0 &&
 		                    game::chebyshev_distance(guard.entity.tile_x(), guard.entity.tile_y(), contact.x, contact.y) ==
@@ -7783,7 +7772,7 @@ namespace hb::server
 		const bool evaded_on_the_way = sim.strike_evaded(guard, walker_id);
 		const bool settled_again = settle();
 		const bool pull_held_until_settled = guard.leash_pulled;
-		tick(); // the decision that finds it back
+		sim.self_test_tick(now, tick_seconds); // the decision that finds it back
 		check(pulled && field_half > chase && evaded_on_the_way && settled_again && pull_held_until_settled &&
 		          from_post() == 1,
 		      "posted: leash-pulled, it evades on the way back and stays pulled until it stands beside its held post");
@@ -7799,15 +7788,15 @@ namespace hb::server
 		sim.self_test_place(walker, post.x + field_half, post.y);
 		stand_guard(post.x - 1, post.y);
 		const std::size_t searches_beside = searches();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
 		const bool settled_in_place = guard.post == npc::post_stand::beside && guard.entity.tile_x() == post.x - 1 &&
 		                              guard.entity.tile_y() == post.y && searches() == searches_beside;
 		check(settled_in_place, "posted: already beside its held post, it settles there with no step and no search");
 		sim.remove_npc(post_blocker_guid);
 		const bool waited_for_the_try = stands_until_retry();
-		tick();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(waited_for_the_try, "posted: its post freed between tries, it still waits for the try");
 		check(guard.entity.tile_x() == post.x && guard.entity.tile_y() == post.y &&
 		          guard.post == npc::post_stand::none && searches() == searches_beside + 1,
@@ -7827,15 +7816,15 @@ namespace hb::server
 		      "posted: with every tile beside its held post taken it stands as near as it can walk, and that "
 		      "counts as returned");
 		const bool stood_outside = stands_until_retry();
-		tick();
-		tick();
+		sim.self_test_tick(now, tick_seconds);
+		sim.self_test_tick(now, tick_seconds);
 		check(stood_outside && from_post() == 2 && guard.post == npc::post_stand::beside,
 		      "posted: a try that finds the post and every tile beside it taken leaves it standing");
 		sim.remove_npc(ring_blocker_guid + static_cast<std::uint32_t>(game::direction::west));
 		const bool waited_outside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && from_post() != 1; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		const bool moved_beside = settle() && from_post() == 1;
 		check(waited_outside && moved_beside,
@@ -7844,7 +7833,7 @@ namespace hb::server
 		const bool waited_beside = stands_until_retry();
 		for (int ticks = 0; ticks < settle_tick_limit && guard.post != npc::post_stand::none; ++ticks)
 		{
-			tick();
+			sim.self_test_tick(now, tick_seconds);
 		}
 		check(waited_beside && from_post() == 0 && guard.post == npc::post_stand::none,
 		      "posted: the post freed, its next try takes it");
@@ -7878,11 +7867,10 @@ namespace hb::server
 	                                                                      const map_identity& map, int x, int y)
 	{
 		m_clients.push_back(client_session{hb::shared::net::connection(hb::shared::net::tcp_socket{}), false, 0, 0,
-		                                   std::string{}, std::string{}, hb::shared::game::player{}, 0.0});
+		                                   std::string{}, hb::shared::game::player{}, 0.0});
 		client_session& session = m_clients.back();
 		session.entered = true;
 		session.character_id = character_id;
-		session.map_name = map.name;
 		session.map_id = map.id;
 		session.entity.set_id(object_id);
 		session.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
@@ -7901,6 +7889,13 @@ namespace hb::server
 	{
 		subject.entity.set_tile(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y));
 		sync_tile(subject);
+	}
+
+	void world_runtime::self_test_tick(double& now, double seconds)
+	{
+		now += seconds;
+		advance_entities(seconds);
+		tick_npcs(now);
 	}
 
 	bool world_runtime::scan_tile_occupied(std::int64_t map_id, int x, int y, std::uint32_t exclude_id) const
@@ -8088,7 +8083,7 @@ namespace hb::server
 		self_test_rig rig(world, maps);
 		world_runtime& sim = *rig.sim;
 		const std::optional<std::int64_t> map_id = maps.id_of(bench_map);
-		const game::map_data* map = maps.map_of(bench_map);
+		const game::map_data* map = map_id.has_value() ? maps.map_of(*map_id) : nullptr;
 		check(rig.loaded && map_id.has_value() && map != nullptr, "creature ai bench: the catalogs and the bench map load");
 		if (!rig.loaded || !map_id.has_value() || map == nullptr)
 		{
@@ -8101,7 +8096,7 @@ namespace hb::server
 		// The map's whole population as a boot rolls it, every creature awake and none able to strike.
 		for (const creature_spawn_def& spawn : rig.creatures.spawns())
 		{
-			if (spawn.map_name != bench_map)
+			if (spawn.map_id != field.id)
 			{
 				continue;
 			}
@@ -8128,7 +8123,7 @@ namespace hb::server
 		for (const creature_spawn_def& spawn : rig.creatures.spawns())
 		{
 			const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
-			if (spawn.map_name != bench_map || tmpl == nullptr || !tmpl->is_aggressive)
+			if (spawn.map_id != field.id || tmpl == nullptr || !tmpl->is_aggressive)
 			{
 				continue;
 			}
@@ -8220,7 +8215,7 @@ namespace hb::server
 		return check.ok();
 	}
 
-	bool world_runtime::self_test_content_reload(hb::shared::db::database& world)
+	bool world_runtime::self_test_content_reload(hb::shared::db::database& world, map_service& maps)
 	{
 		using hb::shared::net::cache_resource;
 		using hb::shared::net::cache_service;
@@ -8262,7 +8257,7 @@ namespace hb::server
 		const std::array<std::string, 1> locales = {std::string(hb::shared::net::cache_default_locale)};
 		cache_service cache;
 		check(loaded && cache.load(world, owned, locales), "content reload: the serving catalogs and cache load");
-		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, fingerprints};
+		serving_content serving{items, creatures, spells, dialogue, shops, spell_shops, maps, fingerprints};
 
 		// The rows the test edits, read as they stand: a weapon, a spell that costs mana, a creature and a shop.
 		std::int64_t weapon_id = 0;
@@ -8518,6 +8513,158 @@ namespace hb::server
 		check(spell_fault_fixed && spell_fixed.reloaded == 2 && spell_fixed.refused == 0 && !absent(push_spells) &&
 		          event_at("swap spells") < event_at(push_spells) && every_push_saw_the_new_rows,
 		      "content reload: once the outcome is fixed the spell catalog reloads, then the spells blob is pushed");
+
+		// 9. THE OBJECT CATALOG (HB-0330, HB-0334): a footprint tile taken out and put back reaches the maps' blocking,
+		// a use range edit reaches the catalog and the placement's stream radius, and a footprint that would block a
+		// teleport source is refused with the old catalog kept. Every row is put back inside this section.
+		{
+			namespace game = hb::shared::game;
+			constexpr int whole_map_radius = std::numeric_limits<int>::max();
+			constexpr int near_offset_max = 8; // well inside the table's offset CHECK and the wire's i8
+			const std::string swap_objects = std::format("swap {}", content_group_name(content_group::gameobjects));
+			const auto footprint_row = [](std::int64_t type, int dx, int dy)
+			{
+				return hb::shared::db::fields{{"gameobject_id", type},
+				                              {"dx", static_cast<std::int64_t>(dx)},
+				                              {"dy", static_cast<std::int64_t>(dy)}};
+			};
+
+			// A placement whose type blocks a tile, a placed interactive type, and a placement beside a teleport.
+			struct found_placement
+			{
+				std::int64_t map_id = no_map_id;
+				map_object_instance object;
+			};
+			std::optional<found_placement> blocking;
+			std::optional<found_placement> usable;
+			std::optional<found_placement> beside_teleport;
+			game::footprint_offset over_teleport{};
+			for (const map_identity& identity : maps.loaded_maps())
+			{
+				std::vector<map_object_instance> placed;
+				maps.objects_in_interest(identity.id, 0, 0, whole_map_radius, placed);
+				std::vector<map_teleport> teleports;
+				maps.teleports_in_interest(identity.id, 0, 0, whole_map_radius, teleports);
+				for (const map_object_instance& candidate : placed)
+				{
+					const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
+					if (type == nullptr)
+					{
+						continue;
+					}
+					if (!blocking.has_value() && !type->footprint.empty())
+					{
+						blocking = found_placement{identity.id, candidate};
+					}
+					if (!usable.has_value() && type->interactive() &&
+					    type->use_rule->use_range < game::gameobject_use_range_max)
+					{
+						usable = found_placement{identity.id, candidate};
+					}
+					for (const map_teleport& teleport : teleports)
+					{
+						const int dx = teleport.x - candidate.x;
+						const int dy = teleport.y - candidate.y;
+						if (!beside_teleport.has_value() && std::abs(dx) <= near_offset_max &&
+						    std::abs(dy) <= near_offset_max)
+						{
+							beside_teleport = found_placement{identity.id, candidate};
+							over_teleport = {.dx = static_cast<std::int8_t>(dx), .dy = static_cast<std::int8_t>(dy)};
+						}
+					}
+				}
+			}
+			if (!blocking.has_value() || !usable.has_value())
+			{
+				log::warning("content reload self-test: the verify world lacks a blocking or a usable placement (world "
+				             "data 0009/0010 not applied?) - object footprint and use range cases SKIPPED");
+			}
+			else
+			{
+				// 9a. A FOOTPRINT TILE OUT, then back: the placement's tile count follows each swap.
+				const std::int64_t blocking_type = blocking->object.gameobject_id;
+				const game::footprint_offset taken = maps.gameobject_of(blocking_type)->footprint.front();
+				const game::map_data* blocking_map = maps.map_of(blocking->map_id);
+				const int tile_x = blocking->object.x + taken.dx;
+				const int tile_y = blocking->object.y + taken.dy;
+				const int count_before = game::object_block_count(*blocking_map, tile_x, tile_y);
+				const bool tile_removed =
+					world.remove("gameobject_footprints", footprint_row(blocking_type, taken.dx, taken.dy)) == 1;
+				const sweep_result tile_out = run_check();
+				const int count_out = game::object_block_count(*blocking_map, tile_x, tile_y);
+				// read now: the next swap replaces the catalog this definition lives in
+				const gameobject_definition* narrowed = maps.gameobject_of(blocking_type);
+				const bool tile_left_catalog =
+					narrowed != nullptr && std::ranges::find(narrowed->footprint, taken) == narrowed->footprint.end();
+				const bool tile_restored =
+					world.insert("gameobject_footprints", footprint_row(blocking_type, taken.dx, taken.dy)) >= 0;
+				const sweep_result tile_back = run_check();
+				check(tile_removed && tile_out.reloaded == 1 && tile_out.refused == 0 && !absent(swap_objects) &&
+				          tile_left_catalog && count_out < count_before && tile_restored && tile_back.reloaded == 1 &&
+				          game::object_block_count(*blocking_map, tile_x, tile_y) == count_before,
+				      "content reload: a footprint tile taken out and put back reaches the maps' blocking each time");
+
+				// 9b. A USE RANGE: the catalog and the placement's stream radius follow it.
+				const std::int64_t usable_type = usable->object.gameobject_id;
+				const int range_before = maps.gameobject_of(usable_type)->use_rule->use_range;
+				const auto set_range = [&world, usable_type](int range)
+				{
+					return world.update("gameobject_use_rules", {{"use_range", static_cast<std::int64_t>(range)}},
+					                    {{"gameobject_id", usable_type}}) == 1;
+				};
+				const bool range_widened = set_range(range_before + 1);
+				const sweep_result range_sweep = run_check();
+				// read now: the next swap replaces the catalog this definition lives in
+				const gameobject_definition* widened = maps.gameobject_of(usable_type);
+				const map_object_instance* restreamed =
+					maps.object_on(usable->map_id, usable->object.object_id);
+				const bool range_reached = widened != nullptr && widened->use_rule->use_range == range_before + 1 &&
+				                           restreamed != nullptr &&
+				                           restreamed->stream_radius_tiles ==
+				                               game::gameobject_stream_radius_tiles(widened->category, range_before + 1);
+				const bool range_put_back = set_range(range_before);
+				const sweep_result range_back = run_check();
+				check(range_widened && range_sweep.reloaded == 1 && range_reached && range_put_back &&
+				          range_back.reloaded == 1 && maps.gameobject_of(usable_type)->use_rule->use_range == range_before,
+				      "content reload: a use range edit reaches the catalog and the placement's stream radius");
+			}
+			if (!beside_teleport.has_value())
+			{
+				log::warning("content reload self-test: no placement stands within {} of a teleport - the refusal case "
+				             "SKIPPED",
+				             near_offset_max);
+			}
+			else
+			{
+				// 9c. A FOOTPRINT OVER A TELEPORT SOURCE is refused whole; taking it back out leaves nothing to do.
+				const std::int64_t teleport_type = beside_teleport->object.gameobject_id;
+				const game::map_data* teleport_map = maps.map_of(beside_teleport->map_id);
+				const int teleport_x = beside_teleport->object.x + over_teleport.dx;
+				const int teleport_y = beside_teleport->object.y + over_teleport.dy;
+				const std::vector<game::footprint_offset> kept_footprint =
+					maps.gameobject_of(teleport_type)->footprint;
+				const bool already_listed =
+					std::ranges::find(kept_footprint, over_teleport) != kept_footprint.end();
+				const bool over_inserted =
+					!already_listed &&
+					world.insert("gameobject_footprints",
+					             footprint_row(teleport_type, over_teleport.dx, over_teleport.dy)) >= 0;
+				log::info("content reload self-test: the game objects refusal logged next is expected");
+				const sweep_result over_sweep = run_check();
+				const bool over_removed =
+					world.remove("gameobject_footprints",
+					             footprint_row(teleport_type, over_teleport.dx, over_teleport.dy)) == 1;
+				const sweep_result over_back = run_check();
+				check(over_inserted && over_sweep.refused == 1 &&
+				          over_sweep.verdicts[content_group_index(content_group::gameobjects)] ==
+				              reload_verdict::refused &&
+				          maps.gameobject_of(teleport_type)->footprint == kept_footprint &&
+				          !teleport_map->is_object_blocked(teleport_x, teleport_y) && over_removed &&
+				          over_back.verdicts[content_group_index(content_group::gameobjects)] ==
+				              reload_verdict::unchanged,
+				      "content reload: a footprint over a teleport source is refused and the old catalog kept");
+			}
+		}
 
 		// The verify schema is left as it was found.
 		at_push = nullptr;
@@ -8781,7 +8928,7 @@ namespace hb::server
 
 		// 4. A MIRRORED KEY: world_rules to every entered session, once, with the new value.
 		constexpr int slower_swing_ms = 900;
-		constexpr int wider_crit = 3;
+		constexpr int wider_crit = 4; // differs from the 3-tile default, so the push has a change to carry
 		tuned.combat.attack_swing_ms = slower_swing_ms;
 		tuned.combat.crit_attack_range = wider_crit;
 		tuned.combat.hand_damage_min = 2; // a batch-1 live key the client mirrors
@@ -8982,7 +9129,7 @@ namespace hb::server
 		entry.account_id = entering_character;
 		entry.character_id = entering_character;
 		entry.character_name = std::string(entering_name);
-		entry.map_name = found_field->identity.name;
+		entry.map_id = found_field->identity.id;
 		entry.spawn = spawn_point{.x = centre.x, .y = centre.y, .direction = 0};
 		stored_character_row& row = entry.character.row;
 		row.name = std::string(entering_name);
@@ -8996,7 +9143,7 @@ namespace hb::server
 		sim.m_pending.reserve(std::move(entry));
 		sim.m_next_object_id = std::max(sim.m_next_object_id, entering_id_floor);
 		sim.m_clients.push_back(client_session{net::connection(net::tcp_socket{}), false, 0, 0, std::string{},
-		                                       std::string{}, game::player{}, 0.0});
+		                                       game::player{}, 0.0});
 		client_session& entering = sim.m_clients.back();
 		net::world_enter_request request;
 		request.character = std::string(entering_name);
@@ -9203,7 +9350,7 @@ namespace hb::server
 		hold(potion, short_stack, location_inventory);
 		set_limit(two_stacks);
 		write_unit placed_unit = atomic_unit(unit_drop);
-		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_name, centre.x, centre.y, potion,
+		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_id, centre.x, centre.y, potion,
 		                                                      ground_quantity, std::nullopt, std::nullopt, placed_unit);
 		const auto on_ground = [&sim, ground_id]()
 		{
@@ -9217,31 +9364,31 @@ namespace hb::server
 			return 0;
 		};
 		std::string detail;
-		const bool first_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool first_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		constexpr int first_taken = stack_room + potion_stack;
 		check(ground_id != 0 && first_take && player.inventory.size() == 2 &&
 		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == potion_stack &&
 		          on_ground() == ground_quantity - first_taken &&
 		          std::ranges::count(player.known_ground_item_ids, ground_id) == 1,
 		      "bag slots: a pickup of 120 into one free slot and a 40 stack takes 60 and leaves 60 lying, shown again");
-		const bool refused = !sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool refused = !sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(refused && on_ground() == ground_quantity - first_taken && player.inventory.size() == 2,
 		      "bag slots: a pickup into a full bag takes nothing and leaves the ground stack as it was");
 		set_limit(three_stacks);
-		const bool second_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool second_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		constexpr int after_second = ground_quantity - first_taken - potion_stack;
 		const int left_after_second = on_ground();
 		set_limit(roomy_limit);
-		const bool last_take = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool last_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(second_take && left_after_second == after_second && last_take && on_ground() == 0 &&
 		          player.inventory.size() == 4 && player.inventory[3].quantity == after_second &&
 		          std::ranges::count(player.known_ground_item_ids, ground_id) == 0,
 		      "bag slots: each further pickup takes one more stack, and the last one removes the ground item");
 		set_limit(static_cast<int>(player.inventory.size()));
 		write_unit gold_unit = atomic_unit(unit_drop);
-		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_name, centre.x, centre.y, gold, gold_gain,
+		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_id, centre.x, centre.y, gold, gold_gain,
 		                                                        std::nullopt, std::nullopt, gold_unit);
-		const bool gold_taken = sim.take_top_ground_item(player, player.map_name, centre.x, centre.y, true, detail);
+		const bool gold_taken = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
 		check(gold_ground != 0 && gold_taken && sim.m_ground_items.empty() &&
 		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
 		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
@@ -9500,8 +9647,7 @@ namespace hb::server
 		      "object use: the first unmet check wins, range -> level -> faction -> item -> cooldown");
 
 		// 5. CARRYING: in the bag or worn counts; in storage or an empty row does not.
-		client_session holder{net::connection(net::tcp_socket{}), false, 0, 0, std::string{}, std::string{},
-		                      game::player{}, 0.0};
+		client_session holder{net::connection(net::tcp_socket{}), false, 0, 0, std::string{}, game::player{}, 0.0};
 		const auto hold = [&holder](std::int64_t item_id, std::uint32_t quantity, game::item_location location)
 		{
 			net::inventory_item row;
@@ -9540,7 +9686,7 @@ namespace hb::server
 		for (const map_identity& identity : maps.loaded_maps())
 		{
 			std::vector<map_object_instance> placed;
-			maps.objects_in_interest(identity.name, 0, 0, whole_map_radius, placed);
+			maps.objects_in_interest(identity.id, 0, 0, whole_map_radius, placed);
 			for (const map_object_instance& candidate : placed)
 			{
 				const gameobject_definition* type = maps.gameobject_of(candidate.gameobject_id);
@@ -9678,6 +9824,368 @@ namespace hb::server
 		player.dead = false;
 		check(reopened.size() == 1 && reopened[0] == net::message_id::object_dialog_open && sent_since(from).empty(),
 		      "object dialog: re-opening the open object sends only the open; an unknown id and a corpse get nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_shop_sell_refusals(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 72;
+		constexpr std::int64_t player_character = 172;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 72;
+		constexpr std::uint64_t never_owned_guid = 0x7FFFFFFF;
+		constexpr std::uint64_t coin_guid = 0x7FFFFFF0;
+		constexpr double now = 10.0;
+
+		// A map with an initial point and a passable tile beside it for the shopkeeper.
+		std::optional<map_identity> shop_map;
+		spawn_point stand{};
+		hb::shared::game::tile_coord keeper_tile{};
+		for (const map_identity& identity : maps.loaded_maps())
+		{
+			const hb::shared::game::map_data* data = maps.map_of(identity.id);
+			const std::vector<spawn_point> points = maps.spawn_points_of(identity.id);
+			if (data == nullptr || points.empty())
+			{
+				continue;
+			}
+			for (const hb::shared::game::tile_coord beside : {hb::shared::game::tile_coord{points[0].x + 1, points[0].y},
+			                                                   hb::shared::game::tile_coord{points[0].x, points[0].y + 1}})
+			{
+				if (!shop_map.has_value() && data->is_passable(beside.x, beside.y))
+				{
+					shop_map = identity;
+					stand = points[0];
+					keeper_tile = beside;
+				}
+			}
+			if (shop_map.has_value())
+			{
+				break;
+			}
+		}
+		// A shop that buys, and a currency item to offer it.
+		std::int64_t shop_id = 0;
+		for (const hb::shared::db::row_set::row_view row : world.select_rows("shops", {"id", "can_sell"}, {}))
+		{
+			if (shop_id == 0 && row.int64(1) != 0)
+			{
+				shop_id = row.int64(0);
+			}
+		}
+		std::int64_t coin_item_id = 0;
+		for (const hb::shared::db::row_set::row_view row : world.select_rows("items", {"id", "item_type"}, {}))
+		{
+			if (coin_item_id == 0 && row.int64(1) == static_cast<std::int64_t>(hb::shared::game::item_type::currency))
+			{
+				coin_item_id = row.int64(0);
+			}
+		}
+		if (!shop_map.has_value() || shop_id == 0 || coin_item_id == 0)
+		{
+			log::warning("shop sell self-test: no map with a free tile beside its initial point, no buying shop or no "
+			             "currency item in this world - SKIPPED");
+			return check.ok();
+		}
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "shop sell: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, *shop_map, stand.x, stand.y);
+		const auto sent_since = [&player](std::size_t from) { return self_test_queued_messages(player, from); };
+		const auto notice_in = [](const std::vector<net::message>& sent) -> std::optional<net::notice_code>
+		{
+			for (const net::message& one : sent)
+			{
+				if (net::peek_message_id(one) != net::message_id::action_notice)
+				{
+					continue;
+				}
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(one))
+				{
+					return static_cast<net::notice_code>(notice->code);
+				}
+			}
+			return std::nullopt;
+		};
+		const net::shop_sell_request unknown_item{.npc_guid = keeper_guid, .guid = never_owned_guid, .quantity = 1};
+
+		// 1. NO SHOP OPEN: the client's stale window with that keeper is closed, and nothing else is said.
+		std::size_t from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, unknown_item);
+		const std::vector<net::message> stale = sent_since(from);
+		const std::optional<net::npc_interact_end> closed =
+			stale.size() == 1 && net::peek_message_id(stale[0]) == net::message_id::npc_interact_end
+				? net::npc_interact_end::deserialize(stale[0])
+				: std::nullopt;
+		check(closed.has_value() && closed->npc_guid == keeper_guid,
+		      "shop sell: a sale with no shop open closes the client's stale shop window with that keeper");
+
+		// The shop opened with a keeper beside the player.
+		npc keeper = self_test_creature(keeper_guid, shop_map->id, keeper_tile.x, keeper_tile.y);
+		static_cast<void>(sim.add_npc(std::move(keeper), now));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(shop_id);
+
+		// 2. AN ITEM NOT IN THE BAG is answered item_gone.
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, unknown_item);
+		check(notice_in(sent_since(from)) == net::notice_code::item_gone,
+		      "shop sell: an item that is not in the bag is refused with item_gone");
+
+		// 3. CURRENCY is answered not_sellable, and stays in the bag.
+		net::inventory_item coin;
+		coin.guid = coin_guid;
+		coin.item_id = static_cast<std::uint32_t>(coin_item_id);
+		coin.quantity = 1;
+		coin.location = static_cast<std::uint8_t>(location_inventory);
+		player.inventory.push_back(coin);
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .guid = coin_guid, .quantity = 1});
+		check(notice_in(sent_since(from)) == net::notice_code::not_sellable &&
+		          sim.find_inventory_item(player, coin_guid) != player.inventory.end(),
+		      "shop sell: currency is refused with not_sellable and kept");
+
+		// 4. A DEAD SELLER gets nothing: the death screen is the answer.
+		player.dead = true;
+		from = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, net::shop_sell_request{.npc_guid = keeper_guid, .guid = coin_guid, .quantity = 1});
+		player.dead = false;
+		check(sent_since(from).empty() && sim.find_inventory_item(player, coin_guid) != player.inventory.end(),
+		      "shop sell: a dead seller is refused without a notice and keeps the item");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int side = 40;
+		constexpr int anchor = 20;
+		constexpr int open_x = 33;
+		constexpr int open_y = 7;
+		constexpr int picks = 25;
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "spawn tile pick: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+
+		// A walled rectangle with one usable tile far from its blocked anchor: 1 in 1600 per random roll.
+		game::map_data walled;
+		walled.width = side;
+		walled.height = side;
+		walled.tile_id.assign(static_cast<std::size_t>(side * side), 0);
+		walled.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::blocked);
+		walled.attributes[walled.index(open_x, open_y)] = game::map_flags::none;
+		creature_spawn_def spawn;
+		spawn.map_id = no_map_id; // no loaded map: nothing occupies its tiles
+		spawn.point_x = anchor;
+		spawn.point_y = anchor;
+		spawn.range_x = 0;
+		spawn.range_y = 0;
+		spawn.range_width = side;
+		spawn.range_height = side;
+
+		bool every_pick_found_it = true;
+		for (int pick = 0; pick < picks; ++pick)
+		{
+			const std::optional<game::tile_coord> tile = sim.pick_spawn_tile(spawn, walled);
+			every_pick_found_it = every_pick_found_it && tile.has_value() && tile->x == open_x && tile->y == open_y;
+		}
+		check(every_pick_found_it,
+		      "spawn tile pick: a rectangle whose random rolls miss still yields its one usable tile, every time");
+
+		walled.attributes[walled.index(open_x, open_y)] = game::map_flags::blocked;
+		check(!sim.pick_spawn_tile(spawn, walled).has_value(),
+		      "spawn tile pick: a rectangle, anchor and rings with no usable tile yield nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 73;
+		constexpr std::int64_t player_character = 173;
+		constexpr std::int64_t player_account = 273;
+		constexpr double now = 10.0;
+
+		const std::vector<map_identity> loaded = maps.loaded_maps();
+		if (loaded.empty())
+		{
+			log::warning("preload self-test: no map is loaded - SKIPPED");
+			return check.ok();
+		}
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "preload: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1);
+		static_cast<void>(sim.self_test_enter_player(player_id, player_character, loaded.front(), 0, 0));
+
+		net::preload_request request;
+		request.ticket = "dup1";
+		request.account_id = static_cast<std::uint64_t>(player_account);
+		request.character_id = static_cast<std::uint64_t>(player_character);
+		request.character_name = "dupehero";
+		stored_character read;
+		read.status = stored_character_status::loaded;
+		const net::preload_response response = sim.handle_preload(request, now, std::move(read));
+		check(response.result == net::preload_result::already_in_game && response.ticket == request.ticket,
+		      "preload: a character still in the world on another session is refused as already_in_game");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_post_action_move_hold(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		using reason = net::move_reject_reason;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t player_id = 74;
+		constexpr std::int64_t player_character = 174;
+		constexpr std::uint32_t dummy_guid = creature_guid_base + 74;
+		constexpr int player_hp = 100;
+		constexpr int west = -1;
+		constexpr int east = 1;
+		constexpr double scene_gap = 10.0;     // far past every hold and the movement budget between scenes
+		constexpr double just_inside = 0.001;  // a millisecond short of a boundary
+		constexpr double hit_after_swing = 0.1; // a blow landing early in a swing
+		constexpr double mid_flinch = 0.1;
+		constexpr int light_blow = -1;           // a surviving hit: the flinch without the death
+		const double hold = game::post_action_move_hold_seconds;
+		const double tolerance = move_hold_skew_tolerance_seconds;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "move hold: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = found_field->centre;
+		const double swing = static_cast<double>(sim.m_combat.attack_swing_ms) / hb::shared::units::milliseconds_per_second;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		player.max_hp = player_hp;
+		player.current_hp = player_hp;
+		// A peace-stance swing target beside the player: animation-only, so it never dies or bleeds.
+		npc rolled = self_test_creature(dummy_guid, found_field->identity.id, centre.x + east, centre.y);
+		rolled.entity.set_faction(game::faction::enemy);
+		npc& dummy = sim.add_npc(std::move(rolled), 0.0);
+
+		std::uint16_t sequence = 0;
+		// One step along the row: its refusal reason, or nullopt when it was confirmed.
+		const auto step = [&sim, &player, &sequence](int dx, double at) -> std::optional<reason>
+		{
+			net::move_request request;
+			request.sequence = ++sequence;
+			request.from_x = player.entity.tile_x();
+			request.from_y = player.entity.tile_y();
+			request.to_x = static_cast<std::int16_t>(request.from_x + dx);
+			request.to_y = request.from_y;
+			request.direction = static_cast<std::uint8_t>(game::direction_from_delta(dx, 0));
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_move(player, request, at);
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				const std::optional<net::move_reject> refused = net::move_reject::deserialize(sent);
+				if (refused.has_value() && refused->sequence == request.sequence)
+				{
+					return refused->reason;
+				}
+			}
+			return std::nullopt;
+		};
+		const auto swing_at = [&sim, &player, &dummy](double at)
+		{
+			net::attack_request request;
+			request.target_id = dummy.entity.id();
+			request.attack_type = attack_type_basic;
+			request.stance = stance_peace;
+			sim.handle_attack(player, request, at);
+		};
+		const auto stands_at = [&player, &centre](int east_of_centre)
+		{ return player.entity.tile_x() == centre.x + east_of_centre && player.entity.tile_y() == centre.y; };
+
+		// 1. A SWING holds steps through the swing and the hold after it, less the tolerance.
+		double at = 1000.0;
+		swing_at(at);
+		check(player.last_attack_seconds == at, "move hold: the test swing is accepted");
+		const double swing_end = at + swing;
+		check(step(west, at + swing / 2.0) == reason::action_recovery, "move hold: a step mid-swing is refused");
+		check(step(west, swing_end + hold - tolerance - just_inside) == reason::action_recovery,
+		      "move hold: a step inside hold - tolerance after the swing is refused as action_recovery");
+		// 2. A HELD ATTACK is not slowed: the next swing on the beat lands while steps are still held.
+		swing_at(swing_end);
+		check(player.last_attack_seconds == swing_end, "move hold: swing after swing is accepted on the swing's beat");
+		const double second_release = swing_end + swing + hold - tolerance;
+		check(step(west, second_release - just_inside) == reason::action_recovery,
+		      "move hold: the second swing starts its own hold");
+		check(!step(west, second_release).has_value() && stands_at(west),
+		      "move hold: a step at swing end + hold - tolerance is accepted");
+
+		// 3. A CANCEL starts the hold; a cancel with nothing armed does not.
+		at += scene_gap;
+		player.cast_armed = true;
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		check(!player.cast_armed, "move hold: the cancel ends the cast");
+		check(step(east, at + hold - tolerance - just_inside) == reason::action_recovery,
+		      "move hold: a step inside the hold after a cast cancel is refused");
+		check(!step(east, at + hold - tolerance).has_value() && stands_at(0),
+		      "move hold: a step at cancel + hold - tolerance is accepted");
+		at += scene_gap;
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		check(!step(west, at).has_value() && stands_at(west), "move hold: a cancel with nothing armed holds nothing");
+
+		// 4. A STEP MID-CAST cancels the cast and is itself refused by the hold the cancel starts.
+		at += scene_gap;
+		player.cast_armed = true;
+		check(step(east, at) == reason::action_recovery && !player.cast_armed,
+		      "move hold: a step mid-cast cancels the cast and is refused as action_recovery");
+		check(!step(east, at + hold - tolerance).has_value() && stands_at(0),
+		      "move hold: the step after the cancel's hold is accepted");
+
+		// 5. THE STAGGER is unchanged: a bare hit staggers with its own reason and starts no hold.
+		at += scene_gap;
+		const double hold_before_hit = player.move_hold_until;
+		static_cast<void>(sim.apply_health_delta(player, light_blow, struck_by(dummy), nullptr, at));
+		check(player.flinch_until > at && player.move_hold_until == hold_before_hit,
+		      "move hold: a hit with no cast flinches and starts no hold");
+		check(step(west, at + mid_flinch) == reason::staggered, "move hold: a flinching step is refused as staggered");
+		check(!step(west, player.flinch_until).has_value() && stands_at(west),
+		      "move hold: the step as the flinch ends is accepted - a hit alone adds no hold");
+		// A hit early in a swing: the stagger reason while it plays, then the hold's own, then free.
+		at += scene_gap;
+		sim.self_test_place(player, centre.x, centre.y);
+		swing_at(at);
+		static_cast<void>(sim.apply_health_delta(player, light_blow, struck_by(dummy), nullptr, at + hit_after_swing));
+		check(step(west, at + hit_after_swing + mid_flinch) == reason::staggered,
+		      "move hold: the stagger wins while both run");
+		check(player.flinch_until < at + swing + hold - tolerance &&
+		          step(west, player.flinch_until) == reason::action_recovery,
+		      "move hold: once the flinch ends the swing's hold still refuses, as action_recovery");
+		check(!step(west, at + swing + hold - tolerance).has_value() && stands_at(west),
+		      "move hold: the step after the swing's hold is accepted");
 		return check.ok();
 	}
 #endif

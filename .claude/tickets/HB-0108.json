@@ -1,7 +1,7 @@
 {
   "id": "HB-0108",
   "summary": "Split in_game_screen.cpp: the spell client first",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-08T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T21:58:03Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0116"
     ]
   },
-  "body": "From `cleanup_backlog.md` 3b (2026-09-08 review, client pass). Measured against the file's 121 file-private\nsymbols, the cost of a seam is how many of them must become shared:\n\n| candidate | lines | must become shared |\n|---|---|---|\n| **spell client** (`arm_spell`..`handle_status_effects`, 21 fns) | **1005** | **1** |\n| shop + drop + quantity dialogs | 373 | 1 |\n| status auras + overlays | 569 | 3 |\n| debug overlays + FPS counter | 597 | 4 |\n| trailing `DEF_CLAUDE_TESTING` block | 470 | 6 |\n| `poll_network()` | 1060 | 3 |\n| `update()` | 755 | 13 |\n| `render()` | 1391 | **25** |\n\nRecommended order:\n\n1. `in_game_screen_spells.cpp` - 21 contiguous functions, one shared constant (`milliseconds_per_second`), header\n   untouched.\n2. `hud_layout.h` - the seven HUD geometry helpers are the only thing blocking the debug-overlay TU and the testing\n   TU; one small inline header unblocks ~1,070 lines.\n3. `in_game_screen_shop.cpp` - a warm-up rather than a win.\n\n**Do not start with `render()`** - biggest function, 25 promotions. The four giants were 3,620 lines, 28% of the file.\n\n### Current code\nNo `in_game_screen_spells.cpp`, `hud_layout.h` or `in_game_screen_shop.cpp` exists. `in_game_screen.cpp` is 10,607\nlines (was 12,971) and `in_game_screen.h` 2,058, so the table's line counts need re-measuring before the cut.\nThe server-side equivalent (3a, `world_runtime_self_test.cpp`) shipped.\n"
+  "body": "From `cleanup_backlog.md` 3b (2026-09-08 review, client pass). Measured against the file's 121 file-private\nsymbols, the cost of a seam is how many of them must become shared:\n\n| candidate | lines | must become shared |\n|---|---|---|\n| **spell client** (`arm_spell`..`handle_status_effects`, 21 fns) | **1005** | **1** |\n| shop + drop + quantity dialogs | 373 | 1 |\n| status auras + overlays | 569 | 3 |\n| debug overlays + FPS counter | 597 | 4 |\n| trailing `DEF_CLAUDE_TESTING` block | 470 | 6 |\n| `poll_network()` | 1060 | 3 |\n| `update()` | 755 | 13 |\n| `render()` | 1391 | **25** |\n\nRecommended order:\n\n1. `in_game_screen_spells.cpp` - 21 contiguous functions, one shared constant (`milliseconds_per_second`), header\n   untouched.\n2. `hud_layout.h` - the seven HUD geometry helpers are the only thing blocking the debug-overlay TU and the testing\n   TU; one small inline header unblocks ~1,070 lines.\n3. `in_game_screen_shop.cpp` - a warm-up rather than a win.\n\n**Do not start with `render()`** - biggest function, 25 promotions. The four giants were 3,620 lines, 28% of the file.\n\n### Current code\nNo `in_game_screen_spells.cpp`, `hud_layout.h` or `in_game_screen_shop.cpp` exists. `in_game_screen.cpp` is 10,607\nlines (was 12,971) and `in_game_screen.h` 2,058, so the table's line counts need re-measuring before the cut.\nThe server-side equivalent (3a, `world_runtime_self_test.cpp`) shipped.\n\n## Done (2026-10-05)\n- Re-measured: every former file-private symbol is now an `in_game_screen` member, so the split needs 0 promotions and no header change (hud_layout.h is unnecessary).\n- `in_game_screen.cpp` (13,325 lines) is split into 20 TUs by a scripted byte-for-byte move. The multiset of 12,734 non-blank lines is equal, and #if/#endif balance.\n- The new TUs: core 2,623 (update, render), spells, spell_book, network, input, hud, world_draw, lighting, occlusion, status_visuals, overlays, movement, interaction, items, shop, objects, dialogs, audio, debug_overlays, agent (whole DEF_CLAUDE_TESTING).\n- Builds:\n  - all 20 TUs pass cl /Zs /W4 in Debug and Release;\n  - Debug build clean (DEV.45828+48933);\n  - Release ClCompile with 0 warnings.\n- Live smoke on Pool01:\n  - login, walk, character, inventory and spell book windows;\n  - melee on the dummy hit for 6;\n  - Heal resolved, and the HB-0354 hold fired;\n  - no client or net errors.\n"
 }

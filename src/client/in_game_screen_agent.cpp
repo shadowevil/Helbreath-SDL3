@@ -1,0 +1,1241 @@
+#include "in_game_screen.h"
+
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_cache.h"
+#include "sprite.h"
+
+#include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/entity_registry.h"
+#include "shared/game/relationship.h"
+#include "shared/game/tile_geometry.h"
+#include "shared/net/protocol.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
+
+#ifdef DEF_CLAUDE_TESTING
+#include <nlohmann/json.hpp>
+#endif
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The in-game screen's agent bridge (DEF_CLAUDE_TESTING): the event journal, probes, widgets and world commands.
+// Members declared in in_game_screen.h.
+
+namespace hb::client
+{
+	namespace game = hb::shared::game;
+	namespace units = hb::shared::units;
+
+#ifdef DEF_CLAUDE_TESTING
+	// Streamed-entity journal records, so a two-client test can assert what each client saw.
+	void in_game_screen::journal_entity_moved(std::uint32_t object_id, int x, int y, bool running)
+	{
+		journal_record(journal_channel::state_entity_motion, "entity_moved", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("x", x).add("y", y).add("running", running);
+		});
+	}
+
+	void in_game_screen::journal_entity_stopped(std::uint32_t object_id, int x, int y)
+	{
+		journal_record(journal_channel::state_entity_motion, "entity_stopped", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("x", x).add("y", y);
+		});
+	}
+
+	void in_game_screen::journal_entity_facing(std::uint32_t object_id, std::uint8_t direction, bool is_self)
+	{
+		journal_record(journal_channel::state_entity, "entity_facing_changed", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("direction", direction).add("self", is_self);
+		});
+	}
+
+	void in_game_screen::journal_entity_hp(std::uint32_t object_id, int hp, int max_hp)
+	{
+		// remotes only - the local player's HP already reports through player_stat_changed on the state.player
+		// channel, and emitting both would double a channel that regen alone keeps busy
+		journal_record(journal_channel::state_entity, "entity_hp", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("hp", hp).add("max_hp", max_hp);
+		});
+	}
+
+	void in_game_screen::journal_entity_left(std::uint32_t object_id, std::string_view reason)
+	{
+		journal_record(journal_channel::state_entity, "entity_left", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("reason", reason);
+		});
+	}
+
+	void in_game_screen::journal_map_changed(std::string_view from, int x, int y, std::string_view reason)
+	{
+		journal_record(journal_channel::state_map, "map_changed", [&](journal_fields& fields)
+		{
+			fields.add("from", from).add("to", m_map_name).add("x", x).add("y", y).add("reason", reason);
+		});
+	}
+
+	void in_game_screen::journal_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin)
+	{
+		journal_record(journal_channel::visual_effect, "spell_cast_begin", [&](journal_fields& fields)
+		{
+			fields.add("caster", begin.caster_id).add("spell", begin.spell_id).add("cast_ms", begin.cast_ms);
+		});
+	}
+
+	void in_game_screen::journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count)
+	{
+		journal_record(journal_channel::state_entity, "entity_equipment", [&](journal_fields& fields)
+		{
+			fields.add("object_id", object_id).add("worn", static_cast<int>(worn_count));
+		});
+	}
+
+	void in_game_screen::journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self)
+	{
+		journal_record(journal_channel::state_entity, "entity_status", [&](journal_fields& fields)
+		{
+			fields.add("object_id", status.object_id)
+				.add("self", is_self)
+				.add("faction", static_cast<int>(status.faction))
+				.add("engagement", static_cast<int>(status.engagement))
+				.add("criminal_count", status.criminal_count)
+				.add("combat_stance", status.combat_stance != 0)
+				.add("dead", status.dead != 0);
+		});
+	}
+
+	void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& event)
+	{
+		journal_record(journal_channel::state_entity, "attack_event", [&](journal_fields& fields)
+		{
+			fields.add("attacker_id", event.attacker_id)
+				.add("target_id", event.target_id)
+				.add("attack_type", static_cast<int>(event.attack_type))
+				.add("stance", static_cast<int>(event.stance))
+				.add("hit", event.hit == hb::shared::net::attack_hit_landed)
+				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
+				.add("killed", event.killed != 0)
+				.add("damage", static_cast<int>(event.damage));
+		});
+	}
+
+	void in_game_screen::journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
+	                                            bool safe_attack)
+	{
+		// The safe_attack byte this swing put on the wire, with its two halves (latch, held Ctrl).
+		journal_record(journal_channel::state_player, "attack_request_sent", [&](journal_fields& fields)
+		{
+			fields.add("target_id", static_cast<std::int64_t>(target_id))
+				.add("attack_type", static_cast<int>(attack_type))
+				.add("safe_attack", safe_attack)
+				.add("safe_attack_toggle", m_context.game.safe_attack)
+				.add("ctrl_down", m_context.ctrl_down);
+		});
+	}
+
+	void in_game_screen::journal_stance_changed()
+	{
+		journal_record(journal_channel::state_player, "stance_changed", [this](journal_fields& fields)
+		{
+			const bool combat = m_player.is_combat_stance();
+			fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+		});
+	}
+
+	void in_game_screen::journal_stance_requested(bool combat)
+	{
+		journal_record(journal_channel::state_player, "stance_requested", [&](journal_fields& fields)
+		{
+			fields.add("stance", combat ? "combat" : "peace").add("combat", combat);
+		});
+	}
+
+	void in_game_screen::journal_facing_requested(std::uint8_t direction)
+	{
+		journal_record(journal_channel::state_player, "facing_requested", [&](journal_fields& fields)
+		{
+			fields.add("direction", direction);
+		});
+	}
+
+	void in_game_screen::journal_stat_deltas()
+	{
+		agent_journal& journal = agent_journal::get();
+		if (!journal.enabled(journal_channel::state_player))
+		{
+			// the mirror deliberately stays where it was: switching the channel back on then reports every
+			// stat that moved while it was off, as one delta each, rather than losing them
+			return;
+		}
+		// the seven primary attributes, in the wire order the server streams them
+		static constexpr std::array<std::string_view, hb::shared::net::character_stat_count> attribute_names{
+			"str", "vit", "dex", "int", "mag", "spi", "agi"};
+		const auto report = [](std::string_view stat, std::int64_t value, std::int64_t previous)
+		{
+			journal_record(journal_channel::state_player, "player_stat_changed", [&](journal_fields& fields)
+			{
+				fields.add("stat", stat).add("value", value).add("previous", previous);
+			});
+		};
+		const auto compare_int = [&](std::string_view stat, int live, int& mirrored)
+		{
+			if (live != mirrored)
+			{
+				report(stat, live, mirrored);
+				mirrored = live;
+			}
+		};
+		compare_int("hp", m_vitals.hp, m_journal_vitals.hp);
+		compare_int("max_hp", m_vitals.max_hp, m_journal_vitals.max_hp);
+		compare_int("mp", m_vitals.mp, m_journal_vitals.mp);
+		compare_int("max_mp", m_vitals.max_mp, m_journal_vitals.max_mp);
+		compare_int("sp", m_vitals.sp, m_journal_vitals.sp);
+		compare_int("max_sp", m_vitals.max_sp, m_journal_vitals.max_sp);
+		compare_int("hunger", m_vitals.hunger, m_journal_vitals.hunger);
+		compare_int("max_hunger", m_vitals.max_hunger, m_journal_vitals.max_hunger);
+		compare_int("level", m_vitals.level, m_journal_vitals.level);
+		compare_int("unspent_points", m_stats.unspent_points, m_journal_stats.unspent_points);
+		if (m_vitals.experience != m_journal_vitals.experience)
+		{
+			report("experience", static_cast<std::int64_t>(m_vitals.experience),
+			       static_cast<std::int64_t>(m_journal_vitals.experience));
+			m_journal_vitals.experience = m_vitals.experience;
+		}
+		if (m_vitals.experience_next != m_journal_vitals.experience_next)
+		{
+			report("experience_next", static_cast<std::int64_t>(m_vitals.experience_next),
+			       static_cast<std::int64_t>(m_journal_vitals.experience_next));
+			m_journal_vitals.experience_next = m_vitals.experience_next;
+		}
+		for (std::size_t i = 0; i < attribute_names.size(); ++i)
+		{
+			compare_int(attribute_names[i], m_stats.attributes[i], m_journal_stats.attributes[i]);
+		}
+	}
+
+	void in_game_screen::journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason)
+	{
+		// Self-explaining: spell, remaining and total wind-up, and the clicked point, in one row.
+		const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+		journal_record(journal_channel::client_warnings, "cast_click_ignored", [&](journal_fields& fields)
+		{
+			fields.add("spell", m_cast_spell_id)
+				.add("reason", reason)
+				.add("remaining_ms", static_cast<std::int64_t>(m_server_cast_seconds * units::milliseconds_per_second + 0.5))
+				.add("x", screen_x)
+				.add("y", screen_y)
+				.add("tile_x", static_cast<int>(tile.x))
+				.add("tile_y", static_cast<int>(tile.y));
+		});
+	}
+
+	void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord aim,
+	                                      game::tile_coord cursor_tile, bool on_self)
+	{
+		// Both tiles, since the body tile vs cursor tile fault is invisible from one; safe_attack as sent,
+		// with ctrl_down beside it to prove Ctrl no longer reaches a cast.
+		journal_record(journal_channel::visual_effect, "spell_release_sent", [&](journal_fields& fields)
+		{
+			fields.add("spell", m_cast_spell_id)
+				.add("spell_row_id", static_cast<std::int64_t>(m_cast_spell_row_id))
+				.add("target_id", static_cast<std::int64_t>(target_id))
+				.add("on_self", on_self)
+				.add("safe_attack", spell_safe_attack_armed())
+				.add("safe_attack_toggle", m_context.game.safe_attack)
+				.add("ctrl_down", m_context.ctrl_down)
+				.add("tile_x", aim.x)
+				.add("tile_y", aim.y)
+				.add("cursor_tile_x", cursor_tile.x)
+				.add("cursor_tile_y", cursor_tile.y);
+		});
+	}
+
+	std::string in_game_screen::agent_probe(int logical_x, int logical_y)
+	{
+		nlohmann::json probe;
+		probe["logical"] = {logical_x, logical_y};
+		probe["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+		if (!m_minimap.is_empty())
+		{
+			// The corner minimap's last drawn view, unrounded: it moves every frame of a step, not once per tile.
+			const minimap::view_probe& view = m_minimap.corner_view_probe();
+			probe["minimap_view"] = {{"origin_tile", {view.origin_tile_x, view.origin_tile_y}},
+			                         {"origin_px", {view.origin_px_x, view.origin_px_y}},
+			                         {"player_tile", {view.player_tile_x, view.player_tile_y}},
+			                         {"level", view.level}};
+		}
+		probe["combat_stance"] = m_player.is_combat_stance();
+		probe["player_dead"] = m_player_dead;
+		// HB-0348: the haze fields (shader or plain), and the live and drawn motes
+		probe["teleport_smoke"] = {{"enabled", m_teleport_smoke.enabled()},
+		                           {"teleport_tiles", m_teleport_tiles.size()},
+		                           {"field_tiles", m_teleport_smoke.tile_count()},
+		                           {"fields", m_teleport_smoke.group_count()},
+		                           {"fields_drawn", m_teleport_smoke.groups_drawn()},
+		                           {"shader", m_teleport_smoke.shader_drawn()},
+		                           {"motes", m_teleport_smoke.mote_count()},
+		                           {"motes_drawn", m_teleport_smoke.motes_drawn()},
+		                           {"blooms_drawn", m_teleport_smoke.blooms_drawn()},
+		                           {"mote_lights", m_teleport_smoke.lights_declared()},
+		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
+		                           {"depth_tested", m_teleport_smoke_tested},
+		                           {"repaints", m_teleport_smoke.repaints()}};
+		// HB-0365: the critical strikes in flight, and what the last frame drew and lit of them
+		probe["critical_static"] = {{"enabled", m_critical_static.enabled()},
+		                            {"strikes", m_critical_static.strike_count()},
+		                            {"arcs_drawn", m_critical_static.arcs_drawn()},
+		                            {"specks_drawn", m_critical_static.specks_drawn()},
+		                            {"lights", m_critical_static.lights_declared()}};
+		// and where their draws spent their time since the client started, in microseconds
+		constexpr std::uint64_t nanoseconds_per_microsecond = 1000;
+		const static_electricity::cost_split& strike_cost = m_critical_static.cost();
+		probe["critical_static"]["cost_us"] = {{"rolls", strike_cost.rolls_ns / nanoseconds_per_microsecond},
+		                                       {"build", strike_cost.build_ns / nanoseconds_per_microsecond},
+		                                       {"depth", strike_cost.depth_ns / nanoseconds_per_microsecond},
+		                                       {"quads", strike_cost.quads_ns / nanoseconds_per_microsecond},
+		                                       {"draws", strike_cost.draws},
+		                                       {"arcs", strike_cost.arcs}};
+		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
+		// TRUE means protected (4.58).
+		probe["safe_attack"] = melee_safe_attack_armed();
+		probe["safe_attack_spell"] = spell_safe_attack_armed(); // the cast's value: the latch, Ctrl ignored
+		probe["safe_attack_toggle"] = m_context.game.safe_attack;            // the sticky Ctrl+A mode on its own
+		probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
+
+		// The two Illusion states, neither answerable from a screenshot.
+		probe["illusion_disguises_factions"] = illusion_disguises_factions();
+		probe["illusion_inverts_movement"] = illusion_inverts_movement();
+		// masks_identity: a disguised crowd looks like an ordinary one in a screenshot.
+		probe["illusion_masks_identity"] = illusion_masks_identity();
+
+		// HUD hit-test first: a click on the bottom bar is consumed before any world command (see handle_event),
+		// so report whether this point lands on the bar and specifically on the stance toggle.
+		int hud_px = 0;
+		int hud_py = 0;
+		hud_local_point(logical_x, logical_y, hud_px, hud_py);
+		const bool on_hud = hud_bar_rect().contains(hud_px, hud_py);
+		probe["on_hud"] = on_hud;
+		// what a click here reaches first - a window, a modal, the bar, the minimap, the big map - else the world
+		const agent_front front = agent_front_at(logical_x, logical_y);
+		probe["front"] = {{"kind", front.kind}, {"owner", front.owner}};
+		if (front.kind != front_kind::world)
+		{
+			probe["covered_by"] = front.owner;
+		}
+		if (on_hud)
+		{
+			probe["on_stance_button"] = hud_stance_rect().contains(hud_px, hud_py);
+		}
+		else
+		{
+			// the world tile the point resolves to (the same tile_at_screen a real click uses), plus any
+			// attackable creature whose silhouette it lands on - so the harness can aim a move/attack exactly.
+			const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
+			probe["world_tile"] = {static_cast<int>(tile.x), static_cast<int>(tile.y)};
+			probe["world_tile_teleport"] = m_teleport_tiles.contains(pack_tile(tile.x, tile.y));
+			// Where a ground click would send the player (mirrored under Illusion Movement).
+			const game::tile_coord walk_to = illusion_mirror_goal(tile);
+			probe["walk_goal_tile"] = {static_cast<int>(walk_to.x), static_cast<int>(walk_to.y)};
+			// HB-0321: why the tile blocks - the map file's own bit versus a streamed object's footprint
+			nlohmann::json blocking_objects = nlohmann::json::array();
+			for (const auto& [object_id, object] : m_map_objects)
+			{
+				const bool covers = std::any_of(object.footprint.begin(), object.footprint.end(),
+				                                [&](const game::footprint_offset& offset)
+				                                {
+					                                return object.tile_x + offset.dx == tile.x
+					                                       && object.tile_y + offset.dy == tile.y;
+				                                });
+				if (covers)
+				{
+					blocking_objects.push_back(object_id);
+				}
+			}
+			probe["tile_blocking"] = {
+				{"map_blocked", m_map.in_bounds(tile.x, tile.y)
+				                    && (m_map.attributes[m_map.index(tile.x, tile.y)] & game::map_flags::blocked) != 0},
+				{"object_blocked", m_map.is_object_blocked(tile.x, tile.y)},
+				{"object_count", game::object_block_count(m_map, tile.x, tile.y)},
+				{"water", m_map.is_water(tile.x, tile.y)},
+				{"passable", m_map.is_passable(tile.x, tile.y)},
+				{"objects", std::move(blocking_objects)}};
+			probe["walk_behind"] = nlohmann::json::parse(walk_behind_probe(logical_x, logical_y));
+			probe["bubble"] = nlohmann::json::parse(bubble_probe());
+			// The click-to-use object a click here would use (live entities still take the click first).
+			if (const std::uint32_t object_id = object_at(logical_x, logical_y, object_pick_filter::interactive);
+			    object_id != 0)
+			{
+				const map_object& object = m_map_objects.at(object_id);
+				const hb::shared::net::gameobject_interaction_cache_row& row = *object_interaction(object_id);
+				probe["object"] = {{"object_id", object_id},
+				                   {"gameobject_id", object.gameobject_id},
+				                   {"display_id", object.display_id},
+				                   {"tile", {object.tile_x, object.tile_y}},
+				                   {"use_range", row.use_range},
+				                   {"action", row.action},
+				                   {"action_kind", row.action_kind},
+				                   {"cursor_frame", object_cursor_frame(row)}};
+			}
+			probe["object_window"] = m_object_window_id;
+			probe["pending_object_use"] = m_pending_object_use_id;
+			// The pick a real click resolves, with both verdicts reported separately.
+			const cursor_pick hit = pick_at(logical_x, logical_y);
+			// Our own sprite whether or not anything else is under the point: self_hides_pick means a click
+			// here picks up instead of reaching the pick.
+			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			probe["on_self_sprite"] = self.on_sprite;
+			probe["self_hides_pick"] = self.hides_pick;
+			// the generous click-on-self test a left click makes after the pick (pointer_on_self: the sprite box,
+			// one tile wide by 52 px up, or the foot tile); true here means a ground click would pick up instead
+			probe["on_self_box"] = pointer_on_self(logical_x, logical_y);
+			if (hit.identifiable)
+			{
+				// entity_id always; creature_id (the older key) only when the pick is a creature.
+				probe["entity_id"] = hit.id;
+				if (!hit.is_player)
+				{
+					probe["creature_id"] = hit.id;
+				}
+				probe["is_player"] = hit.is_player;
+				probe["dead"] = hit.dead;
+				probe["identifiable"] = true;
+				probe["attackable"] = hit.attackable;
+				probe["interactable"] = hit.interactable;
+				if (const remote_entity* remote = remote_of(hit.id); remote != nullptr)
+				{
+					probe["name"] = remote->display_name;
+					if (remote->sim != nullptr)
+					{
+						// What the nameplate would say, beside true_faction; faction values are entity.h's enum.
+						const game::entity& subject = *remote->sim;
+						const game::combatant_identity shown = viewed_identity_of(subject, hit.is_player);
+						game::combatant_identity plate = shown;
+						plate.invulnerable = false; // the plate's own rule: a keeper reads by faction, not green
+						const game::relationship rel =
+							game::compute_relationship(identity_of(m_player, true), plate);
+						probe["true_faction"] = static_cast<int>(subject.get_faction());
+						probe["plate_faction"] = static_cast<int>(shown.team);
+						probe["plate_criminal"] = hit.is_player && shown.criminal_count > 0;
+						probe["plate_relationship"] = rel == game::relationship::enemy      ? "enemy"
+						                              : rel == game::relationship::friendly ? "friendly"
+						                                                                    : "neutral";
+						// The plate's two lines as text, so a harness can assert the identity mask.
+						probe["plate_name"] = plate_name_of(*remote);
+						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
+						// what one swing of this entity lasts and what it is doing now: a remote player's swing
+						// is re-timed by world_rules, invisible to a screenshot (HB-0315)
+						probe["action"] = subject.action();
+						if (hit.is_player)
+						{
+							probe["swing_seconds"] =
+								subject.action_duration(static_cast<std::uint8_t>(game::entity_action::attack_combat));
+						}
+					}
+				}
+			}
+		}
+		// Every live ground-field cell, since a field's stage and frame are invisible to a screenshot.
+		nlohmann::json fields = nlohmann::json::array();
+		for (const spell_player::field_cell_report& cell : m_spells.field_cells())
+		{
+			nlohmann::json row;
+			row["cell"] = cell.cell_id;
+			row["field"] = cell.field_id;
+			row["effect"] = cell.effect;
+			row["tile"] = {cell.tile_x, cell.tile_y};
+			row["frame"] = cell.frame;
+			row["stage"] = cell.stage_index;
+			row["repeating"] = cell.repeating;
+			row["life"] = cell.life_seconds;
+			row["hold"] = cell.hold_seconds;
+			fields.push_back(std::move(row));
+		}
+		probe["ground_fields"] = std::move(fields);
+		probe["self_box"] = nlohmann::json::parse(agent_self_box_json());
+		return probe.dump();
+	}
+
+	agent_front in_game_screen::agent_front_of_window(const dialog& window)
+	{
+		// the minimap and the big map name themselves; a modal swallows everything; any other window is a window
+		agent_front front;
+		front.owner = window.agent_owner();
+		if (window.id() == dialog_id::minimap)
+		{
+			front.kind = std::string(front_kind::minimap);
+		}
+		else if (window.id() == dialog_id::big_map)
+		{
+			front.kind = std::string(front_kind::big_map);
+		}
+		else
+		{
+			front.kind = std::string(window.tier() == dialog_tier::modal ? front_kind::modal : front_kind::window);
+		}
+		return front;
+	}
+
+	agent_front in_game_screen::agent_front_at(int logical_x, int logical_y)
+	{
+		// handle_event's order: the bar (unless a window sits over it), then the windows, then the world locks
+		constexpr std::string_view screen_owner = "screen:in_game";
+		const dialog* window = m_dialogs.agent_front_dialog_at(m_context, logical_x, logical_y);
+		const bool windows_first = m_dialogs.has_modal() || m_dialogs.windows_cover_bar(m_context);
+		int hud_px = 0;
+		int hud_py = 0;
+		hud_local_point(logical_x, logical_y, hud_px, hud_py);
+		const bool on_bar = m_phase == phase::entered && hud_bar_rect().contains(hud_px, hud_py);
+		agent_front front;
+		front.owner = std::string(screen_owner);
+		if (on_bar && !(windows_first && window != nullptr))
+		{
+			front.kind = std::string(front_kind::action_bar);
+			return front;
+		}
+		if (window != nullptr)
+		{
+			return agent_front_of_window(*window);
+		}
+		if (const dialog* blocker = m_dialogs.agent_world_blocker(); blocker != nullptr)
+		{
+			return agent_front_of_window(*blocker); // a window that blocks world input (none does today, HB-0362)
+		}
+		if (m_npc_bar.active())
+		{
+			front.kind = std::string(front_kind::npc_bar);
+		}
+		else if (m_shop_npc_guid != 0)
+		{
+			front.kind = std::string(front_kind::shop_lock);
+		}
+		else if (m_player_dead)
+		{
+			front.kind = std::string(front_kind::dead);
+		}
+		return front;
+	}
+
+	std::string in_game_screen::agent_state()
+	{
+		nlohmann::json state;
+		// the first world frame has run: the camera, the map and the player are all real, so a probe is meaningful
+		state["spawned"] = m_phase == phase::entered && m_agent_world_frame_drawn;
+		if (!m_map_name.empty())
+		{
+			// `id` is the map's internal name (the only id the client holds); `name` is the localized one
+			nlohmann::json map;
+			map["id"] = m_map_name;
+			map["name"] = localized_map_name();
+			map["light"] = std::string(map_environment::map_light_name(m_map_light));
+			// the server's pushed levels beside what the sky is actually drawing (sheltered maps draw none)
+			map["weather"] = {{"server_clouds01", m_sky_clouds01},
+			                  {"server_weather01", m_sky_weather01},
+			                  {"clouds01", m_weather.clouds01()},
+			                  {"weather01", m_weather.weather01()}};
+			state["map"] = std::move(map);
+			state["map_id"] = m_map_name; // flat too, since a wait_for condition reads only top-level keys
+		}
+		state["sky_time01"] = m_sky_time01;
+		// set_time_of_day's freeze (lighting only), null while the sky follows the server; flat for wait_for
+		state["sky_time_override"] =
+			m_agent_sky_time_override ? nlohmann::json(*m_agent_sky_time_override) : nlohmann::json(nullptr);
+		if (m_phase == phase::entered)
+		{
+			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
+			// the player's pools, flat so a wait_for state condition can read them (HB-0361)
+			state["hp"] = m_vitals.hp;
+			state["hp_max"] = m_vitals.max_hp;
+			state["mp"] = m_vitals.mp;
+			state["mp_max"] = m_vitals.max_mp;
+			state["armed_spell"] = nlohmann::json::parse(agent_armed_spell_json());
+		}
+		nlohmann::json windows = nlohmann::json::array();
+		bool modal_open = false;
+		for (const dialog_manager::agent_window& window : m_dialogs.agent_open_windows(m_context))
+		{
+			modal_open = modal_open || window.modal;
+			windows.push_back({{"name", window.name},
+			                   {"modal", window.modal},
+			                   {"x", window.bounds.x},
+			                   {"y", window.bounds.y},
+			                   {"w", window.bounds.width},
+			                   {"h", window.bounds.height}});
+		}
+		state["windows"] = std::move(windows);
+		state["modal_open"] = modal_open;
+		return state.dump();
+	}
+
+	screen::agent_identity in_game_screen::agent_local_identity() const
+	{
+		// The character we entered as, plus the object id (0 until apply_spawn).
+		agent_identity identity;
+		identity.character = m_character;
+		identity.object_id = m_phase == phase::entered ? m_player.id() : 0;
+		return identity;
+	}
+
+	bool in_game_screen::agent_debug_kill()
+	{
+		if (!m_networked || m_phase != phase::entered)
+		{
+			return false; // nobody to ask: a local test has no server, and a pre-entry session has no character yet
+		}
+		// Deliberately the whole implementation: the server's ordinary death messages drive the rest.
+		const hb::shared::net::debug_kill_request request;
+		m_connection.queue(request.serialize());
+		hb::log::info("testing kill requested - asking the server to kill the local player");
+		return true;
+	}
+
+	std::vector<agent_widget> in_game_screen::agent_widgets()
+	{
+		// A modal window swallows every event, and the bar does nothing at all before the world is entered:
+		// both are "drawn but dead", which is what enabled is for.
+		const bool modal = m_dialogs.has_modal();
+		const bool live = m_phase == phase::entered && !modal;
+
+		// The HUD bar is reported before the windows, in handle_event's order; rects go through hud_scale_rect.
+		const hud_transform transform = hud_bg_transform();
+		std::vector<agent_widget> screen_widgets;
+
+		add_widget_value(screen_widgets, "hud.stance", widget_kind::button, {},
+		                 hud_scale_rect(transform, hud_stance_rect()),
+		                 std::string(m_player.is_combat_stance() ? "combat" : "peace"),
+		                 live && !m_player_dead); // a dead player cannot change stance until revive
+
+		// The action grid, named by what each cell DOES rather than by its position, because the position is
+		// the thing most likely to move. The two cells with no bound action yet keep an index-based id.
+		const std::array<std::string_view, hud_grid_cols * hud_grid_rows> cell_ids{
+			"hud.character", "hud.inventory", "hud.spellbook", "hud.action3", "hud.action4", "hud.settings"};
+		for (int cell = 0; cell < hud_grid_cols * hud_grid_rows; ++cell)
+		{
+			// the icon cells carry no text of their own - the id is the handle here, which is exactly why the
+			// widget record allows an empty label
+			add_widget(screen_widgets, std::string(cell_ids[cell]), widget_kind::button, {},
+			           hud_scale_rect(transform, hud_action_cell_rect(cell)), live);
+		}
+
+		// The status icon row through the same transform; display-only slots.
+		m_status_icons.agent_widgets(screen_widgets,
+		                             [this, &transform](const rect& r) { return hud_scale_rect(transform, r); });
+
+		// The NPC bar after the HUD, as handle_event reaches it; its rects are already logical.
+		m_npc_bar.agent_widgets(screen_widgets, live);
+		constexpr std::string_view screen_owner = "screen:in_game";
+		set_widget_owner(screen_widgets, 0, screen_owner); // the dialog entries already name themselves
+
+		std::vector<agent_widget> windows = m_dialogs.agent_widgets(m_context);
+		std::vector<agent_widget> out;
+		out.reserve(screen_widgets.size() + windows.size());
+		// windows drawn over the bar are hit first, as a modal is
+		const bool windows_first = modal || m_dialogs.windows_cover_bar(m_context);
+		// what a click at each centre reaches first, when it is not the widget's own surface (HB-0122)
+		if (windows_first)
+		{
+			for (agent_widget& widget : screen_widgets)
+			{
+				widget.covered_by = m_dialogs.agent_front_owner_at(m_context, widget.bounds.x + widget.bounds.width / 2,
+				                                                   widget.bounds.y + widget.bounds.height / 2);
+			}
+		}
+		else
+		{
+			for (agent_widget& widget : windows)
+			{
+				int hud_px = 0;
+				int hud_py = 0;
+				hud_local_point(widget.bounds.x + widget.bounds.width / 2, widget.bounds.y + widget.bounds.height / 2,
+				                hud_px, hud_py);
+				if (widget.covered_by.empty() && hud_bar_rect().contains(hud_px, hud_py))
+				{
+					widget.covered_by = screen_owner; // the action bar is drawn, and hit, over the windows
+				}
+			}
+		}
+		std::vector<agent_widget>& first = windows_first ? windows : screen_widgets;
+		std::vector<agent_widget>& second = windows_first ? screen_widgets : windows;
+		out.insert(out.end(), std::make_move_iterator(first.begin()), std::make_move_iterator(first.end()));
+		out.insert(out.end(), std::make_move_iterator(second.begin()), std::make_move_iterator(second.end()));
+		return out;
+	}
+
+	//-----------------------------------------------------------------------------
+	// agent bridge: the world commands (HB-0103, HB-0121, HB-0127, HB-0319)
+	//-----------------------------------------------------------------------------
+
+	bool in_game_screen::agent_world(const agent_world_request& request, std::string& reply_json, std::string& error)
+	{
+		if (m_phase != phase::entered)
+		{
+			error = "this command needs the entered world";
+			return false;
+		}
+		switch (request.command)
+		{
+		case agent_world_command::entities:
+			reply_json = agent_entities(request);
+			return true;
+		case agent_world_command::tile_to_screen:
+			reply_json = agent_tile_to_screen(request.tile_x, request.tile_y);
+			return true;
+		case agent_world_command::walk_to:
+			return agent_walk_to(request.tile_x, request.tile_y, reply_json, error);
+		case agent_world_command::set_time_of_day:
+			reply_json = agent_set_time_of_day(request.time01);
+			return true;
+		default:
+			error = "unknown world command";
+			return false;
+		}
+	}
+
+	in_game_screen::agent_click_point in_game_screen::agent_point_from_view(int view_x, int view_y) const
+	{
+		// pick_at runs logical -> world aspect -> * zoom; this runs it backwards, then on to the output pixel
+		agent_click_point point;
+		const int world_x = static_cast<int>(std::lround(view_x / m_camera_zoom));
+		const int world_y = static_cast<int>(std::lround(view_y / m_camera_zoom));
+		m_context.target.map_world_to_ui(world_x, world_y, point.logical_x, point.logical_y);
+		m_context.target.logical_to_output(point.logical_x, point.logical_y, point.window_x, point.window_y);
+		return point;
+	}
+
+	bool in_game_screen::agent_view_on_screen(int view_x, int view_y) const
+	{
+		return view_x >= 0 && view_y >= 0 && view_x < m_camera.view_width() && view_y < m_camera.view_height();
+	}
+
+	std::string_view in_game_screen::agent_entity_kind(const remote_entity& remote) const
+	{
+		if (!remote.is_creature)
+		{
+			return entity_kind::player;
+		}
+		// an npc is a creature with authored dialogue, hostile or not (npc_interactable adds the live verdict)
+		return remote.creature_id != 0 && !m_context.content.offerings_of(remote.creature_id).empty()
+		           ? entity_kind::npc
+		           : entity_kind::creature;
+	}
+
+	std::string_view in_game_screen::agent_click_action(const cursor_pick& hit, int logical_x, int logical_y)
+	{
+		// handle_event's left-click order once the pick is ours: attack, talk, else the ground click's fall-through
+		if (hit.attackable)
+		{
+			return "attack";
+		}
+		if (hit.interactable)
+		{
+			return "talk";
+		}
+		if (object_at(logical_x, logical_y, object_pick_filter::interactive) != 0)
+		{
+			return "use_object";
+		}
+		return pointer_on_self(logical_x, logical_y) ? "pickup" : "move";
+	}
+
+	in_game_screen::agent_entity_aim in_game_screen::agent_aim_at(std::uint32_t object_id, const remote_entity& remote)
+	{
+		agent_entity_aim aim;
+		const game::entity& subject = *remote.sim;
+		const std::vector<entity_hitmask::solid_point> candidates =
+			m_hitmask.aim_points(subject, !remote.is_creature, std::numeric_limits<std::size_t>::max());
+		if (candidates.empty())
+		{
+			aim.blocked_by = "no_art";
+			return aim;
+		}
+		const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
+		const int foot_x = m_camera.to_screen_x(foot.x);
+		const int foot_y = m_camera.to_screen_y(foot.y);
+		// spread the tries from the silhouette's middle outward, so a window over the head still finds the legs
+		const std::size_t tries = std::min(agent_aim_tries, candidates.size());
+		for (std::size_t attempt = 0; attempt < tries; ++attempt)
+		{
+			const entity_hitmask::solid_point& candidate = candidates[attempt * candidates.size() / tries];
+			const int view_x = foot_x + candidate.rel_x;
+			const int view_y = foot_y + candidate.rel_y;
+			agent_click_point point = agent_point_from_view(view_x, view_y);
+			const bool first = attempt == 0;
+			if (first)
+			{
+				aim.point = point;
+			}
+			std::string blocked;
+			if (!agent_view_on_screen(view_x, view_y))
+			{
+				blocked = "off_screen";
+			}
+			else
+			{
+				// the bridge's own route for a space:"window" click: the OUTPUT pixel back through output_to_logical
+				m_context.target.output_to_logical(point.window_x, point.window_y, point.logical_x, point.logical_y);
+				const agent_front front = agent_front_at(point.logical_x, point.logical_y);
+				if (front.kind != front_kind::world)
+				{
+					blocked = front.kind == front_kind::window || front.kind == front_kind::modal ? front.owner
+					                                                                           : front.kind;
+				}
+				else
+				{
+					const cursor_pick hit = pick_at(point.logical_x, point.logical_y);
+					if (hit.id != object_id)
+					{
+						blocked = hit.id == 0 ? std::string("missed") : std::format("entity:{}", hit.id);
+					}
+					else if (self_pick_at(point.logical_x, point.logical_y, hit).hides_pick)
+					{
+						blocked = "self";
+					}
+				}
+			}
+			if (blocked.empty())
+			{
+				aim.found = true;
+				aim.point = point;
+				aim.blocked_by.clear();
+				return aim;
+			}
+			if (first)
+			{
+				aim.blocked_by = std::move(blocked);
+			}
+		}
+		return aim;
+	}
+
+	void in_game_screen::agent_self_box(agent_click_point& top_left, agent_click_point& bottom_right) const
+	{
+		// pointer_on_self's box, in the view space it tests in
+		const world_point foot = entity_render_center(m_player, 0.0, tile_pixels);
+		const int foot_x = m_camera.to_screen_x(foot.x);
+		const int foot_y = m_camera.to_screen_y(foot.y);
+		top_left = agent_point_from_view(foot_x - self_pick_half_width, foot_y - self_pick_height_up);
+		bottom_right = agent_point_from_view(foot_x + self_pick_half_width, foot_y + self_pick_height_down);
+	}
+
+	std::string in_game_screen::agent_self_box_json() const
+	{
+		agent_click_point top_left;
+		agent_click_point bottom_right;
+		agent_self_box(top_left, bottom_right);
+		const nlohmann::json box = {
+			{"logical",
+			 {{"x", top_left.logical_x},
+			  {"y", top_left.logical_y},
+			  {"w", bottom_right.logical_x - top_left.logical_x},
+			  {"h", bottom_right.logical_y - top_left.logical_y}}},
+			{"window",
+			 {{"x", top_left.window_x},
+			  {"y", top_left.window_y},
+			  {"w", bottom_right.window_x - top_left.window_x},
+			  {"h", bottom_right.window_y - top_left.window_y}}},
+			// a click on the foot tile is a click on yourself too, wherever the box ends
+			{"foot_tile", {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())}}};
+		return box.dump();
+	}
+
+	std::string in_game_screen::agent_armed_spell_json() const
+	{
+		if (m_cast_spell_id.empty())
+		{
+			return nlohmann::json(nullptr).dump();
+		}
+		// the internal name from the content cache; a local-only arm (no server spell) is known by its display id
+		const hb::shared::net::spell_cache_row* row =
+			m_cast_spell_row_id != 0 ? m_context.content.spell_of(m_cast_spell_row_id) : nullptr;
+		const nlohmann::json armed = {
+			{"id", m_cast_spell_row_id},
+			{"name", row != nullptr ? row->spell_name : m_cast_spell_id},
+			{"display_id", m_cast_spell_id},
+			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"}};
+		return armed.dump();
+	}
+
+	std::string in_game_screen::agent_entities(const agent_world_request& request)
+	{
+		const int player_x = m_player.tile_x();
+		const int player_y = m_player.tile_y();
+		const auto wanted = [&request](std::string_view kind)
+		{
+			return request.kinds.empty() || std::ranges::find(request.kinds, kind) != request.kinds.end();
+		};
+		const auto in_radius = [&request](int distance)
+		{
+			return !request.radius_tiles || distance <= *request.radius_tiles;
+		};
+		const auto point_json = [](const agent_click_point& point)
+		{
+			return nlohmann::json{{"logical", {point.logical_x, point.logical_y}},
+			                      {"window", {point.window_x, point.window_y}}};
+		};
+		// (distance, object id) orders the rows nearest first, ties by id so a reply is stable
+		std::vector<std::pair<std::pair<int, std::uint32_t>, nlohmann::json>> rows;
+		for (const auto& [object_id, remote] : m_remote_entities)
+		{
+			if (remote.sim == nullptr)
+			{
+				continue;
+			}
+			const std::string_view kind = agent_entity_kind(remote);
+			const game::entity& subject = *remote.sim;
+			const int distance = game::chebyshev_distance(player_x, player_y, subject.tile_x(), subject.tile_y());
+			if (!wanted(kind) || !in_radius(distance))
+			{
+				continue;
+			}
+			const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
+			const bool on_screen =
+				agent_view_on_screen(m_camera.to_screen_x(foot.x), m_camera.to_screen_y(foot.y));
+			if (request.on_screen_only && !on_screen)
+			{
+				continue;
+			}
+			nlohmann::json row;
+			row["object_id"] = object_id;
+			row["kind"] = kind;
+			// RAW, never localized: a player's streamed name, a creature's template internal name
+			std::string name = remote.display_name;
+			if (remote.is_creature)
+			{
+				if (const hb::shared::net::creature_cache_row* tmpl = m_context.content.creature_of(remote.creature_id))
+				{
+					name = tmpl->internal_name;
+				}
+				else if (const game::entity_entry* registered = m_context.entity_registry.entry_of(subject.display_id()))
+				{
+					name = registered->internal_name;
+				}
+				row["creature_id"] = remote.creature_id;
+			}
+			row["name"] = std::move(name);
+			row["display_id"] = subject.display_id();
+			row["tile"] = {static_cast<int>(subject.tile_x()), static_cast<int>(subject.tile_y())};
+			row["distance"] = distance;
+			if (remote.hp >= 0)
+			{
+				row["hp"] = remote.hp;
+			}
+			if (remote.max_hp >= 0)
+			{
+				row["max_hp"] = remote.max_hp;
+			}
+			row["alive"] = !remote.dead;
+			row["dead"] = remote.dead;
+			row["attackable"] = attackable_target(remote);
+			row["interactable"] = npc_interactable(remote);
+			row["on_screen"] = on_screen;
+			const agent_entity_aim aim = agent_aim_at(object_id, remote);
+			row["clickable"] = aim.found;
+			row["point"] = point_json(aim.point);
+			if (aim.found)
+			{
+				row["click_action"] = agent_click_action(pick_at(aim.point.logical_x, aim.point.logical_y),
+				                                         aim.point.logical_x, aim.point.logical_y);
+			}
+			else
+			{
+				row["blocked_by"] = aim.blocked_by;
+			}
+			rows.emplace_back(std::pair{distance, object_id}, std::move(row));
+		}
+		if (wanted(entity_kind::item))
+		{
+			for (const auto& [instance_id, item] : m_ground_items)
+			{
+				const int distance = game::chebyshev_distance(player_x, player_y, item.tile_x, item.tile_y);
+				const int view_x = m_camera.to_screen_x(item.tile_x * tile_pixels + tile_pixels / 2.0);
+				const int view_y = m_camera.to_screen_y(item.tile_y * tile_pixels + tile_pixels / 2.0);
+				const bool on_screen = agent_view_on_screen(view_x, view_y);
+				if (!in_radius(distance) || (request.on_screen_only && !on_screen))
+				{
+					continue;
+				}
+				nlohmann::json row;
+				row["object_id"] = instance_id;
+				row["kind"] = entity_kind::item;
+				row["name"] = item.item_name; // the internal name, raw
+				row["item_id"] = item.item_id;
+				row["quantity"] = item.quantity;
+				row["z"] = item.z;
+				row["tile"] = {item.tile_x, item.tile_y};
+				row["distance"] = distance;
+				row["on_screen"] = on_screen;
+				// an item is picked up by standing on it and clicking yourself: the point is its TILE centre
+				row["clickable"] = false;
+				row["point"] = point_json(agent_point_from_view(view_x, view_y));
+				row["point_kind"] = "tile";
+				rows.emplace_back(std::pair{distance, instance_id}, std::move(row));
+			}
+		}
+		std::ranges::sort(rows, {}, [](const auto& row) { return row.first; });
+		const std::size_t total = rows.size();
+		const std::size_t kept = std::min(total, request.max_count.value_or(total));
+		nlohmann::json entities = nlohmann::json::array();
+		for (std::size_t index = 0; index < kept; ++index)
+		{
+			entities.push_back(std::move(rows[index].second));
+		}
+		nlohmann::json reply;
+		reply["player_tile"] = {player_x, player_y};
+		reply["total"] = total;
+		reply["count"] = kept;
+		reply["truncated"] = kept < total;
+		reply["entities"] = std::move(entities);
+		return reply.dump();
+	}
+
+	std::string in_game_screen::agent_tile_to_screen(int tile_x, int tile_y)
+	{
+		// the tile's centre through the camera the renderer draws with, then into the click spaces
+		const int view_x = m_camera.to_screen_x(tile_x * tile_pixels + tile_pixels / 2.0);
+		const int view_y = m_camera.to_screen_y(tile_y * tile_pixels + tile_pixels / 2.0);
+		const agent_click_point point = agent_point_from_view(view_x, view_y);
+		const bool on_screen = agent_view_on_screen(view_x, view_y);
+		nlohmann::json reply;
+		reply["tile"] = {tile_x, tile_y};
+		reply["in_bounds"] = m_map.in_bounds(tile_x, tile_y);
+		reply["on_screen"] = on_screen;
+		reply["logical"] = {point.logical_x, point.logical_y};
+		reply["window"] = {point.window_x, point.window_y};
+		reply["player_tile"] = {static_cast<int>(m_player.tile_x()), static_cast<int>(m_player.tile_y())};
+		if (on_screen)
+		{
+			// what a space:"window" click at that pixel reaches, by the bridge's own route
+			int logical_x = 0;
+			int logical_y = 0;
+			m_context.target.output_to_logical(point.window_x, point.window_y, logical_x, logical_y);
+			const game::tile_coord resolved = tile_at_screen(logical_x, logical_y);
+			reply["resolves_to"] = {resolved.x, resolved.y};
+			reply["round_trip"] = resolved.x == tile_x && resolved.y == tile_y;
+			const agent_front front = agent_front_at(logical_x, logical_y);
+			reply["front"] = {{"kind", front.kind}, {"owner", front.owner}};
+			const cursor_pick hit = pick_at(logical_x, logical_y);
+			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			reply["on_self"] = self.on_sprite || pointer_on_self(logical_x, logical_y);
+			if (hit.identifiable && !self.hides_pick)
+			{
+				reply["entity_id"] = hit.id;
+			}
+		}
+		return reply.dump();
+	}
+
+	bool in_game_screen::agent_walk_to(int tile_x, int tile_y, std::string& reply_json, std::string& error)
+	{
+		// the locks a ground click meets, as errors: walk_to never silently does nothing
+		if (m_player_dead)
+		{
+			error = "walk_to refused: the player is dead";
+			return false;
+		}
+		if (m_warp_fade != warp_fade::none)
+		{
+			error = "walk_to refused: a teleport is in progress";
+			return false;
+		}
+		if (!m_map.in_bounds(tile_x, tile_y))
+		{
+			error = std::format("walk_to refused: ({},{}) is outside the map", tile_x, tile_y);
+			return false;
+		}
+		if (m_shop_npc_guid != 0 || m_npc_bar.active())
+		{
+			error = "walk_to refused: an open shop or conversation pins the player";
+			return false;
+		}
+		if (is_charging_spell() || m_cast_lock_seconds > 0.0)
+		{
+			error = "walk_to refused: the player is casting";
+			return false;
+		}
+		const int from_x = m_player.tile_x();
+		const int from_y = m_player.tile_y();
+		// a plain ground click's intent reset: no queued swing, talk or object use rides along
+		m_pending_attack_id = 0;
+		m_attack_target_id = 0;
+		m_pending_interact_id = 0;
+		set_pending_object_use(0, pending_use_walk_to);
+		m_mouse_held = false;
+		m_agent_walk_outcome = agent_walk_outcome::none;
+		m_agent_walk_source = agent_walk_source_bridge;
+		issue_move_to(tile_x, tile_y);
+		m_agent_walk_source = agent_walk_source_order;
+		const game::tile_coord goal{tile_x, tile_y};
+		nlohmann::json reply;
+		reply["goal"] = {tile_x, tile_y};
+		reply["from"] = {from_x, from_y};
+		reply["map"] = m_map_name;
+		switch (m_agent_walk_outcome)
+		{
+		case agent_walk_outcome::started:
+			reply["status"] = "walking";
+			reply["path_len"] = m_path.size();
+			reply["reachable"] = !m_path.empty() && m_path.back() == goal;
+			break;
+		case agent_walk_outcome::here:
+			reply["status"] = "arrived";
+			reply["path_len"] = 0;
+			reply["reachable"] = true;
+			// the follower still gets its end event, as for any arrival
+			m_agent_walk.active = true;
+			m_agent_walk.goal = goal;
+			m_agent_walk.map = m_map_name;
+			agent_walk_end("arrived");
+			break;
+		case agent_walk_outcome::refused:
+			error = std::format("walk_to refused: only a teleport leads to ({},{})", tile_x, tile_y);
+			return false;
+		case agent_walk_outcome::no_path:
+			error = std::format("walk_to: no step leads nearer to ({},{})", tile_x, tile_y);
+			return false;
+		case agent_walk_outcome::none:
+		default:
+			error = "walk_to: the move was not taken (dead, teleporting or casting)";
+			return false;
+		}
+		reply_json = reply.dump();
+		return true;
+	}
+
+	std::string in_game_screen::agent_set_time_of_day(std::optional<double> time01)
+	{
+		m_agent_sky_time_override = time01;
+		if (time01)
+		{
+			m_sky_time01 = *time01;
+			m_sky_time_correction = 0.0;
+			m_sky_correction_seconds = 0.0;
+		}
+		else
+		{
+			// forget the pace, so the next world_clock push SNAPS to the server instead of easing from the freeze
+			m_sky_day_seconds = 0.0;
+			m_sky_night_seconds = 0.0;
+		}
+		nlohmann::json reply;
+		reply["sky_time_override"] = time01 ? nlohmann::json(*time01) : nlohmann::json(nullptr);
+		reply["sky_time01"] = m_sky_time01;
+		// only a cycle map's light follows the clock; indoor and night maps hold their own
+		reply["map_light"] = std::string(map_environment::map_light_name(m_map_light));
+		return reply.dump();
+	}
+
+	void in_game_screen::agent_walk_ordered()
+	{
+		m_agent_walk_outcome = m_path.empty() ? agent_walk_outcome::no_path : agent_walk_outcome::started;
+		if (m_agent_walk.active && m_agent_walk.goal == m_move_goal && m_agent_walk.map == m_map_name)
+		{
+			// a re-path to the same goal is the same walk - unless no step leads on from here
+			m_agent_walk.stop_hint = {};
+			if (m_path.empty() && !(m_player.tile_x() == m_move_goal.x && m_player.tile_y() == m_move_goal.y))
+			{
+				agent_walk_end("blocked");
+			}
+			return;
+		}
+		agent_walk_end("new_order");
+		m_agent_walk.active = true;
+		m_agent_walk.goal = m_move_goal;
+		m_agent_walk.map = m_map_name;
+		m_agent_walk.stop_hint = {};
+		journal_record(journal_channel::state_player, "walk_started", [&](journal_fields& fields)
+		{
+			fields.add("from_x", m_player.tile_x())
+				.add("from_y", m_player.tile_y())
+				.add("goal_x", m_move_goal.x)
+				.add("goal_y", m_move_goal.y)
+				.add("path_len", m_path.size())
+				.add("reachable", !m_path.empty() && m_path.back() == m_move_goal)
+				.add("source", m_agent_walk_source);
+		});
+		if (m_path.empty())
+		{
+			agent_walk_end("blocked");
+		}
+	}
+
+	void in_game_screen::agent_walk_hint(std::string_view reason)
+	{
+		if (m_agent_walk.active)
+		{
+			m_agent_walk.stop_hint = reason;
+		}
+	}
+
+	void in_game_screen::agent_walk_end(std::string_view reason)
+	{
+		if (!m_agent_walk.active)
+		{
+			return;
+		}
+		constexpr std::string_view arrived_reason = "arrived";
+		const bool arrived = reason == arrived_reason;
+		journal_record(journal_channel::state_player, arrived ? "walk_arrived" : "walk_stopped",
+		               [&](journal_fields& fields)
+		{
+			fields.add("tile_x", m_player.tile_x())
+				.add("tile_y", m_player.tile_y())
+				.add("goal_x", m_agent_walk.goal.x)
+				.add("goal_y", m_agent_walk.goal.y)
+				.add("arrived", arrived);
+			if (!arrived)
+			{
+				fields.add("reason", reason);
+			}
+		});
+		m_agent_walk.active = false;
+		m_agent_walk.stop_hint = {};
+	}
+
+	void in_game_screen::agent_walk_watch()
+	{
+		if (!m_agent_walk.active)
+		{
+			return;
+		}
+		if (m_map_name != m_agent_walk.map)
+		{
+			agent_walk_end("map_changed");
+			return;
+		}
+		if (m_player_dead)
+		{
+			agent_walk_end("dead");
+			return;
+		}
+		if (m_path_index < m_path.size() || m_player.is_moving())
+		{
+			return; // still stepping (a flinch or a wind-up pauses the path without spending it)
+		}
+		// a teleport goal is reached on ANY tile of its cluster: one cluster is one warp (HB-0348)
+		if ((m_player.tile_x() == m_agent_walk.goal.x && m_player.tile_y() == m_agent_walk.goal.y)
+		    || teleport_cluster_at(m_agent_walk.goal).contains(pack_tile(m_player.tile_x(), m_player.tile_y())))
+		{
+			agent_walk_end("arrived");
+			return;
+		}
+		// a path walked to its end short of the goal found no way on; a path CLEARED was taken over by an action
+		const std::string_view inferred = m_path.empty() ? std::string_view("interrupted") : std::string_view("blocked");
+		agent_walk_end(m_agent_walk.stop_hint.empty() ? inferred : m_agent_walk.stop_hint);
+	}
+#endif
+} // namespace hb::client

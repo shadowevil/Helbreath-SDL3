@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_archives.h"
+#include "item_catalog.h" // model_group_prefix - where an item's worn sheets live
 #include "renderer.h"
 
 #include "shared/game/animation.h"     // direction_count (skip placeholder equipment sheets)
@@ -29,16 +30,26 @@ namespace hb::client
 		using ep = game::equip_position;
 		switch (static_cast<ep>(equip_position))
 		{
-		case ep::back: return 0;        // cape (its real depth is facing-driven; see cape_over_body_rank)
-		case ep::pants: return 10;
-		case ep::leggings: return 20;   // boots
-		case ep::body: return 30;       // chest armour
-		case ep::arms: return 40;
-		case ep::head: return 50;       // helm (over the hair)
-		case ep::left_hand: return 60;  // shield / off-hand
-		case ep::right_hand: return 70; // one-handed weapon
-		case ep::two_hand: return 80;   // two-handed weapon / bow
-		default: return 90;             // neck / fingers: no world overlay, drawn last if ever present
+		case ep::back:
+			return 0; // cape (its real depth is facing-driven; see cape_over_body_rank)
+		case ep::pants:
+			return 10;
+		case ep::leggings:
+			return 20; // boots
+		case ep::body:
+			return 30; // chest armour
+		case ep::arms:
+			return 40;
+		case ep::head:
+			return 50; // helm (over the hair)
+		case ep::left_hand:
+			return 60; // shield / off-hand
+		case ep::right_hand:
+			return 70; // one-handed weapon
+		case ep::two_hand:
+			return 80; // two-handed weapon / bow
+		default:
+			return 90; // neck / fingers: no world overlay, drawn last if ever present
 		}
 	}
 
@@ -132,6 +143,13 @@ namespace hb::client
 		blit(set.hair[hair_slot(look, action)], tints.hair);
 	}
 
+	void player_renderer::draw_faded_layers(sex_set& set, std::size_t action, const game::appearance& look,
+	                                        std::size_t frame, int x, int y, std::uint8_t alpha, tinted_blit blit)
+	{
+		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
+		                      { (layer.*blit)(m_target, frame, x, y, color{tint.r, tint.g, tint.b, alpha}); });
+	}
+
 	void player_renderer::draw(const game::entity& subject, int x, int y)
 	{
 		const game::appearance& look = subject.look();
@@ -152,10 +170,8 @@ namespace hb::client
 
 		const auto action = static_cast<std::size_t>(subject.action());
 		const std::size_t frame = subject.animation_frame();
-		// each layer keeps its own colour and carries the fade in its alpha (255 reproduces draw())
-		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
-		                      { layer.draw_tinted(m_target, frame, x, y,
-		                                          color{tint.r, tint.g, tint.b, alpha}); });
+		// the fade rides each layer's alpha (255 reproduces draw())
+		draw_faded_layers(set, action, look, frame, x, y, alpha, &sprite::draw_tinted);
 	}
 
 	sprite_collection* player_renderer::equipment_pak(const std::string& model)
@@ -170,7 +186,7 @@ namespace hb::client
 			return found->second.get(); // may be nullptr (a model with no pak, cached so we never retry)
 		}
 		auto pak = std::make_unique<sprite_collection>(model);
-		const bool ok = pak->load_group(m_target, m_archives, std::string(equipment_group_prefix) + model);
+		const bool ok = pak->load_group(m_target, m_archives, std::string(item_catalog::model_group_prefix) + model);
 		sprite_collection* raw = ok ? pak.get() : nullptr;
 		m_equipment_paks.emplace(model, ok ? std::move(pak) : nullptr);
 		return raw;
@@ -242,7 +258,7 @@ namespace hb::client
 		}
 		// the pak's own group keeps the pak's indexing, so a piece is stamped by the (sheet, frame) it is drawn by
 		auto caster = std::make_unique<shadow_caster>();
-		const bool ok = caster->load(m_archives, std::string(equipment_group_prefix) + model);
+		const bool ok = caster->load(m_archives, std::string(item_catalog::model_group_prefix) + model);
 		shadow_caster* raw = ok ? caster.get() : nullptr;
 		m_equipment_silhouettes.emplace(model, ok ? std::move(caster) : nullptr);
 		return raw;
@@ -326,9 +342,7 @@ namespace hb::client
 		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
 		const auto action = static_cast<std::size_t>(action_id);
 		// additive, so overlapping trail copies brighten and the whole fades as alpha drops
-		draw_character_layers(set, action, look, [&](sprite& layer, const color& tint)
-		                      { layer.draw_tinted_additive(m_target, frame, x, y,
-		                                                    color{tint.r, tint.g, tint.b, alpha}); });
+		draw_faded_layers(set, action, look, frame, x, y, alpha, &sprite::draw_tinted_additive);
 	}
 
 	void player_renderer::draw_self_composite(const game::entity& subject, int x, int y, std::uint8_t alpha,

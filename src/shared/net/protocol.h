@@ -684,6 +684,8 @@ namespace hb::shared::net
 		                     // adopts the authoritative facing carried in the reject.
 		map_unavailable = 9, // the session names a map this server does not hold - a server-side state fault.
 		                     // Never a re-path: a retry would fail identically.
+		action_recovery = 10, // a swing or cast recovery hold is still running - accept, do not re-path; it
+		                      // expires on its own, so a client may retry after the hold
 	};
 
 	// The step identified by sequence was refused (bad origin, blocked/occupied destination, too fast).
@@ -2308,6 +2310,7 @@ namespace hb::shared::net
 		character_not_found = 2,
 		world_full = 3,
 		server_error = 4,
+		already_in_game = 5, // the character is still in the world on another session (HB-0329)
 	};
 
 	struct preload_response

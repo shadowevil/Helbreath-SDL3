@@ -1,7 +1,7 @@
 {
   "id": "HB-0251",
   "summary": "Server still keys maps by name in ~160 places (npc::map_name, stream_to, map_service, ground items, fields)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T04:35:06Z",
-  "updated": "2026-10-01T04:35:06Z",
+  "updated": "2026-10-05T22:39:23Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0248"
     ]
   },
-  "body": "Left over from HB-0248/0249 (server agent report, 2026-09-30).\n\nCreatures and sessions now carry `map_id`, and the tick, rosters, save sets, occupancy and decision logic use it. `npc::map_name` (a string) remains because `stream_to`, `map_service`, the spawn definitions, ground items, fields and pending casts are keyed by map name: about 160 uses in `src/server`.\n\nUser rule (2026-09-28): every key or reference is an integer id; only localization keeps a string key.\n\n**Done when:** no server structure is keyed or looked up by map name at runtime (names only at load and in log text), `npc::map_name` is gone, self-tests and the four verify scripts pass, and tick time is re-measured (Debug and Release) to show no regression.\n"
+  "body": "Left over from HB-0248/0249 (server agent report, 2026-09-30).\n\nCreatures and sessions now carry `map_id`, and the tick, rosters, save sets, occupancy and decision logic use it. `npc::map_name` (a string) remains because `stream_to`, `map_service`, the spawn definitions, ground items, fields and pending casts are keyed by map name: about 160 uses in `src/server`.\n\nUser rule (2026-09-28): every key or reference is an integer id; only localization keeps a string key.\n\n**Done when:** no server structure is keyed or looked up by map name at runtime (names only at load and in log text), `npc::map_name` is gone, self-tests and the four verify scripts pass, and tick time is re-measured (Debug and Release) to show no regression.\n\n## Done (2026-10-05)\n- Re-measured: 324 `map_name` tokens, not ~160.\n- **Change:**\n  - Runtime lookups in `map_service`, `sky_service` and the world runtime go by integer map id, through an id index. Name order is kept for load, instance ids and `loaded_maps()`.\n  - Teleports carry `dest_map_id`. `label_of(id)` gives the name for logs and the wire. `no_map_id = 0`.\n  - Sky walks maps in ascending id order, so weather is deterministic.\n  - Names remain only at load, in log text, in the chat-log record and in three wire strings, filled when sent.\n  - Removed: `npc::map_name`, the map_name fields of the session, ground item, ground field, pending cast, spawn def and pending entry, `map_id_of()`, and the name overload of `tile_occupied`.\n- **Contracts:** no packet, cache, DB or loginserver change.\n- **Verify:** world_self_test (1,490 checks, same ERROR set; the one WARN change is \"map id N is not in hb_world\" from the boot probe), world_boot, handoff and db_migrate all PASS. Debug and Release build clean, with no C warnings.\n- **Tick time** (100 bots, mean / second figure ms):\n  - Debug pass 2: before 0.816 / 1.198, after 0.818 / 0.995.\n  - Release: before 0.031-0.032, after 0.028.\n  - No regression. Pass 1 Debug noise was matched by the unchanged probe exe.\n"
 }

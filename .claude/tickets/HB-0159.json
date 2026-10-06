@@ -1,18 +1,18 @@
 {
   "id": "HB-0159",
   "summary": "Bridge: frame and readiness events for timing work",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "bridge",
     "client",
-    "performance"
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-30T05:23:50Z",
-  "updated": "2026-09-30T15:15:58Z",
+  "updated": "2026-10-05T19:09:23Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0101"
     ]
   },
-  "body": "The timing run had to infer these milestones:\n\n- **The \"entering\" window closing and `transitioning == false` are not ready markers.** Both happen inside the spawn frame, before the map load runs. The real ready point is the end of that frame.\n- **Frame boundaries are not journalled.** The end of the spawn frame was inferred from its last event.\n- Other gaps: \"screen active\" and \"first frame presented\" events; the entry-time latency probe is inflated (0.35-24 ms round trip) and probes fire only about every 3 s; server logs are written before the send, so send time is invisible.\n\nThis ticket asks for journal events for frame begin/end, screen active and first frame presented, plus a documented ready marker. Journalling the login socket is HB-0100; arrival-time stamps are HB-0101.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\n**Release numbers need no code:** the Release client already logs `entered world`, `tile atlas:`, `minimap:` and `sound loaded:` with millisecond stamps. Entering about five maps by hand in a Release client and sending `client.log` gives the real Release atlas and minimap times.\n\nThe smallest extra instrumentation (not added) would be three log lines, all in the in-game screen code:\n- Move the existing `map load timing` line out of `DEF_CLAUDE_TESTING`.\n- Add a line for the time from screen construction to the spawn.\n- Add a line for the length of the first frame after spawn.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n## Also wanted 2026-09-30 (HB-0177 flows agent)\n\nget_state has no explicit 'spawned' flag; flows infer it from object_id being non-zero. time_entry still infers the end of the spawn frame for want of frame or presented events.\n"
+  "body": "The timing run had to infer these milestones:\n\n- **The \"entering\" window closing and `transitioning == false` are not ready markers.** Both happen inside the spawn frame, before the map load runs. The real ready point is the end of that frame.\n- **Frame boundaries are not journalled.** The end of the spawn frame was inferred from its last event.\n- Other gaps: \"screen active\" and \"first frame presented\" events; the entry-time latency probe is inflated (0.35-24 ms round trip) and probes fire only about every 3 s; server logs are written before the send, so send time is invisible.\n\nThis ticket asks for journal events for frame begin/end, screen active and first frame presented, plus a documented ready marker. Journalling the login socket is HB-0100; arrival-time stamps are HB-0101.\n\nSource: all-maps login timing run, 2026-09-30 (test agent), results in `working/.claude-working/test/all_maps_timing.md` + `.csv` (79 maps, 3 passes, client 1ea9f584, servers 964df90).\n\n## Investigation, 2026-09-30\n\n**Release numbers need no code:** the Release client already logs `entered world`, `tile atlas:`, `minimap:` and `sound loaded:` with millisecond stamps. Entering about five maps by hand in a Release client and sending `client.log` gives the real Release atlas and minimap times.\n\nThe smallest extra instrumentation (not added) would be three log lines, all in the in-game screen code:\n- Move the existing `map load timing` line out of `DEF_CLAUDE_TESTING`.\n- Add a line for the time from screen construction to the spawn.\n- Add a line for the length of the first frame after spawn.\n\nInvestigation 2026-09-30 (client agent, no code changed). Report: `working/.claude-working/client/map_entry_investigation.md`. Replica = a scratch copy of the client's load path built with the client's own Debug/Release flags, pinned to performance cores; its Debug numbers match the real client within 5-7% on atlas and minimap over 77 maps.\n\n## Also wanted 2026-09-30 (HB-0177 flows agent)\n\nget_state has no explicit 'spawned' flag; flows infer it from object_id being non-zero. time_entry still infers the end of the spawn frame for want of frame or presented events.\n\nDone (2026-10-05, bridge batches 3-4, client): verified live in Debug; see dev-changelog Client bullets. Harness tools follow.\n"
 }

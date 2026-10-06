@@ -15,7 +15,8 @@ sect. 1, assessed rather than split). This is one
 continuous argument, not a set of lookups: section B's contract is what makes C's recommendation
 safe, D reuses B's "told, never inferred" rule, and E depends on both, so a reader arriving for any
 one of them needs the ones before it. It is also read start-to-finish once, before the work, and
-retires to `working/reference/historical/docs/plans/` when the work lands - structure earns its keep on a
+retires to `.claude/design/plans/completed/` when the work lands (documentation_standards sect. 7; the older
+rule sent it to `working/reference/historical/docs/plans/`) - structure earns its keep on a
 file consulted repeatedly, and this is not one. A Contents block is the navigation instead._
 
 **Companions, written in parallel - do not duplicate them:**

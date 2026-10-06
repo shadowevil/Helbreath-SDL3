@@ -55,10 +55,6 @@ namespace hb::client
 			message,
 		};
 
-		// The 4:3 logical view the panel centres in (the front-end screens keep the classic centred view).
-		static constexpr int ui_view_width = 640;
-		static constexpr int ui_view_height = 480;
-
 		static constexpr color veil_color{0, 0, 0, 140};
 
 		// The content-box panel: fixed and centred (content_box derives its slice geometry from the area).
@@ -81,10 +77,16 @@ namespace hb::client
 		void activate();
 		// a message always shows OK; a wait shows Cancel once the shared delay has passed and a Cancel exists
 		[[nodiscard]] bool button_visible() const;
+		// the panel, placed so the whole drawn box (the header's art above it included) is centred on the window
 		[[nodiscard]] rect panel_area() const;
+		// the button: the kit frame's own size, bottom-centred in the panel
+		[[nodiscard]] rect button_rect() const;
 
 		screen_context& m_context;
-		rect m_button_rect{}; // the kit frame's own size, bottom-centred in the panel; measured once
+		int m_button_width = 0;  // the kit frame's own size, measured once
+		int m_button_height = 0;
+		int m_border_height = 0; // the panel's bottom border slice, which the button clears
+		int m_header_rise = 0;   // how far the header's art reaches above the panel, measured once
 		state m_state = state::hidden;
 		std::string m_title;
 		std::vector<std::string> m_lines; // the body, wrapped once when shown

@@ -120,7 +120,7 @@ namespace hb::client
 		: m_config(config),
 		  // the canonical version carries the channel, so a DEV or TEST window can never be mistaken
 		  // for a production one (.claude/docs/versioning/version_display.md)
-		  m_window(std::format("Helbreath {}", hb::shared::version_string(hb::shared::component::client)), m_config.graphics),
+		  m_window(std::format(window_title_format, hb::shared::version_string(hb::shared::component::client)), m_config.graphics),
 		  m_renderer(m_window, m_config.graphics, native_width, native_height),
 		  m_game(active_game)
 	{
@@ -283,16 +283,19 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 			lap.split(frame_section::render);
 			// Pump the bridge unconditionally (after render, before present) so it keeps answering even while
-			// minimized (agent_bridge_playbook.md); only a screenshot taken then reads back a stale frame.
+			// minimized (agent_bridge_playbook.md); a screenshot is refused then, since it would read a stale frame.
 			if (m_bridge.is_listening())
 			{
-				m_bridge.poll(m_game, m_renderer);
+				m_bridge.poll(m_game, m_renderer, has_drawable_area);
 			}
 			lap.split(frame_section::bridge);
 #endif
 			if (has_drawable_area)
 			{
 				m_renderer.present();
+#ifdef DEF_CLAUDE_TESTING
+				m_game.agent_frame_presented();
+#endif
 			}
 #ifdef DEF_CLAUDE_TESTING
 			lap.split(frame_section::present);

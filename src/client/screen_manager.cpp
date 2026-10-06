@@ -56,6 +56,20 @@ namespace hb::client
 		{
 			fields.add("from", previous_screen).add("to", current_screen_id());
 		});
+		m_present_pending = true;
+	}
+
+	void screen_manager::note_frame_presented()
+	{
+		if (!m_present_pending || m_current == nullptr)
+		{
+			return;
+		}
+		m_present_pending = false;
+		journal_record(journal_channel::ui_screen, "first_frame_presented", [&](journal_fields& fields)
+		{
+			fields.add("screen", current_screen_id());
+		});
 	}
 #endif
 
@@ -109,6 +123,13 @@ namespace hb::client
 		else
 		{
 			m_phase = fade_phase::none;
+#ifdef DEF_CLAUDE_TESTING
+			// the fade-in is over: the screen is fully shown and is what get_state's `transitioning:false` means
+			journal_record(journal_channel::ui_screen, "screen_active", [&](journal_fields& fields)
+			{
+				fields.add("screen", current_screen_id());
+			});
+#endif
 		}
 	}
 

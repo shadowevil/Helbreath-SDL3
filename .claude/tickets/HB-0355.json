@@ -1,0 +1,23 @@
+{
+  "id": "HB-0355",
+  "summary": "Teleport glow sits beside the Blacksmith door instead of in front of it",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "client"
+  ],
+  "author": "user",
+  "created": "2026-10-05T19:01:59Z",
+  "updated": "2026-10-05T20:24:18Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0348"
+    ]
+  },
+  "body": "User report 2026-10-05 (screenshot: a Blacksmith building with the teleport glow on the grass to the right of and below the door): \"The teleport indication should be in front of the object in this picture. Might need some adjusting specifically for this building\".\n\nThe HB-0348 glow is drawn on the streamed teleport tiles, so either this building's teleport tiles sit off from its door art, or the glow needs a per-building visual offset. The user confirmed the elvined1 hatch tiles are correct, so do not assume a general offset. Investigate first: which map, which teleport tiles, and where the door sits in the building art.\n\n- Located (user, 2026-10-05): Elvine (map 35), player at (239,109) by the Blacksmith.\n\n### Investigation (2026-10-05)\nNo data or client fault. Elvine Blacksmith (gameobject 59, display 1030, anchor (233,107)) signed-door group is (239,107) (240,107) (241,106) (241,107), identical to the 1999 elvine.maptele.json; door threshold y=107.0, door centre x ~240.3; the group centroid sits ~+0.45 x / +0.25 y of the door front. The glow draws beneath objects (in_game_screen.cpp ~10860-10868), so the wall hides its northern half and only the right/below part shows. Placement code is exact (teleport_smoke.cpp:351, :316). Other buildings vary with no shared offset (wizard tower ~(+1,+1.4), cathedral ~(+1.7,+1.7); command hall and barracks gate aligned).\nOptions put to the user (no answer yet): a per-building-type visual offset in data/teleport_smoke.json keyed by display id, versus moving the tiles via a migration; drawing doorway glow over the building base; scope.\n\n- User, 2026-10-05: \"Can we layer the teleport effect into the depth sort of the world?\" - proposed: the glow, haze and mote blooms take part in the world's depth order the way characters do (the walk-behind occluder test from HB-0341), so a building only covers the parts of the glow that are really behind it. Likely makes the per-building offset unnecessary; re-check the Blacksmith after.\n\n## Done (2026-10-05)\n- **Cause:** large objects sorted on their anchor row (107). A character on (241,106) sorted before the Blacksmith and was painted over, without ever reaching the per-column walk-behind test. The stamp, the footprint and the column mapping were all correct, and no data change was needed.\n- **Fix:**\n  - `object_front_rows::in_front` (tile_y >= column front row, ties in front) is shared by the draw sort and the teleport smoke.\n  - `in_game_screen::raise_over_large_objects()` moves a character in front of its column to just after the large object, and the walk-behind shader decides each pixel.\n  - Haze, glow and blooms (day pass and night light layer) use the same per-tile rule.\n- **Evidence:**\n  - Probe `walk_behind.player_sort` at (241,106): before, key (106,241), drawn under the wall. After, key (107,233), drawn over it.\n  - Cathedral checked live, in front at (110,74) and behind at (103,66).\n  - The Aresden church (57) is unchanged by construction.\n  - Elvfarm (56) is affected only at its two far-west columns.\n  - Glow on the 13-tile line and the cathedral is soft by day and by night.\n  - render_smoke p50 0.029 ms / p99 0.108 ms (Debug).\n  - The subset bake is 0 bytes for both door groups. The straddle case measured 21504 B / 7.06 ms, with a cap of 8 per group.\n  - Release compile clean.\n  - User: \"It looks right now\". The suspected seam was the chat box (user), and there are no hard edges.\n- **Not live-checked:** 57 and 56.\n- **Known limit:** small objects (lamps, barrels) are not in the occluder stamp and still cover the glow.\n"
+}

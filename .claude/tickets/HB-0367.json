@@ -1,0 +1,23 @@
+{
+  "id": "HB-0367",
+  "summary": "Default critical strike reach 2 -> 3 tiles",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-06T02:34:41Z",
+  "updated": "2026-10-06T02:38:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0365"
+    ]
+  },
+  "body": "User, 2026-10-05: they set `crit_attack_range` to 3 in `bin/server/worldserver.json` (\"I set it back to 3 where it should be\"), then chose \"Make 3 the default\".\n\nTo do:\n- Change the code default in `src/server/combat_config.h` from 2 to 3.\n- Regenerate the tracked `bin/server/worldserver.json` with `--write-default-config`; never hand-edit it.\n- Check the self-tests that assume 2.\n- Update `melee-combat-timing.md` \"default 2\".\n\n## Done (2026-10-05)\n- `combat_config.h` default 2 -> 3, within the validation range 1..6. The config-push self-test's \"wider\" value moved 3 -> 4.\n- `worldserver.json` regenerated with `--write-default-config`: byte-identical to the user's hand-set copy, and the only diff from HEAD is that line.\n- `melee-combat-timing.md` updated. Server Debug clean, world self-test PASS. The running server already reads 3 (live key).\n- Follow-up for the client: `in_game_screen.h` `placeholder_crit_attack_range = 2` (the pre-enter fallback, overridden by the server) to 3, queued to the HB-0365 agent.\n- Doc: environment.md now notes the PATH need for `--write-default-config`.\n"
+}

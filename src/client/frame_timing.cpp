@@ -26,6 +26,8 @@ namespace hb::client
 			return "render";
 		case frame_section::render_map:
 			return "render_map";
+		case frame_section::render_smoke:
+			return "render_smoke";
 		case frame_section::render_items:
 			return "render_items";
 		case frame_section::render_occluders:
@@ -38,6 +40,8 @@ namespace hb::client
 			return "render_sprites";
 		case frame_section::render_lights:
 			return "render_lights";
+		case frame_section::render_strike_static:
+			return "render_strike_static";
 		case frame_section::render_composite:
 			return "render_composite";
 		case frame_section::render_overlays:
@@ -89,6 +93,14 @@ namespace hb::client
 			return "journal_events";
 		case frame_mark::pacing_resyncs:
 			return "pacing_resyncs";
+		case frame_mark::blend_additive:
+			return "blend_additive";
+		case frame_mark::blend_subtractive:
+			return "blend_subtractive";
+		case frame_mark::blend_lighten:
+			return "blend_lighten";
+		case frame_mark::blend_screen:
+			return "blend_screen";
 		default:
 			return "unknown";
 		}

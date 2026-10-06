@@ -1,0 +1,21 @@
+{
+  "id": "HB-0353",
+  "summary": "Hook excerpt() is quadratic on long commands with many hits",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "performance"
+  ],
+  "author": "pm",
+  "created": "2026-10-05T15:09:32Z",
+  "updated": "2026-10-06T15:15:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found by the waiver-parser review (2026-10-05). `.claude/hooks/hooklib/output.py` `excerpt()` runs `\" \".join(s.split())` over the WHOLE one-line command for every hit, so a command with many A1 hits is quadratic: about 3,000 `python -c` scripts on one 200 KB line take ~3 s, 4,000 take ~6 s. Past the 10 s hook timeout the hook allows (fails open), so no harm today. Fix: slice first (`s[:EXCERPT_MAX * 4]`) before the split. A hook write, so it goes through stage + read-only review.\n\n- 2026-10-06: installed into .claude/hooks (6 files: RULES.md, hooklib/output.py, hooklib/selftest.py, hooklib/shell.py, rules/delete/w2_literal_delete_paths.py, rules/write/a1_sharp_scaling.py) after two read-only reviews (PASS WITH NITS both times; round-1 nits closed: colon glue, escaped double quote, smart quotes, RULES text). Replay over 234,661 real commands: W2 drops exactly 1 hit (the HB-0172 command), adds 0; W3 and A1 identical. excerpt(): 4,000 excerpts of a 203 KB line 5.58 s -> 0.02 s. Live self-test 1251 cases, 1 failure = the known flaky A1 timing case (HB-0371). Residual round-2 nit (bash $'a\\' '...$d' /z' desync, harmless) goes to the next hook round. Closed.\n"
+}

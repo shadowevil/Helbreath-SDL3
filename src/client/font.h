@@ -113,6 +113,13 @@ namespace hb::client
 		// Draws with (x, y) as the TOP-LEFT of the text line.
 		void draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color);
 
+		// Draws the run 1:1 in the TARGET's own pixels (an output-space overlay): every atlas texel lands on one whole
+		// pixel, unscaled, from an integer top-left. For a face baked at exactly its on-screen pixel size (HB-0352).
+		void draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color);
+
+		// The run's line height in ATLAS pixels: the pixel height a draw_text_pixels line covers.
+		[[nodiscard]] int line_height_pixels() const;
+
 		// Draws text scaled by `scale` from a float top-left, so an animated scale stays smooth.
 		void draw_text_scaled(renderer& target, std::string_view text, float x, float y, float scale,
 		                      const color& text_color);
@@ -160,6 +167,9 @@ namespace hb::client
 		[[nodiscard]] int measure_emoji(int codepoint) const;
 
 		[[nodiscard]] int measure_text(std::string_view text) const;
+		// The width a draw_text of `text` covers on `target` NOW, in logical px: inside a UI-scale scope the run is
+		// scaled to a snapped pixel height, which can make it wider than measure_text (HB-0297). Right-align with it.
+		[[nodiscard]] int measure_text_drawn(const renderer& target, std::string_view text) const;
 
 		// Word-wraps text to fit max_width. Never returns an empty vector.
 		[[nodiscard]] std::vector<std::string> wrap_text(std::string_view text, int max_width) const;
@@ -244,6 +254,12 @@ namespace hb::client
 			}
 			return &m_glyphs[static_cast<std::size_t>(character - first_glyph)];
 		}
+
+		// The summed glyph advances of `text` in logical px, unrounded.
+		[[nodiscard]] float run_advance(std::string_view text) const;
+		// Window px per logical font unit for a run drawn at `scale` on `target`: inside a UI-scale scope the font's
+		// pixel height snaps to the nearest half/whole window pixel and the whole run scales with it.
+		[[nodiscard]] float run_font_to_window(const renderer& target, float scale) const;
 
 		// The glyph walk every draw_text* shares: positions in DEVICE pixels off one shared baseline, so a
 		// line snaps crisp. (x, y) is the text top-left in logical units.

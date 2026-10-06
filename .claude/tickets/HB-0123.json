@@ -1,7 +1,7 @@
 {
   "id": "HB-0123",
   "summary": "An unknown widget id aborts a whole hb_batch with partial state",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T17:51:13Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5g (2026-09-29). An unknown widget id aborts a whole `hb_batch`, leaving the steps before\nit applied.\n\n### Current code\nBy design today: `agent_bridge.cpp:936` answers \"unknown widget id\", and `execute_steps` stops at the first failure.\n\n**Ask:** at least report which steps ran and the state they left, or validate every widget id before running any\nstep.\n"
+  "body": "From `cleanup_backlog.md` 5g (2026-09-29). An unknown widget id aborts a whole `hb_batch`, leaving the steps before\nit applied.\n\n### Current code\nBy design today: `agent_bridge.cpp:936` answers \"unknown widget id\", and `execute_steps` stops at the first failure.\n\n**Ask:** at least report which steps ran and the state they left, or validate every widget id before running any\nstep.\n\nClosed by bridge triage (2026-10-05): a failed hb_batch already lists each step run and 'remaining N NOT run' (agent_mcp.py:1718-1723); pre-validating widget ids cannot work since widgets appear mid-batch.\n"
 }

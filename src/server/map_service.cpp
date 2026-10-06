@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <limits>
 #include <utility>
 
@@ -40,9 +41,10 @@ namespace hb::server
 	bool map_service::load(const std::filesystem::path& maps_dir, hb::shared::db::database& world)
 	{
 		m_active.clear();
+		m_active_by_id.clear();
 		m_name_by_id.clear();
 		m_id_by_name.clear();
-		m_gameobjects.clear();
+		m_gameobjects = gameobject_catalog{};
 		m_objects_by_id.clear();
 
 		hb::shared::game::map_repository repository;
@@ -73,9 +75,7 @@ namespace hb::server
 		}
 
 		// The object-type catalog comes before any map, since every placement resolves its art id through it.
-		load_gameobject_catalog(world);
-		load_gameobject_interactions(world);
-		if (!load_gameobject_footprints(world))
+		if (!m_gameobjects.load(world))
 		{
 			return false;
 		}
@@ -219,37 +219,64 @@ namespace hb::server
 		return identities;
 	}
 
-	bool map_service::is_active(std::string_view map_name) const
+	const map_service::loaded_map* map_service::active_of(std::int64_t map_id) const
 	{
-		return m_active.find(map_name) != m_active.end();
-	}
-
-	const hb::shared::game::map_data* map_service::map_of(std::string_view map_name) const
-	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const auto found = m_active_by_id.find(map_id);
+		if (found == m_active_by_id.end())
+		{
 			return nullptr;
-		return &found->second.data;
+		}
+		return found->second;
 	}
 
-	bool map_service::damage_allowed(std::string_view map_name) const
+	std::string_view map_service::label_of(std::int64_t map_id) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
-			return true; // unknown map: no special restriction
-		return found->second.damage_allowed;
+		const std::string* name = name_of(map_id);
+		if (name == nullptr)
+		{
+			return unknown_map_label;
+		}
+		return *name;
 	}
 
-	std::optional<spawn_point> map_service::resolve_spawn(std::string_view map_name, int x, int y,
+	bool map_service::is_active(std::int64_t map_id) const
+	{
+		return active_of(map_id) != nullptr;
+	}
+
+	const hb::shared::game::map_data* map_service::map_of(std::int64_t map_id) const
+	{
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+			return nullptr;
+		return &found->data;
+	}
+
+	bool map_service::damage_allowed(std::int64_t map_id) const
+	{
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
+			return true; // unknown map: no special restriction
+		return found->damage_allowed;
+	}
+
+	std::optional<spawn_point> map_service::resolve_spawn(std::int64_t map_id, int x, int y,
 	                                                      int direction) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const std::string* known_name = name_of(map_id);
+		if (known_name == nullptr)
+		{
+			log::warning("spawn rejected: map id {} is not in hb_world", map_id);
+			return std::nullopt;
+		}
+		const std::string_view map_name = *known_name;
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			log::warning("spawn rejected: map '{}' is not active/loaded", map_name);
 			return std::nullopt;
 		}
-		const loaded_map& entry = found->second;
+		const loaded_map& entry = *found;
 
 		spawn_point result;
 		const bool use_initial = x == hb::shared::game::position_use_initial_point ||
@@ -277,185 +304,10 @@ namespace hb::server
 		return result;
 	}
 
-	std::vector<spawn_point> map_service::spawn_points_of(std::string_view map_name) const
+	std::vector<spawn_point> map_service::spawn_points_of(std::int64_t map_id) const
 	{
-		const auto found = m_active.find(map_name);
-		return found == m_active.end() ? std::vector<spawn_point>{} : found->second.initial_points;
-	}
-
-	void map_service::load_gameobject_catalog(hb::shared::db::database& world)
-	{
-		const hb::shared::db::row_set rows =
-			world.select_rows("gameobjects", {"id", "display_id", "category"}, {});
-		const hb::shared::db::column_index id_at = rows.column("id");
-		const hb::shared::db::column_index display_id_at = rows.column("display_id");
-		const hb::shared::db::column_index category_at = rows.column("category");
-		m_gameobjects.reserve(rows.size());
-		for (const hb::shared::db::row_set::row_view row : rows)
-		{
-			const std::int64_t gameobject_id = row.int64(id_at);
-			const std::int64_t display_id = row.int64(display_id_at);
-			const std::int64_t category = row.int64(category_at);
-			// object_appeared carries the catalog id as a u32, so a wider one could not reach a client intact
-			if (!hb::shared::game::is_valid_gameobject_display_id(display_id) ||
-			    !hb::shared::game::is_valid_gameobject_category(category) || gameobject_id < 1 ||
-			    gameobject_id > std::numeric_limits<std::uint32_t>::max())
-			{
-				log::error("map service: gameobjects id {} has display_id {} and category {}, outside the table's "
-				           "or the wire's ranges (left out of the catalog)", gameobject_id, display_id, category);
-				continue;
-			}
-			gameobject_definition definition;
-			definition.display_id = static_cast<std::uint16_t>(display_id);
-			definition.category = static_cast<hb::shared::game::gameobject_category>(category);
-			m_gameobjects.emplace(gameobject_id, definition);
-		}
-		log::info("map service: {} gameobject type(s) in the catalog", m_gameobjects.size());
-	}
-
-	void map_service::load_gameobject_interactions(hb::shared::db::database& world)
-	{
-		load_gameobject_use_rules(world);
-		load_gameobject_dialogs(world);
-		std::size_t inert = 0;
-		for (const auto& [gameobject_id, definition] : m_gameobjects)
-		{
-			if (definition.use_rule.has_value() && !definition.interactive())
-			{
-				log::warning("map service: gameobject id {} has use rules but no action row (inert)", gameobject_id);
-				++inert;
-			}
-		}
-		log::info("map service: {} interactive gameobject type(s), {} with inert use rules",
-		          interactive_gameobject_count(), inert);
-	}
-
-	void map_service::load_gameobject_use_rules(hb::shared::db::database& world)
-	{
-		namespace game = hb::shared::game;
-		using columns = hb::shared::net::gameobject_use_rule_columns;
-		const hb::shared::db::row_set rows =
-			world.select_rows("gameobject_use_rules", hb::shared::net::column_list(columns::names), {});
-		for (const hb::shared::db::row_set::row_view row : rows)
-		{
-			const std::int64_t gameobject_id = hb::shared::db::cell_int(row, columns::gameobject_id);
-			const std::int64_t use_range = hb::shared::db::cell_int(row, columns::use_range);
-			const std::int64_t cooldown_seconds = hb::shared::db::cell_int(row, columns::cooldown_seconds);
-			const std::int64_t min_level = hb::shared::db::cell_int(row, columns::min_level);
-			const auto found = m_gameobjects.find(gameobject_id);
-			// the key and the CHECKs make every refusal below unreachable; never serve a guessed rule
-			if (found == m_gameobjects.end() || !game::is_valid_gameobject_use_range(use_range) ||
-			    cooldown_seconds < 0 || cooldown_seconds > std::numeric_limits<int>::max() || min_level < 1 ||
-			    min_level > std::numeric_limits<int>::max())
-			{
-				log::error("map service: gameobject_use_rules row for id {} (range {}, cooldown {}, min level {}) is "
-				           "outside the catalog or the table's ranges (left out)",
-				           gameobject_id, use_range, cooldown_seconds, min_level);
-				continue;
-			}
-			gameobject_use_rule rule;
-			rule.use_range = static_cast<int>(use_range);
-			rule.cooldown_seconds = static_cast<int>(cooldown_seconds);
-			rule.min_level = static_cast<int>(min_level);
-			if (!row.is_null(columns::faction))
-			{
-				const std::int64_t faction = hb::shared::db::cell_int(row, columns::faction);
-				if (!is_player_faction(faction))
-				{
-					log::error("map service: gameobject_use_rules row for id {} names faction {}, not a player faction "
-					           "(left out)", gameobject_id, faction);
-					continue;
-				}
-				rule.faction = static_cast<game::faction>(faction);
-			}
-			if (!row.is_null(columns::required_item_id))
-			{
-				rule.required_item_id = hb::shared::db::cell_int(row, columns::required_item_id);
-			}
-			found->second.use_rule = rule;
-		}
-	}
-
-	void map_service::load_gameobject_dialogs(hb::shared::db::database& world)
-	{
-		namespace game = hb::shared::game;
-		using columns = hb::shared::net::gameobject_dialog_columns;
-		const hb::shared::db::row_set rows =
-			world.select_rows("gameobject_dialog", hb::shared::net::column_list(columns::names), {});
-		for (const hb::shared::db::row_set::row_view row : rows)
-		{
-			const std::int64_t gameobject_id = hb::shared::db::cell_int(row, columns::gameobject_id);
-			const std::int64_t dialog_id = hb::shared::db::cell_int(row, columns::dialog_id);
-			const auto found = m_gameobjects.find(gameobject_id);
-			// the key into gameobject_use_rules and the CHECK make these unreachable
-			if (found == m_gameobjects.end() || !found->second.use_rule.has_value() ||
-			    !game::is_valid_gameobject_dialog_kind(dialog_id))
-			{
-				log::error("map service: gameobject_dialog row for id {} (dialog {}) has no use rules or an unknown "
-				           "dialog kind (left out)", gameobject_id, dialog_id);
-				continue;
-			}
-			found->second.dialog = static_cast<game::gameobject_dialog_kind>(dialog_id);
-		}
-	}
-
-	bool map_service::load_gameobject_footprints(hb::shared::db::database& world)
-	{
-		namespace game = hb::shared::game;
-		using columns = hb::shared::net::gameobject_footprint_columns;
-		const hb::shared::db::row_set rows =
-			world.select_rows("gameobject_footprints", hb::shared::net::column_list(columns::names), {});
-		bool offsets_fit = true;
-		for (const hb::shared::db::row_set::row_view row : rows)
-		{
-			const std::int64_t gameobject_id = hb::shared::db::cell_int(row, columns::gameobject_id);
-			const std::int64_t dx = hb::shared::db::cell_int(row, columns::dx);
-			const std::int64_t dy = hb::shared::db::cell_int(row, columns::dy);
-			if (!game::is_valid_footprint_offset(dx) || !game::is_valid_footprint_offset(dy))
-			{
-				log::error("map service: gameobject_footprints row for id {} has offset ({},{}), outside the cache's i8 "
-				           "range - refusing to load", gameobject_id, dx, dy);
-				offsets_fit = false;
-				continue;
-			}
-			const auto found = m_gameobjects.find(gameobject_id);
-			if (found == m_gameobjects.end())
-			{
-				// the key makes this unreachable while hb_world holds its constraints
-				log::error("map service: gameobject_footprints row ({},{}) names gameobject id {}, which the catalog "
-				           "lacks (left out)", dx, dy, gameobject_id);
-				continue;
-			}
-			found->second.footprint.push_back(
-				game::footprint_offset{.dx = static_cast<std::int8_t>(dx), .dy = static_cast<std::int8_t>(dy)});
-		}
-		if (!offsets_fit)
-		{
-			return false;
-		}
-
-		std::size_t tiles = 0;
-		for (auto& [gameobject_id, definition] : m_gameobjects)
-		{
-			std::ranges::sort(definition.footprint, game::footprint_offset_before);
-			const auto [first_duplicate, end] = std::ranges::unique(definition.footprint);
-			definition.footprint.erase(first_duplicate, end);
-			tiles += definition.footprint.size();
-		}
-		if (tiles == 0)
-		{
-			log::warning("map service: gameobject_footprints is empty - no placed object blocks a tile (world data "
-			             "migration {} not applied?)", required_footprint_data);
-			return true;
-		}
-		log::info("map service: {} gameobject type(s) block {} footprint tile(s)", footprint_type_count(), tiles);
-		return true;
-	}
-
-	std::size_t map_service::footprint_type_count() const
-	{
-		return static_cast<std::size_t>(std::ranges::count_if(
-			m_gameobjects, [](const auto& entry) { return !entry.second.footprint.empty(); }));
+		const loaded_map* found = active_of(map_id);
+		return found == nullptr ? std::vector<spawn_point>{} : found->initial_points;
 	}
 
 	map_service::footprint_totals map_service::apply_map_footprints(loaded_map& entry, const std::string& name) const
@@ -521,49 +373,127 @@ namespace hb::server
 		return clear;
 	}
 
-	bool map_service::is_player_faction(std::int64_t stored)
+	std::string map_service::placement_refusal(const loaded_map& entry, const std::string& name,
+	                                           const gameobject_catalog& fresh)
 	{
-		namespace game = hb::shared::game;
-		return stored == static_cast<std::int64_t>(game::faction::traveler) ||
-		       stored == static_cast<std::int64_t>(game::faction::aresden) ||
-		       stored == static_cast<std::int64_t>(game::faction::elvine);
+		const auto is_entry_tile = [&entry](int x, int y)
+		{
+			return std::ranges::any_of(entry.teleports, [x, y](const map_teleport& teleport)
+			                           { return teleport.x == x && teleport.y == y; }) ||
+			       std::ranges::any_of(entry.initial_points, [x, y](const spawn_point& point)
+			                           { return point.x == x && point.y == y; });
+		};
+		for (const map_object_instance& object : entry.objects)
+		{
+			const gameobject_definition* definition = fresh.definition_of(object.gameobject_id);
+			if (definition == nullptr)
+			{
+				return std::format("'{}' places gameobject id {} at ({},{}), which the new catalog lacks - a placement "
+				                   "edit needs a restart",
+				                   name, object.gameobject_id, object.x, object.y);
+			}
+			for (const hb::shared::game::footprint_offset& tile : definition->footprint)
+			{
+				if (is_entry_tile(object.x + tile.dx, object.y + tile.dy))
+				{
+					return std::format("on '{}' the new footprint of gameobject id {} placed at ({},{}) would block "
+					                   "the teleport source or spawn point at ({},{})",
+					                   name, object.gameobject_id, object.x, object.y, object.x + tile.dx,
+					                   object.y + tile.dy);
+				}
+			}
+		}
+		return {};
 	}
 
-	std::size_t map_service::interactive_gameobject_count() const
+	std::string map_service::catalog_refusal(const gameobject_catalog& fresh) const
 	{
-		return static_cast<std::size_t>(std::ranges::count_if(
-			m_gameobjects, [](const auto& entry) { return entry.second.interactive(); }));
+		for (const auto& [name, entry] : m_active)
+		{
+			std::string refusal = placement_refusal(entry, name, fresh);
+			if (!refusal.empty())
+			{
+				return refusal;
+			}
+		}
+		return {};
+	}
+
+	bool map_service::same_object_blocking(const std::vector<std::uint8_t>& before,
+	                                       const std::vector<std::uint8_t>& after)
+	{
+		const std::size_t tiles = std::max(before.size(), after.size());
+		for (std::size_t tile = 0; tile < tiles; ++tile)
+		{
+			const bool was_blocked = tile < before.size() && before[tile] != 0;
+			const bool is_blocked = tile < after.size() && after[tile] != 0;
+			if (was_blocked != is_blocked)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	map_service::catalog_swap map_service::replace_gameobjects(gameobject_catalog fresh)
+	{
+		m_gameobjects = std::move(fresh);
+		catalog_swap swap;
+		for (auto& [name, entry] : m_active)
+		{
+			// Instances keep their ids and tiles (m_objects_by_id points at them); only what the type decides moves.
+			for (map_object_instance& object : entry.objects)
+			{
+				const gameobject_definition* definition = gameobject_of(object.gameobject_id);
+				if (definition == nullptr)
+				{
+					continue; // catalog_refusal refuses a catalog that lacks a placed type
+				}
+				if (object.display_id != definition->display_id)
+				{
+					object.display_id = definition->display_id;
+					swap.restyled_object_ids.push_back(object.object_id);
+				}
+				object.stream_radius_tiles = hb::shared::game::gameobject_stream_radius_tiles(
+					definition->category, definition->use_rule.has_value() ? definition->use_rule->use_range : 0);
+			}
+			const std::vector<std::uint8_t> counts_before = entry.data.object_block_counts;
+			hb::shared::game::clear_object_footprints(entry.data);
+			const footprint_totals applied = apply_map_footprints(entry, name);
+			swap.footprint_tiles += applied.tiles;
+			if (!same_object_blocking(counts_before, entry.data.object_block_counts))
+			{
+				swap.blocking_changed_map_ids.push_back(entry.id);
+			}
+		}
+		log::info("map service: gameobject catalog replaced - {} type(s), {} interactive, {} blocking over {} footprint "
+		          "tile(s); blocking moved on {} map(s), {} placement(s) changed art",
+		          m_gameobjects.size(), m_gameobjects.interactive_count(), m_gameobjects.footprint_type_count(),
+		          swap.footprint_tiles, swap.blocking_changed_map_ids.size(), swap.restyled_object_ids.size());
+		m_last_catalog_swap = swap;
+		return swap;
 	}
 
 	void map_service::index_map_objects()
 	{
 		for (const auto& [name, entry] : m_active)
 		{
+			m_active_by_id.emplace(entry.id, &entry);
 			for (const map_object_instance& object : entry.objects)
 			{
-				m_objects_by_id.emplace(object.object_id, object_ref{&name, &object});
+				m_objects_by_id.emplace(object.object_id, object_ref{entry.id, &object});
 			}
 		}
 	}
 
-	const map_object_instance* map_service::object_on(std::string_view map_name, std::uint32_t object_id) const
+	const map_object_instance* map_service::object_on(std::int64_t map_id, std::uint32_t object_id) const
 	{
 		const auto found = m_objects_by_id.find(object_id);
-		if (found == m_objects_by_id.end() || *found->second.map_name != map_name)
+		if (found == m_objects_by_id.end() || found->second.map_id != map_id)
 		{
 			return nullptr;
 		}
 		return found->second.object;
-	}
-
-	const gameobject_definition* map_service::gameobject_of(std::int64_t gameobject_id) const
-	{
-		const auto found = m_gameobjects.find(gameobject_id);
-		if (found == m_gameobjects.end())
-		{
-			return nullptr;
-		}
-		return &found->second;
 	}
 
 	void map_service::load_map_objects(loaded_map& entry, hb::shared::db::database& world)
@@ -600,26 +530,26 @@ namespace hb::server
 		}
 	}
 
-	void map_service::objects_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	void map_service::objects_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 	                                      std::vector<map_object_instance>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		within_radius(found->second.objects, cx, cy, radius, out);
+		within_radius(found->objects, cx, cy, radius, out);
 	}
 
-	void map_service::objects_streamed_to(std::string_view map_name, int cx, int cy,
+	void map_service::objects_streamed_to(std::int64_t map_id, int cx, int cy,
 	                                      std::vector<map_object_instance>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		for (const map_object_instance& object : found->second.objects)
+		for (const map_object_instance& object : found->objects)
 		{
 			if (hb::shared::game::chebyshev_distance(object.x, object.y, cx, cy) <= object.stream_radius_tiles)
 			{
@@ -647,29 +577,28 @@ namespace hb::server
 			teleport.x = as_int(row.cell(source_x_at));
 			teleport.y = as_int(row.cell(source_y_at));
 			const std::int64_t dest_map_id = row.int64(dest_map_id_at);
-			const std::string* dest_name = name_of(dest_map_id);
-			if (dest_name == nullptr)
+			if (name_of(dest_map_id) == nullptr)
 			{
 				// the FK makes this unreachable while hb_world holds its constraints; never warp into a guess
 				log::warning("map service: teleport at ({},{}) on '{}' leads to map id {}, which hb_world lacks "
 				             "(dropped)", teleport.x, teleport.y, name, dest_map_id);
 				continue;
 			}
-			teleport.dest_map = *dest_name;
+			teleport.dest_map_id = dest_map_id;
 			teleport.dest_x = as_int(row.cell(dest_x_at));
 			teleport.dest_y = as_int(row.cell(dest_y_at));
 			entry.teleports.push_back(std::move(teleport));
 		}
 	}
 
-	std::optional<map_teleport> map_service::teleport_at(std::string_view map_name, int x, int y) const
+	std::optional<map_teleport> map_service::teleport_at(std::int64_t map_id, int x, int y) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return std::nullopt;
 		}
-		for (const map_teleport& teleport : found->second.teleports)
+		for (const map_teleport& teleport : found->teleports)
 		{
 			if (teleport.x == x && teleport.y == y)
 			{
@@ -679,38 +608,38 @@ namespace hb::server
 		return std::nullopt;
 	}
 
-	std::vector<std::string> map_service::dest_maps_of(std::string_view map_name) const
+	std::vector<std::int64_t> map_service::dest_maps_of(std::int64_t map_id) const
 	{
-		std::vector<std::string> dests;
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		std::vector<std::int64_t> dests;
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return dests;
 		}
-		for (const map_teleport& teleport : found->second.teleports)
+		for (const map_teleport& teleport : found->teleports)
 		{
 			// skip intra-map warps (dest == this map) - only exits to other maps count
-			if (teleport.dest_map == found->first)
+			if (teleport.dest_map_id == map_id)
 			{
 				continue;
 			}
-			if (std::find(dests.begin(), dests.end(), teleport.dest_map) == dests.end())
+			if (std::find(dests.begin(), dests.end(), teleport.dest_map_id) == dests.end())
 			{
-				dests.push_back(teleport.dest_map);
+				dests.push_back(teleport.dest_map_id);
 			}
 		}
 		return dests;
 	}
 
-	void map_service::teleports_in_interest(std::string_view map_name, int cx, int cy, int radius,
+	void map_service::teleports_in_interest(std::int64_t map_id, int cx, int cy, int radius,
 	                                        std::vector<map_teleport>& out) const
 	{
-		const auto found = m_active.find(map_name);
-		if (found == m_active.end())
+		const loaded_map* found = active_of(map_id);
+		if (found == nullptr)
 		{
 			return;
 		}
-		within_radius(found->second.teleports, cx, cy, radius, out);
+		within_radius(found->teleports, cx, cy, radius, out);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -802,14 +731,15 @@ namespace hb::server
 		map_service service;
 		gameobject_definition walled;
 		walled.footprint = wall;
-		service.m_gameobjects.emplace(catalog_type, walled);
+		service.m_gameobjects.self_test_define(catalog_type, walled);
+		constexpr std::int64_t teleport_dest_map_id = 1; // where the teleport leads plays no part in the refusal
 		const auto placed_world = [&blank_map](int teleport_x, int spawn_x)
 		{
 			loaded_map entry;
 			entry.data = blank_map();
 			entry.objects.push_back({.object_id = map_object_id_base, .gameobject_id = catalog_type, .x = anchor,
 			                         .y = anchor});
-			entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map = "selftest"});
+			entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map_id = teleport_dest_map_id});
 			entry.initial_points.push_back({.x = spawn_x, .y = anchor});
 			return entry;
 		};
@@ -828,6 +758,78 @@ namespace hb::server
 		static_cast<void>(service.apply_map_footprints(beside, "selftest"));
 		check(service.footprints_clear_of_entry_tiles(beside, "selftest"),
 		      "object footprints: a footprint beside the teleport and the spawn point passes");
+		return check.ok();
+	}
+
+	bool map_service::self_test_catalog_reload()
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int side = 10;
+		constexpr int anchor = 4;
+		constexpr int teleport_x = 8;
+		constexpr std::int64_t map_id = 3;
+		constexpr std::int64_t placed_type = 5;
+		constexpr std::uint16_t first_art = 11;
+		constexpr std::uint16_t second_art = 12;
+		const std::string name = "selftest";
+		const std::vector<game::footprint_offset> tree = {{.dx = 0, .dy = 0}};
+		const std::vector<game::footprint_offset> wall = {{.dx = -1, .dy = 0}, {.dx = 0, .dy = 0}, {.dx = 1, .dy = 0}};
+		const std::vector<game::footprint_offset> reaching = {{.dx = 0, .dy = 0}, {.dx = teleport_x - anchor, .dy = 0}};
+
+		const auto catalog_of = [placed_type](std::uint16_t art, const std::vector<game::footprint_offset>& tiles)
+		{
+			gameobject_definition definition;
+			definition.display_id = art;
+			definition.footprint = tiles;
+			gameobject_catalog catalog;
+			catalog.self_test_define(placed_type, definition);
+			return catalog;
+		};
+
+		// One placed tree beside a teleport source, applied as a boot leaves it.
+		map_service service;
+		service.m_gameobjects = catalog_of(first_art, tree);
+		loaded_map entry;
+		entry.id = map_id;
+		entry.data.width = side;
+		entry.data.height = side;
+		entry.data.tile_id.assign(static_cast<std::size_t>(side * side), 0);
+		entry.data.attributes.assign(static_cast<std::size_t>(side * side), game::map_flags::none);
+		entry.objects.push_back({.object_id = map_object_id_base, .gameobject_id = placed_type, .display_id = first_art,
+		                         .x = anchor, .y = anchor});
+		entry.teleports.push_back({.x = teleport_x, .y = anchor, .dest_map_id = map_id});
+		static_cast<void>(service.apply_map_footprints(entry, name));
+		service.m_active.emplace(name, std::move(entry));
+		const game::map_data& data = service.m_active.at(name).data;
+
+		// 1. THE SAME FOOTPRINT, new art: nothing to rebuild, the placement shown again.
+		const gameobject_catalog same_tiles = catalog_of(second_art, tree);
+		const std::string same_refusal = service.catalog_refusal(same_tiles);
+		const catalog_swap restyled = service.replace_gameobjects(catalog_of(second_art, tree));
+		check(same_refusal.empty() && restyled.blocking_changed_map_ids.empty() &&
+		          restyled.restyled_object_ids == std::vector<std::uint32_t>{map_object_id_base} &&
+		          service.m_active.at(name).objects[0].display_id == second_art && data.is_object_blocked(anchor, anchor),
+		      "catalog reload: new art on the same footprint re-resolves the placement and moves no blocking");
+
+		// 2. A WIDER FOOTPRINT: the map's blocking moves, exactly to the new tiles.
+		const catalog_swap widened = service.replace_gameobjects(catalog_of(second_art, wall));
+		check(widened.blocking_changed_map_ids == std::vector<std::int64_t>{map_id} &&
+		          widened.footprint_tiles == static_cast<int>(wall.size()) && widened.restyled_object_ids.empty() && data.is_object_blocked(anchor - 1, anchor) &&
+		          data.is_object_blocked(anchor + 1, anchor) && game::object_block_count(data, anchor, anchor) == 1,
+		      "catalog reload: a changed footprint is cleared and re-applied once, and the map is reported for regions");
+
+		// 3. REFUSALS: a footprint over the teleport source, and a catalog without the placed type.
+		log::info("catalog reload self-test: the two refusals named next are expected");
+		const std::string over_teleport = service.catalog_refusal(catalog_of(second_art, reaching));
+		gameobject_catalog empty;
+		const std::string missing_type = service.catalog_refusal(empty);
+		log::info("catalog reload self-test: {} | {}", over_teleport, missing_type);
+		check(!over_teleport.empty() && over_teleport.find("teleport source") != std::string::npos &&
+		          !missing_type.empty() && missing_type.find("lacks") != std::string::npos &&
+		          data.is_object_blocked(anchor + 1, anchor) && !data.is_object_blocked(teleport_x, anchor),
+		      "catalog reload: a footprint over an entry tile, or a missing placed type, is refused before anything moves");
 		return check.ok();
 	}
 
@@ -911,34 +913,36 @@ namespace hb::server
 		}
 		check(counts_exact, "object footprints: every tile's count and bit match the placements covering it");
 
-		// 3. THE SERVED BLOB carries exactly the footprints the server applied.
-		std::vector<std::int64_t> ids;
-		for (const auto& [gameobject_id, definition] : m_gameobjects)
-		{
-			if (!definition.footprint.empty())
-			{
-				ids.push_back(gameobject_id);
-			}
-		}
-		std::ranges::sort(ids);
-		std::vector<net::object_footprint_cache_row> loaded_rows;
-		for (const std::int64_t gameobject_id : ids)
-		{
-			loaded_rows.push_back({.gameobject_id = static_cast<std::uint32_t>(gameobject_id),
-			                       .tiles = m_gameobjects.at(gameobject_id).footprint});
-		}
-		net::cache_service cache;
-		const std::array owned = {net::cache_resource::object_footprints};
+		// 3. ONE SOURCE (HB-0334): resources 7 and 8 are served from the catalog the server applied, and that catalog
+		// serializes to exactly what the tables project.
+		const std::array owned = {net::cache_resource::object_footprints, net::cache_resource::gameobject_interactions};
 		const std::array<std::string, 1> locales = {std::string(net::cache_default_locale)};
 		net::cache_sync_request request;
 		request.locale = std::string(net::cache_default_locale);
-		request.resources.push_back({.resource = static_cast<std::uint16_t>(net::cache_resource::object_footprints),
-		                             .client_hash = 0});
-		const bool cache_loaded = cache.load(world, owned, locales);
-		const net::cache_sync_response response = cache.handle(request);
-		check(cache_loaded && response.resources.size() == 1 && response.resources[0].changed &&
-		          response.resources[0].bytes == net::serialize_object_footprints_blob(loaded_rows),
-		      "object footprints: served cache resource 7 is byte-identical to the footprints the server applied");
+		for (const net::cache_resource resource : owned)
+		{
+			request.resources.push_back({.resource = static_cast<std::uint16_t>(resource), .client_hash = 0});
+		}
+		net::cache_service from_tables;
+		const bool cache_loaded = from_tables.load(world, owned, locales);
+		const net::cache_sync_response projected = from_tables.handle(request);
+		const std::vector<std::uint8_t> applied_footprints = m_gameobjects.footprints_blob();
+		const std::vector<std::uint8_t> applied_interactions = m_gameobjects.interactions_blob();
+		check(cache_loaded && projected.resources.size() == owned.size() &&
+		          projected.resources[0].bytes == applied_footprints &&
+		          projected.resources[1].bytes == applied_interactions,
+		      "object footprints: the applied catalog serializes to the same resources 7 and 8 the tables project");
+		net::cache_service served;
+		const bool footprints_supplied =
+			served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value();
+		const bool interactions_supplied =
+			served.supply_structure(net::cache_resource::gameobject_interactions, applied_interactions).has_value();
+		const net::cache_sync_response answered = served.handle(request);
+		check(footprints_supplied && interactions_supplied && answered.resources.size() == owned.size() &&
+		          answered.resources[0].changed && answered.resources[0].bytes == applied_footprints &&
+		          answered.resources[1].changed && answered.resources[1].bytes == applied_interactions &&
+		          !served.supply_structure(net::cache_resource::object_footprints, applied_footprints).has_value(),
+		      "object footprints: a supplied resource is served as given, and supplying the same bytes again moves nothing");
 		return check.ok();
 	}
 #endif

@@ -5,6 +5,7 @@
 #ifdef DEF_CLAUDE_TESTING
 
 #include "agent_journal.h"
+#include "agent_widget.h" // agent_world_request
 #include "events.h"
 
 #include "shared/net/tcp_socket.h"
@@ -27,6 +28,7 @@ namespace hb::client
 	class game;
 	class renderer;
 	struct agent_widget;
+	struct agent_front;
 
 	// The agent test bridge: newline-delimited JSON over localhost TCP for an MCP server, pumped on the main
 	// thread after render (so screenshots see the frame). `wait_for` replies frames later: correlate on "id".
@@ -43,7 +45,8 @@ namespace hb::client
 		}
 
 		// Accepts a connection, dispatches complete command lines and settles pending waits. Never blocks.
-		void poll(game& active_game, renderer& target);
+		// `frame_rendered` is false when this frame drew nothing (a minimized window): the back buffer is stale.
+		void poll(game& active_game, renderer& target, bool frame_rendered);
 
 	private:
 		using json = nlohmann::json;
@@ -73,6 +76,11 @@ namespace hb::client
 			journal_query,
 			journal_config,
 			wait_for,
+			entities,
+			tile_to_screen,
+			walk_to,
+			set_time_of_day,
+			set_audio,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -98,6 +106,11 @@ namespace hb::client
 			{"journal_query", command::journal_query},
 			{"journal_config", command::journal_config},
 			{"wait_for", command::wait_for},
+			{"entities", command::entities},
+			{"tile_to_screen", command::tile_to_screen},
+			{"walk_to", command::walk_to},
+			{"set_time_of_day", command::set_time_of_day},
+			{"set_audio", command::set_audio},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h).
@@ -137,6 +150,12 @@ namespace hb::client
 		static constexpr int default_wait_timeout_ms = 5000;
 		static constexpr std::size_t max_wait_conditions = 16;
 
+		// set_time_of_day's word for "follow the server again"; any other string is refused.
+		static constexpr std::string_view time_of_day_off = "off";
+		// The sky clock's range: t01 runs [0, 1) and wraps.
+		static constexpr double time_of_day_min = 0.0;
+		static constexpr double time_of_day_max = 1.0;
+
 		// A journal run collapses into one counted row from this length; a run of one is a lone event.
 		static constexpr std::size_t min_coalesced_run = 2;
 
@@ -154,6 +173,7 @@ namespace hb::client
 			std::string channel;        // event form: dotted prefix selector ("" / "*" = any channel)
 			std::string type;           // event form: empty matches any type on the channel
 			json match;                 // event form: the required data keys (an object; may be empty)
+			journal_data_filter data;   // event form: `object_id` / `message_contains`, as a journal read takes them
 			std::string state_key;      // state form: the get_state key to read
 			json equals;                // state form: the value that key must equal
 			json source;                // the caller's own condition object, echoed back in `matched`
@@ -179,6 +199,9 @@ namespace hb::client
 		// Tri-state: absent leaves that modifier's latch alone, which a plain bool with a default cannot say.
 		[[nodiscard]] static bool read_optional_bool(const json& args, std::string_view key,
 		                                             std::optional<bool>& out, std::string& error);
+		// A whole-number argument: absent or null leaves it unset, a non-integer is refused.
+		[[nodiscard]] static bool read_optional_int(const json& args, std::string_view key, std::optional<int>& out,
+		                                            std::string& error);
 		// A journal-window bound, read signed and floored at zero (a negative would wrap past the ring).
 		[[nodiscard]] static bool read_optional_bound(const json& args, std::string_view key,
 		                                              std::optional<std::uint64_t>& out, std::string& error);
@@ -188,6 +211,8 @@ namespace hb::client
 		[[nodiscard]] static bool read_envelope(const json& request, std::string& out_cmd, json& out_args,
 		                                        std::string& error);
 		[[nodiscard]] static bool read_journal_selector(const json& args, journal_selector& out, std::string& error);
+		// `object_id` (any entity-id key equals it) and `message_contains` (a substring of the `message` string).
+		[[nodiscard]] static bool read_data_filter(const json& args, journal_data_filter& out, std::string& error);
 		// A bound pair that can hold nothing is refused rather than answered with an empty page.
 		[[nodiscard]] static bool read_journal_window(const json& args, journal_window& out, std::string& error);
 		// Reads x / y / space for every pointer command; screenshot spaces map through output_to_logical.
@@ -235,19 +260,23 @@ namespace hb::client
 
 		// The commands: each fills `result` or sets `error`.
 		static void run_ping(json& result);
-		static void run_get_state(game& active_game, json& result, std::string& error);
+		void run_get_state(game& active_game, json& result, std::string& error) const;
 		// The window->logical mapping, output vs window size, and the active screen's answer at a point.
 		static void run_probe_point(const json& args, game& active_game, renderer& target, json& result,
 		                            std::string& error);
 		// LIVE PIVOT RELOAD (pivot_reload.h) - the same hook the client's own watcher calls.
 		static void run_reload_pivots(const json& args, game& active_game, json& result, std::string& error);
-		static void run_screenshot(const json& args, renderer& target, json& result, std::string& error);
+		// refused while no frame is being rendered, so a stale frame can never pass as evidence (HB-0118)
+		void run_screenshot(const json& args, renderer& target, json& result, std::string& error) const;
 		static void run_mouse_move(const json& args, game& active_game, renderer& target, std::string& error);
-		static void run_click(const json& args, game& active_game, renderer& target, std::string& error);
+		// Replies `consumed_by` {kind, owner}: what took the click (see front_kind), measured before it lands.
+		static void run_click(const json& args, game& active_game, renderer& target, json& result, std::string& error);
 		// Half a click, so a button can be held across commands (down -> moves -> up IS a drag). The button is
 		// not tracked here: the screens own the drag state, and an unmatched down stays held.
 		static void run_mouse_button(const json& args, game& active_game, renderer& target, bool press,
-		                             std::string& error);
+		                             json& result, std::string& error);
+		// Names the front surface in the reply and, for anything but the world, journals `click_consumed`.
+		static void report_click_front(const agent_front& front, int x, int y, std::string_view button, json& result);
 		// MOVE, then scroll: the dialog manager routes the wheel by the tracked cursor, as a real device does.
 		static void run_wheel(const json& args, game& active_game, renderer& target, std::string& error);
 		// `repeat` marks an AUTO-REPEAT press, the only way to drive a held-key rule from a test.
@@ -263,9 +292,22 @@ namespace hb::client
 		// The active screen's controls (dialogs first), in the logical click space, with the view size.
 		static void run_widgets(game& active_game, renderer& target, json& result);
 		// Resolves an id and clicks its centre IN THE SAME FRAME, so the coordinate cannot go stale.
-		static void run_widget_click(const json& args, game& active_game, json& result, std::string& error);
+		static void run_widget_click(const json& args, game& active_game, renderer& target, json& result,
+		                             std::string& error);
+		// set_audio {master_muted?, master?, music?, effects?, persist?}: the mixer, live on any screen; saved to
+		// client.json only with persist:true. No mixer argument = a read-back.
+		static void run_set_audio(const json& args, game& active_game, json& result, std::string& error);
 		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
 		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
+
+		// The world commands: each reads its arguments into a request, and the active screen answers it.
+		// entities {kinds?, radius?, max?, on_screen?}; tile_to_screen / walk_to {x, y} (a map TILE);
+		// set_time_of_day {t01: 0..1 | "off"}.
+		static void run_world(const json& args, command which, game& active_game, json& result, std::string& error);
+		[[nodiscard]] static bool read_world_request(const json& args, command which, agent_world_request& out,
+		                                             std::string& error);
+		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
+		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
 
 		// The journal commands: the CONSUMING pager the MCP pump runs on, the non-consuming event-log read
 		// (newest first), and channel / capacity config.
@@ -293,6 +335,7 @@ namespace hb::client
 		std::string m_inbound;                 // accumulates bytes until a full '\n'-terminated line arrives
 		std::vector<pending_wait> m_pending_waits;
 		std::vector<journal_event> m_wait_events; // settle_waits scratch, so a held wait allocates nothing
+		bool m_frame_rendered = true; // this frame drew (false while minimized); poll's argument, kept for the commands
 	};
 
 } // namespace hb::client

@@ -2,7 +2,9 @@
 
 #include "creature_service.h"
 #include "dialogue_service.h"
+#include "gameobject_catalog.h"
 #include "item_service.h"
+#include "map_service.h"
 #include "shop_service.h"
 #include "spell_service.h"
 #include "spell_shop_service.h"
@@ -24,7 +26,7 @@ namespace hb::server
 {
 
 	// THE CATALOGS THE GAME COMPUTES WITH, each reloaded as one unit when its hb_world rows change (HB-0253). The
-	// order is the swap order: spell_shops last, since it is validated against the spell catalog.
+	// order is the swap order: spell_shops after spells, since it is validated against the spell catalog.
 	enum class content_group : std::uint8_t
 	{
 		items,       // items, item_effects
@@ -33,11 +35,13 @@ namespace hb::server
 		dialogue,    // npc offerings, greetings, talk nodes and choices
 		shops,       // shops, shop_items
 		spell_shops, // spell_shops, spell_shop_spells
+		gameobjects, // gameobjects, gameobject_use_rules, gameobject_dialog, gameobject_footprints (HB-0330, HB-0334);
+		             // the placements (gameobject_spawns) stay as booted, like the maps and their teleports
 	};
-	inline constexpr std::size_t content_group_count = 6;
+	inline constexpr std::size_t content_group_count = 7;
 	inline constexpr std::array<content_group, content_group_count> all_content_groups = {
-		content_group::items,    content_group::creatures, content_group::spells,
-		content_group::dialogue, content_group::shops,     content_group::spell_shops};
+		content_group::items,    content_group::creatures, content_group::spells,     content_group::dialogue,
+		content_group::shops,    content_group::spell_shops, content_group::gameobjects};
 
 	[[nodiscard]] constexpr std::size_t content_group_index(content_group group)
 	{
@@ -57,6 +61,7 @@ namespace hb::server
 		dialogue_service& dialogue;
 		shop_service& shops;
 		spell_shop_service& spell_shops;
+		map_service& maps; // holds the object-type catalog and applies it to its placements
 		content_fingerprints& fingerprints;
 	};
 
@@ -82,6 +87,7 @@ namespace hb::server
 		std::optional<dialogue_service> dialogue;
 		std::optional<shop_service> shops;
 		std::optional<spell_shop_service> spell_shops;
+		std::optional<gameobject_catalog> gameobjects;
 		// Every fingerprint read answered. An untrusted build is never used: a failed read hashes as "no rows".
 		bool trusted = false;
 		// What the check cost the reader, for its log line.
@@ -136,6 +142,8 @@ namespace hb::server
 		[[nodiscard]] static std::vector<hb::shared::net::cache_resource> gated_resources(content_group group);
 		// Swaps in each changed group that loaded without a new fault, then swaps the cache and pushes what moved.
 		// A refused group keeps its catalog, its fingerprint and its cache resources, and is logged once as an error.
+		// The object catalog's resources (7, 8) are not rebuilt from the tables at all: the swapped hook re-supplies
+		// them from the catalog the server applies (HB-0334).
 		static sweep_result apply(content_build build, hb::shared::net::cache_service::rebuilt_set rebuilt,
 		                          serving_content& serving, hb::shared::net::cache_service& cache,
 		                          const std::string& push_locale, const sweep_hooks& hooks);
@@ -152,7 +160,7 @@ namespace hb::server
 		// Loads `group`'s fresh catalog into `build`; a failure is left in the group's state.
 		static void load_group(hb::shared::db::database& world, content_group group, content_build& build);
 		// Why this group's fresh catalog may not serve, or empty: a failed load, a fault the serving one does not
-		// carry, or (spell shops) a refused spell catalog.
+		// carry, (spell shops) a refused spell catalog, or (game objects) what the placed objects refuse.
 		[[nodiscard]] static std::string refusal_of(content_group group, const content_build& build,
 		                                            const serving_content& serving, const sweep_result& so_far);
 		static void swap_in(content_group group, content_build& build, serving_content& serving);

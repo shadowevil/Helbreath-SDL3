@@ -8,6 +8,9 @@
 #include "shared/game/appearance.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
 #include <utility>
 
@@ -185,5 +188,51 @@ namespace hb::client
 		}
 		return mask->pivot_y + mask->top_row;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	std::vector<entity_hitmask::solid_point> entity_hitmask::aim_points(const hb::shared::game::entity& subject,
+	                                                                    bool is_player, std::size_t max_count)
+	{
+		std::vector<solid_point> points;
+		const frame_mask* mask = frame_for(subject, is_player);
+		if (mask == nullptr || max_count == 0)
+		{
+			return points;
+		}
+		// the centroid of the solid pixels: the body's middle, which an idle frame change rarely leaves
+		std::int64_t sum_x = 0;
+		std::int64_t sum_y = 0;
+		for (int y = 0; y < mask->height; ++y)
+		{
+			for (int x = 0; x < mask->width; ++x)
+			{
+				if (mask->solid[static_cast<std::size_t>(y) * mask->width + x] != 0)
+				{
+					points.push_back(solid_point{x + mask->pivot_x, y + mask->pivot_y});
+					sum_x += x + mask->pivot_x;
+					sum_y += y + mask->pivot_y;
+				}
+			}
+		}
+		if (points.empty())
+		{
+			return points;
+		}
+		const auto count = static_cast<std::int64_t>(points.size());
+		const std::int64_t centre_x = sum_x / count;
+		const std::int64_t centre_y = sum_y / count;
+		const auto distance = [centre_x, centre_y](const solid_point& point)
+		{
+			const std::int64_t dx = point.rel_x - centre_x;
+			const std::int64_t dy = point.rel_y - centre_y;
+			return dx * dx + dy * dy;
+		};
+		const std::size_t kept = std::min(max_count, points.size());
+		std::partial_sort(points.begin(), points.begin() + static_cast<std::ptrdiff_t>(kept), points.end(),
+		                  [&distance](const solid_point& a, const solid_point& b) { return distance(a) < distance(b); });
+		points.resize(kept);
+		return points;
+	}
+#endif
 
 } // namespace hb::client

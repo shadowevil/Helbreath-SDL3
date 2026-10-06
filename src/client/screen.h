@@ -274,11 +274,39 @@ namespace hb::client
 		{
 		}
 
+		// Agent-bridge state: extra get_state keys this screen owns, as a JSON object (the world adds map, sky
+		// clock, spawned and open windows).
+		[[nodiscard]] virtual std::string agent_state()
+		{
+			return "{}";
+		}
+
+		// Agent-bridge click routing: what a click at a LOGICAL point reaches first. A menu answers `screen`.
+		[[nodiscard]] virtual agent_front agent_front_at(int logical_x, int logical_y)
+		{
+			static_cast<void>(logical_x);
+			static_cast<void>(logical_y);
+			agent_front front;
+			front.kind = std::string(front_kind::screen);
+			front.owner = "screen";
+			return front;
+		}
+
 		// Agent-bridge widget discovery: the controls on screen now, in LOGICAL coordinates, from the rects
 		// the screen already hit-tests; owned dialogs' widgets first, front to back.
 		[[nodiscard]] virtual std::vector<agent_widget> agent_widgets()
 		{
 			return {};
+		}
+
+		// Agent-bridge world commands (agent_world_command): the reply as a JSON object, or false with `error`.
+		[[nodiscard]] virtual bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                                       std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "this command needs the entered world";
+			return false;
 		}
 #endif
 

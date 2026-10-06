@@ -19,14 +19,22 @@ namespace hb::server
 	{
 		switch (raw)
 		{
-		case '"': return "\\\"";
-		case '\\': return "\\\\";
-		case '\b': return "\\b";
-		case '\f': return "\\f";
-		case '\n': return "\\n";
-		case '\r': return "\\r";
-		case '\t': return "\\t";
-		default: return {};
+		case '"':
+			return "\\\"";
+		case '\\':
+			return "\\\\";
+		case '\b':
+			return "\\b";
+		case '\f':
+			return "\\f";
+		case '\n':
+			return "\\n";
+		case '\r':
+			return "\\r";
+		case '\t':
+			return "\\t";
+		default:
+			return {};
 		}
 	}
 
@@ -55,14 +63,22 @@ namespace hb::server
 	{
 		switch (reason)
 		{
-		case chat_reject_reason::rate_limited: return "rate_limited";
-		case chat_reject_reason::too_long: return "too_long";
-		case chat_reject_reason::not_printable: return "not_printable";
-		case chat_reject_reason::empty: return "empty";
-		case chat_reject_reason::traveler_faction: return "traveler_faction";
-		case chat_reject_reason::bad_channel: return "bad_channel";
-		case chat_reject_reason::dead: return "dead";
-		case chat_reject_reason::accepted: return "";
+		case chat_reject_reason::rate_limited:
+			return "rate_limited";
+		case chat_reject_reason::too_long:
+			return "too_long";
+		case chat_reject_reason::not_printable:
+			return "not_printable";
+		case chat_reject_reason::empty:
+			return "empty";
+		case chat_reject_reason::traveler_faction:
+			return "traveler_faction";
+		case chat_reject_reason::bad_channel:
+			return "bad_channel";
+		case chat_reject_reason::dead:
+			return "dead";
+		case chat_reject_reason::accepted:
+			return "";
 		}
 		return "";
 	}
@@ -71,11 +87,16 @@ namespace hb::server
 	{
 		switch (side)
 		{
-		case hb::shared::game::faction::traveler: return "traveler";
-		case hb::shared::game::faction::neutral: return "neutral";
-		case hb::shared::game::faction::enemy: return "enemy";
-		case hb::shared::game::faction::aresden: return hb::shared::game::aresden_faction_name;
-		case hb::shared::game::faction::elvine: return hb::shared::game::elvine_faction_name;
+		case hb::shared::game::faction::traveler:
+			return "traveler";
+		case hb::shared::game::faction::neutral:
+			return "neutral";
+		case hb::shared::game::faction::enemy:
+			return "enemy";
+		case hb::shared::game::faction::aresden:
+			return hb::shared::game::aresden_faction_name;
+		case hb::shared::game::faction::elvine:
+			return hb::shared::game::elvine_faction_name;
 		}
 		return "unknown";
 	}

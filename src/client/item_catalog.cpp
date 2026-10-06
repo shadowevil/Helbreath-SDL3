@@ -1,6 +1,7 @@
 #include "item_catalog.h"
 
 #include "asset_archives.h"
+#include "client_config.h"
 
 #include "shared/util/log.h"
 
@@ -53,7 +54,6 @@ namespace hb::client::item_catalog
 			catalog_store& data = store();
 			data.displays.clear();
 			data.by_id.clear();
-			data.by_model.clear();
 			for (const auto& entry : document.at("displays"))
 			{
 				item_display display;
@@ -71,14 +71,9 @@ namespace hb::client::item_catalog
 					display.female = parse_view(entry.at("female"));
 				}
 				const std::size_t index = data.displays.size();
-				const std::string model = display.model;
 				const int id = display.display_id;
 				data.displays.push_back(std::move(display));
 				data.by_id.emplace(id, index);
-				if (!model.empty())
-				{
-					data.by_model.emplace(model, index);
-				}
 			}
 			log::info("item catalog loaded: {} display(s) from {}", data.displays.size(), source_label);
 			return true;
@@ -111,7 +106,7 @@ namespace hb::client::item_catalog
 		}
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(file, nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(file);
 			return populate(document, items_file.filename().string());
 		}
 		catch (const std::exception& error)
@@ -130,7 +125,7 @@ namespace hb::client::item_catalog
 		}
 		try
 		{
-			const nlohmann::json document = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, true, true);
+			const nlohmann::json document = client_config::parse_with_comments(bytes.begin(), bytes.end());
 			return populate(document, "items.json (archive)");
 		}
 		catch (const std::exception& error)
@@ -245,13 +240,6 @@ namespace hb::client::item_catalog
 			return no_frame;
 		}
 		return equip_view ? view->equip_frame : view->pack_frame;
-	}
-
-	const item_display* get_by_model(std::string_view model)
-	{
-		const catalog_store& data = store();
-		const auto found = data.by_model.find(std::string{model});
-		return found != data.by_model.end() ? &data.displays[found->second] : nullptr;
 	}
 
 	std::size_t size()

@@ -1,7 +1,7 @@
 {
   "id": "HB-0192",
   "summary": "player_renderer and character sheet restate item_catalog's model group prefix and absent-frame value",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T17:33:56Z",
-  "updated": "2026-09-30T17:33:56Z",
+  "updated": "2026-10-05T21:39:12Z",
   "links": {
     "commits": [],
     "files": [
@@ -23,5 +23,5 @@
       "HB-0186"
     ]
   },
-  "body": "Found during coding-standards wave 3 (w3c3, HB-0168), while doing HB-0186. `item_catalog.h` now owns the item constants that other files still restate (as of 2026-09-30):\n\n- `src/client/player_renderer.h` `equipment_group_prefix = \"sprites/items/\"` repeats the new public `item_catalog::model_group_prefix` (item_catalog.cpp uses the catalog's copy to check model groups; the renderer loads them with its own).\n- `src/client/character_sheet_dialog.cpp` (the pack-icon float, `... : -1; // the PACK icon floats`) spells the absent frame as `-1` where `item_catalog::no_frame` now exists.\n\nDone when: player_renderer uses `item_catalog::model_group_prefix` and the absent-frame literal uses `item_catalog::no_frame`.\n"
+  "body": "Found during coding-standards wave 3 (w3c3, HB-0168), while doing HB-0186. `item_catalog.h` now owns the item constants that other files still restate (as of 2026-09-30):\n\n- `src/client/player_renderer.h` `equipment_group_prefix = \"sprites/items/\"` repeats the new public `item_catalog::model_group_prefix` (item_catalog.cpp uses the catalog's copy to check model groups; the renderer loads them with its own).\n- `src/client/character_sheet_dialog.cpp` (the pack-icon float, `... : -1; // the PACK icon floats`) spells the absent frame as `-1` where `item_catalog::no_frame` now exists.\n\nDone when: player_renderer uses `item_catalog::model_group_prefix` and the absent-frame literal uses `item_catalog::no_frame`.\n\nDone 2026-10-05 (cleanup batch 2): see dev-changelog; client Debug + Release ClCompile clean; before/after shots compared live.\n"
 }

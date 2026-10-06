@@ -63,6 +63,14 @@ namespace hb::client
 			return std::string(empty_json_object);
 		}
 
+		// agent_bridge click: what a click at a logical point reaches first (window, bar, minimap, world, ...)
+		[[nodiscard]] virtual agent_front agent_front_at(int logical_x, int logical_y)
+		{
+			static_cast<void>(logical_x);
+			static_cast<void>(logical_y);
+			return {};
+		}
+
 		// agent_bridge reload_pivots (pivot_reload.h): re-reads loaded sheets' pivots from a .hba on disk;
 		// an empty argument means every archive / entry / dir
 		[[nodiscard]] virtual std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
@@ -87,6 +95,32 @@ namespace hb::client
 
 		// agent_bridge widgets: the active screen's controls, front to back, in logical coordinates
 		[[nodiscard]] virtual std::vector<agent_widget> agent_widgets() { return {}; }
+
+		// agent_bridge world commands (entities, tile_to_screen, walk_to, set_time_of_day): the reply as a JSON
+		// object, or false with `error`
+		[[nodiscard]] virtual bool agent_world(const agent_world_request& request, std::string& reply_json,
+		                                       std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
+
+		// agent_bridge markers: called by the application after every present, so the first present of a new screen
+		// can be journalled (ui.screen / first_frame_presented)
+		virtual void agent_frame_presented() {}
+
+		// agent_bridge set_audio: applies the mixer change live on any screen, saves it only when asked; the reply is
+		// the resulting mixer as a JSON object, or false with `error`
+		[[nodiscard]] virtual bool agent_set_audio(const agent_audio_request& request, std::string& reply_json,
+		                                           std::string& error)
+		{
+			static_cast<void>(request);
+			static_cast<void>(reply_json);
+			error = "no game";
+			return false;
+		}
 
 		// agent_bridge modifiers: a latch OR-ed over the hardware state (the event vocabulary has no key_up);
 		// nullopt leaves a key unchanged. Returns the latch, not the effective state.

@@ -1,18 +1,70 @@
 {
-  "bridge": { "color": "#c586c0", "description": "The MCP agent bridge and its tools (hb_*)." },
-  "bug": { "color": "#f14c4c", "description": "Behaves wrongly; not a design question." },
-  "cleanup": { "color": "#808080", "description": "Dead code, dead data, structure; no behaviour change intended." },
-  "client": { "color": "#3794ff", "description": "src/client and the .hba assets." },
-  "database": { "color": "#d7ba7d", "description": "Schemas, migrations, snapshots, the MySQL tooling." },
-  "docs": { "color": "#9cdcfe", "description": "A doc is wrong, stale or missing." },
-  "game": { "color": "#89d185", "description": "Something a player would notice in play." },
-  "localization": { "color": "#b5cea8", "description": "lang.json and cached server content." },
-  "performance": { "color": "#cca700", "description": "Timing, hitches, cost." },
-  "protocol": { "color": "#ce9178", "description": "The wire contract between client and server." },
-  "rendering": { "color": "#4fc1ff", "description": "Draw paths, blending, lights." },
-  "server": { "color": "#4ec9b0", "description": "src/server, src/loginserver and shared code both use." },
-  "sql": { "color": "#dcdcaa", "description": "The sql agent's area: stage/server/db, src/shared/db, src/schema." },
-  "test": { "color": "#b180d7", "description": "Test setup, test kits, verification evidence." },
-  "tooling": { "color": "#75beff", "description": "Scripts and tools under src/tools." },
-  "ui": { "color": "#e2a0ff", "description": "Screens, dialogs, widgets, layout." }
+  "bridge": {
+    "color": "#c586c0",
+    "description": "The MCP agent bridge and its tools (hb_*)."
+  },
+  "bug": {
+    "color": "#f14c4c",
+    "description": "Behaves wrongly; not a design question."
+  },
+  "cleanup": {
+    "color": "#808080",
+    "description": "Dead code, dead data, structure; no behaviour change intended."
+  },
+  "client": {
+    "color": "#3794ff",
+    "description": "src/client and the .hba assets."
+  },
+  "database": {
+    "color": "#d7ba7d",
+    "description": "Schemas, migrations, snapshots, the MySQL tooling."
+  },
+  "docs": {
+    "color": "#9cdcfe",
+    "description": "A doc is wrong, stale or missing."
+  },
+  "game": {
+    "color": "#89d185",
+    "description": "Something a player would notice in play."
+  },
+  "localization": {
+    "color": "#b5cea8",
+    "description": "lang.json and cached server content."
+  },
+  "performance": {
+    "color": "#cca700",
+    "description": "Timing, hitches, cost."
+  },
+  "protocol": {
+    "color": "#ce9178",
+    "description": "The wire contract between client and server."
+  },
+  "rendering": {
+    "color": "#4fc1ff",
+    "description": "Draw paths, blending, lights."
+  },
+  "server": {
+    "color": "#4ec9b0",
+    "description": "src/server, src/loginserver and shared code both use."
+  },
+  "sql": {
+    "color": "#dcdcaa",
+    "description": "The sql agent's area: stage/server/db, src/shared/db, src/schema."
+  },
+  "test": {
+    "color": "#b180d7",
+    "description": "Test setup, test kits, verification evidence."
+  },
+  "tooling": {
+    "color": "#75beff",
+    "description": "Scripts and tools under src/tools."
+  },
+  "ui": {
+    "color": "#e2a0ff",
+    "description": "Screens, dialogs, widgets, layout."
+  },
+  "feature": {
+    "color": "#2e9e5b",
+    "description": "New capability or content not yet built; a planned system or design proposal."
+  }
 }

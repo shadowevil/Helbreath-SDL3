@@ -105,8 +105,21 @@ namespace hb::client
 		// voice and all future ones. The settings Sound tab calls this on any change (live apply).
 		void apply_settings(const sound_settings& settings);
 
-		// False when running silent (no device / init failure); play calls no-op.
+		// False when running silent (no device / init failure); play calls no-op. No caller yet: kept as the one
+		// query a "no audio device" notice or the bridge state would read.
 		[[nodiscard]] bool device_ready() const;
+
+#ifdef DEF_CLAUDE_TESTING
+		// The decoded one-shot cache: bytes resident, clips held (a failed decode is negative-cached and not
+		// counted), and its budget - the bound HB-0164 set (agent_bridge get_state `memory`).
+		struct clip_cache_usage
+		{
+			std::size_t bytes = 0;
+			std::size_t entries = 0;
+			std::size_t budget_bytes = 0;
+		};
+		[[nodiscard]] clip_cache_usage clip_cache_stats() const;
+#endif
 
 	private:
 		// The global voice budget: when full, the quietest one-shot is stolen (oldest breaks a tie); loops
@@ -149,8 +162,20 @@ namespace hb::client
 		static constexpr std::string_view refused_per_source_cap = "per_source_cap";
 		static constexpr std::string_view refused_out_of_range = "out_of_range";
 		static constexpr std::string_view refused_budget_full = "budget_full";
+		// out_of_range refusals of one sound id fold into one event per this window (HB-0361: a monster field
+		// refused 5-10 a second): the first is journalled at once, the rest as one event carrying `count`
+		static constexpr double refused_fold_window_seconds = 1.0;
 		// sound_stop's `reason` when the cap cut the oldest copy (voice_cap_policy::restart_oldest).
 		static constexpr std::string_view stopped_restarted = "restarted";
+		// music_start's `reason`: asked for, or restarted once the music channel became audible again.
+		static constexpr std::string_view music_started_requested = "requested";
+		static constexpr std::string_view music_started_audible = "audible";
+		// music_stop's `reason`: a newer track took over, the caller stopped it, the channel went inaudible, or both
+		// decks were busy and the older one was cut.
+		static constexpr std::string_view music_stopped_replaced = "replaced";
+		static constexpr std::string_view music_stopped_stopped = "stopped";
+		static constexpr std::string_view music_stopped_muted = "muted";
+		static constexpr std::string_view music_stopped_cut = "cut";
 
 		// A refusal lands on client.warnings, so an agent watching for faults sees it without knowing it exists.
 		static void record_sound_refused(std::string_view sound_id, sound_source_id source, std::string_view reason);

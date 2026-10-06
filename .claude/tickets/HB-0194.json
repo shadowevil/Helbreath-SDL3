@@ -1,7 +1,7 @@
 {
   "id": "HB-0194",
   "summary": "dialog-base-and-routing.md cites inventory_panel::draw_item_tooltip; the function is render_item_tooltip",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T17:33:56Z",
-  "updated": "2026-09-30T17:33:56Z",
+  "updated": "2026-10-05T00:03:59Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
       "HB-0168"
     ]
   },
-  "body": "Found during coding-standards wave 3 (w3c3, HB-0168, the Part B pointer pass). `.claude/design/decisions/dialog-base-and-routing.md`, section \"cursor-anchored overlays (tooltips)\", cites `inventory_panel::draw_item_tooltip` for the pre-image clamp. No such function exists (as of 2026-09-30): the clamp is in `inventory_panel::render_item_tooltip` (`src/client/inventory_panel.cpp`), which now carries the pointer back to that doc.\n\nDone when: the doc names `inventory_panel::render_item_tooltip`.\n"
+  "body": "Found during coding-standards wave 3 (w3c3, HB-0168, the Part B pointer pass). `.claude/design/decisions/dialog-base-and-routing.md`, section \"cursor-anchored overlays (tooltips)\", cites `inventory_panel::draw_item_tooltip` for the pre-image clamp. No such function exists (as of 2026-09-30): the clamp is in `inventory_panel::render_item_tooltip` (`src/client/inventory_panel.cpp`), which now carries the pointer back to that doc.\n\nDone when: the doc names `inventory_panel::render_item_tooltip`.\n\nFixed 2026-10-04 (dev-09): dialog-base-and-routing.md now names inventory_panel::render_item_tooltip.\n"
 }

@@ -54,13 +54,13 @@ namespace hb::server
 	};
 
 	// Where a creature spawns (hb_world creature_spawns): a home anchor, a spawn/roam rectangle, a
-	// population cap and a respawn delay. map_id is resolved to the map's internal_name at load.
+	// population cap and a respawn delay. map_id is checked against hb_world's maps at load.
 	struct creature_spawn_def
 	{
 		int id = 0;
 		int creature_id = 0;         // the creature for a SIMPLE spawn (and the fallback for a multi spawn)
 		bool multi_creature = false; // true -> each instance's creature is rolled from the weighted members
-		std::string map_name;
+		std::int64_t map_id = 0;     // hb_world maps.id
 		int point_x = 0;
 		int point_y = 0;
 		int range_x = 0;

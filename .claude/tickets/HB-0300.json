@@ -1,7 +1,7 @@
 {
   "id": "HB-0300",
   "summary": "Sharp backdrop resample: ~216 ms per 2560x1440 backdrop in Debug, Release unmeasured; the 32 MB per-sheet cache keeps about two 1440p backdrops",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",
-  "updated": "2026-10-03T17:49:57Z",
+  "updated": "2026-10-04T23:59:10Z",
   "links": {
     "commits": [],
     "files": [
@@ -23,5 +23,5 @@
       "HB-0295"
     ]
   },
-  "body": "HB-0295 routes the front-end backdrops (`ui_screens`) through the sharp pre-resample path (Lanczos-3 / Catmull-Rom, once per size, cached, drawn 1:1 NEAREST) instead of LINEAR GPU filtering.\n\nMeasured (Debug, client.log `sharp resample:` lines, 2026-10-03):\n- 2560x1440: 803 ms per backdrop before a hot-loop fix, 204-226 ms after (per-pixel std::clamp/std::lround replaced by plain compares, raw pointers in the loops). A screen change that resamples two backdrops at once (fade) was 1344 ms, now 296 ms.\n- 1920x1080: 418 ms per backdrop before the fix.\n- HUD + dialogs on world entry: 36 frames, 52 ms over 2 render frames.\n- Steady state: no rebuilds logged while sitting on a screen or in the world - zero resample work per frame after the first.\n\nOpen: Release numbers (the PM builds Release; the log line is hb::log info, so it is present in Release too). The per-sheet budget is 32 MB of GPU textures; a 1440p backdrop is 14.7 MB, so returning to a screen after visiting two others re-resamples it. If Release is still above ~30 ms per backdrop, options are: a larger budget for ui_screens only, resampling the next screen's backdrop during the fade, or a worker thread.\n\n2026-10-03 PM Release measurement (1080p window, main menu): backdrop resample 32.1 ms for ui_screens[0] (4 frames, 2.23 Mpx in, 39.0 ms over one render frame); the loading screen 17.2 ms; widget rebuilds 0.5-0.7 ms. Debug was ~200 ms for the same backdrop, so Release is ~5-6x faster. A screen change costs one ~40 ms frame in Release.\n"
+  "body": "HB-0295 routes the front-end backdrops (`ui_screens`) through the sharp pre-resample path (Lanczos-3 / Catmull-Rom, once per size, cached, drawn 1:1 NEAREST) instead of LINEAR GPU filtering.\n\nMeasured (Debug, client.log `sharp resample:` lines, 2026-10-03):\n- 2560x1440: 803 ms per backdrop before a hot-loop fix, 204-226 ms after (per-pixel std::clamp/std::lround replaced by plain compares, raw pointers in the loops). A screen change that resamples two backdrops at once (fade) was 1344 ms, now 296 ms.\n- 1920x1080: 418 ms per backdrop before the fix.\n- HUD + dialogs on world entry: 36 frames, 52 ms over 2 render frames.\n- Steady state: no rebuilds logged while sitting on a screen or in the world - zero resample work per frame after the first.\n\nOpen: Release numbers (the PM builds Release; the log line is hb::log info, so it is present in Release too). The per-sheet budget is 32 MB of GPU textures; a 1440p backdrop is 14.7 MB, so returning to a screen after visiting two others re-resamples it. If Release is still above ~30 ms per backdrop, options are: a larger budget for ui_screens only, resampling the next screen's backdrop during the fade, or a worker thread.\n\n2026-10-03 PM Release measurement (1080p window, main menu): backdrop resample 32.1 ms for ui_screens[0] (4 frames, 2.23 Mpx in, 39.0 ms over one render frame); the loading screen 17.2 ms; widget rebuilds 0.5-0.7 ms. Debug was ~200 ms for the same backdrop, so Release is ~5-6x faster. A screen change costs one ~40 ms frame in Release.\n\nAudit 2026-10-04: fixed by HB-0349. sharp_resampler.cpp:242-259 splits the work across a worker pool, sprite.h:131 keeps cached sizes, and the user reports Release smooth. Post-worker Release ms unmeasured; reopen only if a backdrop stutter is seen.\n"
 }

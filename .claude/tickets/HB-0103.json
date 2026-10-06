@@ -1,18 +1,19 @@
 {
   "id": "HB-0103",
   "summary": "\"Walk to tile (x, y)\" bridge command",
-  "status": "open",
+  "status": "done",
   "severity": "high",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
     "bridge",
-    "test"
+    "test",
+    "tooling"
   ],
   "author": "user",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:53:41Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +21,5 @@
       "HB-0131"
     ]
   },
-  "body": "*Filed by the user for the next patch (2026-09-29); was T4 in `.claude/design/plans/next_patch.md`.*\n\n**Found by:** the P5 session. There is no way to ask the client to move to a map tile: click-to-move reaches about 9x4\ntiles, the tile pitch differs per axis (~76 x 55 px at 1920x1080) and `hb_probe` answers one point at a time, so a\n220-tile trip (the magic shop through aresden) cost dozens of estimated clicks and ended in a death; a spell-learn\ntest could not be run.\n\n**Ask:** a bridge command that walks the player to a map tile using the client's own path-to-tile (or repeated\nclick-to-move with the real projection), reporting arrival or why it stopped (blocked, attacked, died), plus a\ntile->screen projection query.\n\n**Done when:** a test can walk to a named tile across a map in one call and knows whether it arrived.\n\nAlso reported in `cleanup_backlog.md` 5g: crossing a town is ~40 clicks, and there is no \"click tile (x,y)\"\nprojection helper.\n"
+  "body": "*Filed by the user for the next patch (2026-09-29); was T4 in `.claude/design/plans/next_patch.md`.*\n\n**Found by:** the P5 session. There is no way to ask the client to move to a map tile: click-to-move reaches about 9x4\ntiles, the tile pitch differs per axis (~76 x 55 px at 1920x1080) and `hb_probe` answers one point at a time, so a\n220-tile trip (the magic shop through aresden) cost dozens of estimated clicks and ended in a death; a spell-learn\ntest could not be run.\n\n**Ask:** a bridge command that walks the player to a map tile using the client's own path-to-tile (or repeated\nclick-to-move with the real projection), reporting arrival or why it stopped (blocked, attacked, died), plus a\ntile->screen projection query.\n\n**Done when:** a test can walk to a named tile across a map in one call and knows whether it arrived.\n\nAlso reported in `cleanup_backlog.md` 5g: crossing a town is ~40 clicks, and there is no \"click tile (x,y)\"\nprojection helper.\n\nDecision (user, 2026-10-05): same-map only; crossing maps stays a manual step.\n\nDone (2026-10-05, bridge batch 2): client entities / tile_to_screen / walk_to / set_time_of_day + walk events, harness hb_entities / hb_click_entity / hb_tile_to_screen / hb_walk_to / hb_set_time_of_day; verified live (NPC talk via raw entities point, attack via hb_click_entity, walk_to arrive/stop/refuse). Selftest 118, smoke 142.\n"
 }

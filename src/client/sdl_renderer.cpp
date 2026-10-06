@@ -3,6 +3,7 @@
 #include "graphics_settings.h"
 #include "frame_timing.h"  // gated internally by DEF_CLAUDE_TESTING
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
+#include "smoke_shader.h"  // the teleport smoke shader (HB-0348)
 
 #include "shared/util/log.h"
 
@@ -593,7 +594,8 @@ namespace hb::client
 		// sized by the UI letterbox scale, so it matches its size over the 4:3 interface
 		SDL_FRect content{};
 		float scale = static_cast<float>(out_h) / static_cast<float>(m_logical_height);
-		if (SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.h > 0.0f)
+		const bool has_content = SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.h > 0.0f;
+		if (has_content)
 		{
 			scale = content.h / static_cast<float>(m_logical_height);
 		}
@@ -601,6 +603,20 @@ namespace hb::client
 		out.height = static_cast<int>(std::lround(static_cast<float>(logical_h) * user_scale * scale));
 		out.x = static_cast<int>(std::lround(mouse_x * to_pixels_x));
 		out.y = static_cast<int>(std::lround(mouse_y * to_pixels_y));
+#ifdef DEF_CLAUDE_TESTING
+		// the bridge's injected mouse stands until the real one moves; never a warp of the real pointer
+		if (m_agent_cursor_active && (mouse_x != m_agent_real_mouse_x || mouse_y != m_agent_real_mouse_y))
+		{
+			m_agent_cursor_active = false;
+		}
+		if (m_agent_cursor_active && has_content && content.w > 0.0f && m_ui_width > 0)
+		{
+			out.x = static_cast<int>(std::lround(
+				content.x + static_cast<float>(m_agent_cursor_x) / static_cast<float>(m_ui_width) * content.w));
+			out.y = static_cast<int>(std::lround(
+				content.y + static_cast<float>(m_agent_cursor_y) / static_cast<float>(m_logical_height) * content.h));
+		}
+#endif
 		return true;
 	}
 
@@ -608,8 +624,12 @@ namespace hb::client
 	{
 		// GPU objects before the renderer that owns their device: states are renderer-scoped, shaders and
 		// samplers belong to the device
-		destroy_stamp_reader(m_depth_state);
+		for (SDL_GPURenderState*& depth_state : m_depth_states)
+		{
+			destroy_stamp_reader(depth_state);
+		}
 		destroy_stamp_reader(m_walk_state);
+		destroy_stamp_reader(m_smoke_depth_state);
 		if (m_column_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_column_state);
@@ -617,6 +637,10 @@ namespace hb::client
 		if (m_bubble_state != nullptr)
 		{
 			SDL_DestroyGPURenderState(m_bubble_state);
+		}
+		if (m_smoke_state != nullptr)
+		{
+			SDL_DestroyGPURenderState(m_smoke_state);
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// the probe's pair too, released the same way as the depth objects
@@ -642,6 +666,14 @@ namespace hb::client
 			if (m_bubble_shader != nullptr)
 			{
 				SDL_ReleaseGPUShader(device, m_bubble_shader);
+			}
+			if (m_smoke_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_smoke_shader);
+			}
+			if (m_smoke_depth_shader != nullptr)
+			{
+				SDL_ReleaseGPUShader(device, m_smoke_depth_shader);
 			}
 			if (m_point_sampler != nullptr)
 			{
@@ -706,7 +738,7 @@ namespace hb::client
 		if (m_custom_state_bound)
 		{
 			log::warning("a custom render state was still bound at present - an unbalanced begin_depth_lit, "
-			             "begin_column_depth, begin_walk_behind or begin_bubble_fade");
+			             "begin_column_depth, begin_walk_behind, begin_bubble_fade or begin_smoke");
 			SDL_SetGPURenderState(m_renderer, nullptr);
 			m_custom_state_bound = false;
 		}
@@ -935,7 +967,12 @@ namespace hb::client
 	// and a stamp drawn after a false would paint the depth field over the visible frame.
 	bool sdl_renderer::begin_depth_stamp()
 	{
-		return begin_stamp(m_depth, m_depth_state, "depth stamp");
+		std::array<SDL_GPURenderState**, depth_state_pool_size> readers{};
+		for (std::size_t turn = 0; turn < depth_state_pool_size; ++turn)
+		{
+			readers[turn] = &m_depth_states[turn];
+		}
+		return begin_stamp(m_depth, readers, "depth stamp");
 	}
 
 	void sdl_renderer::end_depth_stamp()
@@ -945,7 +982,9 @@ namespace hb::client
 
 	bool sdl_renderer::begin_occluder_stamp()
 	{
-		return begin_stamp(m_occluder, m_walk_state, "occluder stamp");
+		// the walk-behind test and the ground-depth smoke (HB-0355) both bind it
+		const std::array readers{&m_walk_state, &m_smoke_depth_state};
+		return begin_stamp(m_occluder, readers, "occluder stamp");
 	}
 
 	void sdl_renderer::end_occluder_stamp()
@@ -963,7 +1002,8 @@ namespace hb::client
 		reader = nullptr;
 	}
 
-	bool sdl_renderer::begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what)
+	bool sdl_renderer::begin_stamp(stamp_target& stamp, std::span<SDL_GPURenderState** const> readers,
+	                               std::string_view what)
 	{
 		if (m_world_target == nullptr)
 		{
@@ -973,9 +1013,12 @@ namespace hb::client
 		}
 		if (stamp.texture == nullptr || stamp.width != m_world_target_w || stamp.height != m_world_target_h)
 		{
-			// the reader binds this texture: drop it here, BEFORE the destroy, so a failed create can never
+			// the readers bind this texture: drop them here, BEFORE the destroy, so a failed create can never
 			// leave a state holding a freed handle
-			destroy_stamp_reader(reader);
+			for (SDL_GPURenderState** const reader : readers)
+			{
+				destroy_stamp_reader(*reader);
+			}
 			// the replacement has not been cleared yet, and everything from here to the clear below can fail
 			stamp.valid = false;
 			if (stamp.texture != nullptr)
@@ -1212,10 +1255,12 @@ namespace hb::client
 		{
 			return false;
 		}
-		// the warm path, once per emitter per frame: a uniform upload and a bind
-		if (m_depth_state != nullptr)
+		// the next state in turn; the warm path, once per emitter per frame, is a uniform upload and a bind
+		SDL_GPURenderState*& depth_state = m_depth_states[m_depth_state_next];
+		m_depth_state_next = (m_depth_state_next + 1) % depth_state_pool_size;
+		if (depth_state != nullptr)
 		{
-			return set_depth_lit_uniforms(light_row, row_softness);
+			return set_depth_lit_uniforms(depth_state, light_row, row_softness);
 		}
 		// refuse the driver that reports success and drops the draws; latched, below the warm return
 		if (depth_lit_backend_blocked())
@@ -1235,22 +1280,22 @@ namespace hb::client
 			m_depth_shader_failed = true;
 			return false;
 		}
-		m_depth_state = create_render_state(m_depth_shader, m_depth.texture, "depth-aware light");
-		if (m_depth_state == nullptr)
+		depth_state = create_render_state(m_depth_shader, m_depth.texture, "depth-aware light");
+		if (depth_state == nullptr)
 		{
 			m_depth_shader_failed = true;
 			return false;
 		}
-		return set_depth_lit_uniforms(light_row, row_softness);
+		return set_depth_lit_uniforms(depth_state, light_row, row_softness);
 	}
 
-	bool sdl_renderer::set_depth_lit_uniforms(float light_row, float row_softness)
+	bool sdl_renderer::set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness)
 	{
 		// the depth texel size (pixel position -> UV), then this light's row and softness
 		const std::array<float, depth_uniform_floats> params{1.0f / static_cast<float>(m_depth.width),
 		                                                     1.0f / static_cast<float>(m_depth.height), light_row,
 		                                                     row_softness};
-		if (!bind_render_state(m_depth_state, params, "depth-aware light"))
+		if (!bind_render_state(depth_state, params, "depth-aware light"))
 		{
 			m_depth_shader_failed = true;
 			return false;
@@ -1438,6 +1483,143 @@ namespace hb::client
 	}
 
 	void sdl_renderer::end_bubble_fade()
+	{
+		SDL_SetGPURenderState(m_renderer, nullptr);
+		m_custom_state_bound = false;
+	}
+
+	bool sdl_renderer::smoke_available() const
+	{
+		// the same capability as the light compare: a custom fragment shader that is not silently dropped
+		return !m_smoke_failed && depth_lit_available();
+	}
+
+	bool sdl_renderer::begin_smoke(const smoke_noise& noise)
+	{
+		if (!smoke_available() || m_custom_state_bound || noise.cell_pixels <= 0.0f)
+		{
+			return false; // the field draws as a plain haze
+		}
+		if (m_smoke_state == nullptr)
+		{
+			if (m_smoke_shader == nullptr)
+			{
+				m_smoke_shader = create_fragment_shader(teleport_smoke_blobs, smoke_shader_samplers,
+				                                        depth_shader_uniform_buffers, "teleport smoke");
+			}
+			m_smoke_state = m_smoke_shader != nullptr ? create_render_state(m_smoke_shader, nullptr, "teleport smoke")
+			                                          : nullptr;
+			if (m_smoke_state == nullptr)
+			{
+				// once: the latch stops every later frame asking again
+				log::warning("teleport smoke shader off: its shader or render state could not be built");
+				m_smoke_failed = true;
+				return false;
+			}
+		}
+		// once per frame, before the state's first use, so the field draws inside the scope cost no flush
+		const std::array<float, smoke_uniform_floats> params = smoke_noise_uniforms(noise);
+		if (!bind_render_state(m_smoke_state, params, "teleport smoke"))
+		{
+			m_smoke_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	std::array<float, sdl_renderer::smoke_uniform_floats> sdl_renderer::smoke_noise_uniforms(
+		const smoke_noise& noise) const
+	{
+		// the shader reads fragment positions, which are TARGET pixels: carry this target's render scale over
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		return {1.0f / (scale_x * noise.cell_pixels), 1.0f / (scale_y * noise.cell_pixels),
+		        noise.origin_x / noise.cell_pixels,   noise.origin_y / noise.cell_pixels,
+		        noise.broad_drift_x,                  noise.broad_drift_y,
+		        noise.fine_drift_x,                   noise.fine_drift_y,
+		        noise.period_cells,                   noise.fine_scale,
+		        noise.contrast,                       noise.erosion};
+	}
+
+	bool sdl_renderer::ground_depth_available() const
+	{
+		return !m_smoke_depth_failed && walk_behind_available();
+	}
+
+	bool sdl_renderer::begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth)
+	{
+		// only against an occluder stamp cleared this frame, as the walk-behind test
+		if (!ground_depth_available() || m_occluder.texture == nullptr || !m_occluder.valid || m_occluder.active
+		    || m_custom_state_bound || (noise != nullptr && noise->cell_pixels <= 0.0f))
+		{
+			return false;
+		}
+		const bool owned = depth.cover == ground_cover::over_art;
+		if (owned
+		    && (depth.owner == nullptr || depth.owner->rows.empty() || depth.owner->rows.size() > column_depth_max_columns
+		        || depth.owner->column_width <= 0.0f))
+		{
+			return false; // an over-art draw without its owner would paint every object
+		}
+		if (m_smoke_depth_state == nullptr)
+		{
+			if (m_smoke_depth_shader == nullptr)
+			{
+				m_smoke_depth_shader = create_fragment_shader(teleport_smoke_depth_blobs, smoke_depth_shader_samplers,
+				                                              depth_shader_uniform_buffers, "teleport smoke depth");
+			}
+			if (m_smoke_depth_shader == nullptr || !ensure_point_sampler("teleport smoke depth"))
+			{
+				m_smoke_depth_failed = true;
+				return false;
+			}
+			m_smoke_depth_state = create_render_state(m_smoke_depth_shader, m_occluder.texture, "teleport smoke depth");
+			if (m_smoke_depth_state == nullptr)
+			{
+				log::warning("teleport smoke depth off: its render state could not be built");
+				m_smoke_depth_failed = true;
+				return false;
+			}
+		}
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		SDL_GetRenderScale(m_renderer, &scale_x, &scale_y);
+		std::array<float, smoke_depth_uniform_floats> params{};
+		if (noise != nullptr)
+		{
+			std::ranges::copy(smoke_noise_uniforms(*noise), params.begin());
+		}
+		const std::size_t columns = owned ? depth.owner->rows.size() : 0;
+		const float column_origin = owned ? depth.owner->origin_x * scale_x : 0.0f;
+		const float column_width = owned ? depth.owner->column_width * scale_x : 0.0f;
+		const std::array<float, smoke_depth_line_floats> lines{
+			1.0f / static_cast<float>(m_occluder.width),
+			1.0f / static_cast<float>(m_occluder.height),
+			walk_behind_coverage_cut,
+			owned ? ground_dropped : ground_kept, // open ground: the open draw only
+			static_cast<float>(depth.owner_art.x) * scale_x,
+			static_cast<float>(depth.owner_art.y) * scale_y,
+			static_cast<float>(depth.owner_art.x + depth.owner_art.width) * scale_x,
+			static_cast<float>(depth.owner_art.y + depth.owner_art.height) * scale_y,
+			column_origin,
+			column_width,
+			static_cast<float>(columns),
+			noise == nullptr ? smoke_plain : smoke_noised};
+		std::ranges::copy(lines, params.begin() + smoke_uniform_floats);
+		if (owned)
+		{
+			std::ranges::copy(depth.owner->rows, params.begin() + smoke_uniform_floats + smoke_depth_line_floats);
+		}
+		if (!bind_render_state(m_smoke_depth_state, params, "teleport smoke depth"))
+		{
+			m_smoke_depth_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	void sdl_renderer::end_smoke()
 	{
 		SDL_SetGPURenderState(m_renderer, nullptr);
 		m_custom_state_bound = false;
@@ -1727,18 +1909,9 @@ namespace hb::client
 	void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
 	                                        int dest_y, const color& tint)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-		                    static_cast<float>(source.width), static_cast<float>(source.height)};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
+		                     static_cast<float>(source.height)};
+		draw_blended(source_texture, source, dest, tint, tint.a, true, SDL_BLENDMODE_ADD);
 	}
 
 	void sdl_renderer::draw_tinted_subtractive(const texture& source_texture, const rect& source, int dest_x,
@@ -1751,29 +1924,13 @@ namespace hb::client
 			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_REV_SUBTRACT,
 			    SDL_BLENDFACTOR_ZERO, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_ADD));
 		}
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_sub_blend)))
+		const SDL_FRect dest{static_cast<float>(dest_x), static_cast<float>(dest_y), static_cast<float>(source.width),
+		                     static_cast<float>(source.height)};
+		if (!draw_blended(source_texture, source, dest, tint, tint.a, true, m_sub_blend))
 		{
 			// draw nothing: falling back to BLEND would stamp a flat silhouette over the art
-			if (!m_sub_blend_unsupported)
-			{
-				m_sub_blend_unsupported = true;
-				log::warning("subtractive blend unsupported by '{}'; a status model's down-shift is skipped",
-				             get_backend_name());
-			}
-			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
-			return;
+			warn_blend_unsupported(m_sub_blend_unsupported, "subtractive", "a status model's down-shift is skipped");
 		}
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{static_cast<float>(dest_x), static_cast<float>(dest_y),
-		                    static_cast<float>(source.width), static_cast<float>(source.height)};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
 	void sdl_renderer::draw_tinted_scaled(const texture& source_texture, const rect& source, float dest_x,
@@ -1795,17 +1952,9 @@ namespace hb::client
 	                                               float dest_x, float dest_y, float dest_width,
 	                                               float dest_height, const color& tint, bool snap)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, tint.a);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // glowing text smooth; HD chrome snaps
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+		// glowing text smooth; HD chrome snaps
+		draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint, tint.a, snap,
+		             SDL_BLENDMODE_ADD);
 	}
 
 	void sdl_renderer::draw_tinted_scaled_max(const texture& source_texture, const rect& source,
@@ -1819,58 +1968,82 @@ namespace hb::client
 			    SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM, SDL_BLENDFACTOR_ONE,
 			    SDL_BLENDFACTOR_ONE, SDL_BLENDOPERATION_MAXIMUM));
 		}
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(m_max_blend)))
+		if (!draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint,
+		                  channel_max, false, m_max_blend))
 		{
 			// no MIN/MAX blends (the software renderer): degrade to additive rather than stamp opaquely
-			if (!m_max_blend_unsupported)
-			{
-				m_max_blend_unsupported = true;
-				log::warning("lighten blend unsupported by '{}'; light pools fall back to additive",
-				             get_backend_name());
-			}
+			warn_blend_unsupported(m_max_blend_unsupported, "lighten", "light pools fall back to additive");
 			draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
 			                            color{tint.r, tint.g, tint.b, channel_max});
-			return;
 		}
-		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, channel_max);
-		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
-		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
-		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
-		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
-		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
 	void sdl_renderer::draw_tinted_scaled_screen(const texture& source_texture, const rect& source,
 	                                             float dest_x, float dest_y, float dest_width,
 	                                             float dest_height, const color& tint)
 	{
-		SDL_Texture* native = to_sdl(source_texture).get_native();
-		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(screen_blend_mode())))
+		if (!draw_blended(source_texture, source, SDL_FRect{dest_x, dest_y, dest_width, dest_height}, tint,
+		                  channel_max, false, screen_blend_mode()))
 		{
 			// no custom blends (the software renderer): degrade to additive rather than stamp opaquely
-			if (!m_screen_blend_unsupported)
-			{
-				m_screen_blend_unsupported = true;
-				log::warning("screen blend unsupported by '{}'; screen overlays fall back to additive",
-				             get_backend_name());
-			}
+			warn_blend_unsupported(m_screen_blend_unsupported, "screen", "screen overlays fall back to additive");
 			draw_tinted_scaled_additive(source_texture, source, dest_x, dest_y, dest_width, dest_height,
 			                            color{tint.r, tint.g, tint.b, channel_max});
-			return;
+		}
+	}
+
+	bool sdl_renderer::draw_blended(const texture& source_texture, const rect& source, const SDL_FRect& dest,
+	                                const color& tint, std::uint8_t alpha_mod, bool snap, std::uint32_t blend)
+	{
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		if (!SDL_SetTextureBlendMode(native, static_cast<SDL_BlendMode>(blend)))
+		{
+			SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND);
+			return false;
 		}
 		SDL_SetTextureColorMod(native, tint.r, tint.g, tint.b);
-		SDL_SetTextureAlphaMod(native, channel_max);
+		SDL_SetTextureAlphaMod(native, alpha_mod);
 		const SDL_FRect source_rect{static_cast<float>(source.x), static_cast<float>(source.y),
 		                            static_cast<float>(source.width), static_cast<float>(source.height)};
-		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
-		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, false);
+		SDL_FRect dest_rect = dest;
+		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+#ifdef DEF_CLAUDE_TESTING
+		note_blend_draw(blend);
+#endif
+		return true;
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::note_blend_draw(std::uint32_t blend)
+	{
+		frame_mark mark = frame_mark::blend_additive;
+		if (blend == m_sub_blend)
+		{
+			mark = frame_mark::blend_subtractive;
+		}
+		else if (blend == m_max_blend)
+		{
+			mark = frame_mark::blend_lighten;
+		}
+		else if (blend == m_screen_blend)
+		{
+			mark = frame_mark::blend_screen;
+		}
+		frame_timing::get().note(mark);
+	}
+#endif
+
+	void sdl_renderer::warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence)
+	{
+		if (flag)
+		{
+			return;
+		}
+		flag = true; // once: the latch stops every later draw logging again
+		log::warning("{} blend unsupported by '{}'; {}", blend_name, get_backend_name(), consequence);
 	}
 
 	std::uint32_t sdl_renderer::screen_blend_mode()
@@ -1998,13 +2171,23 @@ namespace hb::client
 		const float v0 = static_cast<float>(source.y) / texture_h;
 		const float u1 = static_cast<float>(source.x + source.width) / texture_w;
 		const float v1 = static_cast<float>(source.y + source.height) / texture_h;
-		const SDL_FColor vertex_color{
-			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
-			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
-		// corners arrive TL, TR, BR, BL; an active UI-scale scope transforms each about its pivot
+		// corners arrive TL, TR, BR, BL
 		const quad_corners corner_us{u0, u1, u1, u0};
 		const quad_corners corner_vs{v0, v0, v1, v1};
 		std::array<SDL_Vertex, quad_corner_count> vertices{};
+		quad_vertices(corner_xs, corner_ys, tint, corner_us, corner_vs, vertices.data());
+		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
+		                   quad_index_count);
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+	}
+
+	void sdl_renderer::quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
+	                                 const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out)
+	{
+		const SDL_FColor vertex_color{
+			static_cast<float>(tint.r) / channel_max_f, static_cast<float>(tint.g) / channel_max_f,
+			static_cast<float>(tint.b) / channel_max_f, static_cast<float>(tint.a) / channel_max_f};
+		// an active UI-scale scope transforms each corner about its pivot
 		for (std::size_t corner = 0; corner < quad_corner_count; ++corner)
 		{
 			float x = corner_xs[corner];
@@ -2012,17 +2195,55 @@ namespace hb::client
 			float unused_w = 0.0f;
 			float unused_h = 0.0f;
 			apply_ui_scale(x, y, unused_w, unused_h);
-			vertices[corner].position = SDL_FPoint{x, y};
-			vertices[corner].color = vertex_color;
-			vertices[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
+			out[corner].position = SDL_FPoint{x, y};
+			out[corner].color = vertex_color;
+			out[corner].tex_coord = SDL_FPoint{corner_us[corner], corner_vs[corner]};
 		}
-		const auto [min_x, max_x] = std::ranges::minmax(
-			{vertices[0].position.x, vertices[1].position.x, vertices[2].position.x, vertices[3].position.x});
-		const auto [min_y, max_y] = std::ranges::minmax(
-			{vertices[0].position.y, vertices[1].position.y, vertices[2].position.y, vertices[3].position.y});
+		const auto [min_x, max_x] =
+			std::ranges::minmax({out[0].position.x, out[1].position.x, out[2].position.x, out[3].position.x});
+		const auto [min_y, max_y] =
+			std::ranges::minmax({out[0].position.y, out[1].position.y, out[2].position.y, out[3].position.y});
 		note_draw_bounds(min_x, min_y, max_x - min_x, max_y - min_y);
-		SDL_RenderGeometry(m_renderer, native, vertices.data(), static_cast<int>(vertices.size()), quad_indices.data(),
-		                   quad_index_count);
+	}
+
+	void sdl_renderer::draw_quads_additive(const texture& source_texture, const rect& source,
+	                                       std::span<const tinted_quad> quads)
+	{
+		if (quads.empty())
+		{
+			return;
+		}
+		SDL_Texture* native = to_sdl(source_texture).get_native();
+		float texture_w = 0.0f;
+		float texture_h = 0.0f;
+		if (!SDL_GetTextureSize(native, &texture_w, &texture_h) || texture_w <= 0.0f || texture_h <= 0.0f)
+		{
+			return;
+		}
+		const float u0 = static_cast<float>(source.x) / texture_w;
+		const float v0 = static_cast<float>(source.y) / texture_h;
+		const float u1 = static_cast<float>(source.x + source.width) / texture_w;
+		const float v1 = static_cast<float>(source.y + source.height) / texture_h;
+		const quad_corners corner_us{u0, u1, u1, u0};
+		const quad_corners corner_vs{v0, v0, v1, v1};
+		// every quad's own four vertices and its own two triangles, in order: one quad per draw, batched
+		m_quad_batch_vertices.resize(quads.size() * quad_corner_count);
+		m_quad_batch_indices.resize(quads.size() * quad_index_count);
+		for (std::size_t index = 0; index < quads.size(); ++index)
+		{
+			const tinted_quad& quad = quads[index];
+			const std::size_t first_vertex = index * quad_corner_count;
+			quad_vertices(quad.xs, quad.ys, quad.tint, corner_us, corner_vs, &m_quad_batch_vertices[first_vertex]);
+			for (std::size_t corner = 0; corner < quad_indices.size(); ++corner)
+			{
+				m_quad_batch_indices[index * quad_index_count + corner] =
+					static_cast<int>(first_vertex) + quad_indices[corner];
+			}
+		}
+		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_ADD);
+		SDL_RenderGeometry(m_renderer, native, m_quad_batch_vertices.data(),
+		                   static_cast<int>(m_quad_batch_vertices.size()), m_quad_batch_indices.data(),
+		                   static_cast<int>(m_quad_batch_indices.size()));
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
 
@@ -2278,9 +2499,51 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::agent_set_cursor(int logical_x, int logical_y)
+	{
+		m_agent_cursor_x = logical_x;
+		m_agent_cursor_y = logical_y;
+		SDL_GetMouseState(&m_agent_real_mouse_x, &m_agent_real_mouse_y); // snapshot: a later difference is the user
+		m_agent_cursor_active = true;
+	}
+
+	void sdl_renderer::logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const
+	{
+		// output_to_logical's content rect, inverted; its lround makes the logical pixel's CENTRE the exact point
+		SDL_FRect content{};
+		if (!SDL_GetRenderLogicalPresentationRect(m_renderer, &content) || content.w <= 0.0f || content.h <= 0.0f)
+		{
+			int out_w = 0, out_h = 0;
+			SDL_GetRenderOutputSize(m_renderer, &out_w, &out_h);
+			content = SDL_FRect{0.0f, 0.0f, static_cast<float>(out_w), static_cast<float>(out_h)};
+		}
+		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
+		output_x = static_cast<int>(std::lround(content.x + static_cast<float>(logical_x) * content.w / wide));
+		output_y = static_cast<int>(std::lround(content.y + static_cast<float>(logical_y) * content.h / m_logical_height));
+	}
+
+	void sdl_renderer::map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const
+	{
+		// map_ui_to_world's width ratio, the other way (vertical is 1:1)
+		const int wide = m_ui_width > 0 ? m_ui_width : m_logical_width;
+		ui_x = static_cast<int>(std::lround(static_cast<double>(world_x) * wide / m_logical_width));
+		ui_y = world_y;
+	}
+
 	bool sdl_renderer::save_screenshot(const std::filesystem::path& output_path)
 	{
+		// the WHOLE output, bars included, so a screenshot pixel is an output pixel on a pillarboxed menu too (the
+		// space:"window" contract) and output-space corner art such as the version stamp is in the capture
+		const bool was_output_space = m_output_space;
+		if (!was_output_space)
+		{
+			enter_output_space();
+		}
 		SDL_Surface* frame = SDL_RenderReadPixels(m_renderer, nullptr);
+		if (!was_output_space)
+		{
+			leave_output_space();
+		}
 		if (frame == nullptr)
 		{
 			log::error("screenshot readback failed: {}", SDL_GetError());

@@ -1,18 +1,18 @@
 {
   "id": "HB-0101",
   "summary": "Stamp every received message with its arrival time",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
     "bridge",
-    "performance"
+    "tooling"
   ],
   "author": "user",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T19:09:22Z",
   "links": {
     "commits": [
       "379d444"
@@ -22,5 +22,5 @@
       "HB-0100"
     ]
   },
-  "body": "*Filed by the user for the next patch (2026-09-29); was T2 in `.claude/design/plans/next_patch.md`.*\n\n**Found by:** the same run. Since the network thread (379d444) the journal records `packet_in` when the game thread\nDRAINS it (once per frame), not when it arrives; only the latency probe carries its true read time. So for any\nother reply up to one frame (~16.7 ms at 60 Hz) is either client wait or network/server time, and a\nclient / network / server split has an unattributed remainder.\n\n**Ask:** the network thread stamps each received message's read time (it already does for the probe), and\n`packet_in` journal events carry it (e.g. `read_us` plus `read_to_drain_us`), inside `DEF_CLAUDE_TESTING`.\n\n**Done when:** every `packet_in` in the journal shows its arrival and drain times, and the all-maps split has no\nunattributed time per hop.\n"
+  "body": "*Filed by the user for the next patch (2026-09-29); was T2 in `.claude/design/plans/next_patch.md`.*\n\n**Found by:** the same run. Since the network thread (379d444) the journal records `packet_in` when the game thread\nDRAINS it (once per frame), not when it arrives; only the latency probe carries its true read time. So for any\nother reply up to one frame (~16.7 ms at 60 Hz) is either client wait or network/server time, and a\nclient / network / server split has an unattributed remainder.\n\n**Ask:** the network thread stamps each received message's read time (it already does for the probe), and\n`packet_in` journal events carry it (e.g. `read_us` plus `read_to_drain_us`), inside `DEF_CLAUDE_TESTING`.\n\n**Done when:** every `packet_in` in the journal shows its arrival and drain times, and the all-maps split has no\nunattributed time per hop.\n\nDone (2026-10-05, bridge batches 3-4, client): verified live in Debug; see dev-changelog Client bullets. Harness tools follow.\n"
 }

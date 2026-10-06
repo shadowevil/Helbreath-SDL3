@@ -1,14 +1,16 @@
 {
   "id": "HB-0279",
   "summary": "Fresh boot leaves creatures unplaced: spawner 98 rolls into walls and its anchor is blocked",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
-  "tags": [],
+  "tags": [
+    "bug"
+  ],
   "author": "pm",
   "created": "2026-10-02T00:52:59Z",
-  "updated": "2026-10-02T01:14:06Z",
+  "updated": "2026-10-05T00:44:02Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +18,5 @@
       "HB-0268"
     ]
   },
-  "body": "Measured by the PM 2026-10-01 from stage/shared/maps and hb_world.creature_spawns: spawner 98 (skeleton, dglv3, 25 creatures, rectangle 15,15 210x210, anchor 128,128) has 21.7% walkable tiles (9569 of 44100); 12 random tries all miss with probability 0.053, so about 1.3 of 25 fail per boot; the anchor is a blocked tile and none of the 81 tiles within 4 of it are walkable (nearest walkable is 6 away), so the fallback fails too. Cause is walls, not occupancy. Three other spawners have an unusable anchor neighbourhood (220, 221, 225 on middleland, 500x500 at 68.4% walkable, limit 1). Dungeon spawners 195 (middled1x 21.7%), 145 (elvined1 22.7%), 62 (aresdend1 23.0%) have a usable anchor. NOT explained: a fresh world boots 4684-4687 of 4709; walls on spawner 98 account for 1-2 of the 22-25 short. Options: move the anchor (data), or roll only among walkable tiles of the rectangle (code, fixes every spawner).\n\nServer agent 2026-10-01, three fresh boots with the seeded rng: population 4697 (spawner 98 at 13 of 25), 4707 (23 of 25), 4709. Spawner 98 is the only one ever short. Cause of the size of the shortfall: the top-up loop in spawn_npcs breaks at the first failed pick_spawn_tile, so one failed roll abandons the rest of that spawner for the boot; the respawn timer refills it. The earlier steady 22-25 short was the unseeded rng repeating one sequence.\n"
+  "body": "Measured by the PM 2026-10-01 from stage/shared/maps and hb_world.creature_spawns: spawner 98 (skeleton, dglv3, 25 creatures, rectangle 15,15 210x210, anchor 128,128) has 21.7% walkable tiles (9569 of 44100); 12 random tries all miss with probability 0.053, so about 1.3 of 25 fail per boot; the anchor is a blocked tile and none of the 81 tiles within 4 of it are walkable (nearest walkable is 6 away), so the fallback fails too. Cause is walls, not occupancy. Three other spawners have an unusable anchor neighbourhood (220, 221, 225 on middleland, 500x500 at 68.4% walkable, limit 1). Dungeon spawners 195 (middled1x 21.7%), 145 (elvined1 22.7%), 62 (aresdend1 23.0%) have a usable anchor. NOT explained: a fresh world boots 4684-4687 of 4709; walls on spawner 98 account for 1-2 of the 22-25 short. Options: move the anchor (data), or roll only among walkable tiles of the rectangle (code, fixes every spawner).\n\nServer agent 2026-10-01, three fresh boots with the seeded rng: population 4697 (spawner 98 at 13 of 25), 4707 (23 of 25), 4709. Spawner 98 is the only one ever short. Cause of the size of the shortfall: the top-up loop in spawn_npcs breaks at the first failed pick_spawn_tile, so one failed roll abandons the rest of that spawner for the boot; the respawn timer refills it. The earlier steady 22-25 short was the unseeded rng repeating one sequence.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

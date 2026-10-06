@@ -13,6 +13,7 @@
 #include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace hb::client
 {
@@ -60,6 +61,10 @@ namespace hb::client
 		// main-loop tuning
 		static constexpr int max_updates_per_frame = 5; // cap catch-up steps after a stall; drop the rest of the lag
 		static constexpr std::chrono::milliseconds minimized_idle_sleep{15}; // idle pace while minimized (no vsync to pace the loop)
+
+		// The product name and the client release: a proper noun plus version notation, and the window exists before
+		// lang.json loads, so it stays a constant (HB-0369).
+		static constexpr std::string_view window_title_format = "Helbreath {}";
 
 		application_config m_config;
 		window m_window;

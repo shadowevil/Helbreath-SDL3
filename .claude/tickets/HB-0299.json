@@ -1,7 +1,7 @@
 {
   "id": "HB-0299",
   "summary": "Action-bar size 150% at 640x480 pushes the bar past the window edges: the right-hand action cells are unreachable",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "client",
   "created": "2026-10-03T17:46:50Z",
-  "updated": "2026-10-03T18:24:43Z",
+  "updated": "2026-10-05T00:44:01Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0295"
     ]
   },
-  "body": "Found during the HB-0295 self-check. At 640x480 with Action-bar size 150%, the bar is scaled about the bottom-centre and is wider than the 640 window, so both ends are cut off: the portrait and the action grid's right column (inventory / spellbook / settings) are off-screen. hb_widgets reports `hud.settings` at (664,426) on a 640-wide UI, i.e. outside the window, so the Settings dialog cannot be opened from the bar at that combination. Pre-existing (HB-0295 did not change the bar transform).\n\nSuggested direction: clamp the effective action-bar scale so the bar never exceeds `renderer::ui_width()`, or expose the clamp in the slider range for the current window.\n\n## Test agent, 2026-10-03 (HB-0295 sweep): it also shows at 16:9\n\nAt 1920x1080 and 2560x1440 with Action-bar size 150%, the bar spans the full window width and its two end ornaments are cut at x=0 and x=max. The portrait, stance and action cells stay on screen, so nothing becomes unreachable at 16:9 (all six cells and the stance answered hover and press). At 640x480 with bar 150% the off-screen right column was reconfirmed: `hud.inventory` hover changed the cell region by only 0.99 mean levels, because the cell is not on screen. Evidence: `build/screenshots/hb0295_test_bar150_1080_ends_offscreen.jpg`, `build/screenshots/hb0295_test_bar_1440_b100_b50_b150.jpg`.\n"
+  "body": "Found during the HB-0295 self-check. At 640x480 with Action-bar size 150%, the bar is scaled about the bottom-centre and is wider than the 640 window, so both ends are cut off: the portrait and the action grid's right column (inventory / spellbook / settings) are off-screen. hb_widgets reports `hud.settings` at (664,426) on a 640-wide UI, i.e. outside the window, so the Settings dialog cannot be opened from the bar at that combination. Pre-existing (HB-0295 did not change the bar transform).\n\nSuggested direction: clamp the effective action-bar scale so the bar never exceeds `renderer::ui_width()`, or expose the clamp in the slider range for the current window.\n\n## Test agent, 2026-10-03 (HB-0295 sweep): it also shows at 16:9\n\nAt 1920x1080 and 2560x1440 with Action-bar size 150%, the bar spans the full window width and its two end ornaments are cut at x=0 and x=max. The portrait, stance and action cells stay on screen, so nothing becomes unreachable at 16:9 (all six cells and the stance answered hover and press). At 640x480 with bar 150% the off-screen right column was reconfirmed: `hud.inventory` hover changed the cell region by only 0.99 mean levels, because the cell is not on screen. Evidence: `build/screenshots/hb0295_test_bar150_1080_ends_offscreen.jpg`, `build/screenshots/hb0295_test_bar_1440_b100_b50_b150.jpg`.\n\nFixed and verified 2026-10-04 on dev-09-ticket-cleanup (client Debug 3A9AD56B; servers 19:33). Evidence is in the client and server agents' reports, the dev-changelog, and the build/screenshots hb0xxx_* captures.\n"
 }

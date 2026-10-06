@@ -211,15 +211,11 @@ namespace hb::client
 	// (see .claude/design/decisions/settings-window.md)
 	void settings_dialog::reset_display_controls(screen_context& ctx)
 	{
-		// the revert path: re-seed the staged dropdowns and treat them as committed. The refresh-rate row is
-		// NOT re-seeded - preserved behaviour, a latent bug (HB-0187)
+		// the revert path: re-seed every staged dropdown, refresh rate included (HB-0187), and treat them as committed
 		const settings_catalog::settings_bundle live = values(ctx);
 		for (const settings_catalog::setting_id which : staged_display_ids)
 		{
-			if (which != settings_catalog::setting_id::refresh_rate)
-			{
-				load_control(m_controls.find(which), live);
-			}
+			load_control(m_controls.find(which), live);
 		}
 		capture_committed();
 	}
@@ -259,7 +255,6 @@ namespace hb::client
 			dialog_id::settings_confirm, std::string(lang::get("settings.confirm_display_title")),
 			std::string(lang::get("settings.confirm_display_body")), resolution_confirm_timeout_seconds,
 			std::move(on_keep), std::move(on_revert));
-		confirm->center_in(ctx.target.ui_width(), dialog_view_height); // the whole window (its ctor centred in 640)
 		spawn(std::move(confirm));
 	}
 
@@ -438,7 +433,8 @@ namespace hb::client
 		const std::time_t when = static_cast<std::time_t>(ctx.session.server_unix_seconds) + elapsed;
 		std::tm utc{};
 		gmtime_s(&utc, &when);
-		return std::format("{:02}:{:02}:{:02} UTC", utc.tm_hour, utc.tm_min, utc.tm_sec);
+		return std::vformat(lang::get("settings.value_server_time"),
+		                    std::make_format_args(utc.tm_hour, utc.tm_min, utc.tm_sec));
 	}
 
 	std::string settings_dialog::info_value(settings_catalog::setting_id which, screen_context& ctx,
@@ -446,16 +442,22 @@ namespace hb::client
 	{
 		switch (which)
 		{
-		case settings_catalog::setting_id::info_local_time: return local_time_string();
-		case settings_catalog::setting_id::info_server_time: return server_time;
-		case settings_catalog::setting_id::info_ping: return ping;
-		case settings_catalog::setting_id::info_renderer: return std::string(ctx.target.get_backend_name());
+		case settings_catalog::setting_id::info_local_time:
+			return local_time_string();
+		case settings_catalog::setting_id::info_server_time:
+			return server_time;
+		case settings_catalog::setting_id::info_ping:
+			return ping;
+		case settings_catalog::setting_id::info_renderer:
+			return std::string(ctx.target.get_backend_name());
 		case settings_catalog::setting_id::info_resolution:
-			return std::to_string(ctx.graphics.output_width) + " x " + std::to_string(ctx.graphics.output_height);
+			return std::vformat(lang::get("settings.value_resolution"),
+			                    std::make_format_args(ctx.graphics.output_width, ctx.graphics.output_height));
 		case settings_catalog::setting_id::info_window:
 			return std::string(lang::get(ctx.graphics.mode == window_mode::windowed ? "settings.value_windowed"
 			                                                                        : "settings.value_borderless"));
-		default: return {};
+		default:
+			return {};
 		}
 	}
 
@@ -478,8 +480,10 @@ namespace hb::client
 		{
 			const std::string value = info_value(row.def->id, ctx, server_time, ping);
 			body.draw_text(target, lang::get(row.def->label), area.x, y, ui_colors::gold_label);
-			// values right-align to the controls' margin, so System reads as one column with the other tabs
-			body.draw_text(target, value, area.x + area.width - body.measure_text(value), y, ui_colors::panel_body);
+			// values right-align to the controls' margin, so System reads as one column with the other tabs; measured
+			// as drawn, since a UI-scale scope can widen the run past measure_text (HB-0297)
+			body.draw_text(target, value, area.x + area.width - body.measure_text_drawn(target, value), y,
+			               ui_colors::panel_body);
 			y += row_h;
 		}
 	}
@@ -778,15 +782,105 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	// (see .claude/design/decisions/settings-window.md)
-	void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	std::string settings_dialog::widget_id_from(std::string_view lang_key, std::string_view strip_prefix,
+	                                            std::string_view add_prefix, std::string_view add_suffix)
 	{
-		// the FOOTER only: the rows are the front-end screen's catalog rows, inside a scroll clip a report
-		// would have to reproduce (HB-0158); the footer's three actions are unique to this window
+		if (lang_key.starts_with(strip_prefix))
+		{
+			lang_key.remove_prefix(strip_prefix.size());
+		}
+		std::string id(add_prefix);
+		id += lang_key;
+		id += add_suffix;
+		return id;
+	}
+
+	void settings_dialog::report_toggle(std::vector<agent_widget>& out, std::string id, std::string_view label,
+	                                    const toggle& control, const rect& viewport)
+	{
+		add_widget_value(out, std::move(id), widget_kind::checkbox, label, control.bounds(),
+		                 std::string(checkbox_value(control.value())), control.enabled());
+		clip_widget_to(out.back(), viewport);
+	}
+
+	void settings_dialog::report_dropdown(std::vector<agent_widget>& out, std::string id, std::string_view label,
+	                                      const dropdown& control, const rect& viewport)
+	{
+		add_widget_value(out, std::move(id), widget_kind::dropdown, label, control.bounds(),
+		                 std::string(control.selected_text()), control.enabled());
+		agent_widget& widget = out.back();
+		widget.options = control.options();
+		widget.selected = control.selected();
+		if (control.is_open())
+		{
+			// the open list takes the next click, so its rows are what a test aims at
+			const auto [first, count] = control.visible_option_span();
+			widget.option_first = first;
+			for (int i = first; i < first + count; ++i)
+			{
+				widget.option_rects.push_back(control.option_bounds(static_cast<std::size_t>(i)));
+			}
+		}
+		clip_widget_to(widget, viewport);
+	}
+
+	void settings_dialog::report_slider(std::vector<agent_widget>& out, std::string id, std::string_view label,
+	                                    const slider& control, const rect& viewport)
+	{
+		add_widget_value(out, std::move(id), widget_kind::slider, label, control.bounds(), control.readout_text());
+		agent_widget& widget = out.back();
+		widget.track = control.track_rect();
+		widget.thumb = control.thumb_rect();
+		clip_widget_to(widget, viewport);
+	}
+
+	void settings_dialog::report_row(std::vector<agent_widget>& out, const bound_setting& row,
+	                                 const rect& viewport) const
+	{
+		if (row.def == nullptr || !row.has_control())
+		{
+			return; // a System read-out: nothing to drive
+		}
+		const std::string id = widget_id_from(row.def->label, row_label_prefix, {}, {});
+		const std::string_view label = lang::get(row.def->label);
+		if (row.tog != nullptr)
+		{
+			report_toggle(out, id, label, *row.tog, viewport);
+		}
+		else if (row.drop != nullptr)
+		{
+			report_dropdown(out, id, label, *row.drop, viewport);
+		}
+		else
+		{
+			report_slider(out, id, label, *row.sld, viewport);
+		}
+	}
+
+	void settings_dialog::report_sound_rows(std::vector<agent_widget>& out, const rect& viewport) const
+	{
+		const std::string_view master_label = lang::get("settings.sound_master");
+		const std::string master_key = widget_id_from("settings.sound_master", sound_label_prefix, sound_id_prefix, {});
+		report_slider(out, master_key + std::string(volume_id_suffix), master_label, m_master_volume, viewport);
+		report_toggle(out, master_key + std::string(enabled_id_suffix), master_label, m_master_enabled, viewport);
+		for (int channel = 0; channel < sound_channel_count; ++channel)
+		{
+			const std::string_view key = channel_label_ids[channel];
+			const std::string_view label = lang::get(key);
+			const std::string channel_key = widget_id_from(key, sound_label_prefix, sound_id_prefix, {});
+			report_slider(out, channel_key + std::string(volume_id_suffix), label, m_channel_volume[channel], viewport);
+			report_toggle(out, channel_key + std::string(enabled_id_suffix), label, m_channel_enabled[channel],
+			              viewport);
+		}
+	}
+
+	void settings_dialog::report_footer(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// the FOOTER's actions are unique to this window; its band takes no space unless one is live
 		const rect footer = agent_footer_rect(ctx);
 		if (footer.height <= 0)
 		{
-			return; // the footer takes no space at all unless one of the two cases below is live
+			return;
 		}
 		const int page = active_page();
 		if (page == page_system && has_session_actions())
@@ -804,6 +898,27 @@ namespace hb::client
 			// Apply exists only while a display change is staged, so its presence answers "is my change pending?"
 			add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), apply_button_rect(footer));
 		}
+	}
+
+	// (see .claude/design/decisions/settings-window.md)
+	void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	{
+		// every control of the active page, laid out as render lays it (scroll applied); a row whose centre is
+		// outside the scroll viewport is reported not visible rather than dropped
+		const rect viewport = agent_scroll_viewport(ctx);
+		const int page = active_page();
+		if (category_of(page) == settings_catalog::category::sound)
+		{
+			report_sound_rows(out, viewport);
+		}
+		else
+		{
+			for (const bound_setting& row : rows_for(page))
+			{
+				report_row(out, row, viewport);
+			}
+		}
+		report_footer(out, ctx);
 	}
 #endif
 

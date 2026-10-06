@@ -53,14 +53,18 @@ namespace hb::client
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // the held-item tooltip
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
 		void update(double step_seconds) override;
+#ifdef DEF_CLAUDE_TESTING
+		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
+#endif
 
 	private:
 		// the front-most item whose silhouette (plus the hit margin) the panel-local point lands on, or 0
 		std::uint64_t item_at(int local_x, int local_y, screen_context& ctx);
 		// one pack icon at its panel-relative position, with an optional faint additive highlight
 		void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
-		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width
-		void draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item, int frame, int x, int y);
+		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width; drawn in a pass
+		// after every icon, so no overlapping item ever covers a count (HB-0105)
+		void draw_stack_count(renderer& target, screen_context& ctx, const panel_item& item);
 
 		// the page events, one per mouse action
 		bool handle_mouse_down(const event& incoming, screen_context& ctx);

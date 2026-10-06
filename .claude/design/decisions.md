@@ -16,7 +16,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   `build/`, `external/`, `working/reference/`, `working/`) and the root-hygiene rule.
   -> [`decisions/foundations.md`](decisions/foundations.md)
 - **toolchain & stack** - SETTLED - C++20, MSBuild/.slnx on VS2026 v145 x64, SDL3, miniaudio,
-  nlohmann/json, vendored sqlite, stb_image, and our own TCP wrapper.
+  nlohmann/json, vendored sqlite, stb_image, and our own TCP wrapper. (Since 2026-09-30 the database stack is the
+  vendored MySQL 8.4 client plus our Schemata library - SQLite was removed in MySQL plan P6; `external/readme.md`.)
   -> [`decisions/foundations.md`](decisions/foundations.md)
 - **hard rules** - SETTLED - the eight numbered project rules: no magic numbers, shared logic in
   `shared/`, **localization splits by ORIGIN** (client UI strings vs server-authored content, and
@@ -55,7 +56,7 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/front-end-screens.md`](decisions/front-end-screens.md)
 - **in-game screen** - BUILT - the clock, casting, warp, the spell wire, input, the Illusion client half,
   sound, the draw list and remote entity record, and the dev instruments; read before touching
-  `in_game_screen.*` (93 KB, split proposed). -> [`decisions/in-game-screen.md`](decisions/in-game-screen.md)
+  `in_game_screen.*` (since split into the core `in_game_screen.cpp` plus 20 `in_game_screen_*.cpp` topic files). -> [`decisions/in-game-screen.md`](decisions/in-game-screen.md)
 - **the dialog base** - BUILT - why the base window behaves as it does: the scale scope and its two coordinate spaces,
   the drag floor and drop ownership, chrome (the stretching title plate), input routing (wheel, release, raise,
   occluded hover), tooltips (their face density, clamp and whole-box enlargement) and the widget report, how the small
@@ -76,7 +77,7 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/settings-window.md`](decisions/settings-window.md)
 - **map windows** - BUILT - the big map's camera and non-blocking overlay, why it draws at screen density, the feather
   seam, the corner minimap dialog's live-metrics corner snap, and the engine's level choice and `draw_view`; read before
-  editing `bigmap_dialog.*`, `minimap_dialog.*` or `minimap.*`. The pyramid pak is `tile-registry/minimap.md`.
+  editing `bigmap_dialog.*`, `minimap_dialog.*` or `minimap.*`. The pyramid pak is `decisions/tile-registry/minimap.md`.
   -> [`decisions/map-windows.md`](decisions/map-windows.md)
 - **HUD bar** - BUILT - geometry, fill easing, number-atlas density, the stance toggle and the status row.
   -> [`decisions/hud-bar.md`](decisions/hud-bar.md)
@@ -105,7 +106,7 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   -> [`decisions/shadows.md`](decisions/shadows.md)
 - **the camera transform** - BUILT 2026-06-14 - the world<->screen transform (origin, subpixel,
   anchor) and the render-slide clock; the follow POLICY stays in
-  `world-objects/movement-and-pathfinding.md`. -> [`decisions/camera.md`](decisions/camera.md)
+  `decisions/world-objects/movement-and-pathfinding.md`. -> [`decisions/camera.md`](decisions/camera.md)
 - **pixel-perfect hit-testing** - BUILT - the CPU-side alpha masks `entity_hitmask` / `item_hitmask`
   build from the renderer's own archives, and the player `display_id = 0` sentinel-collision fix.
   -> [`decisions/hit-testing.md`](decisions/hit-testing.md)
@@ -147,7 +148,8 @@ Status words: **SETTLED** = decided, not necessarily coded. **BUILT** = in the g
   from login to world, the three-database roles, and the versioned `.sql` schema convention.
   -> [`decisions/enter-game-handoff.md`](decisions/enter-game-handoff.md)
 - **server data architecture** - SETTLED 2026-06-11 (db roles corrected 2026-06-13) - the three
-  SQLite databases and who writes each, schema versioning from day one, the no-raw-SQL access
+  databases and who writes each (SQLite files at the time; three MySQL 8.4 schemas since 2026-09-29, which the file's
+  current-state note carries), schema versioning from day one, the no-raw-SQL access
   layer, password hashing and its cost, no artificial connection delays, and JSON config.
   -> [`decisions/server-data.md`](decisions/server-data.md)
 
@@ -300,15 +302,17 @@ still open, the measured performance figures) and
 rationale, sections 1 through 10b - where a citation to a numbered lighting section resolves).
 Effect and spell authoring has its own index: [`.claude/design/effects.md`](effects.md).
 
-**[`mysql_transition.md`](plans/mysql_transition.md)** - PLAN 2026-09-29, no code - moving
+**[`mysql_transition.md`](plans/mysql_transition.md)** - BUILT 2026-09-29/30 (all six phases, P1-P6; SQLite
+discarded in P6) - moving
 world/player/gamedata from SQLite files to three MySQL 8.4 schemas on one connection, with real
 cross-schema foreign keys that retire the boot reference sweep and the two-transaction delete. Read
 before touching `src/shared/db/`, a model's references, a data migration or a verify script's database
-setup. Blocked on user answers (its sect. Q1-Q10), chiefly cross-schema FK support in Schemata.
+setup. Its sect. 11 is what the built layer does and why.
 
 **The open backlog from the 2026-09-08 whole-project review is
 [`plans/cleanup_backlog.md`](plans/cleanup_backlog.md)** - the findings that were deliberately NOT acted
-on because they change behaviour, cost a migration, or need a design call. Read section 1 before any
+on because they change behaviour, cost a migration, or need a design call. Since 2026-09-29 every finding still open
+there is a ticket (HB-0100..HB-0150); the file is the history and the reasoning. Read section 1 before any
 `world.db` rebuild: four Blizzard values are tuned on the live rows only and exist in no migration. It
 also records why our verification scripts can report PASS having proved nothing, and the rule that kept
 the pass from deleting the project's deliberately-unimplemented vocabulary.

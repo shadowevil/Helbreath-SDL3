@@ -104,12 +104,10 @@ namespace hb::client
 		// within a card: the doll left, the name and level stacked to its right
 		static constexpr int doll_text_gap = 8;
 		static constexpr int name_above_centre = 14;
-		static constexpr int level_below_centre = 4;
 		static constexpr int entry_doll_dx = entry_inner_pad + doll_left_of_anchor;                  // doll foot x
 		static constexpr int entry_doll_dy = (entry_h - doll_visible_h) / 2 + doll_top_above_anchor; // foot y
 		static constexpr int entry_text_dx = entry_doll_dx + doll_right_of_anchor + doll_text_gap;   // name/level x
 		static constexpr int entry_name_dy = entry_h / 2 - name_above_centre;
-		static constexpr int entry_level_dy = entry_h / 2 + level_below_centre;
 		static constexpr int level_line_gap = 1; // between the name and the level line
 
 		// the account status panel (plain) below the grid, enlarged to fill the screen height
@@ -204,8 +202,9 @@ namespace hb::client
 		[[nodiscard]] static int slot_at(int x, int y);   // no_slot when none
 		[[nodiscard]] static int button_at(int x, int y); // no_slot when none
 		[[nodiscard]] static bool inside_button(int x, int y, int button_x, int button_y);
-		// the 8-slice glow around a card: corners 1:1, edges stretched, all modulated by `alpha`
-		static void draw_select_glow(renderer& target, sprite& glow, const rect& area, std::uint8_t alpha);
+		// Start and Delete Character act on the selected card, so an empty one leaves them disabled (HB-0104)
+		[[nodiscard]] bool has_selected_character() const;
+		[[nodiscard]] bool nav_button_enabled(int button) const;
 
 		// Input: the modal dialogs first, then the grid and the action buttons.
 		void handle_delete_confirm_event(const event& incoming);

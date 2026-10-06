@@ -1,44 +1,39 @@
-## New fonts, sharper interface art, solid buildings you can walk behind, a usable mailbox, and live server settings
+## Glowing teleports, centred popups and a bug-fix sweep: shop refusals explained, live object reloads, and a round of interface fixes
 
 **Fixed**
-- A typing mistake in the server settings file no longer makes the world quietly run on default settings; the server now refuses the file and says where the mistake is, and also points out any misspelt setting names in it.
-- Buying or picking up more of an item than one stack can hold now starts a new stack rather than making one oversized stack.
-- New items no longer land outside the bag window when the bag holds many items.
-- Large buildings no longer pop into view late; they appear as soon as any part of them reaches the screen.
-- Your character is now hidden by the part of a large building that stands in front of them, instead of drawing over its walls.
-- Thin objects such as lamp posts and fence rails can no longer be walked through.
-- The experience numbers under the action bar are no longer cut off by the bottom of the window.
-- The character, bag, spellbook and settings buttons now show a pressed look while held.
-- The close button on a window no longer covers its scroll bar or its first line.
-- A minimap placed at the bottom of the screen no longer hides under the action bar.
-- Esc now cancels every confirmation popup, and a failed world entry shows a clear button back to character select.
-- Opening a window no longer causes a brief stutter, and reopening one costs nothing.
+- Selling an item a shop won't take now tells you why instead of silently doing nothing.
+- Logging in a character that is already in the world now says so, instead of a generic error.
+- Dungeon spawners fill completely when the server starts, even in tight walled areas.
+- Other players' attacks now play at the world's attack speed, not a fixed default.
+- Start and Delete Character are greyed out when the selected slot is empty.
+- Stack counts in the bag always show on top, never hidden under another item.
+- After switching character, the character select card shows where you actually are.
+- The resolution list names 16:10 and ultrawide screens correctly.
+- Reverting a display change no longer leaves the refresh rate showing the old value.
+- The big map's close button works on a normal click even if the mouse moves slightly.
+- Dropdown lists are solid, so the settings underneath no longer show through.
+- Values on the Settings System page are no longer clipped at small interface scales.
+- A large action bar no longer runs off the edges of a small window.
+- Every popup and alert, including login messages, now sits in the exact centre of the window.
+- The ping shown in Settings no longer carries over a stale value after logging out or switching character.
+- The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
+- Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
+- Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
+- Holding Alt now shows the critical-strike highlight on the stance button in peace stance as well as combat.
+- Spells no longer randomly fail to cast for characters with low Intelligence.
+- Damage numbers read "-12 pts" instead of "-12pts".
+- Getting hit while walking now pauses you briefly and then carries on to where you clicked, instead of stopping the walk.
 
 **Added**
-- Most server settings can now be changed while the world is running, and take effect a few seconds after the file is saved.
-- The settings file now explains every setting beside it, including whether a change applies at once or needs a restart.
-- Creature damage, health and respawn speed can each be scaled for the whole world with one number.
-- Wounded creatures that are left alone now slowly heal back to full health.
-- More of the world's rules can be tuned, such as creature attack pacing, chat limits, equipment wear, shop prices and how much health a revived character returns with.
-- Server rule changes reach players without relogging, and the character sheet, level-up window and shop follow them.
-- Picking up a stack that only partly fits now takes what fits and leaves the rest on the ground.
-- A new set of fonts across the game, with smooth text and separate faces for combat numbers, small overlay text and the general interface.
-- Buildings, trees and other placed objects now block the tiles they stand on, while the open ground beside and behind them is walkable.
-- A see-through bubble fades the part of a building around your character when you stand behind it, so you can always see where you are and who is near you.
-- Mailboxes can be clicked to open a mailbox window, with their own envelope cursor, and interactive objects light up under the mouse.
-- Your coordinates now show in a small tab under the minimap, which moves above it when the minimap sits at the bottom of the screen.
-- Every popup has a button you can click, the main action stands out in bold, and a slow wait offers Cancel after 5 seconds.
+- Teleport spots now shimmer with a soft, drifting glow and firefly lights that bloom on the ground and float away, visible by day and night.
+- Clicking to walk somewhere no longer sends you through a teleport on the way; you only teleport when you click one.
+- Critical strikes (Alt) now crackle with a quick burst of static sparks that rush from you into your target.
+- The new-account screen tells you the password limit of 10 characters.
 
 **Changed**
-- Lowering the stat or level limits below what an existing character already has is refused rather than applied.
-- The bag limit now counts stacks and worn equipment as slots, not the total number of items, and gold never takes a slot.
-- Characters with impossible stats are reset so their points can be spent again, instead of being refused entry.
-- The action bar buttons, combat button, minimap frame, big map, window corners, checkboxes and close buttons use new, sharper artwork that stays crisp at any resolution and scale.
-- The action bar's location panel has a new gold frame and shows only the map name.
-- The big map is now a wide parchment panel.
-- Objects are drawn from further away.
+- The level-too-low message no longer talks about casting when you try to use an object.
+- Sharper level badge, minimap player marker and info panel trim.
+- Critical strikes (Alt) reach 3 tiles instead of 2.
+- Clicking to move during a swing, a spell cast or a hit reaction is ignored, and after a swing or cast there is a short pause before you can move; hold the mouse button and you set off on your own once it passes.
 
-**Removed**
-- The decorative damage-numbers option; combat numbers now always use the new combat font.
-
-Summary: The game gets a new font set, sharper interface art and solid world objects you can walk behind with a see-through bubble, plus the first usable object, the mailbox. Server settings are documented, checked and reloadable without a restart, creatures heal when left alone, and the bag limit counts stacks. (2026-10-04)
+Summary: A sweep through the bug list plus new teleport visuals: teleport spots glow with drifting firefly lights and click-to-move steers around them, every popup sits dead centre, sharper HUD art and version text, clearer shop and login messages, steadier movement around swings, casts and hits, fuller dungeons, and a round of character select, settings, bag and map fixes. (2026-10-05)

@@ -1,17 +1,18 @@
 {
   "id": "HB-0127",
   "summary": "hb_probe cannot hit an NPC (its hit point sits above the tile centre)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [
     "client",
-    "bridge"
+    "bridge",
+    "tooling"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T18:53:42Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): `hb_probe` cannot hit an NPC because its hit point\nsits above the tile centre.\n\n### Current code\nUnverified either way: `in_game_screen.cpp:10433-10520` shows no change for it. Reproduce first.\n"
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, bridge, 2026-09-29): `hb_probe` cannot hit an NPC because its hit point\nsits above the tile centre.\n\n### Current code\nUnverified either way: `in_game_screen.cpp:10433-10520` shows no change for it. Reproduce first.\n\nDone (2026-10-05, bridge batch 2): client entities / tile_to_screen / walk_to / set_time_of_day + walk events, harness hb_entities / hb_click_entity / hb_tile_to_screen / hb_walk_to / hb_set_time_of_day; verified live (NPC talk via raw entities point, attack via hb_click_entity, walk_to arrive/stop/refuse). Selftest 118, smoke 142.\n"
 }

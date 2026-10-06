@@ -4,6 +4,7 @@
 #include "window.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -12,6 +13,8 @@
 
 struct SDL_Renderer;
 struct SDL_Texture;
+struct SDL_FRect;
+struct SDL_Vertex;
 // SDL GPU types forward-declared so this header does not pull SDL_gpu.h into every includer.
 struct SDL_GPUDevice;
 struct SDL_GPUShader;
@@ -88,6 +91,11 @@ namespace hb::client
 		void set_bubble(const see_through_bubble& bubble) override;
 		[[nodiscard]] bool begin_bubble_fade() override;
 		void end_bubble_fade() override;
+		[[nodiscard]] bool smoke_available() const override;
+		[[nodiscard]] bool begin_smoke(const smoke_noise& noise) override;
+		void end_smoke() override;
+		[[nodiscard]] bool ground_depth_available() const override;
+		[[nodiscard]] bool begin_smoke_depth(const smoke_noise* noise, const ground_depth& depth) override;
 		void begin_draw_bounds() override;
 		[[nodiscard]] bool end_draw_bounds(rect& bounds) override;
 #ifdef DEF_CLAUDE_TESTING
@@ -129,6 +137,8 @@ namespace hb::client
 		               const quad_corners& corner_ys, const color& tint) override;
 		void draw_quad_additive(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                        const quad_corners& corner_ys, const color& tint) override;
+		void draw_quads_additive(const texture& source_texture, const rect& source,
+		                         std::span<const tinted_quad> quads) override;
 		void fill_rect(const rect& area, const color& fill) override;
 
 		// clip and scale scopes
@@ -143,6 +153,9 @@ namespace hb::client
 		bool save_screenshot(const std::filesystem::path& output_path) override;
 		void set_render_scale(float scale_x, float scale_y) override;
 		void set_shader_probe(bool enabled) override;
+		void agent_set_cursor(int logical_x, int logical_y) override;
+		void logical_to_output(int logical_x, int logical_y, int& output_x, int& output_y) const override;
+		void map_world_to_ui(int world_x, int world_y, int& ui_x, int& ui_y) const override;
 #endif
 
 		[[nodiscard]] std::string_view get_backend_name() const override;
@@ -202,6 +215,18 @@ namespace hb::client
 		static constexpr std::size_t bubble_uniform_floats = 8;           // centre, core axes, margin, feather, amount, whole
 		static constexpr std::size_t walk_uniform_floats = walk_header_floats + bubble_uniform_floats;
 		static constexpr float bubble_reveal_whole = 1.0f;                // the shaders' flag: draw a hidden pixel unfaded
+		// the teleport smoke (HB-0348): the shader reads only its density field; the noise is computed, not sampled
+		static constexpr std::uint32_t smoke_shader_samplers = 1;         // the field at t0
+		static constexpr std::size_t smoke_uniform_floats = 12;           // world map, drift, shape: three float4 lines
+		// its ground-depth build (HB-0355) also reads the occluder stamp, and adds four lines and the owner's rows
+		static constexpr std::uint32_t smoke_depth_shader_samplers = 2;   // the field at t0, the occluder at t1
+		static constexpr std::size_t smoke_depth_line_floats = 12;        // ground, owner rect, owner columns
+		static constexpr std::size_t smoke_depth_uniform_floats =
+			smoke_uniform_floats + smoke_depth_line_floats + column_depth_max_columns;
+		static constexpr float ground_kept = 1.0f;    // the shader's keep flags: this part of the draw survives
+		static constexpr float ground_dropped = 0.0f; // and this part is discarded
+		static constexpr float smoke_plain = 1.0f;    // the shader's plain flag: the texture as drawn, no noise
+		static constexpr float smoke_noised = 0.0f;   // the field broken up by the noise
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -263,9 +288,10 @@ namespace hb::client
 			bool valid = false;              // set only by a successful clear; a failed bind leaves undefined VRAM
 		};
 
-		// The shared body of begin_depth_stamp and begin_occluder_stamp. `reader` is the render state that binds
-		// this texture; it is dropped BEFORE any recreate, so a failed create never leaves it holding a freed handle.
-		[[nodiscard]] bool begin_stamp(stamp_target& stamp, SDL_GPURenderState*& reader, std::string_view what);
+		// The shared body of begin_depth_stamp and begin_occluder_stamp. `readers` are the render states that bind
+		// this texture; they are dropped BEFORE any recreate, so a failed create never leaves one holding a freed handle.
+		[[nodiscard]] bool begin_stamp(stamp_target& stamp, std::span<SDL_GPURenderState** const> readers,
+		                               std::string_view what);
 		void end_stamp(stamp_target& stamp, std::string_view what);
 		void destroy_stamp_reader(SDL_GPURenderState*& reader);
 
@@ -281,14 +307,17 @@ namespace hb::client
 		[[nodiscard]] bool bind_render_state(SDL_GPURenderState* state, std::span<const float> params,
 		                                     std::string_view what);
 
+		// The smoke noise's three uniform lines in target pixels (the render scale applied).
+		[[nodiscard]] std::array<float, smoke_uniform_floats> smoke_noise_uniforms(const smoke_noise& noise) const;
+
 		// The bubble's uniform lines in target pixels (the render scale applied), `whole` in the last float.
 		[[nodiscard]] std::array<float, bubble_uniform_floats> bubble_uniforms(float reveal, float whole) const;
 
 		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
 		void note_draw_bounds(float x, float y, float width, float height);
 
-		// The warm half of begin_depth_lit: push this light's row and bind the state.
-		[[nodiscard]] bool set_depth_lit_uniforms(float light_row, float row_softness);
+		// The warm half of begin_depth_lit: push this light's row to the pool's `depth_state` and bind it.
+		[[nodiscard]] bool set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness);
 
 		// True when the backend name contains depth_lit_blocked_gpu_driver; logs once the first time.
 		[[nodiscard]] bool depth_lit_backend_blocked() const;
@@ -308,9 +337,23 @@ namespace hb::client
 		// Transforms a destination rect by the active UI-scale scope; snap=true edge-snaps to window pixels.
 		void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
 
+		// The one blended textured draw behind the additive / subtractive / lighten / screen wrappers: sets `blend`,
+		// modulates, draws, restores BLEND. False, with nothing drawn, when the backend refuses the blend.
+		bool draw_blended(const texture& source_texture, const rect& source, const SDL_FRect& dest, const color& tint,
+		                  std::uint8_t alpha_mod, bool snap, std::uint32_t blend);
+		// Logs a refused blend once per `flag`; the caller says what the player loses.
+		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
+#ifdef DEF_CLAUDE_TESTING
+		// Counts one successful blended draw on the frame, by which blend it used (the perf.frame marks).
+		void note_blend_draw(std::uint32_t blend);
+#endif
 		// Shared body of both quad draws; `additive` picks the blend for this draw only.
 		void render_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                 const quad_corners& corner_ys, const color& tint, bool additive);
+		// One quad's four vertices into `out` (render_quad's own: per-vertex tint, UI-scale applied) and its
+		// bounds noted, exactly as render_quad does for a single quad.
+		void quad_vertices(const quad_corners& corner_xs, const quad_corners& corner_ys, const color& tint,
+		                   const quad_corners& corner_us, const quad_corners& corner_vs, SDL_Vertex* out);
 
 		// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 		void apply_ui_present();
@@ -326,10 +369,20 @@ namespace hb::client
 		bool m_probe_failed = false; // tried once and could not; do not retry every frame
 #endif
 
-		// The depth-aware light shader and its state. Outside the testing guard: occlusion is a game feature,
-		// and begin_depth_stamp drops the state wherever it recreates the texture the state binds.
+		// The depth-aware light shader and a bounded POOL of states for it, taken in turn: SDL flushes its queued
+		// draws whenever a state already used in the current batch is given new uniforms, so one state per light
+		// row cost one flush per bind (HB-0365's sparks bind one row each). With a pool, a bind gives its uniforms
+		// to a state the batch has not used yet; past depth_state_pool_size binds in one batch the turn comes back
+		// round to a used state, and SDL's own flush-before-new-uniforms keeps that correct, as before. Outside the
+		// testing guard: occlusion is a game feature, and begin_depth_stamp drops every state wherever it
+		// recreates the texture they bind.
+		static constexpr std::size_t depth_state_pool_size = 64;
 		SDL_GPUShader* m_depth_shader = nullptr;
-		SDL_GPURenderState* m_depth_state = nullptr;
+		std::array<SDL_GPURenderState*, depth_state_pool_size> m_depth_states{};
+		std::size_t m_depth_state_next = 0; // the pool's next turn
+		// draw_quads_additive's vertex and index scratch, kept so a batch never allocates once warm
+		std::vector<SDL_Vertex> m_quad_batch_vertices;
+		std::vector<int> m_quad_batch_indices;
 		SDL_GPUSampler* m_point_sampler = nullptr; // shared by every stamp reader
 		bool m_depth_shader_failed = false; // same one-shot rule as the probe
 		// any custom state bound between a begin and its end (one at a time); present() sweeps a leak
@@ -349,6 +402,15 @@ namespace hb::client
 		bool m_bubble_failed = false;
 		see_through_bubble m_bubble{};    // this frame's (set_bubble)
 		bool m_bubble_uniforms_stale = true; // the fade state's uniforms predate the last set_bubble
+
+		// The teleport smoke (HB-0348): its shader and state, built once on first use; a failure latches it off.
+		SDL_GPUShader* m_smoke_shader = nullptr;
+		SDL_GPURenderState* m_smoke_state = nullptr;
+		bool m_smoke_failed = false;
+		// its ground-depth build (HB-0355): the state binds the occluder stamp, so it is dropped wherever that is recreated
+		SDL_GPUShader* m_smoke_depth_shader = nullptr;
+		SDL_GPURenderState* m_smoke_depth_state = nullptr;
+		bool m_smoke_depth_failed = false;
 
 		// the draw-bounds capture (begin_draw_bounds): the union so far, in draw space
 		bool m_bounds_open = false;
@@ -409,6 +471,13 @@ namespace hb::client
 		std::uint64_t m_frame_serial = 0;  // advanced by present()
 #ifdef DEF_CLAUDE_TESTING
 		bool m_render_scaled = false;      // set_render_scale is not 1:1 (the debug map overview)
+		// the bridge's injected cursor (logical) and the real mouse (window points) when it was injected; the
+		// injected one stands only while the real mouse has not moved since
+		mutable bool m_agent_cursor_active = false;
+		int m_agent_cursor_x = 0;
+		int m_agent_cursor_y = 0;
+		float m_agent_real_mouse_x = 0.0f;
+		float m_agent_real_mouse_y = 0.0f;
 #endif
 		int m_world_scale_mode = 0;        // an SDL_ScaleMode
 		int m_presentation_mode = 0;       // the UI's SDL_RendererLogicalPresentation (always aspect-correct)

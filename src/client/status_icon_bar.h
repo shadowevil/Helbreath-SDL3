@@ -125,6 +125,9 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		// above this, a re-stated duration that grew is a refresh rather than clock drift
 		static constexpr double drift_refresh_threshold_seconds = 0.5;
+		// journals a status change on state.player (status_started / status_refreshed / status_ended) with the
+		// countdown it carries, so a test reads the timer without the tooltip (HB-0361)
+		void journal_status(std::string_view type, const slot& which, double remaining_seconds) const;
 #endif
 		// the local clock in duration_text's milliseconds, clamped so a malformed payload cannot wrap the cast
 		[[nodiscard]] static int remaining_ms_of(double remaining_seconds);

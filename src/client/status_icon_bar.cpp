@@ -1,5 +1,6 @@
 #include "status_icon_bar.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING (journal_status)
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect / fill_pie_sweep / cursor_overlay_bounds
 #include "content_cache.h"
 #include "font.h"
@@ -129,6 +130,10 @@ namespace hb::client
 			made.ceiling_seconds = before == nullptr ? fresh_seconds
 			                                        : std::max(before->ceiling_seconds, fresh_seconds);
 #ifdef DEF_CLAUDE_TESTING
+			if (before == nullptr)
+			{
+				journal_status("status_started", made, fresh_seconds);
+			}
 			// the local clock's drift from a re-stated value (a refresh is reported apart); includes one-way latency
 			if (before != nullptr && before->ceiling_seconds > 0.0)
 			{
@@ -137,6 +142,10 @@ namespace hb::client
 				log::debug("status clock: id {} aged {:.3f}s server {:.3f}s {} {:.1f} ms", live.status_effect_id,
 				           before->remaining_seconds, fresh_seconds, refreshed ? "refreshed by" : "drift",
 				           refreshed ? -drift_ms : drift_ms);
+				if (refreshed)
+				{
+					journal_status("status_refreshed", made, fresh_seconds);
+				}
 			}
 #endif
 			(made.positive ? left : right).push_back(made);
@@ -146,18 +155,18 @@ namespace hb::client
 		// (latency and a late expiry check both push it negative, so a positive reading is the interesting one)
 		for (const slot& past : previous)
 		{
-			if (past.ceiling_seconds <= 0.0)
-			{
-				continue;
-			}
 			const auto still_here = std::find_if(statuses.begin(), statuses.end(),
 			                                     [&past](const hb::shared::net::active_status_entry& live)
 			                                     { return live.status_effect_id == past.entry.status_effect_id; });
-			if (still_here == statuses.end())
+			if (still_here != statuses.end())
 			{
-				// read the deadline here: update() ran before the network pump, so the cached value is a frame stale
-				const double left_on_our_clock =
-					std::chrono::duration<double>(past.expires_at - received_at).count();
+				continue;
+			}
+			// read the deadline here: update() ran before the network pump, so the cached value is a frame stale
+			const double left_on_our_clock = std::chrono::duration<double>(past.expires_at - received_at).count();
+			journal_status("status_ended", past, past.ceiling_seconds > 0.0 ? left_on_our_clock : 0.0);
+			if (past.ceiling_seconds > 0.0)
+			{
 				log::debug("status clock: id {} retired by server with {:.1f} ms still on the local clock "
 				           "(over a {:.1f}s life)",
 				           past.entry.status_effect_id, left_on_our_clock * units::milliseconds_per_second,
@@ -461,6 +470,23 @@ namespace hb::client
 	}
 
 #ifdef DEF_CLAUDE_TESTING
+	void status_icon_bar::journal_status(std::string_view type, const slot& which, double remaining_seconds) const
+	{
+		const hb::shared::net::status_effect_cache_row* row =
+			m_context.content.status_effect_of(which.entry.status_effect_id);
+		const std::string name = row != nullptr ? row->internal_name : std::string{};
+		journal_record(journal_channel::state_player, type, [&](journal_fields& fields)
+		{
+			// remaining_ms is the countdown at this moment (0 for an untimed status); duration_s is the pie's ceiling
+			fields.add("status_effect_id", which.entry.status_effect_id)
+				.add("name", name)
+				.add("positive", which.positive)
+				.add("timed", which.ceiling_seconds > 0.0)
+				.add("remaining_ms", remaining_ms_of(remaining_seconds))
+				.add("duration_s", which.ceiling_seconds);
+		});
+	}
+
 	void status_icon_bar::agent_widgets(std::vector<agent_widget>& out, const hud_mapper& to_screen) const
 	{
 		if (!to_screen)

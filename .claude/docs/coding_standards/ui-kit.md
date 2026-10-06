@@ -15,13 +15,13 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 - **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.
   It owns the normal/hover/pressed frame selection (`base_frame` + 0/1/2) and the centered,
   shadowed label. Never re-write the "pick the frame by state, draw it, then center the label"
-  loop in a screen. It blits the kit frame at its NATIVE size (`content_box.cpp:453`, no stretching) and
+  loop in a screen. It blits the kit frame at its NATIVE size (`content_box.cpp:451`, no stretching) and
   only centres the label on the rect you pass, so **the rect must equal the frame's own size** - query
   `buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()` rather than
   trusting the size comments in `asset_ids.h`, which go stale when art is re-baked. References:
   `main_menu_screen::button_rect`, `login_screen::button_rect`.
 - **Panel content starts past the frame, plus a gap** - `draw_content_box` insets its interior by the
-  border SLICE thickness (the corner frames' `logical_width/height`, `content_box.cpp:165-169`). Lay
+  border SLICE thickness (the corner frames' `logical_width/height`, `content_box.cpp:141-144`). Lay
   content out from that inset plus a constant gap of about 5px (the user's figure), never by measuring
   padding from the panel's outer rect - content placed that way hugs the frame. There is no helper for
   the inset yet; derive it from the same corner frames.
@@ -36,7 +36,7 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 > take. But when disconnected or unable to login, a button would be nice along side the ESC key"
 
 - Every popup (confirmations, notices, errors, the disconnect and login-failure messages) carries at least one
-  clickable kit button (`draw_kit_button`). A "press Esc to ..." prompt is never the only way out.
+  clickable kit button (`draw_kit_button`; the overload taking `screen_context::general_button_faces()` / `dialog_button_faces()` and a `kit_button_role` picks the bold face for the primary action). A "press Esc to ..." prompt is never the only way out.
 - Esc stays as a keyboard alternative: it does what the dismiss / cancel button does.
 - The button for the action the popup asks the user to take (OK, Confirm, Buy, Reconnect) has a **bold** label;
   secondary buttons (Cancel, Close) keep the regular label face.
@@ -47,13 +47,20 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
   screen the wait started from (character select or login). The delay is one constant (5 s, user 2026-10-03), never per-popup literals.
 - Hook P1 (log-only, `.claude/hooks/RULES.md` sect. 29) flags a popup-shaped `src/client` file with no button draw
   (P1d) and an Esc/any-key prompt lang key (P1k); `// popup-ok: <why>` marks a file that only looks like a popup.
+- **Popups sit dead centre of the window** (user rule, 2026-10-05: "all popup/alert dialogs should sit in the exact
+  center of the width and height of the window, regardless of UI content unless with reason, which no popups
+  currently do today."). Centre on the whole window's width AND height, never on the view above the HUD band or
+  the 640x480 classic view; the HUD, action bar and open windows do not shift it. An exception needs a stated reason
+  in a comment at the placement call (none exists today). Placement goes through `dialog::center_in_window`; a popup
+  says so with `is_popup()` and the dialog manager keeps it centred. Hook P2 (log-only, `.claude/hooks/RULES.md`
+  sect. 30) flags view-height placement and hand-rolled centring in a popup; `// centre-ok: <why>` marks an exception.
 
 ### Shared resources
 
 - **Colors live in `ui_colors.h`** - `button_label`, `button_label_shadow`, `title_on_label`,
   `dialog_good`, `dialog_bad`, the panel inks, and so on. Reference them; never redeclare a
   color literal inside a screen `.cpp`. A new shared shade goes in `ui_colors.h`, once.
-- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_title`, `font_damage`,
+- **Fonts come from `screen_context`** - `font_regular`, `font_bold`, `font_title`, `font_combat`,
   `font_label`, `font_icon` (and the `dialog_font_*` set at dialog density). They are pinned
   `font_cache` entries, baked once per process and rebaked in place on rescale. Never load a
   per-screen font (no screen-local `m_label_font` and its rescale plumbing). A size no pinned
@@ -104,7 +111,7 @@ rule exists to prevent; a high-resolution source downsampled to the current slot
 scale. So for resolution-scaled UI, art kept near its source resolution and scaled at draw time is not a
 violation. The user corrected one misreading the same day: "75% downscale" means reduce BY 75% (a quarter
 remains), not keep 75%. Concrete case: the status-effect icon row, drawn with `draw_scaled`
-(`status_icon_bar.cpp:240,243`) into slots that follow the action-bar scale. To tell which applies, ask
+(`status_icon_bar.cpp:225,228`) into slots that follow the action-bar scale. To tell which applies, ask
 whether the element has a single fixed draw size: fixed -> bake at it; scales with something -> keep the
 art high and scale down. When unsure, ask. (The re-bake at a new size still has no supported path, per
 the note above.)
@@ -120,7 +127,7 @@ is not acceptable. The UI is authored for 1440p at 150% scale (`working/UI Asset
 9-slice / 3-slice widget art (panels, tabs, scrollbars) is baked as **individual slice frames
 (rectangles) in the pak**, exactly like the content-box slices live under the ui_kit sprite. Slice
 art is authored **9-patch style**: 1px **fully-transparent guide rows/columns** mark the slice
-boundaries. The recipe declares `"slice": "horizontal" | "vertical" | "grid"` and assetc reads the
+boundaries. The recipe declares `"slice": "horizontal" | "vertical" | "grid"` and the baker (assetc, now retired - see the note above) read the
 guides - dropping the guide lines and emitting one frame per opaque span (left..right / top..bottom /
 row-major). A fill piece therefore never carries the empty guide pixels, which would otherwise tile as
 gaps. Do NOT hand-author fixed-inset crop rectangles for slice art; let the guides drive it. The

@@ -21,7 +21,6 @@ namespace hb::client
 		  m_on_leave(std::move(on_leave)), m_message(lang::get("world.entering"))
 	{
 		set_size(placeholder_width, placeholder_height);
-		center_in(dialog_classic_view_width, dialog_view_height); // re-centred to the live window in on_open
 	}
 
 	void entering_dialog::show_failure(std::string message)
@@ -55,7 +54,6 @@ namespace hb::client
 		m_back_h = back_frame.logical_height();
 		m_row_h = std::max(m_cancel_h, m_back_h);
 		set_content_size(content_width, page_content_height(0), ctx);
-		center_in(ctx.target.ui_width(), dialog_view_height); // the live width, before the first render (no flash)
 	}
 
 	int entering_dialog::page_content_height(int /*page*/) const

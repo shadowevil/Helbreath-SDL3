@@ -12,7 +12,7 @@ _Split out of `.claude/docs/coding_standards.md` to keep lookups cheap. Section 
 - **Include order** (separated by blank lines):
   1. Own header (`#include "pakformat.h"`)
   2. Project headers (`#include "player.h"`)
-  3. Shared-library headers (`#include "shared/net/messages.h"`)
+  3. Shared-library headers (`#include "shared/net/protocol.h"`)
   4. Third-party headers (`#include <SDL3/SDL.h>`, `#include <nlohmann/json.hpp>`)
   5. Standard library (`#include <vector>`)
   6. Platform headers (`#include <windows.h>`)
@@ -93,7 +93,8 @@ std::array<entity*, max_clients> m_client_list{};  // Non-owning, nullable slots
 
 void process_entity(entity* entity)
 {
-	if (entity == nullptr) return;
+	if (entity == nullptr)
+		return;
 	// ...
 }
 ```
@@ -199,8 +200,8 @@ the changelog, not in the source; if code needs a paragraph to be understood, re
   function to use in both places. Avoids drift. Cleaner code." The second copy of a lambda becomes a
   named function.
 - **Accepted exceptions to the type rules** (found in the 2026-09-28 analysis): a `const char*` or
-  byte pointer only at the boundary of a C API that demands one (SDL, sockets, and sqlite until P6 of the MySQL plan
-  removes it; the servers stopped using it 2026-09-29);
+  byte pointer only at the boundary of a C API that demands one (SDL and sockets; sqlite was a third until P6 of the
+  MySQL plan removed it, 2026-09-30);
   `static_cast<unsigned char>(c)` before a `<cctype>` function, which the C library requires;
   `DWORD`/`WORD`/`BYTE` in Win32 code; third-party interop structs such as `stb_config.h`'s.
 
@@ -243,8 +244,11 @@ class sdl_renderer : public renderer
 // Good
 bool process_entity(entity* entity)
 {
-	if (entity == nullptr) return false;
-	if (!entity->is_alive()) return false;
+	if (entity == nullptr)
+		return false;
+
+	if (!entity->is_alive())
+		return false;
 
 	// Main logic at low nesting level
 	entity->update();

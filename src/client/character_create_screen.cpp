@@ -24,7 +24,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -63,8 +62,9 @@ namespace hb::client
 
 		m_preview.start_action(hb::shared::game::entity_action::walk_peace);
 		m_preview.set_direction(facing_south);
-		// start NEUTRAL: every stat at base, the whole pool unspent (the archetypes are optional)
-		build_presets();
+		// start NEUTRAL: every stat at base, the whole pool unspent (the archetypes are optional). The presets are
+		// the cache's (hb_world, synced at login); with none, no buttons are laid out and the stats stay manual.
+		m_presets = m_context.content.archetype_presets();
 		layout_preset_buttons();
 
 		apply_preview_appearance();
@@ -87,25 +87,6 @@ namespace hb::client
 		return m_context.content.localization().resolve(
 			hb::shared::game::localization::ns_archetype, m_presets[index].name,
 			hb::shared::game::localization::field_name, m_presets[index].name);
-	}
-
-	void character_create_screen::build_presets()
-	{
-		// prefer the cache-delivered presets (hb_world, fetched at login); the built-ins only when it carried none
-		m_presets = m_context.content.archetype_presets();
-		if (m_presets.empty())
-		{
-			for (const fallback_preset& fp : fallback_presets)
-			{
-				hb::shared::net::archetype_preset preset;
-				preset.name = fp.name;
-				for (int i = 0; i < stat_count; ++i)
-				{
-					preset.stats[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(fp.stats[i]);
-				}
-				m_presets.push_back(std::move(preset));
-			}
-		}
 	}
 
 	void character_create_screen::layout_preset_buttons()
@@ -396,7 +377,7 @@ namespace hb::client
 		m_overlay.update(step_seconds);
 		m_boxes.update(step_seconds);
 
-		m_preview_doll.update(step_seconds);
+		m_preview_doll.subject().advance(step_seconds);
 		m_turn_elapsed += step_seconds;
 		if (m_turn_elapsed >= preview_turn_seconds)
 		{

@@ -56,6 +56,7 @@
     <ClCompile Include="creature_service.cpp" />
     <ClCompile Include="tile_index.cpp" />
     <ClCompile Include="dialogue_service.cpp" />
+    <ClCompile Include="gameobject_catalog.cpp" />
     <ClCompile Include="item_service.cpp" />
     <ClCompile Include="leveling.cpp" />
     <ClCompile Include="main.cpp" />
@@ -72,6 +73,27 @@
     <ClCompile Include="spell_shop_service.cpp" />
     <ClCompile Include="world_runtime.cpp" />
     <ClCompile Include="world_config.cpp" />
+    <ClCompile Include="world_runtime_casting.cpp" />
+    <ClCompile Include="world_runtime_chat.cpp" />
+    <ClCompile Include="world_runtime_combat.cpp" />
+    <ClCompile Include="world_runtime_creature_ai.cpp" />
+    <ClCompile Include="world_runtime_death.cpp" />
+    <ClCompile Include="world_runtime_fields.cpp" />
+    <ClCompile Include="world_runtime_ground_items.cpp" />
+    <ClCompile Include="world_runtime_inventory.cpp" />
+    <ClCompile Include="world_runtime_leveling.cpp" />
+    <ClCompile Include="world_runtime_login_link.cpp" />
+    <ClCompile Include="world_runtime_movement.cpp" />
+    <ClCompile Include="world_runtime_npc_interaction.cpp" />
+    <ClCompile Include="world_runtime_persistence.cpp" />
+    <ClCompile Include="world_runtime_sessions.cpp" />
+    <ClCompile Include="world_runtime_shops.cpp" />
+    <ClCompile Include="world_runtime_spawns.cpp" />
+    <ClCompile Include="world_runtime_spell_outcomes.cpp" />
+    <ClCompile Include="world_runtime_spell_targeting.cpp" />
+    <ClCompile Include="world_runtime_statuses.cpp" />
+    <ClCompile Include="world_runtime_streaming.cpp" />
+    <ClCompile Include="world_runtime_summons.cpp" />
     <ClCompile Include="world_runtime_content.cpp" />
     <ClCompile Include="world_runtime_self_test.cpp" />
   </ItemGroup>
@@ -85,6 +107,7 @@
     <ClInclude Include="creature_service.h" />
     <ClInclude Include="tile_index.h" />
     <ClInclude Include="dialogue_service.h" />
+    <ClInclude Include="gameobject_catalog.h" />
     <ClInclude Include="item_service.h" />
     <ClInclude Include="leveling.h" />
     <ClInclude Include="map_service.h" />
@@ -99,6 +122,7 @@
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="schema_identity.h" />
     <ClInclude Include="server_services.h" />
+    <ClInclude Include="service_util.h" />
     <ClInclude Include="shop_service.h" />
     <ClInclude Include="sky_service.h" />
     <ClInclude Include="spell_service.h" />

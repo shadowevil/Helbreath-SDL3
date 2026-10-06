@@ -1,0 +1,24 @@
+{
+  "id": "HB-0373",
+  "summary": "Hooks: W2/W3 bypasses found in round 4 - ${VAR} brace split (fixed in stage_r4) and shlex-unbalanced segments failing open (open)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-10-06T16:59:19Z",
+  "updated": "2026-10-06T18:12:58Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/hooks/hooklib/shell.py"
+    ],
+    "tickets": [
+      "HB-0372"
+    ]
+  },
+  "body": "Found by the hooks agent while staging HB-0371/HB-0372 (round 4, 2026-10-06). Both are pre-existing in the LIVE hooks\n(commit 7f5112c) and reproduced in-process against `.claude/hooks`.\n\n**1. `${VAR}` behind an absolute prefix (W2, enforced) - FIXED in `working/.claude-working/hooks/stage_r4`, pending review.**\n`split_top_level` cuts at every unquoted `{` / `}` (the 2026-09-28 audit fix for PowerShell blocks), so\n`rm -rf /c/x/${D}` became the segments `rm -rf /c/x/$` and `D`: the target `/c/x/$` looks literal and W2 allowed it.\nSame for `rm -rf /c/x/${D}/y`, PowerShell `Remove-Item C:\\x\\${env:TEMP}`. The stage keeps the `{` of `${` and its\nmatching `}` in the word; W2 then fires on `${`. W3 sees these targets whole too and logs them `W3-unresolved`, the\nverdict `/c/x/$D` already gets (it used to deny the fragment `/c/outside/$` by accident).\n\n**2. A segment shlex cannot tokenize fails open (W2 and W3, enforced) - NOT fixed.**\nBoth shells open a string in the middle of a word; shlex (and the linear tokenizer that replaces it) opens one only at a\nword's start. So `rm -rf /c/x/a\" \"$d` is ONE word to bash (`/c/x/a <value of d>`; checked in Git Bash), while shlex reads\n`/c/x/a\"` and then an unclosed `\"$d`, raises, `shell_tokens` returns None and every token rule skips the segment.\nLive, all allowed with no log row: `rm -rf /c/x/a\" \"$d`, `rm -rf /c/x/a\" \"/../../$HOME`,\n`Remove-Item -Recurse C:\\x\\a\" \"$d`, `rm -rf /c/outside/a\" \"b` (W3 too), `cp <file in root> /c/outside/a\" \"b` (W3; the\nplain `/c/outside/ab` is denied). Only W3's redirect regex (`> /c/outside/a\" \"b`) still catches its shape.\n\nSuggested fix (needs its own design and review, since W1, W2, W3, A1 and G1 all read `None` as \"skip\"): when the shlex\nreading fails, fall back to a shell-faithful reading (quotes open anywhere, a word runs to unquoted whitespace, quotes\nremoved, no word trusted as single-quoted) for W2 and W3, or at least have W2 deny a delete-verb segment it cannot\ntokenize (a command bash cannot parse does not run, so the deny costs nothing). Deliberate quoting is needed to hit it;\nnothing in the 30,192-call history does.\n\n- 2026-10-06, round-4 review: pre-existing W2 false negatives, allowed by live AND stage, confirmed against the real shells. Not fixed in stage_r4:\n  - P1 brace expansion, same root as the ${} split: `rm -rf /c/x/{$d,b}`, `rm -rf /c/x/{a,b}/$d`, `rm -rf /c/x/a {build,out}` (the last deletes the relative build/ and out/).\n  - P2 a backslash-escaped quote desyncs the splitter: `rm -rf /c/x/\\'\"'&$d\"`.\n  - P3 PowerShell splits arguments where shlex does not:\n    - NBSP, NEL, VT, FF, U+2003, U+2028 and U+3000 (`Remove-Item C:\\x\\a<NBSP>relative` deletes `relative`);\n    - a glued `(...)` (`Remove-Item -Recurse -Force C:\\x\\a('..')` deletes `..`);\n    - a glued `<#c#>b`.\n  - P4 command-word quoting and continuation: `r\"m\" -rf $d`, `rm\"\" -rf $d`, `\\rm -rf $d`, `rm -rf /c/x/a\\<newline>$d`.\n  - P5 a command with 25k relative targets builds a 21 MB deny message (6.8 s at 100 KB).\n"
+}

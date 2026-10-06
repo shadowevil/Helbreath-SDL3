@@ -18,7 +18,7 @@ namespace hb::client
 	class asset_archives;
 
 	// The client's per-status presentation (`data/statuses.json` in `effects.hba`), keyed on
-	// status_effects.internal_name; client-side because the server has no column for it (see decisions/status-display.md).
+	// status_effects.internal_name; client-side because the server has no column for it (see decisions/status-record.md).
 
 	// Which end of the entity a status's aura sheet hangs at; authored, since the art cannot tell.
 	enum class status_aura_anchor

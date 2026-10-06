@@ -43,6 +43,9 @@ namespace hb::client
 	private:
 		// Loopback during development; a client config file arrives with the cache/login slice.
 		static constexpr std::string_view login_server_host = "127.0.0.1";
+#ifdef DEF_CLAUDE_TESTING
+		static constexpr double milliseconds_per_second = 1000.0; // request_failed's elapsed_ms
+#endif
 
 		std::optional<hb::shared::net::connection> m_connection;
 		double m_elapsed = 0.0;

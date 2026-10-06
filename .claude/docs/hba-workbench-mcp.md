@@ -76,9 +76,10 @@ this machine:
   `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
 - Endpoint `http://127.0.0.1:4000/mcp`; port + token live in `bin/publish/settings.json`
   (`IntegrationPort` / `IntegrationToken`) and are re-printed on every `--mcp` launch.
-- **The server only listens while the app is running, launched PROPERLY.** `settings.json` persists
-  `IntegrationMode: Off`, so a `--mcp` launch (which forces integration on for that run) is required each
-  time - unless you flip the mode to `Full` in the app's menu, which saves it. Close the app -> server
+- **The server only listens while the app is running, launched PROPERLY.** If `settings.json` persists
+  `IntegrationMode: Off`, a `--mcp` launch (which forces integration on for that run) is required each
+  time - unless you flip the mode to `Full` in the app's menu, which saves it (this install's
+  `settings.json` reads `Full`, 2026-10-06). Close the app -> server
   gone -> the `hba-workbench` tools stop responding.
 - Bring it up + capture the token non-interactively: launch once to open the window, then a 2nd `--mcp`
   launch with stdout redirected prints the `URL` + `Token` (single-instance forwarding).
@@ -121,10 +122,10 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 |------|------|---------|
 | `ping` | — | Health + version + current mode. |
 | `get_state` | — | **Primary "eyes":** open archives (path, dirty, count), active archive, current entry, selected frame, open windows, settings. |
-| `list_entries` | `archive?` | All entries: path, type, sizes, flags, dimensions (no decode). |
+| `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode); `includeFrames` adds every sheet's full frame table (audit a whole archive's pivots in one call). |
 | `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
 | `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). |
-| `screenshot` | `target?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. |
+| `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring; `destFile` writes the PNG(s) to disk instead of returning image blocks. |
 | `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). |
 | `close_archive` | `path` | Close by full path or base name (refuses if unsaved). |
 | `select_entry` | `path` | Show an entry in the viewer (like clicking it). |
@@ -133,8 +134,8 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `set_backdrop` | `mode` | Viewer backdrop `Dark` / `Light` / `Grey`. |
 | `get_selection` | — | Frame indices currently multi-selected on the canvas. |
 | `export_frames_json` | `destFile`, `path?` | Write a sheet's whole frame table to a JSON file (bulk-edit externally, then re-import). |
-| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?` | Open the animation preview for the current sheet. `guides` = pixel grid + anchor crosshair; `onion` = the previous frame faint underneath (shows motion + pivot drift). |
-| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`. Stepping pauses playback and reports the current frame. |
+| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?`, `trail?`, `referenceHeight?` | Open the animation preview for the current sheet. `guides` = pixel grid + anchor crosshair; `onion` = the previous frame faint underneath (shows motion + pivot drift); `trail` = every frame composited at its pivot (the whole motion path at once); `referenceHeight` = a character-scale ground line and head line that many sprite pixels above the anchor (0 = off). |
+| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`/`trail_on`/`trail_off`. Stepping pauses playback and reports the current frame. |
 | `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy (validates trailer + content hashes). Refuses if dirty unless `force`, which needs Full. |
 | `quit` | `force?` | Graceful exit — **the only sanctioned way for automation to close the app**. Refuses mid-save, and on unsaved changes unless `force` (which needs Full). |
 
@@ -153,7 +154,7 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `distribute_pivots` | `anchor`, `fromY`, `toY`, `path?`, `horizontal?`, `constantX?`, `fromX?`, `toX?`, `easing?` | Author a whole animation's motion path in one call: spread the pivots along a line, walking a chosen reference point (`centre`/`bottom`/`top`) on each frame — **not** the raw pivot. **Overwrites every pivot on the sheet** — see §5. |
 | `auto_rectangle` | `path?` | Detect frame rects from pixels (8-connected blobs, overlaps merged, reading order). Additive on an existing sheet; promotes a plain image to a sheet. |
 | `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Repack a sheet's pixels + frame table (shelf-pack or grid). |
-| `import_frames_json` | `sourceFilePath`, `path?` | Replace a whole frame table from JSON — **the bulk-edit path** (pair with `export_frames_json`). |
+| `import_frames_json` | `sourceFilePath?` or inline `frames?`, `path?` | Replace a whole frame table from a JSON file or an inline `frames` array (give one of the two) — **the bulk-edit path** (pair with `export_frames_json`). |
 | `replace_frame` | `index`, `sourceFilePath`, `path?` | Replace one frame's pixels (image must match the frame's exact w/h). |
 | `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export a single frame's pixels. |
 | `undo` / `redo` | — | Undo/redo the last edit to the entry on screen (per-entry history). |
@@ -190,7 +191,7 @@ that worked (energy_ball_3, 2026-07-25):
    `working/reference/historical/projects/assetpack/recipes/effects.json` (`{"src": "effect5_002", "id":
    "energy_ball_3"}` = `effect5.pak` sprite 2), then read its frame table: per-frame
    `sx, sy, szx, szy, pvx, pvy` at `start + 104 + i*12`, where `start` is the int at `24 + N*8` and
-   the frame count is the int at `start + 100` (`working/reference/analysis/refined/asset-formats.md` §1).
+   the frame count is the int at `start + 100` (`working/reference/analysis/refined/asset-formats.md` §B).
    Same pivot convention as ours, so those pivots are directly usable as the reference motion.
 2. **Solve it numerically, not by eye.** `export_frames_json`, then compute the pivots in a script -
    e.g. ride each frame's CENTRE up a straight line between the original's first and last centre
@@ -244,7 +245,7 @@ that worked (energy_ball_3, 2026-07-25):
   there is no need to follow it with `get_frames`.
 - **Reading a sheet's pivot state** (as of 2026-07-25: 117 unauthored / 30 authored / 1 fixed here):
   the assetpack bake **strips every pivot to 0,0** and leaves them to be hand-authored per effect
-  afterwards (`working/reference/historical/projects/assetpack/main.cpp:221-224` and the recipe's own
+  afterwards (`working/reference/historical/projects/assetpack/main.cpp:223-224` and the recipe's own
   description), so **all-zero = never authored yet** - that is the backlog, not a bug, and in practice
   an effect gets its pivots authored when it is first brought into a spell. All-`(-w/2, -h/2)` instead
   means someone centred it (a reasonable first pass, but it encodes no motion); `energy_ball_3` was

@@ -43,7 +43,7 @@ further reading.
 
 **Enforcement.** The 2026-09-28 rules are checked by a log-only Claude Code hook on every
 Write/Edit (`.claude/hooks/`, wired in `.claude/settings.json`); `.claude/hooks/RULES.md` maps each
-rule to its hook id (C1n ... C18w), or says why it needs a build-time checker instead. Hits land in
+rule to its hook id (C1n ... C21), or says why it needs a build-time checker instead. Hits land in
 `build/hooks/hits.jsonl`. Nothing blocks until the user moves an id into `ENFORCE`.
 
 ## Quick Reference

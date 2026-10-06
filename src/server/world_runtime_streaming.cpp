@@ -1,0 +1,528 @@
+#include "world_runtime.h"
+
+#include "shared/game/relationship.h"
+#include "shared/util/log.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+// The world runtime's interest and streaming: who sees what, enter / leave / move broadcasts.
+// Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	bool world_runtime::within_interest(std::int64_t map_a, int ax, int ay, std::int64_t map_b, int bx,
+	                                    int by) const
+	{
+		if (map_a == no_map_id || map_a != map_b)
+		{
+			return false;
+		}
+		return hb::shared::game::chebyshev_distance(ax, ay, bx, by) <= aoi_radius_tiles;
+	}
+
+	bool world_runtime::stream_to(client_session& observer, std::uint32_t subject_id,
+	                              std::int64_t subject_map_id, const hb::shared::game::entity& subject,
+	                              const std::string& subject_name, hb::shared::net::entity_kind kind,
+	                              int attack_delay_ms)
+	{
+		// Invisibility is a range test (spells.md 4.50 item 20): a concealed subject is simply out of range, so
+		// there is no wire flag for a modified client to ignore. Hot path: concealed_from early-outs on an empty set.
+		const bool in_range = within_interest(observer.map_id, observer.entity.tile_x(),
+		                                      observer.entity.tile_y(), subject_map_id, subject.tile_x(),
+		                                      subject.tile_y()) &&
+		                      !concealed_from(observer, subject_id, subject);
+		const bool known = known_contains(observer.known_ids, subject_id);
+		if (in_range)
+		{
+			if (known)
+			{
+				return true; // already visible - the caller may follow up with a moved
+			}
+			hb::shared::net::entity_appeared message;
+			message.kind = kind;
+			message.object_id = subject_id;
+			message.x = subject.tile_x();
+			message.y = subject.tile_y();
+			message.direction = subject.facing();
+			message.look = subject.look();           // meaningful for players
+			message.display_id = subject.display_id(); // meaningful for creatures (0 for players)
+			message.attack_delay_ms = static_cast<std::uint16_t>(attack_delay_ms); // creature swing speed (0 players)
+			message.name = subject_name;
+			// Identity for the observer's relationship(); engagement and criminal count are player-only.
+			message.faction = static_cast<std::uint8_t>(subject.get_faction());
+			message.invulnerable = subject.is_invulnerable() ? 1 : 0;
+			const auto* as_player = dynamic_cast<const hb::shared::game::player*>(&subject);
+			if (as_player != nullptr)
+			{
+				message.engagement = static_cast<std::uint8_t>(as_player->get_engagement());
+				message.criminal_count = as_player->get_criminal_count();
+			}
+			// Players carry their worn equipment; the dead flag lets an observer arriving after the kill see a corpse.
+			if (kind == hb::shared::net::entity_kind::player)
+			{
+				if (const client_session* owner = find_session(subject_id))
+				{
+					message.dead = owner->dead ? 1 : 0;
+					message.worn = build_worn(*owner);
+				}
+			}
+			else if (const npc* body = find_npc(subject_id))
+			{
+				message.dead = body->dead ? 1 : 0;
+				// Creatures send the template id, never the name: the client localizes it from its creatures cache.
+				message.creature_id = static_cast<std::uint16_t>(body->creature_id);
+				message.name.clear();
+			}
+			observer.conn.queue_message(message.serialize());
+			observer.known_ids.push_back(subject_id);
+			// The subject's live statuses follow the appearance (status effects are broadcast only on change);
+			// an empty set is skipped, since the client already assumes it.
+			const std::vector<active_status>* live = nullptr;
+			if (const client_session* owner = find_session(subject_id))
+			{
+				live = &owner->statuses;
+			}
+			else if (const npc* body = find_npc(subject_id))
+			{
+				live = &body->statuses;
+			}
+			if (live != nullptr && !live->empty())
+			{
+				observer.conn.queue_message(
+					build_status_effects(subject_id, *live, m_now_seconds).serialize());
+			}
+			if (as_player != nullptr)
+			{
+				// entity_appeared has no room for the peace/combat pose, so it follows as a full status message.
+				hb::shared::net::entity_status_changed status;
+				status.object_id = subject_id;
+				status.faction = message.faction;
+				status.engagement = message.engagement;
+				status.criminal_count = message.criminal_count;
+				status.combat_stance = as_player->is_combat_stance() ? 1 : 0;
+				status.dead = message.dead;
+				observer.conn.queue_message(status.serialize());
+			}
+			return false; // freshly appeared this call
+		}
+		if (known)
+		{
+			hb::shared::net::entity_vanished message;
+			message.object_id = subject_id;
+			observer.conn.queue_message(message.serialize());
+			std::erase(observer.known_ids, subject_id);
+		}
+		return false;
+	}
+
+	bool world_runtime::concealed_from_viewer(const hb::shared::game::combatant_identity& viewer,
+	                                          std::uint32_t viewer_id, std::uint32_t subject_id,
+	                                          const hb::shared::game::combatant_identity& subject) const
+	{
+		namespace game = hb::shared::game;
+
+		if (m_concealed_ids.empty() || viewer_id == subject_id)
+		{
+			// Nobody is hidden from themselves (restream_subject would otherwise ask it of the carrier).
+			return false;
+		}
+		if (m_concealed_ids.find(subject_id) == m_concealed_ids.end())
+		{
+			return false;
+		}
+		// The shared relationship, viewer -> subject (not symmetric), so "enemy" means what the nameplate means,
+		// criminal rule 0 included.
+		return game::compute_relationship(viewer, subject) == game::relationship::enemy;
+	}
+
+	bool world_runtime::concealed_from(const client_session& observer, std::uint32_t subject_id,
+	                                   const hb::shared::game::entity& subject) const
+	{
+		namespace game = hb::shared::game;
+
+		if (m_concealed_ids.empty())
+		{
+			return false; // the hot-path early out, before either identity is built
+		}
+		const auto* as_player = dynamic_cast<const game::player*>(&subject);
+		return concealed_from_viewer(game::identity_of_player(observer.entity), observer.entity.id(),
+		                             subject_id,
+		                             as_player != nullptr ? game::identity_of_player(*as_player)
+		                                                  : game::identity_of_creature(subject));
+	}
+
+	void world_runtime::refresh_concealment(std::uint32_t object_id,
+	                                        const std::vector<active_status>& statuses)
+	{
+		const bool now_concealed = gates_of(statuses).concealed;
+		const bool was_concealed = m_concealed_ids.find(object_id) != m_concealed_ids.end();
+		if (now_concealed == was_concealed)
+		{
+			return; // the common case by an enormous margin - every status change that is not this spell
+		}
+		if (now_concealed)
+		{
+			m_concealed_ids.insert(object_id);
+		}
+		else
+		{
+			m_concealed_ids.erase(object_id);
+		}
+		// The set is updated before the re-stream (stream_to reads it); apply and expiry share this one path.
+		restream_subject(object_id);
+		log::debug("invisibility: entity {} is now {} to its enemies", object_id,
+		           now_concealed ? "HIDDEN" : "visible");
+	}
+
+	void world_runtime::restream_subject(std::uint32_t subject_id)
+	{
+		// Reconcile every observer against the subject, player or creature (a concealed guard is legal data).
+		if (const client_session* owner = find_session(subject_id))
+		{
+			const std::int64_t map = owner->map_id;
+			const std::string name = owner->name;
+			for (client_session& observer : m_clients)
+			{
+				if (!observer.entered || observer.entity.id() == subject_id)
+				{
+					continue;
+				}
+				// Re-fetched per observer: the subject is one of the sessions this loop walks.
+				const client_session* subject = find_session(subject_id);
+				if (subject == nullptr)
+				{
+					return;
+				}
+				stream_to(observer, subject_id, map, subject->entity, name,
+				          hb::shared::net::entity_kind::player);
+			}
+			return;
+		}
+		if (npc* body = find_npc(subject_id))
+		{
+			for (client_session& observer : m_clients)
+			{
+				if (!observer.entered)
+				{
+					continue;
+				}
+				stream_to(observer, subject_id, body->map_id, body->entity, body->internal_name,
+				          hb::shared::net::entity_kind::creature, body->attack_delay_ms);
+			}
+		}
+	}
+
+	void world_runtime::broadcast_to_observers_of(std::uint32_t subject_id,
+	                                              const hb::shared::net::message& packed, bool include_subject)
+	{
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			// a session never appears in its OWN known_ids, so the subject is addressed by identity
+			const bool is_subject = observer.entity.id() == subject_id;
+			if ((is_subject && include_subject) || (!is_subject && known_contains(observer.known_ids, subject_id)))
+			{
+				observer.conn.queue_message(packed);
+			}
+		}
+	}
+
+	void world_runtime::broadcast_move(client_session& mover)
+	{
+		const std::uint32_t mover_id = mover.entity.id();
+		for (client_session& other : m_clients)
+		{
+			if (&other == &mover || !other.entered)
+			{
+				continue;
+			}
+			// the mover stepped -> other sees the step (or a fresh appearance / vanish on a range change)
+			if (stream_to(other, mover_id, mover.map_id, mover.entity, mover.name,
+			              hb::shared::net::entity_kind::player))
+			{
+				queue_entity_moved(other.conn, mover_id, mover.entity);
+			}
+			// the mover's own view of the (stationary) other player: appeared / vanished on a range change
+			stream_to(mover, other.entity.id(), other.map_id, other.entity, other.name,
+			          hb::shared::net::entity_kind::player);
+		}
+		// a step can bring sleeping creatures inside the activation radius
+		wake_creatures_near(mover, m_now_seconds);
+		// the mover's view of every npc may also change as it crosses their interest range
+		// Only its own map's creatures can enter or leave its view: a warp clears what it knew of the last map.
+		for (const std::uint32_t id : m_activity.roster_of(mover.map_id))
+		{
+			if (const npc* other = find_npc(id))
+			{
+				stream_to(mover, id, other->map_id, other->entity, other->internal_name,
+				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
+			}
+		}
+		// the mover's view of static objects, teleport tiles, and ground items also changes as it moves
+		stream_objects(mover);
+		stream_teleports(mover);
+		stream_ground_items(mover);
+		stream_ground_fields(mover);
+		// A streamed step owes observers a stop (settle_stopped_players); a corpse is never settled to a stand.
+		mover.moving_streamed = !mover.dead;
+	}
+
+	void world_runtime::broadcast_player_stopped(client_session& mover)
+	{
+		// The authoritative pose rests too (stance-aware), so a newcomer streams it in at rest.
+		mover.entity.start_rest();
+		hb::shared::net::entity_stopped message;
+		message.object_id = mover.entity.id();
+		// the mover already knows it stopped (it never predicted a further step), so this is observers only
+		broadcast_to_observers_of(mover.entity.id(), message.serialize(), false);
+	}
+
+	void world_runtime::settle_stopped_players(double now)
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || !session.moving_streamed ||
+			    now < session.settled_at_seconds + player_stop_grace_seconds)
+			{
+				continue;
+			}
+			session.moving_streamed = false;
+			if (session.dead)
+			{
+				continue; // a corpse holds its dying pose - never settle it back to a stand
+			}
+			broadcast_player_stopped(session);
+		}
+	}
+
+	void world_runtime::broadcast_npc_move(npc& subject)
+	{
+		const std::uint32_t subject_id = subject.entity.id();
+		for (client_session& observer : m_clients)
+		{
+			if (!observer.entered)
+			{
+				continue;
+			}
+			if (stream_to(observer, subject_id, subject.map_id, subject.entity, subject.internal_name,
+			              hb::shared::net::entity_kind::creature, subject.attack_delay_ms))
+			{
+				queue_entity_moved(observer.conn, subject_id, subject.entity);
+			}
+		}
+	}
+
+	void world_runtime::broadcast_npc_stopped(npc& subject)
+	{
+		// The authoritative pose rests too, so a newcomer streams it in at rest.
+		subject.entity.start_rest();
+		hb::shared::net::entity_stopped message;
+		message.object_id = subject.entity.id();
+		broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+	}
+
+	void world_runtime::announce_enter(client_session& newcomer)
+	{
+		for (client_session& other : m_clients)
+		{
+			if (&other == &newcomer || !other.entered)
+			{
+				continue;
+			}
+			stream_to(newcomer, other.entity.id(), other.map_id, other.entity, other.name,
+			          hb::shared::net::entity_kind::player);
+			stream_to(other, newcomer.entity.id(), newcomer.map_id, newcomer.entity, newcomer.name,
+			          hb::shared::net::entity_kind::player);
+		}
+		// an arrival wakes what it lands near, before it is shown anything
+		wake_creatures_near(newcomer, m_now_seconds);
+		for (const std::uint32_t id : m_activity.roster_of(newcomer.map_id))
+		{
+			if (const npc* other = find_npc(id))
+			{
+				stream_to(newcomer, id, other->map_id, other->entity, other->internal_name,
+				          hb::shared::net::entity_kind::creature, other->attack_delay_ms);
+			}
+		}
+		stream_objects(newcomer);
+		stream_teleports(newcomer);
+		stream_ground_items(newcomer);
+		stream_ground_fields(newcomer);
+#ifdef DEF_CLAUDE_TESTING
+		stream_creature_spawns(newcomer);
+#endif
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void world_runtime::stream_creature_spawns(client_session& observer)
+	{
+		// Debug: a one-shot dump of the map's spawn regions for the client's spawn-tint overlay.
+		for (const creature_spawn_def& spawn : m_creatures.spawns())
+		{
+			if (spawn.map_id != observer.map_id)
+			{
+				continue;
+			}
+			hb::shared::net::creature_spawn_region message;
+			message.anchor_x = static_cast<std::int16_t>(spawn.point_x);
+			message.anchor_y = static_cast<std::int16_t>(spawn.point_y);
+			message.rect_x = static_cast<std::int16_t>(spawn.range_width > 0 ? spawn.range_x : spawn.point_x);
+			message.rect_y = static_cast<std::int16_t>(spawn.range_height > 0 ? spawn.range_y : spawn.point_y);
+			message.rect_w = static_cast<std::int16_t>(spawn.range_width > 0 ? spawn.range_width : 1);
+			message.rect_h = static_cast<std::int16_t>(spawn.range_height > 0 ? spawn.range_height : 1);
+			observer.conn.queue_message(message.serialize());
+		}
+	}
+#endif
+
+	void world_runtime::stream_objects(client_session& observer)
+	{
+		std::vector<map_object_instance> in_range;
+		m_maps.objects_streamed_to(observer.map_id, observer.entity.tile_x(), observer.entity.tile_y(), in_range);
+
+		// appeared: in range now, not yet known
+		std::unordered_set<std::uint32_t> in_range_ids;
+		in_range_ids.reserve(in_range.size());
+		for (const map_object_instance& object : in_range)
+		{
+			in_range_ids.insert(object.object_id);
+			if (known_contains(observer.known_object_ids, object.object_id))
+			{
+				continue;
+			}
+			hb::shared::net::object_appeared message;
+			message.object_id = object.object_id;
+			message.display_id = object.display_id;
+			message.x = static_cast<std::int16_t>(object.x);
+			message.y = static_cast<std::int16_t>(object.y);
+			message.gameobject_id = static_cast<std::uint32_t>(object.gameobject_id);
+			observer.conn.queue_message(message.serialize());
+			observer.known_object_ids.push_back(object.object_id);
+		}
+
+		// vanished: known but no longer in range (swap-erase; order does not matter)
+		for (std::size_t i = 0; i < observer.known_object_ids.size();)
+		{
+			const std::uint32_t id = observer.known_object_ids[i];
+			if (in_range_ids.contains(id))
+			{
+				++i;
+				continue;
+			}
+			hb::shared::net::object_vanished message;
+			message.object_id = id;
+			observer.conn.queue_message(message.serialize());
+			observer.known_object_ids[i] = observer.known_object_ids.back();
+			observer.known_object_ids.pop_back();
+		}
+	}
+
+	void world_runtime::stream_teleports(client_session& observer)
+	{
+		std::vector<map_teleport> in_range;
+		m_maps.teleports_in_interest(observer.map_id, observer.entity.tile_x(), observer.entity.tile_y(),
+		                             object_aoi_radius_tiles, in_range);
+
+		// appeared: in range now, not yet known. Teleport tiles are keyed by their packed tile.
+		std::unordered_set<std::uint32_t> in_range_keys;
+		in_range_keys.reserve(in_range.size());
+		for (const map_teleport& teleport : in_range)
+		{
+			const std::uint32_t key = pack_tile_key(teleport.x, teleport.y);
+			in_range_keys.insert(key);
+			if (known_contains(observer.known_teleport_tiles, key))
+			{
+				continue;
+			}
+			hb::shared::net::teleport_tile_appeared message;
+			message.x = static_cast<std::int16_t>(teleport.x);
+			message.y = static_cast<std::int16_t>(teleport.y);
+			observer.conn.queue_message(message.serialize());
+			observer.known_teleport_tiles.push_back(key);
+		}
+
+		// vanished: known but no longer in range (swap-erase; order does not matter)
+		for (std::size_t i = 0; i < observer.known_teleport_tiles.size();)
+		{
+			const std::uint32_t key = observer.known_teleport_tiles[i];
+			if (in_range_keys.contains(key))
+			{
+				++i;
+				continue;
+			}
+			hb::shared::net::teleport_tile_vanished message;
+			message.x = static_cast<std::int16_t>((key >> tile_key_shift) & tile_key_low_mask);
+			message.y = static_cast<std::int16_t>(key & tile_key_low_mask);
+			observer.conn.queue_message(message.serialize());
+			observer.known_teleport_tiles[i] = observer.known_teleport_tiles.back();
+			observer.known_teleport_tiles.pop_back();
+		}
+	}
+
+	void world_runtime::announce_leave(const client_session& leaver)
+	{
+		const std::uint32_t leaver_id = leaver.entity.id();
+		// A leaver is gone, not concealed: the set only ever holds live concealed entities (hygiene).
+		m_concealed_ids.erase(leaver_id);
+		for (client_session& other : m_clients)
+		{
+			if (&other == &leaver || !other.entered || !known_contains(other.known_ids, leaver_id))
+			{
+				continue;
+			}
+			hb::shared::net::entity_vanished message;
+			message.object_id = leaver_id;
+			other.conn.queue_message(message.serialize());
+			std::erase(other.known_ids, leaver_id);
+		}
+	}
+
+	void world_runtime::broadcast_equipment_change(client_session& player)
+	{
+		hb::shared::net::entity_equipment_updated message;
+		message.object_id = player.entity.id();
+		message.worn = build_worn(player);
+		// Observers only: the changer gets the authoritative inventory_update instead.
+		broadcast_to_observers_of(player.entity.id(), message.serialize(), false);
+	}
+
+	void world_runtime::broadcast_entity_hp(client_session& subject)
+	{
+		hb::shared::net::entity_hp hp;
+		hp.object_id = subject.entity.id();
+		hp.hp = subject.current_hp;
+		hp.max_hp = subject.max_hp;
+		// Observers need it to read a fight: a damage number says what was taken, never what is left.
+		broadcast_to_observers_of(subject.entity.id(), hp.serialize(), true);
+	}
+
+	void world_runtime::broadcast_status(const client_session& subject)
+	{
+		hb::shared::net::entity_status_changed status;
+		status.object_id = subject.entity.id();
+		status.faction = static_cast<std::uint8_t>(subject.entity.get_faction());
+		status.engagement = static_cast<std::uint8_t>(subject.entity.get_engagement());
+		status.criminal_count = subject.entity.get_criminal_count();
+		status.combat_stance = subject.entity.is_combat_stance() ? 1 : 0;
+		status.dead = subject.dead ? 1 : 0;
+		// The subject receives it too, or its own relationship verdicts go stale from world entry onward.
+		broadcast_to_observers_of(subject.entity.id(), status.serialize(), true);
+	}
+
+	void world_runtime::broadcast_facing(const client_session& subject)
+	{
+		hb::shared::net::entity_facing_changed message;
+		message.object_id = subject.entity.id();
+		message.direction = subject.entity.facing();
+		// Observers only: the turner already drew its turn, and a refusal is silent since facing gates no mechanic.
+		broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+	}
+} // namespace hb::server

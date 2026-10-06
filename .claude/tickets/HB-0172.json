@@ -1,17 +1,16 @@
 {
   "id": "HB-0172",
   "summary": "Delete guard W2 misreads a single-quoted $ as a variable",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "tooling",
-    "bug"
+    "tooling"
   ],
   "author": "pm",
   "created": "2026-09-30T13:57:11Z",
-  "updated": "2026-09-30T13:57:11Z",
+  "updated": "2026-10-06T15:15:57Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +18,5 @@
     ],
     "tickets": []
   },
-  "body": "The delete guard (hook rule **W2**) treats a `$` inside a **single-quoted** PowerShell literal as a variable and refuses the delete. Hit 2026-09-30:\n\n```\nRemove-Item -LiteralPath 'C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\Helbreath\\bin\\server\\data$d.db'\n-> W2: a variable or command substitution\n```\n\nIn PowerShell a single-quoted string never expands, so this target is fully literal. The only way through was a final-segment wildcard (`data?d.db`), which is looser than the literal the rule exists to require.\n\n**Done when:** W2 treats a single-quoted PowerShell string, and `-LiteralPath`, as literal (Bash single quotes likewise). Add self-test cases for both, and the change goes through the hook review step.\n"
+  "body": "The delete guard (hook rule **W2**) treats a `$` inside a **single-quoted** PowerShell literal as a variable and refuses the delete. Hit 2026-09-30:\n\n```\nRemove-Item -LiteralPath 'C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\Helbreath\\bin\\server\\data$d.db'\n-> W2: a variable or command substitution\n```\n\nIn PowerShell a single-quoted string never expands, so this target is fully literal. The only way through was a final-segment wildcard (`data?d.db`), which is looser than the literal the rule exists to require.\n\n**Done when:** W2 treats a single-quoted PowerShell string, and `-LiteralPath`, as literal (Bash single quotes likewise). Add self-test cases for both, and the change goes through the hook review step.\n\n- 2026-10-06: installed into .claude/hooks (6 files: RULES.md, hooklib/output.py, hooklib/selftest.py, hooklib/shell.py, rules/delete/w2_literal_delete_paths.py, rules/write/a1_sharp_scaling.py) after two read-only reviews (PASS WITH NITS both times; round-1 nits closed: colon glue, escaped double quote, smart quotes, RULES text). Replay over 234,661 real commands: W2 drops exactly 1 hit (the HB-0172 command), adds 0; W3 and A1 identical. excerpt(): 4,000 excerpts of a 203 KB line 5.58 s -> 0.02 s. Live self-test 1251 cases, 1 failure = the known flaky A1 timing case (HB-0371). Residual round-2 nit (bash $'a\\' '...$d' /z' desync, harmless) goes to the next hook round. Closed.\n"
 }

@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <fstream>
 #include <limits>
 #include <string_view>
 #include <system_error>
@@ -695,6 +694,14 @@ namespace hb::server
 			const nlohmann::json* current = config::key_table::value_at(running, spec.path);
 			const std::string current_text = current != nullptr ? value_text(*current) : value_text(nlohmann::json{});
 			const std::string after_text = value_text(change.after);
+			// The file moved but the server already runs this value (a refused or restart-only edit taken back):
+			// nothing changes, so no "X -> X" line and no applied key (HB-0318).
+			if (current != nullptr && *current == change.after)
+			{
+				plan.lines.push_back(std::format("config: {}: back to {}, the value the server is running", spec.path,
+				                                 current_text));
+				continue;
+			}
 			if (spec.path == points_per_level_path)
 			{
 				plan.warnings.push_back(std::format(
@@ -728,12 +735,7 @@ namespace hb::server
 				                                 config::key_table::reload_tag(spec)));
 				config::key_table::set_value(plan.running, spec.path, change.after);
 				plan.changed = true;
-				continue;
-			}
-			if (current != nullptr && *current == change.after)
-			{
-				plan.lines.push_back(std::format("config: {}: back to {}, the value the server is running", spec.path,
-				                                 current_text));
+				++plan.applied;
 				continue;
 			}
 			plan.warnings.push_back(std::format("config: {}: {} -> {} {} - NOT applied, the server keeps {}", spec.path,
@@ -812,7 +814,7 @@ namespace hb::server
 		{
 			return std::nullopt;
 		}
-		log::info("config reload: {} key(s) applied", plan.lines.size());
+		log::info("config reload: {} key(s) applied", plan.applied);
 		m_running = std::move(plan.running);
 		return build_world_config(m_running);
 	}
@@ -1034,7 +1036,8 @@ namespace hb::server
 		          says(restart.warnings, "NOT applied") && restart.running == defaults,
 		      "config reload: a restart key that changed is named as needing a restart and is not applied");
 		const reload_plan restored = plan_reload(defaults, port_moved, defaults, held);
-		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to"),
+		check(!restored.changed && restored.warnings.empty() && says(restored.lines, "back to") &&
+		          restored.applied == 0,
 		      "config reload: a restart key put back is reported once, as back to the running value");
 		// HB-0311: a key the client mirrors is live; the runtime pushes it after the swap.
 		constexpr int new_swing_ms = 500;
@@ -1085,6 +1088,20 @@ namespace hb::server
 		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
 		          priced_config.shop.repair_rate_per_mille == quarter_rate,
 		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
+		// HB-0318: a refused cap taken back out of the file (seen holds the refused value, the file the running one)
+		// moves nothing: no "200 -> 200" line, nothing counted as applied, nothing to push.
+		const nlohmann::json refused_seen = with(stat_cap_per_path, low_cap);
+		const reload_plan taken_back = plan_reload(defaults, refused_seen, defaults, held);
+		check(!taken_back.changed && taken_back.applied == 0 && taken_back.warnings.empty() &&
+		          taken_back.lines.size() == 1 && says(taken_back.lines, "back to 200") &&
+		          !says(taken_back.lines, "->") && taken_back.running == defaults,
+		      "config reload: a refused key taken back logs no X -> X change and counts no applied key");
+		nlohmann::json back_and_moved = defaults;
+		hb::shared::config::key_table::set_value(back_and_moved, "combat.dash_flat_bonus", new_dash);
+		const reload_plan back_with_live = plan_reload(defaults, refused_seen, back_and_moved, held);
+		check(back_with_live.changed && back_with_live.applied == 1 && back_with_live.lines.size() == 2,
+		      "config reload: with a real change beside a taken-back key, exactly the real one is counted applied");
+
 		// a refused cap does not stop the rest of the same save
 		nlohmann::json mixed = with(stat_cap_per_path, low_cap);
 		hb::shared::config::key_table::set_value(mixed, "combat.dash_flat_bonus", new_dash);
@@ -1100,11 +1117,7 @@ namespace hb::server
 		std::filesystem::create_directories(scratch_dir, code);
 		const std::filesystem::path base_file = scratch_dir / "world_config_self_test.json";
 		const std::filesystem::path local_file = hb::shared::config::local_override_of(base_file);
-		const auto put = [](const std::filesystem::path& file, std::string_view text)
-		{
-			std::ofstream out(file, std::ios::binary | std::ios::trunc);
-			out << text;
-		};
+		using hb::shared::util::write_test_file;
 		const auto settle = [](config_reloader& reloader, const held_maxima& maxima)
 		{
 			// a change is acted on at the second poll that sees the same stamp
@@ -1126,18 +1139,19 @@ namespace hb::server
 			config_reloader reloader(base_file, local_file, *booted);
 			check(!reloader.poll(held).has_value() && !reloader.poll(held).has_value(),
 			      "config reload: nothing happens while the files hold still");
-			put(local_file, "{\n  // a tuning session\n  \"creatures\": { \"damage_factor\": 2.0 },\n  \"port\": 12999\n}\n");
+			write_test_file(local_file,
+			                "{\n  // a tuning session\n  \"creatures\": { \"damage_factor\": 2.0 },\n  \"port\": 12999\n}\n");
 			const bool waits = !reloader.poll(held).has_value();
 			const std::optional<world_config> doubled = reloader.poll(held);
 			check(waits && doubled.has_value() && doubled->creatures.damage_factor == 2.0 &&
 			          doubled->combat == seeded.combat,
 			      "config reload: an override saved beside the base file is applied one poll after it stops moving, the "
 			      "restart key in it left alone");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0 \n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0 \n");
 			const std::optional<world_config> broken = settle(reloader, held);
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": \"3.0\" } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": \"3.0\" } }\n");
 			const std::optional<world_config> mistyped = settle(reloader, held);
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": -3.0 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": -3.0 } }\n");
 			const std::optional<world_config> out_of_range = settle(reloader, held);
 			check(!broken.has_value() && !mistyped.has_value() && !out_of_range.has_value(),
 			      "config reload: a syntax error, a wrong type and an out-of-range value are each refused whole");
@@ -1145,7 +1159,7 @@ namespace hb::server
 			static log_capture refused_log;
 			refused_log.lines.clear();
 			hb::log::set_observer(&log_capture::on_line, &refused_log);
-			put(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damge_factor\": 1.0, \"damage_factor\": -3.0 } }\n");
 			const std::optional<world_config> typo_refused = settle(reloader, held);
 			hb::log::set_observer(nullptr, nullptr);
 			const auto position_of = [](const std::vector<std::string>& lines, std::string_view text)
@@ -1158,11 +1172,11 @@ namespace hb::server
 			const std::size_t refused_at = position_of(refused_log.lines, "config reload REFUSED");
 			check(!typo_refused.has_value() && warned_at < refused_log.lines.size() && warned_at < refused_at,
 			      "config reload: an unknown key is warned about in a refused save, ahead of the refusal");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
 			const std::optional<world_config> fixed = settle(reloader, held);
 			check(fixed.has_value() && fixed->creatures.damage_factor == 3.0 && fixed->creatures.wander_stay_chance == 0.5,
 			      "config reload: the fixed file is applied, from the value that was kept while it was refused");
-			put(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
+			write_test_file(local_file, "{\n  \"creatures\": { \"damage_factor\": 3.0, \"wander_stay_chance\": 0.5 } }\n");
 			check(!settle(reloader, held).has_value(), "config reload: saving the same content again applies nothing");
 			std::filesystem::remove(local_file, code);
 			const std::optional<world_config> removed = settle(reloader, held);
@@ -1170,7 +1184,7 @@ namespace hb::server
 			      "config reload: removing the override puts every key back to the base file's value");
 		}
 		// A bad file at boot is refused, never replaced by defaults.
-		put(local_file, "{ \"creatures\": { \"damage_factor\": } }");
+		write_test_file(local_file, "{ \"creatures\": { \"damage_factor\": } }");
 		check(!hb::shared::config::load_at_boot(table, base_file, local_file, world_config_header()).has_value(),
 		      "config boot: a syntax error in either file refuses the boot (the two REFUSED lines above are this check)");
 		std::filesystem::remove(base_file, code);

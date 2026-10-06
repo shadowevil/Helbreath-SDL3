@@ -106,6 +106,8 @@ namespace hb::server
 				return reports(build.shops, serving.shops);
 			case content_group::spell_shops:
 				return reports(build.spell_shops, serving.spell_shops);
+			case content_group::gameobjects:
+				return reports(build.gameobjects, serving.maps.gameobjects());
 			}
 			return {};
 		}
@@ -128,6 +130,8 @@ namespace hb::server
 			return "shops";
 		case content_group::spell_shops:
 			return "spell shops";
+		case content_group::gameobjects:
+			return "game objects";
 		}
 		return "unknown";
 	}
@@ -151,6 +155,10 @@ namespace hb::server
 				{"npc_offerings", {}}, {"npc_greetings", {}}, {"npc_talk_nodes", {}}, {"npc_talk_choices", {}}},
 			std::vector<table_read>{{"shops", {}}, {"shop_items", {}}},
 			std::vector<table_read>{{"spell_shops", {}}, {"spell_shop_spells", {}}},
+			std::vector<table_read>{{"gameobjects", {"id", "display_id", "category"}},
+		                            {"gameobject_use_rules", {}},
+		                            {"gameobject_dialog", {}},
+		                            {"gameobject_footprints", {}}},
 		};
 		return tables[content_group_index(group)];
 	}
@@ -217,6 +225,9 @@ namespace hb::server
 			}
 			break;
 		}
+		case content_group::gameobjects:
+			load_fresh(world, build.gameobjects, failure);
+			break;
 		}
 	}
 
@@ -287,6 +298,8 @@ namespace hb::server
 		case content_group::shops:
 		case content_group::spell_shops:
 			return {}; // a client gets a shop by packet when it opens one
+		case content_group::gameobjects:
+			return {}; // resources 7 and 8 are supplied from the applied catalog, never rebuilt from the tables
 		}
 		return {};
 	}
@@ -313,6 +326,10 @@ namespace hb::server
 		{
 			return std::format("the new rows carry a fault the serving ones do not: {}", *fault);
 		}
+		if (group == content_group::gameobjects)
+		{
+			return serving.maps.catalog_refusal(*build.gameobjects);
+		}
 		return {};
 	}
 
@@ -337,6 +354,10 @@ namespace hb::server
 			break;
 		case content_group::spell_shops:
 			serving.spell_shops = std::move(*build.spell_shops);
+			break;
+		case content_group::gameobjects:
+			// the maps re-apply it at once; the swapped hook brings the runtime's region maps and streams after it
+			static_cast<void>(serving.maps.replace_gameobjects(std::move(*build.gameobjects)));
 			break;
 		}
 		serving.fingerprints[content_group_index(group)] = build.groups[content_group_index(group)].fingerprint;

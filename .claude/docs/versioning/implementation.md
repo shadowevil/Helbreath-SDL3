@@ -97,12 +97,11 @@ The menu footer matters specifically because the window title is invisible in fu
 [`version_display.md`](version_display.md) requires a DEV or TEST build to expose its environment
 so it cannot be mistaken for production.
 
-**Both footers anchor to the WINDOW, not the 4:3 view.** The loading screen gets this for free -
-it sets `fills_ui()` true, so `ui_width()` spans the window. The main menu keeps the classic
-centred view, so its footer draws inside a `begin_overlay()` scope at output-pixel coordinates,
-with the run scaled by `logical_scale()` to come out the size it would have had in the view. On a
-widescreen window the menu view is pillarboxed; a stamp pinned inside it would float in from the
-true edge. Do not "simplify" this back to logical coordinates
+**Both footers anchor to the WINDOW, not the 4:3 view.** Both are one draw, `draw_version_stamp`
+(`src/client/version_stamp.h`, [`version_display.md`](version_display.md)), which draws inside a
+`begin_overlay()` scope at output-pixel coordinates, its margin scaled by `logical_scale()`. The main
+menu keeps the classic centred view, which is pillarboxed on a widescreen window; a stamp pinned inside
+it would float in from the true edge. Do not "simplify" this back to logical coordinates
 (`coding_standards.md` section 15).
 
 One trap when checking this: the agent bridge's screenshot is `SDL_RenderReadPixels` with logical
@@ -123,7 +122,7 @@ sit beside the release and the Build ID:
 | Identity | Where it lives | What it answers |
 |---|---|---|
 | **Model fingerprint** | `__schemata_meta` in each schema; computed from `src/schema/models/` | which model the schema was last aligned to |
-| **Migration `content_hash`** | `__schemata_migrations`, per data migration: a hash of the file's raw bytes (`content_checksum`, `src/schema/data_migrations.cpp`) | whether an applied migration was edited - it is refused, fatally |
+| **Migration `content_hash`** | `__schemata_migrations`, per data migration: a hash of the file's raw bytes (Schemata's `Migration::content_hash`, FNV-1a 64, set up by `collect_data_migrations` in `src/schema/data_migrations.cpp`) | whether an applied migration was edited - it is refused, fatally |
 | **`hb_schema` library hash** | `build/generated/<Configuration>/hb_schema/hb_schema_hash.h` (one per configuration), from `hash_library.py` in `hb_schema.vcxproj`'s post-build step | whether the login and world servers were built from the same schema code |
 
 - The library hash is compiled into both servers (`schema_identity.cpp`) and compared over the
@@ -139,12 +138,12 @@ sit beside the release and the Build ID:
 
 The three components are versioned separately
 ([`release_versioning.md`](release_versioning.md)), and each is one line in
-`src/shared/util/version.h`:
+`src/shared/util/version.h` (values as of 2026-10-06):
 
 ```cpp
-inline constexpr release client_release{0, 0, 1, version_maturity::alpha};
-inline constexpr release server_release{0, 0, 1, version_maturity::alpha};
-inline constexpr release sql_release{0, 0, 1, version_maturity::alpha};
+inline constexpr release client_release{0, 3, 1, version_maturity::alpha};
+inline constexpr release server_release{0, 2, 2, version_maturity::alpha};
+inline constexpr release sql_release{0, 1, 2, version_maturity::alpha};
 ```
 
 Edit them by hand. Nothing else derives from them, nothing increments them automatically, and
@@ -158,7 +157,7 @@ SQL component's version string (release plus Build ID) as `applied_by` in `__sch
 
 The Build ID half is not per-component - see [`build_id.md`](build_id.md).
 
-**Note on the current value.** The project carried `0.1.0` with a non-standard `-dev` suffix before
+**Note on the starting value.** The project carried `0.1.0` with a non-standard `-dev` suffix before
 this standard landed. `dev` is a *channel* under the new scheme, not a maturity, so the suffix
 became `-alpha`, and the release itself was reset by hand to the standard's starting point,
 `0.0.1-alpha` (see [`versioning_standards.md`](versioning_standards.md), Starting Point). The

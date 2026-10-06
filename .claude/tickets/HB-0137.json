@@ -1,17 +1,18 @@
 {
   "id": "HB-0137",
   "summary": "Consuming from a stack resets its usage_count to 0 - intended?",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [
     "server",
-    "game"
+    "game",
+    "bug"
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T04:48:57Z",
+  "updated": "2026-10-05T13:10:51Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +20,5 @@
     ],
     "tickets": []
   },
-  "body": "From `cleanup_backlog.md` 5h (P4 live test, 2026-09-29): consuming from a stack resets its `usage_count` to 0 (seeded\n1 -> 0 on the first use).\n\n### Current code\n`consume_item_usage` (`world_runtime.cpp:2673-2698`) writes `usage_count = 0` when a unit is spent from a stack; the\ncomment at `:2675` calls it harmless while every consumable has `max_usage` 1. Decide the intent; make it right for a\nfuture multi-use consumable.\n"
+  "body": "From `cleanup_backlog.md` 5h (P4 live test, 2026-09-29): consuming from a stack resets its `usage_count` to 0 (seeded\n1 -> 0 on the first use).\n\n### Current code\n`consume_item_usage` (`world_runtime.cpp:2673-2698`) writes `usage_count = 0` when a unit is spent from a stack; the\ncomment at `:2675` calls it harmless while every consumable has `max_usage` 1. Decide the intent; make it right for a\nfuture multi-use consumable.\n\nClosed 2026-10-05 as working as intended (PM explanation to the user, recommendation accepted). A stack shares one usage_count for its current unit. consume_item_usage (world_runtime.cpp:3015) adds one per use until max_usage spends the unit; then quantity drops by one and the count resets to 0, so the next unit starts fresh. The reported 1 -> 0 was a seeded count on a max_usage-1 item being spent, which is correct. Every consumable is max_usage 1 today.\nKnown gap for when a multi-use consumable is added (not filed, per the critical-only rule): the count lives in the session and is not carried through drop/pickup (comment at :3019), so a half-used item dropped and picked up regains its uses.\n"
 }

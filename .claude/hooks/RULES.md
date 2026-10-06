@@ -15,20 +15,22 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
       shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write
       agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
       replay.py           offline: the same rule modules over recorded transcripts
-      hooklib/            output.py      hit log (build/hooks/hits.jsonl) and the deny JSON
+      hooklib/            output.py      hit log (build/hooks/hits.jsonl), the deny JSON, excerpt() (HB-0353, below)
                           policy.py      ENFORCE
                           paths.py       project root, allow-list, MSYS/8.3/junction resolution
                           shell.py       command segmentation, tokenizing, every delete's targets
                           cpp_source.py  C++ lexer, Source, the rule registry, evaluate()
                           py_source.py   Python lexer-light helpers: masking, call arguments (A1)
+                          waiver.py      the one waiver parser, its WAIVER_COMMENT_LINES and its own self-test: P1 popup-ok, P2 centre-ok, A1 scale-ok (sect. 28-30)
                           runner.py      the PreToolUse flow every entry point shares
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
-                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); cpp/ - one module per
+                          A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
+                          P2m, P2p, P2o); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
-      rules/execute/      w1_dev_servers.py (W1)
+      rules/execute/      w1_dev_servers.py (W1); g1_working_untracked.py (G1)
       rules/dispatch/     w5_agent_spawns_agent.py (W5)
 
 | sect. | ids | module |
@@ -55,6 +57,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 27 | S1q, S1n | `rules/write/s1_schemata_gap.py` |
 | 28 | A1c, A1b, A1d | `rules/write/a1_sharp_scaling.py` |
 | 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
+| 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
+| 31 | G1 | `rules/execute/g1_working_untracked.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -90,11 +94,31 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   rule module's own cases and checks, then the few that span modules (every message ASCII, `ENFORCE`
   holds only the user's ids, one call's C++ and W3 denies merged). 607 cases, 0 failures (2026-09-29); 789 with
   sect. 28's A1 module (182 cases), 0 failures (2026-10-03); 845 with sect. 29's P1 module (56 cases), 0 failures
-  (2026-10-03);
+  (2026-10-03); 948 with sect. 30's P2 module (103 cases), 0 failures (2026-10-05); 997 with the shared waiver parser's cases (+49: P1 17, A1 23, P2 9),
+  0 failures (2026-10-05); 1072 with the review lows (+75: the waiver module's own 43, A1 22, P1 6, P2 4), 0 failures (2026-10-05);
+  1251 with HB-0172 and HB-0353 (+179: the excerpt module's 105, W2's single-quote and quote-trust cases 73, A1's many-hits timing 1), 0 failures (2026-10-06; 1220 before the review fixes);
+  1365 with sect. 31's G1 module (+114), then 1391 with the round-2 quote fixes (+26: W2's 10 Bash and 4 PowerShell
+  cases, 9 `single_quotes_trusted` assertions, 3 timing shapes), 0 failures except HB-0371 (the A1 timing case
+  `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, takes 1.8-3.0 s on this machine and fails
+  intermittently on the unmodified live hooks too);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d` and `--show P1k`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
+- **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
+  the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
+  normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
+  of 3,000-4,000 `python -c` scripts) was quadratic: 4,000 hits on a 212 KB line took about 4-5 s, near the
+  10 s hook timeout (which fails open). It now normalises only a slice of the first `EXCERPT_MAX *
+  EXCERPT_SLICE_FACTOR` (4) raw characters, doubling the slice (up to `EXCERPT_SCAN_MAX`, 64 x `EXCERPT_MAX`) only
+  while it holds fewer than `EXCERPT_MAX` normalised characters. The normalised slice is always a prefix of the
+  normalised whole, so the text is identical to the old result for every string except one whose first
+  `EXCERPT_SCAN_MAX` (10,240) raw characters are almost all whitespace. Self-test (`output.run_self_test`, 105
+  cases): 102 strings (empty, blank, runs, the slice edge inside a whitespace run, exactly 160, 640 and 641
+  characters, whitespace-heavy up to the scan bound, 60 seeded random) compared with the whole-string result, a
+  collapse check, a cap check, and 4,000 excerpts of a 203 KB line inside 0.5 s (the old version: about 3 s);
+  `a1_sharp_scaling.run_self_test` adds the same shape end to end, 4,000 A1 hits on a 212 KB line inside 2 s
+  (old: about 4-5 s, now about 0.3-0.4 s).
 - Hits are appended to `build/hooks/hits.jsonl`, resolved from `hooklib/output.py`'s own location, so a
   copy of the tree elsewhere logs under its own grandparent, never here. The file rotates to `.1` at
   5 MB.
@@ -431,6 +455,64 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   also a violation. `-Path`/`-LiteralPath`/positional/multiple targets are all checked; PowerShell
   flags that take a non-path value (`-ErrorAction`, `-Filter`, `-Include`, `-Exclude`, ...) are
   recognised so their value is not misread as a target.
+- **Single quotes are literal** (HB-0172, 2026-10-06). A target wrapped wholly in single quotes (`'...'`) is
+  literal in Bash and in PowerShell alike, so a `$`, `${`, `$(` or backtick inside it is a plain character and
+  no longer "a variable or command substitution": `Remove-Item -LiteralPath '...\bin\server\data$d.db'`
+  (refused on 2026-09-30, the only way through was a final-segment wildcard) is allowed. Double-quoted and
+  unquoted words still expand and still fire. `shell_tokens_q` returns each word as a `Token(text,
+  single_quoted)`; `shell_tokens` is the same list as plain strings. Only a word that is wholly `'...'` counts:
+  shlex ends a quoted word at its closing quote, so `'a'$b` is two words (`'a'`, `$b`, which fires) and a quote
+  glued mid-word (`a'$b'`) is not a single-quoted word (it still fires, the safe direction). Everything else
+  still applies to a single-quoted target: it must still be absolute (`'$HOME/x'` is a literal RELATIVE path and
+  fires), `~` and `%VAR%` still fire (PowerShell resolves `~` even quoted), and a wildcard is judged as before
+  (`-Path` globs whether quoted or not).
+- **When a `'...'` word is NOT trusted** (HB-0172 review, 2026-10-06; each is a way shlex and the shell read the
+  quotes differently, so the word is judged as if unquoted - the safe direction, it can only fire more).
+  `hooklib.shell.is_single_quoted_word` / `single_quotes_trusted`:
+  (1) the colon form: `-Path:'C:\a'$d''` is ONE shlex word that starts and ends with a quote, but `$d` sits
+  outside them. A colon value counts as single-quoted only when it is one `'...'` string with no inner `'`
+  (the same inner-quote test guards every word);
+  (2) an escaped double quote: `rm -rf "/c/a\" '/c/$d' /c/b\""` - inside "..." bash treats `\"` as an escape and
+  stays in the string (so `$d` expands), while shlex (non-posix) ends the string at it and then reads
+  `'/c/$d'` as a single-quoted word. A segment containing `\"` (bash) or a backtick-escaped double quote
+  (PowerShell, `` `" ``) trusts no single-quoted word. For PowerShell this is defense in depth: the backtick
+  stays in the string's own word and already trips the variable check. The check is per segment, so a `\"` in
+  another `;`-separated command changes nothing;
+  (3) PowerShell smart quotes: PowerShell ends a `'...'` string at U+2018, U+2019, U+201A and U+201B and reads
+  U+201C, U+201D and U+201E as double quotes (a "..." string, where a `'$d'` expands); shlex knows neither. A
+  PowerShell segment holding any of the seven trusts no single-quoted word (wider than the token alone: a smart
+  double quote elsewhere in the segment can make a `'$d'` word part of an expanding string). Bash has no such
+  quotes, so a Bash word is unaffected. The source writes them as `\u` escapes (ASCII only);
+  (4) a string opened in the middle of a word, and Bash's ANSI-C and locale strings (review round 2, 2026-10-06).
+  shlex opens a quote only at the START of a word; both shells also open one mid-word, and `$'...'` is a quoted
+  string shlex does not see begin. In `rm /c/x/$'a\' '/c/x/$d' /z'` a `\'` is an escape inside `$'...'`, so Bash
+  reads the `'` after the space as the string's end and `$d` as bare, one word that expands `$d`, while shlex ends
+  the string at the `\'` and sees `'/c/x/$d'` as a single-quoted word. The same without any escape: Bash
+  `/c/x/"a '/c/x/$d' /z"` and PowerShell `C:\x\"a 'C:\x\$d' C:\z"` are one word each that expands `$d` (checked in
+  Git Bash and in PowerShell 5.1). Two checks, both in `single_quotes_trusted`: `BASH_QUOTE_ESCAPE` (a `\"`, `\'`,
+  `$'` or `$"` in a Bash segment) and `quotes_in_step`, one pass that reads the segment's quotes as shlex does and
+  withdraws the exemption when a quote opens anywhere but at the start of a word (a closing quote ends the word, as
+  shlex ends it). PowerShell's `-Flag:'value'`, the one mid-word quote written on purpose, stays in step. The
+  explicit `\'`, `$'`, `$"` pattern is redundant with the scan (a `$'` is a mid-word quote); it stays as the literal
+  rule and as defense in depth, like the PowerShell backtick check in (2). The scan runs lazily, only for a segment
+  that has a single-quoted word, once per segment, so it is linear (+15% on the worst 1 MB shapes, 0.8 s).
+  **What stays uncovered, in the safe direction.** The check withdraws the exemption for the whole segment on ANY
+  mid-word quote, so a harmless `--opt="x"` or `a'b'` beside a single-quoted `$` target makes that target fire
+  (a false positive, never a miss); a Bash `\"` or `\'` outside any string does the same. The exemption is read from
+  the segment text only: a quote produced by a command substitution, `eval`, `bash -c "..."`, a PowerShell
+  here-string (`@'...'@`) or `Invoke-Expression` is not seen (the delete verb inside is not seen either: see "Not
+  covered" below), and the heredoc-body handling is the one `split_top_level` already has.
+- **`-LiteralPath` also never globs** (HB-0172). The single-quoted FIRST value of a PowerShell `-LiteralPath`
+  (also an abbreviation from `-Li` up - `is_literal_path_flag` accepts any prefix of `-LiteralPath` of three
+  characters or more, which Windows PowerShell 5.1 resolves uniquely on `Remove-Item` - and the alias `-PSPath`;
+  `-LP` is accepted too, but it is an alias in PowerShell 7 only and a NamedParameterNotFound error in 5.1, where
+  nothing is deleted; space or colon form; `delete_verb_targets_q` -> `DeleteTarget.literal_path`) is exempt from the wildcard rules as well, so
+  `Remove-Item -LiteralPath 'C:\...\a[1]' -Recurse` (a folder named `a[1]`) is allowed. Only the first value:
+  the rest of a comma array (`'a','b'`) cannot be told from a second positional word (`-Path`, which globs),
+  so it is judged as a plain single-quoted word, and a positional word or an explicit `-Path` after it still
+  fires on a wildcard. `-LiteralPath` is read only for a PowerShell call (the event's `tool_name`).
+  `delete_verb_targets` (W3's view) still returns plain strings, unchanged: W3 reads the same single-quoted
+  `$` target as unresolvable (`W3-unresolved`, log-only), as it did before - W3 was not widened.
 - Not covered (documented, not attempted): a delete verb that is not the first word of its own
   segment, e.g. the `rm` inside `bash -c "... ; rm ..."`; a delete inside `python -c "..."`
   (`os.remove`, `shutil.rmtree`) - neither is a shell command this parser can see. cmd.exe-style
@@ -445,6 +527,36 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   line's words swept in as fake extra targets of the first line's `rm`, fixed by splitting on bare
   newlines too; (2) a glued redirection (`2>nul`, `2>/dev/null`) was read as a positional target, fixed
   by dropping any token matching `^\d*(>>?|<)`.
+- HB-0172 self-test (2026-10-06): `SINGLE_QUOTE_CASES` (Bash, 31: 12 must-not-fire, 19 must-fire) and
+  `PS_SINGLE_QUOTE_CASES` (PowerShell, 42: 13 must-not-fire, 29 must-fire) - the observed refusal, `$`, `${}`,
+  `$()` and backtick in single quotes, positional / `-Path` / `-LiteralPath` / colon form / arrays / `-Lit`,
+  a `[ ]` literal path with `-Recurse`; and the must-fire sides: double quotes, unquoted, a variable glued
+  before or after a quote, a literal relative path, `~`, `%VAR%`, a wildcard under `-Path` or on a second
+  positional or array element, and no `-LiteralPath` at all. The review's three repros (2026-10-06) are must-fire
+  cases: the colon form `-Path:'..\a'$d''`, `-Recurse:'..'$d''` and `-LiteralPath:'..'$d''`; the escaped double
+  quote in Bash and in PowerShell; and each of U+2018, U+2019, U+201A and U+201B (plus a `'..$d'` inside a U+201C
+  .. U+201D string, and a smart quote elsewhere withdrawing the `-LiteralPath` wildcard exemption). Their
+  must-not-fire controls: a `\"` or a backtick-quote in ANOTHER segment, and a smart quote in Bash. Round 2 adds
+  the reviewer's two ANSI-C repros verbatim (`rm /c/x/$'a\' '/c/x/$d' /z'`, `rm -rf /c/x/$'q\' '/c/x/$d' /q'`) and
+  the same under the project root, a glued `"` and a glued `$"` in Bash, a glued `"` in PowerShell (also with
+  `-LiteralPath`) as must-fire, and as must-not-fire an ordinary single-quoted delete (`rm -f '/c/x/data$d.db'`),
+  a word-start `"..."` before a `'...'` in both shells, a `$'` in ANOTHER segment, and the PowerShell colon forms.
+  22 direct assertions on `single_quotes_trusted` (6 shell cases, each of the seven smart quotes, then the 9 round-2
+  shapes), 3 more parse-timing shapes for the quote scan, plus a check that `delete_verb_targets` still hands W3
+  plain strings. Mutation-checked: removing the single-quote exemption
+  fails 14 cases, the `-LiteralPath` one 4, marking every word literal 9, dropping the inner-quote test 3,
+  dropping the Bash `\"` check 3, the PowerShell backtick-quote check 1 (the direct assertions), the smart-quote
+  check 15. Round 2: dropping the Bash escape regex fails 2, dropping the quote scan 5, dropping the PowerShell
+  colon-form allowance 5; dropping only the `$'`/`$"` half of the regex fails 0 (the scan covers it).
+- Replay, HB-0172 (2026-10-06, re-run after the review fixes: 30,043 Bash/PowerShell calls, `--pre-move` corpus,
+  per-call live vs staged): W2 329 calls / 1,101 target hits before, 328 / 1,100 after (delta -1) - the one
+  removed hit is the 2026-09-30 command that prompted this change (`-LiteralPath '...\data$d.db'`). 0 hits
+  added; W3 (shell, tool and unresolved) and A1 results identical for every call. A random sample of 14 of the
+  625 remaining "variable" hits (first run, 29,883 calls), and a scan of all 625 for a target that sat in single
+  quotes, found only genuine unquoted or double-quoted `$var` targets (`$t\x`, `$D/x.py`, `$PWD/$S/p.py`, ...).
+  Round 2 (2026-10-06, 30,142 calls, per-call, stage against the HB-0172/0353 install in commit 246a72e): W2 328
+  calls / 1,100 hits on both sides, delta 0; W3 and A1 identical on every call; G1 0 hits. The quote scan changed no
+  recorded W2 verdict, so it neither added a false positive nor removed a hit on the history.
 - Self-test: 45 cases (25 must-fire, 20 must-not-fire), including a dedicated newline/redirect/heredoc
   block: `git rm`/`git rm --cached`, `rm`/`rmdir` only inside a quoted string (`echo`, `grep`, `sed`),
   `Remove-ItemProperty`/`Remove-Variable` (different cmdlets), `rmdir` as part of a longer word, a
@@ -937,7 +1049,11 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
   `world_scale_mode`", which also excused a new LINEAR line just after :376 and any `world_mode_*` variable; now
   only the LINEAR token inside the selector match is excused, so those fire. NEAREST and PIXELART never fire (the
   1:1 composited targets). The waiver is `scale-ok` in a comment on the line OR in the run of comment lines
-  (up to 3) directly above it (`// scale-ok: <why>`; Python `# scale-ok: <why>`); the client agent already writes
+  (up to 3) directly above it (`// scale-ok: <why>`; Python `# scale-ok: <why>`), parsed by the shared `hooklib/waiver.py`
+  (sect. 30 "Waiver"): a real comment token leading with `scale-ok:` and a non-blank reason (a bare marker, one with
+  blanks only, one inside a string and `// not scale-ok:` no longer waive; the unbroken-run scan upward is what A1 already
+  did, so only the marker test changed; an inline `python -c` script is lexed with the shell's outer quotes blanked,
+  2026-10-05); the client agent already writes
   it above the line at `sdl_renderer.cpp` (the `smooth ? LINEAR : NEAREST` texture path), which is why the census
   now reads 0.
 - **A1b**: `.resize(` / `.thumbnail(` / `ImageOps.fit|contain|cover|pad(` / `cv2.resize(` whose filter argument
@@ -1009,6 +1125,28 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
   nearest) acceptable? It passes, as the world's non-AA mode; (3) the `scale-ok` waiver is a convention this
   rule invented that the client already uses, not yet written into CLAUDE.md; (4) whether the world AA LINEAR
   stays sanctioned.
+- **Waiver parser change, measured 2026-10-05 (the shared `hooklib/waiver.py`, sect. 30 "Waiver").** `scale-ok` used to
+  match as a bare substring anywhere on the line (a bare `// scale-ok:`, a marker inside a string, `// not scale-ok:`);
+  it now needs a real comment token leading with `scale-ok: <why>`. 23 new cases (A1c 9, A1b/A1d 9, inline shell 5: empty
+  and blank reason, marker in a string, `not`, a block comment, a raw string, `//scale-ok:` accepted, heredoc and `-c`).
+  The three waivers in `src/client` (`sdl_renderer.cpp:345` and `:1734`, `teleport_smoke.cpp:262`) all carry a reason and
+  still waive: a whole-tree census of 410 `src` files (`.cpp .h .py`) through the old and the new modules is identical, 0
+  hits. Replay, same 6,613 calls before (live) and after (stage): A1c 0 -> 0; A1b 4 -> 16 calls and A1d 11 -> 13 calls,
+  all shell. The 14 new rows are shell commands of 2026-10-05 that embed this change's own test-case text
+  (`py("im = im.resize(...) # scale-ok: ...")` inside a Python test script): the old substring waiver hid them, the new
+  parser correctly sees the marker inside a string. All 14 hand-checked: none is a real resize, so 0 real, 14 false
+  positives of the long-standing "rule text quoted inside a script" kind (the 4 / 11 old rows are the same shape). No
+  existing source relies on a bare waiver.
+- **Inline waiver lexing, review lows fixed 2026-10-05.** An inline `python -c "..."` script is lexed for its `#` comment
+  from a text where (1) the quotes escaped inside the shell string stay QUOTES for the Python lexer (a backslash-escaped one in
+  Bash; a backtick-escaped or doubled one in PowerShell, which `evaluate_shell` selects from the event's own tool name), so a
+  `# scale-ok: why` inside `s = \"...\"` is a string, not a comment and does not waive (it used to be blanked to spaces and read as
+  a comment); and (2) only the `-c` of a PYTHON command word opens the script (`inline_lex_text` walks `split_top_level`
+  segments; one that does not tokenize because of a PowerShell escape is read by its head), so `git log -c "x"; python -c "...
+  # scale-ok: why"` keeps its valid waiver and two `python -c` in one command each get theirs when they sit on separate lines (on one physical line a `#` waiver in one script also covers the other, since a waiver is line-granular; log-only, accepted). The call scan itself (which text
+  the resize regexes read) is unchanged. 22 new cases (Bash 9, PowerShell 9, comment-line 4); each has must-fire and
+  must-not-fire. A regression to the old lexer fails 8 of them. BARE_SECONDS (the bare-name timing budget) is now 1.0 s, the
+  quadratic version it guards against took 29 s and load noise has been timed at 0.43 s.
 - Not ready to enforce. The mechanics are sound (fail-open, ASCII, 0.3 s worst case, linear in the input), but the
   history has no real violation to prove precision on, the Python preview exemption is a heuristic with one
   measured miss, and the waiver convention is not yet in CLAUDE.md. Run log-only for a week of live client work
@@ -1075,8 +1213,12 @@ has a button", "Waiting popups get their Cancel late").
   unrelated class that has a button (or one that wraps text) is judged as one, so a button elsewhere in the file
   masks a button-less popup, and a second class's `wrap_text(` can make E4 claim a HUD window. File-level masking is
   the price of not parsing classes; it errs toward silence on the first and toward a log row on the second.
-- **Waiver**: `// popup-ok: <why>` on the line, or in the comment lines (up to 3) directly above it, for a file the
-  heuristics take for a popup and is not one. A busy / waiting popup is NOT waivable: the second clause gives it a
+- **Waiver**: `// popup-ok: <why>` on the line, or in the unbroken run of comment lines (up to 3) directly above it, for a
+  file the heuristics take for a popup and is not one. Parsed by the shared `hooklib/waiver.py` (sect. 30 "Waiver"): a real
+  `//` comment leading with `popup-ok:` and a non-blank reason; a bare marker, a blank reason, a marker inside a string
+  and `// not popup-ok:` no longer waive (2026-10-05). The scan upward used to skip over code lines (a waiver two lines up
+  with code between was honoured); it now stops at the first non-comment line, like P2 and A1. No existing self-test
+  expectation depended on the old skip. A busy / waiting popup is NOT waivable: the second clause gives it a
   Cancel after the delay, so it needs a button call too.
 - **Measured 2026-10-03 (log-only).** Census, all 230 current `src/client` `.h`/`.cpp` as whole-file Writes through
   the real module (0.54 s in all): P1d 2 files, both real by reading - `entering_dialog.cpp` (E4: the "entering the
@@ -1097,12 +1239,232 @@ has a button", "Waiting popups get their Cancel late").
   tree check at build time (the census script's logic, or `rg -L draw_kit_button` over files that name a popup
   base) would judge them on every build; a pre-commit hook would judge exactly the staged change. Either would make
   the hook a courtesy; the PM weighs it.
+- **Waiver parser change, measured 2026-10-05.** `popup-ok` now goes through the shared `hooklib/waiver.py` (see sect. 30
+  "Waiver"): a real `//` comment, `popup-ok:` leading, a non-blank reason; the scan up is the unbroken comment run (it used
+  to skip code lines). 17 new cases (empty and blank reason, trailing and above, marker in a string, `// not popup-ok:`,
+  a block comment, `//popup-ok:` accepted, a code line and a blank line between, a raw-string line that is not a comment,
+  and the P1k forms). Replay, same 6,613 calls before and after: P1d 0 -> 0, P1k 0 -> 0. Census of 410 `src` files:
+  0 -> 0; no `popup-ok` exists in `src` yet, so no source relied on a bare one.
+- **Waiver, review lows (2026-10-05).** A comment-only line for the run above now means "only comment tokens" (see sect. 30):
+  `/* x */ // popup-ok: why` waives and a block-comment line keeps the run; 6 new P1 cases. Replay and census unchanged.
 - Ready to enforce? **No.** The mechanics are sound (fail-open, ASCII, log-only, linear, timed), but there is no
   historical hit to prove precision on and E4 reads a sibling header, which is the most fitted of the four
   popup shapes. Run it log-only through the UI-remaster work (HB-0291), read the P1d rows, and enforce only after
   the user rules on it. Open for the user: (1) is P1k worth keeping, given it reads a key name and not the text; (2)
   should the waiting-popup delay get a named shared constant first, so a second rule (every `show_busy` caller uses
   it) has something to check.
+
+## 30. popups sit dead centre of the whole window - P2h, P2m, P2p, P2o (class c, log-only)
+
+User, 2026-10-05: "all popup/alert dialogs should sit in the exact center of the width and height of the window,
+regardless of UI content unless with reason, which no popups currently do today." Recorded in
+`coding_standards/ui-kit.md` sect. 14 ("Popups sit dead centre of the window", the last bullet of "Every popup has a
+button").
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (P1 is about buttons, C1-C21 style, W1-W5 the
+  workflow). The final on-screen position is a runtime fact (UI scale, the header art that rises above the panel, the
+  tab strip below it), so no write shows it. What a write to `src/client` does show is HOW a popup gets placed.
+  - **Checkable (P2h, P2m, P2p, P2o).** See below: placement against a view constant, hand-rolled centring math, a
+    normal-tier popup that never says it is one, and a popup that opts out of the centring.
+  - **Not checkable (d), left to a bridge pass.** That the popup's drawn box really is centred (the rect `hb_widgets`
+    reports against the window, at 4:3, 16:9 and 21:9, at UI 100% and 150%); which windows count as "popups" (a design
+    call: `stat_allocate_dialog` is a normal-tier prompt P1's classifier never recognised); whether a stated exception
+    is a good reason (the waiver comment is the reason, a human judges it).
+- **A runtime check and a build-time tree check fit better than a hook, and a git pre-commit hook only fits as well.**
+  The client agent landed the structural fix the same day (2026-10-05): `dialog::is_popup()` (true for the modal tier,
+  an override for a normal-tier alert) makes `dialog_manager` call `keep_centred` before every draw, which seats the box
+  with `dialog::center_in_window(ctx)`. A popup therefore needs no placement code, and the guarantee is the manager, not
+  a lint. What can still defeat it is code, which is all this rule watches. The test agent's bridge pass (open every
+  popup, read its rect, compare with the window centre) is the real proof; a build-time check (`rg` for `center_in(` with
+  a view token inside a file that holds a popup, and for `is_popup() ... return false`) would judge the whole tree on
+  every build, where a hook only judges what a write touches. A pre-commit hook judges exactly the staged change.
+- **Scope: a PROJECT hook.** Everything it reads is this repo's client (`dialog_view_height`, `center_in`,
+  `center_in_window`, `is_popup`, `dialog_tier`). Not a global candidate.
+- **Where it hangs: a NEW module, not a sub-check of P1.** `rules/write/p2_popup_centre.py`, registered with the write
+  action in `std_guard.py`; `settings.json` needs no change. P1 is "every popup has a button" and owns its own waiver
+  (`popup-ok`), message and ids; centring has a different waiver (`centre-ok`), different lines and a different reader
+  (placement calls, one `.h` virtual). The module REUSES P1's classifier (`p1_popup_buttons.popup_evidence`) so the two
+  rules agree on what a popup is, rather than copying it. Judged on the same Write/Edit/MultiEdit of `src/client`.
+- **Popup-shaped file**: P1's E1-E4 (notification base, modal tier, Esc/Enter/click dismissal, non-closable forced-choice
+  notice) OR a stem in `EXTRA_POPUP_STEMS` (`overlay`: the login and account message popup, which P1 stopped seeing once
+  it grew a button and a hit test).
+- **P2h**: in a popup file, a `center_in(<w>, <h>)` call (wrapped over up to 4 lines) whose arguments name a VIEW height
+  (`VIEW_HEIGHT_TOKENS`: `dialog_view_height`, `ui_view_height`, `480` - the view above the HUD, not the window), or the
+  same call on a popup this file spawned (`auto confirm = std::make_unique<confirm_dialog>(` then
+  `confirm->center_in(...)`, as `settings_dialog.cpp` did). Quiet when the line goes through `APPROVED_HELPER`. The ctor
+  placeholder `center_in(dialog_classic_view_width, ...)` is quiet while something else centres the popup: a helper call
+  in the file, a modal-tier popup (E1, E2: `is_popup()` defaults true), or a header that overrides `is_popup()` to true.
+- **P2m**: in a popup file, centring math against a view constant, `(ui_view_height - panel_height) / 2` or
+  `dialog_view_height / 2` (`HALVED_VIEW`), instead of the helper. Width math against the live `ui_width()` is quiet.
+- **P2p**: a normal-tier forced-choice popup (P1's E4 shape, constructor naming `dialog_tier::normal`) whose sibling
+  header does not override `is_popup()` to true - the manager only centres what says it is a popup, so this one would
+  stay wherever it was placed. Needs the header on disk; with none, quiet. A base-class constructor that passes the
+  tier as a variable (`dialog.cpp`'s own) is not judged: the first cut fired on it, and requiring the literal tier
+  removed it.
+- **P2o**: any changed line of a `.h` or `.cpp` under `src/client` that overrides `is_popup()` to return false
+  (one-liner or Allman body) - a window opting out of the centring. The user's rule allows an exception "with reason";
+  the reason is the waiver comment.
+- **Reporting.** Only what the write changes (a new file, or a touched line), like P1. P2h, P2m and P2p need the whole
+  `.cpp` (an Edit that cannot be applied to the file on disk is a snippet and stays quiet); P2o is line-local and also
+  judges an Edit snippet and a header.
+- **The two names to set.** `APPROVED_HELPER` (`center_in_window`) and `MANAGER_FLAG` (`is_popup`) are single constants
+  at the top of the module. The helper did not exist when this was staged; the client landed it with exactly this name
+  while the rule was being built, so nothing needs changing today. If the client renames either, the PM changes the one
+  line (the messages and every regex are built from it, and the self-test table follows it).
+- **Waiver** (the ONE parser, `hooklib/waiver.py`, shared by P1 `popup-ok`, P2 `centre-ok` and A1 `scale-ok`, 2026-10-05):
+  `// centre-ok: <why>` - a REAL line-comment token (`//` in C++, `#` in Python; lexed with the rules' own tokenizers, so
+  a `//` line inside a string, a multi-line raw string or a block comment is not a comment) whose leading text after the
+  leader, optional blanks allowed, is `centre-ok:` followed by a non-blank reason. It covers the reported line (a trailing
+  comment) or the unbroken run of comment-only lines (up to 3) directly above it; the scan up stops at the first line
+  that is not a comment (a code line or a blank line breaks it), so a waiver cannot reach across code. A bare
+  `// centre-ok:`, one followed by blanks, `// not centre-ok: x`, `/// centre-ok:` and `/* centre-ok: x */` are not waivers.
+  Fixed 2026-10-05: a `// centre-ok: why` line INSIDE a multi-line raw string used to waive a placement directly below
+  it, and a real trailing waiver after a raw string that closes on the placement line was ignored. The lexer is built
+  lazily and only when the file holds the marker text at all, so a file with no waiver costs nothing.
+  Low findings fixed 2026-10-05: a line made only of comment tokens is a comment line for the run above (`/* x */ // centre-ok:
+  why` waives; a `/* note */` line or the inner lines of a multi-line block comment keep the run going without carrying the
+  marker; a code line, a string line or a blank line still breaks it). The run limit `WAIVER_COMMENT_LINES` (3) is defined once,
+  in `hooklib/waiver.py`, and the three per-rule `waivers_for` wrappers are one `waiver.for_source(src, MARKER)`. The module
+  carries its own cases (43: the table above, the run limit, the cache, the lazy lexing, a 200k-line text), registered with the
+  `--self-test` collector.
+- **`is_popup` spellings.** `FLAG_HEAD` accepts `const`, an optional `noexcept`, and `override` and / or `final` in
+  either order (`const noexcept override`, `const override final`, `const final`), one line or an Allman body. A header
+  is read with comments stripped, so a commented-out `// bool is_popup() const override { return true; }` or a
+  `/* ... */` one does not count as opted in.
+- **Long lines.** A line over `LINE_MAX_CHARS` (2000) is skipped by every check (generated data, a minified blob): the
+  regexes were quadratic on it (one 80 KB line took 1.2 s; 0.013 s now, and the self-test times it). A placement or an
+  `is_popup` override hidden on such a line is not reported.
+- **Known limits.** (1) The classifier misses a popup that is neither a P1 shape nor in `EXTRA_POPUP_STEMS`: at HEAD,
+  `stat_allocate_dialog.cpp` (a normal-tier prompt placed with `dialog_view_height`) was NOT reported; the manager now
+  centres it through its own `is_popup()` override. Add a stem or a P1 shape if more of these appear. (2) A hand-rolled
+  centre that uses a local such as `view_h` instead of one of the view constants is invisible to P2m. (3) P1's file-level
+  masking carries over: a popup and an unrelated class in one `.cpp` are judged as one file. (4) A header is only read
+  for `is_popup` (sibling of a `.cpp`) and for P2o; a popup built wholly in a header is not judged. (5) Placements and
+  centring spellings it does not see: `set_position(...)` with its own arithmetic, a direct `m_panel.x` / `m_panel.y`
+  assignment, halving with `* 0.5f` or `>> 1`, centring math wrapped over two lines (P2m reads one line; only
+  `center_in` calls are joined across lines), and a `.hpp` or `.cc` file (only `.cpp` and `.h` are judged, as in P1).
+- **Measured 2026-10-05 (log-only).**
+  - **Census, the committed tree (git HEAD, before the client's centring change)**: 234 `src/client` `.h`/`.cpp` as
+    whole-file Writes with their HEAD sibling headers, through the real module (1.5 s in all): 12 hits in 9 files -
+    P2h 9 (`connection_lost`, `drop_confirm`, `entering` x2, `quantity`, `resurrect_offer`, `revive`, `settings_dialog`
+    spawning its confirm, `shop_confirm`), P2m 1 (`overlay.cpp:31`, `(ui_view_width - panel_width) / 2, (ui_view_height -
+    panel_height) / 2`), P2p 2 (`entering_dialog`, `revive_dialog`: normal-tier, no `is_popup`), P2o 0. All 12 real by
+    reading, 0 false positives. That is every popup the user means ("no popups currently do today").
+  - **Census, the working tree after the client's change** (104 `.cpp`, 132 `.h`): 0 hits. Every popup placement is
+    gone or goes through the manager, which is the expected result and the fix landing.
+  - **Replay**, `--pre-move`, 6,590 Write/Edit calls (re-run 2026-10-05 after the review fixes; the same 3 hits as the 6,572-call first run), 3,196 C++ under `src/`: P2h 2 calls in 2 files
+    (`connection_lost_dialog.cpp` 2026-09-30, `entering_dialog.cpp` 2026-10-04), P2m 1 (`overlay.cpp` 2026-10-04), P2p 0,
+    P2o 0; all 3 real, 0 false positives of 3. Every hit is a whole-file Write: the 0 Edit hits are the same snippet
+    blindness as P1 (an Edit is judged only against the disk).
+  - **Live**: a Write touching `connection_lost_dialog.cpp:35` logged one log-only `P2h` row, printed nothing, 5 ms in
+    the rule, 138 ms wall median including interpreter start-up (7 runs, min 133, max 141).
+  - **Self-test**: 948 cases, 0 failures (103 new: 83 table cases with every id having must-fire and must-not-fire cases,
+    the waiver reason, adjacency and string cases, the `noexcept` / `final` / commented-out header cases, a skipped long line,
+    the Windows-path entry, a Read, an Edit snippet, the on-disk touched / untouched / fixed lines and the sibling header,
+    the log line and deny path, a 100k-line file, an over-cap file, an unclosed call, one 80 KB line (0.5 s budget), 20k placements and
+    20k `is_popup` lines timed under 2 s). A mutated table entry and a regressed waiver regex are both caught.
+  - The first cut flagged the ctor placeholder `center_in(dialog_classic_view_width, ...)` (6 of its 15 census hits) and
+    `dialog.cpp`'s base constructor (P2p); both were removed by the placeholder exemption and the literal-tier requirement.
+- **Waiver parser change, measured 2026-10-05.** The raw-string cases and the `// not centre-ok:` case from the review
+  are fixed by moving P2 onto the shared `hooklib/waiver.py` (the "Waiver" bullet above). 9 new cases: a `// centre-ok: why`
+  line inside a multi-line raw string above a placement fires, a real trailing waiver after a raw string that closes on the
+  placement line is honoured, `// not centre-ok:` and `/// centre-ok:` and a block-comment marker fire, `//centre-ok: why`
+  and `//   centre-ok:   why` are honoured. Replay, same 6,613 calls before and after: P2h 2, P2m 1, P2p 0, P2o 0 -> unchanged;
+  census 0 -> 0.
+- **Waiver, review lows (2026-10-05).** Same comment-only-line rule (sect. 30 "Waiver"); 4 new P2 cases. Replay and census unchanged.
+- Ready to enforce? **No.** The mechanics are sound (fail-open, ASCII, log-only, linear, timed) and the census is clean
+  (0 false positives of 15 across census and replay), but the structural fix (the manager) now centres every popup, so a
+  placement rule adds little, the sample is small, and the classifier is blind to prompts it was not built for. If the
+  user wants it to bind: P2o and the non-placeholder P2h are the safest to enforce (a stated reason is one comment away
+  through `centre-ok`); P2m and P2p lean on the classifier and a sibling header. Run it log-only through the UI work
+  (HB-0291), read the rows, and add the bridge centring check beside it. Open for the user: (1) is the bridge pass (rect
+  against the window centre, three aspect ratios, two UI scales) to be a standing test-agent check; (2) should P2 take
+  over `EXTRA_POPUP_STEMS` from a shared popup list once P1 gains one.
+- **A doc pointer to add at install (not done here, outside the stage):** the `ui-kit.md` sect. 14 bullet "Popups sit
+  dead centre of the window" can end with "Hook P2 (log-only, `.claude/hooks/RULES.md` sect. 30) flags a popup placed
+  against the view height, hand-rolled centring, a normal-tier popup with no `is_popup()` override, and an `is_popup()`
+  opt-out; `// centre-ok: <why>` marks a stated exception."
+
+## 31. nothing under working/ is ever tracked - G1 (class b for the typed commands, log-only)
+
+User, 2026-10-06: "all of working should be untracked by git". Recorded in `.gitignore` (the `working/` rule); all
+642 files that were tracked there were untracked in commit 8707e28 and kept on disk. Before it, only
+`working/.claude-working/` and `working/tahoma.ttf` were ignored.
+
+- **Classification.** (b) hookable for a typed git command: the command text names the path, so a PreToolUse hook on
+  `Bash|PowerShell` can see it before it runs. What it cannot see is the index: after a `git revert 8707e28` (which
+  re-adds all 642 files), a merge or cherry-pick that carries `working/` paths, `git reset --hard <old commit>`,
+  a stash pop, a GUI client or the user's own terminal, the text names no path. So G1 is an early warning on what an
+  agent types, not a guarantee.
+- **A git pre-commit hook fits the invariant better** ("no path under working/ is staged"): it reads the index itself,
+  whatever put the path there, and runs for the user's commits as well as an agent's. Proposed, not built (it is a
+  repository hook, so it needs the user's approval and the review phase, and installing it means a `.git/hooks` write
+  or a `core.hooksPath` setting, which is outside a hooks stage). A sketch:
+
+      #!/bin/sh
+      # refuse a commit that adds or modifies a path under working/ (a deletion is fine: that is the untracking)
+      if git diff --cached --name-only --diff-filter=d | grep -q '^working/'; then
+          echo "pre-commit: working/ is never tracked (user rule 2026-10-06). Unstage it: git rm --cached -r working" >&2
+          exit 1
+      fi
+
+  Keep it in the tree (for example `.claude/hooks/git/pre-commit`, with `git config core.hooksPath` pointing at it)
+  rather than in `.git/hooks`, which does not travel with a clone. It is bypassed by `git commit --no-verify`, so a
+  `git ls-files working` check in a verify script or CI is the backstop. G1 stays useful beside it: it fires at the
+  `git add` step, before the commit, and says why.
+- **What git already does.** An explicit `git add working/x` is refused by git itself while `working/` is ignored
+  ("paths are ignored ... use -f"), and `git add .`, `-A` and `-u` skip ignored paths. So the ways in are the forced
+  ones, and the commands that never ask `.gitignore`. Checked 2026-10-06 in a throwaway repo with `working/` ignored:
+  `git add working/x` and `git add working` exit 1 and stage nothing; `add -A` and `add .` stage nothing; `add -f
+  working/x`, `add -f .` and `update-index --add working/x` stage it; `add -f . ':!working'` and `add -f -n` do not;
+  `checkout HEAD~1 -- working/x` and `restore --source=HEAD~1 --staged working/x` stage it, `restore --source=...`
+  without `--staged` does not; and `git revert` of the untracking commit puts the file back in the index.
+- **Detects** (judges the command text only, per segment, `shell_tokens` + `split_top_level`; git's global options
+  `-C <dir>`, `-c k=v`, `--git-dir`, ... are skipped, `-C` and an earlier `cd`/`Set-Location` in the same command move
+  the directory a relative path is read against, the event's own `cwd` is the start):
+  - `git add -f` / `--force` (also in a cluster, `-fA`) of a pathspec under `working/` - `working/x`, `./working/x`,
+    an absolute or MSYS path, `:/working/x`, `:(top)working/x`, a glob that matches `working` (`work*`, `w*`, `*`);
+  - `git add -f` of a pathspec that includes the root or an ancestor (`.`, `:/`, `..`, the repo path) or `-A`/`--all`,
+    which takes the ignored `working/` with it - unless a `:!working` / `:(exclude)working` pathspec keeps it out;
+  - a plain `git add working/...` (git refuses it; the attempt is logged);
+  - `git update-index --add` / `--cacheinfo` of a `working/` path (it does not honour `.gitignore`);
+  - `git mv <src> working/...` (a tracked file moved in stays tracked there);
+  - `git checkout <rev> -- working/...`, `git restore --source=<rev> --staged working/...` and
+    `git reset <rev other than HEAD> -- working/...`, which stage the old file.
+- **Does not fire on**: a dry run (`-n`), `-u` (it only updates tracked files), an exclusion pathspec, removing from the
+  index (`git rm --cached -r working`), reading (`status`, `diff`, `ls-files`, `log`, `check-ignore`, `clean -n`),
+  unstaging (`git reset HEAD working/x`, `git restore --staged working/x` with no `--source`), `git checkout -- path`
+  (from the index, no other revision), `git restore --source=<rev> working/x` (work tree only, never the index), a
+  name that only starts with `working` (`working-notes.md`) or sits below another directory (`src/working/x`), a path
+  in another repository (`git -C /other add -f working/x`), a pathspec holding a `$` or substitution (not statically
+  resolvable, not judged), and `git ...` that is only text (a commit message, an `echo`, a `grep` pattern).
+- **Not covered** (the pre-commit hook above is the answer to all of these): everything invisible in the text (merge,
+  revert, cherry-pick, rebase, `reset --hard <rev>`, stash, GUI and user terminal), `git add --pathspec-from-file`,
+  `git read-tree`, `git apply --index`, `git am`, a git alias, a wrapper (`sudo`, `xargs`, `bash -c "git add ..."`), and
+  a directory change the parser cannot follow (`cd $dir`, `pushd` with a stack). A command over 300,000 characters is
+  skipped (its segmenting is a per-character loop) and one command reads at most `MAX_PATHSPECS` (1,000) paths and
+  directories; both fail open.
+- **Log-only, never in `ENFORCE`.** Whether to enforce is the user's call. Recommended: enforce after a week of live
+  traffic with no false positive and a review; there is no legitimate use to lose (the rule says never), so a deny
+  costs nothing but the message. Not global: the rule names this project's `working/`; the module takes the root from
+  the event (`project_dir` for tests and replay, then `CLAUDE_PROJECT_DIR`, then `cwd`, as W3 does) and the directory
+  name from one constant (`WORKING_DIR`), so lifting it is a copy.
+- **Self-test: 114 cases.** `GIT_CASES` 88 (41 must-fire, 47 must-not-fire), `PS_CASES` 8 (5 and 3), 7 parse-timing
+  shapes (20,000 paths, 20,000 `cd`s, 20,000 `-C`s, 11,000 and 60,000 segments, 20,000 globs: each under 0.5 s), a
+  non-shell tool, five malformed events, the root falling back to `cwd`, and the log-only checks (a log row, no deny
+  while log-only, a deny and ASCII output when `G1` is passed in `enforce`, `G1` not in the real `ENFORCE`).
+  Mutation-checked, each fails the self-test: no `cd` tracking (3), `-f` ignored (2) or never set (8), the exclusion
+  check off (2), a literal-only match for globs (3), dry run not honoured (3), `reset HEAD` treated as a stage (1),
+  `restore --staged` without `--source` (1), no `-C` (2), `git mv` judging every word (1), no pathspec budget (4), no
+  length cap (1).
+- **Replay** (`replay.py --pre-move --show G1 --project-root <root>`, 30,091 Bash/PowerShell calls): 0 calls, 0 hits.
+  The history holds no staging of a `working/` path by an explicit forced command, so there is no true positive to
+  hand-check; the figure that means something is the false-positive side: all 2,813 git commands in it, including the
+  185 git segments that name `working/` (commit 74, status 40, check-ignore 15, diff 15, show 14, ls-files 10, apply 5,
+  log 5, `-C` 5, `rm` 1, `restore --staged` 1), draw no hit. It also shows the broad forms were real before the ignore:
+  `git add -A -- . ':!bin/server/worldserver.json'` appears repeatedly; unforced, it is safe now that `working/` is
+  ignored, and G1 correctly stays quiet on it. Every other rule's replay line is identical to live. Per call (30,091):
+  median 0.001 ms; the 2,813 git calls median 0.20 ms, p95 0.64 ms, max 4.96 ms.
 
 ## install, 2026-09-28
 

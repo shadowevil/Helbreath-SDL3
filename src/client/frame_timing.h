@@ -28,12 +28,14 @@ namespace hb::client
 		network,           // the once-per-frame network pump
 		render,            // the whole game render (every render_* row below is inside it)
 		render_map,        // world layer bind and clear, ground tiles, debug ground overlays
+		render_smoke,      // the HB-0348 teleport smoke: a field rebuild when the set changed, then its draws
 		render_items,      // splashes, light gathering, the depth-sorted draw list
 		render_occluders,  // the HB-0341 occluder stamp
 		render_bubble,     // the HB-0342 bubble prepare: the CPU alpha sampling of the body against nearer art
 		render_depth,      // the depth stamp
 		render_sprites,    // the depth-sorted sprite pass
 		render_lights,     // the light layer, shadows, over-expose and visible sources
+		render_strike_static, // the HB-0365 critical-strike static (inside the light block, split out of it)
 		render_composite,  // the world layer composited onto the window
 		render_overlays,   // names, damage numbers, item labels, say bubbles
 		render_hud,        // chat, dialogs, the HUD bar, tooltips, the warp fade
@@ -62,8 +64,12 @@ namespace hb::client
 		log_lines,          // hb::log lines written (each one a flushed file write)
 		journal_events,     // agent-journal events recorded
 		pacing_resyncs,     // the cap's grid resynced to now: a frame finished past its deadline
+		blend_additive,     // HB-0114 textured draws made with the additive blend
+		blend_subtractive,  // ... the subtractive blend
+		blend_lighten,      // ... the per-channel max (lighten) blend; no caller draws it today
+		blend_screen,       // ... the screen blend (the lamp-pool merge)
 	};
-	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::pacing_resyncs) + 1;
+	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::blend_screen) + 1;
 
 	[[nodiscard]] std::string_view frame_section_name(frame_section section);
 	[[nodiscard]] std::string_view frame_mark_name(frame_mark mark);
