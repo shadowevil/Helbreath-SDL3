@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-06T14:01:28Z",
-  "updated": "2026-10-06T16:25:43Z",
+  "updated": "2026-10-06T19:09:22Z",
   "links": {
     "commits": [],
     "files": [],
@@ -18,5 +18,5 @@
       "HB-0353"
     ]
   },
-  "body": "Found while staging HB-0172/HB-0353 (2026-10-06). The A1 self-test case \"A1 shell took too long on 20000 unclosed resize calls\" takes 1.8-3.0 s against a 2.0 s limit on the unmodified LIVE hooks as well. It failed in 3 of 6 full runs. Either make the case cheaper or loosen the bound to match measured headroom; a hook write, so stage + review.\n"
+  "body": "Found while staging HB-0172/HB-0353 (2026-10-06). The A1 self-test case \"A1 shell took too long on 20000 unclosed resize calls\" takes 1.8-3.0 s against a 2.0 s limit on the unmodified LIVE hooks as well. It failed in 3 of 6 full runs. Either make the case cheaper or loosen the bound to match measured headroom; a hook write, so stage + review.\n\n## 2026-10-06 - blocking finding before install (user-flagged)\n\nW2 does not inspect nested shell code. Live and stage_r4 give the same verdicts:\n- `rm -rf $d`: deny.\n- `eval 'rm -rf $d'`: allow.\n- `bash -c 'rm -rf $d'`: allow.\n- `printf 'rm -rf $d' | bash`: allow.\n- The reviewer's printf-to-`read`/`eval` loop probe: allow.\n\nRouted to the hooks agent: recurse into literal nested code (eval, `sh -c`, `-Command`, iex, `cmd /c`, a literal piped into a shell), and fire W2 when the nested code cannot be read but a delete verb with a non-literal target appears. Install and push are held until this passes review.\n"
 }
