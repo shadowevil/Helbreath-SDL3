@@ -103,7 +103,8 @@ namespace hb::client
 
 	std::string in_game_screen::damage_readout_text(int amount, bool is_heal)
 	{
-		return is_heal ? "+" + std::to_string(amount) : "-" + std::to_string(amount) + "pts";
+		return is_heal ? "+" + std::to_string(amount)
+		               : "-" + std::to_string(amount) + std::string(damage_readout_suffix);
 	}
 
 	float in_game_screen::overlay_scale() const
@@ -340,7 +341,7 @@ namespace hb::client
 			const float center_x = static_cast<float>(m_camera.to_screen_x(number.world_x)) / zoom * overlay_scale();
 			const float head_y = static_cast<float>(m_camera.to_screen_y(number.world_y)) / zoom;
 			// a LABEL ("Resisted") replaces the figure outright - a resisted payload has no number to show. A
-			// heal (HP gain) reads green "+N"; damage reads the original "-Npts".
+			// heal (HP gain) reads green "+N"; damage reads "-N pts".
 			const std::string text = !number.label.empty()
 			                             ? number.label
 			                             : damage_readout_text(number.amount, number.is_heal);

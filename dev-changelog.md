@@ -53,6 +53,7 @@
 - One movement gate (cast, swing, hit reaction, post-action hold) sits before the only `send_move_request`, so every step waits; a ground click during a swing, a cast or a hit reaction is ignored instead of walking mid-swing or replacing the path (HB-0354).
 - After a swing ends or a cast resolves or is cancelled, no step is sent for `game::post_action_move_hold_seconds` (100 ms, retuned from 250 after the hand test); a button held through the action (aim and charging presses count) walks once the hold passes, and a held attack keeps its 600 ms cadence (HB-0354).
 - The client stagger is timed from the hit packet instead of the visual impact, and a `staggered` or `action_recovery` reject keeps the goal and re-paths once the timer clears (3 retries in a row, reset on a confirm) instead of ending the walk (HB-0354).
+- Damage readouts read `-N pts` (was `-Npts`) through the named `damage_readout_suffix`; heals stay `+N`; the centring and splash-column measures follow the text (user ruling).
 
 **Added**
 - Critical (Alt) strikes flash a field of thin static sparks along the whole attacker-to-target line for every observer, hit or miss: GO / FLASH / FADE (`travel_ms` / `hold_ms` / `fade_ms`, 140/120/140), sparks aimed at and drifting into the target, the fade sweeping from attacker to target, per-tile density (`critical_static`, `in_game_screen_critical_static.cpp`) (HB-0365).

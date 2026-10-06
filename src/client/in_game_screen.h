@@ -441,6 +441,8 @@ namespace hb::client
 		static constexpr int damage_number_splash_side_gap_pixels = 6;
 		// Side columns clear an assumed three-digit centre figure, so their offset never depends on the centre.
 		static constexpr int damage_number_centre_reference_amount = 100;
+		// Appended to a damage figure ("-12 pts"; user ruling 2026-10-06); a heal carries no suffix.
+		static constexpr std::string_view damage_readout_suffix = " pts";
 		static constexpr int creature_hit_margin_pixels = 5;          // pixel-perfect hit margin (>= 5px, user spec)
 		// tile_y*stride + tile_x: a monotone draw-depth key
 		static constexpr int depth_tile_stride = 4096;
@@ -2301,7 +2303,7 @@ namespace hb::client
 			double world_x = 0.0; // foot anchor in world pixels, fixed at spawn (the number rises from here)
 			double world_y = 0.0;
 			double age_seconds = 0.0;
-			bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-Npts"
+			bool is_heal = false; // a heal (HP gain) draws green "+N" instead of the damage "-N pts"
 			// Whether a spell made this readout (spell_id != 0); never the element, since 0 is Magic (4.73b).
 			bool from_spell = false;
 			// The spell's element, which tints the FIGURE when from_spell (ui_colors::element_color): a Blizzard
