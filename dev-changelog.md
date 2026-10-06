@@ -119,6 +119,7 @@
 - Unused client symbols `entry_level_dy` / `level_below_centre`, `creature_name_color`, `parchment_ink`, `parchment_value_ink`, `item_catalog::get_by_model` and its `by_model` index, `map_environment::listed_count` and `dialog_manager::is_registered` (HB-0113).
 - `player_renderer::equipment_group_prefix` and the hand-rolled `character_select_screen::draw_select_glow` (HB-0192, HB-0293).
 - 72 dead `lang.json` keys in `general.hba` (retired test screens, FPS cap, 175/200% UI scale, 19 old character-sheet keys, 8 misc); 534 keys remain (HB-0111).
+- The character-create screen's built-in `fallback_presets` archetype table, a copy of the `hb_world` seed: presets come only from the content cache, and an empty cache shows no preset buttons with stats allocated by hand (HB-0369).
 
 ### Project
 

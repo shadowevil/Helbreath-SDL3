@@ -68,7 +68,7 @@ namespace hb::client
 	};
 
 	// The hash-validated cache of server-authored static content (plans/partial/cache-system.md), persisted per
-	// resource. A missing or corrupt resource degrades (raw names, built-in presets) rather than failing.
+	// resource. A missing or corrupt resource degrades (raw names, no archetype presets) rather than failing.
 	class content_cache
 	{
 	public:
