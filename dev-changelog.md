@@ -12,7 +12,7 @@
 **Added**
 - A `gameobjects` content-reload group (`gameobjects`, `gameobject_use_rules`, `gameobject_dialog`, `gameobject_footprints`): a live edit re-applies footprints on every map, rebuilds region maps only where blocking moved, re-streams re-skinned objects and ends object windows whose type stopped being usable; it is refused when it would drop a placed type or block a teleport source or spawn point (HB-0330, HB-0334).
 - Self-tests for the reload group, the login refusal mapping, the spawn fallback and the config diff.
-- The world server refuses a step inside the post-action move hold with `move_reject_reason::action_recovery` (10); the hold runs from a swing's end (accepted attack arrival + `attack_swing_ms`), a cast resolving, or any cast cancel (hit, fizzle, request, re-arm, warp, death), with a 50 ms skew tolerance (`move_hold_skew_tolerance_seconds`, sized from 989 measured steps); self-test `self_test_post_action_move_hold` (19 checks) (HB-0354).
+- The world server refuses a step inside the post-action move hold with `move_reject_reason::action_recovery` (10); the hold runs from a swing's end (accepted attack arrival + `attack_swing_ms`), a cast resolving, or any cast cancel (hit, fizzle, request, re-arm, warp, death), with a 50 ms skew tolerance (`move_hold_skew_tolerance_seconds`, sized from 989 measured steps; hold retuned to 100 ms); self-test `self_test_post_action_move_hold` (19 checks) (HB-0354).
 - Shared: `post_action_move_hold_seconds = 0.25` in `entity_action.h`, the one constant client and server read for the hold (HB-0354).
 
 **Changed**
@@ -44,7 +44,7 @@
 - A left or right release clears the world's held-button state before any window can consume it (`in_game_screen::release_held_button`), so a press whose release a window took no longer leaves the player auto-walking toward the cursor (HB-0362).
 - The big map consumes a left release only when it owned the press (close X held or a pan), instead of every release on screen (HB-0362).
 - One movement gate (cast, swing, hit reaction, post-action hold) sits before the only `send_move_request`, so every step waits; a ground click during a swing, a cast or a hit reaction is ignored instead of walking mid-swing or replacing the path (HB-0354).
-- After a swing ends or a cast resolves or is cancelled, no step is sent for `game::post_action_move_hold_seconds`; a button held through the action (aim and charging presses count) walks once the hold passes, and a held attack keeps its 600 ms cadence (HB-0354).
+- After a swing ends or a cast resolves or is cancelled, no step is sent for `game::post_action_move_hold_seconds` (100 ms, retuned from 250 after the hand test); a button held through the action (aim and charging presses count) walks once the hold passes, and a held attack keeps its 600 ms cadence (HB-0354).
 - The client stagger is timed from the hit packet instead of the visual impact, and a `staggered` or `action_recovery` reject keeps the goal and re-paths once the timer clears (3 retries in a row, reset on a confirm) instead of ending the walk (HB-0354).
 
 **Added**
