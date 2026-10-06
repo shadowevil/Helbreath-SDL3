@@ -1,7 +1,7 @@
 {
   "id": "HB-0364",
   "summary": "Sweep: ~165 one-line 'case X: return Y;' statements, plus the pathfinding neighbour table duplicate",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T21:39:13Z",
-  "updated": "2026-10-05T22:39:23Z",
+  "updated": "2026-10-06T14:27:13Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0251"
     ]
   },
-  "body": "Found by the HB-0260 batch (2026-10-05). CLAUDE.md: \"The true path goes on its own line\".\n- About 150 one-line `case X: return Y;` in client code: window.cpp (34), in_game_screen.cpp (26), character_sheet_dialog.cpp (20), content_cache.cpp (16) and others. Plus 15 in `src/shared/net/cache_service.cpp` (server agent).\n- `shared/game/pathfinding.cpp`'s neighbour table is identical to `direction_delta` (same order N..NW and the same dx/dy). Fold it in, with the server agent's go-ahead, since it is on the server's path hot path; measure Debug and Release.\nMechanical: a dry-run script, reviewed, then a build.\n\n- 2026-10-05: client part done. 136 returns (118 case, 18 default) in 13 files moved to their own line by a script (idempotent); Debug + Release ClCompile clean; smoke OK.\n- Left for the server agent: 15 in `src/shared/net/cache_service.cpp`, and the pathfinding neighbour table vs `direction_delta`.\n"
+  "body": "Found by the HB-0260 batch (2026-10-05). CLAUDE.md: \"The true path goes on its own line\".\n- About 150 one-line `case X: return Y;` in client code: window.cpp (34), in_game_screen.cpp (26), character_sheet_dialog.cpp (20), content_cache.cpp (16) and others. Plus 15 in `src/shared/net/cache_service.cpp` (server agent).\n- `shared/game/pathfinding.cpp`'s neighbour table is identical to `direction_delta` (same order N..NW and the same dx/dy). Fold it in, with the server agent's go-ahead, since it is on the server's path hot path; measure Debug and Release.\nMechanical: a dry-run script, reviewed, then a build.\n\n- 2026-10-05: client part done. 136 returns (118 case, 18 default) in 13 files moved to their own line by a script (idempotent); Debug + Release ClCompile clean; smoke OK.\n- Left for the server agent: 15 in `src/shared/net/cache_service.cpp`, and the pathfinding neighbour table vs `direction_delta`.\n\n- 2026-10-06: server/shared part done. 74 one-line `case`/`default` statements (any statement, not only returns) in cache_service.cpp (17), chat_log.cpp (21), world_runtime_casting.cpp (33), world_runtime_death.cpp (3) moved to their own lines; scripted, join-check exact, re-run finds 0. Pathfinding folded: `direction_deltas` in direction.h is the one N..NW table, `path_neighbour_*` gone. A/B harness (old vs new exes, 3 maps, ~1450 pairs/pass): identical result hashes Debug + Release; find_path cost within noise; next_step_toward ~5 ns slower in Release but has no caller outside pathfinding.cpp. server + loginserver Debug exit 0, world_self_test PASS before and after.\n- Client remainder dispatched: 44 non-return case/default one-liners in in_game_screen.cpp (25), _input (5), _spell_book (9), _status_visuals (5).\n\n- 2026-10-06: client remainder done. 44 sites in in_game_screen.cpp (25), _input (5), _spell_book (9), _status_visuals (5); join-check exact; client Debug ClCompile 0 errors 0 warnings. The regex `^\\s*(case [^:]+|default):\\s*\\S.*;` now finds 0 sites anywhere in src. Closed.\n"
 }

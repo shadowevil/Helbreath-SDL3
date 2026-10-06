@@ -467,11 +467,20 @@ namespace hb::client
 		std::string_view model_name = "alpha";
 		switch (authored->model)
 		{
-		case status_tint_model::additive: model_name = "additive"; break;
-		case status_tint_model::replace: model_name = "replace"; break;
-		case status_tint_model::composite: model_name = "composite"; break;
-		case status_tint_model::translucent: model_name = "translucent"; break;
-		case status_tint_model::alpha: break;
+		case status_tint_model::additive:
+			model_name = "additive";
+			break;
+		case status_tint_model::replace:
+			model_name = "replace";
+			break;
+		case status_tint_model::composite:
+			model_name = "composite";
+			break;
+		case status_tint_model::translucent:
+			model_name = "translucent";
+			break;
+		case status_tint_model::alpha:
+			break;
 		}
 		hb::log::info("status preview '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
 		              "ripple {:.2f} px x{:.2f} over {:.2f} wave(s)",

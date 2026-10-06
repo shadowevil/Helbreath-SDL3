@@ -93,6 +93,14 @@ namespace hb::client
 			return "journal_events";
 		case frame_mark::pacing_resyncs:
 			return "pacing_resyncs";
+		case frame_mark::blend_additive:
+			return "blend_additive";
+		case frame_mark::blend_subtractive:
+			return "blend_subtractive";
+		case frame_mark::blend_lighten:
+			return "blend_lighten";
+		case frame_mark::blend_screen:
+			return "blend_screen";
 		default:
 			return "unknown";
 		}

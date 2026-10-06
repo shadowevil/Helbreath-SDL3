@@ -1,5 +1,7 @@
 #include "shared/game/pathfinding.h"
 
+#include "shared/game/direction.h"
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -145,15 +147,15 @@ namespace hb::shared::game
 				}
 				++expanded;
 
-				for (int n = 0; n < path_neighbour_count; ++n)
+				for (const tile_delta step : direction_deltas)
 				{
-					const int nx = current.x + path_neighbour_dx[n];
-					const int ny = current.y + path_neighbour_dy[n];
+					const int nx = current.x + step.dx;
+					const int ny = current.y + step.dy;
 					if (!map.is_walkable(nx, ny) || !store.covers(nx, ny))
 					{
 						continue; // faithful corner-cutting: only the target tile must be open
 					}
-					const bool diagonal = path_neighbour_dx[n] != 0 && path_neighbour_dy[n] != 0;
+					const bool diagonal = step.dx != 0 && step.dy != 0;
 					const int tentative_g = current.g + (diagonal ? path_cost_diagonal : path_cost_orthogonal);
 					const int* existing = store.cost_of(nx, ny);
 					if (existing == nullptr || tentative_g < *existing)
@@ -297,10 +299,10 @@ namespace hb::shared::game
 				{
 					const tile_coord at = frontier.back();
 					frontier.pop_back();
-					for (int n = 0; n < path_neighbour_count; ++n)
+					for (const tile_delta step : direction_deltas)
 					{
-						const int nx = at.x + path_neighbour_dx[n];
-						const int ny = at.y + path_neighbour_dy[n];
+						const int nx = at.x + step.dx;
+						const int ny = at.y + step.dy;
 						if (nx < 0 || ny < 0 || nx >= m_width || ny >= m_height ||
 						    m_region[index_of(nx, ny)] != no_region || !map.is_walkable(nx, ny))
 						{
@@ -336,10 +338,10 @@ namespace hb::shared::game
 		}
 		int best_h = std::numeric_limits<int>::max();
 		tile_coord best = from;
-		for (int n = 0; n < path_neighbour_count; ++n)
+		for (const tile_delta step : direction_deltas)
 		{
-			const int nx = from.x + path_neighbour_dx[n];
-			const int ny = from.y + path_neighbour_dy[n];
+			const int nx = from.x + step.dx;
+			const int ny = from.y + step.dy;
 			if (!map.is_walkable(nx, ny))
 			{
 				continue;

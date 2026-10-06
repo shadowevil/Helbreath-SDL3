@@ -337,13 +337,17 @@ namespace hb::client
 		// Transforms a destination rect by the active UI-scale scope; snap=true edge-snaps to window pixels.
 		void apply_ui_scale(float& x, float& y, float& w, float& h, bool snap = true) const;
 
-		// Shared body of both quad draws; `additive` picks the blend for this draw only.
 		// The one blended textured draw behind the additive / subtractive / lighten / screen wrappers: sets `blend`,
 		// modulates, draws, restores BLEND. False, with nothing drawn, when the backend refuses the blend.
 		bool draw_blended(const texture& source_texture, const rect& source, const SDL_FRect& dest, const color& tint,
 		                  std::uint8_t alpha_mod, bool snap, std::uint32_t blend);
 		// Logs a refused blend once per `flag`; the caller says what the player loses.
 		void warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence);
+#ifdef DEF_CLAUDE_TESTING
+		// Counts one successful blended draw on the frame, by which blend it used (the perf.frame marks).
+		void note_blend_draw(std::uint32_t blend);
+#endif
+		// Shared body of both quad draws; `additive` picks the blend for this draw only.
 		void render_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                 const quad_corners& corner_ys, const color& tint, bool additive);
 		// One quad's four vertices into `out` (render_quad's own: per-vertex tint, UI-scale applied) and its

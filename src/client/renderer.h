@@ -385,7 +385,7 @@ namespace hb::client
 		[[nodiscard]] virtual bool end_draw_bounds(rect& bounds) = 0;
 
 #ifdef DEF_CLAUDE_TESTING
-		// Blits the depth stamp over the current target: red = row, green = column, transparent = ground.
+		// Blits the depth stamp over the current target: red = whole tile row, green = fraction of a row, transparent = ground.
 		virtual void debug_blit_depth() = 0;
 
 		// Reads one pixel of the occluder stamp (world-target pixels) back to the CPU; false when it holds nothing.

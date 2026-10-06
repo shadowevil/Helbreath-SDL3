@@ -71,16 +71,25 @@ namespace hb::shared::net
 		{
 			switch (resource)
 			{
-			case cache_resource::loc_archetype: return "archetype";
-			case cache_resource::loc_item: return "item";
-			case cache_resource::loc_effect: return "effect";
-			case cache_resource::loc_map: return "map";
-			case cache_resource::loc_creature: return "creature";
-			case cache_resource::loc_dialogue: return "dialogue";
-			case cache_resource::loc_spell: return "spell";
-			case cache_resource::loc_status: return "status_effect";
+			case cache_resource::loc_archetype:
+				return "archetype";
+			case cache_resource::loc_item:
+				return "item";
+			case cache_resource::loc_effect:
+				return "effect";
+			case cache_resource::loc_map:
+				return "map";
+			case cache_resource::loc_creature:
+				return "creature";
+			case cache_resource::loc_dialogue:
+				return "dialogue";
+			case cache_resource::loc_spell:
+				return "spell";
+			case cache_resource::loc_status:
+				return "status_effect";
 			case cache_resource::archetype_presets:
-			default: return {};
+			default:
+				return {};
 			}
 		}
 
@@ -754,16 +763,24 @@ namespace hb::shared::net
 		{
 			switch (resource)
 			{
-			case cache_resource::archetype_presets: return serialize_archetype_blob(load_archetype_presets(world));
-			case cache_resource::items: return serialize_items_blob(load_items(world));
-			case cache_resource::creatures: return serialize_creatures_blob(load_creatures(world));
-			case cache_resource::npc_dialogue: return serialize_npc_dialogue_blob(load_npc_dialogue(world));
-			case cache_resource::spells: return serialize_spells_blob(load_spells(world));
-			case cache_resource::status_effects: return serialize_status_effects_blob(load_status_effects(world));
+			case cache_resource::archetype_presets:
+				return serialize_archetype_blob(load_archetype_presets(world));
+			case cache_resource::items:
+				return serialize_items_blob(load_items(world));
+			case cache_resource::creatures:
+				return serialize_creatures_blob(load_creatures(world));
+			case cache_resource::npc_dialogue:
+				return serialize_npc_dialogue_blob(load_npc_dialogue(world));
+			case cache_resource::spells:
+				return serialize_spells_blob(load_spells(world));
+			case cache_resource::status_effects:
+				return serialize_status_effects_blob(load_status_effects(world));
 			case cache_resource::gameobject_interactions:
 				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
-			case cache_resource::object_footprints: return serialize_object_footprints_blob(load_object_footprints(world));
-			default: return {};
+			case cache_resource::object_footprints:
+				return serialize_object_footprints_blob(load_object_footprints(world));
+			default:
+				return {};
 			}
 		}
 

@@ -318,10 +318,9 @@ namespace hb::client
 		{
 			const game::tile_coord current = frontier.back();
 			frontier.pop_back();
-			for (int index = 0; index < game::path_neighbour_count; ++index)
+			for (const game::tile_delta step : game::direction_deltas)
 			{
-				const game::tile_coord next{current.x + game::path_neighbour_dx[index],
-				                            current.y + game::path_neighbour_dy[index]};
+				const game::tile_coord next{current.x + step.dx, current.y + step.dy};
 				if (next.x < 0 || next.y < 0)
 				{
 					continue;

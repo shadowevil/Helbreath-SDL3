@@ -41,6 +41,9 @@ says" question this file exists to answer._
   factors) into a scratch buffer cleared to BLACK, where equal-tint overlaps collapse into one shape
   with no hue shift, then the whole field ADDS onto the light layer once, fading each pool warmly into
   the ambient exactly like the old additive look.
+  **SUPERSEDED (checked 2026-10-06, HB-0114):** every live pool now draws ADDITIVELY, and the screen
+  and max blends have no caller (dormant on purpose, `renderer-contract.md`); a perf mark over 480 night
+  frames counted 31 additive draws per frame and zero screen or max. The history below is kept as record.
   **Pools now SCREEN-merge, and the bubble rule is upheld rather than reversed (2026-07-27, phase 1 of
   .claude/design/plans/partial/lighting-rework-design.md).** The max blend fused overlaps but threw their intensity away - two
   overlapping pools were no brighter than one. They now merge with a SCREEN blend (custom SDL mode,

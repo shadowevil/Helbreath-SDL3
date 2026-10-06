@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -13,11 +12,6 @@ namespace hb::shared::game
 	// stays admissible with whole-number arithmetic (no float drift across client/server).
 	inline constexpr int path_cost_orthogonal = 10;
 	inline constexpr int path_cost_diagonal = 14;
-
-	// The 8 neighbour offsets (clockwise from north); diagonals are the ones with both axes non-zero.
-	inline constexpr int path_neighbour_count = 8;
-	inline constexpr std::array<int, path_neighbour_count> path_neighbour_dx = {0, 1, 1, 1, 0, -1, -1, -1};
-	inline constexpr std::array<int, path_neighbour_count> path_neighbour_dy = {-1, -1, 0, 1, 1, 1, 0, -1};
 
 	// a map key holds x in its high half and y in its low 32 bits
 	inline constexpr int path_key_y_bits = std::numeric_limits<std::uint32_t>::digits;

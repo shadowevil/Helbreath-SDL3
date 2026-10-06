@@ -2010,8 +2010,31 @@ namespace hb::client
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
+#ifdef DEF_CLAUDE_TESTING
+		note_blend_draw(blend);
+#endif
 		return true;
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sdl_renderer::note_blend_draw(std::uint32_t blend)
+	{
+		frame_mark mark = frame_mark::blend_additive;
+		if (blend == m_sub_blend)
+		{
+			mark = frame_mark::blend_subtractive;
+		}
+		else if (blend == m_max_blend)
+		{
+			mark = frame_mark::blend_lighten;
+		}
+		else if (blend == m_screen_blend)
+		{
+			mark = frame_mark::blend_screen;
+		}
+		frame_timing::get().note(mark);
+	}
+#endif
 
 	void sdl_renderer::warn_blend_unsupported(bool& flag, std::string_view blend_name, std::string_view consequence)
 	{

@@ -90,12 +90,17 @@ namespace hb::server
 		std::int64_t home_map = m_starting_map_id;
 		switch (session.entity.get_faction())
 		{
-		case game::faction::aresden: home_map = m_aresden_home_map_id; break;
-		case game::faction::elvine: home_map = m_elvine_home_map_id; break;
+		case game::faction::aresden:
+			home_map = m_aresden_home_map_id;
+			break;
+		case game::faction::elvine:
+			home_map = m_elvine_home_map_id;
+			break;
 		case game::faction::traveler:
 		case game::faction::neutral:
 		case game::faction::enemy:
-		default: break; // traveler (and any non-town faction): the starting map
+		default:
+			break; // traveler (and any non-town faction): the starting map
 		}
 		if (!m_maps.is_active(home_map))
 		{

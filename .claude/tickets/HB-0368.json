@@ -1,0 +1,23 @@
+{
+  "id": "HB-0368",
+  "summary": "Prebuild the depth-test render-state pool to avoid a one-time ~9 ms first-use hitch",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "performance",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-10-06T13:42:17Z",
+  "updated": "2026-10-06T13:42:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0365"
+    ]
+  },
+  "body": "Found by the HB-0365 optimization (2026-10-05). The 64-state depth-test pool in `sdl_renderer` is created lazily, so the first window after launch showed a single ~9.2 ms depth-stamp frame while 66 states were created. It did not recur warm (max 0.57 ms).\n\nThe user, 2026-10-06: \"The hitch is negligible and can be deferred for another pass.\"\n\nFix: build the pool up front at renderer init, then measure the first strike after launch in Debug.\n"
+}

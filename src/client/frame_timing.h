@@ -64,8 +64,12 @@ namespace hb::client
 		log_lines,          // hb::log lines written (each one a flushed file write)
 		journal_events,     // agent-journal events recorded
 		pacing_resyncs,     // the cap's grid resynced to now: a frame finished past its deadline
+		blend_additive,     // HB-0114 textured draws made with the additive blend
+		blend_subtractive,  // ... the subtractive blend
+		blend_lighten,      // ... the per-channel max (lighten) blend; no caller draws it today
+		blend_screen,       // ... the screen blend (the lamp-pool merge)
 	};
-	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::pacing_resyncs) + 1;
+	inline constexpr std::size_t frame_mark_count = static_cast<std::size_t>(frame_mark::blend_screen) + 1;
 
 	[[nodiscard]] std::string_view frame_section_name(frame_section section);
 	[[nodiscard]] std::string_view frame_mark_name(frame_mark mark);

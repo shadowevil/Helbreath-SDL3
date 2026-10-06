@@ -159,7 +159,8 @@ namespace hb::client
 		{
 			return;
 		}
-		// Every window is a dialog in the manager; a modal blocks everything, non-modal windows leave Esc alone.
+		// Every window is a dialog in the manager: a modal owns every event; Escape closes the top-most
+		// dismissable window first.
 		if (m_dialogs.handle_event(incoming, m_context))
 		{
 			return;
@@ -282,11 +283,20 @@ namespace hb::client
 		{
 			switch (incoming.key)
 			{
-			case key_code::left: m_camera.pan_free(-free_cam_pan_pixels, 0.0); break;
-			case key_code::right: m_camera.pan_free(free_cam_pan_pixels, 0.0); break;
-			case key_code::up: m_camera.pan_free(0.0, -free_cam_pan_pixels); break;
-			case key_code::down: m_camera.pan_free(0.0, free_cam_pan_pixels); break;
-			default: break;
+			case key_code::left:
+				m_camera.pan_free(-free_cam_pan_pixels, 0.0);
+				break;
+			case key_code::right:
+				m_camera.pan_free(free_cam_pan_pixels, 0.0);
+				break;
+			case key_code::up:
+				m_camera.pan_free(0.0, -free_cam_pan_pixels);
+				break;
+			case key_code::down:
+				m_camera.pan_free(0.0, free_cam_pan_pixels);
+				break;
+			default:
+				break;
 			}
 		}
 #endif

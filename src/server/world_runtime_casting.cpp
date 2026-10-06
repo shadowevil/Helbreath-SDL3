@@ -203,22 +203,38 @@ namespace hb::server
 	{
 		switch (static_cast<hb::shared::game::outcome_kind>(kind))
 		{
-		case hb::shared::game::outcome_kind::none: return "none";
-		case hb::shared::game::outcome_kind::damage: return "damage";
-		case hb::shared::game::outcome_kind::heal: return "heal";
-		case hb::shared::game::outcome_kind::restore_pool: return "restore_pool";
-		case hb::shared::game::outcome_kind::drain_pool: return "drain_pool";
-		case hb::shared::game::outcome_kind::satiate_hunger: return "satiate_hunger";
-		case hb::shared::game::outcome_kind::apply_status: return "apply_status";
-		case hb::shared::game::outcome_kind::remove_status: return "remove_status";
-		case hb::shared::game::outcome_kind::create_item: return "create_item";
-		case hb::shared::game::outcome_kind::summon: return "summon";
-		case hb::shared::game::outcome_kind::teleport: return "teleport";
-		case hb::shared::game::outcome_kind::resurrect: return "resurrect";
-		case hb::shared::game::outcome_kind::place_field: return "place_field";
-		case hb::shared::game::outcome_kind::scan_vitals: return "scan_vitals";
-		case hb::shared::game::outcome_kind::steal_ground_item: return "steal_ground_item";
-		case hb::shared::game::outcome_kind::damage_durability: return "damage_durability";
+		case hb::shared::game::outcome_kind::none:
+			return "none";
+		case hb::shared::game::outcome_kind::damage:
+			return "damage";
+		case hb::shared::game::outcome_kind::heal:
+			return "heal";
+		case hb::shared::game::outcome_kind::restore_pool:
+			return "restore_pool";
+		case hb::shared::game::outcome_kind::drain_pool:
+			return "drain_pool";
+		case hb::shared::game::outcome_kind::satiate_hunger:
+			return "satiate_hunger";
+		case hb::shared::game::outcome_kind::apply_status:
+			return "apply_status";
+		case hb::shared::game::outcome_kind::remove_status:
+			return "remove_status";
+		case hb::shared::game::outcome_kind::create_item:
+			return "create_item";
+		case hb::shared::game::outcome_kind::summon:
+			return "summon";
+		case hb::shared::game::outcome_kind::teleport:
+			return "teleport";
+		case hb::shared::game::outcome_kind::resurrect:
+			return "resurrect";
+		case hb::shared::game::outcome_kind::place_field:
+			return "place_field";
+		case hb::shared::game::outcome_kind::scan_vitals:
+			return "scan_vitals";
+		case hb::shared::game::outcome_kind::steal_ground_item:
+			return "steal_ground_item";
+		case hb::shared::game::outcome_kind::damage_durability:
+			return "damage_durability";
 		}
 		return "unknown";
 	}
@@ -227,10 +243,14 @@ namespace hb::server
 	{
 		switch (static_cast<hb::shared::game::stat_pool>(pool))
 		{
-		case hb::shared::game::stat_pool::none: return "none";
-		case hb::shared::game::stat_pool::hp: return "hp";
-		case hb::shared::game::stat_pool::mp: return "mp";
-		case hb::shared::game::stat_pool::sp: return "sp";
+		case hb::shared::game::stat_pool::none:
+			return "none";
+		case hb::shared::game::stat_pool::hp:
+			return "hp";
+		case hb::shared::game::stat_pool::mp:
+			return "mp";
+		case hb::shared::game::stat_pool::sp:
+			return "sp";
 		}
 		return "unknown";
 	}
@@ -239,12 +259,18 @@ namespace hb::server
 	{
 		switch (static_cast<hb::shared::game::outcome_target>(target))
 		{
-		case hb::shared::game::outcome_target::caster: return "caster";
-		case hb::shared::game::outcome_target::target_entity: return "target_entity";
-		case hb::shared::game::outcome_target::target_tile: return "target_tile";
-		case hb::shared::game::outcome_target::area_around_target: return "area_around_target";
-		case hb::shared::game::outcome_target::area_around_caster: return "area_around_caster";
-		case hb::shared::game::outcome_target::line_caster_to_target: return "line_caster_to_target";
+		case hb::shared::game::outcome_target::caster:
+			return "caster";
+		case hb::shared::game::outcome_target::target_entity:
+			return "target_entity";
+		case hb::shared::game::outcome_target::target_tile:
+			return "target_tile";
+		case hb::shared::game::outcome_target::area_around_target:
+			return "area_around_target";
+		case hb::shared::game::outcome_target::area_around_caster:
+			return "area_around_caster";
+		case hb::shared::game::outcome_target::line_caster_to_target:
+			return "line_caster_to_target";
 		}
 		return "unknown";
 	}
@@ -255,10 +281,14 @@ namespace hb::server
 	{
 		switch (mode)
 		{
-		case beat_draw_mode::none: return " UNDRAWN";
-		case beat_draw_mode::single_at_aim: return " ONE-BEAT-AT-AIM";
-		case beat_draw_mode::direct_only: return " DIRECT-ONLY";
-		case beat_draw_mode::per_tile: return "";
+		case beat_draw_mode::none:
+			return " UNDRAWN";
+		case beat_draw_mode::single_at_aim:
+			return " ONE-BEAT-AT-AIM";
+		case beat_draw_mode::direct_only:
+			return " DIRECT-ONLY";
+		case beat_draw_mode::per_tile:
+			return "";
 		}
 		return "";
 	}
@@ -291,9 +321,12 @@ namespace hb::server
 	{
 		switch (permission)
 		{
-		case hb::shared::game::attack_permission::allowed: return "allowed";
-		case hb::shared::game::attack_permission::needs_force: return "needs_force";
-		case hb::shared::game::attack_permission::forbidden: return "forbidden";
+		case hb::shared::game::attack_permission::allowed:
+			return "allowed";
+		case hb::shared::game::attack_permission::needs_force:
+			return "needs_force";
+		case hb::shared::game::attack_permission::forbidden:
+			return "forbidden";
 		}
 		return "unknown";
 	}

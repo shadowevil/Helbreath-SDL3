@@ -228,6 +228,15 @@ in, a shared header if necessary." So:
   shared header when several areas need it;
 - never scattered through a `.cpp` or declared mid-file next to first use.
 
+Two exceptions (user rulings, 2026-10-06, HB-0243), each marked by a one-line reason comment:
+
+- **A table-only `.cpp`** (today `settings_catalog.cpp`) may keep its entry tables and their row
+  vocabulary at file scope: the file IS the table, and moving it into one function or into the header is
+  worse.
+- **A type may stay private to its `.cpp`** when moving it to the header would drag heavy or platform
+  headers (`<mutex>`, `<fstream>`, Win32) into widely included files: a pimpl, a parser's token, the
+  logger and timer internals.
+
 **No magic numbers** (user rule, restated 2026-09-28): "No magic numbers or values. If it goes into the
 client or server, it has a reason, the variable should state that reason." The name says why the value
 is what it is (`npc_interaction_range_tiles`, not `six` or `range`); that covers strings and other

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0371",
+  "summary": "Hook self-test: A1 '20000 unclosed resize calls' timing check flaky (1.8-3.0 s vs 2.0 s limit)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-10-06T14:01:28Z",
+  "updated": "2026-10-06T14:01:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0353"
+    ]
+  },
+  "body": "Found while staging HB-0172/HB-0353 (2026-10-06). The A1 self-test case \"A1 shell took too long on 20000 unclosed resize calls\" takes 1.8-3.0 s against a 2.0 s limit on the unmodified LIVE hooks as well. It failed in 3 of 6 full runs. Either make the case cheaper or loosen the bound to match measured headroom; a hook write, so stage + review.\n"
+}

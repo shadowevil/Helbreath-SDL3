@@ -22,6 +22,8 @@
 - Runtime map lookups in `map_service`, `sky_service` and the world runtime go by integer map id (an id index; teleports carry `dest_map_id`; `label_of(id)` names a map for logs and the three wire strings, filled when sent); `sky_service` walks maps in ascending id order so weather draws are deterministic; Release tick time flat (0.031 -> 0.028 ms at 100 bots) (HB-0251).
 - The critical strike's default reach (`combat.hand.crit_attack_range`) is 3 tiles instead of 2; the tracked `worldserver.json` is regenerated to match (user ruling, HB-0367).
 - `handle_move` cancels an armed cast before the stagger check, so a step sent mid-cast cancels it and is refused by the hold it starts; `cancel_cast` / `handle_spell_cancel` take the request time (HB-0354).
+- 74 one-line `case` / `default` statements in `cache_service.cpp`, `chat_log.cpp`, `world_runtime_casting.cpp` and `world_runtime_death.cpp` put each statement on its own line (HB-0364).
+- Shared: `direction_deltas` in `direction.h` is the one N..NW step table; `direction_delta()` and the `pathfinding.cpp` neighbour loops read it, and `path_neighbour_count/dx/dy` are gone; an A/B harness gave identical paths and no measurable `find_path` cost in Debug or Release (HB-0364).
 
 ### Client
 
@@ -95,9 +97,11 @@
 - Cone, bearing, status-bolt and teleport-smoke maths use shared `angles.h` constants (`radians_per_degree`, `degrees_per_radian`, `full_circle_degrees`, `half_circle_degrees`) instead of per-file copies (HB-0238).
 - `sdl_renderer`'s additive, subtractive, max and screen wrappers share one `draw_blended` helper and one once-only unsupported-blend warning (HB-0114).
 - The big-map default title, quantity range hint, server-time and resolution read-outs and the resolution dropdown label come from five new lang keys instead of literals (HB-0185).
+- Stale comments corrected: the Escape routing note in `in_game_screen_input.cpp`, `debug_legacy_ambient`, the `status_overlays.h` doc pointer, the `debug_blit_depth` legend and a displaced `render_quad` comment (HB-0193, HB-0195).
+- Debug-only perf.frame marks `blend_additive` / `blend_subtractive` / `blend_lighten` / `blend_screen` count each `draw_blended` call, so a probe shows which blend a frame drew with; a harness proved the merged wrappers emit the same SDL call sequence as before at +1-7 ns per call (HB-0114).
 - `in_game_screen.cpp` split into 20 translation units by responsibility (spells, spell book, network, input, HUD, world draw, lighting, occlusion, overlays, movement, interaction, items, shop, objects, dialogs, audio, debug overlays, the testing bridge), a byte-for-byte move with no header change; the core keeps `update()` and `render()` (HB-0108).
 - `tiles.hba` object sheets 01-03 record their logical size equal to the atlas (01 height 1781 -> 1773, 02 1868 -> 1772, 03 1022x2047 -> 2041x4581); pixels and frames byte-identical (HB-0328).
-- 136 one-line `case` / `default` returns in 13 client files put the return on its own line (HB-0364).
+- 180 one-line `case` / `default` statements in 17 client files put each statement on its own line: 136 returns in 13 files, then 44 `stmt; break;` forms in the notice, free-cam, spell-book and status-visual switches; none remain in `src` (HB-0364).
 - `in_game_screen`'s four effect and spell light loops fold into `draw_layer_lights<layer>` (HB-0115).
 - New `client_config.h/.cpp`: named JSON parse flags and `parse_with_comments` (19 sites), one `save_section` read-modify-write for the game, graphics and sound settings, and `name_table` enum helpers so each client.json enum's names are spelled once (HB-0191).
 - `player_renderer` and the character sheet use `item_catalog::model_group_prefix` and `no_frame` instead of restating them (HB-0192); `spell_text` and `item_text` share `lang::localized` / `lang::inject`, and `settings_catalog.cpp` case returns sit on their own lines (HB-0260).
@@ -114,6 +118,9 @@
 
 **Fixed**
 - `gen_object_tree_table.ps1` and `gen_object_shadow_table.ps1` read `working/reference/analysis/map_data/object_registry.json`; the old `reference/` path no longer exists (HB-0323).
+- `gen_object_shadow_table.ps1` / `gen_object_tree_table.ps1` emit a 2-line header and no trailing blank line; both tables regenerated, identical apart from the comment (HB-0214).
+- `formatting-and-naming.md` records two user-ruled exceptions: a table-only `.cpp` may keep its tables at file scope, and a type may stay private to its `.cpp` to keep heavy or platform headers out of widely included files (HB-0243).
+- `placed-lights.md` marks the screen-merged pool history superseded: live pools draw additively and the screen/max blends are dormant (HB-0114).
 - `load_probe` sizes its reject counters through `move_reject_reason::action_recovery`, so the new reason is no longer counted as `map_unavailable` (HB-0354).
 - `dialog-base-and-routing.md` names `inventory_panel::render_item_tooltip` (HB-0194).
 - `.claude/agents/test.md` says Alt is injected with `hb_modifiers {alt:true}` (HB-0347), and the playbook's character-created step uses `hb_click_widget overlay.ok` (HB-0102 leftover).

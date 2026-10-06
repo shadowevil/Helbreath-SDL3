@@ -118,7 +118,7 @@ namespace hb::client
 		bool debug_overexpose = true;
 		// A/B for cloud occlusion: multiply vs the old alpha shade (decisions/shadows/sky-and-weather.md)
 		bool debug_cloud_occlusion = true;
-		// A/B for the ambient model (decisions/shadows/ambient-layer.md); nothing reads it yet
+		// A/B for the ambient model (decisions/shadows/ambient-layer.md); Debug builds read it in the light pass
 		bool debug_legacy_ambient = false;
 
 		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.

@@ -1,0 +1,23 @@
+{
+  "id": "HB-0369",
+  "summary": "Standards audit (client): 6 unprefixed callback members, 4 hardcoded UI strings + archetype fallback table, pass-throughs, duplicated lambdas",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "cleanup",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-10-06T14:00:01Z",
+  "updated": "2026-10-06T14:00:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0243"
+    ]
+  },
+  "body": "From the HB-0243 read-only audit (2026-10-06). It used a brace-aware lexer over src/client.\n\n**Naming:** 6 public `std::function` callback fields in classes lack `m_`:\n- `chat_overlay.h:45` on_send, :47 on_say, :50 viewer_dead\n- `npc_dialogue_bar.h:40` on_offering, :41 on_choice, :42 on_leave\n\n**String ownership** (release code, user-visible, not in lang.json):\n- `in_game_screen_debug_overlays.cpp:592/596/600`: the FPS readout \"fps {:.0f}\", \"avg {:.0f}\", \"1% {:.0f}\". The FPS display is a player setting.\n- `in_game_screen_overlays.cpp:106`: \"pts\" in the damage numbers. Note that only the damage branch gets the suffix; a heal shows \"+N\". Check whether that is intended.\n- `character_create_screen.h:130-134`: five archetype names and stat blocks duplicated from the `hb_world` `archetype_presets` seed. That is server content on the client, against the \"strings have one owner\" rule. Needs a server/cache delivery (coordinate with the server agent).\n- Uncertain: `version_stamp.cpp:30` \"client {}\", `application.cpp:123` \"Helbreath {}\" (window title), `character_sheet_dialog.cpp:128` \"{:.2f}/s\", `settings_screen.cpp:247` \" x \".\n\n**Pass-through functions:**\n- `dialog.h:430` close(id) -> close_by_id\n- `doll.h:19` update -> advance\n- `effect_player.h:110` clear\n- `critical_static.h:150` clear\n- `say_bubbles.cpp:319` clear\n\nThe 16 interface overrides are uncertain (they delegate to an interface), so leave them.\n\n**Duplicated lambdas:**\n- `spell_text.cpp:48` = `shared/db/connection.cpp:35` (identifier-character test; `emoji_store.cpp:36` is near)\n- `in_game_screen_network.cpp:951` = `packet_journal.cpp:153` (duration to microseconds)\n- `settings_catalog.cpp:255/397`, `256/398` (the wrappers 226/406 are a 92% near match)\n- `player_renderer.cpp:168` / `:341` (97%, only draw_tinted vs draw_tinted_additive)\n- `in_game_screen.cpp:269` / `:422` (93%, the entry/warp log fields)\n"
+}

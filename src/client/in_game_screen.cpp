@@ -557,36 +557,86 @@ namespace hb::client
 		std::string_view id;
 		switch (code)
 		{
-		case hb::shared::net::notice_code::ground_tile_full: id = "world.notice.ground_tile_full"; break;
-		case hb::shared::net::notice_code::inventory_full: id = "world.notice.inventory_full"; break;
-		case hb::shared::net::notice_code::not_owner_yet: id = "world.notice.not_owner_yet"; break;
-		case hb::shared::net::notice_code::too_far: id = "world.notice.too_far"; break;
-		case hb::shared::net::notice_code::item_gone: id = "world.notice.item_gone"; break;
-		case hb::shared::net::notice_code::on_cooldown: id = "world.notice.on_cooldown"; break;
-		case hb::shared::net::notice_code::item_broken: id = "world.notice.item_broken"; break;
-		case hb::shared::net::notice_code::cannot_afford: id = "world.notice.cannot_afford"; break;
-		case hb::shared::net::notice_code::not_sellable: id = "world.notice.not_sellable"; break;
+		case hb::shared::net::notice_code::ground_tile_full:
+			id = "world.notice.ground_tile_full";
+			break;
+		case hb::shared::net::notice_code::inventory_full:
+			id = "world.notice.inventory_full";
+			break;
+		case hb::shared::net::notice_code::not_owner_yet:
+			id = "world.notice.not_owner_yet";
+			break;
+		case hb::shared::net::notice_code::too_far:
+			id = "world.notice.too_far";
+			break;
+		case hb::shared::net::notice_code::item_gone:
+			id = "world.notice.item_gone";
+			break;
+		case hb::shared::net::notice_code::on_cooldown:
+			id = "world.notice.on_cooldown";
+			break;
+		case hb::shared::net::notice_code::item_broken:
+			id = "world.notice.item_broken";
+			break;
+		case hb::shared::net::notice_code::cannot_afford:
+			id = "world.notice.cannot_afford";
+			break;
+		case hb::shared::net::notice_code::not_sellable:
+			id = "world.notice.not_sellable";
+			break;
 		// Spell cast refusals; spell_not_known is authored though only the acquisition path raises it.
-		case hb::shared::net::notice_code::spell_not_known: id = "world.notice.spell_not_known"; break;
-		case hb::shared::net::notice_code::not_enough_mana: id = "world.notice.not_enough_mana"; break;
-		case hb::shared::net::notice_code::spell_on_cooldown: id = "world.notice.spell_on_cooldown"; break;
-		case hb::shared::net::notice_code::out_of_range: id = "world.notice.out_of_range"; break;
-		case hb::shared::net::notice_code::no_valid_target: id = "world.notice.no_valid_target"; break;
-		case hb::shared::net::notice_code::cast_interrupted: id = "world.notice.cast_interrupted"; break;
-		case hb::shared::net::notice_code::cast_failed: id = "world.notice.cast_failed"; break;
-		case hb::shared::net::notice_code::magic_forbidden: id = "world.notice.magic_forbidden"; break;
+		case hb::shared::net::notice_code::spell_not_known:
+			id = "world.notice.spell_not_known";
+			break;
+		case hb::shared::net::notice_code::not_enough_mana:
+			id = "world.notice.not_enough_mana";
+			break;
+		case hb::shared::net::notice_code::spell_on_cooldown:
+			id = "world.notice.spell_on_cooldown";
+			break;
+		case hb::shared::net::notice_code::out_of_range:
+			id = "world.notice.out_of_range";
+			break;
+		case hb::shared::net::notice_code::no_valid_target:
+			id = "world.notice.no_valid_target";
+			break;
+		case hb::shared::net::notice_code::cast_interrupted:
+			id = "world.notice.cast_interrupted";
+			break;
+		case hb::shared::net::notice_code::cast_failed:
+			id = "world.notice.cast_failed";
+			break;
+		case hb::shared::net::notice_code::magic_forbidden:
+			id = "world.notice.magic_forbidden";
+			break;
 		// The stat backstop split into three codes (2026-09-09, protocol.h 18 / 22 / 23); exactly one prints.
-		case hb::shared::net::notice_code::int_too_low: id = "world.notice.int_too_low"; break;
-		case hb::shared::net::notice_code::level_too_low: id = "world.notice.level_too_low"; break;
-		case hb::shared::net::notice_code::spirit_too_low: id = "world.notice.spirit_too_low"; break;
-		case hb::shared::net::notice_code::already_protected: id = "world.notice.already_protected"; break;
+		case hb::shared::net::notice_code::int_too_low:
+			id = "world.notice.int_too_low";
+			break;
+		case hb::shared::net::notice_code::level_too_low:
+			id = "world.notice.level_too_low";
+			break;
+		case hb::shared::net::notice_code::spirit_too_low:
+			id = "world.notice.spirit_too_low";
+			break;
+		case hb::shared::net::notice_code::already_protected:
+			id = "world.notice.already_protected";
+			break;
 		// Safe attack mode refused the cast (notice_code 20); no-damage zones answer magic_forbidden instead.
-		case hb::shared::net::notice_code::safe_mode_forbids: id = "world.notice.safe_mode_forbids"; break;
+		case hb::shared::net::notice_code::safe_mode_forbids:
+			id = "world.notice.safe_mode_forbids";
+			break;
 		// A status refused the action (notice_code 21), for all three gates, so the string names neither.
-		case hb::shared::net::notice_code::status_forbids: id = "world.notice.status_forbids"; break;
+		case hb::shared::net::notice_code::status_forbids:
+			id = "world.notice.status_forbids";
+			break;
 		// Object use refusals (HB-0326); range, level and cooldown reuse too_far, level_too_low and on_cooldown.
-		case hb::shared::net::notice_code::wrong_faction: id = "world.notice.wrong_faction"; break;
-		case hb::shared::net::notice_code::item_required: id = "world.notice.item_required"; break;
+		case hb::shared::net::notice_code::wrong_faction:
+			id = "world.notice.wrong_faction";
+			break;
+		case hb::shared::net::notice_code::item_required:
+			id = "world.notice.item_required";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show

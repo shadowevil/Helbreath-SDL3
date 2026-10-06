@@ -319,16 +319,34 @@ namespace hb::client
 		std::string_view line_id;
 		switch (result)
 		{
-		case game::spell_learn_result::learned: line_id = "spellbook.learn.learned"; break;
-		case game::spell_learn_result::not_enough_gold: line_id = "spellbook.learn.not_enough_gold"; break;
-		case game::spell_learn_result::int_too_low: line_id = "spellbook.learn.int_too_low"; break;
-		case game::spell_learn_result::spirit_too_low: line_id = "spellbook.learn.spirit_too_low"; break;
-		case game::spell_learn_result::already_known: line_id = "spellbook.learn.already_known"; break;
-		case game::spell_learn_result::not_for_sale: line_id = "spellbook.learn.not_for_sale"; break;
-		case game::spell_learn_result::not_available: line_id = "spellbook.learn.not_available"; break;
-		case game::spell_learn_result::level_too_low: line_id = "spellbook.learn.level_too_low"; break;
+		case game::spell_learn_result::learned:
+			line_id = "spellbook.learn.learned";
+			break;
+		case game::spell_learn_result::not_enough_gold:
+			line_id = "spellbook.learn.not_enough_gold";
+			break;
+		case game::spell_learn_result::int_too_low:
+			line_id = "spellbook.learn.int_too_low";
+			break;
+		case game::spell_learn_result::spirit_too_low:
+			line_id = "spellbook.learn.spirit_too_low";
+			break;
+		case game::spell_learn_result::already_known:
+			line_id = "spellbook.learn.already_known";
+			break;
+		case game::spell_learn_result::not_for_sale:
+			line_id = "spellbook.learn.not_for_sale";
+			break;
+		case game::spell_learn_result::not_available:
+			line_id = "spellbook.learn.not_available";
+			break;
+		case game::spell_learn_result::level_too_low:
+			line_id = "spellbook.learn.level_too_low";
+			break;
 		case game::spell_learn_result::refused:
-		default: line_id = "spellbook.learn.refused"; break;
+		default:
+			line_id = "spellbook.learn.refused";
+			break;
 		}
 		// the spell's NAME resolves through the content cache (raw internal name on a miss, the raw id when the
 		// cache has not delivered the spell at all) - server content is never pre-resolved into lang.json

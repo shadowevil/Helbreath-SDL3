@@ -1,7 +1,7 @@
 {
   "id": "HB-0172",
   "summary": "Delete guard W2 misreads a single-quoted $ as a variable",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T13:57:11Z",
-  "updated": "2026-10-05T00:04:52Z",
+  "updated": "2026-10-06T13:43:31Z",
   "links": {
     "commits": [],
     "files": [
