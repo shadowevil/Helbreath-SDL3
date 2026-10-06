@@ -2,6 +2,7 @@
 
 #include "font.h"
 #include "font_cache.h"
+#include "lang.h"
 #include "screen.h" // screen_context
 
 #include "shared/util/version.h"
@@ -25,9 +26,9 @@ namespace hb::client
 
 	void draw_version_stamp(renderer& target, screen_context& ctx)
 	{
-		// formatted once
-		static const std::string line =
-			std::format("client {}", hb::shared::version_string(hb::shared::component::client));
+		// formatted once (lang.json is loaded at boot, before any screen draws the stamp)
+		static const std::string_view release = hb::shared::version_string(hb::shared::component::client);
+		static const std::string line = std::vformat(lang::get("menu.version_stamp"), std::make_format_args(release));
 		const color ink = at_stamp_opacity(version_stamp_ink);
 		const color shadow = at_stamp_opacity(version_stamp_shadow);
 

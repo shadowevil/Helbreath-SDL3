@@ -125,7 +125,8 @@ namespace hb::client
 			{lang::get("charsheet.attributes"), std::move(attribute_rows)},
 			{lang::get("charsheet.combat"),
 			 {{lang::get("charsheet.damage"), std::format("{}-{}", combat.damage_min, combat.damage_max)},
-			  {lang::get("charsheet.attack_speed"), std::format("{:.2f}/s", combat.attack_speed)},
+			  {lang::get("charsheet.attack_speed"), std::vformat(lang::get("charsheet.attack_speed_value"),
+			                                                     std::make_format_args(combat.attack_speed))},
 			  {lang::get("charsheet.dps"), std::format("{:.1f}", combat.dps)},
 			  // "65 (+15)" while a status adds to it (signed, so an affliction reads "(-5)"): the total the server
 			  // mitigates with, and the buff beside it

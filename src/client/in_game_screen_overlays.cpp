@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -104,7 +105,7 @@ namespace hb::client
 	std::string in_game_screen::damage_readout_text(int amount, bool is_heal)
 	{
 		return is_heal ? "+" + std::to_string(amount)
-		               : "-" + std::to_string(amount) + std::string(damage_readout_suffix);
+		               : std::vformat(lang::get("world.damage_readout"), std::make_format_args(amount));
 	}
 
 	float in_game_screen::overlay_scale() const

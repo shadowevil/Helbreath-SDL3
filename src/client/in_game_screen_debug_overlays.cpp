@@ -589,15 +589,15 @@ namespace hb::client
 		};
 		if (fps_shows_current(mode))
 		{
-			append(std::format("fps {:.0f}", m_fps_current));
+			append(std::vformat(lang::get("world.fps_current"), std::make_format_args(m_fps_current)));
 		}
 		if (fps_shows_average(mode))
 		{
-			append(std::format("avg {:.0f}", m_fps_average));
+			append(std::vformat(lang::get("world.fps_average"), std::make_format_args(m_fps_average)));
 		}
 		if (fps_shows_one_percent(mode))
 		{
-			append(std::format("1% {:.0f}", m_fps_low));
+			append(std::vformat(lang::get("world.fps_low"), std::make_format_args(m_fps_low)));
 		}
 		if (!line.empty())
 		{

@@ -50,6 +50,20 @@ places to translate and one more thing that can drift.
 The test for whether a label belongs here: would a second, unrelated feature need the same word for
 the same enum value? If yes it is shared; if it is this screen's phrasing, it is not.
 
+### Placeholders in `lang.json`
+
+Two styles are in use, and both are allowed (user ruling, 2026-10-06: "Positional placeholders are
+fine - the usage should rely on the understanding of the message first"). Pick the one that keeps
+the message understandable to whoever reads or translates it:
+
+- **Positional** - `std::vformat(lang::get(id), std::make_format_args(...))` with `{}` or a format
+  spec (`"{:.0f} ms"`, `"-{} pts"`). The majority style; fine when the message reads clearly with its
+  values in order. `{0}` / `{1}` indices reorder them if a language needs it.
+- **Named** - `lang::inject(text, "{name}", value)`. Use it when a bare `{}` would leave the
+  message ambiguous (several values whose roles are not obvious, as in the item tooltips).
+
+Never concatenate translated fragments in code; the whole message, with its placeholders, is one entry.
+
 ---
 
 ## 13. Logging

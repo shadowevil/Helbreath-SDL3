@@ -109,6 +109,7 @@
 - 180 one-line `case` / `default` statements in 17 client files put each statement on its own line: 136 returns in 13 files, then 44 `stmt; break;` forms in the notice, free-cam, spell-book and status-visual switches; none remain in `src` (HB-0364).
 - The `chat_overlay` and `npc_dialogue_bar` callbacks are `m_` members; the pass-throughs `dialog_manager::close(id)` and `doll::update` are gone in favour of `close_by_id` and `subject().advance` (HB-0369).
 - Duplicated lambdas folded into named functions: `journal_micros`, `read_shadow` / `write_shadow` / `assign_preset` in `settings_catalog.cpp`, `player_renderer::draw_faded_layers` and `in_game_screen::journal_map_changed` (HB-0369).
+- The FPS readout, damage-number wording, client version stamp and character-sheet attack speed come from `lang.json` (`world.fps_*`, `world.damage_readout`, `menu.version_stamp`, `charsheet.attack_speed_value`); the settings screen's resolution reuses `settings.value_resolution`; the window title, built before `lang.json` loads, is the named `application::window_title_format` (HB-0369).
 - `in_game_screen`'s four effect and spell light loops fold into `draw_layer_lights<layer>` (HB-0115).
 - New `client_config.h/.cpp`: named JSON parse flags and `parse_with_comments` (19 sites), one `save_section` read-modify-write for the game, graphics and sound settings, and `name_table` enum helpers so each client.json enum's names are spelled once (HB-0191).
 - `player_renderer` and the character sheet use `item_catalog::model_group_prefix` and `no_frame` instead of restating them (HB-0192); `spell_text` and `item_text` share `lang::localized` / `lang::inject`, and `settings_catalog.cpp` case returns sit on their own lines (HB-0260).
@@ -134,6 +135,7 @@
 - Hook W2 treats a single-quoted word as literal, so `'...$d...'` no longer reads as a variable; a `-LiteralPath` first value may carry a wildcard; colon-glued values, escaped double quotes and PowerShell smart quotes withdraw the exemption; replay over 234,661 real commands drops exactly one hit, the HB-0172 command (HB-0172).
 - Hook `excerpt()` is linear instead of quadratic on long commands with many hits: 5.58 s -> 0.02 s for 4,000 excerpts of a 203 KB line; self-test 1,251 cases, reviewed twice (HB-0353).
 - `.claude/agents/test.md` says Alt is injected with `hb_modifiers {alt:true}` (HB-0347), and the playbook's character-created step uses `hb_click_widget overlay.ok` (HB-0102 leftover).
+- `wire-data-logging.md` records the `lang.json` placeholder ruling: positional (`std::vformat`) and named (`lang::inject`) are both allowed, chosen for what keeps the message understandable; translated fragments are never concatenated.
 
 **Added**
 - agent_mcp `hb_widgets` rows show `[COVERED by <owner>]` (HB-0122).

@@ -120,7 +120,7 @@ namespace hb::client
 		: m_config(config),
 		  // the canonical version carries the channel, so a DEV or TEST window can never be mistaken
 		  // for a production one (.claude/docs/versioning/version_display.md)
-		  m_window(std::format("Helbreath {}", hb::shared::version_string(hb::shared::component::client)), m_config.graphics),
+		  m_window(std::format(window_title_format, hb::shared::version_string(hb::shared::component::client)), m_config.graphics),
 		  m_renderer(m_window, m_config.graphics, native_width, native_height),
 		  m_game(active_game)
 	{
