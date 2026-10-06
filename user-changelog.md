@@ -20,6 +20,7 @@
 - Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
 - Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
 - Holding Alt now shows the critical-strike highlight on the stance button in peace stance as well as combat.
+- Spells no longer randomly fail to cast for characters with low Intelligence.
 - Damage numbers read "-12 pts" instead of "-12pts".
 - Getting hit while walking now pauses you briefly and then carries on to where you clicked, instead of stopping the walk.
 

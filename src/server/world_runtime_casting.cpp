@@ -44,6 +44,13 @@ namespace hb::server
 		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
 	}
 
+	int world_runtime::spell_success_chance(int intelligence)
+	{
+		// INT only adds: magic failure is not built, so a low INT must not pull mastery below certain.
+		const int int_bonus = std::max(0, (intelligence - spell_int_roll_floor) / spell_int_roll_divisor);
+		return std::clamp(spell_mastery_default + int_bonus, spell_success_min_pct, spell_success_max_pct);
+	}
+
 	bool world_runtime::knows_spell(const client_session& session, int spell_id) const
 	{
 		return std::find(session.known_spells.begin(), session.known_spells.end(), spell_id) !=
@@ -565,12 +572,10 @@ namespace hb::server
 
 		// No concealment break here, deliberately: it moved to the wind-up (handle_spell_arm).
 
-		// 9. The success roll, the one gate that spends the cast. A fizzle costs no mana (1999). Mastery defaults
-		//    to 100 until skills land; no status shifts the roll since legacy world 0106.
-		const int success_chance = std::clamp(spell_mastery_default +
-		                                          (session.stats.intelligence - spell_int_roll_floor) /
-		                                              spell_int_roll_divisor,
-		                                      spell_success_min_pct, spell_success_max_pct);
+		// 9. The success roll, the one gate that spends the cast. It lives here, at the target click, never in the
+		//    wind-up. A fizzle costs no mana (1999); none can happen yet (spell_success_chance), and no status
+		//    shifts the roll since legacy world 0106.
+		const int success_chance = spell_success_chance(session.stats.intelligence);
 		if (m_roll.range(1, spell_success_max_pct) > success_chance)
 		{
 			log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",

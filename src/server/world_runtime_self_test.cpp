@@ -1809,6 +1809,37 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_spell_success_chance()
+	{
+		hb::shared::util::self_test_checks check;
+
+		// HB-0261: magic failure is unbuilt, so no release fizzles at any INT. 12 is the lowest INT any spell asks
+		// for (the arm gate refuses below it), 26 the dev kit's INT (it once read 88%), 50 the INT term's floor.
+		constexpr std::array<int, 3> casters_int = {12, 26, 50};
+		constexpr int rolls_per_int = 10'000;
+		constexpr std::uint64_t roll_seed = 20261006;
+
+		hb::shared::util::rng dice(roll_seed);
+		for (const int intelligence : casters_int)
+		{
+			const int chance = spell_success_chance(intelligence);
+			check(chance == spell_success_max_pct, std::format("spell success: INT {} has a certain chance (got {})",
+			                                                     intelligence, chance));
+			// The release's own test, over many rolls, so a roll that can exceed 100 is caught too.
+			int fizzles = 0;
+			for (int roll = 0; roll < rolls_per_int; ++roll)
+			{
+				if (dice.range(1, spell_success_max_pct) > chance)
+				{
+					++fizzles;
+				}
+			}
+			check(fizzles == 0, std::format("spell success: INT {} never fizzles over {} rolls (got {})", intelligence,
+			                                  rolls_per_int, fizzles));
+		}
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_spell_learn_gate()
 	{
 		hb::shared::util::self_test_checks check;

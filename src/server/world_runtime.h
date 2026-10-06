@@ -269,7 +269,9 @@ namespace hb::server
 		// --- spell resolution ---
 		static constexpr int max_wire_stacks = 255;   // entity_status_effects.stacks is a u8
 		static constexpr double percent_full = 100.0; // magic_protection_pct divisor
-		static constexpr int spell_mastery_default = 100; // no skill system yet; mastery 100 means nothing fizzles
+		// Magic failure is not built yet, so nothing fizzles. It will roll at the release (the target click), never during
+		// the wind-up: INT and, later, the skill value against the chance. The INT term below never subtracts for now.
+		static constexpr int spell_mastery_default = 100; // stand-in for the skill value: certain success
 		static constexpr int spell_int_roll_floor = 50;
 		static constexpr int spell_int_roll_divisor = 2;
 		static constexpr int spell_success_min_pct = 5;   // never certain failure
@@ -1973,6 +1975,9 @@ namespace hb::server
 		// The anti-speedhack budget's one line of arithmetic: where the budget stands after charging a step at
 		// `now`, never further back than move_burst_steps floors behind real time.
 		[[nodiscard]] static double advance_move_budget(double ready_at, double now, double floor_seconds);
+		// The release roll's success chance in percent for a caster's INT. 100 for every INT while magic failure is
+		// unbuilt; pure, so the self-test pins it.
+		[[nodiscard]] static int spell_success_chance(int intelligence);
 		// The cast gate's stat backstop as a pure verdict: the FIRST failed requirement, INT -> level -> SPI (see
 		// the caller's gate 4), or nullopt. The order is the rule, so it is testable.
 		[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
@@ -2100,6 +2105,8 @@ namespace hb::server
 		// The cast gate's stat backstop and its order (2026-09-09): Resurrection (INT 100 / SPI 200) cast by INT 200
 		// / SPI 10 must say spirit_too_low. The wire carries one code, so the order is the message.
 		[[nodiscard]] static bool self_test_stat_gate_notice();
+		// No release fizzles at any INT while magic failure is unbuilt (HB-0261): the chance is 100 at INT 12, 26 and 50.
+		[[nodiscard]] static bool self_test_spell_success_chance();
 		// The magic shop's learn gate and its order (magic-shop.md sect. 8): each refusal in turn, stats before gold
 		// (INT 90, 10,000 gold asking for Armor Break hears int_too_low), and the spell_learn_result wire values.
 		[[nodiscard]] static bool self_test_spell_learn_gate();

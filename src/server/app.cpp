@@ -305,6 +305,8 @@ namespace hb::server
 			// The gate refused the right casts but named the wrong stat: Resurrection (INT 100/SPI 200) told an
 			// INT-200 character their intelligence was insufficient (found 2026-09-09; decisions/world-self-test.md).
 			check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
+			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
+			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
 			// plans/completed/magic-shop.md sect. 8: the wire carries one verdict, so a multi-gate refusal's
 			// order is the message.
 			check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");

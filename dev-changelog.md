@@ -8,6 +8,7 @@
 - The potion heal log reports the HP actually applied beside the rolled amount (HB-0136).
 - `pick_spawn_tile` falls back to a uniform pick among the rectangle's usable tiles, then the anchor and rings, so walled dungeon spawners fill at boot; a real shortfall logs how many are left for the respawn timer (HB-0279).
 - A config reload no longer logs a no-op `X -> X [live]` for a key taken back after a refusal, and `N key(s) applied` counts only real changes (HB-0318).
+- A spell can no longer fizzle at any INT: the release roll's INT term only adds to the mastery stand-in (`spell_success_chance`), where INT below 50 used to fail casts (INT 26 had 88%); the roll stays at the target click, never the wind-up, ready for INT and skill later (user ruling); self-test `self_test_spell_success_chance` pins INT 12/26/50 (12 is the lowest spell requirement) at 100% over 10,000 seeded rolls each (HB-0261).
 
 **Added**
 - A `gameobjects` content-reload group (`gameobjects`, `gameobject_use_rules`, `gameobject_dialog`, `gameobject_footprints`): a live edit re-applies footprints on every map, rebuilds region maps only where blocking moved, re-streams re-skinned objects and ends object windows whose type stopped being usable; it is refused when it would drop a placed type or block a teleport source or spawn point (HB-0330, HB-0334).
