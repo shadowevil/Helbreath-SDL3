@@ -945,6 +945,38 @@ namespace hb::server
 		      "object footprints: a supplied resource is served as given, and supplying the same bytes again moves nothing");
 		return check.ok();
 	}
+
+	bool map_service::self_test_set_damage_allowed(std::int64_t map_id, bool allowed)
+	{
+		for (auto& [name, loaded] : m_active)
+		{
+			static_cast<void>(name);
+			if (loaded.id == map_id)
+			{
+				loaded.damage_allowed = allowed;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool map_service::self_test_set_nodamage(std::int64_t map_id, int x, int y, bool on)
+	{
+		namespace game = hb::shared::game;
+		for (auto& [name, loaded] : m_active)
+		{
+			static_cast<void>(name);
+			if (loaded.id != map_id || !loaded.data.in_bounds(x, y))
+			{
+				continue;
+			}
+			std::uint8_t& attributes = loaded.data.attributes[loaded.data.index(x, y)];
+			attributes = static_cast<std::uint8_t>(on ? (attributes | game::map_flags::nodamage)
+			                                          : (attributes & ~game::map_flags::nodamage));
+			return true;
+		}
+		return false;
+	}
 #endif
 
 } // namespace hb::server

@@ -727,7 +727,7 @@ namespace hb::shared::net
 		writer.write_i32(defense_cap_per_mille);
 		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
-		writer.write_i32(shop_max_buy_quantity);
+		writer.write_i32(ranged_max_range_tiles);
 		return writer.take();
 	}
 
@@ -746,7 +746,7 @@ namespace hb::shared::net
 			rules.defense_cap_per_mille = reader.read_i32();
 			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
-			rules.shop_max_buy_quantity = reader.read_i32();
+			rules.ranged_max_range_tiles = reader.read_i32();
 		});
 	}
 
@@ -1318,7 +1318,7 @@ namespace hb::shared::net
 		writer.write_u16(tile_x);
 		writer.write_u16(tile_y);
 		writer.write_u8(direction);
-		writer.write_u8(safe_attack);
+		writer.write_u8(attack_modes);
 		return writer.take();
 	}
 
@@ -1331,7 +1331,7 @@ namespace hb::shared::net
 			value.tile_x = reader.read_u16();
 			value.tile_y = reader.read_u16();
 			value.direction = reader.read_u8();
-			value.safe_attack = reader.read_u8();
+			value.attack_modes = reader.read_u8();
 		});
 	}
 
@@ -1840,6 +1840,7 @@ namespace hb::shared::net
 			writer.write_i32(row.sell_price);
 			writer.write_i32(row.buy_price);
 			writer.write_u16(row.max_durability);
+			writer.write_u8(row.ammo_type);
 		}
 		return writer.take_bytes();
 	}
@@ -1873,6 +1874,7 @@ namespace hb::shared::net
 			row.sell_price = reader.read_i32();
 			row.buy_price = reader.read_i32();
 			row.max_durability = reader.read_u16();
+			row.ammo_type = reader.read_u8();
 			rows.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
@@ -2518,7 +2520,7 @@ namespace hb::shared::net
 		writer.write_u32(target_id);
 		writer.write_u8(attack_type);
 		writer.write_u8(stance);
-		writer.write_u8(safe_attack);
+		writer.write_u8(attack_modes);
 		return writer.take();
 	}
 
@@ -2529,7 +2531,7 @@ namespace hb::shared::net
 			value.target_id = reader.read_u32();
 			value.attack_type = reader.read_u8();
 			value.stance = reader.read_u8();
-			value.safe_attack = reader.read_u8();
+			value.attack_modes = reader.read_u8();
 		});
 	}
 
@@ -2543,6 +2545,8 @@ namespace hb::shared::net
 		writer.write_u8(killed);
 		writer.write_u8(stance);
 		writer.write_i32(damage);
+		writer.write_u8(delivery);
+		writer.write_u8(no_ammo ? 1 : 0);
 		return writer.take();
 	}
 
@@ -2556,6 +2560,33 @@ namespace hb::shared::net
 			value.hit = reader.read_u8();
 			value.killed = reader.read_u8();
 			value.stance = reader.read_u8();
+			value.damage = reader.read_i32();
+			value.delivery = reader.read_u8();
+			value.no_ammo = reader.read_u8() != 0;
+		});
+	}
+
+	message ranged_impact::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(attacker_id);
+		writer.write_u32(target_id);
+		writer.write_u8(attack_type);
+		writer.write_u8(hit);
+		writer.write_u8(killed);
+		writer.write_i32(damage);
+		return writer.take();
+	}
+
+	std::optional<ranged_impact> ranged_impact::deserialize(const message& received)
+	{
+		return read_message<ranged_impact>(received, [](payload_reader& reader, auto& value)
+		{
+			value.attacker_id = reader.read_u32();
+			value.target_id = reader.read_u32();
+			value.attack_type = reader.read_u8();
+			value.hit = reader.read_u8();
+			value.killed = reader.read_u8();
 			value.damage = reader.read_i32();
 		});
 	}

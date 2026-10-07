@@ -221,6 +221,7 @@ namespace hb::shared::net
 				row.sell_price = static_cast<std::int32_t>(cell_int(record, columns::sell_price));
 				row.buy_price = static_cast<std::int32_t>(cell_int(record, columns::buy_price));
 				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
+				row.ammo_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_type));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::armor) &&

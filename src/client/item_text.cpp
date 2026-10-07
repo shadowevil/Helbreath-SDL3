@@ -45,6 +45,8 @@ namespace hb::client::item_text
 			return lang::localized("item.type.clothing");
 		case hb::shared::game::item_type::resource:
 			return lang::localized("item.type.resource");
+		case hb::shared::game::item_type::ammunition:
+			return lang::localized("item.type.ammunition");
 		case hb::shared::game::item_type::none:
 		default:
 			return {};
@@ -73,6 +75,10 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.cape");
 		case hb::shared::game::item_sub_type::hat:
 			return lang::localized("item.subtype.hat");
+		case hb::shared::game::item_sub_type::bow:
+			return lang::localized("item.subtype.bow");
+		case hb::shared::game::item_sub_type::arrow:
+			return lang::localized("item.subtype.arrow");
 		case hb::shared::game::item_sub_type::none:
 		default:
 			return {};

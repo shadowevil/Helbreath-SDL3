@@ -365,8 +365,6 @@ namespace hb::server
 		{
 			return;
 		}
-		const int quantity =
-			std::clamp(static_cast<int>(request.quantity), 1, std::max(1, m_shop_rates.max_buy_quantity));
 		// the ware must be part of THIS shop's listing (a forged item_id for another shop's stock is dropped)
 		const std::vector<shop_item>& listings = m_shops.items_of(shop->id);
 		const bool stocked = std::any_of(listings.begin(), listings.end(),
@@ -377,10 +375,15 @@ namespace hb::server
 		{
 			return; // not stocked here / not buyable
 		}
-		// Bag slots: a purchase that does not fit whole is refused whole, before the charge.
-		if (bag_intake_of(session, *def, quantity).accepted < quantity)
+		// Clamped, never refused for asking too much: at most one full stack per purchase, one at a time for anything
+		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376).
+		const std::int64_t asked = static_cast<std::int64_t>(request.quantity);
+		const int wanted = static_cast<int>(
+			std::clamp<std::int64_t>(asked, 1, game::shop_purchase_max(def->max_stack)));
+		const int quantity = bag_intake_of(session, *def, wanted).accepted;
+		if (quantity <= 0)
 		{
-			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+			send_action_notice(session, hb::shared::net::notice_code::inventory_full); // refused before the charge
 			return;
 		}
 		const std::int64_t cost = static_cast<std::int64_t>(def->buy_price) * quantity;
@@ -460,6 +463,14 @@ namespace hb::server
 		}
 		const bool sell_all = quantity >= stack;
 		const std::int64_t credit = static_cast<std::int64_t>(def->sell_price) * quantity;
+		// The purse takes gold only up to its cap: a sale whose credit would not fit is refused before anything
+		// changes, so no gold is ever dropped in silence.
+		if (!gold_fits(session, credit))
+		{
+			refuse_shop_sell(session, request, hb::shared::net::notice_code::inventory_full,
+			                 std::format("the {} gold credit would pass the purse cap", credit));
+			return;
+		}
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
 		// The stack change, the buy-back row and the gold are one atomic unit (db_off_tick 3d).
 		write_unit unit = atomic_unit(unit_shop_sell);
@@ -533,35 +544,52 @@ namespace hb::server
 			// this is defence in depth, and a sale is never destroyed for it.
 			return;
 		}
-		const std::int64_t price = hb::shared::game::shop_buyback_price(sale_value, m_shop_rates);
+		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
+		// the rest stays in the pool row.
+		const int taken = bag_intake_of(session, *def, quantity).accepted;
+		if (taken <= 0)
+		{
+			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
+			return; // refused before the charge; the row stays in the pool
+		}
+		// The taken share of the sale, rounded down (sell_price x taken, as the sale was priced), at the usual markup.
+		const int taken_sale_value = static_cast<int>(static_cast<std::int64_t>(sale_value) * taken / quantity);
+		const std::int64_t price = hb::shared::game::shop_buyback_price(taken_sale_value, m_shop_rates);
 		if (player_gold(session) < price)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		if (bag_intake_of(session, *def, quantity).accepted < quantity)
-		{
-			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
-			return; // refused whole before the charge; the row stays in the pool
-		}
 		const int restore_durability = durability.has_value() ? std::clamp(*durability, 0, def->max_durability)
 		                                                      : def->max_durability;
-		// The charge, the goods and the row's removal are one atomic unit (db_off_tick 3d): the row can never be
-		// bought back twice, and a refusal leaves the gold, the bag and the pool as they were in the database.
+		// The charge, the goods and the row's removal (or its smaller remainder) are one atomic unit (db_off_tick
+		// 3d): the row can never be bought back twice, and a refusal leaves the gold, the bag and the pool as they
+		// were in the database.
 		write_unit unit = atomic_unit(unit_shop_buyback);
 		if (!spend_gold(session, price, unit))
 		{
 			return; // cannot happen after the check above; charged first, so a miss grants nothing
 		}
-		const int granted = grant_item(session, *def, quantity, restore_durability, m_item_guids,
+		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit);
-		unit.ops.push_back(buyback_row_remove(buyback_id));
-		session.buyback_pool.erase(pooled);
+		if (taken < quantity)
+		{
+			pooled->quantity = quantity - taken;
+			pooled->sale_value = sale_value - taken_sale_value;
+			unit.ops.push_back(buyback_row_update(buyback_id,
+			                                      {{"quantity", static_cast<std::int64_t>(pooled->quantity)},
+			                                       {"sale_value", static_cast<std::int64_t>(pooled->sale_value)}}));
+		}
+		else
+		{
+			unit.ops.push_back(buyback_row_remove(buyback_id));
+			session.buyback_pool.erase(pooled);
+		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
-		log::info("shop audit: '{}' (character {}) BOUGHT BACK {}x '{}' for {} gold at shop {}", session.name,
-		          session.character_id, granted, def->item_name, price, shop->id);
+		log::info("shop audit: '{}' (character {}) BOUGHT BACK {}x '{}' of {} for {} gold at shop {}", session.name,
+		          session.character_id, granted, def->item_name, quantity, price, shop->id);
 	}
 
 	void world_runtime::handle_shop_repair(client_session& session,
@@ -786,7 +814,24 @@ namespace hb::server
 			           amount);
 			return;
 		}
-		// currency never wears
-		grant_item(session, *def, static_cast<int>(amount), 0, m_item_guids, unix_time::now_unix_seconds(), unit);
+		// currency never wears; callers ask gold_fits first, so a short grant is a fault worth saying
+		const int granted =
+			grant_item(session, *def, static_cast<int>(amount), 0, m_item_guids, unix_time::now_unix_seconds(), unit);
+		if (granted < amount)
+		{
+			log::error("shop: '{}' (character {}) was granted {} of {} gold - the purse cap was not asked first",
+			           session.name, session.character_id, granted, amount);
+		}
+	}
+
+	bool world_runtime::gold_fits(const client_session& session, std::int64_t amount) const
+	{
+		if (amount <= 0)
+		{
+			return true;
+		}
+		const item_definition* def = m_items.definition_of(hb::shared::game::gold_item_id);
+		return def != nullptr && amount <= static_cast<std::int64_t>(unlimited_stack_cap) &&
+		       bag_intake_of(session, *def, static_cast<int>(amount)).accepted >= amount;
 	}
 } // namespace hb::server

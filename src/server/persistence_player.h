@@ -60,6 +60,7 @@ namespace hb::server
 
 	// --- hb_gamedata.buyback_history, keyed by id ---
 	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);
+	[[nodiscard]] write_op buyback_row_update(std::int64_t id, hb::shared::db::fields values);
 	[[nodiscard]] write_op buyback_row_remove(std::int64_t id);
 
 	// --- hb_gamedata.ground_items, keyed by ground_instance_id ---

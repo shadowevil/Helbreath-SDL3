@@ -384,7 +384,7 @@ namespace hb::server
 		}
 
 		// Safe attack mode, sampled at the release (the cast's swing; spells.md 4.58) and snapshot onto the cast.
-		const bool safe_attack = request.safe_attack != 0;
+		const bool safe_attack = hb::shared::net::attack_modes_safe(request.attack_modes);
 
 		// 6. The aim: an in-bounds tile within range - deliberately not walkable (user, 2026-09-06): a spell may
 		//    land on water or a wall.
@@ -530,17 +530,18 @@ namespace hb::server
 			}
 		}
 
-		// 8b. Bag slots for grants to the caster, judged before the cost; a roll group counts its heaviest member.
-		//     apply_spell_beat re-checks what this cannot see.
+		// 8b. The bag for grants to the caster, judged before the cost as the resolve judges it: every item whole
+		//     (one stack per id) and the new slots; a roll group counts its worst member. apply_spell_beat
+		//     re-checks what this cannot see.
 		{
-			const int slots_wanted = self_grant_slots_wanted(session, *spell);
+			const self_grant_need need = self_grant_need_of(session, *spell);
 			const int slots_used = bag_slots_used(session);
-			if (slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
+			if (!need.fits_whole || need.slots_wanted > std::max(0, m_ground.inventory_item_max - slots_used))
 			{
-				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s) and the cast "
-				           "would take {} more",
+				log::debug("release refused: player {} cannot cast '{}' - bag holds {}/{} slot(s), the cast would "
+				           "take {} more, every grant fits whole: {}",
 				           session.entity.id(), spell->spell_name, slots_used, m_ground.inventory_item_max,
-				           slots_wanted);
+				           need.slots_wanted, need.fits_whole ? 1 : 0);
 				send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 				return;
 			}

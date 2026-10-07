@@ -332,7 +332,7 @@ namespace hb::server
 		rules.defense_cap_per_mille = static_cast<std::int32_t>(std::llround(m_combat.defense_cap * per_mille_unit));
 		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
-		rules.shop_max_buy_quantity = m_shop_rates.max_buy_quantity;
+		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
 		return rules;
 	}
 
@@ -664,6 +664,8 @@ namespace hb::server
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);
+			// Arrows land on the same poll, so the number shows as the drawn arrow arrives (HB-0375).
+			resolve_pending_arrows(now);
 			m_phase_resolver_seconds = monotonic_seconds() - resolvers_started;
 
 			// The one hand-over per pass to each worker: what was queued since the last pass goes over, and the

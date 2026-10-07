@@ -29,12 +29,12 @@ namespace hb::shared::game
 		                                          // POSE - two different things called "stance" here.
 	};
 
-	// Whether one combatant may DAMAGE another - a separate question from the relationship. `needs_force` names the
-	// targets the attacker's safe attack mode decides (spells.md 4.58); the other verdicts are not theirs.
+	// Whether one combatant may DAMAGE another - a separate question from the relationship; may_strike applies the
+	// attacker's modes to it.
 	enum class attack_permission : std::uint8_t
 	{
 		allowed = 0,     // hostile: swing freely, whatever the attacker's safe attack mode says
-		// PROTECTABLE: permitted only with safe attack mode OFF (spells.md 4.58); named for the old held Ctrl.
+		// PROTECTABLE: struck only with safe mode OFF and Ctrl held (may_strike, HB-0378).
 		needs_force = 1,
 		forbidden = 2,   // blocked outright - turning safe attack mode off does not open it
 	};
@@ -59,6 +59,23 @@ namespace hb::shared::game
 	[[nodiscard]] attack_permission attack_permission_of(const combatant_identity& attacker,
 	                                                     const combatant_identity& target,
 	                                                     const pvp_rules& rules = pvp_rules{});
+
+	// Whether a swing or shot may strike, given the permission and the attacker's two modes (user, 2026-10-06,
+	// HB-0378): a hostile target always; a non-hostile one only with safe mode OFF and the Ctrl override held -
+	// safe mode ON never strikes it, Ctrl or not; a forbidden target never.
+	[[nodiscard]] constexpr bool may_strike(attack_permission permission, bool safe_mode, bool force_held)
+	{
+		switch (permission)
+		{
+		case attack_permission::allowed:
+			return true;
+		case attack_permission::needs_force:
+			return !safe_mode && force_held;
+		case attack_permission::forbidden:
+		default:
+			return false;
+		}
+	}
 
 	// Flatten a creature into an identity: faction + invulnerable from the base entity; the player-only fields
 	// (criminal/engagement) stay at their defaults.

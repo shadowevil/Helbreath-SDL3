@@ -1,39 +1,27 @@
-## Glowing teleports, centred popups and a bug-fix sweep: shop refusals explained, live object reloads, and a round of interface fixes
+## Bows and arrows: shoot the Long Bow at anything on screen, one stack per item, and safe mode with a Ctrl override
 
 **Fixed**
-- Selling an item a shop won't take now tells you why instead of silently doing nothing.
-- Logging in a character that is already in the world now says so, instead of a generic error.
-- Dungeon spawners fill completely when the server starts, even in tight walled areas.
-- Other players' attacks now play at the world's attack speed, not a fixed default.
-- Start and Delete Character are greyed out when the selected slot is empty.
-- Stack counts in the bag always show on top, never hidden under another item.
-- After switching character, the character select card shows where you actually are.
-- The resolution list names 16:10 and ultrawide screens correctly.
-- Reverting a display change no longer leaves the refresh rate showing the old value.
-- The big map's close button works on a normal click even if the mouse moves slightly.
-- Dropdown lists are solid, so the settings underneath no longer show through.
-- Values on the Settings System page are no longer clipped at small interface scales.
-- A large action bar no longer runs off the edges of a small window.
-- Every popup and alert, including login messages, now sits in the exact centre of the window.
-- The ping shown in Settings no longer carries over a stale value after logging out or switching character.
-- The version text in the corner is smaller, lighter, crisp, not bold, and in the same spot on every screen.
-- Standing just in front of a building's doorway (like the Elvine Blacksmith) no longer hides you behind the building, and the teleport glow there shows in front of it.
-- Clicking the ground with the big map open no longer leaves your character walking toward the mouse on its own.
-- Holding Alt now shows the critical-strike highlight on the stance button in peace stance as well as combat.
-- Spells no longer randomly fail to cast for characters with low Intelligence.
-- Damage numbers read "-12 pts" instead of "-12pts".
-- Getting hit while walking now pauses you briefly and then carries on to where you clicked, instead of stopping the walk.
+- A bow shot no longer leaves your character stuck in the shooting pose.
+- A critical arrow's spark now flies with the arrow instead of appearing on its own.
+- An archer out of range walks only until the target is in range, then shoots, instead of walking right up to it.
+- A two-handed weapon now shows in the character sheet's main-hand slot, as in the original.
+- Selling while your purse is nearly full is refused instead of losing the gold that would not fit.
+- A spell that creates items is refused before it costs mana when the items would not fit in your bag.
 
 **Added**
-- Teleport spots now shimmer with a soft, drifting glow and firefly lights that bloom on the ground and float away, visible by day and night.
-- Clicking to walk somewhere no longer sends you through a teleport on the way; you only teleport when you click one.
-- Critical strikes (Alt) now crackle with a quick burst of static sparks that rush from you into your target.
-- The new-account screen tells you the password limit of 10 characters.
+- A Long Bow and Arrows, sold by the blacksmith; arrows stack up to 1,000.
+- Shoot a creature or player anywhere on screen with a bow; damage falls off with distance, and the arrowhead adds its own damage.
+- Arrows fly from the bow halfway through the draw, and the hit lands when the arrow arrives.
+- Critical shots work at full bow range.
+- Shooting with no arrows plays the draw and tells you that you have no arrows.
+- Scrolling lists fade to black at an edge when there is more to scroll to.
 
 **Changed**
-- The level-too-low message no longer talks about casting when you try to use an object.
-- Sharper level badge, minimap player marker and info panel trim.
-- Critical strikes (Alt) reach 3 tiles instead of 2.
-- Clicking to move during a swing, a spell cast or a hit reaction is ignored, and after a swing or cast there is a short pause before you can move; hold the mouse button and you set off on your own once it passes.
+- Attacking in peace stance uses the peace swing at arm's reach with any weapon, bows included.
+- Enemies and criminals can always be attacked; anyone else needs Ctrl held, and with safe mode on they cannot be attacked at all.
+- Safe mode also keeps your own spells from hurting you.
+- A shop sells up to one full stack of a stacking item per purchase and one of anything else; the quantity picker appears only for stacking items.
+- You can carry only one stack of each item: buying, buying back or picking up more fills that stack and stops when it is full.
+- Arrow Protection now describes what it does against arrows.
 
-Summary: A sweep through the bug list plus new teleport visuals: teleport spots glow with drifting firefly lights and click-to-move steers around them, every popup sits dead centre, sharper HUD art and version text, clearer shop and login messages, steadier movement around swings, casts and hits, fuller dungeons, and a round of character select, settings, bag and map fixes. (2026-10-05)
+Summary: Bows and arrows arrive with whole-screen shooting, distance falloff and arrows that land their damage on arrival, alongside one stack per item and a clearer safe mode with a Ctrl override. (2026-10-06)

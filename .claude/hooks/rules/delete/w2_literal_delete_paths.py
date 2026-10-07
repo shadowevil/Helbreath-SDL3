@@ -8,10 +8,10 @@ own line, or one glommed onto a following command by an editor's line breaks, is
 own; a heredoc body's text is never scanned as commands, while the rest of the opener's line and
 everything after the terminator are. shell_tokens drops a leading compound keyword (`do`, `then`,
 `else`, `if`, `while`, `!`, `time`, `(`), so a loop or `if` body's delete is read like a top-level
-one (W2 hotfix, 2026-09-29). Not covered: a delete verb that is not the
-first word of its own segment even so - `bash -c "... ; rm ..."`'s inner `rm` is one more token of
-the outer `bash` segment, not a segment of its own - or a delete inside `python -c "..."`
-(os.remove, shutil.rmtree), since neither is a shell command this parser can see; see RULES.md.
+one (W2 hotfix, 2026-09-29). Literal shell code nested in a command (`eval '...'`, `bash -c '...'`, a
+literal piped into a shell, ...: hooklib.nested) is judged the same way (round 4); when nested code cannot be
+read, or a delete segment does not tokenize, a delete verb with a non-literal target anywhere in the text fires.
+Not covered: a delete inside `python -c "..."` (os.remove, shutil.rmtree), which is not shell code; see RULES.md.
 
 A target written in single quotes is literal (Bash and PowerShell alike): a `$` or backtick inside it is a
 plain character, not a variable (HB-0172). The single-quoted value of a PowerShell -LiteralPath also never
@@ -21,15 +21,18 @@ quote, a PowerShell smart quote, a colon value that is not one quoted string): s
 
 Raw target extraction (delete_verb_targets_q, with delete_verb_targets for W3) lives in hooklib.shell, shared with W3 (a delete is a
 write to the filesystem too, and W3 judges where it lands)."""
+import base64
+import bisect
 import json
 import re
 import time
 
 from hooklib.fixtures import FQP, FQW
+from hooklib.nested import command_name, commands, scan_cached
 from hooklib.output import deny, excerpt
 from hooklib.policy import ENFORCE, MODE
-from hooklib.shell import (VAR_OR_SUBST, delete_verb_targets, delete_verb_targets_q, shell_tokens,
-                          single_quotes_trusted, split_top_level)
+from hooklib.shell import (VAR_OR_SUBST, delete_verb_targets, delete_verb_targets_q, prepared_text, quotes_in_step,
+                          shell_tokens, single_quotes_trusted, split_top_level, strip_comment)
 
 MSG = {
     "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
@@ -51,6 +54,13 @@ TILDE_HOME = re.compile(r"^~[A-Za-z0-9_.\-]*([\\/].*)?$")  # a LEADING ~ only, n
 PERCENT_VAR = re.compile(r"%[A-Za-z_]\w*%")
 WILDCARD = re.compile(r"[*?\[\]]")
 WIN_ABS = re.compile(r"^[A-Za-z]:[\\/]")
+# the anywhere test for code this parser cannot read (round 4): a delete verb as a word of its own (after a blank,
+# an operator, a `/` or a literal `\n` / `\0` / `\t` escape), a non-literal word, and what ends a command between them
+OPAQUE_VERB = re.compile(r"(?:(?<![\w.-])|(?<=\\[n0t]))(?:rm|rmdir|del|erase|rd|remove-item|ri)(?![\w.-])", re.I)
+NON_LITERAL_TARGET = re.compile(r"\$[\w{(@*#?!-]|`|%\w+%")
+OPAQUE_SEPARATOR = re.compile(r"[;&|\n]|\\[n0]")
+FIRST_WORD = re.compile(r"\s*([^\s'\"]+)")
+INTERPRETERS = frozenset({"python", "python3", "py", "node", "perl", "ruby", "php"})  # their -c / -e code is not shell
 
 
 def bad_delete_target(verb, is_recursive, path, single_quoted=False, literal_path=False):
@@ -80,14 +90,54 @@ def bad_delete_target(verb, is_recursive, path, single_quoted=False, literal_pat
     return "a relative path"
 
 
+def opaque_delete(cmd):
+    """The first delete verb in cmd's raw text followed, before the next `;` `&` `|`, line break or literal `\\n` /
+    `\\0`, by a non-literal word, as text; or None. Linear: each verb is matched to the next separator and the
+    next non-literal by bisection."""
+    seps = [m.start() for m in OPAQUE_SEPARATOR.finditer(cmd)]
+    subs = [m.start() for m in NON_LITERAL_TARGET.finditer(cmd)]
+    if not subs:
+        return None
+    for m in OPAQUE_VERB.finditer(cmd):
+        k = bisect.bisect_left(seps, m.end())
+        stop = seps[k] if k < len(seps) else len(cmd)
+        k = bisect.bisect_left(subs, m.end())
+        if k < len(subs) and subs[k] < stop:
+            return cmd[m.start():stop]
+    return None
+
+
 def find_delete_hits(cmd, powershell=False):
-    """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this command string.
+    """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this command string and in every
+    piece of literal shell code nested in it (hooklib.nested: `eval '...'`, `bash -c '...'`, a literal piped into
+    a shell, ...). When some nested code cannot be read (`eval "$c"`, `bash -c "$cmd"`, a shell reading a pipe)
+    and nothing else fired, a delete verb with a non-literal target anywhere in the raw text fires (round 4)."""
+    out = []
+    for text, ps in commands(cmd, powershell):
+        out.extend(command_hits(text, ps))
+    if not out and scan_cached(cmd, powershell).opaque:
+        found = opaque_delete(cmd)
+        if found is not None:
+            out.append((found.strip(), "(nested)", None, "a delete inside shell code this parser cannot read"))
+    return out
+
+
+def command_hits(cmd, powershell=False):
+    """[(segment, verb, target, reason), ...] for every unsafe (W2) delete in this one command string.
     target is None for a `find -delete` / `find -exec rm`, or a delete with no explicit path
     (pipe-fed, or none given at all). `powershell` (from the event's own tool_name) gates whether a
     comma in a target is a PowerShell array separator or a literal Bash filename character."""
     out = []
     for seg in split_top_level(cmd):
         toks = shell_tokens(seg, powershell)
+        if toks is None:
+            head = FIRST_WORD.match(prepared_text(seg, powershell))
+            if head and command_name(head.group(1)) in INTERPRETERS:
+                continue  # `python -c "..."`: its program is not shell code
+            found = opaque_delete(seg)  # quotes this parser cannot pair (HB-0373 item 2): the anywhere test
+            if found is not None:
+                out.append((seg.strip(), "(unreadable)", None, "a delete in a segment this parser cannot tokenize"))
+            continue
         if not toks:
             continue
         head_l = toks[0].lower()
@@ -380,6 +430,196 @@ PS_SINGLE_QUOTE_CASES = [
     ("Remove-Item -LiteralPath '" + FQW + "\\a[1]\\f' " + FQW + "\\x\u2019", True),          # a smart quote elsewhere withdraws the -LiteralPath wildcard exemption
 ]
 
+# HB-0372: shlex ends a word only on space, tab, CR and LF. Any other str.isspace() character is a word character to
+# shlex, so a quote after it is glued mid-word and opens a string in the shell (Bash: never whitespace; PowerShell:
+# whitespace, so the string starts right there), and the `'...$d'` shlex reads as a word sits inside that string. Each
+# must fire, in both shells. Written as escapes: the source stays ASCII.
+ODD_WHITESPACE = ("\u00a0", "\u000b", "\u000c", "\u001c", "\u0085", "\u2003", "\u2028", "\u3000")
+WHITESPACE_CASES = ([("rm /c/x/a" + ch + "\"b '/c/x/$d' /z\"", False, True) for ch in ODD_WHITESPACE]
+                    + [("Remove-Item C:\\x\\a" + ch + "\"b 'C:\\x\\$d' C:\\z\"", True, True) for ch in ODD_WHITESPACE]
+                    + [("rm '/c/x/a\u00a0$d'", False, False),                    # inside a single-quoted word: literal
+                       ("rm /c/x/a\u00a0 '/c/x/$d'", False, False),              # a word of its own, then a real space
+                       ("Remove-Item 'C:\\x\\a\u3000$d'", True, False)])
+
+# HB-0372: the round-3 false positives (W2 is enforced, so each one blocked a command), and the shapes the fixes must
+# still catch. (command, powershell, must fire)
+COMMENT_CASES = [
+    # a trailing comment is not part of the command (its words used to be targets: `#` itself was "a relative path")
+    ("rm -f '/c/x/a$d' # don't care", False, False),
+    ("rm -f /c/x/a # note", False, False),
+    ("rm -f /c/x/a\t# a tab before it", False, False),
+    ("rm -f '/c/x/a$d' # it\\'s fine", False, False),                    # an escape inside the comment, not before it
+    ("rm -f /c/x/a\\\\ # an escaped backslash, then a real blank", False, False),
+    ("rm -f '/c/x/a$d' # x; rm -rf $d", False, False),                 # a `;` in a comment is comment text (round 4)
+    ("rm -f '/c/x/a$d' # x\nrm -rf $d", False, True),                   # but the comment ends at the line break
+    ("Remove-Item -LiteralPath 'C:\\x\\a$d' # don't care", True, False),
+    ("Remove-Item C:\\x\\a -Force # note", True, False),
+    # a quote glued mid-word with nothing in it that can move the string's end
+    ("rm -f '/c/x/a$d' 2>\"/dev/null\"", False, False),
+    ("rm -f --interactive=\"never\" '/c/x/a$d'", False, False),
+    ("Remove-Item -LiteralPath 'C:\\x\\a$d' 2>\"C:\\x\\err.txt\"", True, False),  # a PowerShell backslash is plain
+    # an empty string glued after a quoted word adds nothing to it
+    ("rm -f '/c/x/a$d'\"\"", False, False),
+    ("rm -f '/c/x/a$d'''", False, False),
+    ("Remove-Item -LiteralPath 'C:\\x\\a$d'\"\"", True, False),
+    # must still fire: a `#` the shell does not read as a comment keeps every later word a target
+    ("rm \"/c/x/a\\\" #\" $d", False, True),                               # `\"` before it: bash is still in the string
+    ("rm /c/x/a\\ #b $d", False, True),                                  # an escaped blank glues `#b` into the word
+    ("rm /c/x/a\\\\\\ #b $d", False, True),                              # three backslashes: still escaped
+    ("rm /c/x/$'\\' #' $d", False, True),                                # inside an ANSI-C string
+    ("rm '/c/x/a'#b $d", False, True),                                    # glued to a quote: not a word start
+    ("rm /c/x/a\r#b $d", False, True),                                    # a CR is no blank to bash
+    ("rm /c/x/a\"b #c\" $d", False, True),                                 # inside a mid-word string
+    ("rm /c/x/a # it's\nrm -rf $d", False, True),                         # the next line is kept (one segment here)
+    ("rm /c/x/a${x:- #} $d", False, True),                                # inside an expansion
+    # round-4 finding: `split_top_level` cut at the `{` of `${`, so `rm -rf /c/x/${D}` read as the literal-looking
+    # `/c/x/$` and was allowed (live, enforced). An expansion's braces now stay in the word.
+    ("rm -rf /c/x/${D}", False, True),
+    ("rm -rf /c/x/${D}/y", False, True),
+    ("rm -f /c/x/${a:-${b}}/z", False, True),
+    ("Remove-Item C:\\x\\${env:TEMP}", True, True),
+    ("Remove-Item -Recurse C:\\x\\${env:TEMP}\\y -Force", True, True),
+    ("if ($a) { Remove-Item C:\\x\\${env:TEMP} }", True, True),
+    ("if ($a) { Remove-Item C:\\x\\a }", True, False),                         # a block is still cut at its braces
+    ("echo ${x}; rm -f /c/x/a", False, False),
+    ("rm /c/x/a`: #` $d", False, True),
+    ("rm /c/x/a$(: #) $d", False, True),
+    ("Remove-Item C:\\x\\a <#C:\\x\\b #> $d", True, True),                   # a PowerShell block comment
+    ("Remove-Item C:\\x\\a\u2018 #\u2019 $d", True, True),                     # a smart quote opens a string
+    ("Remove-Item C:\\x\\a` #b $d", True, True),                             # a backtick-escaped blank
+    # must still fire: the glued-quote and glued-empty fixes do not hide a target
+    ("rm /c/x/\"a '/c/x/$d' /z\"", False, True),                            # whitespace in the glued string
+    # ... and with no `$` at all: the glued string's blanks are what part shlex's words from the shell's, so the
+    # `'..*'` is not trusted as -LiteralPath's own value (no wildcard exemption): a wildcard with -Recurse fires
+    ("Remove-Item C:\\x\\\"a -LiteralPath 'C:\\x\\*' -Force\" -Recurse", True, True),
+    ("rm -f '/c/x/a'\"\"$d", False, True),                                   # the word after the empty string
+    ("rm -f \"\" /c/x/a", False, True),                                      # an empty word of its own
+    ("rm -f '/c/x/a'\"$d\"", False, True),                                   # a non-empty glued string
+    # round-4 review N1: a lone CR ends a PowerShell comment (5.1 runs the next line); U+0085, U+2028 and U+2029 do not.
+    # Bash reads a CR as part of the comment.
+    ("Remove-Item C:\\x\\a # c\rRemove-Item $d", True, True),
+    ("Remove-Item -LiteralPath 'C:\\x\\a$d' # it's\rRemove-Item -Recurse C:\\x\\b\\*", True, True),
+    ("Remove-Item C:\\x\\a # c\r\nRemove-Item $d", True, True),
+    ("Remove-Item C:\\x\\a # c\u0085Remove-Item $d", True, False),
+    ("Remove-Item C:\\x\\a # c\u2028Remove-Item $d", True, False),
+    ("Remove-Item C:\\x\\a # c\u2029Remove-Item $d", True, False),
+    ("rm -f /c/x/a # c\rrm -rf $d", False, False),
+    # round-4 review N2: an expansion before the `#` withdrew the cut, the apostrophe left the segment untokenizable and
+    # every rule skipped it. A closed expansion keeps the cut; one still open at the `#`, or holding a quote or a
+    # backslash, keeps the segment whole as before.
+    ("rm -rf ${D}/x # 'x", False, True),
+    ("rm -rf /c/x/${D} # 'x", False, True),
+    ("rm -rf /c/x/$(pwd) # 'x", False, True),
+    ("rm -rf /c/x/${a:-${b}} # don't", False, True),
+    ("Remove-Item C:\\x\\${env:TEMP} # don't", True, True),
+    ("rm -rf /c/x/${x:-\"}\" #} $d", False, True),
+    ("rm -rf /c/x/$(echo \\) #) $d", False, True),
+    ("rm -f /c/x/a 2>${LOG} # it's", False, False),
+    ("rm -f '/c/x/a$d' <(true) # don't", False, False),
+]
+
+
+# Round 4: shell code nested in a command (hooklib.nested) is judged like a typed one: (command, powershell, must fire)
+ENCODED_DELETE = base64.b64encode("Remove-Item $env:TEMP\\x -Recurse".encode("utf-16-le")).decode("ascii")
+ENCODED_LIST = base64.b64encode("Get-ChildItem C:\\x".encode("utf-16-le")).decode("ascii")
+NESTED_CASES = [
+    ("eval 'rm -rf $d'", False, True),
+    ("eval rm -rf build", False, True),
+    ("bash -c 'rm -rf $d'", False, True),
+    ("sh -c 'rm -rf build'", False, True),
+    ("zsh -c \"rm -rf $d\"", False, True),
+    ("/usr/bin/bash -lc 'rm -rf $d'", False, True),                     # an option cluster holding c
+    ("bash -e -o pipefail -c 'rm -rf $d'", False, True),
+    ("bash -c \"bash -c 'rm -rf build'\"", False, True),                 # two levels
+    ("nohup bash -c 'rm -rf $d' &", False, True),
+    ("sudo rm -rf build", False, True),                                  # wrappers
+    ("env FOO=1 rm -rf $d", False, True),
+    ("timeout 10 rm -rf $d", False, True),
+    ("printf 'rm -rf $d' | bash", False, True),                          # a literal fed to a shell
+    ("echo 'rm -rf $d' | sh", False, True),
+    ("echo 'rm -rf $d' | bash -s", False, True),
+    ("printf 'ls\\nrm -rf build\\n' | bash", False, True),              # printf's `\n` decoded: the rm is a line
+    ("printf 'ls\\0rm -rf build\\0' | while IFS= read -r -d '' c; do eval \"$c\"; done", False, True),  # `\0` too
+    ("FOO=1 bash -c 'rm -rf build'", False, True),                      # an assignment before the command word
+    ("X=\"a b\" bash -c 'rm -rf build'", False, True),                  # a quoted assignment value (COMMAND_PREFIX)
+    ("X='a b' Y=\"c\\\"d\" rm -rf build", False, True),                 # live: untokenizable, skipped, allowed
+    ("X=\"a b\" rm -f " + FQP + "/x.txt", False, False),
+    ("printf 'ls\\nrm -rf $d\\n' | bash /dev/stdin", False, True),
+    ("printf 'echo hi # it'\"'\"'s\\nrm -rf $d\\0' | (d=VAL; bash -c 'rm(){ echo RM \"$@\"; }; "
+     "while IFS= read -r -d \"\" c; do eval \"$c\"; done')", False, True),  # the reviewer's probe
+    ("printf 'echo hi # it'\"'\"'s\\nrm -rf $d\\0' | while IFS= read -r -d '' c; do eval \"$c\"; done",
+     False, True),                                                       # a read / eval loop
+    ("bash <<< 'rm -rf $d'", False, True),                               # a here-string into a shell
+    ("source /dev/stdin <<< 'rm -rf $d'", False, True),
+    ("bash <<'EOF'\nrm -rf $d\nEOF", False, True),                       # a heredoc into a shell
+    ("cat <<'EOF' | bash\necho hi # it's\nrm -rf $d\nEOF", False, True),
+    ("pwsh -NoProfile -Command \"Remove-Item $env:TEMP\\x\"", False, True),
+    ("powershell -nop -c \"Remove-Item build -Recurse\"", False, True),
+    ("powershell -EncodedCommand " + ENCODED_DELETE, False, True),
+    ("pwsh -enc " + ENCODED_DELETE, False, True),
+    ("powershell \"Remove-Item build\"", False, True),                   # powershell.exe's bare positional
+    ("Invoke-Expression 'Remove-Item $env:TEMP\\x'", True, True),
+    ("iex \"Remove-Item build\"", True, True),
+    ("'Remove-Item build' | iex", True, True),
+    ("cmd /c rd /s /q build", False, True),
+    ("cmd.exe /c \"del %TEMP%\\x.txt\"", False, True),
+    ("ls | xargs rm -f", False, True),                                   # xargs: its input is not literal
+    ("git ls-files -z | xargs -0 rm -f", False, True),
+    ("ls | xargs -I % rm -f /c/x/%", False, True),                       # (`{}` splits as a block: P1)
+    ("find /c/x -name '*.o' -exec sh -c 'rm \"$1\"' _ {} \\;", False, True),
+    ("c='rm -rf '\"$d\"; eval \"$c\"", False, True),                     # unreadable: the anywhere test
+    ("cmd=\"rm -rf $d\"; bash -c \"$cmd\"", False, True),
+    ("bash -c \"$(printf 'rm -rf %s' \"$d\")\"", False, True),
+    ("x=$(printf 'ls\\nrm -rf $d'); eval \"$x\"", False, True),           # a literal `\n` starts the verb's word
+    ("eval \"$c\"; rm -f " + FQP + "/x.txt; echo $d", False, False),      # the anywhere test stops at a `;`
+    ("bash -c 'rm -f /c/abs/file.txt'", False, False),                   # literal nested deletes, fully qualified
+    ("bash -c 'rm -f " + FQP + "/x.txt'", False, False),
+    ("eval 'rm -f " + FQP + "/x.txt'", False, False),
+    ("printf 'rm -f " + FQP + "/x.txt\\n' | bash", False, False),
+    ("eval \"$(ssh-agent)\"", False, False),                             # unreadable, but no delete
+    ("eval \"$(ssh-agent)\" && rm -f " + FQP + "/x.txt", False, False),
+    ("eval \"$cmd\"", False, False),
+    ("bash -c \"$cmd\"; echo removed", False, False),
+    ("bash -c 'echo hi'", False, False),
+    ("eval 'echo $d'", False, False),
+    ("printf 'rm -rf $d\\n'", False, False),                             # nothing reads it as code
+    ("echo 'rm -rf $d' > " + FQP + "/x.sh", False, False),
+    ("printf 'ls $d\\n' | bash", False, False),
+    ("bash " + FQP + "/x.sh <<'EOF'\nrm -rf $d\nEOF", False, False),     # a script's stdin is its data
+    ("python - <<'EOF'\nimport os\nos.remove(p)\nEOF", False, False),
+    ("git commit -m \"$(cat <<'EOF'\nrm -rf $d\nEOF\n)\"", False, False),
+    ("sudo apt-get install -y jq", False, False),
+    ("xargs -0 grep -l foo", False, False),
+    ("ls | xargs -I % rm -f " + FQP + "/x.txt", False, False),
+    ("find . -name '*.o' -exec ls {} \\;", False, False),
+    ("powershell -NoProfile -File " + FQW + "\\x.ps1", False, False),
+    ("pwsh -Command \"Get-ChildItem " + FQW + "\"", False, False),
+    ("powershell -EncodedCommand " + ENCODED_LIST, False, False),
+    ("cmd /c dir", False, False),
+    ("Invoke-Expression 'Get-ChildItem'", True, False),
+    ("'hello' | Write-Output", True, False),
+    ("printf '%s\\0' a b | xargs -0 -I{} echo {}", False, False),
+    # P6: a comment's apostrophe opens no quote, so the next line's delete is read (typed directly, no eval)
+    ("echo hi # it's\nrm -rf $d", False, True),
+    ("ls # don't\nrm -rf build", False, True),
+    ("Write-Host hi # it's\nRemove-Item $d", True, True),
+    ("echo `true #`; rm -rf $d", False, True),                           # bash ends the backquote, comment or not
+    ("<# a #>; Remove-Item $d", True, True),                             # a block comment's ` #>` is no line comment
+    ("Write-Host a` #x; Remove-Item $d", True, True),                    # a backtick-escaped blank: `#` is mid-word
+    ("Write-Host `$a a` #x; Remove-Item $d", True, True),               # the same after an earlier escape
+    ("rm -f /c/x/a 2>`echo #` $d", False, True),                         # strip_comment's backtick refusal
+    # HB-0373 item 2: a delete segment that does not tokenize gets the anywhere test
+    ("rm -rf /c/x/${D:-\"a\"} # 'x", False, True),
+    ("rm -rf /c/x/${D:-\\a} # 'x", False, True),
+    ("rm -rf /c/x/$(echo 'a') # 'x", False, True),
+    ("rm -rf /c/x/`d` # 'x", False, True),
+    ("rm -rf /c/x/a\" \"$d", False, True),
+    ("rm -f /c/x/a\" \"b", False, False),                                # untokenizable, but nothing expands
+    ("python -c \"print('rm -f \\\"$d\\\"')\" '", False, False),          # an interpreter's program is not shell code
+    ("nohup python x.py > \"$S/out.txt\" 2>&1 &", False, False),
+    ("echo hi # it's\nls " + FQP, False, False),
+]
+
 
 # Parser timing (review, 2026-09-29): each must parse under PERF_LIMIT_S, or the hook stalls every
 # call. A regex tried from every `((` took 12.8 s on the first; a prefix loop was quadratic on the third.
@@ -392,7 +632,20 @@ PERF_CASES = [
     "rm -f " + ("'" + FQP + "/a$d' ") * 5000,
     ("rm -f '" + FQP + "/a$d'; ") * 3000,
     "rm " + FQP + "/" + "a'b' " * 5000,
+    # HB-0372: the comment cut, glued strings and one long word all read linearly (shlex was quadratic on a long word)
+    "rm '" + FQP + "/a$d' " + "# x " * 20000,
+    "rm '" + FQP + "/a$d' " + "a\"b\"" * 20000,
+    "rm " + FQP + "/" + "a" * 200000,
+    "rm '" + FQP + "/a$d' " + "a\\ #" * 20000,
+    # round 4: nested code is read to a fixed depth and budget, and the anywhere test is linear
+    "eval x; " * 3000,                                                  # segment-heavy, sized like the shapes above
+    "eval x " * 20000,                                                  # one eval, 20k words
+    "bash -c \"" * 2000 + "rm -rf $d",
+    "printf 'rm a\\n' | bash; " * 1000,
+    "printf '" + "a\\n" * 50000 + "' | bash",                         # past the nested budget: opaque
 ]
+# the anywhere test alone (W2's outer parse of one 30k-target segment is the P5 shape, HB-0373)
+OPAQUE_PERF_CASES = ["eval \"$c\"; " + "rm " * 30000 + "x", "rm \\n" * 30000 + "$x", "rm " + "a" * 300000 + " $x"]
 
 
 def run_self_test():
@@ -404,6 +657,12 @@ def run_self_test():
         took = time.perf_counter() - started
         if took > PERF_LIMIT_S:
             failures.append("W2 parse took %.2fs (limit %.1fs): %r" % (took, PERF_LIMIT_S, cmd[:40]))
+    for cmd in OPAQUE_PERF_CASES:
+        started = time.perf_counter()
+        opaque_delete(cmd)
+        took = time.perf_counter() - started
+        if took > PERF_LIMIT_S:
+            failures.append("W2 anywhere test took %.2fs (limit %.1fs): %r" % (took, PERF_LIMIT_S, cmd[:40]))
     # W2: delete by fully qualified path only
     if "W2" not in MSG:
         failures.append("W2 has no message")
@@ -454,6 +713,32 @@ def run_self_test():
     for cmd, ps, want in trust_cases:
         if single_quotes_trusted(cmd, ps) != want:
             failures.append("single_quotes_trusted(powershell=%s) must be %s: %r" % (ps, want, cmd[:90]))
+    for cmd, ps, want in WHITESPACE_CASES + COMMENT_CASES:
+        if bool(find_delete_hits(cmd, ps)) != want:
+            failures.append("W2 (HB-0372, powershell=%s) must %s: %r" % (ps, "fire" if want else "not fire", cmd[:90]))
+    for cmd, ps, want in NESTED_CASES:
+        if bool(find_delete_hits(cmd, ps)) != want:
+            failures.append("W2 (nested, powershell=%s) must %s: %r" % (ps, "fire" if want else "not fire", cmd[:90]))
+    ev_nested = {"tool_name": "Bash", "tool_input": {"command": "bash -c 'rm -rf $d'"}}
+    if not any(r == "W2" for r, _ in evaluate_shell(ev_nested)):
+        failures.append("W2: evaluate_shell did not read the code inside bash -c")
+    # the scan itself: odd whitespace never ends a word, and the cut takes only a real comment
+    step_cases = [("rm /c/x/a" + ch + "\"b '/c/x/$d' /z\"", False) for ch in ODD_WHITESPACE]
+    for cmd, ps in step_cases:
+        if quotes_in_step(cmd, ps):
+            failures.append("quotes_in_step must be False: %r" % cmd)
+    cut_cases = [("rm a # b", False, "rm a "), ("rm a #b\nrm c", False, "rm a \nrm c"), ("rm a#b", False, "rm a#b"),
+                 ("rm '#' # c", False, "rm '#' "), ("rm a <# b #> c", True, "rm a <# b #> c"), ("# all", False, ""),
+                 ("rm a\\ #b", False, "rm a\\ #b"), ("Remove-Item C:\\a\\ #b", True, "Remove-Item C:\\a\\ "),
+                 ("Remove-Item a # c\rRemove-Item b", True, "Remove-Item a \rRemove-Item b"),   # N1
+                 ("Remove-Item a # c\u2028b", True, "Remove-Item a "), ("rm a # c\rrm b", False, "rm a "),
+                 ("rm ${D} # 'x", False, "rm ${D} "), ("rm $(a (b)) # c", False, "rm $(a (b)) "),  # N2
+                 ("rm ${x:- #}", False, "rm ${x:- #}"), ("rm ${x:-\"}\" #}", False, "rm ${x:-\"}\" #}"),
+                 ("rm $(a \\) #)", False, "rm $(a \\) #)"), ("rm <(a #) b", False, "rm <(a #) b"),
+                 ("rm $(x (y) # z)", False, "rm $(x (y) # z)")]
+    for cmd, ps, want in cut_cases:
+        if strip_comment(cmd, ps) != want:
+            failures.append("strip_comment(%r) must be %r, got %r" % (cmd, want, strip_comment(cmd, ps)))
     # W3 reads the same targets as plain text: the single-quoted ones come back unchanged, quotes stripped
     d = delete_verb_targets("Remove-Item -LiteralPath '" + FQW + "\\a$d.db','" + FQW + "\\b.db' -Force", True)
     if d != ("Remove-Item", [FQW + "\\a$d.db", FQW + "\\b.db"], False):
@@ -489,4 +774,5 @@ def run_self_test():
     if out3_live.get("permissionDecision") != "deny" or "W2" not in out3_live.get("permissionDecisionReason", ""):
         failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     return (len(DELETE_CASES) + len(PS_COMMA_CASES) + len(SINGLE_QUOTE_CASES) + len(PS_SINGLE_QUOTE_CASES)
-            + len(PERF_CASES) + 1 + len(trust_cases), failures)
+            + len(PERF_CASES) + 1 + len(trust_cases) + len(WHITESPACE_CASES) + len(COMMENT_CASES) + len(step_cases)
+            + len(cut_cases) + len(NESTED_CASES) + len(OPAQUE_PERF_CASES) + 1, failures)

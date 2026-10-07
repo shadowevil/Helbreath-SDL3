@@ -14,6 +14,7 @@ import time
 from hooklib.fixtures import FQW
 from hooklib.output import combine_deny, deny, excerpt
 from hooklib.paths import resolve_real_prefix, w3_allowed_roots, w3_is_inside, w3_resolve
+from hooklib.nested import commands
 from hooklib.policy import ENFORCE, MODE
 from hooklib.shell import CMD_FLAG, VAR_OR_SUBST, delete_verb_targets, mask_quotes, shell_tokens, split_top_level
 
@@ -351,13 +352,14 @@ def evaluate_shell(event):
     if not cmd:
         return hits
     powershell = tool == "PowerShell"
-    for seg, verb, raw in find_write_targets(cmd, powershell):
-        if VAR_OR_SUBST.search(raw):
-            hits.append(("W3-unresolved", (seg, verb, raw)))
-            continue
-        bad = w3_violation(raw, event)
-        if bad is not None:
-            hits.append(("W3", (seg, verb, raw, bad)))
+    for text, ps in commands(cmd, powershell):  # the command, then each piece of literal code nested in it (round 4)
+        for seg, verb, raw in find_write_targets(text, ps):
+            if VAR_OR_SUBST.search(raw):
+                hits.append(("W3-unresolved", (seg, verb, raw)))
+                continue
+            bad = w3_violation(raw, event)
+            if bad is not None:
+                hits.append(("W3", (seg, verb, raw, bad)))
     return hits
 
 
@@ -427,7 +429,14 @@ W3_SHELL_CASES = [
     ("mkdir working\\newdir", False),                            # under working/, relative to cwd==root
     ("mkdir /c/SHADOW~1", True),
     ("echo x > C:\\x.txt", True),
-    ("echo x > /dev/null", False),
+    # round 4: literal shell code nested in a command is judged like a typed one (hooklib.nested)
+    ("bash -c 'echo x > C:\\x.txt'", True),
+    ("eval 'echo x > C:\\x.txt'", True),
+    ("printf 'echo x > C:\\\\x.txt\\n' | bash", True),
+    ("sudo mkdir /c/SHADOW~1", True),
+    ("bash -c 'echo x > " + W3_ROOT + "\\working\\x.txt'", False),
+    ("bash -c 'echo hi'", False),
+    ("printf 'echo x > C:\\\\x.txt\\n'", False),                # nothing reads it as code    ("echo x > /dev/null", False),
     ("echo x 2>$null", False),
     ("echo x 2>&1", False),
     ("(echo x) 2>/dev/null)", False),  # audit finding, 2026-09-28: a subshell's trailing ) is not part of the target
@@ -579,6 +588,10 @@ def run_self_test():
             failures.append("W3 (shell) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
     if not any(c[1] for c in W3_SHELL_CASES) or not any(not c[1] for c in W3_SHELL_CASES):
         failures.append("W3 (shell) lacks a must-fire or must-not-fire case")
+    # round 4: a wrapper's / xargs's nested code stops before the outer command's redirections
+    ev_xargs = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "ls | xargs md5sum 2>&1 | sort"}}
+    if any(r == "W3-unresolved" for r, _ in evaluate_shell(ev_xargs)):
+        failures.append("W3: xargs's nested code took the outer `2>` (W3-unresolved on $XARGS_INPUT)")
     # security fix, 2026-09-28 review (+ colon-form re-review, same date): a PowerShell comma-array's
     # OTHER elements must not bypass W3's root check, in either the space form or the colon form.
     # Cases live in the counted W3_PS_COMMA_CASES list above. tool_name=PowerShell is what actually
@@ -699,4 +712,4 @@ def run_self_test():
     if out8_live.get("permissionDecision") != "deny" or "W3" not in out8_live.get("permissionDecisionReason", ""):
         failures.append("W3 (tool) did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     return (len(W3_TOOL_CASES) + len(W3_SHELL_CASES) + len(W3_PS_COMMA_CASES) + len(W3_PS_AUDIT_CASES) +
-            len(W3_CMD_EXE_CASES) + 3), failures  # +1 junction, +2 realpath-shape
+            len(W3_CMD_EXE_CASES) + 4), failures  # +1 junction, +2 realpath-shape, +1 nested redirect

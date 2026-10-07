@@ -1,0 +1,18 @@
+{
+  "id": "HB-0375",
+  "summary": "Bow and arrow system (dev-10): ranged attacks, arrows as ammo, projectile flight",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-06T19:34:49Z",
+  "updated": "2026-10-07T01:44:39Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-06: \"Now we are going to work on the bow/arrow system\". Branch `dev-10-bows-and-arrows`, cut from `dev` at 6652a44.\n\nNothing for bows or arrows exists in the remake today (user: \"Absolutely nothing at this time\").\n\nStep 1 (in progress): survey the 1999 original and the existing combat code, data and art. Step 2: agree the design with the user (range, ammo, hit and damage, skill, animation, projectile) and the client/server and server/sql contracts. Step 3: dispatch.\n\n## Ruling: range (user, 2026-10-06)\n\n\"Whole screen range - however we need to have rings of damage. Max damage up to 3 tile radius, 75% damage from 3-8 tiles, and 50% damage after - max distance is visible tile width based on 800x600 camera view\"\n\n- 0-3 tiles: 100% damage.\n- More than 3, up to 8 tiles: 75%.\n- More than 8 tiles: 50%.\n- Maximum distance: the tiles visible in an 800x600 view at 32 px per tile, i.e. 25 x 18.75 tiles centred on the shooter, so |dx| <= 12 and |dy| <= 9. This is a fixed server-side constant, independent of the player's window size.\n- This replaces 1999's halved damage at close range.\n- PM reading, unconfirmed: ring distance is the Chebyshev (tile-ring) distance, as melee reach uses today.\n\nStill open: walls/LOS blocking, whether arrow damage adds to the bow's, the hit chance.\n\n## Ruling: falloff curve, replaces the rings (user, 2026-10-06)\n\n\"So instead of a ring, we can do a single value which is a min damage % which is the farthest tile away from the shot-from-tile. That means for each tile it traverses the damage gradually drops off in a curve downward to the min damage %\"\n\n\"So 50% of the full tile range would be ~75% and the remainder would vastly drop in damage percentage\"\n\n- PM draft: t = distance / max range, and damage % = 1 - (1 - min) * t^p.\n- p is solved so that the damage is 75% at t = 0.5: p = log2((1 - min) / 0.25).\n- The second half only falls steeply if min is below 50%. At min = 50% the curve is exactly linear.\n- Still open: the min %; whether it is per bow (an items column) or global; and how distance is measured.\n\nItems step: migration 0014 applied on the dev servers (`add column 'items.ammo_type'`, `applied data migration 0014_long_bow_and_arrow`). Full Debug build clean. world_boot_verify -NoBuild: PASS.\n\n## As built (2026-10-06)\n\nThe damage rings and the \"PM reading: Chebyshev\" above were superseded the same day: shots use a straight-line (Euclidean) range inside the 12x9 view box with one falloff curve (`combat.ranged.*`). The current spec is `.claude/design/plans/bows_and_arrows.md`.\n\nDone. Built clean (Debug full solution, Release server), world self-test PASSED 2026-10-06 20:42 after three read-only reviews (server, client, data) and their fixes; user hand-tested and called bows and arrows done 2026-10-06.\n"
+}

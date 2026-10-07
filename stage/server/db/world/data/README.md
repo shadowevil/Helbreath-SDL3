@@ -27,6 +27,9 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0011_object_footprints.sql` | The same table re-exported with the anchor rule: 86 prop types gain their anchor tile (HB-0337, 2026-10-03), below. |
 | `0012_object_footprints.sql` | The same table re-exported with the two mailbox types blocking their own tile (HB-0326, 2026-10-04), below. |
 | `0013_object_footprints.sql` | The same table re-exported with the user's hand review in the footprint editor (HB-0321, 2026-10-04), below. |
+| `0014_long_bow_and_arrow.sql` | The first ranged weapon and its ammunition: Long Bow (item 17) and Arrow (item 18), and the new `items.ammo_type` column (HB-0375, 2026-10-06), below. |
+| `0015_bow_and_arrow_in_the_blacksmith.sql` | The Long Bow and the Arrow go on sale at the blacksmith: two `shop_items` rows on `tom_smithy` (HB-0375, 2026-10-06), below. |
+| `0016_arrow_protection_text_with_bows.sql` | The two Arrow Protection descriptions stop saying no bow exists: two `localization` UPDATEs, with an `{arrow_protection_pct}` token (HB-0375, 2026-10-06), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -123,6 +126,25 @@ against a copy of `hb_world` at 0011 (its hash matched 0011's header), with `--n
 **What 0013 changed** (HB-0321): the third re-export, the user's hand review in the footprint editor: 117 entries
 `reviewed`, 111 types changed, 4,690 -> 4,853 rows over 473 types (464 before). Generated against `hb_world` at 0012
 (its hash matched 0012's header; read only), with `--note` carrying the why. It replaces the table like 0010-0012.
+
+**What 0014 added** (HB-0375): the first ranged weapon. The model gains `items.ammo_type` (`game::ammo_type` in
+`src/shared/game/item.h`: 0 none, 1 arrow; on a ranged weapon the ammunition it consumes, on an ammunition item the
+kind it is), which the schema pass adds as NOT NULL DEFAULT 0, so every existing item reads 0. The file is a plain data
+migration that states two items and their enUS localization: 17 `long_bow` (display 202, weapon, bow, two-handed, wood,
+damage 1..7, durability 800, buy 200, sell 100) and 18 `arrow` (display 21, ammunition, arrow, wood, damage 1..4, stacks to
+1000, buy 1, sell 0 - the shop pays `sell_price` x quantity, so 0 keeps a stack unsellable rather than worth 100,000 gold).
+Proved on a restored copy of `hb_world` (its content hash matched 0013's header before the file ran).
+
+**What 0015 added** (HB-0375): the Long Bow and the Arrow for sale at the blacksmith. Two `shop_items` rows on shop 2
+(`tom_smithy`, Tom, whose stock was the dagger 201 and the wooden shield 202): 203 = item 17 (`sort_order` 2) and 204 =
+item 18 (`sort_order` 3). A listing carries no price and no quantity: the price is the item's `buy_price` (200 for the
+bow, 1 gold an arrow), and the quantity is not a column either. 0015's header sentence on the cap (the server-wide
+`shop.max_buy_quantity`) is SUPERSEDED: that key is retired, and one Buy now takes up to the item's `max_stack` (one
+unit for a non-stacking item such as the bow), clamped to the room left in the single bag stack per item id (HB-0376);
+a full stack is refused with `inventory_full`. Proved on a restored copy of `hb_world` (its hash matched 0014's header before the file
+ran, and the file's own header after), and by `world_boot_verify.ps1` on a fresh schema.
+
+**What 0016 changed** (HB-0375): bows exist now, so the enUS text of `spell.arrow_protection.description` and `status_effect.arrow_protection.description` no longer says "No bow exists in this world yet". Two `localization` UPDATEs, no row added or removed. The text carries an `{arrow_protection_pct}` token rather than a number, because the protection value is data (`status_effect_damage_modifiers`); the client does not bind that token yet (`src/client/status_icon_bar.cpp:323`), so it shows raw until it does. Proved on a restored copy of `hb_world` (its hash matched 0015's header before the file ran), which also gave the file's own hash lines.
 
 A seed is **generated, not hand-written**, from the live database:
 

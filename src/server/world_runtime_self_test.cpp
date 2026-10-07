@@ -3,6 +3,7 @@
 #include "shared/db/connection.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
+#include "shared/game/ranged_attack.h"
 #include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
@@ -1383,6 +1384,7 @@ namespace hb::server
 		const std::vector<active_status> arrow_warded = wearing(*arrow_protection);
 		const game::aspect_set swing = game::melee_pass_aspects();
 		const game::aspect_set tick = game::magic_pass_aspects();
+		const game::aspect_set shot = game::ranged_pass_aspects();
 
 		// --- MAGIC PROTECTION: EVERY SPELL, BY EXACTLY ITS AUTHORED SHARE, ONCE ---
 		const status_effect_definition::damage_modifier* ward_row = only_row(*magic_protection, true);
@@ -1457,7 +1459,7 @@ namespace hb::server
 		};
 		check(every_spell(unboosted), "damage-type identity: Berserk reaches NO spell");
 
-		// --- ARROW PROTECTION: NOTHING AT ALL, BECAUSE NOTHING CARRIES `arrow` ---
+		// --- ARROW PROTECTION: EVERY BOW SHOT BY ITS AUTHORED SHARE, AND NOTHING ELSE (HB-0375) ---
 		const status_effect_definition::damage_modifier* arrow_row = only_row(*arrow_protection, true);
 		check(arrow_row != nullptr && arrow_row->aspect == game::damage_type::arrow,
 		      "damage-type identity: Arrow Protection authors its one row on `arrow`, so the negatives below mean "
@@ -1469,8 +1471,19 @@ namespace hb::server
 		check(every_spell(untouched_by_arrow_ward), "damage-type identity: Arrow Protection reaches NO spell");
 		check(near(catalog_protection_scale(spells, arrow_warded, swing), 1.0) &&
 		          near(catalog_protection_scale(spells, arrow_warded, tick), 1.0),
-		      "damage-type identity: Arrow Protection reaches neither a swing nor a tick - no hit in the game carries "
-		      "`arrow`, because no bows exist");
+		      "damage-type identity: Arrow Protection reaches neither a swing nor a tick - only a shot carries "
+		      "`arrow`");
+		if (arrow_row != nullptr)
+		{
+			check(near(catalog_protection_scale(spells, arrow_warded, shot),
+			           fold_protection_scale(1.0, arrow_row->protection_pct)),
+			      "damage-type identity: Arrow Protection reduces a bow shot by exactly its authored share, once");
+		}
+		check(near(catalog_protection_scale(spells, warded, shot), 1.0) &&
+		          near(catalog_damage_output_scale(spells, enraged, shot), boon_row != nullptr
+		                                                                   ? boon_row->damage_modifier_factor
+		                                                                   : game::damage_modifier_factor_normal),
+		      "damage-type identity: a bow shot is Physical - Magic Protection leaves it whole, Berserk boosts it");
 
 		return check.ok();
 	}
@@ -1837,6 +1850,1078 @@ namespace hb::server
 			check(fizzles == 0, std::format("spell success: INT {} never fizzles over {} rolls (got {})", intelligence,
 			                                  rolls_per_int, fizzles));
 		}
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_ranged_falloff_and_reach()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// THE CURVE at the shipped dials (plans/bows_and_arrows.md sect. 2 table): whole percents, as the plan rounds.
+		const ranged_config dials;
+		const auto percent_at = [&dials](double distance)
+		{
+			return std::lround(game::ranged_falloff(distance, dials.max_range_tiles, dials.min_damage_pct,
+			                                        dials.falloff_exponent) *
+			                   game::ranged_percent_whole);
+		};
+		constexpr double one_tile = 1.0;
+		constexpr double half_range = 7.5;
+		constexpr double full_range = 15.0;
+		constexpr long full_pct = 100;
+		constexpr long one_tile_pct = 99;
+		constexpr long half_range_pct = 82;
+		constexpr long full_range_pct = 50;
+		check(dials.min_damage_pct == 50 && dials.max_range_tiles == 15 && dials.falloff_exponent == 1.5,
+		      "ranged: the seeded dials are min 50%, 15 tiles, exponent 1.5");
+		check(percent_at(0.0) == full_pct && percent_at(one_tile) == one_tile_pct &&
+		          percent_at(half_range) == half_range_pct && percent_at(full_range) == full_range_pct,
+		      std::format("ranged: the falloff is 100/99/82/50% at 0/1/7.5/15 tiles (got {}/{}/{}/{})", percent_at(0.0),
+		                  percent_at(one_tile), percent_at(half_range), percent_at(full_range)));
+		bool falling = true;
+		constexpr double curve_step = 0.5;
+		for (double distance = curve_step; distance <= full_range; distance += curve_step)
+		{
+			const auto share = [&dials](double at)
+			{ return game::ranged_falloff(at, dials.max_range_tiles, dials.min_damage_pct, dials.falloff_exponent); };
+			falling = falling && share(distance) <= share(distance - curve_step);
+		}
+		check(falling, "ranged: the falloff never rises with distance");
+
+		// THE CLAMP: past the range and before the bow it holds its ends; a bad min is held to [0, 100].
+		constexpr double far_past = 30.0;
+		constexpr double behind = -1.0;
+		constexpr int above_whole_pct = 150;
+		constexpr int below_zero_pct = -10;
+		constexpr double tolerance = 1e-9;
+		const auto near = [](double value, double expected) { return std::abs(value - expected) < tolerance; };
+		const auto share_at = [&dials](double distance)
+		{ return game::ranged_falloff(distance, dials.max_range_tiles, dials.min_damage_pct, dials.falloff_exponent); };
+		check(near(share_at(far_past), 0.5) && near(share_at(behind), 1.0),
+		      "ranged: the falloff clamps to the min past max range and to 1.0 at or behind the bow");
+		check(near(game::ranged_falloff(full_range, dials.max_range_tiles, above_whole_pct, dials.falloff_exponent),
+		           1.0) &&
+		          near(game::ranged_falloff(full_range, dials.max_range_tiles, below_zero_pct, dials.falloff_exponent),
+		               0.0) &&
+		          near(game::ranged_falloff(full_range, 0, dials.min_damage_pct, dials.falloff_exponent), 1.0),
+		      "ranged: a min above 100 keeps everything, below 0 keeps nothing at range, and no range has no curve");
+
+		// THE ROUNDING RULE: the bow's share rounds to nearest, half away from zero; the arrow's roll is added whole.
+		check(ranged_raw_damage(7, 4, 0.5) == 8 && ranged_raw_damage(5, 0, 0.9) == 5 &&
+		          ranged_raw_damage(1, 1, 0.5) == 2 && ranged_raw_damage(6, 2, 0.82) == 7 &&
+		          ranged_raw_damage(0, 3, 1.0) == 3,
+		      "ranged: damage is round(bow x falloff) + arrow");
+
+		// THE RANGE GATE: the 12x9 box from 800/32/2 and 600/32/2, its 15-tile corner, and the straight-line range.
+		check(game::ranged_view_half_width_tiles == 12 && game::ranged_view_half_height_tiles == 9 &&
+		          game::ranged_view_corner_tiles == 15,
+		      "ranged: the view box is 12 across, 9 down, its corner 15 tiles out");
+		const int reach = dials.max_range_tiles;
+		check(!game::in_ranged_reach(0, 0, reach), "ranged: the shooter's own tile is not a target");
+		check(game::in_ranged_reach(1, 0, reach) && game::in_ranged_reach(-1, -1, reach) &&
+		          game::in_ranged_reach(12, 9, reach) && game::in_ranged_reach(-12, -9, reach) &&
+		          game::in_ranged_reach(12, 0, reach) && game::in_ranged_reach(0, -9, reach),
+		      "ranged: adjacent, the box's edges and its corners are in reach at 15 tiles");
+		check(!game::in_ranged_reach(13, 0, reach) && !game::in_ranged_reach(0, 10, reach) &&
+		          !game::in_ranged_reach(-13, 1, reach) && !game::in_ranged_reach(9, 12, reach),
+		      "ranged: a tile outside the 12x9 box is refused, however short the straight line");
+		constexpr int short_reach = 10;
+		check(game::in_ranged_reach(10, 0, short_reach) && game::in_ranged_reach(6, 8, short_reach) &&
+		          !game::in_ranged_reach(7, 8, short_reach) && !game::in_ranged_reach(12, 0, short_reach),
+		      "ranged: at 10 tiles the straight line decides inside the box (6,8 in; 7,8 and 12,0 out)");
+
+		// WHAT A RANGED WEAPON AND ITS AMMUNITION ARE.
+		const int weapon = static_cast<int>(game::item_type::weapon);
+		const int ammunition = static_cast<int>(game::item_type::ammunition);
+		const int arrows = static_cast<int>(game::ammo_type::arrow);
+		const int no_ammo = static_cast<int>(game::ammo_type::none);
+		check(game::is_ranged_weapon(weapon, arrows) && !game::is_ranged_weapon(weapon, no_ammo) &&
+		          !game::is_ranged_weapon(ammunition, arrows),
+		      "ranged: a ranged weapon is a weapon naming an ammo type; a plain weapon or the ammo itself is not");
+		check(game::is_ammunition_for(ammunition, arrows, arrows) &&
+		          !game::is_ammunition_for(ammunition, no_ammo, no_ammo) &&
+		          !game::is_ammunition_for(weapon, arrows, arrows),
+		      "ranged: ammunition matches a weapon by ammo type, never an untyped item or a weapon");
+
+		// THE WIRE (HB-0375): attack_event appends delivery then no_ammo; the item row appends ammo_type.
+		// id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then delivery and no_ammo u8
+		constexpr std::size_t attack_event_payload_bytes = net::message_id_size + 2 * sizeof(std::uint32_t) +
+		                                                   4 * sizeof(std::uint8_t) + sizeof(std::int32_t) +
+		                                                   2 * sizeof(std::uint8_t);
+		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
+		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		constexpr std::uint32_t wire_attacker_id = 1;
+		constexpr std::uint32_t wire_target_id = 2;
+		constexpr std::uint8_t wire_arrow = static_cast<std::uint8_t>(net::attack_delivery::arrow);
+		constexpr std::uint8_t wire_true = 1; // a bool as its u8
+		net::attack_event shot;
+		shot.attacker_id = wire_attacker_id;
+		shot.target_id = wire_target_id;
+		shot.delivery = wire_arrow;
+		shot.no_ammo = true;
+		const net::message packed = shot.serialize();
+		const std::optional<net::attack_event> read_back = net::attack_event::deserialize(packed);
+		check(packed.payload.size() == attack_event_payload_bytes && packed.payload[delivery_offset] == wire_arrow &&
+		          packed.payload[no_ammo_offset] == wire_true && read_back.has_value() &&
+		          read_back->delivery == shot.delivery && read_back->no_ammo,
+		      "ranged wire: attack_event is 20 bytes with delivery then no_ammo appended, and round-trips");
+		check(net::attack_event{}.delivery == static_cast<std::uint8_t>(net::attack_delivery::melee) &&
+		          !net::attack_event{}.no_ammo,
+		      "ranged wire: an attack_event defaults to melee with ammo");
+
+		// ranged_impact: id, attacker and target u32, attack_type / hit / killed u8, damage i32.
+		constexpr std::size_t impact_payload_bytes =
+			net::message_id_size + 2 * sizeof(std::uint32_t) + 3 * sizeof(std::uint8_t) + sizeof(std::int32_t);
+		constexpr std::int32_t impact_damage = 37;
+		net::ranged_impact impact;
+		impact.attacker_id = wire_attacker_id;
+		impact.target_id = wire_target_id;
+		impact.attack_type = attack_type_critical;
+		impact.hit = net::attack_hit_landed;
+		impact.killed = wire_true;
+		impact.damage = impact_damage;
+		const net::message impact_packed = impact.serialize();
+		const std::optional<net::ranged_impact> impact_back = net::ranged_impact::deserialize(impact_packed);
+		// The id leads the payload, low byte first: 0x00FD.
+		constexpr std::size_t id_low_offset = 0;
+		constexpr std::size_t id_high_offset = 1;
+		constexpr std::uint8_t impact_id_low = 0xFD;
+		constexpr std::uint8_t impact_id_high = 0x00;
+		check(impact_packed.payload.size() == impact_payload_bytes &&
+		          impact_packed.payload[id_low_offset] == impact_id_low &&
+		          impact_packed.payload[id_high_offset] == impact_id_high && impact_back.has_value() &&
+		          impact_back->attack_type == attack_type_critical && impact_back->hit == net::attack_hit_landed &&
+		          impact_back->killed == wire_true && impact_back->damage == impact_damage,
+		      "ranged wire: ranged_impact is id 0x00FD and 17 bytes, and round-trips");
+
+		// THE DELAY: half the shot animation (rounded to the ms), then the flight at 7 px per ms, tile centre to tile
+		// centre, floored at 50 ms.
+		constexpr int swing_ms = 600;
+		constexpr int odd_swing_ms = 601;
+		constexpr double half_swing_ms = 300.0;
+		constexpr double half_odd_swing_ms = 301.0; // 300.5 rounds half away from zero
+		constexpr double far_flight_ms = 480.0 / 7.0; // the 12x9 corner: 15 tiles x 32 px
+		check(game::arrow_release_fraction == 0.5 && near(game::arrow_release_ms(swing_ms), half_swing_ms) &&
+		          near(game::arrow_release_ms(odd_swing_ms), half_odd_swing_ms),
+		      "ranged: the arrow is released halfway through the shot animation, rounded to the ms");
+		check(near(game::arrow_flight_ms(1, 0), game::arrow_flight_min_ms) &&
+		          near(game::arrow_flight_ms(3, 0), game::arrow_flight_min_ms) &&
+		          near(game::arrow_flight_ms(12, 9), far_flight_ms) &&
+		          near(game::arrow_impact_delay_ms(swing_ms, 12, 9), half_swing_ms + far_flight_ms) &&
+		          near(game::arrow_impact_delay_ms(swing_ms, 1, 1), half_swing_ms + game::arrow_flight_min_ms),
+		      "ranged: an arrow lands at the release plus its flight after the click (50 ms floor, 7 px per ms)");
+
+		constexpr int seeded_arrow_id = 18;
+		net::item_cache_row arrow_row;
+		arrow_row.id = seeded_arrow_id;
+		arrow_row.item_name = "arrow";
+		arrow_row.ammo_type = static_cast<std::uint8_t>(game::ammo_type::arrow);
+		const std::vector<std::uint8_t> blob = net::serialize_items_blob({arrow_row});
+		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob);
+		// count u16, then the row: fixed 48 bytes plus its two strings (here "arrow" and none).
+		constexpr std::size_t item_row_fixed_bytes = 48;
+		const std::size_t expected_blob_bytes =
+			sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
+		check(blob.size() == expected_blob_bytes && blob.back() == arrow_row.ammo_type && parsed.size() == 1 &&
+		          parsed.front().ammo_type == arrow_row.ammo_type,
+		      std::format("ranged wire: the item row ends in ammo_type, {} bytes for one arrow row (got {})",
+		                  expected_blob_bytes, blob.size()));
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_ranged_shot(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// The seeded Long Bow and Arrow (world data 0014), by id and checked by name.
+		constexpr int long_bow_id = 17;
+		constexpr int arrow_id = 18;
+		constexpr int field_half = 7;
+		constexpr int shot_tiles = 3;
+		constexpr int long_shot_tiles = 7; // past crit_attack_range: a critical shot reaches the bow's full range
+		constexpr int test_critical_bonus = 10;
+		constexpr std::uint32_t player_id = 75;
+		constexpr std::int64_t player_character = 175;
+		constexpr std::uint32_t target_guid = creature_guid_base + 75;
+		constexpr int target_hp = 1000; // survives every shot until the last scene kills it on purpose
+		constexpr std::uint64_t bow_guid = 1001;
+		constexpr std::uint64_t first_stack_guid = 1002;
+		constexpr std::uint64_t second_stack_guid = 1003;
+		constexpr std::uint32_t first_stack_quantity = 2;
+		constexpr std::uint32_t second_stack_quantity = 20; // enough for every scene below that shoots
+		constexpr int wooden_shield_id = 2;
+		constexpr std::uint32_t victim_id = 85;
+		constexpr std::int64_t victim_character = 185;
+		constexpr int victim_hp = 1000;
+		constexpr std::uint64_t victim_shield_guid = 1004;
+		constexpr std::int64_t elsewhere_map_offset = 1'000'000; // no loaded map has this id
+		constexpr std::uint8_t stance_combat = 1;
+		constexpr std::uint8_t safe_on = net::attack_mode_safe; // a hostile target is shot in any mode
+		constexpr int peace_far_tiles = 5;   // past melee reach, well inside the bow's
+		constexpr std::uint8_t location_storage = static_cast<std::uint8_t>(game::item_location::storage);
+		constexpr double between_shots = 2.0; // past the swing floor and every flight
+		constexpr double just_before = 0.001;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "ranged shot: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const item_definition* bow = rig.items.definition_of(long_bow_id);
+		const item_definition* arrow = rig.items.definition_of(arrow_id);
+		const item_definition* shield = rig.items.definition_of(wooden_shield_id);
+		const status_effect_definition* arrow_ward = rig.spells.status_of_name("arrow_protection");
+		const bool seeded = bow != nullptr && arrow != nullptr && bow->item_name == "long_bow" &&
+		                    arrow->item_name == "arrow" && game::is_ranged_weapon(bow->item_type, bow->ammo_type) &&
+		                    game::is_ammunition_for(arrow->item_type, arrow->ammo_type, bow->ammo_type) &&
+		                    shield != nullptr && shield->item_name == "wooden_shield" &&
+		                    shield->item_type == static_cast<int>(game::item_type::armor) && arrow_ward != nullptr;
+		check(seeded, "ranged shot: hb_world holds long_bow (17) firing arrow (18), the wooden_shield (2) and "
+		              "arrow_protection, as seeded");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = found_field->centre;
+		const game::map_data* field_map = maps.map_of(found_field->identity.id);
+		const bool zone_allows = maps.damage_allowed(found_field->identity.id) && field_map != nullptr &&
+		                         !field_map->is_nodamage(centre.x, centre.y) &&
+		                         !field_map->is_nodamage(centre.x + shot_tiles, centre.y) &&
+		                         !field_map->is_nodamage(centre.x + long_shot_tiles, centre.y);
+		check(zone_allows, "ranged shot: the test ground allows damage");
+		if (!zone_allows)
+		{
+			return check.ok();
+		}
+
+		sim.m_clients.reserve(2); // the shooter and, later, a player target are held by reference
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		const auto hold = [&player](std::uint64_t guid, const item_definition& def, std::uint32_t quantity,
+		                            std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = quantity;
+			row.location = location;
+			row.max_durability = static_cast<std::uint16_t>(def.max_durability);
+			row.current_durability = row.max_durability;
+			player.inventory.push_back(row);
+		};
+		hold(bow_guid, *bow, 1, location_equipped);
+		hold(first_stack_guid, *arrow, first_stack_quantity, location_inventory);
+		hold(second_stack_guid, *arrow, second_stack_quantity, location_inventory);
+		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + shot_tiles, centre.y);
+		placed.entity.set_faction(game::faction::enemy);
+		placed.max_hp = target_hp;
+		placed.current_hp = target_hp;
+		npc& target = sim.add_npc(std::move(placed), 0.0);
+
+		const auto held = [&player](std::uint64_t guid) -> net::inventory_item*
+		{
+			for (net::inventory_item& row : player.inventory)
+			{
+				if (row.guid == guid)
+				{
+					return &row;
+				}
+			}
+			return nullptr;
+		};
+		const auto quantity_of = [&held](std::uint64_t guid)
+		{
+			const net::inventory_item* row = held(guid);
+			return row != nullptr ? static_cast<int>(row->quantity) : 0;
+		};
+		const auto bow_durability = [&held]()
+		{
+			const net::inventory_item* row = held(bow_guid);
+			return row != nullptr ? static_cast<int>(row->current_durability) : -1;
+		};
+		struct shot_result
+		{
+			std::optional<net::attack_event> event;
+			bool inventory_sent = false;
+		};
+		const auto attack = [&sim, &player, &target](double at, std::uint8_t attack_type, std::uint8_t stance,
+		                                             std::uint8_t attack_modes)
+		{
+			net::attack_request request;
+			request.target_id = target.entity.id();
+			request.attack_type = attack_type;
+			request.stance = stance;
+			request.attack_modes = attack_modes;
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_attack(player, request, at);
+			shot_result result;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::attack_event> event = net::attack_event::deserialize(sent))
+				{
+					result.event = event;
+				}
+				result.inventory_sent = result.inventory_sent ||
+				                        net::peek_message_id(sent) == net::message_id::inventory_update;
+			}
+			return result;
+		};
+		const auto shoot = [&attack](double at, std::uint8_t attack_type)
+		{ return attack(at, attack_type, stance_combat, safe_on); };
+		// Runs the resolver poll at `at`: the ranged_impact the shooter was sent, if any.
+		const auto land = [&sim, &player](double at)
+		{
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.resolve_pending_arrows(at);
+			std::optional<net::ranged_impact> impact;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::ranged_impact> landed = net::ranged_impact::deserialize(sent))
+				{
+					impact = landed;
+				}
+			}
+			return impact;
+		};
+		const auto delay_seconds = [&sim](int tiles)
+		{
+			return game::arrow_impact_delay_ms(sim.m_combat.attack_swing_ms, tiles, 0) /
+			       hb::shared::units::milliseconds_per_second;
+		};
+		const auto band = [&sim, bow, arrow](int tiles, int bonus)
+		{
+			const double falloff =
+				game::ranged_falloff(static_cast<double>(tiles), sim.m_combat.ranged.max_range_tiles,
+				                     sim.m_combat.ranged.min_damage_pct, sim.m_combat.ranged.falloff_exponent);
+			return std::pair{std::max(1, ranged_raw_damage(bow->damage_min, arrow->damage_min, falloff) + bonus),
+			                 ranged_raw_damage(bow->damage_max, arrow->damage_max, falloff) + bonus};
+		};
+		const auto is_arrow = [](const std::optional<net::attack_event>& event)
+		{ return event.has_value() && event->delivery == static_cast<std::uint8_t>(net::attack_delivery::arrow); };
+
+		// 1. THE CLICK: an arrow shot with no number, one arrow spent from the FIRST stack, the bow worn, nothing
+		// dealt yet; then the damage lands at the delay, not a moment before.
+		const int fresh_bow = bow_durability();
+		double at = 1000.0;
+		const shot_result first = shoot(at, attack_type_basic);
+		check(is_arrow(first.event) && !first.event->no_ammo && first.event->attack_type == attack_type_basic &&
+		          first.event->hit == net::attack_hit_missed && first.event->damage == 0 && first.event->killed == 0,
+		      "ranged shot: the click sends an arrow attack_event with ammo, hit 0, damage 0, killed 0");
+		check(quantity_of(first_stack_guid) == static_cast<int>(first_stack_quantity) - 1 &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) && first.inventory_sent,
+		      "ranged shot: exactly one arrow is spent at the click, from the first stack, and the inventory re-sent");
+		check(bow->max_durability == 0 || bow_durability() == fresh_bow - sim.m_combat.weapon_wear_per_hit,
+		      "ranged shot: the bow wears per shot like a melee weapon");
+		check(target.current_hp == target_hp && sim.m_pending_arrows.size() == 1,
+		      "ranged shot: nothing is dealt at the click; one arrow is in flight");
+		const double impact = at + delay_seconds(shot_tiles);
+		const std::optional<net::ranged_impact> early = land(impact - just_before);
+		check(!early.has_value() && target.current_hp == target_hp,
+		      "ranged shot: no HP changes before the release plus the flight");
+		const std::optional<net::ranged_impact> landed = land(impact);
+		const auto [least, most] = band(shot_tiles, 0);
+		check(landed.has_value() && landed->hit == net::attack_hit_landed && landed->attack_type == attack_type_basic &&
+		          landed->damage >= least && landed->damage <= most && landed->killed == 0 &&
+		          target.current_hp == target_hp - landed->damage && sim.m_pending_arrows.empty(),
+		      std::format("ranged shot: at the delay ranged_impact lands {}..{} on the target (got {})", least, most,
+		                  landed.has_value() ? landed->damage : -1));
+
+		// 2. A DASH with a bow is a basic shot; the first stack's last arrow removes its row.
+		at += between_shots;
+		const shot_result dashed = shoot(at, attack_type_dash);
+		check(is_arrow(dashed.event) && dashed.event->attack_type == attack_type_basic &&
+		          held(first_stack_guid) == nullptr &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity),
+		      "ranged shot: a dash request fires a basic shot; the first stack's last arrow removes its row");
+		static_cast<void>(land(at + delay_seconds(shot_tiles)));
+
+		// 3. OUT OF REACH: a shorter max range drops the shot - no event, no arrow, no cooldown spent.
+		const int seeded_reach = sim.m_combat.ranged.max_range_tiles;
+		sim.m_combat.ranged.max_range_tiles = shot_tiles - 1;
+		at += between_shots;
+		const double last_swing = player.last_attack_seconds;
+		const shot_result beyond = shoot(at, attack_type_basic);
+		check(!beyond.event.has_value() && player.last_attack_seconds == last_swing &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity),
+		      "ranged shot: a target past max_range_tiles is not shot at");
+		sim.m_combat.ranged.max_range_tiles = seeded_reach;
+
+		// 4. A CRITICAL SHOT AT LONG RANGE, past crit_attack_range: the next stack is drawn from, attack_type 2 is
+		// echoed both times, and the flat bonus is added unscaled by the falloff.
+		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
+		sim.m_combat.critical_flat_bonus = test_critical_bonus;
+		sim.self_test_place(target, centre.x + long_shot_tiles, centre.y);
+		at += between_shots;
+		const int hp_before_critical = target.current_hp;
+		const shot_result critical = shoot(at, attack_type_critical);
+		check(long_shot_tiles > sim.m_combat.crit_attack_range && is_arrow(critical.event) &&
+		          critical.event->attack_type == attack_type_critical &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - 1,
+		      "ranged shot: a critical reaches the bow's range past crit_attack_range, from the next matching stack");
+		const std::optional<net::ranged_impact> critical_hit = land(at + delay_seconds(long_shot_tiles));
+		const auto [critical_least, critical_most] = band(long_shot_tiles, test_critical_bonus);
+		check(critical_hit.has_value() && critical_hit->attack_type == attack_type_critical &&
+		          critical_hit->damage >= critical_least && critical_hit->damage <= critical_most &&
+		          target.current_hp == hp_before_critical - critical_hit->damage,
+		      std::format("ranged shot: the critical at {} tiles lands {}..{} with its bonus (got {})", long_shot_tiles,
+		                  critical_least, critical_most, critical_hit.has_value() ? critical_hit->damage : -1));
+		sim.m_combat.critical_flat_bonus = seeded_bonus;
+		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
+
+		// 5. NO AMMO (the arrows moved to storage): the draw is announced, nothing spent, worn, dealt or scheduled.
+		held(second_stack_guid)->location = location_storage;
+		const int hp_before_dry = target.current_hp;
+		const int bow_before = bow_durability();
+		at += between_shots;
+		const shot_result dry = shoot(at, attack_type_basic);
+		check(is_arrow(dry.event) && dry.event->no_ammo && dry.event->hit == net::attack_hit_missed &&
+		          dry.event->damage == 0 && dry.event->killed == 0,
+		      "ranged shot: with no bag arrow the event is an arrow shot, no_ammo, missed, 0 damage, not killed");
+		check(!land(at + delay_seconds(shot_tiles)).has_value() && target.current_hp == hp_before_dry &&
+		          bow_durability() == bow_before && !dry.inventory_sent && player.last_attack_seconds == at &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - 1,
+		      "ranged shot: with no arrow nothing is dealt, worn, spent or landed, but the cooldown is");
+		held(second_stack_guid)->location = location_inventory;
+
+		// 6. THE CTRL GATE (HB-0378) applies to a shot as to a swing, every cell: a shot that may strike flies and
+		// spends one arrow; one that may not is dropped - no event, no arrow, no cooldown.
+		for (const self_test_gate_cell& cell : self_test_gate_cells)
+		{
+			target.entity.set_faction(cell.hostile ? game::faction::enemy : game::faction::neutral);
+			at += between_shots;
+			const double before_gate = player.last_attack_seconds;
+			const int arrows_before_gate = quantity_of(second_stack_guid);
+			const shot_result gated = attack(at, attack_type_basic, stance_combat, cell.attack_modes);
+			const bool shot = is_arrow(gated.event) && player.last_attack_seconds == at &&
+			                  quantity_of(second_stack_guid) == arrows_before_gate - 1 &&
+			                  sim.m_pending_arrows.size() == 1;
+			const bool held_back = !gated.event.has_value() && player.last_attack_seconds == before_gate &&
+			                       quantity_of(second_stack_guid) == arrows_before_gate &&
+			                       sim.m_pending_arrows.empty();
+			check(cell.strikes ? shot : held_back,
+			      std::format("ranged shot: gate cell '{}' {}", cell.label, cell.strikes ? "is shot" : "is not shot"));
+			static_cast<void>(land(at + delay_seconds(shot_tiles)));
+		}
+		target.entity.set_faction(game::faction::enemy);
+
+		// 7. PEACE with a bow is the melee peace swing (user, 2026-10-06): basic, dash and critical alike swing at
+		// melee reach as a delivery-0 basic with no damage; no arrow, wear, ammo check or impact. At 5 tiles it is
+		// refused as out of reach.
+		const auto peace_swing_harmless = [&quantity_of, &bow_durability, &target, &sim](const shot_result& swung,
+		                                                                                 int arrows, int bow_was,
+		                                                                                 int hp_was)
+		{
+			return swung.event.has_value() &&
+			       swung.event->delivery == static_cast<std::uint8_t>(net::attack_delivery::melee) &&
+			       swung.event->attack_type == attack_type_basic && swung.event->damage == 0 &&
+			       swung.event->hit == net::attack_hit_missed && !swung.event->no_ammo &&
+			       quantity_of(second_stack_guid) == arrows && bow_durability() == bow_was &&
+			       target.current_hp == hp_was && sim.m_pending_arrows.empty() && !swung.inventory_sent;
+		};
+		sim.self_test_place(target, centre.x + hand_melee_reach_tiles, centre.y);
+		const int arrows_before_peace = quantity_of(second_stack_guid);
+		const int bow_before_peace = bow_durability();
+		const int hp_before_peace = target.current_hp;
+		bool peace_all_swing = true;
+		for (const std::uint8_t requested : {attack_type_basic, attack_type_dash, attack_type_critical})
+		{
+			at += between_shots;
+			const shot_result swung = attack(at, requested, stance_peace, safe_on);
+			peace_all_swing = peace_all_swing && player.last_attack_seconds == at &&
+			                  peace_swing_harmless(swung, arrows_before_peace, bow_before_peace, hp_before_peace);
+		}
+		check(peace_all_swing, "ranged shot: in peace a bow's basic, dash or critical at 1 tile is a delivery-0 basic "
+		                       "swing, 0 damage, no arrow spent, no wear, nothing in flight");
+		sim.self_test_place(target, centre.x + peace_far_tiles, centre.y);
+		bool peace_far_refused = true;
+		for (const std::uint8_t requested : {attack_type_basic, attack_type_critical})
+		{
+			at += between_shots;
+			const double before_far = player.last_attack_seconds;
+			const shot_result distant = attack(at, requested, stance_peace, safe_on);
+			peace_far_refused = peace_far_refused && !distant.event.has_value() &&
+			                    player.last_attack_seconds == before_far && sim.m_pending_arrows.empty() &&
+			                    quantity_of(second_stack_guid) == arrows_before_peace;
+		}
+		check(peace_far_refused, "ranged shot: in peace a bow's attack at 5 tiles is refused as out of melee reach");
+		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
+
+		// 8. THE SHOOTER LEAVES MID-FLIGHT: the arrow is wasted - no impact, nothing dealt - so logging out cannot
+		// land an unbranded kill.
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		const int hp_before_logout = target.current_hp;
+		player.entered = false;
+		const std::optional<net::ranged_impact> orphaned = land(at + delay_seconds(shot_tiles));
+		player.entered = true;
+		check(!orphaned.has_value() && target.current_hp == hp_before_logout && sim.m_pending_arrows.empty(),
+		      "ranged shot: an arrow whose shooter left meanwhile is wasted, with no impact sent");
+
+		// 9. THE TARGET CHANGES MAP MID-FLIGHT: wasted, as if gone.
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		const std::int64_t shot_map = target.map_id;
+		target.map_id = shot_map + elsewhere_map_offset;
+		const std::optional<net::ranged_impact> left_map = land(at + delay_seconds(shot_tiles));
+		target.map_id = shot_map;
+		check(!left_map.has_value() && target.current_hp == hp_before_logout && sim.m_pending_arrows.empty(),
+		      "ranged shot: an arrow whose target left the shot's map meanwhile is wasted, with no impact sent");
+
+		// 10. A NO-DAMAGE ZONE AT IMPACT (the click's gate again): a pad under the target, then a safe-zone map,
+		// each flipped on only for the landing and restored before the check.
+		const std::int64_t zone_map = found_field->identity.id;
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		const bool pad_set =
+			maps.self_test_set_nodamage(zone_map, target.entity.tile_x(), target.entity.tile_y(), true);
+		const std::optional<net::ranged_impact> on_pad = land(at + delay_seconds(shot_tiles));
+		const bool pad_cleared =
+			maps.self_test_set_nodamage(zone_map, target.entity.tile_x(), target.entity.tile_y(), false);
+		check(pad_set && pad_cleared && !on_pad.has_value() && target.current_hp == hp_before_logout &&
+		          sim.m_pending_arrows.empty(),
+		      "ranged shot: a target standing on a no-damage pad when the arrow lands is spared, no impact sent");
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		const bool zone_set = maps.self_test_set_damage_allowed(zone_map, false);
+		const std::optional<net::ranged_impact> in_safe_zone = land(at + delay_seconds(shot_tiles));
+		const bool zone_cleared = maps.self_test_set_damage_allowed(zone_map, true);
+		check(zone_set && zone_cleared && !in_safe_zone.has_value() && target.current_hp == hp_before_logout &&
+		          sim.m_pending_arrows.empty(),
+		      "ranged shot: an arrow landing on a map that allows no damage is wasted, no impact sent");
+
+		// 11. ARROW PROTECTION AT IMPACT: the ward the target wears when the arrow lands cuts it by its share, through
+		// landed_shot_damage.
+		active_status ward;
+		ward.status_effect_id = arrow_ward != nullptr ? arrow_ward->id : 0;
+		target.statuses = {ward};
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		const int warded_raw = sim.m_pending_arrows.empty() ? 0 : sim.m_pending_arrows.front().raw_damage;
+		const int warded_defense = std::max(0, target.defense + sim.status_defense_bonus(target.statuses));
+		const double ward_scale =
+			catalog_protection_scale(sim.m_spells, target.statuses, game::ranged_pass_aspects());
+		const int hp_before_ward = target.current_hp;
+		const std::optional<net::ranged_impact> warded = land(at + delay_seconds(shot_tiles));
+		const int expected_warded =
+			protection_scaled_damage(sim.mitigated_damage(warded_raw, warded_defense), ward_scale);
+		check(arrow_ward != nullptr && ward_scale < 1.0 && warded.has_value() && warded->damage == expected_warded &&
+		          target.current_hp == hp_before_ward - expected_warded,
+		      std::format("ranged shot: Arrow Protection at impact scales the shot by {:.2f} ({} -> {})", ward_scale,
+		                  warded_raw, warded.has_value() ? warded->damage : -1));
+		target.statuses.clear();
+
+		// 12. A PLAYER TARGET: their defense and wards at impact, a worn piece of their armour, and a kill judged
+		// as PvP - a same-nation victim shot with Ctrl brands the shooter.
+		player.entity.set_faction(game::faction::aresden);
+		client_session& victim = sim.self_test_enter_player(victim_id, victim_character, found_field->identity,
+		                                                    centre.x + shot_tiles, centre.y + 1);
+		victim.entity.set_faction(game::faction::aresden);
+		victim.max_hp = victim_hp;
+		victim.current_hp = victim_hp;
+		net::inventory_item shield_row;
+		shield_row.guid = victim_shield_guid;
+		shield_row.item_id = static_cast<std::uint32_t>(shield->id);
+		shield_row.quantity = 1;
+		shield_row.location = location_equipped;
+		shield_row.max_durability = static_cast<std::uint16_t>(shield->max_durability);
+		shield_row.current_durability = shield_row.max_durability;
+		victim.inventory.push_back(shield_row);
+		const auto shoot_victim = [&sim, &player, &victim](double when)
+		{
+			net::attack_request request;
+			request.target_id = victim.entity.id();
+			request.attack_type = attack_type_basic;
+			request.stance = stance_combat;
+			request.attack_modes = net::pack_attack_modes(false, true); // a same-nation target needs Ctrl
+			sim.handle_attack(player, request, when);
+			return sim.m_pending_arrows.empty() ? 0 : sim.m_pending_arrows.front().raw_damage;
+		};
+		const int victim_tiles_x = shot_tiles;
+		const int victim_tiles_y = 1;
+		const double victim_delay = game::arrow_impact_delay_ms(sim.m_combat.attack_swing_ms, victim_tiles_x,
+		                                                        victim_tiles_y) /
+		                            hb::shared::units::milliseconds_per_second;
+		at += between_shots;
+		const int victim_raw = shoot_victim(at);
+		const int victim_defense = sim.player_defense(victim);
+		const std::optional<net::ranged_impact> on_victim = land(at + victim_delay);
+		const int expected_on_victim = sim.landed_shot_damage(victim_raw, victim_defense, victim.statuses);
+		check(victim_defense >= shield->defense && on_victim.has_value() && on_victim->damage == expected_on_victim &&
+		          victim.current_hp == victim_hp - expected_on_victim && on_victim->killed == 0,
+		      std::format("ranged shot: a player target takes the shot through their defense {} at impact ({} -> {})",
+		                  victim_defense, victim_raw, on_victim.has_value() ? on_victim->damage : -1));
+		check(shield->max_durability == 0 ||
+		          victim.inventory.back().current_durability ==
+		              shield_row.max_durability - sim.m_combat.armor_wear_per_hit,
+		      "ranged shot: the arrow wears the player target's armour as a swing does");
+		const int brands_before = player.entity.get_criminal_count();
+		victim.current_hp = 1;
+		at += between_shots;
+		static_cast<void>(shoot_victim(at));
+		const std::optional<net::ranged_impact> fatal = land(at + victim_delay);
+		check(fatal.has_value() && fatal->killed == 1 && victim.dead &&
+		          player.entity.get_criminal_count() == brands_before + sim.m_combat.criminal.brand_per_kill,
+		      "ranged shot: a same-nation player killed by an arrow is a PvP kill, and the shooter is branded");
+
+		// 13. THE TARGET DIES IN FLIGHT: the arrow is wasted - no impact sent, nothing more dealt.
+		at += between_shots;
+		static_cast<void>(shoot(at, attack_type_basic));
+		static_cast<void>(sim.apply_health_delta(target, -target.current_hp, health_source{}, nullptr, at));
+		check(target.dead && sim.m_pending_arrows.size() == 1, "ranged shot: the target dies with an arrow in flight");
+		check(!land(at + delay_seconds(shot_tiles)).has_value() && target.current_hp == 0 &&
+		          sim.m_pending_arrows.empty(),
+		      "ranged shot: an arrow whose target died meanwhile is wasted, with no impact sent");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_attack_modes(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::size_t attack_request_payload_bytes =
+			net::message_id_size + sizeof(std::uint32_t) + 3 * sizeof(std::uint8_t);
+		constexpr std::size_t release_request_payload_bytes = net::message_id_size + 3 * sizeof(std::uint16_t) +
+		                                                      sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t);
+		constexpr std::uint8_t both_modes = net::attack_mode_safe | net::attack_mode_force;
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 77;
+		constexpr std::int64_t player_character = 177;
+		constexpr std::uint32_t target_guid = creature_guid_base + 77;
+		constexpr int target_hp = 100'000; // outlives every swing the table lands
+		constexpr int caster_hp = 100'000; // outlives a Blizzard beat on their own tile
+		constexpr std::uint8_t stance_combat = 1;
+		constexpr double between_swings = 2.0; // past the swing floor
+		constexpr std::uint32_t safe_cast_id = 9378;
+		constexpr std::uint32_t open_cast_id = 9379;
+		constexpr std::string_view skip_self_note = "skip self";
+
+		// 1. THE WIRE: two bits in the old byte's place, the rest reserved; both requests keep their size.
+		check(net::pack_attack_modes(true, true) == both_modes && net::pack_attack_modes(false, false) == 0 &&
+		          net::attack_modes_safe(net::attack_mode_safe) && !net::attack_modes_force(net::attack_mode_safe) &&
+		          net::attack_modes_force(net::attack_mode_force) && !net::attack_modes_safe(net::attack_mode_force),
+		      "attack modes: bit0 is safe mode and bit1 the held Ctrl, each read alone");
+		net::attack_request swing_wire;
+		swing_wire.target_id = target_guid;
+		swing_wire.attack_modes = both_modes;
+		const net::message swing_packed = swing_wire.serialize();
+		const std::optional<net::attack_request> swing_back = net::attack_request::deserialize(swing_packed);
+		net::spell_release_request release_wire;
+		release_wire.attack_modes = net::attack_mode_force;
+		const net::message release_packed = release_wire.serialize();
+		const std::optional<net::spell_release_request> release_back =
+			net::spell_release_request::deserialize(release_packed);
+		check(swing_packed.payload.size() == attack_request_payload_bytes &&
+		          swing_packed.payload.back() == both_modes && swing_back.has_value() &&
+		          swing_back->attack_modes == both_modes &&
+		          release_packed.payload.size() == release_request_payload_bytes &&
+		          release_packed.payload.back() == net::attack_mode_force && release_back.has_value() &&
+		          release_back->attack_modes == net::attack_mode_force,
+		      "attack modes: attack_request and spell_release_request carry the bits last, same size, round trip");
+		check(net::attack_request{}.attack_modes == net::attack_mode_safe &&
+		          net::spell_release_request{}.attack_modes == net::attack_mode_safe,
+		      "attack modes: an unset request defaults to safe mode, Ctrl not held");
+
+		// 2. MAY_STRIKE, whole: hostile always, forbidden never, non-hostile only with safe off and Ctrl held.
+		bool table_holds = true;
+		for (const bool safe_mode : {false, true})
+		{
+			for (const bool force_held : {false, true})
+			{
+				table_holds = table_holds &&
+				              game::may_strike(game::attack_permission::allowed, safe_mode, force_held) &&
+				              !game::may_strike(game::attack_permission::forbidden, safe_mode, force_held) &&
+				              game::may_strike(game::attack_permission::needs_force, safe_mode, force_held) ==
+				                  (!safe_mode && force_held);
+			}
+		}
+		check(table_holds, "attack modes: may_strike answers every permission and mode as the 2026-10-06 ruling");
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "attack modes: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const spell_definition* blizzard = rig.spells.definition_of_name("blizzard");
+		const game::tile_coord centre = found_field->centre;
+		const game::map_data* field_map = maps.map_of(found_field->identity.id);
+		const bool ready = blizzard != nullptr && blizzard->can_target_self && !blizzard->outcomes.empty() &&
+		                   maps.damage_allowed(found_field->identity.id) && field_map != nullptr &&
+		                   !field_map->is_nodamage(centre.x, centre.y) &&
+		                   !field_map->is_nodamage(centre.x + hand_melee_reach_tiles, centre.y);
+		check(ready, "attack modes: hb_world holds blizzard (can target self) and the test ground allows damage");
+		if (!ready)
+		{
+			return check.ok();
+		}
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + hand_melee_reach_tiles,
+		                                centre.y);
+		placed.max_hp = target_hp;
+		placed.current_hp = target_hp;
+		npc& target = sim.add_npc(std::move(placed), 0.0);
+
+		// 3. EVERY GATE CELL FOR A SWING: one that may strike lands (event, cooldown); one that may not is dropped.
+		double at = 1000.0;
+		for (const self_test_gate_cell& cell : self_test_gate_cells)
+		{
+			target.entity.set_faction(cell.hostile ? game::faction::enemy : game::faction::neutral);
+			at += between_swings;
+			const double before_gate = player.last_attack_seconds;
+			net::attack_request request;
+			request.target_id = target.entity.id();
+			request.attack_type = attack_type_basic;
+			request.stance = stance_combat;
+			request.attack_modes = cell.attack_modes;
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_attack(player, request, at);
+			bool swung = false;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				swung = swung || net::attack_event::deserialize(sent).has_value();
+			}
+			const bool landed = swung && player.last_attack_seconds == at;
+			const bool held_back = !swung && player.last_attack_seconds == before_gate;
+			check(cell.strikes ? landed : held_back,
+			      std::format("attack modes: gate cell '{}' {}", cell.label,
+			                  cell.strikes ? "is struck" : "is not struck"));
+		}
+
+		// 4. SAFE MODE SPARES ITS CASTER (user, 2026-10-06): the seeded Blizzard's beats on the caster's own tile
+		// leave their HP whole with safe mode on, and strike them with it off.
+		player.max_hp = caster_hp;
+		player.current_hp = caster_hp;
+		const auto storm_on_caster = [&sim, &player, blizzard, &found_field](std::uint32_t cast_id,
+		                                                                       std::uint8_t attack_modes, double now)
+		{
+			pending_cast cast;
+			cast.cast_id = cast_id;
+			cast.caster_id = player.entity.id();
+			cast.map_id = found_field->identity.id;
+			cast.caster_identity = game::identity_of_player(player.entity);
+			cast.safe_attack = net::attack_modes_safe(attack_modes); // as handle_spell_release decodes it
+			cast.spell = *blizzard;
+			for (std::size_t index = 0; index < cast.spell.outcomes.size(); ++index)
+			{
+				scheduled_application application;
+				application.outcome_index = index;
+				application.tile_x = player.entity.tile_x();
+				application.tile_y = player.entity.tile_y();
+				sim.apply_spell_beat(cast, application, player, now);
+			}
+			return cast.victim_notes;
+		};
+		at += between_swings;
+		const std::string safe_record = storm_on_caster(safe_cast_id, net::attack_mode_safe, at);
+		check(player.current_hp == caster_hp && safe_record.find(skip_self_note) != std::string::npos,
+		      "attack modes: with safe mode on the caster's own Blizzard skips them, HP whole");
+		at += between_swings;
+		const std::string open_record = storm_on_caster(open_cast_id, net::attack_mode_force, at);
+		check(player.current_hp < caster_hp && open_record.find(skip_self_note) == std::string::npos,
+		      std::format("attack modes: with safe mode off the caster's own Blizzard strikes them (HP {} of {})",
+		                  player.current_hp, caster_hp));
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_shop_purchase_quantity(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// The seeded Long Bow and Arrow on Tom's smithy (world data 0014, 0015) and the potion at Marta's, by id and
+		// checked by name.
+		constexpr int long_bow_id = 17;
+		constexpr int arrow_id = 18;
+		constexpr int potion_id = 3;
+		constexpr int smithy_shop_id = 2;
+		constexpr int general_shop_id = 1;
+		constexpr int field_half = 2;
+		constexpr int arrow_stack = 1000;
+		constexpr int potion_stack = 50;
+		constexpr std::uint32_t over_one_stack = 1500;
+		constexpr std::uint32_t many_bows = 5;
+		constexpr int arrow_room = 10;           // 990 held
+		constexpr int potion_room = 5;           // 45 held
+		constexpr int potion_buyback_room = 10;  // 40 held
+		constexpr int pooled_potions = 30;
+		constexpr std::int64_t pooled_buyback_id = 9001;
+		constexpr int arrow_half = 500;
+		constexpr int arrow_pile = 800;
+		constexpr std::uint32_t player_id = 76;
+		constexpr std::int64_t player_character = 176;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 76;
+		constexpr std::uint64_t gold_guid = 1101;
+		constexpr std::int64_t gold_carried = 100'000;
+		constexpr std::int64_t minted_guid_floor = 6000;
+
+		// THE RULE, pure: a stack's worth for a stacking item, one for anything else (unlimited counts as one).
+		check(game::shop_purchase_max(arrow_stack) == arrow_stack && game::shop_purchase_max(1) == 1 &&
+		          game::shop_purchase_max(0) == 1 && game::shop_purchase_max(-1) == 1,
+		      "shop quantity: one purchase is at most one stack; a non-stacking or unlimited item buys one");
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "shop quantity: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const item_definition* bow = rig.items.definition_of(long_bow_id);
+		const item_definition* arrow = rig.items.definition_of(arrow_id);
+		const item_definition* potion = rig.items.definition_of(potion_id);
+		const shop_definition* smithy = rig.shops.shop_of(smithy_shop_id);
+		const shop_definition* general = rig.shops.shop_of(general_shop_id);
+		const auto sells = [&rig](int shop_id, int item_id)
+		{
+			const std::vector<shop_item>& listing = rig.shops.items_of(shop_id);
+			return std::any_of(listing.begin(), listing.end(),
+			                   [item_id](const shop_item& ware) { return ware.item_id == item_id; });
+		};
+		const bool seeded = bow != nullptr && arrow != nullptr && potion != nullptr && bow->item_name == "long_bow" &&
+		                    arrow->item_name == "arrow" && arrow->max_stack == arrow_stack && bow->max_stack == 1 &&
+		                    potion->max_stack == potion_stack && smithy != nullptr && smithy->can_buy &&
+		                    general != nullptr && general->can_buy && sells(smithy_shop_id, long_bow_id) &&
+		                    sells(smithy_shop_id, arrow_id) && sells(general_shop_id, potion_id);
+		check(seeded, "shop quantity: shop 2 sells long_bow (no stack) and arrow (stack 1000), shop 1 the potion "
+		              "(stack 50), as seeded");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		net::inventory_item purse;
+		purse.guid = gold_guid;
+		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.quantity = static_cast<std::uint32_t>(gold_carried);
+		purse.location = location_inventory;
+		player.inventory.push_back(purse);
+		npc keeper = self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y);
+		static_cast<void>(sim.add_npc(std::move(keeper), 0.0));
+		// The shop as handle_shop_open leaves it: talking to the keeper, shop 2 open.
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
+
+		const auto held = [&player](int item_id)
+		{
+			std::int64_t total = 0;
+			for (const net::inventory_item& row : player.inventory)
+			{
+				if (row.item_id == static_cast<std::uint32_t>(item_id) && row.location == location_inventory)
+				{
+					total += row.quantity;
+				}
+			}
+			return total;
+		};
+		const auto buy = [&sim, &player](int item_id, std::uint32_t quantity)
+		{
+			net::shop_buy_request request;
+			request.npc_guid = keeper_guid;
+			request.item_id = static_cast<std::uint32_t>(item_id);
+			request.quantity = quantity;
+			sim.handle_shop_buy(player, request);
+		};
+
+		const auto rows_of = [&player](int item_id)
+		{
+			return std::ranges::count_if(player.inventory, [item_id](const net::inventory_item& row)
+			{
+				return row.item_id == static_cast<std::uint32_t>(item_id) && row.location == location_inventory;
+			});
+		};
+		const auto stack_of = [&player](int item_id) -> net::inventory_item*
+		{
+			for (net::inventory_item& row : player.inventory)
+			{
+				if (row.item_id == static_cast<std::uint32_t>(item_id) && row.location == location_inventory)
+				{
+					return &row;
+				}
+			}
+			return nullptr;
+		};
+		const auto drop_all = [&player](int item_id)
+		{
+			std::erase_if(player.inventory, [item_id](const net::inventory_item& row)
+			              { return row.item_id == static_cast<std::uint32_t>(item_id); });
+		};
+		// Was an inventory_full notice queued from byte `mark` on?
+		const auto told_full = [&player](std::size_t mark)
+		{
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent);
+				if (notice.has_value() && notice->code == static_cast<std::uint16_t>(net::notice_code::inventory_full))
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+		const auto gold = [&held]() { return held(game::gold_item_id); };
+
+		// 1. PAST A STACK is clamped, not refused: 1500 arrows into an empty bag buy one stack of 1000, charged 1000.
+		buy(arrow_id, over_one_stack);
+		check(held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
+		          gold() == gold_carried - arrow_stack * arrow->buy_price,
+		      "shop quantity: 1500 arrows are clamped to one stack of 1000, charged for 1000");
+		// 2. A FULL STACK takes no more (HB-0376): refused with inventory_full, nothing charged.
+		std::int64_t gold_before = gold();
+		std::size_t mark = player.conn.queued_bytes().size();
+		buy(arrow_id, 1);
+		check(held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 && gold() == gold_before && told_full(mark),
+		      "shop quantity: with 1000 arrows held a buy is refused with inventory_full and charges nothing");
+		// 3. THE ROOM LEFT: 990 held, 1000 asked, 10 bought into the same stack and charged for 10.
+		stack_of(arrow_id)->quantity = arrow_stack - arrow_room;
+		gold_before = gold();
+		buy(arrow_id, arrow_stack);
+		check(held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
+		          gold() == gold_before - arrow_room * arrow->buy_price,
+		      "shop quantity: with 990 arrows held, 1000 asked buys only 10, into the one stack");
+		// 4. NOTHING asked for buys one.
+		drop_all(arrow_id);
+		buy(arrow_id, 0);
+		check(held(arrow_id) == 1 && rows_of(arrow_id) == 1, "shop quantity: a request for 0 arrows buys 1");
+		// 5. A NON-STACKING ITEM buys one at a time, however many are asked for, and several may be carried.
+		gold_before = gold();
+		buy(long_bow_id, many_bows);
+		check(held(long_bow_id) == 1 && gold() == gold_before - bow->buy_price,
+		      "shop quantity: 5 Long Bows asked for buy exactly 1, charged for 1");
+		buy(long_bow_id, 1);
+		check(rows_of(long_bow_id) == 2,
+		      "shop quantity: a second Long Bow is a second row - only stacks are one per id");
+
+		// 6. NOT ONLY ARROWS: 45 potions held at Marta's, 50 asked, 5 bought into the one stack.
+		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
+		buy(potion_id, potion_room);
+		stack_of(potion_id)->quantity = potion_stack - potion_room;
+		gold_before = gold();
+		buy(potion_id, potion_stack);
+		check(held(potion_id) == potion_stack && rows_of(potion_id) == 1 &&
+		          gold() == gold_before - potion_room * potion->buy_price,
+		      "shop quantity: with 45 potions held, 50 asked buys only 5, into the one stack");
+
+		// 7. BUY-BACK IS A PURCHASE: a pooled 30 potions beside a 40 stack take 10, charged for that share; the
+		// row keeps 20 and the rest of the sale; a full stack refuses; with the stack gone the rest comes back.
+		const int pooled_sale_value = pooled_potions * potion->sell_price;
+		buyback_pool_row pooled;
+		pooled.id = pooled_buyback_id;
+		pooled.item_id = potion_id;
+		pooled.quantity = pooled_potions;
+		pooled.sale_value = pooled_sale_value;
+		player.buyback_pool.push_back(pooled);
+		const auto buy_back = [&sim, &player]()
+		{
+			net::shop_buyback_request request;
+			request.npc_guid = keeper_guid;
+			request.buyback_id = static_cast<std::uint64_t>(pooled_buyback_id);
+			sim.handle_shop_buyback(player, request);
+		};
+		stack_of(potion_id)->quantity = potion_stack - potion_buyback_room;
+		const int share = pooled_sale_value * potion_buyback_room / pooled_potions;
+		gold_before = gold();
+		buy_back();
+		check(held(potion_id) == potion_stack && rows_of(potion_id) == 1 && player.buyback_pool.size() == 1 &&
+		          player.buyback_pool.front().quantity == pooled_potions - potion_buyback_room &&
+		          player.buyback_pool.front().sale_value == pooled_sale_value - share &&
+		          gold() == gold_before - game::shop_buyback_price(share, sim.m_shop_rates),
+		      "shop quantity: a buy-back of 30 beside a 40 stack takes 10, charges for 10, and the pool keeps 20");
+		gold_before = gold();
+		mark = player.conn.queued_bytes().size();
+		buy_back();
+		check(held(potion_id) == potion_stack && player.buyback_pool.size() == 1 && gold() == gold_before &&
+		          told_full(mark),
+		      "shop quantity: a buy-back beside a full stack is refused with inventory_full and charges nothing");
+		drop_all(potion_id);
+		buy_back();
+		check(held(potion_id) == pooled_potions - potion_buyback_room && rows_of(potion_id) == 1 &&
+		          player.buyback_pool.empty(),
+		      "shop quantity: with no stack held the rest of the buy-back comes in and the pool row goes");
+
+		// 8. PICKUP FOLLOWS THE SAME RULE: 500 held and 800 on the ground take 500 and leave 300; 1000 held take
+		// nothing, with inventory_full, and the pile stays whole.
+		drop_all(arrow_id);
+		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
+		buy(arrow_id, arrow_half);
+		write_unit placed = atomic_unit(unit_drop);
+		const std::uint32_t pile = sim.spawn_ground_item(player.map_id, centre.x, centre.y, *arrow, arrow_pile,
+		                                                 std::nullopt, std::nullopt, placed);
+		const auto on_ground = [&sim, pile]()
+		{
+			for (const ground_item& item : sim.m_ground_items)
+			{
+				if (item.instance_id == pile)
+				{
+					return item.quantity;
+				}
+			}
+			return 0;
+		};
+		std::string detail;
+		const bool picked = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
+		check(pile != 0 && picked && held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
+		          on_ground() == arrow_pile - arrow_half,
+		      "shop quantity: 500 arrows held and 800 on the ground pick up 500 and leave 300");
+		mark = player.conn.queued_bytes().size();
+		const bool refused = !sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
+		check(refused && held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
+		          on_ground() == arrow_pile - arrow_half && told_full(mark),
+		      "shop quantity: with 1000 arrows held a pickup is refused with inventory_full and the pile stays whole");
+
+		// 9. A SALE NEAR THE PURSE CAP: a credit that would not fit the one gold stack is refused before anything
+		// changes, with inventory_full; one that fits exactly is paid in full.
+		constexpr int purse_room_short = 50; // under one Long Bow's sale
+		net::inventory_item* purse_stack = stack_of(game::gold_item_id);
+		const net::inventory_item* bow_row = stack_of(long_bow_id);
+		const std::uint64_t bow_guid = bow_row != nullptr ? bow_row->guid : 0;
+		const std::size_t pool_before = player.buyback_pool.size();
+		const auto sell_bow = [&sim, &player, bow_guid]()
+		{
+			net::shop_sell_request request;
+			request.npc_guid = keeper_guid;
+			request.guid = bow_guid;
+			request.quantity = 1;
+			sim.handle_shop_sell(player, request);
+		};
+		const bool sale_ready = purse_stack != nullptr && bow_row != nullptr && bow->sell_price > purse_room_short;
+		check(sale_ready, "shop quantity: a gold stack and a Long Bow worth more than 50 are held for the sale");
+		if (!sale_ready)
+		{
+			return check.ok();
+		}
+		purse_stack->quantity = static_cast<std::uint32_t>(unlimited_stack_cap - purse_room_short);
+		const std::int64_t bows_before = rows_of(long_bow_id);
+		mark = player.conn.queued_bytes().size();
+		sell_bow();
+		check(rows_of(long_bow_id) == bows_before && gold() == unlimited_stack_cap - purse_room_short &&
+		          player.buyback_pool.size() == pool_before && told_full(mark),
+		      "shop quantity: a sale whose gold would pass the purse cap is refused with inventory_full, nothing "
+		      "moved");
+		stack_of(game::gold_item_id)->quantity = static_cast<std::uint32_t>(unlimited_stack_cap - bow->sell_price);
+		sell_bow();
+		check(rows_of(long_bow_id) == bows_before - 1 && gold() == unlimited_stack_cap,
+		      "shop quantity: a sale that fills the purse exactly is paid in full");
 		return check.ok();
 	}
 
@@ -8825,7 +9910,7 @@ namespace hb::server
 		sample.defense_cap_per_mille = 9;
 		sample.shop_buyback_markup_per_mille = 10;
 		sample.shop_repair_rate_per_mille = 11;
-		sample.shop_max_buy_quantity = 12;
+		sample.ranged_max_range_tiles = 12;
 		const net::message packed = sample.serialize();
 		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
 		bool fields_in_order = packed.payload.size() == rules_payload_bytes;
@@ -8916,8 +10001,8 @@ namespace hb::server
 		          seeded_rules.str_damage_bonus_per_mille == full_bonus_per_mille &&
 		          seeded_rules.defense_cap_per_mille == eighty_percent_per_mille &&
 		          seeded_rules.shop_buyback_markup_per_mille == game::shop_rates::default_buyback_markup_per_mille &&
-		          seeded_rules.shop_max_buy_quantity == game::shop_rates::default_max_buy_quantity,
-		      "config push: the seeded rules, per-mille fractions and the derived stat total");
+		          seeded_rules.ranged_max_range_tiles == seeded.combat.ranged.max_range_tiles,
+		      "config push: the seeded rules, per-mille fractions, the derived stat total and the bow's reach");
 
 		// 3. A SWAP THE CLIENT DOES NOT MIRROR sends nothing.
 		world_config tuned = seeded;
@@ -8932,6 +10017,8 @@ namespace hb::server
 		tuned.combat.attack_swing_ms = slower_swing_ms;
 		tuned.combat.crit_attack_range = wider_crit;
 		tuned.combat.hand_damage_min = 2; // a batch-1 live key the client mirrors
+		constexpr int shorter_bow_reach = 10; // differs from the 15-tile default
+		tuned.combat.ranged.max_range_tiles = shorter_bow_reach;
 		mark = since(first);
 		std::size_t mark_second = since(second);
 		sim.apply_config(tuned);
@@ -8941,8 +10028,10 @@ namespace hb::server
 			rules_sent != nullptr ? net::world_rules::deserialize(*rules_sent) : std::nullopt;
 		check(after_swing.size() == 1 && pushed.has_value() && pushed->attack_swing_ms == slower_swing_ms &&
 		          pushed->crit_attack_range == wider_crit && pushed->hand_damage_min == 2 &&
+		          pushed->ranged_max_range_tiles == shorter_bow_reach &&
 		          count_of(self_test_queued_messages(second, mark_second), net::message_id::world_rules) == 1,
-		      "config push: a swing, crit or hand-damage change sends world_rules once to every entered player");
+		      "config push: a swing, crit, hand-damage or bow-reach change sends world_rules once to every entered "
+		      "player");
 
 		// 5. POOLS: maxima re-derived, the current trimmed never raised, the dead left dead; pushed after the state.
 		const int old_max_hp = first.max_hp;
@@ -9246,11 +10335,6 @@ namespace hb::server
 			row.location = location;
 			player.inventory.push_back(row);
 		};
-		const auto drop_rows_of = [&player](const item_definition& def)
-		{
-			std::erase_if(player.inventory, [&def](const net::inventory_item& row)
-			              { return static_cast<int>(row.item_id) == def.id; });
-		};
 
 		// 1. A SLOT: one row up to max_stack; a row over it counts each stack; currency none; unknown one.
 		constexpr int two_stacks = 2;
@@ -9268,39 +10352,50 @@ namespace hb::server
 		      "bag slots: gold takes no slot, an unlimited stack is one, and an unknown item counts one");
 		check(defaults.ground.inventory_item_max == 50, "bag slots: the default limit is 50");
 
-		// 2. THE 99-POTION BUY on an empty bag: two slots, minted as 50 + 49 (was one row of 99).
+		// 2. ONE STACK PER ITEM ID (HB-0376): 99 potions into an empty bag take one stack of 50, never a second.
 		constexpr int bought = 99;
 		const bag_intake big_buy = sim.bag_intake_of(player, potion, bought);
 		write_unit buy = atomic_unit(unit_shop_buy);
-		const int granted = grant_item(player, potion, bought, potion.max_durability, sim.m_item_guids, stamp, buy);
-		check(big_buy.accepted == bought && big_buy.topped_up == 0 && big_buy.slots == two_stacks &&
-		          big_buy.slots_wanted == two_stacks && granted == bought && player.inventory.size() == 2 &&
-		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == bought - potion_stack &&
-		          buy.ops.size() == 2 && sim.bag_slots_used(player) == two_stacks,
-		      "bag slots: buying 99 potions takes two slots and mints rows of 50 and 49, never one over-max row");
+		const int granted =
+			grant_item(player, potion, big_buy.accepted, potion.max_durability, sim.m_item_guids, stamp, buy);
+		check(big_buy.accepted == potion_stack && big_buy.topped_up == 0 && big_buy.slots == 1 &&
+		          big_buy.slots_wanted == 1 && granted == potion_stack && player.inventory.size() == 1 &&
+		          player.inventory[0].quantity == potion_stack && buy.ops.size() == 1 &&
+		          sim.bag_slots_used(player) == 1,
+		      "bag slots: 99 potions into an empty bag take one stack of 50 and mint one row, never a second");
+		const bag_intake past_full = sim.bag_intake_of(player, potion, 1);
+		write_unit no_room = atomic_unit(unit_shop_buy);
+		const int spilled = grant_item(player, potion, 1, potion.max_durability, sim.m_item_guids, stamp, no_room);
+		check(past_full.accepted == 0 && past_full.slots_wanted == 0 && spilled == 0 && no_room.ops.empty() &&
+		          player.inventory.size() == 1,
+		      "bag slots: beside a full stack nothing comes in and grant_item mints no second stack");
+		player.inventory[0].quantity = potion_stack - 1;
 		const bag_intake one_more = sim.bag_intake_of(player, potion, 1);
 		write_unit top_up = atomic_unit(unit_shop_buy);
 		static_cast<void>(grant_item(player, potion, 1, potion.max_durability, sim.m_item_guids, stamp, top_up));
 		check(one_more.accepted == 1 && one_more.topped_up == 1 && one_more.slots == 0 &&
-		          player.inventory.size() == 2 && player.inventory[1].quantity == potion_stack &&
+		          player.inventory.size() == 1 && player.inventory[0].quantity == potion_stack &&
 		          top_up.ops.size() == 1 && top_up.ops.front().kind == write_kind::update,
-		      "bag slots: a grant fills an existing under-max stack first, taking no slot and minting no row");
+		      "bag slots: a grant fills the stack held, taking no slot and minting no row");
 
 		// 3. WORN PIECES COUNT, gold does not, so taking gear off never changes the count.
 		hold(dagger, 1, location_equipped);
 		hold(gold, gold_pile, location_inventory);
 		const int with_worn = sim.bag_slots_used(player);
-		player.inventory[2].location = location_inventory;
+		player.inventory[1].location = location_inventory;
 		const int taken_off = sim.bag_slots_used(player);
-		player.inventory[2].location = location_equipped;
-		check(with_worn == three_stacks && taken_off == with_worn,
+		player.inventory[1].location = location_equipped;
+		check(with_worn == two_stacks && taken_off == with_worn,
 		      "bag slots: a worn piece occupies a slot and gold none, so unequipping cannot push a character over");
 
-		// 4. AT THE LIMIT: limit - 1 takes one, a grant past it is refused whole, a pickup would take what fits.
-		constexpr int limit = 4;
+		// 4. AT THE LIMIT: limit - 1 takes one, a grant past it is refused whole, a stack still tops up.
+		constexpr int limit = 3;
 		constexpr int short_stack = 40;
 		constexpr int stack_room = potion_stack - short_stack;
 		constexpr int gold_gain = 5000;
+		constexpr int unheld_item_id = 999'999; // a stacking item the bag holds none of
+		item_definition unheld_stack = potion;
+		unheld_stack.id = unheld_item_id;
 		set_limit(limit);
 		const bag_intake one_dagger = sim.bag_intake_of(player, dagger, 1);
 		const bag_intake two_daggers = sim.bag_intake_of(player, dagger, 2);
@@ -9309,42 +10404,49 @@ namespace hb::server
 		write_unit last = atomic_unit(unit_shop_buy);
 		static_cast<void>(grant_item(player, dagger, 1, dagger.max_durability, sim.m_item_guids, stamp, last));
 		check(sim.bag_slots_used(player) == limit && sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
-		          sim.bag_intake_of(player, potion, 1).accepted == 0,
+		          sim.bag_intake_of(player, unheld_stack, 1).accepted == 0,
 		      "bag slots: at the limit nothing that needs a slot comes in");
-		player.inventory[1].quantity = short_stack;
+		player.inventory[0].quantity = short_stack;
 		const bag_intake fits = sim.bag_intake_of(player, potion, stack_room);
 		const bag_intake spills = sim.bag_intake_of(player, potion, stack_room + 1);
 		check(fits.accepted == stack_room && fits.slots == 0 && spills.accepted == stack_room &&
-		          spills.slots_wanted == 1 && sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
-		      "bag slots: at the limit a stack still tops up, the unit past it does not fit, and gold always does");
+		          spills.slots_wanted == 0 && sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
+		      "bag slots: at the limit a stack still tops up, the unit past its room never opens a second, and gold "
+		      "always fits");
 
 		// 5. LOWERED BELOW WHAT IS HELD: accepted, nothing taken, no NEW slot until back under.
 		constexpr int lowered = 2;
 		set_limit(lowered);
 		const int held_over = sim.bag_slots_used(player);
 		const int top_up_expected = bag_tops_up_at(held_over, lowered) ? stack_room : 0;
-		check(sim.m_ground.inventory_item_max == lowered && held_over == limit && player.inventory.size() == 5 &&
+		check(sim.m_ground.inventory_item_max == lowered && held_over == limit && player.inventory.size() == 4 &&
 		          sim.bag_intake_of(player, dagger, 1).accepted == 0 &&
 		          sim.bag_intake_of(player, gold, gold_gain).accepted == gold_gain,
 		      "bag slots: a lowered limit is applied, takes nothing away, and an over-limit bag gains no new slot");
 		check(sim.bag_intake_of(player, potion, stack_room + 1).accepted == top_up_expected,
-		      "bag slots: an over-limit bag tops up an existing stack exactly as bag_tops_up_at rules, and no further");
-		drop_rows_of(dagger);
+		      "bag slots: an over-limit bag tops up its stack exactly as bag_tops_up_at rules, and no further");
+		const auto drop_daggers_at = [&player, &dagger](std::uint8_t location)
+		{
+			std::erase_if(player.inventory, [&dagger, location](const net::inventory_item& row)
+			              { return static_cast<int>(row.item_id) == dagger.id && row.location == location; });
+		};
+		drop_daggers_at(location_inventory);
 		const bool still_full = sim.bag_slots_used(player) == lowered && sim.bag_intake_of(player, dagger, 1).accepted == 0;
-		player.inventory.erase(player.inventory.begin() + 1); // the short potion stack
+		drop_daggers_at(location_equipped);
 		check(still_full && sim.bag_slots_used(player) == lowered - 1 && sim.bag_intake_of(player, dagger, 1).accepted == 1,
 		      "bag slots: back AT the limit still takes nothing, back UNDER it takes a new slot again");
 
-		// 6. A LEGACY OVER-MAX ROW counts each stack in it and takes no top-up.
+		// 6. A LEGACY OVER-MAX ROW counts each stack in it, takes no top-up, and no second stack opens beside it.
 		constexpr int legacy_quantity = 120;
 		constexpr int roomy_limit = 10;
 		set_limit(roomy_limit);
 		player.inventory.front().quantity = legacy_quantity;
 		const bag_intake beside_legacy = sim.bag_intake_of(player, potion, 1);
-		check(sim.bag_slots_used(player) == three_stacks && beside_legacy.topped_up == 0 && beside_legacy.slots == 1,
-		      "bag slots: a stored row of 120 potions counts three slots and is never topped up");
+		check(sim.bag_slots_used(player) == three_stacks && beside_legacy.topped_up == 0 &&
+		          beside_legacy.accepted == 0 && beside_legacy.slots == 0,
+		      "bag slots: a stored row of 120 potions counts three slots, is never topped up, and gets no twin");
 
-		// 7. A PARTIAL PICKUP: what fits is taken, the rest stays on the ground under the same id.
+		// 7. A PARTIAL PICKUP: what the stack has room for is taken, the rest stays on the ground under the same id.
 		constexpr int ground_quantity = 120;
 		player.inventory.clear();
 		hold(potion, short_stack, location_inventory);
@@ -9352,11 +10454,11 @@ namespace hb::server
 		write_unit placed_unit = atomic_unit(unit_drop);
 		const std::uint32_t ground_id = sim.spawn_ground_item(player.map_id, centre.x, centre.y, potion,
 		                                                      ground_quantity, std::nullopt, std::nullopt, placed_unit);
-		const auto on_ground = [&sim, ground_id]()
+		const auto on_ground = [&sim](std::uint32_t instance_id)
 		{
 			for (const ground_item& item : sim.m_ground_items)
 			{
-				if (item.instance_id == ground_id)
+				if (item.instance_id == instance_id)
 				{
 					return item.quantity;
 				}
@@ -9365,31 +10467,25 @@ namespace hb::server
 		};
 		std::string detail;
 		const bool first_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
-		constexpr int first_taken = stack_room + potion_stack;
-		check(ground_id != 0 && first_take && player.inventory.size() == 2 &&
-		          player.inventory[0].quantity == potion_stack && player.inventory[1].quantity == potion_stack &&
-		          on_ground() == ground_quantity - first_taken &&
+		check(ground_id != 0 && first_take && player.inventory.size() == 1 &&
+		          player.inventory[0].quantity == potion_stack && on_ground(ground_id) == ground_quantity - stack_room &&
 		          std::ranges::count(player.known_ground_item_ids, ground_id) == 1,
-		      "bag slots: a pickup of 120 into one free slot and a 40 stack takes 60 and leaves 60 lying, shown again");
+		      "bag slots: a pickup of 120 beside a 40 stack takes the 10 it has room for and leaves 110 lying, shown "
+		      "again");
 		const bool refused = !sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
-		check(refused && on_ground() == ground_quantity - first_taken && player.inventory.size() == 2,
-		      "bag slots: a pickup into a full bag takes nothing and leaves the ground stack as it was");
-		set_limit(three_stacks);
-		const bool second_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
-		constexpr int after_second = ground_quantity - first_taken - potion_stack;
-		const int left_after_second = on_ground();
-		set_limit(roomy_limit);
-		const bool last_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
-		check(second_take && left_after_second == after_second && last_take && on_ground() == 0 &&
-		          player.inventory.size() == 4 && player.inventory[3].quantity == after_second &&
-		          std::ranges::count(player.known_ground_item_ids, ground_id) == 0,
-		      "bag slots: each further pickup takes one more stack, and the last one removes the ground item");
+		check(refused && on_ground(ground_id) == ground_quantity - stack_room && player.inventory.size() == 1,
+		      "bag slots: beside a full stack a pickup takes nothing, free slot or not, and leaves the pile whole");
+		player.inventory.clear();
+		const bool fresh_take = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
+		check(fresh_take && player.inventory.size() == 1 && player.inventory[0].quantity == potion_stack &&
+		          on_ground(ground_id) == ground_quantity - stack_room - potion_stack,
+		      "bag slots: with no stack held a pickup opens ONE stack of at most 50, never two");
 		set_limit(static_cast<int>(player.inventory.size()));
 		write_unit gold_unit = atomic_unit(unit_drop);
 		const std::uint32_t gold_ground = sim.spawn_ground_item(player.map_id, centre.x, centre.y, gold, gold_gain,
 		                                                        std::nullopt, std::nullopt, gold_unit);
 		const bool gold_taken = sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, detail);
-		check(gold_ground != 0 && gold_taken && sim.m_ground_items.empty() &&
+		check(gold_ground != 0 && gold_taken && on_ground(gold_ground) == 0 &&
 		          player.inventory.back().quantity == static_cast<std::uint32_t>(gold_gain) &&
 		          sim.bag_slots_used(player) == sim.m_ground.inventory_item_max,
 		      "bag slots: gold is picked up whole into a full bag and takes no slot");
@@ -9399,8 +10495,11 @@ namespace hb::server
 		          std::get<std::int64_t>(shrunk.condition.at("ground_instance_id")) == static_cast<std::int64_t>(ground_id),
 		      "bag slots: the ground stack's smaller quantity is one keyed update of its own row");
 
-		// 8. A SPELL'S GRANTS TO ITS CASTER: quantities per item, a roll group as its heaviest member.
-		constexpr int conjured = 60;
+		// 8. A SPELL'S GRANTS TO ITS CASTER, judged before the cost as the resolve judges them: quantities summed
+		// per item, every item whole beside its one stack, a roll group as its worst member.
+		constexpr int conjured = 30;
+		constexpr int grouped_potions = 20;
+		constexpr int small_stack = 10; // room for the 30 alone, not for 30 + the group's 20
 		constexpr int roll_group = 1;
 		const auto conjure = [](const item_definition& def, int quantity, int group)
 		{
@@ -9414,13 +10513,23 @@ namespace hb::server
 		};
 		spell_definition conjuring;
 		conjuring.outcomes = {conjure(potion, conjured, 0), conjure(dagger, 1, roll_group),
-		                      conjure(potion, potion_stack, roll_group)};
+		                      conjure(potion, grouped_potions, roll_group)};
 		player.inventory.clear();
-		const int into_empty = sim.self_grant_slots_wanted(player, conjuring);
+		set_limit(roomy_limit); // section 7 left a full one-slot bag; here only the stack decides
+		const self_grant_need into_empty = sim.self_grant_need_of(player, conjuring);
+		check(into_empty.fits_whole && into_empty.slots_wanted == two_stacks,
+		      "bag slots: into an empty bag a self-grant cast fits whole, wanting a potion stack and a dagger slot");
 		hold(potion, short_stack, location_inventory);
-		const int beside_stack = sim.self_grant_slots_wanted(player, conjuring);
-		check(into_empty == three_stacks && beside_stack == two_stacks,
-		      "bag slots: a self-grant cast wants 2 + 1 slots into an empty bag and one less beside a 40 stack");
+		const self_grant_need beside_short = sim.self_grant_need_of(player, conjuring);
+		check(!beside_short.fits_whole && beside_short.slots_wanted == 0,
+		      "bag slots: beside a 40 stack the potions do not fit whole, so the release refuses before the cost, "
+		      "though no new slot is wanted");
+		player.inventory.clear();
+		hold(potion, small_stack, location_inventory);
+		const self_grant_need beside_small = sim.self_grant_need_of(player, conjuring);
+		check(!beside_small.fits_whole,
+		      "bag slots: a roll group counts its worst member beside the rest - 30 + 20 potions do not fit a "
+		      "stack with room for 40");
 
 		// 9. THE FAN WRAPS: a new row always lands on the chest, however many the bag holds.
 		constexpr int many_rows = 200;

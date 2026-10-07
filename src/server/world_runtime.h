@@ -174,6 +174,7 @@ namespace hb::server
 		static constexpr std::string_view unit_equip = "equip";
 		static constexpr std::string_view unit_durability = "durability";
 		static constexpr std::string_view unit_item_use = "item use";
+		static constexpr std::string_view unit_ammo_spent = "ammo spent";
 		static constexpr std::string_view unit_drop = "drop";
 		static constexpr std::string_view unit_pickup = "pickup";
 		static constexpr std::string_view unit_item_grant = "item grant";
@@ -702,6 +703,18 @@ namespace hb::server
 			double share = 0.0; // 0 < share <= 1; a magnitude is paid out times this
 		};
 
+		// A BOW SHOT IN FLIGHT (HB-0375): rolled at the click, landed by resolve_pending_arrows when the arrow would
+		// arrive. Ids only, since the shooter or the target may be gone by then.
+		struct pending_arrow
+		{
+			std::uint32_t attacker_id = 0;
+			std::uint32_t target_id = 0;
+			std::int64_t map_id = 0;      // the map it was shot on: a target that left it is missed
+			std::uint8_t attack_type = 0; // echoed on ranged_impact (basic or critical)
+			int raw_damage = 0;           // after the shooter's output scale; armour and wards apply at impact
+			double impact_at_seconds = 0.0;
+		};
+
 		// ONE OUTCOME LANDING ON ONE TILE, waiting for its beat. A cast's footprint is decomposed into these at
 		// resolve time and they then fire one at a time, each against whoever is on its tile WHEN IT LANDS.
 		struct scheduled_application
@@ -1209,17 +1222,28 @@ namespace hb::server
 		// What the bag does with `quantity` of one item coming in.
 		struct bag_intake
 		{
-			int accepted = 0;     // units the bag takes: existing stacks first, then free slots
-			int topped_up = 0;    // of those, the units that go into stacks already held
+			int accepted = 0;     // units the bag takes: the one stack held, else one new stack or one row per unit
+			int topped_up = 0;    // of those, the units that go into the stack already held
 			int slots = 0;        // slots the accepted units take
-			int slots_wanted = 0; // slots the WHOLE quantity would take
+			int slots_wanted = 0; // new slots the item would take: 0 beside its stack, else 1 (or one per unit)
 		};
-		// The one rule every way into the bag asks (pickup, both spell grants, shop buy, buy-back).
+		// The one rule every way into the bag asks (pickup, both spell grants, shop buy, buy-back). A stacking item
+		// is ONE bag stack per item id (HB-0376): it takes the held stack's room and never a second stack.
 		[[nodiscard]] bag_intake bag_intake_of(const client_session& session, const item_definition& def,
 		                                       int quantity) const;
-		// Slots the caster's own create_item outcomes may take: quantities summed per item, a roll group
-		// counted as its most demanding member.
-		[[nodiscard]] int self_grant_slots_wanted(const client_session& session, const spell_definition& spell) const;
+		// The bag stack of this item id (the first, should legacy data hold two), or nullptr.
+		[[nodiscard]] static const hb::shared::net::inventory_item* bag_stack_of(const client_session& session,
+		                                                                        int item_id);
+		// What the caster's own create_item outcomes need of the bag: the new slots, and whether every item fits
+		// whole (bag_intake_of, as the resolve asks). Quantities sum per item; a roll group counts as its member
+		// that fits worst beside the rest.
+		struct self_grant_need
+		{
+			int slots_wanted = 0;
+			bool fits_whole = true;
+		};
+		[[nodiscard]] self_grant_need self_grant_need_of(const client_session& session,
+		                                                 const spell_definition& spell) const;
 		// After the limit is lowered: one line per entered character now over it, and the count.
 		void log_bags_over_limit() const;
 
@@ -1490,14 +1514,55 @@ namespace hb::server
 
 		// --- combat (melee core) ---
 
-		// A player's melee attack on a creature or player: target, cooldown and PvP gates, hand damage minus
-		// defense (min 1), wear on both sides, then apply_health_delta applies, announces and kills.
+		// A player's attack on a creature or player: target, cooldown and PvP gates, hand damage minus defense
+		// (min 1), wear on both sides, then apply_health_delta applies, announces and kills. With a ranged weapon
+		// equipped it is a bow shot instead: the ranged reach and one arrow spent at the click, the falloff damage
+		// landing as the arrow arrives (loose_arrow, resolve_pending_arrows).
 		void handle_attack(client_session& session, const hb::shared::net::attack_request& request, double now);
 		// Percentage defense mitigation, min(defense_cap, defense / (defense + defense_k)), floored at 1; every
 		// combat damage site routes through it.
 		[[nodiscard]] int mitigated_damage(int raw, int defense) const;
 		// The sum of every equipped armor piece's defense (only armor carries any), recomputed per hit.
 		[[nodiscard]] int player_defense(const client_session& session) const;
+
+		// --- combat (bow shots, HB-0375; plans/bows_and_arrows.md sect. 2-3) ---
+
+		// The equipped, unbroken ranged weapon (shared/game/ranged_attack.h is_ranged_weapon), or nullptr: melee.
+		[[nodiscard]] const item_definition* equipped_ranged_weapon(const client_session& session) const;
+		// The first bag stack of ammunition a weapon of `weapon_ammo` fires, or nullptr: the shot has no ammo.
+		[[nodiscard]] hb::shared::net::inventory_item* find_ammo_stack(client_session& session, int weapon_ammo);
+		// Spends one unit of a bag stack: the quantity drops, or the last unit's row goes; queued, then the snapshot.
+		// `stack` is invalid afterwards.
+		void consume_ammo_unit(client_session& session, hb::shared::net::inventory_item& stack);
+		// A shot's damage before the attacker's output scale and the target's defense: the bow's roll times the
+		// falloff, ROUNDED TO NEAREST (half away from zero), plus the arrow's roll, never reduced. Pure.
+		[[nodiscard]] static int ranged_raw_damage(int bow_roll, int arrow_roll, double falloff);
+		// A shot's damage at the click: bow roll x falloff + arrow roll, a critical's flat bonus (unscaled by the
+		// falloff, as melee adds it), then Berserk on {arrow, physical}.
+		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition& arrow, int dx, int dy,
+		                                   std::uint8_t attack_type, double output_scale);
+		// What a landing arrow deals: armour (floored at 1, as a swing), then the target's protection on
+		// {arrow, physical} with no floor (Arrow Protection).
+		[[nodiscard]] int landed_shot_damage(int raw_damage, int target_defense,
+		                                     const std::vector<active_status>& target_statuses) const;
+		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
+		// impact arrow_impact_delay_ms from now.
+		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item& ammo,
+		                 std::uint32_t target_id, int dx, int dy, std::uint8_t attack_type, double output_scale,
+		                 double now);
+		// Lands every arrow whose time has come; called on the resolver poll, as casts are.
+		void resolve_pending_arrows(double now);
+		// One arrow lands: on its target wherever it now stands, if it is alive on the shot's map, the shooter is
+		// still here and no no-damage zone covers either of them; else wasted.
+		void land_arrow(const pending_arrow& arrow, double now);
+		// The zone gate of a blow: both maps allow damage and neither the attacker's tile nor the target's is a
+		// no-damage pad. Shared by the click and an arrow's impact.
+		[[nodiscard]] bool damage_allowed_between(const client_session& attacker, std::int64_t target_map_id,
+		                                          int target_x, int target_y) const;
+		// A melee swing's damage as dealt: the worn melee weapon's roll (else the hand's) scaled by STR, the
+		// dash/critical bonus, Berserk, then armour.
+		[[nodiscard]] int roll_swing_damage(const client_session& session, std::uint8_t attack_type,
+		                                    double output_scale, int target_defense);
 		// The source of a blow struck by a player / by a creature. Named makers rather than raw aggregate
 		// init so no call site can fill the session pointer and leave the id disagreeing with it.
 		[[nodiscard]] static health_source struck_by(client_session& attacker);
@@ -1554,6 +1619,11 @@ namespace hb::server
 		// Sends an attack_event to everyone who knows the attacker or the target, plus those two: a union of
 		// streamed sets, not geometry, which could name an entity the observer never saw.
 		void broadcast_attack(const hb::shared::net::attack_event& event);
+		// The same audience for an arrow's landing.
+		void broadcast_ranged_impact(const hb::shared::net::ranged_impact& impact);
+		// The one audience rule behind both: the attacker, the target, and everyone streamed either.
+		void broadcast_to_combatants(const hb::shared::net::message& packed, std::uint32_t attacker_id,
+		                             std::uint32_t target_id);
 		// Marks a creature dead at `now` for reap_dead_creatures (the event's killed flag drives the animation),
 		// shedding the statuses that do not persist through death and announcing the set if it changed.
 		void kill_creature(npc& subject, double now);
@@ -2107,6 +2177,25 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_stat_gate_notice();
 		// No release fizzles at any INT while magic failure is unbuilt (HB-0261): the chance is 100 at INT 12, 26 and 50.
 		[[nodiscard]] static bool self_test_spell_success_chance();
+		// HB-0375: the bow's falloff curve at the default dials (0, 1, 7.5, 15 tiles -> 100, 99, 82, 50%) and its
+		// clamp, the range gate with its 12x9 box, the rounding rule, the impact delay and the attack_event /
+		// ranged_impact / item row wire. Pure, no world.
+		[[nodiscard]] static bool self_test_ranged_falloff_and_reach();
+		// HB-0375: shots on the self-test's world with the seeded Long Bow and Arrow - one arrow spent from the first
+		// matching stack at the click, the bow worn, the damage landing at the delay and not before; a dash fired as
+		// basic, a target past max range not shot at, a critical at long range, the no-ammo outcome, the Ctrl gate on
+		// a non-hostile target, a peace attack as a melee swing (1 tile) or refused (5 tiles), and an arrow wasted on
+		// a target that died in flight. FAILS when hb_world lacks long_bow or arrow.
+		[[nodiscard]] static bool self_test_ranged_shot(hb::shared::db::database& world, map_service& maps);
+		// HB-0378 (user, 2026-10-06): the attack_modes bits on both requests, may_strike's whole table, every gate
+		// cell for a swing on the self-test's world, and the seeded Blizzard sparing its caster with safe mode on and
+		// striking them with it off. FAILS when hb_world lacks blizzard.
+		[[nodiscard]] static bool self_test_attack_modes(hb::shared::db::database& world, map_service& maps);
+		// HB-0375/HB-0376 (user, 2026-10-06): one Buy is at most one stack and one stack per item id - 1500 arrows
+		// clamp to 1000, 990 held buy 10, 1000 held are refused with inventory_full, 5 Long Bows buy 1; 45 potions
+		// held buy 5; a buy-back takes the stack's room and the pool keeps the rest; a pickup of 800 beside 500
+		// takes 500. FAILS when hb_world lacks the 0014/0015 bow, arrow, the potion or their shop rows.
+		[[nodiscard]] static bool self_test_shop_purchase_quantity(hb::shared::db::database& world, map_service& maps);
 		// The magic shop's learn gate and its order (magic-shop.md sect. 8): each refusal in turn, stats before gold
 		// (INT 90, 10,000 gold asking for Armor Break hears int_too_low), and the spell_learn_result wire values.
 		[[nodiscard]] static bool self_test_spell_learn_gate();
@@ -2278,6 +2367,25 @@ namespace hb::server
 		[[nodiscard]] bool lookups_match_scan(const npc& subject, double now);
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
 		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
+		// HB-0378 (user, 2026-10-06): the attack gate's cells - hostile or not, safe mode, Ctrl held - and whether
+		// the swing or shot strikes; the swing and the shot tests walk the same table.
+		struct self_test_gate_cell
+		{
+			bool hostile = false;
+			std::uint8_t attack_modes = 0;
+			bool strikes = false;
+			std::string_view label;
+		};
+		static constexpr std::array<self_test_gate_cell, 8> self_test_gate_cells = {{
+			{true, hb::shared::net::pack_attack_modes(true, false), true, "hostile, safe on"},
+			{true, hb::shared::net::pack_attack_modes(true, true), true, "hostile, safe on, Ctrl"},
+			{true, hb::shared::net::pack_attack_modes(false, false), true, "hostile, safe off"},
+			{true, hb::shared::net::pack_attack_modes(false, true), true, "hostile, safe off, Ctrl"},
+			{false, hb::shared::net::pack_attack_modes(false, false), false, "non-hostile, safe off, no Ctrl"},
+			{false, hb::shared::net::pack_attack_modes(false, true), true, "non-hostile, safe off, Ctrl"},
+			{false, hb::shared::net::pack_attack_modes(true, false), false, "non-hostile, safe on, no Ctrl"},
+			{false, hb::shared::net::pack_attack_modes(true, true), false, "non-hostile, safe on, Ctrl"},
+		}};
 #endif
 
 	private:
@@ -2674,11 +2782,15 @@ namespace hb::server
 		                             write_unit& unit);
 		// Apply a planned debit to the session's in-memory inventory.
 		static void apply_gold_debit(client_session& session, const std::vector<gold_debit_step>& plan);
-		// Add `amount` gold to the character's bag (merged into an existing stack, or minted) into `unit`.
+		// Add `amount` gold to the character's bag (merged into its one stack, or minted) into `unit`. The caller
+		// asks gold_fits first; a short grant is logged as an error.
 		void grant_gold(client_session& session, std::int64_t amount, write_unit& unit);
-		// Grants `quantity` into the bag (stacks topped up, the rest minted in rows of at most max_stack with ids
-		// from `guids`, fanned), every statement appended to `unit`. Returns the count granted: all of it - the
-		// caller asks bag_intake_of first.
+		// Does `amount` more gold fit the purse, whose one stack holds at most unlimited_stack_cap?
+		[[nodiscard]] bool gold_fits(const client_session& session, std::int64_t amount) const;
+		// Grants up to `quantity` into the bag (a stacking item, gold included, tops up its one stack to its cap,
+		// or mints one stack of at most that cap when none is held; anything else one row per unit, ids from
+		// `guids`, fanned), every statement appended to `unit`. Returns the count granted, which is all of it only
+		// when the caller asked bag_intake_of first: the rest is NOT granted, so the caller must refuse it first.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit);
 
@@ -2838,6 +2950,8 @@ namespace hb::server
 		// --- the spell beat schedule in flight ---
 		// Casts whose beats are still arriving (spells.md 4.4a); short-lived, retired by advance_pending_casts.
 		std::vector<pending_cast> m_pending_casts;
+		// Bow shots still in the air (HB-0375); retired by resolve_pending_arrows as each lands.
+		std::vector<pending_arrow> m_pending_arrows;
 
 		// --- tick clock + the hitch report's per-phase timing ---
 		// Stamped once per tick for paths with no clock parameter (accept_clients, stream_to, stream_ground_fields).

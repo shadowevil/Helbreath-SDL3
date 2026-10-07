@@ -131,21 +131,36 @@ namespace hb::client
 				.add("hit", event.hit == hb::shared::net::attack_hit_landed)
 				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
 				.add("killed", event.killed != 0)
-				.add("damage", static_cast<int>(event.damage));
+				.add("damage", static_cast<int>(event.damage))
+				.add("arrow", event.delivery == static_cast<std::uint8_t>(hb::shared::net::attack_delivery::arrow))
+				.add("no_ammo", event.no_ammo);
+		});
+	}
+
+	void in_game_screen::journal_arrow(const arrow_shot& shot, std::string_view event_name)
+	{
+		// release: the flight it was given; landing: whether the server's hit was already waiting for it
+		journal_record(journal_channel::state_entity, event_name, [&](journal_fields& fields)
+		{
+			fields.add("attacker_id", shot.attacker_id)
+				.add("target_id", shot.target_id)
+				.add("critical", shot.attack_type == attack_type_critical)
+				.add("flight_ms", shot.flight_seconds * units::milliseconds_per_second)
+				.add("angle_degrees", shot.angle_degrees)
+				.add("impact_held", shot.impact_received);
 		});
 	}
 
 	void in_game_screen::journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type,
-	                                            bool safe_attack)
+	                                            std::uint8_t attack_modes)
 	{
-		// The safe_attack byte this swing put on the wire, with its two halves (latch, held Ctrl).
+		// The attack_modes bits this swing put on the wire (HB-0378), split into its two halves.
 		journal_record(journal_channel::state_player, "attack_request_sent", [&](journal_fields& fields)
 		{
 			fields.add("target_id", static_cast<std::int64_t>(target_id))
 				.add("attack_type", static_cast<int>(attack_type))
-				.add("safe_attack", safe_attack)
-				.add("safe_attack_toggle", m_context.game.safe_attack)
-				.add("ctrl_down", m_context.ctrl_down);
+				.add("safe_mode", hb::shared::net::attack_modes_safe(attack_modes))
+				.add("force_held", hb::shared::net::attack_modes_force(attack_modes));
 		});
 	}
 
@@ -248,17 +263,16 @@ namespace hb::client
 	void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord aim,
 	                                      game::tile_coord cursor_tile, bool on_self)
 	{
-		// Both tiles, since the body tile vs cursor tile fault is invisible from one; safe_attack as sent,
-		// with ctrl_down beside it to prove Ctrl no longer reaches a cast.
+		// Both tiles, since the body tile vs cursor tile fault is invisible from one; the attack_modes
+		// halves as sent (HB-0378).
 		journal_record(journal_channel::visual_effect, "spell_release_sent", [&](journal_fields& fields)
 		{
 			fields.add("spell", m_cast_spell_id)
 				.add("spell_row_id", static_cast<std::int64_t>(m_cast_spell_row_id))
 				.add("target_id", static_cast<std::int64_t>(target_id))
 				.add("on_self", on_self)
-				.add("safe_attack", spell_safe_attack_armed())
-				.add("safe_attack_toggle", m_context.game.safe_attack)
-				.add("ctrl_down", m_context.ctrl_down)
+				.add("safe_mode", spell_safe_attack_armed())
+				.add("force_held", m_context.ctrl_down)
 				.add("tile_x", aim.x)
 				.add("tile_y", aim.y)
 				.add("cursor_tile_x", cursor_tile.x)
@@ -311,12 +325,9 @@ namespace hb::client
 		                                       {"quads", strike_cost.quads_ns / nanoseconds_per_microsecond},
 		                                       {"draws", strike_cost.draws},
 		                                       {"arcs", strike_cost.arcs}};
-		// Safe attack mode as both gates read it: melee (latch minus held Ctrl) and spell (latch alone).
-		// TRUE means protected (4.58).
-		probe["safe_attack"] = melee_safe_attack_armed();
-		probe["safe_attack_spell"] = spell_safe_attack_armed(); // the cast's value: the latch, Ctrl ignored
-		probe["safe_attack_toggle"] = m_context.game.safe_attack;            // the sticky Ctrl+A mode on its own
-		probe["ctrl_down"] = m_context.ctrl_down;               // hardware Ctrl or the bridge's modifier latch
+		// The two attack_modes halves a request would carry now (HB-0378); a cast's targeting reads the latch alone.
+		probe["safe_mode"] = m_context.game.safe_attack; // the sticky Ctrl+A latch
+		probe["force_held"] = m_context.ctrl_down;       // hardware Ctrl or the bridge's modifier latch
 
 		// The two Illusion states, neither answerable from a screenshot.
 		probe["illusion_disguises_factions"] = illusion_disguises_factions();

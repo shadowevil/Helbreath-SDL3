@@ -99,8 +99,14 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   1251 with HB-0172 and HB-0353 (+179: the excerpt module's 105, W2's single-quote and quote-trust cases 73, A1's many-hits timing 1), 0 failures (2026-10-06; 1220 before the review fixes);
   1365 with sect. 31's G1 module (+114), then 1391 with the round-2 quote fixes (+26: W2's 10 Bash and 4 PowerShell
   cases, 9 `single_quotes_trusted` assertions, 3 timing shapes), 0 failures except HB-0371 (the A1 timing case
-  `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, takes 1.8-3.0 s on this machine and fails
-  intermittently on the unmodified live hooks too);
+  `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, took 1.3-3.0 s and failed intermittently);
+  1536 with round 4 (HB-0371, HB-0372, HB-0373 item 1; +145: W2 198 -> 278, G1 114 -> 179), then 1588 with the
+  round-4 review fixes (+52: W2 304, G1 205), then 1696 with nested shell code (+108: W2 405, W3 210), 0 failures
+  in 10 of 10 full runs each time on a quiet machine (2026-10-06; timing-only misses under load: sect. 24). HB-0371 is fixed by making the check cheaper, not by moving the bound: the time was all in
+  `shlex.split`, which builds a word one character at a time (`self.token = self.token + c`, quadratic in the word's
+  length), and A1 tokenized the case's one 200 KB word twice. `hooklib.shell.word_spans` reads the same words in one
+  linear pass (sect. 24 "round 4"), and the case now takes 0.14-0.20 s (20 runs, median 0.15 s) against the unchanged
+  2.0 s bound, where live took 1.42-2.23 s (10 runs, median 1.97 s);
   the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
@@ -441,8 +447,9 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   starts at the line AFTER the operator (the rest of that line is still commands) and ends at a line
   that is exactly the delimiter (`<<-` strips leading tabs first), so text fed to another program is
   never mistaken for a typed command. `shell_tokens()` drops a leading compound-command keyword
-  (`do`/`then`/`else`/`elif`/`if`/`while`/`until`/`time`/`!`/`(`) and env assignments, then tokenizes each segment with
-  `shlex.split(..., posix=False)` (so a Windows `C:\...` path never has its backslashes eaten) and
+  (`do`/`then`/`else`/`elif`/`if`/`while`/`until`/`time`/`!`/`(`) and env assignments, cuts a trailing comment
+  (`strip_comment`, "round 4" below), then tokenizes each segment as `shlex.split(..., posix=False)` does (so a Windows
+  `C:\...` path never has its backslashes eaten; since round 4 by `word_spans`, the same words in one linear pass) and
   drops redirections (`2>nul`, `>>out.log`, ...). A segment whose first word is `git` is exempt
   entirely (`git rm` is git's own history, not an arbitrary filesystem delete); one starting with
   `find` is checked separately for `-delete` and `-exec rm`.
@@ -496,12 +503,14 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   explicit `\'`, `$'`, `$"` pattern is redundant with the scan (a `$'` is a mid-word quote); it stays as the literal
   rule and as defense in depth, like the PowerShell backtick check in (2). The scan runs lazily, only for a segment
   that has a single-quoted word, once per segment, so it is linear (+15% on the worst 1 MB shapes, 0.8 s).
-  **What stays uncovered, in the safe direction.** The check withdraws the exemption for the whole segment on ANY
-  mid-word quote, so a harmless `--opt="x"` or `a'b'` beside a single-quoted `$` target makes that target fire
-  (a false positive, never a miss); a Bash `\"` or `\'` outside any string does the same. The exemption is read from
+  **What stays uncovered, in the safe direction.** The check withdraws the exemption for the whole segment on a
+  mid-word quote whose string holds whitespace, `$`, a backtick or (Bash) a backslash, so `--opt="a b"` or `a'$b'`
+  beside a single-quoted `$` target makes that target fire (a false positive, never a miss; round 4 lets the plain
+  `--opt="x"`, `2>"/dev/null"` and `a'b'` through); a Bash `\"` or `\'` outside any string does the same. The exemption is read from
   the segment text only: a quote produced by a command substitution, `eval`, `bash -c "..."`, a PowerShell
-  here-string (`@'...'@`) or `Invoke-Expression` is not seen (the delete verb inside is not seen either: see "Not
-  covered" below), and the heredoc-body handling is the one `split_top_level` already has.
+  here-string (`@'...'@`) or `Invoke-Expression` is not seen at this level; the literal code inside `eval`, `bash -c`
+  and `Invoke-Expression` is read on its own since round 4 ("round 4, nested shell code" below), with the same
+  exemption, and the heredoc-body handling is the one `split_top_level` already has.
 - **`-LiteralPath` also never globs** (HB-0172). The single-quoted FIRST value of a PowerShell `-LiteralPath`
   (also an abbreviation from `-Li` up - `is_literal_path_flag` accepts any prefix of `-LiteralPath` of three
   characters or more, which Windows PowerShell 5.1 resolves uniquely on `Remove-Item` - and the alias `-PSPath`;
@@ -513,9 +522,9 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   fires on a wildcard. `-LiteralPath` is read only for a PowerShell call (the event's `tool_name`).
   `delete_verb_targets` (W3's view) still returns plain strings, unchanged: W3 reads the same single-quoted
   `$` target as unresolvable (`W3-unresolved`, log-only), as it did before - W3 was not widened.
-- Not covered (documented, not attempted): a delete verb that is not the first word of its own
-  segment, e.g. the `rm` inside `bash -c "... ; rm ..."`; a delete inside `python -c "..."`
-  (`os.remove`, `shutil.rmtree`) - neither is a shell command this parser can see. cmd.exe-style
+- Not covered (documented, not attempted): a delete inside `python -c "..."` (`os.remove`,
+  `shutil.rmtree`), which is not shell code. (The `rm` inside `bash -c "... ; rm ..."` was listed here until
+  round 4, which reads nested shell code: "round 4, nested shell code" below.) cmd.exe-style
   `/flag` disambiguation is approximate: a bare `/x`-shaped token is treated as a flag only for the
   known recursive case (`/s`); other single-letter `/x` tokens for `del`/`erase`/`rd` are recognised
   generically by `CMD_FLAG` so they are not mistaken for a posix path, but are not further classified.
@@ -618,7 +627,7 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   newline, ending on an exact delimiter line. The old `line.strip()` match also ended a `<<EOF` body
   at an indented `  EOF`, which bash does not.
 - Not covered, still: a delete behind a wrapper command (`sudo`, `xargs`, `env`, `nohup`, `exec`,
-  `command`) or in a `case` arm (`a) rm x ;;`); a backslash-escaped quote outside quotes (`don\'t`)
+  `command`; read since round 4, "round 4, nested shell code") or in a `case` arm (`a) rm x ;;`); a backslash-escaped quote outside quotes (`don\'t`)
   opens a phantom quote and hides the rest of the command; a quoted piece glued to an unquoted one
   (`"$d"/*.pyc`) tokenizes as two targets (`$d`, `/*.pyc`), which W3 can mis-resolve to `C:\*.pyc`.
 - Known gaps from the hotfix review (recorded, not fixed; each behaves the same on the pre-hotfix
@@ -635,6 +644,215 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   staged per call): additions only - W2 +5 target hits in 5 calls, all genuine loop-body `$var`
   deletes (two of them today's bypass); W3 +1 (the glued-quote artifact above, on a call W2 now
   denies anyway); W3-unresolved +23 (log-only, loop-body `$var` targets); W1 unchanged.
+
+### round 4, 2026-10-06 (HB-0371, HB-0372, HB-0373 item 1; all in `hooklib/shell.py`, shared by every shell rule)
+
+- **A linear tokenizer** (HB-0371). `word_spans(s)` (and `split_words`) returns exactly the words of
+  `shlex.split(s, posix=False)`: a word ends only on `SHLEX_WHITESPACE` (space, tab, CR, LF); a quote opens a string only
+  at a word's start and the string ends at the same quote, which also ends the word; a quote inside a word is a plain
+  character; an unclosed string raises `ValueError`. stdlib shlex builds each word with `self.token = self.token + c`,
+  quadratic in the word's length: one 200 KB word took 1.3-3.0 s depending on load, which is what made the A1 timing
+  case flaky (and G1's 290 KB word 3.9 s, HB-0372). `import shlex` is gone. Proven equal: 300,000 random strings over
+  an alphabet of both quotes, backslash, `#`, `$`, the odd whitespace below, NUL and smart quotes, and all 172,882
+  texts of the history (30,324 calls: each whole command and each prepared segment) give the same words or the same
+  error, 0 mismatches; the history tokenizes in 2.5 s instead of 17.9 s.
+- **shlex's whitespace, not `str.isspace()`** (HB-0372). `quotes_in_step` (now `read_words`) ended a word on any
+  `isspace()` character, shlex only on space, tab, CR and LF, so `rm /c/x/a<U+00A0>"b '/c/x/$d' /z"` read the `"` as
+  opening at a word start, trusted the `'/c/x/$d'` shlex saw, and allowed a command that expands `$d` (also VT, FF, FS,
+  NEL, U+2003, U+2028, U+3000). It uses `SHLEX_WHITESPACE` now.
+- **A mid-word string that cannot move the word boundary stays in step** (HB-0372 false positive `2>"/dev/null"`). Both
+  shells open a string mid-word, shlex does not; that only parts the two readings when the string holds a word break
+  shlex would take (whitespace) or something that moves where the shell's string ends (`$`, a backtick, a Bash
+  backslash; `GLUED_UNSAFE`, `GLUED_UNSAFE_PS` without the backslash, which is a plain character in a PowerShell
+  path). Any other mid-word string (`2>"/dev/null"`, `--interactive="never"`, PowerShell `2>"C:\x\err.txt"`) keeps
+  the segment in step; one that holds any of them withdraws the exemption as before. The `-Flag:` colon test reads at
+  most `PS_FLAG_MAX` (64) characters, so a long word of glued strings stays linear.
+- **A trailing comment is cut** (HB-0372 false positive `# don't care`; measured: every comment after a delete fired,
+  since `#` and each word after it were relative targets, so even `rm -f /c/x/a # note` was denied). `strip_comment`
+  removes the comment the shell itself reads, from the `#` to the end of its line (`comment_end`: a LF in Bash, where a
+  CR is part of the comment; the first CR or LF in PowerShell, since 5.1 ends a comment at a lone CR and runs the next
+  line, but not at U+0085, U+2028 or U+2029 - review N1), before the segment is tokenized and
+  before the trust checks. A `#` starts a comment only at a word start after a real blank (`comment_blank_before`: the
+  start of the text, or a space or tab that an odd run of Bash backslashes does not escape; never after a CR, a quote
+  or inside a word) and only where the quotes before it are in step. Any doubt keeps the segment whole, which reads the
+  comment's words as targets as before: a Bash escape or `$'`/`$"` before the `#` (BASH_QUOTE_ESCAPE), a backtick
+  before it, an expansion still open at it (`expansions_closed`: every `${`, `$(`, `$[`, `<(`, `>(` before the `#`
+  must be closed, nested brackets included, with no quote, backtick or backslash inside one - review N2; the first
+  version refused any expansion at all, so `rm -rf /c/x/${D} # 'x` kept its comment, the apostrophe left the segment
+  untokenizable and every rule skipped it), a PowerShell smart quote before
+  it, or a PowerShell `<#` block comment anywhere in the segment. A later line of the same segment is kept: a phantom
+  quote (an apostrophe inside a comment, which `split_top_level` still opens) can glue the next line into the
+  segment, and that line is read as before. The cut also closes part of that phantom-quote gap: a comment line
+  directly followed by a delete is now read (the replay's one new W2 call below).
+- **An empty string glued after a quoted word is dropped** (HB-0372 false positive `'...'""`): Bash reads `'a'""` as
+  the one word `a`; PowerShell passes `a` and a second, empty argument (review correction); shlex read the second,
+  empty word too, which W2 judged as "an empty target". An empty argument names no path, so dropping it hides no
+  target in either shell. Only an empty `""`/`''` that starts exactly where the previous word ended; an empty word of
+  its own (`rm -f "" /c/x/a`) still fires.
+- **`${` keeps its braces** (HB-0373 item 1, found while testing this round; a live bypass of enforced W2).
+  `split_top_level` cuts at every unquoted `{`/`}` (the 2026-09-28 audit fix for PowerShell blocks), so
+  `rm -rf /c/x/${D}` became `rm -rf /c/x/$` and `D`: a literal-looking target, allowed. The `{` right after a `$` and
+  its matching `}` now stay in the word (`expansion_depth`); every other brace is cut as before. W2 then fires on
+  `${`, in-root paths included: `rm -rf <root>/x/${D}` is denied (an earlier hand-off report said the in-root form
+  was still allowed; it is not, checked through `shell_guard.py`). W3 sees the same targets whole and logs them `W3-unresolved`, the verdict `/c/x/$D` already had; it used to
+  deny the fragment (`/c/outside/$`) by accident.
+- **Accepted, still uncovered** (each in the safe direction unless said): a comment the cut refuses (any of the doubts
+  above) still makes its words targets; a mid-word string with whitespace, `$`, a backtick or a Bash backslash still
+  withdraws the single-quote exemption for the whole segment. (A `;`, `|` or `&` inside a comment no longer splits:
+  "round 4, nested shell code" below.) **HB-0373 item 2, partly closed there:** a segment shlex cannot tokenize used
+  to be skipped by every token rule, though both shells read some of those as balanced (a mid-word `"` shlex never
+  sees open: `rm -rf /c/x/a" "$d` is ONE word to bash that expands `$d`). W2 now gives such a delete segment the
+  anywhere test; W1, W3, A1 and G1 still read a `None` as "skip", so `cp <file> /c/outside/a" "b` is still allowed
+  by W3 with no log row. Deliberate quoting is needed to hit it.
+- **Self-test: W2 198 -> 278 (+80).** `WHITESPACE_CASES` 19 (each of the 8 characters in Bash and in PowerShell, must
+  fire; 3 must-not-fire: one inside a single-quoted word, one as its own word), `COMMENT_CASES` 41 (15 must-not-fire:
+  the three reported shapes and their PowerShell forms, a tab, an escape inside the comment, an escaped backslash
+  then a blank, a plain `"x"` option, a block whose braces are still cut, `${x}` in another segment; 26 must-fire: a
+  `\"`, an escaped blank, three backslashes, an ANSI-C string, a `#` glued to a quote, a CR, a `#` inside a mid-word
+  string, the kept next line, `${`/backtick/`$(` before the `#`, PowerShell `<#`, a smart quote, a backtick-escaped
+  blank, whitespace in a glued string, a word after the glued empty string, an empty word of its own, a non-empty
+  glued string, the `-LiteralPath` wildcard inside a glued string, the comment `;` split, and six `${...}` shapes),
+  8 direct `quotes_in_step` assertions, 8 `strip_comment` results, and 4 timing shapes (a comment run, 20,000 glued
+  strings, one 200 KB word, an escaped-blank run; worst 0.24 s against 0.5 s).
+- **Mutation checks** (`working/.claude-working/hooks/r4/mutate_r4.py`, each a copy of the stage with one change):
+  shlex back as the tokenizer fails 2-4 by load (all timing: always the 200 KB word, 2.7 s against 0.5 s; with it,
+  depending on load, other shapes and A1's case), `isspace()` back 24, no mid-word
+  relaxation 3, a mid-word string allowed to hold whitespace 1, PowerShell treating a backslash as unsafe 1, no
+  comment cut 13, the cut running to the end of the segment 2, no backslash parity 3, a CR as a blank 1, no
+  BASH_QUOTE_ESCAPE before the `#` 1, no `<#` check 2, no smart-quote check before the `#` 1, no glued-empty drop 3,
+  dropping every empty word 1, the `${` brace cut back 7. Two pass, both second layers: the `$`/backtick/backslash
+  half of `GLUED_UNSAFE` (a desynced `'..$d'` always also trips BASH_QUOTE_ESCAPE or VAR_OR_SUBST, or the segment does
+  not tokenize) and the expansion check before a `#` (the expansion's own word fires VAR_OR_SUBST).
+- **Replay** (30,192 Bash/PowerShell calls, the `--pre-move` corpus frozen at 2026-10-06T16:25Z, per call, live
+  7f5112c vs stage): W2 328 calls / 1,100 hits -> 329 / 1,155, 3 calls changed, none lost a hit: two `${t}` / `${src}`
+  loop targets now read whole instead of as a `$D/hb$` fragment (same calls, already denied), and one 2026-09-05
+  pre-move cleanup whose `# ... session's ...` comment line had hidden the 53 relative `rm -f bf_*.png` targets on the
+  lines after it (genuine relative deletes, now denied). W3 937 / 2,142 -> 944 / 2,162, additions only: 10 calls of
+  `W3-unresolved` rows from `${...}` targets read whole, and 1 `W3` row on that same pre-move call (its relative paths
+  resolved against the current root, a replay artifact; W2 denies the call anyway). A1, G1 and W1 identical on every
+  call. No history command had a reported false-positive shape, so no hit was removed.
+- **Round-4 review fixes (PASS WITH NITS, 2026-10-06).** N1 and N2 are in the comment-cut bullet above. N3 is in
+  sect. 31 ("round-4 review"). The empty-glued-word wording is corrected. Self-test 1536 -> 1588 (+52): W2 278 -> 304
+  (`COMMENT_CASES` +16: N1 7 - a lone CR, CR LF and a `-LiteralPath` line after a CR must fire in PowerShell, U+0085,
+  U+2028, U+2029 and a Bash CR must not; N2 9 - `${D}/x # 'x`, `/c/x/${D} # 'x`, `$(pwd)`, a nested `${a:-${b}}` and
+  PowerShell `${env:TEMP}` before a comment with an apostrophe must fire, as must an open `${` holding a quote and a
+  `$(` holding a backslash; `2>${LOG} # it's` and `<(true) # don't` must not; `strip_comment` +11 results), G1 179 ->
+  205. 10 of 10 full runs pass. Mutation-checked, each fails the self-test: PowerShell ending a comment only at a LF 3,
+  U+0085/U+2028/U+2029 ending one 4, refusing any expansion before the `#` 7, ignoring one still open 3, no
+  quote/backslash check inside one 2, no nested brackets 1. The backtick refusal before a `#` passes its mutant (0), a
+  second layer like the two above: a backtick target fires VAR_OR_SUBST by itself. Replay (`replay.py --pre-move
+  --project-root`, 30,993 calls, live vs stage): W2 330 calls / 1,112 hits -> 331 / 1,167, W3 shell 206 / 353 -> 207 /
+  361 (W3-unresolved 751 -> 757), every other rule line identical; the per-call diff frozen at 16:25Z is the same 3 W2
+  and 12 W3 calls as above, so N1-N3 changed no recorded verdict.
+
+### round 4, nested shell code, 2026-10-06 (the user's flag; `hooklib/nested.py`, W2 and W3)
+
+- **The gap** (live and the round-4 stage alike, each replayed through `shell_guard.py` as a PreToolUse event):
+  `rm -rf $d` was denied, but `eval 'rm -rf $d'`, `bash -c 'rm -rf $d'`, `printf 'rm -rf $d' | bash` and the
+  reviewer's `printf 'echo hi # it'"'"'s\nrm -rf $d\0' | (d=VAL; bash -c '...; while IFS= read -r -d "" c; do
+  eval "$c"; done')` were allowed: W2 and W3 read only the first word of each segment, so code handed to another
+  shell was one more argument. Real bash ran the `rm` in every one.
+- **Literal code is read and judged like a typed command.** `hooklib.nested.scan(cmd, powershell)` returns every
+  piece of literal shell code in a command, and W2 (`find_delete_hits`) and W3 (`evaluate_shell`) run their
+  ordinary checks on each (`nested.commands`, cached so one hook call scans once). Read: the arguments of `eval`;
+  `bash|sh|zsh|dash|ksh|ash|mksh -c CODE`, any option cluster holding `c` (`-lc`, `-ec`, `-o pipefail -c`);
+  `pwsh|powershell -Command ...` (any abbreviation from `-com`, `-c`), `-EncodedCommand` / `-enc` / `-e` / `-ec`
+  (base64 UTF-16LE, decoded) and powershell.exe's bare positional command; `Invoke-Expression` / `iex`; `cmd /c|/k`;
+  the command behind `sudo`, `env`, `command`, `exec`, `nohup`, `nice`, `timeout` (their options and `env`'s
+  assignments skipped); `xargs`'s command with its stdin words as `$XARGS_INPUT` (substituted for `-I`'s string,
+  appended otherwise); `find -exec|-execdir|-ok ... ;` with `{}` as `$FIND_PATH` (`-exec rm` stays W2's own check).
+  A wrapper's or xargs's code stops before the first redirection word, which belongs to the outer command. Leading
+  `NAME=value` assignments are skipped to find the command word. Nesting is followed 4 levels deep.
+- **Code fed to a shell's stdin.** When a command reads its program from stdin (a shell with no `-c` and no script,
+  `-s`, `bash /dev/stdin`, `source /dev/stdin`, `-Command -`, a bare `iex`, or a `read ... eval "$c"` loop whose eval
+  is unreadable), every printf / echo / print / Write-Output literal in the command, every `cat` / `tee` heredoc body
+  and every `<<<` here-string is read as code too, with printf's `\n`, `\r`, `\t`, `\\` decoded and `\0` (a NUL
+  separator for `read -d ""`) as a line break. A heredoc or here-string into a shell that reads its program from
+  stdin (`bash <<'EOF'`, `bash <<< '...'`) is the program itself; into a shell running a script (`bash x.sh <<EOF`)
+  it is that script's data, never code; a python heredoc is never code.
+- **A `#` comment opens no quote** (P6, in `split_top_level`): the comment runs to the end of its line, and no quote
+  opens and nothing splits inside it. So `echo hi # it's` + LF + `rm -rf $d`, typed with no eval at all, is denied
+  (live and the earlier stage let the apostrophe open a phantom quote that swallowed the `rm`), and `ls # x; rm $d`
+  is no longer a false positive. A `#` starts a comment at the start, after an operator (`; & | ( )` or a line
+  break) or after a blank that an odd run of backslashes does not escape. Where that reading could hide a real
+  command it is not used and the old reading stands: inside an open backquote (bash ends `` `true #` `` at the
+  backquote, so `` echo `true #`; rm -rf $d `` still splits), after a PowerShell backtick-escaped blank (the `#` is
+  mid-word), and anywhere in a command holding a PowerShell `<#` block comment (its ` #>` is no line comment).
+- **Unreadable code: the anywhere test.** Nested code is opaque when its command word is itself a variable or
+  substitution (`eval "$c"`, `bash -c "$cmd"`, `eval "$(...)"`), when a shell reads a stdin this scanner did not
+  see as a literal, or past the reach limits (4 levels, 20,000 characters of nested code, 2,000 pieces). Then, if
+  nothing else fired, W2 fires on a delete verb (`rm`, `rmdir`, `del`, `erase`, `rd`, `remove-item`, `ri`, as a word
+  of its own or right after a literal `\n` / `\0` / `\t`) followed, before the next `;`, `&`, `|`, line break or
+  literal `\n` / `\0`, by a non-literal word (`$name`, `${`, `$(`, a backtick, `%VAR%`) anywhere in the raw command
+  text: `c='rm -rf '"$d"; eval "$c"` is denied, `eval "$(ssh-agent)"` and `bash -c "$cmd"; echo removed` are not.
+  The test is linear (bisection over the separators and the non-literal words): 30,000 verbs take a few ms.
+- **HB-0373 item 2, for W2:** a delete segment shlex cannot tokenize gets the same anywhere test (the reviewer's
+  `rm -rf /c/x/${D:-"a"} # 'x`, `${D:-\a}`, `$(echo 'a')`, `` `d` `` before `# 'x`, and `rm -rf /c/x/a" "$d`), except
+  when its command is a non-shell interpreter (`python`, `node`, `perl`, `ruby`, `php`): their `-c` program is not
+  shell code, and the replay's two `python -c "...rm \"$d\"..."` hook tests were the only false positives this
+  test produced on the whole history.
+- **A quoted assignment before the command** (found while mutation-testing this round; a live bypass of enforced
+  W2). `COMMAND_PREFIX` read an assignment's value as `\S*`, so `X="a b" rm -rf $d` lost `X="a` and kept a lone
+  `b"`: the segment no longer tokenized and every token rule skipped it (live allows it, with no log row). The
+  value is now any run of `'...'`, `"..."` (with `\"` escapes) and unquoted non-blank characters, so the prefix
+  strips whole and the delete is judged. Linear: each branch starts on its own character (100 KB values 0.02-0.04 s).
+- **Replay** (`dump_r4.py` / `diff_r4.py`, the `--pre-move` corpus frozen at 2026-10-06T16:25Z, 30,192 calls, live
+  7f5112c vs this stage, per call): W2 328 calls / 1,100 hits -> 331 / 1,111, 5 calls changed, none lost a verdict:
+  the two `${t}` / `${src}` loop targets read whole (already denied), the 2026-09-05 `bf_*.png` cleanup (relative
+  targets, already in round 4; its `\`-newline continuation lines are now read as their own lines, P4, so it lists 7
+  targets instead of the 53 the phantom quote had glued together - still denied), and two 2026-09-16 PowerShell
+  builds whose `Remove-Item $chk -Recurse` / `Remove-Item ($chk + 'x.exe'),...` live never saw (a `\"` inside a
+  PowerShell string desynced the quote reading, so the segment did not tokenize): genuine variable-target deletes,
+  now denied by the untokenizable-segment test. **The anywhere test on opaque nested code fired on 0 calls**, and the
+  untokenizable test on those 2 only (it had also hit 2 `python -c "...rm \"$d\"..."` hook tests before the
+  interpreter exemption): no false positive in the history, so the trigger stays as specified. W3 937 / 2,142 ->
+  947 / 2,161, 17 calls: 13 add only `W3-unresolved` rows (log-only: `${...}` read whole, `xargs touch
+  $XARGS_INPUT`, an `xargs sh -c 'mkdir -p "$0/..."'`, a PowerShell `cmd /c "git show ... > $tmp"`); 4 add a `W3`
+  row - a heredoc opener's `> /tmp/write_payload.json` on the line after a `# ... SIM's ...` comment (genuine, the
+  phantom quote had hidden it), two `cmd /c rmdir <in-root junction>` (the typed `rmdir` gets the same verdict:
+  the replay judges that session against its cwd, `pm/standards`, not the root), and the `bf_*.png` call's line-end
+  `\` read as a target (P4; W2 denies the call anyway). A1, G1 and W1 identical on every call. The aggregate
+  `replay.py --pre-move --project-root` agrees: W2 330 calls / 1,112 hits -> 334 / 1,125, W3 shell 206 / 353 -> 208 /
+  357, W3-unresolved 756 -> 767, every tool-call rule identical (the live run read one more, newer call: a
+  transcript grew between the two runs); W3's median per-call time 0.48 -> 0.28 ms.
+- **Pre-existing, seen on the replay, not changed here:** W3 reads a `>` inside a `#` comment as a redirection (`#
+  ... -> disk read fails ->` gives a `W3` row on `/`; live has the same row); a `\`-newline continuation is not
+  joined (P4).
+- **Known limits, out of reach here:** W3 has no anywhere test, so a write in code it cannot read stays unjudged
+  (W3-unresolved is log-only anyway); G1, A1 and W1 do not read nested code (G1's own "not covered" list in sect. 31
+  stands); a script file (`bash x.sh`, `pwsh -File x.ps1`, `source x.sh`) is not read; a printf format's `%s`
+  arguments are not substituted (`printf 'rm %s' "$d" | bash` is read as `rm %s`, a relative target, and
+  `printf 'rm -f /c/x/%s' "$d" | bash` reaches the anywhere test through the `$d` beside it; both still fire);
+  `xargs -I{}` is cut at its braces by `split_top_level`'s block split (P1 family), so `-I %` is read but
+  `-I{}` is not; a here-document's or here-string's code fed to a shell through a variable (`bash <<< "$code"`) is
+  opaque; PowerShell scriptblocks `{ ... }` stay the old brace split, not nested code; `cmd /c` code is judged with
+  Bash quoting; a fed literal is any producer literal in the command (an over-approximation that only adds checks);
+  the inside of a command substitution is not read as code (`x=$(rm -rf $d)`, `` x=`rm y` ``; listed since the
+  2026-09-29 hotfix) unless it is an eval / `-c` argument (`bash -c "$(...)"` is opaque, so the anywhere test reads
+  it); a `case` arm (`a) rm x ;;`) and a `\`-newline continuation (P4) are read as before.
+- **Self-test:** W2 304 -> 405 (+101: `NESTED_CASES` 91 - 58 must-fire: every form above, the reviewer's probe, a
+  read/eval loop, printf's decoded `\n` and `\0`, a plain and a quoted assignment before the command word, two
+  levels, P6 in Bash and PowerShell, the backquote, `<#` and escaped-blank guards, the reviewer's backtick-before-`#`
+  case (`2>`echo #` $d`, which kills the `no_backtick_head` mutant that used to survive) and the five HB-0373 item 2
+  shapes; 33 must-not-fire: `bash -c 'rm -f /c/abs/file.txt'`, `eval "$(ssh-agent)"`,
+  `bash -c 'echo hi'`, a script's heredoc, a python heredoc, a `git commit` heredoc, an unconsumed printf, a literal
+  `-I %` xargs, `-File`, a decoded harmless `-EncodedCommand`, the interpreter exemption, the anywhere test stopping at
+  a `;`, ...; 5 timing shapes for the scan and 3 for the anywhere test; one `evaluate_shell` check), and the case
+  `rm -f '/c/x/a$d' # x; rm -rf $d` flips to must-not-fire (comment text), with its LF form must-fire. W3 203 -> 210
+  (6 nested shell cases and the xargs-redirect assertion). Total 1588 -> 1696. 0 failures in 10 of 10 full runs on a
+  quiet machine; an earlier batch of 10, run while another session was building, had 2 runs with timing-only misses
+  (A1's 200k case at 2.0-2.5 s; one run with 8 at once, G1's untouched shapes among them). The new one-eval 20k-word
+  shape takes 0.25 s quiet (outer 0.14 s, scan 0.10 s) against its 0.5 s limit.
+- **Mutation checks** (`mutate_r4.py`, each a stage copy with one change; failures not counting timing lines): every
+  one fails the self-test. W2 not reading nested code 34, W3 not reading it 4, no eval 7, no `-c` 15, `-c` only
+  alone (no `-lc`) 1, no `-Command` 3, no `-EncodedCommand` 2, no iex 2, no `cmd /c` 2, no wrappers 5, no xargs 3, no
+  `find -exec` 1, no fed literals 4, printf escapes not decoded 2, `\0` not a line break 1, fed literals read with no
+  stdin reader 13, no read/eval loop 1, no here-string code 2, no heredoc code 1, every shell heredoc read as code 7,
+  the old `\S*` assignment value 2, redirections not stripped 2, no anywhere test 3, the anywhere test always on 48,
+  without separators 1, without the `\n`-escape word start 1, untokenizable segments skipped 5, comment quotes back
+  4, no backquote tracking 1, no `<#` guard 1, no escaped-blank guard 1, the round-4 backtick-before-`#` refusal 1.
+  The reach limits fail only on timing (2), which is what they guard. Nested's own assignment skip was dead code
+  once `COMMAND_PREFIX` read quoted values (its mutant passed), so it was removed.
 
 ## 25. writes stay inside the project root - W3 (class b, enforced)
 
@@ -688,8 +906,9 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
 - Shares W2's 2026-09-29 parser hotfix (see sect. 24): a write in a loop or `if` body (`do cp x
   C:\x`), or on a heredoc opener's own line (`cat <<EOF | tee C:\x`), used to go unseen.
 - Not covered (documented, not attempted): files a program writes on its own (MSBuild temp files,
-  pip, git internals); a write inside `python -c "..."`; a delete verb that is not the first word of
-  its own segment (`bash -c "...; rm ..."`). A subtler gap found while replaying: shell-special
+  pip, git internals); a write inside `python -c "..."`. (A write or delete inside `bash -c "..."`, `eval`, a
+  literal piped into a shell and the other nested forms is judged since round 4: sect. 24 "round 4, nested shell
+  code"; W3 has no anywhere test, so nested code it cannot read stays unjudged.) A subtler gap found while replaying: shell-special
   characters (a quote, a `>`) appearing INSIDE an embedded language's own string literals within a
   `python -c "..."`/heredoc argument can occasionally still confuse the shell-level quote tracker,
   since it has no notion of Python's own quoting rules - an extension of the same "embedded language"
@@ -1083,6 +1302,13 @@ draws alike, Lanczos-class for reductions, plain bilinear/box not acceptable, th
   message, an `echo`, a `grep` pattern - has a different command word and no longer fires A1b. Still a known
   false-positive class: a python run whose own text quotes resize code as DATA (a hook author's fixtures, a
   patch script). A shell command past 300,000 characters is skipped.
+- **HB-0371, the shell timing case, 2026-10-06.** `A1 shell took too long on 20000 unclosed resize calls` (`python -c "`
+  + `im.resize(` x 20,000, one 200 KB word) took 1.3-3.0 s against `HOSTILE_SECONDS` (2.0 s) and failed about one run
+  in two. The cost was not A1's: `inline_python` and `inline_lex_text` each tokenize the segment, and shlex is
+  quadratic in a word's length (1.4 s per tokenize here). With the linear `hooklib.shell.word_spans` (sect. 24 "round
+  4") the case takes 0.14-0.20 s (20 in-process runs, median 0.15 s; live 1.42-2.23 s, median 1.97 s), so the 2.0 s bound
+  stays and has about 10x headroom; the full self-test passed 10 of 10 runs. A1's code is unchanged, and its replay
+  is identical on every call.
 - Never in `ENFORCE`; `decide(..., enforce={"A1b"})` builds the ASCII deny (self-tested, and the real `ENFORCE`
   does not deny).
 - **Self-test: 182 cases in the module, 789 across the suite, 0 failures** (`python -m py_compile` clean). 115
@@ -1430,7 +1656,20 @@ User, 2026-10-06: "all of working should be untracked by git". Recorded in `.git
   - `git update-index --add` / `--cacheinfo` of a `working/` path (it does not honour `.gitignore`);
   - `git mv <src> working/...` (a tracked file moved in stays tracked there);
   - `git checkout <rev> -- working/...`, `git restore --source=<rev> --staged working/...` and
-    `git reset <rev other than HEAD> -- working/...`, which stage the old file.
+    `git reset <rev other than HEAD> -- working/...`, which stage the old file;
+  - (round 4, HB-0372) a FORCED `git add` of a glob that can match a path under working/ even though its first part
+    does not name it: git's default pathspec globbing lets `*`, `?` and `[...]` match `/`, so `git add -f '*.png'`
+    from the root stages `working/x.png` (confirmed against real git by the round-3 review). `glob_reaches` reads the
+    pattern (relative to the root) against `working/`: a `*` before its end can absorb the rest, a class or `?` must
+    match the next character. `:(literal)` turns globbing off; `:(glob)` is read the same way (an over-report: there a
+    single `*` does not cross `/`). An unforced glob add does not fire (git skips the ignored paths);
+  - (round 4) the whole tree or such a glob from another revision: `git checkout REV -- .` (or `REV .`),
+    `git reset REV -- .`, `git restore -s REV -S .` and `git checkout REV -- '*.png'` stage working/ from any revision
+    older than commit 8707e28, unless an exclusion keeps it out;
+  - (round 4) an exclusion protects only when it names working/ itself (`:!working`, `:!working/`,
+    `:(exclude,top)working`) or the root: `git add -f . ':!working/x.png'` excluded that one file and stages the rest
+    of working/, and used to count as protected. A glob exclusion (`:!work*`) is not read and protects nothing here (an
+    over-report).
 - **Does not fire on**: a dry run (`-n`), `-u` (it only updates tracked files), an exclusion pathspec, removing from the
   index (`git rm --cached -r working`), reading (`status`, `diff`, `ls-files`, `log`, `check-ignore`, `clean -n`),
   unstaging (`git reset HEAD working/x`, `git restore --staged working/x` with no `--source`), `git checkout -- path`
@@ -1441,9 +1680,14 @@ User, 2026-10-06: "all of working should be untracked by git". Recorded in `.git
 - **Not covered** (the pre-commit hook above is the answer to all of these): everything invisible in the text (merge,
   revert, cherry-pick, rebase, `reset --hard <rev>`, stash, GUI and user terminal), `git add --pathspec-from-file`,
   `git read-tree`, `git apply --index`, `git am`, a git alias, a wrapper (`sudo`, `xargs`, `bash -c "git add ..."`), and
-  a directory change the parser cannot follow (`cd $dir`, `pushd` with a stack). A command over 300,000 characters is
-  skipped (its segmenting is a per-character loop) and one command reads at most `MAX_PATHSPECS` (1,000) paths and
-  directories; both fail open.
+  a directory change the parser cannot follow (`cd $dir`, `pushd` with a stack). Confirmed still uncovered in round 4
+  (HB-0372, left as asked): every form whose command word is not `git` - `command git add -f ...`, `env git add -f ...`,
+  `xargs git add -f`, `bash -c "git add -f ..."` - plus `git add --pathspec-from-file=<file>` (the paths are in a file)
+  and a git alias (`git a -f working/x` with `alias.a = add`); a segment shlex cannot tokenize is skipped as well
+  (HB-0373 item 2). `git reset REV` with no pathspec (it resets the whole index to REV) is in the "invisible" class
+  above with `reset --hard`. A command over `COMMAND_MAX_CHARS` (100,000 characters since round 4; it was 300,000,
+  where one 290 KB word cost about 3.9 s per shell mode in shlex) is skipped (its segmenting is a per-character loop),
+  and one command reads at most `MAX_PATHSPECS` (1,000) paths and directories; both fail open.
 - **Log-only, never in `ENFORCE`.** Whether to enforce is the user's call. Recommended: enforce after a week of live
   traffic with no false positive and a review; there is no legitimate use to lose (the rule says never), so a deny
   costs nothing but the message. Not global: the rule names this project's `working/`; the module takes the root from
@@ -1457,7 +1701,36 @@ User, 2026-10-06: "all of working should be untracked by git". Recorded in `.git
   check off (2), a literal-only match for globs (3), dry run not honoured (3), `reset HEAD` treated as a stage (1),
   `restore --staged` without `--source` (1), no `-C` (2), `git mv` judging every word (1), no pathspec budget (4), no
   length cap (1).
+- **Round 4 self-test: 179 cases (+65).** `GIT_CASES` 128 (+40: 20 must-fire - 8 globs, 4 subpath or glob exclusions,
+  8 whole-tree or glob revisions; 20 must-not-fire - a trailing-slash and a top exclusion, a glob with working/
+  excluded, 4 globs that cannot reach working/ or are read from `src`, `:(literal)`, an unforced and a `-u` glob add,
+  `checkout -- .` and `checkout .`, a revision of `src` or of `.` from `src`, a whole tree with working/ excluded,
+  `reset HEAD -- .`, `reset -- .`, `restore --staged .`, `restore -s REV .`, a revision glob under `src`), `PS_CASES`
+  12 (+4), 15 direct `glob_reaches` results, the cap (a command at `COMMAND_MAX_CHARS` is read, one character more is
+  skipped, and the cap is pinned at the reviewed 100,000), and 10 timing shapes sized to the cap by `near_cap` (+3:
+  globs that cannot reach working/, one word just under the cap, a whole-tree checkout per pathspec), each under
+  0.5 s (worst minimum 0.13 s; 0.54-0.59 s spikes on the old 280 KB shapes are gone). Mutation-checked, each fails
+  the self-test: no glob reach 8, an unforced glob counted 2, a `*` that does not absorb the rest 11, a subpath
+  exclusion counted as protection 5, revisions judged for UNDER only 9, `:(literal)` ignored 1, the cap back at
+  300,000 1.
+- **Round-4 review N3 (pre-existing timing, fixed because G1 runs in the same process as the enforced W2 and W3,
+  so a G1 stall past the 10 s timeout voids their deny).** `git add -f x` + 25,000 `[` + `; rm -rf $d` took 25.8 s
+  end to end live: `fnmatch.fnmatch(WORKING_DIR, first)` in `Reader.classify` builds a regex whose translation is
+  quadratic on an unclosed `[`. It is now `glob_matches`, which keeps the set of offsets into `working` reachable so
+  far (at most 8), linear in the pattern; `glob_reaches` reads its classes with `class_matches` instead of
+  `fnmatch.fnmatchcase`, and `fnmatch` is no longer imported. `glob_matches` equals `fnmatch.fnmatchcase` on 200,000
+  random patterns and names (`r4/fuzz_glob.py`, 0 mismatches) except where git and fnmatch differ on purpose: a
+  leading `^` negates a class in git, as it does here. Separately, `excludes_working` was asked once per pathspec
+  (quadratic: `git add -f . . . ...` at 99,000 characters took 4.8 s in-process, 9.3 s end to end); `lazy_excludes`
+  computes it once per command. Now 0.39 s and 1.07 s end to end (all rules, with interpreter start-up; G1's own share
+  0.26 s). Self-test +26: 7 timing shapes (25,000 `[` with and without the following delete, after a `*`, `[a` and
+  `*[a]` runs and `. ` with and without an exclusion, each sized to the cap; each under 0.5 s) and 19 direct
+  `glob_matches` results. Mutation-checked: `fnmatch` back fails 5 (19.5 s on the first shape), the exclusion asked
+  per pathspec 2 (7.1 s), `^` read as a literal 1.
 - **Replay** (`replay.py --pre-move --show G1 --project-root <root>`, 30,091 Bash/PowerShell calls): 0 calls, 0 hits.
+  (Round 4: the same corpus frozen at 2026-10-06T16:25Z, 30,192 calls, holds 1 call / 8 hits on both live and stage -
+  the round-3 reviewer's throwaway repository under `working/.claude-working/hooks-review/`, where every path is under
+  working/; identical on every call, so the round-4 changes added and removed nothing on the history.)
   The history holds no staging of a `working/` path by an explicit forced command, so there is no true positive to
   hand-check; the figure that means something is the false-positive side: all 2,813 git commands in it, including the
   185 git segments that name `working/` (commit 74, status 40, check-ignore 15, diff 15, show 14, ls-files 10, apply 5,

@@ -409,8 +409,8 @@ def test_kit_command(c):
 			c.expect("kit_character_missing_nothing_was_changed" in str(error), "a fixture refusal surfaces as an error")
 	finally:
 		ta.subprocess.run = real_run
-	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 8 and ta.kit_expected["equipped"] == 3,
-	         "the expected kit: 8 rows, 3 worn, 2 stored NULL durability")
+	c.expect(ta.kit_expected["null_durability"] == 2 and ta.kit_expected["items"] == 10 and ta.kit_expected["equipped"] == 3,
+	         "the expected kit: 10 rows, 3 worn, 2 stored NULL durability")
 
 
 def main():

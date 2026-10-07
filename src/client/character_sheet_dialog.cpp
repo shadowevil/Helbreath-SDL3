@@ -274,15 +274,25 @@ namespace hb::client
 
 	const panel_item* character_sheet_dialog::equipped_in(int equip_position) const
 	{
+		// 1999 had no two-hand slot: a two-hander sat in the main-hand spot and the off-hand stayed empty
+		const bool main_hand = equip_position == static_cast<int>(game::equip_position::right_hand);
+		const panel_item* two_hander = nullptr;
 		for (const panel_item& item : m_items)
 		{
-			if (item.location == static_cast<int>(game::item_location::equipped) &&
-			    item.equip_position == equip_position)
+			if (item.location != static_cast<int>(game::item_location::equipped))
+			{
+				continue;
+			}
+			if (item.equip_position == equip_position)
 			{
 				return &item;
 			}
+			if (main_hand && item.equip_position == static_cast<int>(game::equip_position::two_hand))
+			{
+				two_hander = &item;
+			}
 		}
-		return nullptr;
+		return two_hander;
 	}
 
 	int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y,
@@ -958,7 +968,9 @@ namespace hb::client
 			const panel_item* worn = equipped_in(cell.equip_position);
 			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
 			                 worn != nullptr ? item_display_name(ctx, *worn) : std::string{}, cell.area,
-			                 std::string(lang::get(slot_lang_id(cell.equip_position))), worn != nullptr);
+			                 std::string(lang::get(slot_lang_id(worn != nullptr ? worn->equip_position
+			                                                                    : cell.equip_position))),
+			                 worn != nullptr);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
 			if (worn != nullptr)

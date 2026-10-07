@@ -1,7 +1,7 @@
 {
   "id": "HB-0134",
   "summary": "Dragging a stack onto the same item does not merge them",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -12,13 +12,15 @@
   ],
   "author": "test",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-05T00:04:51Z",
+  "updated": "2026-10-06T21:17:01Z",
   "links": {
     "commits": [],
     "files": [
       "src/server/world_runtime.cpp:2273-2297"
     ],
-    "tickets": []
+    "tickets": [
+      "HB-0376"
+    ]
   },
-  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): dragging a stack onto another of the same item does not merge\nthem (they overlap); stacks merge only on pickup.\n\n### Current code\n`handle_inventory_move` (`world_runtime.cpp:2273-2297`) only updates `pos_x`, `pos_y` and `pos_z`; merging exists only\nin pickup (`:3225`, `:3257`) and at `:10283`. The client side of the drop may need a change too.\n"
+  "body": "From `cleanup_backlog.md` 5h (P3 live test, 2026-09-29): dragging a stack onto another of the same item does not merge\nthem (they overlap); stacks merge only on pickup.\n\n### Current code\n`handle_inventory_move` (`world_runtime.cpp:2273-2297`) only updates `pos_x`, `pos_y` and `pos_z`; merging exists only\nin pickup (`:3225`, `:3257`) and at `:10283`. The client side of the drop may need a change too.\n\n## Superseded (2026-10-06)\n\nBy HB-0376: a stacking item now exists as at most one bag stack per item id, so there are never two stacks of one item to drag together. Non-stacking items have nothing to merge.\n"
 }

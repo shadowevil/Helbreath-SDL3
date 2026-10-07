@@ -65,7 +65,7 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id", "effect_type", "effect_value1", "effect_value2", "max_stack", "damage_min", "damage_max",
-			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability"});
+			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_type"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -85,6 +85,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index sell_price = position_of(names, "sell_price");
 		static constexpr hb::shared::db::column_index buy_price = position_of(names, "buy_price");
 		static constexpr hb::shared::db::column_index max_durability = position_of(names, "max_durability");
+		static constexpr hb::shared::db::column_index ammo_type = position_of(names, "ammo_type");
 	};
 
 	struct creature_columns

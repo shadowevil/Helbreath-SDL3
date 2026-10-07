@@ -112,6 +112,17 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const spell_tuning&) const = default;
 	};
 
+	// A bow shot's reach and damage falloff (worldserver.json combat.ranged; HB-0375, plans/bows_and_arrows.md
+	// sect. 2): a shot keeps all of the bow's roll at the bow and min_damage_pct of it at max_range_tiles, on a curve.
+	struct ranged_config
+	{
+		int min_damage_pct = 50;       // % of the bow's roll kept at max_range_tiles; the arrow's roll never falls
+		int max_range_tiles = 15;      // tiles (Euclidean) a shot reaches, inside the fixed 12x9 view box
+		double falloff_exponent = 1.5; // the curve's strength: 1 = a straight line, higher = holds, then drops
+
+		[[nodiscard]] bool operator==(const ranged_config&) const = default;
+	};
+
 	// Tunable combat numbers, loaded from the worldserver.json "combat" block (so non-technical edits need
 	// no DB tool). Defaults mirror the verified original formulas, applied when a key is missing.
 	struct combat_config
@@ -149,6 +160,7 @@ namespace hb::server
 		hb::shared::game::pvp_rules pvp; // the two PvP damage gates (shared/game/relationship.h), both symmetric
 		criminal_config criminal;        // the criminal brand: mutual-combat window, per-kill increment, death decay
 		spell_tuning spells;             // spell-outcome dials the catalog has no column for
+		ranged_config ranged;            // a bow shot's reach and falloff
 
 		double corpse_linger_seconds = 1.5; // seconds a slain creature's body stays before the server retires it
 		// Tiles: the least aggro radius an aggressive creature gets, whatever sight_range its template authors

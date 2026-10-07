@@ -307,6 +307,22 @@ namespace hb::server
 			check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
+			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and
+			// the wire, then real shots on the world: the arrow spent at the click, the damage landing with the arrow.
+			check(world_runtime::self_test_ranged_falloff_and_reach(),
+			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the 12x9 box, the delay and the wire");
+			check(world_runtime::self_test_ranged_shot(world, maps),
+			      "ranged shot: one arrow spent from the first stack, the damage at the delay, a long critical, no "
+			      "ammo, the Ctrl gate, peace as a melee swing, and an arrow wasted on the dead");
+			// HB-0378: the attack_modes bits, may_strike, every Ctrl gate cell for a swing, and safe mode sparing
+			// its caster from their own area spell.
+			check(world_runtime::self_test_attack_modes(world, maps),
+			      "attack modes: the two bits, may_strike, every gate cell for a swing, and safe mode sparing the "
+			      "caster");
+			// HB-0375/HB-0376: a purchase is at most one stack, a non-stacking item one at a time, and a stacking item
+			// keeps one stack per id - buys, buy-backs and pickups take only the stack's room.
+			check(world_runtime::self_test_shop_purchase_quantity(world, maps),
+			      "shop quantity: one stack per purchase and per item id, for buys, buy-backs and pickups");
 			// plans/completed/magic-shop.md sect. 8: the wire carries one verdict, so a multi-gate refusal's
 			// order is the message.
 			check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");

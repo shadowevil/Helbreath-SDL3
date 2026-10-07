@@ -60,6 +60,10 @@ namespace hb::client
 	{
 		for (critical_static::strike& subject : m_critical_static.strikes())
 		{
+			if (subject.rides_arrow)
+			{
+				continue; // fixed at the release with the arrow it flies beside
+			}
 			// a body that has streamed out keeps where it last stood
 			static_cast<void>(locate_critical_body(subject.attacker_id, extra_seconds, subject.attacker));
 			static_cast<void>(locate_critical_body(subject.target_id, extra_seconds, subject.target));

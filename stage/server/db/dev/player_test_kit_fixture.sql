@@ -39,9 +39,10 @@
 -- player_items.item_id -> hb_world.items(id) refuses a wrong one. Spells are NAMED here (hb_world
 -- spells.spell_name) and resolved to their spells(id) at run time, so no spell id is written into this
 -- file. Bag coordinates follow the real mint path's fan (world_runtime.cpp next_bag_slot: x 157 +
--- ((slot % 5) - 2) * 16, y 125 + ((slot / 5) - 2) * 16, pos_z one above the bag's highest), i.e. eight
+-- ((slot % 5) - 2) * 16, y 125 + ((slot / 5) - 2) * 16, pos_z one above the bag's highest), i.e. ten
 -- things picked up in a row and three of them then worn - equipping flips `location` only and keeps the
--- bag coordinates, exactly as handle_equip does.
+-- bag coordinates, exactly as handle_equip does. The two ranged rows (HB-0375, 2026-10-06) are slots 8 and 9
+-- of that fan, picked up after the gold.
 --
 --   slot item                  qty    where      durability  what it makes checkable
 --   0    1  dagger             1      EQUIPPED   1000/1000   armed swing; tooltip DAMAGE (3-6) and
@@ -62,9 +63,19 @@
 --                                                            Marta (110..450) and the wizard tower
 --                                                            (learn costs 100..800) many times over;
 --                                                            a stackable stored NULL (HB-0135)
+--   8    17 long_bow           1      bag        800/800     the bow: EQUIP from the bag (two-handed, right
+--                                                            hand), then shoot; durability row (HB-0375)
+--   9    18 arrow              1000   bag        0 (none)    the ammunition, one full stack (max_stack 1000):
+--                                                            a shot spends one; Tom sells more at 1 gold
+--
+-- ONE STACK PER ITEM (HB-0376, user rule 2026-10-06): the kit holds each item_id once (kit_items.item_id is UNIQUE
+-- below, so a second row of one item cannot be written into the kit), and a re-kit that finds drift deletes ALL
+-- the character's rows first and mints the kit into the empty bag - a held stack is replaced, never added to, so
+-- no run can leave a second arrow stack. Every stackable kit quantity stays within its max_stack (the arrow's
+-- 1000 is exactly it). To top up one held stack instead of resetting, use player_grant_bow_and_arrows.sql.
 --
 -- The limit counts SLOTS (HB-0282): a stack is one slot, worn pieces count, gold takes none. The kit
--- holds few slots against inventory_item_max 50, so purchases and pickups fit. hunger is set to 50 and
+-- holds few slots (nine) against inventory_item_max 50, so purchases and pickups fit. hunger is set to 50 and
 -- cur_hp to 30 so a potion, a meal and the Heal spell each move a bar visibly (a use at full still
 -- spends the item and restores 0 - apply_item_effect). HP regenerates, so use them early.
 --
@@ -95,7 +106,7 @@
 -- criminal_count and the position row are left exactly as they are.
 --
 -- DURABILITY IS STORED AS A NUMBER, EXCEPT ON TWO ROWS. The real mint path (grant_item) writes the
--- definition's max_durability, so six rows state it (the shield's 350 has to state a number against
+-- definition's max_durability, so eight rows state it (the shield's 350 has to state a number against
 -- max 1000 anyway). Two rows are stored NULL - "never initialised", which reads as full - so the
 -- world-enter rule can be checked in game (HB-0135): a NULL on an item with no durability
 -- (max_durability 0) STAYS NULL across an enter and a save, and a NULL on a destructible becomes its
@@ -154,7 +165,7 @@
 -- throws with mysql.exe's error text, which names the refusing CHECK. hb_world is named in the SQL: it
 -- is the world schema's name in every channel (a scratch run substitutes its own hb_verify_ name).
 --
--- AND VERIFY IT (read-only; put the character's name in the three places). Expect 8 item rows (3 at
+-- AND VERIFY IT (read-only; put the character's name in the three places). Expect 10 item rows (3 at
 -- location 1), the shield at 350 of 1000, the hat and the gold NULL, the four spells, and level 8 /
 -- int 26 / unspent 5:
 --   Invoke-HbMysql -Schema hb_player -Query "SELECT pi.guid, pi.item_id, i.item_name, pi.quantity, pi.location, pi.pos_x, pi.pos_y, pi.pos_z, pi.current_durability, i.max_durability FROM player_items pi JOIN characters ch ON ch.id = pi.character_id JOIN hb_world.items i ON i.id = pi.item_id WHERE ch.name = '<Character>' ORDER BY pi.pos_z; SELECT cs.spell_id, s.spell_name FROM character_spells cs JOIN characters ch ON ch.id = cs.character_id JOIN hb_world.spells s ON s.id = cs.spell_id WHERE ch.name = '<Character>' ORDER BY 2; SELECT level, strength, vitality, dexterity, intelligence, magic, spirit, agility, unspent_stat_points, experience, hunger, cur_hp, cur_mp, cur_sp FROM characters WHERE name = '<Character>'"
@@ -197,7 +208,7 @@ INSERT INTO kit_guard (id, target_count) VALUES (1, IF(@kit_character_id IS NULL
 --    nullable: two rows are stored NULL on purpose (DURABILITY in the header).
 CREATE TEMPORARY TABLE kit_items (
 	slot INTEGER NOT NULL PRIMARY KEY,
-	item_id INTEGER NOT NULL,
+	item_id INTEGER NOT NULL UNIQUE,
 	quantity INTEGER NOT NULL,
 	location INTEGER NOT NULL,
 	pos_x INTEGER NOT NULL,
@@ -213,7 +224,9 @@ INSERT INTO kit_items (slot, item_id, quantity, location, pos_x, pos_y, pos_z, c
 	(4,  3,     5, 0, 189,  93, 5,    0), -- small_health_potion x5
 	(5, 13,     5, 0, 125, 109, 6,    0), -- meat x5
 	(6, 10,    10, 0, 141, 109, 7,    0), -- slime_jelly x10, the sellable stack
-	(7, 12, 10000, 0, 157, 109, 8, NULL); -- gold; a stackable (max_durability 0) stored NULL
+	(7, 12, 10000, 0, 157, 109, 8, NULL), -- gold; a stackable (max_durability 0) stored NULL
+	(8, 17,     1, 0, 173, 109, 9,  800), -- long_bow, in the bag: equip it, then shoot (HB-0375); full durability
+	(9, 18,  1000, 0, 189, 109, 10,   0); -- arrow x1000, one full stack (HB-0375); max_durability 0 stored 0 like the potions
 
 -- The spell book, by name; each name resolved to hb_world's spells(id). A name hb_world does not hold
 -- stays NULL, and the guard after it refuses the run by name. The collation is spells.spell_name's, so

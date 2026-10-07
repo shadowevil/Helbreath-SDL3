@@ -1,5 +1,6 @@
 #include "world_config.h"
 
+#include "shared/game/ranged_attack.h"
 #include "shared/net/ports.h"
 #include "shared/net/protocol.h"
 #include "shared/util/database_config.h"
@@ -45,6 +46,9 @@ namespace hb::server
 		constexpr double regen_cut_high = 0.9;       // the hard ceiling on an interval cut
 		constexpr double weight_high = 1000.0;       // a pool-formula multiplier
 		constexpr double crit_range_high = 6.0;
+		// A bow cannot outreach the fixed 12x9 view box's corner (shared/game/ranged_attack.h).
+		constexpr double ranged_range_high = static_cast<double>(hb::shared::game::ranged_view_corner_tiles);
+		constexpr double ranged_exponent_high = 10.0; // past it the curve is a cliff at max range
 		constexpr double swing_low_ms = 100.0;
 		constexpr double swing_high_ms = 5000.0;
 		constexpr double creature_rest_low_seconds = 0.1; // below it a creature swings every other tick
@@ -56,7 +60,6 @@ namespace hb::server
 		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
 		constexpr double shop_markup_low = 1.0; // below it selling and buying back earns gold
 		constexpr double shop_rate_high = 10.0;
-		constexpr double shop_buy_quantity_high = 999.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
@@ -338,6 +341,19 @@ namespace hb::server
 			                                   one_hour_ms, reload_class::new_only,
 			                                   "How long a resurrection offer stands before it lapses.", "ms"),
 			                       "offers made after the change"));
+			keys.push_back(integer_key("combat.ranged.min_damage_pct", seeded.ranged.min_damage_pct, 0.0, percent_whole,
+			                           reload_class::live,
+			                           "The share of the bow's roll a shot keeps at max range; the arrow's roll "
+			                           "is never reduced.",
+			                           "percent"));
+			keys.push_back(integer_key("combat.ranged.max_range_tiles", seeded.ranged.max_range_tiles, 1.0,
+			                           ranged_range_high, reload_class::live,
+			                           "How far a shot reaches in a straight line, never past the 12x9 view box.",
+			                           "tiles"));
+			keys.push_back(above(number_key("combat.ranged.falloff_exponent", seeded.ranged.falloff_exponent, 0.0,
+			                                ranged_exponent_high, reload_class::live,
+			                                "The falloff curve's strength: 1 = straight line, higher keeps full damage "
+			                                "longer, then drops.")));
 			keys.push_back(integer_key("combat.durability.weapon_wear_per_hit", seeded.weapon_wear_per_hit, 0.0,
 			                           weight_high, reload_class::live,
 			                           "Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear."));
@@ -502,9 +518,6 @@ namespace hb::server
 			                          reload_class::live,
 			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
 			                          "to 0.001. A change closes every open shop."));
-			keys.push_back(integer_key("shop.max_buy_quantity", shop.max_buy_quantity, 1.0, shop_buy_quantity_high,
-			                           reload_class::live,
-			                           "The most one Buy may ask for. A change closes every open shop."));
 		}
 
 		[[nodiscard]] std::vector<config::block_note> world_block_notes()
@@ -519,6 +532,7 @@ namespace hb::server
 				                     "seven can sum to follows from experience.max_level and points_per_level."},
 				{"combat.criminal", "The criminal brand."},
 				{"combat.spells", "Spell dials the spell catalog has no column for."},
+				{"combat.ranged", "Bow shots: how far they reach and how the bow's damage falls off with distance."},
 				{"combat.durability", "Gear wear."},
 				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
@@ -676,7 +690,6 @@ namespace hb::server
 		rates.buyback_markup_per_mille =
 			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
 		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
-		rates.max_buy_quantity = shop.value("max_buy_quantity", rates.max_buy_quantity);
 
 		built.max_players = document.value("max_players", built.max_players);
 		built.sim_report_seconds = document.value("sim_report_seconds", built.sim_report_seconds);

@@ -27,14 +27,20 @@ namespace hb::shared::game
 	{
 		static constexpr std::int32_t default_buyback_markup_per_mille = 1150; // a buy-back costs 15% more than the sale
 		static constexpr std::int32_t default_repair_rate_per_mille = 500;     // a broken item costs half its sell value
-		static constexpr std::int32_t default_max_buy_quantity = 99;           // the client's +/- stepper cap
 
 		std::int32_t buyback_markup_per_mille = default_buyback_markup_per_mille;
 		std::int32_t repair_rate_per_mille = default_repair_rate_per_mille;
-		std::int32_t max_buy_quantity = default_max_buy_quantity; // the most one Buy may ask for
 
 		[[nodiscard]] bool operator==(const shop_rates&) const = default;
 	};
+
+	// The most one Buy may ask for (user, 2026-10-06): a stacking item's max_stack, so one purchase fills at most one
+	// stack; anything else one at a time, and pressing Buy again buys another. An unlimited stack (-1) counts as one
+	// per purchase until a cap is ruled. The server clamps a request to it; the client's stepper stops at it.
+	[[nodiscard]] constexpr int shop_purchase_max(int max_stack)
+	{
+		return max_stack > 1 ? max_stack : 1;
+	}
 
 	// A non-negative int64 cost as an int, saturated rather than wrapped.
 	[[nodiscard]] inline int shop_saturate(std::int64_t cost)

@@ -57,7 +57,8 @@ namespace hb::client
 
 		// Clips drawing to the viewport. Draw content at content_rect().y - scroll_offset().
 		void begin(renderer& target) const;
-		// Pops the clip and draws the scrollbar hugging the viewport's right edge when the content overflows.
+		// Pops the clip; when the content overflows, scrims the edges that have more to show, then draws the
+		// scrollbar hugging the viewport's right edge.
 		void end(renderer& target, sprite& kit) const;
 
 		// Wheel (cursor over the viewport), thumb drag, rail paging. Returns true when consumed. Wheel/paging
@@ -75,8 +76,14 @@ namespace hb::client
 		bool handle_press(const event& incoming);
 		bool handle_move(const event& incoming);
 		bool end_drag(); // true when a thumb drag was in progress
+		// Black-to-clear scrims over the content's top / bottom edge while more lies beyond that edge.
+		void draw_edge_scrims(renderer& target) const;
 
 		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
+		// The edge scrim: a gentle cue, so short and well short of opaque; it also eases in over this many px of
+		// scroll, so it grows and shrinks with the scroll position.
+		static constexpr int scrim_height_pixels = 14;
+		static constexpr double scrim_max_alpha = 96.0; // at the very edge row (~38%)
 
 		rect m_viewport{};
 		int m_content_height = 0;

@@ -42,6 +42,7 @@
 #include "shared/game/object_footprint.h" // footprint_offset - the tiles a streamed object blocks (HB-0321)
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
+#include "shared/game/ranged_attack.h" // ranged_view_corner_tiles - the shot reach before world_rules arrives
 #include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/game/shop.h"         // shop_rates - the pushed prices the shop window and buy clamp use
 #include "shared/util/claude_testing.h"
@@ -471,6 +472,19 @@ namespace hb::client
 		// the damage number lands at this fraction of the attacker's swing, so it reads as the blow connecting
 		// (the strike is partway through the wind-up/recover arc) rather than popping at the swing's first frame
 		static constexpr double attack_impact_fraction = 0.45;
+		// --- ranged combat (HB-0375, .claude/design/plans/bows_and_arrows.md) ---
+		// The arrow in flight (HB-0375): one dense sprite (72x10, head east), resampled sharp to its drawn size.
+		static constexpr std::string_view arrow_sprite_path = "sprites/effects/arrow_projectile";
+		// The drawn length in world pixels at 1x (user, 2026-10-06: "26px in length at most") - THE knob.
+		static constexpr int arrow_drawn_length_pixels = 26;
+		// Each end's height as a share of that body's silhouette: the bow held at the chest, the hit mid-body.
+		static constexpr double arrow_release_height_fraction = 0.6;
+		static constexpr double arrow_hit_height_fraction = 0.5;
+		// The arrow's flight sound, a character_sounds.json "misc" name.
+		static constexpr std::string_view arrow_flight_sound_name = "arrow_flight";
+		// A predicted shot still unanswered this long past its release was refused; dropped so it never pairs with
+		// a later shot's attack_event (an answer that late looses at once either way).
+		static constexpr double predicted_shot_expiry_seconds = 1.0;
 		// Spell-hit recoil sounds land on 1999's damage-motion frames: the thud on 4, the victim's voice on 5.
 		static constexpr double recoil_thud_frame = 4.0;
 		static constexpr double recoil_voice_frame = 5.0;
@@ -1037,6 +1051,7 @@ namespace hb::client
 			int streak_index = -1; // >= 0 = a falling rain streak, drawn by the weather at this index
 			int effect_index = -1; // >= 0 = a live effect-preview instance (effect_player), in the air
 			int spell_index = -1;  // >= 0 = a live spell projectile/impact (spell_player), in the air
+			int arrow_index = -1;  // >= 0 = an arrow in flight (m_arrow_shots), in the air (HB-0375)
 			// >= 0: one status aura, as an index into m_status_auras (a separate renderable so it can take tie 0).
 			int aura_index = -1;
 			// Co-located spell layers keep their authored order; sort stability alone cannot guarantee it.
@@ -1396,12 +1411,16 @@ namespace hb::client
 		void update_cursor_pick();
 		// The streamed remote with this object id, or nullptr - how a pick's id becomes an entity again.
 		[[nodiscard]] const remote_entity* remote_of(std::uint32_t object_id) const;
-		// TARGET: may the player swing at this entity now (shared rule, kind, no-damage zone, safe attack, plus
-		// the client-only player gate). Melee only: no consumer is reachable while a spell is armed.
+		// The local player or a streamed remote by object id; nullptr when neither is known.
+		[[nodiscard]] const hb::shared::game::entity* world_entity_of(std::uint32_t object_id) const;
+		// Whether that id is a player (ourselves or a remote player) rather than a creature: picks the art's masks.
+		[[nodiscard]] bool world_entity_is_player(std::uint32_t object_id) const;
+		// TARGET: may the player attack this entity now - a no-damage zone, then the shared may_strike table on its
+		// permission, safe mode and a held Ctrl (HB-0378). Swings and bow shots; never read while a spell is armed.
 		[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
-		// Safe attack mode now (spells.md 4.58), TRUE = protected. Melee: the latch with Ctrl as an override;
-		// spell: the latch alone (user rule, 2026-09-07). Persisted, starts off (2026-09-08).
-		[[nodiscard]] bool melee_safe_attack_armed() const;
+		// The attack_modes bits a request carries now (HB-0378): the Ctrl+A latch (persisted, starts off) and a
+		// held Ctrl. Cast TARGETING still reads the latch alone (user rule, 2026-09-07).
+		[[nodiscard]] std::uint8_t attack_modes_now() const;
 		[[nodiscard]] bool spell_safe_attack_armed() const;
 		// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 		// either party. The server is the real authority; this keeps the cursor and the click honest.
@@ -1434,6 +1453,9 @@ namespace hb::client
 		void play_attack_sounds(const hb::shared::net::attack_event& event,
 		                        const hb::shared::game::entity* attacker,
 		                        const hb::shared::game::entity* target, const remote_entity* attacker_remote,
+		                        const remote_entity* target_remote);
+		// A landed blow's impact (from the attacker's weapon class) on the target, then the target's pain voice.
+		void play_impact_sounds(sound_bindings::weapon_class weapon, const hb::shared::game::entity& target,
 		                        const remote_entity* target_remote);
 		// A spell hit's recoil sounds on 1999's frames (thud on 4, voice on 5); a new recoil drops the last one's.
 		void restart_recoil_sounds(const hb::shared::game::entity& target, bool target_is_creature, bool with_sounds);
@@ -1559,8 +1581,8 @@ namespace hb::client
 		void journal_entity_equipment(std::uint32_t object_id, std::size_t worn_count);
 		void journal_entity_status(const hb::shared::net::entity_status_changed& status, bool is_self);
 		void journal_attack_event(const hb::shared::net::attack_event& event);
-		// Agent journal: the safe-attack byte a swing put on the wire, with latch and held Ctrl beside it.
-		void journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type, bool safe_attack);
+		// Agent journal: the attack_modes bits a swing put on the wire (HB-0378).
+		void journal_attack_request(std::uint32_t target_id, std::uint8_t attack_type, std::uint8_t attack_modes);
 		// Agent journal: the stance just switched to (un-networked fallback only).
 		void journal_stance_changed();
 		// Agent journal: the stance asked for, so a refusal is distinguishable from an input that never fired.
@@ -1890,6 +1912,16 @@ namespace hb::client
 		void send_allocate_stats(const std::array<int, hb::shared::net::character_stat_count>& deltas);
 		// Starts a swing now: face the target, predict the pose, send when networked.
 		void begin_attack(std::uint32_t target_id, std::uint8_t attack_type);
+		// The equipped weapon fires ammunition (shared is_ranged_weapon); a broken one is no weapon at all.
+		[[nodiscard]] bool wields_ranged_weapon() const;
+		// A ranged weapon in COMBAT stance shoots; in peace stance every weapon swings at melee reach (user,
+		// 2026-10-06).
+		[[nodiscard]] bool shoots_arrows() const;
+		// Whether an attack of this type reaches `target` from the player's tile: the shared ranged rule with a bow
+		// (the 12x9 box and max range, the server's own check), else Chebyshev reach (1, a critical's from world_rules).
+		[[nodiscard]] bool attack_in_reach(const hb::shared::game::entity& target, std::uint8_t attack_type) const;
+		// A queued bow shot whose target is already in reach from this tile: the approach stops here (HB-0377).
+		[[nodiscard]] bool pending_shot_in_reach() const;
 		// Targets an entity: modifiers pick the type; strike, dash, or (allow_move) walk in and queue the swing.
 		void engage_target(const hb::shared::game::entity& target, bool allow_move);
 
@@ -2068,6 +2100,8 @@ namespace hb::client
 		// Re-feeds the open Shop window the stock + buy-back lists rebuilt from the last wire state (after
 		// shop_open / shop_state). A no-op while no shop window is open.
 		void refresh_shop_lists();
+		// How many of this item_id the bag holds (its one stack, for a stackable item) - the shop's room check.
+		[[nodiscard]] int bag_quantity_of(std::uint32_t item_id) const;
 		// Recomputes the gold-on-hand and the repair-all total from the current inventory view; called on each
 		// inventory snapshot (gold and wear only ever change through one).
 		void refresh_shop_wallet();
@@ -2418,6 +2452,85 @@ namespace hb::client
 		// One melee swing in seconds, from world_rules (a world-wide rule: every player swings at it); 0 until the
 		// first push, which leaves the default animation timing in place.
 		double m_attack_swing_seconds = 0.0;
+		// A bow shot's farthest straight-line reach in tiles, from world_rules; the 12x9 view box bounds it anyway.
+		int m_ranged_max_range_tiles = hb::shared::game::ranged_view_corner_tiles;
+
+		// One bow shot (HB-0375): the draw plays, the arrow leaves at the shot's release point and flies straight to its
+		// target, and the server's ranged_impact (applied at its estimated landing) shows no earlier than the arrow lands.
+		struct arrow_shot
+		{
+			std::uint32_t attacker_id = 0;
+			std::uint32_t target_id = 0;
+			std::uint8_t attack_type = 0; // a critical shot adds its voice and static
+			double release_seconds = 0.0; // until the shot animation's release point
+			bool released = false;
+			// in flight: the ground points under each end (the depth tile), each end's height above its ground point
+			// (screen-up < 0), the one turn for the whole flight, and the flight's clock
+			world_point from_ground{};
+			world_point to_ground{};
+			double from_lift = 0.0;
+			double to_lift = 0.0;
+			double angle_degrees = 0.0;  // clockwise from east, the way the art's head points
+			double flight_seconds = 0.0; // 0 = nothing drawn (an end was not streamed to us)
+			double elapsed = 0.0;
+			// a ranged_impact that beat the arrow, held for its landing
+			bool impact_received = false;
+			std::uint8_t hit = 0; // attack_hit_*
+			std::int32_t damage = 0;
+			bool killed = false;
+		};
+		std::vector<arrow_shot> m_arrow_shots;
+		// Where a flying arrow is now: the ground point under it (its depth tile) and the lifted point it draws at.
+		struct arrow_point
+		{
+			world_point ground{};
+			world_point air{};
+		};
+		[[nodiscard]] static arrow_point arrow_position(const arrow_shot& shot);
+		// A shot the local player predicted on the click, counting down to its release on the player's own clock;
+		// the server's attack_event takes the oldest for its target, so a late answer never reads the next draw.
+		struct predicted_shot
+		{
+			std::uint32_t target_id = 0;
+			double release_in_seconds = 0.0;
+		};
+		std::deque<predicted_shot> m_predicted_shots;
+		// the arrow's art, sharp-enabled; loaded on the first draw, null when the sheet is missing
+		std::unique_ptr<sprite> m_arrow_sprite;
+		bool m_arrow_sprite_tried = false;
+		int m_arrow_drawn_height = 1; // the art's height at arrow_drawn_length_pixels, measured at load
+		// An attack_event delivered by arrow: the shooter draws (started by the caller) and the arrow is queued.
+		// It carries no hit - that is ranged_impact's. No ammunition tells the local shooter so; nothing flies.
+		void begin_arrow_shot(const hb::shared::net::attack_event& event, const hb::shared::game::entity* attacker);
+		// Counts each shot to its release, flies it, and lands it (showing a held impact).
+		void update_arrow_shots(double step_seconds);
+		// The bow is loosed `overshoot_seconds` into this `step_seconds` frame: the release sounds, and a straight
+		// flight to where the target stands now, its clock (and a critical's riding static) already that far in.
+		void release_arrow(arrow_shot& shot, double overshoot_seconds, double step_seconds);
+		// The server applied a shot's hit: shown now if its arrow has landed (or none is drawn), else held for it.
+		void handle_ranged_impact(const hb::shared::net::ranged_impact& impact);
+		// A shot's hit, shown: impact sound and pain, the damage number and flinch, the evade word, a death.
+		void show_arrow_hit(std::uint32_t attacker_id, std::uint32_t target_id, std::uint8_t hit, std::int32_t damage,
+		                    bool killed);
+		// One arrow in the air at its depth slot: resampled sharp to its drawn length, turned to its path.
+		void draw_arrow_shot(renderer& target, const arrow_shot& shot);
+		void load_arrow_sprite();
+		// Seconds until a shot reaches its release point: the local player's from its predicted shot (0 if none),
+		// a remote shooter's from its own animation; 0 once past it or when not shooting.
+		[[nodiscard]] double arrow_release_delay(const hb::shared::net::attack_event& event,
+		                                         const hb::shared::game::entity& shooter);
+		// The release point of a shot the shooter has just started, on its own animation clock.
+		[[nodiscard]] static double own_release_seconds(const hb::shared::game::entity& shooter);
+		// A melee blow's aftermath, at its attack_event: sounds, stagger, impact number, critical static, death.
+		void resolve_melee_event(const hb::shared::net::attack_event& event, hb::shared::game::entity* attacker,
+		                         hb::shared::game::entity* target, remote_entity* attacker_remote,
+		                         remote_entity* target_remote);
+		// A killing blow lands on `target_id`: the dying pose and cry, or the local revive flow.
+		void apply_attack_kill(std::uint32_t target_id);
+#ifdef DEF_CLAUDE_TESTING
+		// Agent journal: an arrow's release or landing with its timing, so a test can check the hit waits for it.
+		void journal_arrow(const arrow_shot& shot, std::string_view event_name);
+#endif
 
 		// What an evaded blow was: attack_event hit attack_hit_evaded, or spell_hit result evaded.
 		enum class evade_source : std::uint8_t

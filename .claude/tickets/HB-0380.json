@@ -1,0 +1,22 @@
+{
+  "id": "HB-0380",
+  "summary": "Bind {arrow_protection_pct} in the Arrow Protection tooltips",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T01:23:08Z",
+  "updated": "2026-10-07T01:23:08Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/status_icon_bar.cpp"
+    ],
+    "tickets": [
+      "HB-0375"
+    ]
+  },
+  "body": "Migration 0016 (HB-0375) gave both Arrow Protection descriptions an `{arrow_protection_pct}` token, as the user allows (\"Placeholders where values may go eventually is fine\"). The client does not bind it yet, so players see the raw token in the spell tooltip and on the status icon.\n\nWhy it is unbound: the status cache blob projects only the elemental (magic) damage-modifier row (`src/shared/net/cache_service.cpp` about 729), and `src/client/status_icon_bar.cpp:323` leaves the arrow token unbound on purpose.\n\nFix: the server projects the arrow (`damage_type` 12) protection percent in the status cache row, and the client binds `{arrow_protection_pct}` in the status tooltip and the spell text, as `{magic_protection_pct}` is bound. This is a client <-> server cache contract change.\n"
+}

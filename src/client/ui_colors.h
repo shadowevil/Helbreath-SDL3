@@ -96,6 +96,10 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_picker_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
 	inline constexpr color chat_picker_scroll_scrubber{232, 196, 122, 204}; // rgba(232,196,122,.80)
 
+	// REMAKE: the scroll_view edge scrim's ink - black fading to clear where a list has more to show (the scroll
+	// view owns its height and maximum alpha; the alpha here is replaced per row).
+	inline constexpr color scroll_edge_scrim{0, 0, 0, 255};
+
 	// REMAKE: the "return to current" pill under a scrolled log - a button, so it carries the kit's normal /
 	// hover / pressed states, hand-drawn rather than kit art (see decisions/ui-palette.md).
 	inline constexpr color chat_pill_fill{10, 8, 6, 107};       // rgba(10,8,6,.42)

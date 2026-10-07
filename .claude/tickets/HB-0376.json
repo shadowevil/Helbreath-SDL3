@@ -1,0 +1,21 @@
+{
+  "id": "HB-0376",
+  "summary": "One bag stack per stackable item id: intake merges into the existing stack, never opens a second",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-06T20:48:58Z",
+  "updated": "2026-10-06T21:17:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0375",
+      "HB-0134"
+    ]
+  },
+  "body": "User, 2026-10-06: \"since stacks can't be split in the inventory we can only have 1 stack of an item i.e. 1 stack of Arrows, 1 stack of HP potions (by item ID not type)\"\n\nThis reverses dev-08's \"buying or picking up more than one stack can hold starts a new stack\".\n\n- A stackable item (max_stack > 1, or -1) exists as at most one bag stack per item_id. Non-stackable items are unaffected.\n- Buy clamps to the room left in that stack. Pickup takes what fits and leaves the rest on the ground. Every other intake path merges into the one stack.\n- The shop stepper caps at min(max_stack, room left).\n- Live data: any character that already holds two stacks of one item_id gets merged (SQL), if the server agent finds any.\n\nRides with HB-0375 on dev-10-bows-and-arrows.\n\n## Done (2026-10-06)\n\nWorld self-test 1555 ok / 0 FAIL, including 25 bag-slot and 16 shop-quantity checks (one stack across buy, buy-back, pickup, a potion case and non-stacking items). User hand-tested: \"Everything checks out\". Live data had no duplicate stacks. The dev grant scripts merge into the held stack.\n"
+}

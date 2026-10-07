@@ -650,6 +650,9 @@ Inbound `0x00BB-0x00BF` + `0x00C6`, outbound `0x00C3-0x00C5`; the spec is `plans
     byte the swing put on the wire, its cast counterpart is `spell_release_sent`'s `safe_attack`, and the pair
     makes the melee/cast divergence provable. The latch (sticky) and the held key (not) are broken out beside it,
     so "why was it unsafe" is one row.
+  - **HB-0378 (2026-10-06) replaced the two values below** with `safe_mode` (the latch) and `force_held` (Ctrl),
+    reported raw on the journal row and the probe, because the wire now carries both bits (`attack_modes`) and
+    `game::may_strike` folds them on both sides. History of the old pair:
   - **Two safe-attack values in one reply** (Ctrl is physical allied combat only, user 2026-09-07): `safe_attack` is
     the MELEE value (the Ctrl+A toggle minus a held Ctrl) so it agrees with `attackable` in the same reply -
     reporting the bare toggle there once made the probe say "on" while a held Ctrl was arming real same-faction PvP
