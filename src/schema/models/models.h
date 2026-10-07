@@ -162,6 +162,14 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
+		// A CHECK the database may still hold and the model no longer declares, by expression or constraint name;
+		// ensure_schema drops it (widening). A changed CHECK is the new one declared plus the old one retired here.
+		table_builder& retire_check(std::string name_or_expression)
+		{
+			m_table.retired_checks.push_back(std::move(name_or_expression));
+			return *this;
+		}
+
 		// A foreign key (ON UPDATE is NO ACTION everywhere). Schemata names it: FK_<table>_<referenced table>_<first
 		// column>, shortened past 64 characters. Its columns must lead a declared index, in order (model_rules).
 		table_builder& references(std::string column, std::string referenced_table,

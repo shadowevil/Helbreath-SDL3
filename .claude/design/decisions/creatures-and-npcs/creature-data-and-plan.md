@@ -55,7 +55,7 @@ only its results cross the wire.
   `chance(p)`; seedable for tests.
 
 **GUID / id ranges (firm).** Disjoint ranges so ids never collide in an interest set: players
-`1+` (volatile per session), creatures `0x10000000+` (the durable `guid`, also the wire/streaming
+`1+` (volatile per session), creatures `0x20000000+` (`creature_guid_base`, `src/server/npc.h`; the durable `guid`, also the wire/streaming
 id), static map objects `0x40000000+`.
 
 **Persistence philosophy (user).** gamedata is a frequently-written **reference / snapshot** -

@@ -82,12 +82,6 @@ namespace hb::client::light_emitters
 			// unbounded on purpose: a bearing has no out-of-range value, and both consumers are wrap-invariant
 			light.cone_facing_degrees = optional_float("cone_facing_degrees", light.cone_facing_degrees);
 			light.cone_softness = std::clamp(optional_float("cone_softness", light.cone_softness), 0.0f, 1.0f);
-			// a coned fitting says so at load: its dark side is easy to mistake for a bug
-			if (light.cone_degrees < cone_degrees_full)
-			{
-				log::info("light emitter {} is CONED: {} degrees facing {}, softness {}", owner_id,
-				          light.cone_degrees, light.cone_facing_degrees, light.cone_softness);
-			}
 			light.halo_radius = std::max(0.0f, optional_float("halo_radius", light.halo_radius));
 			if (node.contains("halo_tint") && !node.at("halo_tint").is_null())
 			{

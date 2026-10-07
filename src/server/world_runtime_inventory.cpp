@@ -186,8 +186,6 @@ namespace hb::server
 		unit.ops.push_back(item_row_update(
 			request.guid, {{"location", static_cast<std::int64_t>(location_equipped)}, {"last_updated", now}}));
 		enqueue_player_unit(session.character_id, std::move(unit));
-		log::info("inventory: character {} equipped item guid {} to slot {}", session.character_id, request.guid,
-		          static_cast<int>(slot));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
 	}
@@ -212,7 +210,6 @@ namespace hb::server
 		unit.ops.push_back(item_row_update(
 			request.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
 		enqueue_player_unit(session.character_id, std::move(unit));
-		log::info("inventory: character {} unequipped item guid {}", session.character_id, request.guid);
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers drop the piece from the player's overlay
 	}
@@ -232,9 +229,11 @@ namespace hb::server
 			return;
 		}
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
-		if (def == nullptr || def->effect_type != trigger_on_use || def->effect_id == item_effect_none)
+		const effect_definition* effect =
+			def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_item_use) : nullptr;
+		if (effect == nullptr)
 		{
-			// not a usable item (no on_use effect): the client should not have offered "use". Ignore silently.
+			// not a usable item (no on_item_use effect): the client should not have offered "use". Ignore silently.
 			return;
 		}
 		// Broken gate, for a future destructible usable item (consumables are indestructible today).
@@ -244,11 +243,10 @@ namespace hb::server
 			return;
 		}
 
-		// Per-effect cooldown, shared by every item running it, on the in-memory millisecond wall clock (not `now`).
+		// Per-KIND cooldown, shared by every item of the kind whatever row configures it (HB-0388 kept the old
+		// "items sharing an effect share the gate"), on the in-memory millisecond wall clock (not `now`).
 		const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
-		const effect_definition* eff = m_items.effect_of(def->effect_id);
-		const int cooldown_ms = eff != nullptr ? eff->cooldown_ms : 0;
-		unix_time::unix_millis& ready_at = session.effect_cooldown_until_ms[def->effect_id];
+		unix_time::unix_millis& ready_at = session.effect_cooldown_until_ms[effect->kind];
 		if (now_ms < ready_at)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::on_cooldown);
@@ -256,51 +254,47 @@ namespace hb::server
 		}
 
 		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		apply_item_effect(session, *def, now);
-		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		apply_item_effect(session, *effect, now);
+		ready_at = now_ms + std::chrono::milliseconds(effect->cooldown_ms);
 		consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
 		send_inventory_snapshot(session);
-		log::info("inventory: character {} used item guid {} (effect {})", session.character_id, request.guid,
-		          def->effect_id);
 	}
 
-	void world_runtime::apply_item_effect(client_session& session, const item_definition& def, double now)
+	void world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now)
 	{
 		namespace game = hb::shared::game;
-		switch (static_cast<game::item_effect>(def.effect_id))
+		switch (static_cast<game::item_effect>(effect.kind))
 		{
 		case game::item_effect::heal:
-			apply_heal_item_effect(session, def, now);
+			apply_heal_item_effect(session, effect, now);
 			break;
 		case game::item_effect::satiate_hunger:
-			apply_satiate_item_effect(session, def);
+			apply_satiate_item_effect(session, effect);
 			break;
+		case game::item_effect::magic_damage_bonus:
+		case game::item_effect::mana_save:
+		case game::item_effect::magic_damage_penalty:
+			break; // on_cast kinds, read by the cast (worn_cast_gear); a use never reaches them
 		case game::item_effect::none:
 		default:
 			break;
 		}
 	}
 
-	void world_runtime::apply_heal_item_effect(client_session& session, const item_definition& def, double now)
+	void world_runtime::apply_heal_item_effect(client_session& session, const effect_definition& effect, double now)
 	{
-		// Heals through the one health path; a roll at full HP still spends the potion (authentic). The log names
-		// what landed, not the roll, so a potion at full HP reads as healing 0 (HB-0136).
-		const int amount = m_roll.range(def.effect_value1, def.effect_value2);
-		const int hp_before = session.current_hp;
+		// Heals through the one health path; a roll at full HP still spends the potion (authentic).
+		const int amount = m_roll.range(effect.value_min, effect.value_max);
 		apply_health_delta(session, amount, health_source{}, nullptr, now);
-		log::info("effect: character {} healed {} of {} rolled -> hp {}/{}", session.character_id,
-		          session.current_hp - hp_before, amount, session.current_hp, session.max_hp);
 	}
 
-	void world_runtime::apply_satiate_item_effect(client_session& session, const item_definition& def)
+	void world_runtime::apply_satiate_item_effect(client_session& session, const effect_definition& effect)
 	{
 		// A roll as a percent of max hunger; eating at full still spends the food.
-		const int percent = m_roll.range(def.effect_value1, def.effect_value2);
+		const int percent = m_roll.range(effect.value_min, effect.value_max);
 		const int gain = std::max(0, static_cast<int>(session.max_hunger * percent / hunger_percent_divisor));
 		session.hunger = std::min(session.max_hunger, session.hunger + gain);
 		send_player_vitals(session);
-		log::info("effect: character {} ate for +{}% ({}) -> hunger {}/{}", session.character_id, percent, gain,
-		          session.hunger, session.max_hunger);
 	}
 
 	void world_runtime::send_player_vitals(client_session& session)

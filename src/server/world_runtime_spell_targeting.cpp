@@ -483,8 +483,10 @@ namespace hb::server
 		}
 
 		// Mana and cooldown are paid ONCE, here (the 1999 MAGIC_NOEFFECT point, spell_system.md 8.4): a
-		// no-target cast still costs, and beats never re-charge (4.4a).
-		session.current_mp = std::max(0, session.current_mp - spell.mana_cost);
+		// no-target cast still costs, and beats never re-charge (4.4a). The worn gear is read once, here, too.
+		const worn_cast_gear gear = worn_cast_gear_of(session.inventory, m_items);
+		session.current_mp = std::max(
+			0, session.current_mp - hb::shared::game::mana_cost_after_save(spell.mana_cost, gear.mana_save_pct));
 		send_player_vitals(session);
 		if (spell.cooldown_ms > 0)
 		{
@@ -500,6 +502,7 @@ namespace hb::server
 		pending.map_id = session.map_id;
 		pending.spell = spell;
 		pending.caster_stats = session.stats;
+		pending.caster_magic_damage_factor = gear.magic_damage_factor;
 		pending.caster_identity = game::identity_of_player(session.entity);
 		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
 		pending.safe_attack = session.cast_safe_attack;

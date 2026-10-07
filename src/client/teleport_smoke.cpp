@@ -11,7 +11,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <exception>
 #include <numeric>
@@ -336,7 +335,6 @@ namespace hb::client
 		}
 		// HB-0355: the first time one object puts exactly these tiles in front - once per (group, tile set), never per
 		// frame; objects that agree share it
-		const auto started = std::chrono::steady_clock::now();
 		front_fields front;
 		front.keys.assign(keys.begin(), keys.end());
 		if (!bake_fields(target, group, front.keys, front.haze, front.glow))
@@ -344,13 +342,6 @@ namespace hb::client
 			return nullptr;
 		}
 		group.fronts.push_back(std::move(front));
-		const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - started;
-		// the cost of a derived bake (ui-kit.md sect. 14), as it happens
-		const std::size_t texels = static_cast<std::size_t>(group.texels_wide) * group.texels_high * fields_per_group;
-		log::info("teleport smoke: front fields for {} of {} tile(s) at ({}, {}) - {} kept for the group; {} texel(s), "
-		          "{:.2f} ms, {} byte(s)",
-		          keys.size(), group.keys.size(), key_x(group.keys.front()), key_y(group.keys.front()),
-		          group.fronts.size(), texels, spent.count(), texels * rgba_channels);
 		return &group.fronts.back();
 	}
 
@@ -431,11 +422,9 @@ namespace hb::client
 			m_motes.clear();
 			return;
 		}
-		const auto started = std::chrono::steady_clock::now();
 		std::vector<std::vector<std::uint32_t>> grouped = group_tiles(tiles);
 		std::vector<field_group> next;
 		next.reserve(grouped.size());
-		rebuild_cost cost{};
 		for (std::vector<std::uint32_t>& keys : grouped)
 		{
 			// an unchanged group keeps its textures; a moved-from one has none, so it cannot match twice
@@ -444,15 +433,12 @@ namespace hb::client
 			if (same != m_groups.end())
 			{
 				next.push_back(std::move(*same));
-				++cost.reused;
 				continue;
 			}
 			field_group group;
 			group.keys = std::move(keys);
 			if (build_fields(target, group))
 			{
-				cost.texels += static_cast<std::size_t>(group.texels_wide) * group.texels_high;
-				++cost.built;
 				next.push_back(std::move(group));
 			}
 		}
@@ -474,12 +460,6 @@ namespace hb::client
 			m_motes[index] = m_motes.back();
 			m_motes.pop_back();
 		}
-
-		const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - started;
-		// the cost of a derived bake, every time (ui-kit.md sect. 14): two fields' texels, wall time, texture bytes
-		log::info("teleport smoke: {} tile(s) in {} group(s) - {} built, {} kept; {} texel(s), {:.2f} ms, {} byte(s)",
-		          tiles.size(), m_groups.size(), cost.built, cost.reused, cost.texels * fields_per_group,
-		          spent.count(), cost.texels * fields_per_group * rgba_channels);
 	}
 
 	bool teleport_smoke::group_in_view(const field_group& group, int origin_x, int origin_y, int view_width,

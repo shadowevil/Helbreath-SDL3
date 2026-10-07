@@ -681,10 +681,6 @@ namespace hb::server::login
 				             "the cache keeps what it had");
 				return;
 			}
-			const std::size_t rebuilt_count = rebuilt.resources.size();
-			const std::size_t statements = rebuilt.statements;
-			const std::size_t localization_rows = rebuilt.localization_rows;
-			const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
 			const std::vector<hb::shared::net::cache_update> refreshed =
 				cache.apply_rebuild_all(std::move(rebuilt), std::string(hb::shared::net::cache_default_locale));
 			for (const hb::shared::net::cache_update& update : refreshed)
@@ -692,9 +688,6 @@ namespace hb::server::login
 				log::info("cache: char-select resource {} re-read from hb_world (hash {:016x}, {} byte(s))",
 				          update.resource, update.server_hash, update.bytes.size());
 			}
-			log::info("cache: char-select sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), "
-			          "{} localization row(s)), {} changed",
-			          rebuilt_count, read_milliseconds, statements, localization_rows, refreshed.size());
 			if (!refreshed.empty())
 			{
 				warn_if_cache_looks_unseeded(cache);

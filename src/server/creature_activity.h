@@ -22,8 +22,8 @@ namespace hb::server
 		// --- rules ---
 		// No target, home, not walking or staggered, no timed status left and no regeneration owed.
 		[[nodiscard]] static bool is_settled(const npc& subject, double now);
-		// Settled and out of every player's range for the whole grace (creatures.sleep_grace_seconds); a summon
-		// never sleeps.
+		// Settled, past its fresh-spawn window (npc::active_until_seconds) and out of every player's range for the
+		// whole grace (creatures.sleep_grace_seconds); a summon never sleeps.
 		[[nodiscard]] static bool may_sleep(const npc& subject, double now, double sleep_grace_seconds);
 		// The wait between two map steps: the cycle shared out over the live maps.
 		[[nodiscard]] static double step_interval_seconds(std::size_t map_count);
@@ -53,8 +53,13 @@ namespace hb::server
 		// --- wake and sleep ---
 		// Marks a player in range now; true when this woke it. A corpse is left alone.
 		bool wake(npc& subject, double now);
+		// A fresh spawn (HB-0390): awake until `until`, a player near or not; true when this woke it. A corpse is
+		// left alone.
+		bool activate(npc& subject, double until);
 		// Takes it off the awake list; the caller saved it first.
 		void put_to_sleep(npc& subject);
+		// The same for a batch, in one pass over the awake list: a closing boot window sleeps thousands on one tick.
+		void put_to_sleep(const std::vector<npc*>& subjects);
 
 		[[nodiscard]] const std::vector<std::uint32_t>& awake() const
 		{
@@ -74,11 +79,6 @@ namespace hb::server
 		void start_cycle(double now);
 		// The map whose step is due, moving the cycle on; nullopt when none is. A late step is not caught up.
 		[[nodiscard]] std::optional<std::int64_t> take_due_map(double now);
-		// True when the step just taken was the last of a cycle.
-		[[nodiscard]] bool cycle_wrapped() const
-		{
-			return m_cycle_next == 0;
-		}
 		// Whether any creature on the map was awake since its last step.
 		[[nodiscard]] bool has_changed(std::int64_t map_id) const;
 		// The creatures awake since the map's last step, handed over and cleared; stamps the map as synced.
@@ -100,6 +100,8 @@ namespace hb::server
 		};
 
 		[[nodiscard]] map_state* state_of(std::int64_t map_id);
+		// Onto the awake list and its map's next save; true when it was asleep.
+		bool join_awake(npc& subject);
 		[[nodiscard]] const map_state* state_of(std::int64_t map_id) const;
 
 		std::vector<map_state> m_maps; // in cycle order

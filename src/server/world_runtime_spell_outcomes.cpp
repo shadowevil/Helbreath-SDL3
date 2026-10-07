@@ -39,9 +39,6 @@ namespace hb::server
 		result.mp = mp;
 		result.max_mp = max_mp;
 		caster.conn.queue_message(result.serialize());
-
-		log::info("scan: player {} ('{}') scanned entity {} ('{}') - hp {}/{}, mp {}/{}", caster.entity.id(),
-		          caster.name, target_id, target_name, hp, max_hp, mp, max_mp);
 	}
 
 	void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_application& application,
@@ -392,9 +389,11 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		const int rolled = resisted ? 0 : roll_outcome_magnitude(outcome, pending.caster_stats);
-		// Order: caster output scale (4.50 item 18) -> splash_pct (user, 2026-09-07) -> graze -> the victim's
-		// protection; splash scales this roll, never re-rolls. Aspects are the resolve-time copy (0112).
-		const double output_scale = catalog_damage_output_scale(m_spells, caster.statuses, spell.aspects);
+		// Order: caster output scale (4.50 item 18, times the worn magic damage bonus/penalty, HB-0388) -> splash_pct
+		// (user, 2026-09-07) -> graze -> the victim's protection; splash scales this roll, never re-rolls. Aspects
+		// are the resolve-time copy (0112).
+		const double output_scale = fold_damage_output_factor(
+			catalog_damage_output_scale(m_spells, caster.statuses, spell.aspects), pending.caster_magic_damage_factor);
 		const int rolled_output = scale_damage_output(rolled, output_scale);
 		const int splashed = application.direct
 			                     ? rolled_output

@@ -46,7 +46,10 @@ operator's view: `.claude/docs/environment.md` sect. 3.
   `activation_view_percent` 150, `respawn_jitter_ms` 3000; `players.arrival_grace_seconds` 10;
   `combat.durability.weapon_wear_per_hit` / `armor_wear_per_hit` 1; `combat.death.revive_hp_fraction` 1.0;
   `experience.creature_defense_softness` 50, `level_up_full_heal` true; `chat.rate_period_seconds` 2, `rate_burst` 3;
-  `sim_report_seconds` 60.
+  `sim_report_seconds` 60 (retired 2026-10-07 with the sim report line).
+- **HB-0390 keys (2026-10-07):** `creatures.spawn_active_seconds` 60 (a fresh spawn stays awake this long unseen;
+  new creatures only) and `creatures.boot_spawn_window_seconds` 60 (every map respawns and every creature is awake
+  for this long after boot; needs a restart). Why: `creature-spawning.md`, the HB-0390 entry.
 - **Three global creature factors** (user, 2026-10-01), 1.0 = as authored: `creatures.damage_factor` multiplies the
   roll at the swing (live); `creatures.health_factor` multiplies the max HP a creature rolls as it spawns (new
   spawns only: a living creature keeps its pool, and a creature's experience follows its effective HP, so a raised

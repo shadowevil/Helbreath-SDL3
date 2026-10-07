@@ -86,7 +86,6 @@ namespace hb::client
 
 		// 96 MiB: about 22 of the 4.4 MB sheets - a large map's whole set plus part of the last one's.
 		static constexpr std::size_t budget_bytes = std::size_t{96} * 1024 * 1024;
-		static constexpr std::size_t bytes_per_kilobyte = 1024;
 
 		// Caller holds m_mutex. Marks the sheet queued and hands it to a worker.
 		void queue_locked(std::size_t index);

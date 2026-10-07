@@ -1812,14 +1812,25 @@ namespace hb::shared::net
 		return presets;
 	}
 
-	std::vector<std::uint8_t> serialize_items_blob(const std::vector<item_cache_row>& rows)
+	std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog)
 	{
 		payload_writer writer; // framing-free (hashed + stored, not a message)
-		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		const std::size_t effect_count = std::min(catalog.effects.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(effect_count));
+		for (std::size_t i = 0; i < effect_count; ++i)
+		{
+			const item_effect_cache_row& row = catalog.effects[i];
+			writer.write_u16(row.id);
+			writer.write_u8(row.kind);
+			writer.write_u8(row.trigger);
+			writer.write_i32(row.value_min);
+			writer.write_i32(row.value_max);
+		}
+		const std::size_t count = std::min(catalog.items.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i)
 		{
-			const item_cache_row& row = rows[i];
+			const item_cache_row& row = catalog.items[i];
 			writer.write_u16(row.id);
 			writer.write_string(row.item_name);
 			writer.write_u16(row.display_id);
@@ -1827,11 +1838,10 @@ namespace hb::shared::net
 			writer.write_u16(row.material_type);
 			writer.write_u16(row.item_type);
 			writer.write_u16(row.item_sub_type);
-			writer.write_u16(row.effect_id);
-			writer.write_u16(row.effect_type);
-			writer.write_i32(row.effect_value1);
-			writer.write_i32(row.effect_value2);
-			writer.write_string(row.effect_name);
+			for (const std::uint16_t effect_id : row.effect_ids)
+			{
+				writer.write_u16(effect_id);
+			}
 			writer.write_u16(static_cast<std::uint16_t>(row.max_stack));
 			writer.write_u16(row.damage_min);
 			writer.write_u16(row.damage_max);
@@ -1845,12 +1855,24 @@ namespace hb::shared::net
 		return writer.take_bytes();
 	}
 
-	std::vector<item_cache_row> parse_items_blob(std::span<const std::uint8_t> bytes)
+	item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes)
 	{
-		std::vector<item_cache_row> rows;
+		item_catalog_cache catalog;
 		payload_reader reader(bytes);
+		const std::size_t effect_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		catalog.effects.reserve(effect_count);
+		for (std::size_t i = 0; i < effect_count; ++i)
+		{
+			item_effect_cache_row row;
+			row.id = reader.read_u16();
+			row.kind = reader.read_u8();
+			row.trigger = reader.read_u8();
+			row.value_min = reader.read_i32();
+			row.value_max = reader.read_i32();
+			catalog.effects.push_back(row);
+		}
 		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
-		rows.reserve(count);
+		catalog.items.reserve(count);
 		for (std::size_t i = 0; i < count; ++i)
 		{
 			item_cache_row row;
@@ -1861,11 +1883,10 @@ namespace hb::shared::net
 			row.material_type = reader.read_u16();
 			row.item_type = reader.read_u16();
 			row.item_sub_type = reader.read_u16();
-			row.effect_id = reader.read_u16();
-			row.effect_type = reader.read_u16();
-			row.effect_value1 = reader.read_i32();
-			row.effect_value2 = reader.read_i32();
-			row.effect_name = reader.read_string();
+			for (std::uint16_t& effect_id : row.effect_ids)
+			{
+				effect_id = reader.read_u16();
+			}
 			row.max_stack = static_cast<std::int16_t>(reader.read_u16());
 			row.damage_min = reader.read_u16();
 			row.damage_max = reader.read_u16();
@@ -1875,13 +1896,13 @@ namespace hb::shared::net
 			row.buy_price = reader.read_i32();
 			row.max_durability = reader.read_u16();
 			row.ammo_type = reader.read_u8();
-			rows.push_back(std::move(row));
+			catalog.items.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
 		{
 			return {}; // corrupt blob -> no item defs (items render as placeholders until the next fetch)
 		}
-		return rows;
+		return catalog;
 	}
 
 	std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows)
@@ -1894,6 +1915,7 @@ namespace hb::shared::net
 			writer.write_u16(rows[i].id);
 			writer.write_u16(rows[i].display_id);
 			writer.write_string(rows[i].internal_name);
+			writer.write_u16(rows[i].walk_ms);
 		}
 		return writer.take_bytes();
 	}
@@ -1910,6 +1932,7 @@ namespace hb::shared::net
 			row.id = reader.read_u16();
 			row.display_id = reader.read_u16();
 			row.internal_name = reader.read_string();
+			row.walk_ms = reader.read_u16();
 			rows.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
@@ -2062,6 +2085,8 @@ namespace hb::shared::net
 			write_magnitude_band(writer, row.tooltip_field_magnitude);
 			writer.write_u16(row.tooltip_field_status_ms);
 			write_magnitude_band(writer, row.tooltip_field_status_tick);
+			writer.write_u16(row.required_item_id);
+			writer.write_u8(row.requires_wand);
 		}
 		return writer.take_bytes();
 	}
@@ -2106,6 +2131,8 @@ namespace hb::shared::net
 			row.tooltip_field_magnitude = read_magnitude_band(reader);
 			row.tooltip_field_status_ms = reader.read_u16();
 			row.tooltip_field_status_tick = read_magnitude_band(reader);
+			row.required_item_id = reader.read_u16();
+			row.requires_wand = reader.read_u8();
 			rows.push_back(std::move(row));
 		}
 		if (!reader.is_valid())

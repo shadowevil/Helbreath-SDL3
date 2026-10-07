@@ -417,8 +417,6 @@ namespace hb::server
 		                   truncated ? std::format(" TRUNCATED at {} cells", max_field_cells)
 		                   : degenerate_aim ? std::string(" (aim is the caster's own tile)")
 		                                    : std::string());
-		log::debug("fields: placed {} for '{}' cast {} by {} at ({},{}) on '{}'{}", field_id, spell.spell_name,
-		           cast_id, caster.entity.id(), aim_x, aim_y, m_maps.label_of(caster.map_id), note);
 		return keep.size();
 	}
 

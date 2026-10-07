@@ -72,8 +72,6 @@ namespace hb::server
 		open.npc_guid = request.npc_guid;
 		open.greeting_id = static_cast<std::uint32_t>(rolled.id);
 		session.conn.queue_message(open.serialize());
-		log::info("npc talk: '{}' opened '{}' (guid {}), greeting '{}'", session.name, target->internal_name,
-		          request.npc_guid, rolled.internal_name);
 	}
 
 	void world_runtime::handle_npc_offering(client_session& session,
@@ -110,8 +108,6 @@ namespace hb::server
 		state.npc_guid = request.npc_guid;
 		state.node_id = session.talk_node_id;
 		session.conn.queue_message(state.serialize());
-		log::info("npc talk: '{}' entered talk node {} on '{}'", session.name, found->talk_node_id,
-		          target->internal_name);
 	}
 
 	// A forged id for another NPC's row finds nothing: only this creature's offerings are searched.
@@ -147,7 +143,6 @@ namespace hb::server
 			follow_talk_branch(session, request.npc_guid, *found);
 			break;
 		case game::talk_action::close:
-			log::info("npc talk: '{}' chose closing '{}'", session.name, found->internal_name);
 			end_npc_interaction(session, true);
 			break;
 		default:
@@ -167,7 +162,6 @@ namespace hb::server
 		state.npc_guid = npc_guid;
 		state.node_id = session.talk_node_id;
 		session.conn.queue_message(state.serialize());
-		log::info("npc talk: '{}' chose '{}' -> node {}", session.name, choice.internal_name, choice.next_node_id);
 	}
 
 	void world_runtime::handle_npc_leave(client_session& session, const hb::shared::net::npc_leave_request& request)
@@ -190,7 +184,6 @@ namespace hb::server
 			end.npc_guid = session.talk_npc_guid;
 			session.conn.queue_message(end.serialize());
 		}
-		log::info("npc talk: '{}' ended conversation with guid {}", session.name, session.talk_npc_guid);
 		session.talk_npc_guid = 0;
 		session.talk_node_id = 0;
 		session.shop_id = 0; // an open shop lives inside the interaction; ending it closes the shop too
@@ -336,8 +329,6 @@ namespace hb::server
 		open.object_id = request.object_id;
 		open.dialog_kind = static_cast<std::uint8_t>(*definition->dialog);
 		session.conn.queue_message(open.serialize());
-		log::info("object use: '{}' opened dialog {} on object {} (type {}) at ({},{})", session.name,
-		          static_cast<int>(open.dialog_kind), request.object_id, object->gameobject_id, object->x, object->y);
 	}
 
 	void world_runtime::handle_object_dialog_close(client_session& session,
@@ -363,8 +354,6 @@ namespace hb::server
 			end.reason = static_cast<std::uint8_t>(reason);
 			session.conn.queue_message(end.serialize());
 		}
-		log::info("object use: '{}' window on object {} ended (reason {})", session.name, session.dialog_object_id,
-		          static_cast<int>(reason));
 		session.dialog_object_id = 0;
 	}
 

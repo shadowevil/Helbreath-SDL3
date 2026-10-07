@@ -5,6 +5,7 @@
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button (the Level-Up footer button)
 #include "item_catalog.h"
+#include "item_text.h" // display_name: the name a slot row reports
 #include "item_ui_constants.h" // doll_anchor_offset - the on-doll overlay anchors, shared with the portrait
 #include "lang.h"
 #include "panel.h" // draw_outline (the 1px box border)
@@ -14,10 +15,6 @@
 
 #include "shared/game/item.h"
 #include "shared/util/units.h"
-
-#ifdef DEF_CLAUDE_TESTING
-#include "shop_dialog.h" // item_display_name: the name a slot row reports
-#endif
 
 #include <algorithm>
 #include <array>
@@ -967,7 +964,9 @@ namespace hb::client
 			const slot_rect& cell = m_slot_rects[i];
 			const panel_item* worn = equipped_in(cell.equip_position);
 			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
-			                 worn != nullptr ? item_display_name(ctx, *worn) : std::string{}, cell.area,
+			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name, worn->item_id)
+			                                 : std::string{},
+			                 cell.area,
 			                 std::string(lang::get(slot_lang_id(worn != nullptr ? worn->equip_position
 			                                                                    : cell.equip_position))),
 			                 worn != nullptr);

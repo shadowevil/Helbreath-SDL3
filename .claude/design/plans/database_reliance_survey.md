@@ -50,7 +50,7 @@ it carries dev values (mp regen 9999 per second, `inventory_item_max` 1000 vs de
 | `assets_dir` | 56 | per deploy | no | - | stay | filesystem path |
 | `password_pepper`, `max_connections` (login) | loginserver.json | never | no | - | stay | secret and process limit; never in a content table |
 | `chat_log` (enabled, directory, retention, compress) | 142-146 | rarely | no | - | stay | operational, file output |
-| `sim_report_seconds` | 634 | debugging | no | - | stay | diagnostics |
+| `sim_report_seconds` | 634 | debugging | no | - | retired 2026-10-07 | diagnostics |
 | `combat.hand` damage, `crit_attack_range`, `attack_swing_ms`, flat bonuses, `corpse_linger_seconds` | 61-66 | often in design | yes | medium / sql + server | move | pure balance numbers |
 | `combat.max_hp/max_mp/max_sp` weight maps, `hunger_max` | 68-71 | often early | yes (child rows: pool, stat, weight) | medium / sql + server | move | balance; maps need rows not a column |
 | `combat.stamina` (run cost, hunger drain, regen pause) | 74-78 | sometimes | yes | small / with above | move | economy dials, already "data-driven so it retunes without a rebuild" (`decisions/server-tuning.md`) |

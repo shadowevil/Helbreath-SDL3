@@ -656,6 +656,12 @@ namespace hb::server
 			// First requirement that is neither INT nor level (legacy world 0096; plans/spells.md 4.50 item 8).
 			// 0 = no requirement, exactly what all shipped rows mean.
 			spell.required_spirit = static_cast<int>(spell_columns.integer(record, "required_spirit"));
+			// NULL = no item (keyed to items, like gameobject_use_rules.required_item_id); HB-0388.
+			if (const auto item_column = spell_columns.find("required_item_id");
+			    item_column.has_value() && !record.is_null(*item_column))
+			{
+				spell.required_item_id = static_cast<int>(spell_columns.integer(record, "required_item_id"));
+			}
 			spell.mana_cost = static_cast<int>(spell_columns.integer(record, "mana_cost"));
 			spell.circle = static_cast<int>(spell_columns.integer(record, "circle"));
 			spell.learnable = spell_columns.integer(record, "learnable") != 0;
@@ -697,6 +703,7 @@ namespace hb::server
 			spell.can_target_self = spell_columns.integer(record, "can_target_self") != 0;
 			spell.can_target_friendly = spell_columns.integer(record, "can_target_friendly") != 0;
 			spell.can_target_enemy = spell_columns.integer(record, "can_target_enemy") != 0;
+			// 1999's hand rule (Game.cpp:17586), live since HB-0388: world_runtime::hands_free_for_casting.
 			spell.requires_wand = spell_columns.integer(record, "requires_wand") != 0;
 			// legacy world 0081: 0 (REFUSED) is the column's default and the safe direction.
 			spell.castable_in_no_damage_zone = spell_columns.integer(record, "castable_in_no_damage_zone") != 0;

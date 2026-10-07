@@ -238,9 +238,6 @@ namespace hb::client
 			destination.advance = source.xadvance / device_scale;
 		}
 		commit_line_metrics(ascent, descent, line_gap, font_scale, device_scale);
-
-		log::debug("icon font baked: {} at {}px logical ({} glyph(s), {}x{} atlas, x{} scale)", m_ttf_label,
-		           pixel_height, m_sparse_codepoints.size(), atlas_side, atlas_side, device_scale);
 	}
 
 	void font::bake_emoji(renderer& target, float pixel_height, float device_scale)
@@ -398,10 +395,6 @@ namespace hb::client
 			destination.advance = entry.advance / device_scale;
 		}
 		commit_line_metrics(ascent, descent, line_gap, font_scale, device_scale);
-
-		log::debug("emoji font baked: {} at {}px logical ({} glyph(s), {}x{} colour atlas, x{} scale)",
-		           m_ttf_label, pixel_height, m_sparse_codepoints.size(), atlas_side, atlas_side,
-		           device_scale);
 	}
 
 	void font::bake_truetype(renderer& target, float pixel_height, float device_scale)
@@ -452,9 +445,6 @@ namespace hb::client
 			destination.advance = source.xadvance / device_scale;
 		}
 		commit_line_metrics(ascent, descent, line_gap, font_scale, device_scale);
-
-		log::debug("font baked: {} at {}px logical (x{} scale, line height {})",
-		           m_ttf_label, pixel_height, device_scale, m_line_height);
 	}
 
 	float font::run_font_to_window(const renderer& target, float scale) const

@@ -81,6 +81,25 @@ occupied tile walks adjacent via the partial path).
   last step; the sleep save and the map step share one gate, so an unchanged creature is written once.
   Respawn timers and corpse reaping run on their own clock. Summons are always awake and follow their owner
   across maps. Measured idle sim tick: Debug 5.3 ms -> 0.05 ms, Release 0.65 ms -> 0.006 ms.
+- **Respawn is map-gated; fresh and boot creatures get an active window (user design, 2026-10-07, HB-0390).**
+  User: "Spawns should work map wide if a player is in the map. Movement/frozen should happen only if seen or
+  loaded by a player. So when the mob spawns, it should be active for the 60s window or kept active if in view."
+  And: "On bootup - all maps should be active for 60s to spawn creatures" ... "Then fallback to their frozen state".
+  Why, in the user's words: "the idea behind this is to prime the servers on cold boot ... then drop back down to
+  per player active map... then drop down to only "update" entities where a player might see them (30 tile range)
+  so we aren't updating entities that no one cares about. However, we still want that 60s before frozen window to
+  allow them to naturally move ... Once spawned, they should have 60s to move about." So "seen" is the 30-tile range.
+  - A spawn refills only while an entered player is on its map, anywhere on the map; on an empty map no countdown
+    starts and a running one keeps its time. This replaces "respawn runs on its own clock" above.
+  - A respawned creature is awake for `creatures.spawn_active_seconds` (60) whether seen or not, then sleeps by the
+    rule above (no player within 30 tiles for `sleep_grace_seconds`). Before this a creature born more than 30 tiles
+    from every player stood frozen on its birth tile, which read as "not spawning".
+  - For `creatures.boot_spawn_window_seconds` (60) after boot every map respawns and every creature is awake; when
+    the window closes, unseen ones on empty maps sleep, with no window of their own past it.
+  - Measured 2026-10-07: 255 spawns on 61 maps, about 20 creatures each at `respawn_delay_ms` 2000 + 0-3 s jitter,
+    so an emptied spawn of 20 refills in about 50-110 s; `creatures.respawn_rate_factor` tunes that rate.
+  - "Seen" is the 30-tile activation range, and the 60 s sleep grace stays (user, 2026-10-07). Self-test:
+    `world_runtime::self_test_map_respawn`. Map-bound "random spawns" (town critters) are HB-0391.
 
 **A boot spawns every saved creature again (user, 2026-10-01, HB-0268).** User: "On server restarts the spawn point
 should be randomly generated again when placing each creature, basically a fake 'spawn' unless that is not

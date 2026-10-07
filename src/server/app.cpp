@@ -305,6 +305,11 @@ namespace hb::server
 			// The gate refused the right casts but named the wrong stat: Resurrection (INT 100/SPI 200) told an
 			// INT-200 character their intelligence was insufficient (found 2026-09-09; decisions/world-self-test.md).
 			check(world_runtime::self_test_stat_gate_notice(), "spell cast stat gate notices and their order");
+			// HB-0388: worn mana save, the damage bonus, the hand rule and the item gate - pure, then on the world.
+			check(world_runtime::self_test_cast_gear(), "cast gear: mana save, damage bonus, hand rule and item gate");
+			check(world_runtime::self_test_gear_casts(world, maps),
+			      "gear casts: the item gate at arm, release and resolve, the save paid, the hand rule, the bonus on a "
+			      "hit and a potion through its slot");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
 			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and
@@ -352,6 +357,10 @@ namespace hb::server
 			check(hb::shared::net::cache_service::self_test_spell_tooltip_projection(),
 			      "spell tooltip projection, the field payload hop and the blob round trip");
 			check(item_service::self_test_unresolved_effects(), "item effect references: 0, known, unknown and negative ids");
+			// HB-0388: the wands share a name per family, so text binds to every item carrying it; effects live in
+			// four slots, and a use reads the first on_item_use row.
+			check(item_service::self_test_shared_name_text(), "item text binds to every item sharing its name");
+			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
@@ -414,6 +423,14 @@ namespace hb::server
 			      "shop sell: every refusal sends its notice (or closes a stale shop) and nothing is sold");
 			check(world_runtime::self_test_spawn_tile_pick(world, maps),
 			      "spawn tile pick: a walled rectangle still yields its one usable tile, a full one yields none");
+			check(world_runtime::self_test_random_spawns(world, maps),
+			      "random spawns: weights, town singles, followers, the cap, the distance rule, the gates, never stored");
+			check(world_runtime::self_test_random_tether(world, maps),
+			      "random tether: chase inside chase_distance, drop past it and wander on, -1 never drops, fixed unchanged");
+			check(world_runtime::self_test_creature_cadence(world, maps),
+			      "creature cadence: jitter, tick rounding, one action per beat, troll and wyvern beats, walk_ms");
+			check(world_runtime::self_test_map_respawn(world, maps),
+			      "map respawn: a player's map respawns, an empty one does not, the boot window, the fresh-spawn window");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
 			      "preload: a character still in the world is refused as already_in_game");
 			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
@@ -556,10 +573,9 @@ namespace hb::server
 		// has moved since, so an edit landing between the two is picked up by the first check, never missed. The
 		// object catalog loads with the maps, so this comes first.
 		content_fingerprints loaded_at{};
-		std::size_t fingerprint_statements = 0;
 		for (const content_group group : all_content_groups)
 		{
-			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, fingerprint_statements);
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group);
 		}
 
 		// Load the active maps the world admits players to, and confirm the starting map's

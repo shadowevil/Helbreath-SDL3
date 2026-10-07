@@ -269,14 +269,6 @@ namespace hb::client
 			bool shaded = false;
 		};
 
-		// The cost of one rebuild, logged at info (the derived-bake rule, ui-kit.md sect. 14).
-		struct rebuild_cost
-		{
-			std::size_t built = 0;
-			std::size_t reused = 0;
-			std::size_t texels = 0;
-		};
-
 		// the fields' resolution: smooth functions sampled LINEAR, so a few texels per tile are plenty
 		static constexpr int texels_per_tile = 8;
 		static constexpr int texel_pixels = hb::shared::game::tile_pixels / texels_per_tile;
@@ -284,7 +276,6 @@ namespace hb::client
 		static constexpr double texel_centre = 0.5;   // a texel's sample point in texel units
 		static constexpr double unit_midpoint = 0.5;  // random_unit's and a sine wave's 0..1 midpoint
 		static constexpr int rgba_channels = 4;
-		static constexpr std::size_t fields_per_group = 2; // a haze and a glow
 		// HB-0355: the most front-field pairs a group keeps; a view with more distinct objects over one group starts
 		// the cache again rather than growing without bound
 		static constexpr std::size_t max_fronts = 8;

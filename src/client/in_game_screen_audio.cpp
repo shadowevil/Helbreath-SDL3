@@ -168,14 +168,7 @@ namespace hb::client
 		double voice_seconds = 0.0;
 		if (with_sounds)
 		{
-			// Frames of the target's own hit action, over the duration this instance plays.
-			const std::uint8_t hit_action = target_is_creature ? static_cast<std::uint8_t>(game::creature_action::hit)
-			                                                   : static_cast<std::uint8_t>(game::entity_action::hit);
-			const std::size_t nominal_frames =
-				target_is_creature
-					? game::creature_action_timings[static_cast<std::size_t>(game::creature_action::hit)].frames_per_direction
-					: game::timing_of(game::entity_action::hit).frames_per_direction;
-			const double frame_seconds = target.action_duration(hit_action) / static_cast<double>(nominal_frames);
+			const double frame_seconds = recoil_frame_seconds(target, target_is_creature);
 			thud_seconds = recoil_thud_frame * frame_seconds;
 			voice_seconds = recoil_voice_frame * frame_seconds;
 			m_pending_hit_sounds.push_back(pending_hit_sounds{target_id, thud_seconds, voice_seconds, false});
@@ -190,6 +183,18 @@ namespace hb::client
 				.add("voice_ms", voice_seconds * units::milliseconds_per_second);
 		});
 #endif
+	}
+
+	double in_game_screen::recoil_frame_seconds(const game::entity& target, bool target_is_creature)
+	{
+		// frames of the target's own hit action, over the duration this instance plays
+		const std::uint8_t hit_action = target_is_creature ? static_cast<std::uint8_t>(game::creature_action::hit)
+		                                                   : static_cast<std::uint8_t>(game::entity_action::hit);
+		const std::size_t nominal_frames =
+			target_is_creature
+				? game::creature_action_timings[static_cast<std::size_t>(game::creature_action::hit)].frames_per_direction
+				: game::timing_of(game::entity_action::hit).frames_per_direction;
+		return target.action_duration(hit_action) / static_cast<double>(nominal_frames);
 	}
 
 	void in_game_screen::update_recoil_sounds(double step_seconds)

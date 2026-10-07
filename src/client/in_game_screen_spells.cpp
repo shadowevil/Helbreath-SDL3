@@ -187,6 +187,10 @@ namespace hb::client
 			disarm_spell();
 			break;
 		case hb::shared::net::notice_code::status_forbids:
+		case hb::shared::net::notice_code::item_required:
+		case hb::shared::net::notice_code::hands_not_free:
+			// item_required / hands_not_free (HB-0388): a gated spell refused at arm, release or resolve (the last
+			// also brings spell_cast_cancelled). Only hands_not_free is cast-only; all take the arm-aware refusal.
 			apply_status_refusal();
 			break;
 		default:
@@ -213,7 +217,7 @@ namespace hb::client
 
 	void in_game_screen::apply_status_refusal()
 	{
-		// With nothing armed it was an attack or a pickup, and the notice is all there is.
+		// With nothing armed it was an attack, a pickup or an object use, and the notice is all there is.
 		if (m_cast_arm == spell_arm_state::armed)
 		{
 			disarm_spell();
@@ -354,6 +358,12 @@ namespace hb::client
 		announce_cast_name(begin.caster_id, begin.spell_id);
 		if (begin.caster_id == m_player.id())
 		{
+			// Casting draws the weapon (HB-0389): 1999 UseMagic asked for combat mode as the cast began, after its
+			// own checks; the server's begin is that moment. The stance swap leaves the charge pose and arm alone.
+			if (!m_player.is_combat_stance())
+			{
+				request_stance_change(true);
+			}
 			// Our own cast: the pose, circle, voice and root all start here, paced to the server's cast_ms.
 			if (charge_seconds <= 0.0)
 			{

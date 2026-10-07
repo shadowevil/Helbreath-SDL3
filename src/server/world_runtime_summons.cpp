@@ -153,8 +153,6 @@ namespace hb::server
 			take_target(summon, target_id);
 			summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
 			summon.next_inherit_time = now + floor_seconds;
-			log::debug("summon {} inherited target {} from character {} ({})", summon.entity.id(), target_id,
-			           owner.character_id, defensive ? "defending" : "attacking");
 		}
 	}
 
@@ -224,8 +222,6 @@ namespace hb::server
 			summon.path_index = 0;
 			summon.next_step_time = now;
 			summon.next_decision_time = std::max(summon.next_decision_time, now + npc_decision_interval_seconds);
-			log::debug("summon {} yielded tile ({},{}) to its summoner (character {}) -> ({},{})",
-			           summon.entity.id(), x, y, owner.character_id, best_x, best_y);
 		}
 	}
 
@@ -403,8 +399,6 @@ namespace hb::server
 				           m_maps.label_of(summon->map_id), m_maps.label_of(owner.map_id));
 				continue;
 			}
-			log::debug("summon {} follows character {} from '{}' to '{}' ({},{})", id, owner.character_id,
-			           m_maps.label_of(summon->map_id), m_maps.label_of(owner.map_id), x, y);
 			move_summon_to_owner(m_activity, *summon, owner.map_id, x, y, now);
 			sync_tile(*summon);
 			// Every observer is reconciled: gone from the map it left, appearing on this one.

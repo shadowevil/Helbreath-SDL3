@@ -182,8 +182,6 @@ namespace hb::server
 			                           "Most players in the world at once; a full world refuses new entries only."));
 			keys.push_back(text_key("assets_dir", ".", reload_class::restart,
 			                        "Where db/ and maps/ are read from; . is the server's own folder."));
-			keys.push_back(number_key("sim_report_seconds", world_config{}.sim_report_seconds, 0.0, one_day_seconds,
-			                          reload_class::live, "Seconds between sim report log lines; 0 turns the line off."));
 
 			config::append_database_keys(keys, hb::shared::channel());
 #ifdef DEF_CLAUDE_TESTING
@@ -478,6 +476,28 @@ namespace hb::server
 			                                   one_hour_ms, reload_class::new_only,
 			                                   "A roll of 0 to this is added to every spawn's own respawn delay.", "ms"),
 			                       "respawn countdowns started after the change"));
+			keys.push_back(for_new(integer_key("creatures.action_jitter_ms", creatures.action_jitter_ms, 0.0, one_hour_ms,
+			                                   reload_class::new_only,
+			                                   "Each creature adds a roll of 0 to this (less 1) to its move and attack "
+			                                   "times, once, as it spawns (1999: 300).",
+			                                   "ms"),
+			                       "creatures spawned after the change"));
+			keys.push_back(integer_key("creatures.action_tick_ms", creatures.action_tick_ms, 0.0, one_hour_ms,
+			                           reload_class::live,
+			                           "A creature's step and swing times round up past a whole multiple of this, as "
+			                           "1999's 300 ms server timer did; 0 = no rounding.",
+			                           "ms"));
+			keys.push_back(for_new(number_key("creatures.spawn_active_seconds", creatures.spawn_active_seconds, 0.0,
+			                                  one_hour_seconds, reload_class::new_only,
+			                                  "How long a freshly spawned creature moves about with no player in "
+			                                  "range before it freezes.",
+			                                  "seconds"),
+			                       "creatures spawned after the change"));
+			keys.push_back(number_key("creatures.boot_spawn_window_seconds", creatures.boot_spawn_window_seconds, 0.0,
+			                          one_hour_seconds, reload_class::restart,
+			                          "How long after boot every map respawns its creatures, a player on it or not; "
+			                          "after it only a map with a player respawns.",
+			                          "seconds"));
 			keys.push_back(number_key("creatures.damage_factor", creatures.damage_factor, 0.0, factor_high,
 			                          reload_class::live,
 			                          "Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = "
@@ -674,6 +694,11 @@ namespace hb::server
 		tuning.sleep_grace_seconds = creatures.value("sleep_grace_seconds", tuning.sleep_grace_seconds);
 		tuning.activation_view_percent = creatures.value("activation_view_percent", tuning.activation_view_percent);
 		tuning.respawn_jitter_ms = creatures.value("respawn_jitter_ms", tuning.respawn_jitter_ms);
+		tuning.action_jitter_ms = creatures.value("action_jitter_ms", tuning.action_jitter_ms);
+		tuning.action_tick_ms = creatures.value("action_tick_ms", tuning.action_tick_ms);
+		tuning.spawn_active_seconds = creatures.value("spawn_active_seconds", tuning.spawn_active_seconds);
+		tuning.boot_spawn_window_seconds =
+			creatures.value("boot_spawn_window_seconds", tuning.boot_spawn_window_seconds);
 		tuning.damage_factor = creatures.value("damage_factor", tuning.damage_factor);
 		tuning.health_factor = creatures.value("health_factor", tuning.health_factor);
 		tuning.respawn_rate_factor = creatures.value("respawn_rate_factor", tuning.respawn_rate_factor);
@@ -692,7 +717,6 @@ namespace hb::server
 		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
 
 		built.max_players = document.value("max_players", built.max_players);
-		built.sim_report_seconds = document.value("sim_report_seconds", built.sim_report_seconds);
 		return built;
 	}
 
@@ -884,8 +908,7 @@ namespace hb::server
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
 			       left.players == right.players && left.chat == right.chat && left.shop == right.shop &&
-			       left.max_players == right.max_players &&
-			       left.sim_report_seconds == right.sim_report_seconds;
+			       left.max_players == right.max_players;
 		}
 
 		// The log lines written while a check runs, in order (log::set_observer).

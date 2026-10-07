@@ -550,7 +550,7 @@ def entry_milestones(events):
 # Log lines worth keeping per entry, by log.
 entry_log_needles = {
 	"login": ("client connected (", "enter-game granted", "enter-game"),
-	"world": ("preload reserved", "client connected (", "player entered:", "move ok:"),
+	"world": ("preload reserved", "client connected (", "player entered:"),
 	"client": ("entered world", "map load timing", "tile atlas", "minimap:", "[WARN", "[ERROR"),
 }
 

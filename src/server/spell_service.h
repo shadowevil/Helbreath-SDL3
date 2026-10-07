@@ -226,10 +226,12 @@ namespace hb::server
 
 		int required_int = 0;       // INT gates LEARNING; this is the cast-time backstop
 		int required_level = 0;
-		// First requirement beyond INT and level (legacy world 0096; spells.md 4.50 item 8), 0 = none. Not on the
-		// spell cache row yet: a known gap needing a client wire change.
+		// First requirement beyond INT and level (legacy world 0096; spells.md 4.50 item 8), 0 = none.
 		int required_spirit = 0;
-		int mana_cost = 0;
+		// The item that must be EQUIPPED to cast it (spells.required_item_id, keyed to items; HB-0388), nullopt =
+		// none. Enforced at arm, release and resolve.
+		std::optional<int> required_item_id;
+		int mana_cost = 0;           // before the caster's worn mana save (shared/game/caster_gear.h)
 		int circle = 0;
 		bool learnable = true;
 		bool buyable = false;
@@ -266,6 +268,7 @@ namespace hb::server
 		bool can_target_self = false;
 		bool can_target_friendly = false;
 		bool can_target_enemy = true;
+		// Cast only with empty hands or a wand in the weapon hand (1999 Game.cpp:17586; HB-0388).
 		bool requires_wand = true;
 		// Is this spell allowed in a no-damage zone, whatever its outcomes (legacy world 0081; spells.md 4.57/4.57a)?
 		// Defaults false, so a spell built in memory refuses rather than admits.

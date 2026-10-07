@@ -175,8 +175,6 @@ namespace hb::server
 		}
 		// The set is updated before the re-stream (stream_to reads it); apply and expiry share this one path.
 		restream_subject(object_id);
-		log::debug("invisibility: entity {} is now {} to its enemies", object_id,
-		           now_concealed ? "HIDDEN" : "visible");
 	}
 
 	void world_runtime::restream_subject(std::uint32_t subject_id)

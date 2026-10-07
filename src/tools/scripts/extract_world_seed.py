@@ -192,7 +192,9 @@ TABLE_ORDER = [
     "map_teleports",
     "creatures",
     "creature_spawns",
-    "creature_spawn_members",
+    # HB-0391: a map's random-spawn rule before its weighted members (members key on the rule's map_id).
+    "map_random_spawn_rules",
+    "map_random_spawn_members",
     "npc_greetings",
     "npc_talk_nodes",
     "npc_talk_choices",

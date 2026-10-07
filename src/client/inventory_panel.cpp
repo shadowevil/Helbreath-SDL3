@@ -14,7 +14,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -49,16 +51,24 @@ namespace hb::client
 		// resolved every render, so a live cache push re-localizes the next frame
 		namespace loc = hb::shared::game::localization;
 		const content_localization& strings = ctx.content.localization();
-		const std::string display_name = strings.resolve(loc::ns_item, item.name, loc::field_name, item.name);
+		const std::string display_name = item_text::display_name(ctx.content, item.name, item.item_id);
 		const std::string display_desc =
 			strings.resolve(loc::ns_item, item.name, loc::field_description, item.description);
-		const std::string effect_template =
-			item.effect_name.empty()
-				? std::string{}
-				: strings.resolve(loc::ns_effect, item.effect_name, loc::field_description, std::string_view{});
-		// "<trigger>: <description>" from the cached template, else the raw effect name
-		const std::string effect_str = item_text::effect_use_line(item.effect_type, item.effect_name, effect_template,
-		                                                          item.effect_value1, item.effect_value2);
+		// one "<trigger>: <description>" line per filled effect slot, in slot order (HB-0388); a penalty reads red
+		std::vector<effect_row> effect_lines;
+		for (const std::uint16_t effect_id : item.effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				effect_id != hb::shared::game::no_item_effect ? ctx.content.item_effect_of(effect_id) : nullptr;
+			if (effect == nullptr)
+			{
+				continue;
+			}
+			if (std::string line = item_text::effect_line(ctx.content, *effect); !line.empty())
+			{
+				effect_lines.push_back(effect_row{std::move(line), item_text::effect_is_penalty(effect->kind)});
+			}
+		}
 		// the weapon-damage / armor-defense lines (empty for the wrong item type); shown in the stat section
 		const std::string damage_str = item_text::damage_line(item.damage_min, item.damage_max);
 		const std::string defense_str = item_text::defense_line(item.defense);
@@ -96,7 +106,7 @@ namespace hb::client
 		const bool has_defense = !defense_str.empty();
 		const bool has_durability = !durability_str.empty();
 		const bool has_gender = !gender_str.empty();
-		const bool has_effect = !effect_str.empty();
+		const bool has_effect = !effect_lines.empty();
 		const bool has_stats =
 			has_stat_row || has_equip || has_damage || has_defense || has_durability || has_gender || has_effect;
 		const bool has_desc = !lines.empty();
@@ -117,7 +127,12 @@ namespace hb::client
 			stat_row_w = type_line_w + tooltip_style::stat_gap + material_w;
 		}
 		const int equip_w = tooltip_style::scaled_width(stat_font, equip_str, tooltip_style::item_stat_scale);
-		const int effect_w = tooltip_style::scaled_width(stat_font, effect_str, tooltip_style::item_stat_scale);
+		int effect_w = 0;
+		for (const effect_row& line : effect_lines)
+		{
+			effect_w =
+				std::max(effect_w, tooltip_style::scaled_width(stat_font, line.text, tooltip_style::item_stat_scale));
+		}
 		const int damage_w = tooltip_style::scaled_width(stat_font, damage_str, tooltip_style::item_stat_scale);
 		const int defense_w = tooltip_style::scaled_width(stat_font, defense_str, tooltip_style::item_stat_scale);
 		const int durability_w = tooltip_style::scaled_width(stat_font, durability_str, tooltip_style::item_stat_scale);
@@ -145,7 +160,7 @@ namespace hb::client
 		{
 			box_h += (has_name ? tooltip_style::section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
 			         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_durability ? stat_h : 0) +
-			         (has_gender ? stat_h : 0) + (has_effect ? stat_h : 0);
+			         (has_gender ? stat_h : 0) + static_cast<int>(effect_lines.size()) * stat_h;
 		}
 		if (has_desc)
 		{
@@ -222,9 +237,10 @@ namespace hb::client
 				draw_stat_line(target, stat_font, gender_str, text_x, y, stat_h,
 				               blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
 			}
-			if (has_effect)
+			for (const effect_row& line : effect_lines)
 			{
-				draw_stat_line(target, stat_font, effect_str, text_x, y, stat_h, tooltip_style::effect_color);
+				draw_stat_line(target, stat_font, line.text, text_x, y, stat_h,
+				               line.penalty ? ui_colors::requirement_unmet : tooltip_style::effect_color);
 			}
 		}
 		if (has_desc)

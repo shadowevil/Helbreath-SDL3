@@ -13,6 +13,7 @@
 #include "world_config.h"
 
 #include "shared/db/database.h"
+#include "shared/game/caster_gear.h"
 #include "shared/game/damage.h"
 #include "shared/game/direction.h"
 #include "shared/game/item.h"
@@ -144,13 +145,13 @@ namespace hb::server
 	private:
 		// --- tick / loop timing tunables ---
 		static constexpr std::chrono::milliseconds tick_interval{50};        // simulation cadence (~20 TPS)
+		static constexpr double tick_interval_seconds = std::chrono::duration<double>(tick_interval).count();
 		static constexpr std::chrono::milliseconds network_poll_interval{2}; // IO polled far faster than the sim ticks
 		static constexpr int max_accepts_per_tick = 8;           // new game connections accepted per tick
 		// A login link must say interserver_hello within the window a whole inter-server request gets.
 		static constexpr double peer_hello_deadline_seconds = hb::shared::net::interserver_request_timeout_seconds;
 		static constexpr double max_advance_step_seconds = 1.0;  // clamp on one sim step's delta after a stall/break
 		static constexpr double world_save_interval_seconds = 240.0; // periodic flush of every live player
-		static constexpr double default_sim_report_interval_seconds = 60.0; // one sim cost line a minute
 		// A tick this far behind its own clock logs a hitch (see decisions/server-tuning.md).
 		static constexpr double loop_hitch_warn_seconds = hb::shared::net::loop_hitch_warn_seconds;
 		// How often worn durability is queued (db_off_tick P3: a dirty-item snapshot, not a write per hit); a save
@@ -161,8 +162,6 @@ namespace hb::server
 		static constexpr std::string_view unit_creature_save = "world save creatures";
 		static constexpr std::string_view unit_creature_map_save = "creature map save";
 		static constexpr std::string_view unit_creature_sleep_save = "creature sleep save";
-		// How many creature ids a sleep save's debug line names before it counts the rest: one line stays readable.
-		static constexpr std::size_t sleep_save_log_id_limit = 16;
 		static constexpr std::string_view unit_creature_respawn = "creature respawn";
 		static constexpr std::string_view spawned_creatures_table = "spawned_creatures";
 		static constexpr std::string_view unit_creature_reap = "creature reap";
@@ -222,6 +221,7 @@ namespace hb::server
 		{
 			creature,            // the creature's own travel from its point of contact (user, 2026-10-01, HB-0273)
 			creature_and_target, // a pet leashed to its present summoner: the pet and its target both stay inside
+			target,              // a random spawn's tether: only how far its target stands from it (HB-0393)
 		};
 		static constexpr int npc_wander_goal_attempts = 8;      // tries to find a passable wander tile before idling
 		// Nodes a creature's path search may expand toward a goal its map's regions say cannot be reached: enough
@@ -229,6 +229,10 @@ namespace hb::server
 		static constexpr int unreachable_goal_node_budget = 2000;
 		static constexpr int creature_spawn_tile_attempts = 12; // tries to place a fresh spawn before the anchor
 		static constexpr int npc_spawn_search_radius = 4;       // search radius if the anchor rect is blocked
+		// 1999's random placement (Game.cpp:26959) tried 31 tiles, then skipped the round.
+		static constexpr int random_spawn_tile_attempts = 31;
+		// Followers stand beside their leader, one ring further out when the first is full.
+		static constexpr int random_follower_reach_tiles = 2;
 		// Ring-search radius shared by every player-placement path (world entry, warp, teleport, revive,
 		// recall) (see decisions/server-tuning.md).
 		static constexpr int tile_recovery_radius_tiles = 30;
@@ -314,8 +318,6 @@ namespace hb::server
 		static constexpr auto equip_two_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::two_hand);
 		static constexpr auto equip_left_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::left_hand);
 		static constexpr auto equip_right_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::right_hand);
-		static constexpr auto trigger_on_use = static_cast<int>(hb::shared::game::effect_trigger::on_use);
-		static constexpr auto item_effect_none = static_cast<int>(hb::shared::game::item_effect::none);
 		static constexpr int unlimited_stack_cap = 1'000'000'000; // max_stack < 0 merges to this, clear of int overflow
 
 		// --- spawns, fields, chat and regen ---
@@ -536,7 +538,8 @@ namespace hb::server
 			// Ground-field cell ids told to this connection (ground_fields.md 8). Cleared on a warp, unlike
 			// known_ground_item_ids: a stale cell would later report `expired` and play an outro on a map left behind.
 			std::vector<std::uint32_t> known_field_cell_ids;
-			// Per-EFFECT use cooldown (item_effects.cooldown_ms): items sharing an effect share the gate. In memory
+			// Per-KIND use cooldown by game::item_effect (the used row's item_effects.cooldown_ms): items of one kind
+			// share the gate, whatever row configures them. In memory
 			// only - the one wall-clock millisecond value left after the standards wave (unix_time.h).
 			std::unordered_map<int, hb::shared::util::unix_millis> effect_cooldown_until_ms;
 			// Live NPC conversation, never persisted: the partner's guid (0 = none) and the node (0 = offering menu).
@@ -657,7 +660,7 @@ namespace hb::server
 			// The caster across a relog: a field burns its own caster and a relog mints a new object id, so the rule
 			// keys on the character id. 0 matches nobody.
 			std::int64_t caster_character_id = 0;
-			std::uint32_t cast_id = 0; // the cast that placed it, for the log line only
+			std::uint32_t cast_id = 0; // the cast that placed it: a status the field lands names it (4.74)
 			std::int64_t map_id = 0;   // NEVER re-read from the caster's session, which may warp
 			int spell_id = 0;
 			std::string spell_name;    // internal name, for the log line
@@ -740,6 +743,9 @@ namespace hb::server
 			std::int64_t map_id = 0; // the map the cast landed on - NEVER re-read from the session, which may warp
 			spell_definition spell;
 			stat_block caster_stats;                              // snapshot: the cast's power was set when it fired
+			// Snapshot of the worn magic damage bonuses and penalties (HB-0388), for the damage outcomes alone - direct
+			// and splash, never a field or a status tick, as 1999's caster bonus reached only the spot-damage paths.
+			double caster_magic_damage_factor = hb::shared::game::magic_damage_factor_normal;
 			hb::shared::game::combatant_identity caster_identity; // snapshot: a brand earned by an early beat
 			                                                      // must not change who a later beat may strike
 			// Snapshot of the release's safe attack mode (spells.md 4.58): one cast is judged under one set of rules.
@@ -804,8 +810,7 @@ namespace hb::server
 		[[nodiscard]] static bool input_ends_arrival_grace(hb::shared::net::message_id id);
 		[[nodiscard]] static bool arrival_protected(const client_session& session, double now);
 		void begin_arrival_grace(client_session& session, double now);
-		// `input` names what the player did; the line says whether the grace had already run out by then.
-		void end_arrival_grace(client_session& session, std::string_view input, double now);
+		void end_arrival_grace(client_session& session);
 		// Claims a preload ticket and spawns the character, re-checking the tile for occupancy at claim time and
 		// landing on the nearest free one (server_error only if none is within tile_recovery_radius_tiles).
 		[[nodiscard]] hb::shared::net::world_enter_response handle_world_enter(
@@ -942,8 +947,6 @@ namespace hb::server
 		// The whole world save (players, then creatures), timed: one log line per save, a warning past the hitch
 		// threshold. `trigger` names why it ran ("periodic", "shutdown").
 		void save_world(std::string_view trigger, bool with_creatures);
-		// One line: what the simulation step cost since the last one, and how many creatures it simulated.
-		void log_sim_report();
 		// Hands a character's unit to the worker and stamps the character's write serial, which the presence
 		// and preload barriers compare against (sect. 4.5). An empty unit is dropped.
 		void enqueue_player_unit(std::int64_t character_id, write_unit unit);
@@ -1004,15 +1007,15 @@ namespace hb::server
 		void handle_equip(client_session& session, const hb::shared::net::equip_request& request);
 		// Take an equipped item off, back to the bag (location -> inventory at a default spot), persist, re-send.
 		void handle_unequip(client_session& session, const hb::shared::net::unequip_request& request);
-		// Uses a consumable: validates its on_use effect and cooldown (wall-clock ms, in memory), runs the effect
-		// in loop time, consumes one use and re-sends the inventory.
+		// Uses a consumable: validates its on_item_use effect slot and the kind's cooldown (wall-clock ms, in memory),
+		// runs the effect in loop time, consumes one use and re-sends the inventory.
 		void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
 		                     double now);
 		// Runs one item's use-effect; healing goes through apply_health_delta as a positive delta, so healing and
 		// damage share one entry point.
-		void apply_item_effect(client_session& session, const item_definition& def, double now);
-		void apply_heal_item_effect(client_session& session, const item_definition& def, double now);
-		void apply_satiate_item_effect(client_session& session, const item_definition& def);
+		void apply_item_effect(client_session& session, const effect_definition& effect, double now);
+		void apply_heal_item_effect(client_session& session, const effect_definition& effect, double now);
+		void apply_satiate_item_effect(client_session& session, const effect_definition& effect);
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
@@ -1303,9 +1306,29 @@ namespace hb::server
 			double pick_seconds = 0.0;  // the tile rolls alone
 		};
 		static void count_boot_tile(boot_placement_report& report, boot_tile_source source);
-		// The creature id for the NEXT instance of a spawn: the spawn's creature_id for a simple spawner, or a
-		// weight-proportional roll from its members (creature_spawn_members) for a multi spawner.
-		[[nodiscard]] int pick_spawn_creature(const creature_spawn_def& spawn);
+		// --- random spawns (HB-0391): map-bound, never persisted ---
+		// A weight-proportional roll among the rule's members.
+		[[nodiscard]] const random_spawn_member& pick_random_member(const random_spawn_rule& rule);
+		// One leader, with followers of its kind beside it, while the map's cap has room; the ids placed, empty
+		// when the cap is full or no tile fitted. Neither streamed nor activated: the caller decides.
+		std::vector<std::uint32_t> spawn_random_group(const random_spawn_rule& rule,
+		                                              const hb::shared::game::map_data& map, double now);
+		std::uint32_t add_random_creature(const random_spawn_rule& rule, const creature_template& tmpl,
+		                                  hb::shared::game::tile_coord tile, double now);
+		// Walkable, unoccupied, no teleport, and at least min_player_distance_tiles from every living player.
+		[[nodiscard]] bool random_spawn_tile_usable(const random_spawn_rule& rule, const hb::shared::game::map_data& map,
+		                                            int x, int y) const;
+		// A usable tile anywhere on the map, or nullopt once random_spawn_tile_attempts rolls missed.
+		[[nodiscard]] std::optional<hb::shared::game::tile_coord> pick_random_spawn_tile(
+			const random_spawn_rule& rule, const hb::shared::game::map_data& map);
+		// Up to `count` usable tiles beside the leader, nearest ring first, each picked at random within its ring.
+		[[nodiscard]] std::vector<hb::shared::game::tile_coord> pick_follower_tiles(
+			const random_spawn_rule& rule, const hb::shared::game::map_data& map, hb::shared::game::tile_coord lead,
+			int count);
+		// The map's living random spawns, followers included.
+		[[nodiscard]] int random_alive_on(std::int64_t map_id) const;
+		// One body more or fewer on its spawn's head count, or its map's random count; a summon counts nowhere.
+		void count_alive(const npc& subject, int change);
 		// Sets the template-derived fields on a fresh npc, entity faction and keeper flag included, shared by the
 		// fresh roll and the persisted resume so the two cannot drift (a missed faction mirror was a bug).
 		static void init_npc_from_template(npc& instance, const creature_template& tmpl,
@@ -1362,9 +1385,33 @@ namespace hb::server
 		// Rolls + persists + enlists one fresh instance for a spawn at a picked tile (the respawn body).
 		// Returns a pointer to the new live npc, or nullptr if none could be placed.
 		[[nodiscard]] npc* spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map);
-		// Refills each spawn under its cap: a per-spawn timer counts down its jittered respawn delay, then one fresh
-		// instance is rolled and streamed.
+		// Refills each spawn under its cap on a map that respawns (map_respawns): a per-spawn timer counts down its
+		// jittered respawn delay, then one fresh instance is rolled, activated and streamed.
 		void respawn_creatures(double now);
+		// One spawn's share of that pass; `map_has_player` says whether an entered player stands on its map.
+		void respawn_spawn(const creature_spawn_def& spawn, double now, bool map_has_player);
+		// One map's random spawn rule's share: one group per countdown while under its cap.
+		void respawn_random(const random_spawn_rule& rule, double now, bool map_has_player);
+		// The countdown both kinds share: true when it ran out and one roll is due now (the timer is then cleared).
+		template <typename key_type>
+		bool countdown_ran_out(std::unordered_map<key_type, double>& timers, key_type key, bool under_cap, int delay_ms,
+		                       double now);
+		// A just-rolled creature: active for its window, and shown to every observer in range.
+		void show_fresh_creature(npc& fresh, double now, bool map_has_player);
+		// HB-0390 (user, 2026-10-07): a map respawns while a player is on it, and every map inside the boot window.
+		[[nodiscard]] bool map_respawns(bool map_has_player, double now) const;
+		// The maps an entered player stands on, alive or dead.
+		[[nodiscard]] std::unordered_set<std::int64_t> player_maps() const;
+		// A fresh spawn simulates for creatures.spawn_active_seconds, seen or not; one born on a map with no player
+		// (the boot window) gets no time past the window's end.
+		void activate_fresh_spawn(npc& fresh, double now, bool map_has_player);
+		// Awake until `until`, seen or not; past it the sleep rules apply as to any creature.
+		void activate_creature(npc& subject, double now, double until);
+		// HB-0390 (user, 2026-10-07): every map respawns and every creature placed at boot simulates until the boot
+		// window closes; then an unseen one freezes.
+		void open_boot_window(double now);
+		// Times the boot window's sim ticks and, once, the seconds after it; one log line when that is done.
+		void note_boot_window_tick(double now, double sim_seconds);
 		// The shutdown save: one unit overwriting the row of every live persisted creature the save gate passes,
 		// whole rows of one shape, which the writer sends as multi-row upserts. Returns the number of rows queued.
 		[[nodiscard]] std::size_t save_all_creatures(double now);
@@ -1377,20 +1424,6 @@ namespace hb::server
 			std::size_t changed = 0;  // of those, the ones whose image differed from their row
 			std::size_t written = 0;  // rows queued
 		};
-		// One save cycle's totals, for its log line.
-		struct creature_save_cycle
-		{
-			std::size_t steps = 0;
-			std::size_t skipped = 0; // steps that found no creature awake since the last one
-			std::size_t examined = 0;
-			std::size_t changed = 0;
-			std::size_t written = 0;
-			std::size_t largest_unit = 0;
-			double worst_step_seconds = 0.0;
-			std::size_t woken = 0;
-			std::size_t slept = 0;
-			std::size_t sleep_saves = 0;
-		};
 		// The live creature with an id, or nullptr; how a save step reaches the creatures it was handed.
 		using npc_lookup = std::function<npc*(std::uint32_t)>;
 		// Enlists a rolled or resumed instance: the list, its id slot, its map's roster and its spawn's head count.
@@ -1399,6 +1432,8 @@ namespace hb::server
 		void remove_npc(std::uint32_t object_id);
 		// Wakes a creature a player came near, or one that was struck, afflicted or hunted.
 		void wake_creature(npc& subject, double now);
+		// A creature starting to simulate: its first decision staggered and its regen clock restarted.
+		void start_awake(npc& subject, double now);
 		// Wakes every sleeping creature inside the activation radius of a player who stepped or arrived.
 		void wake_creatures_near(const client_session& session, double now);
 		// Puts the tick's sleep candidates to sleep: each is saved once through the gate, then stops simulating.
@@ -1486,7 +1521,7 @@ namespace hb::server
 		                                  const prey_terms& terms) const;
 		[[nodiscard]] bool creature_is_prey(const npc& subject, const npc& candidate, const prey_terms& terms) const;
 
-		// The creature AI's three costly calls, each timed into the sim report (m_report_ai): the two target
+		// The creature AI's three costly calls, each timed into m_report_ai (the bench reads it): the two target
 		// searches, the path search and the occupancy test. The tick and decide_npc call only these.
 		[[nodiscard]] client_session* timed_nearest_prey_player(const npc& subject, int radius,
 		                                                        const prey_terms& terms);
@@ -1588,7 +1623,25 @@ namespace hb::server
 		// creatures.attack_variance_ms), floored at min_rest_seconds, then stretched by a slowing status. 1999's
 		// NpcProcess timing.
 		[[nodiscard]] static double creature_swing_rest_seconds(int attack_delay_ms, int variance_ms,
-		                                                        double min_rest_seconds, double speed_scale);
+		                                                        double min_rest_seconds, int tick_ms,
+		                                                        double speed_scale);
+		// HB-0394, 1999 cadence. One action's beat: delay_ms less cut_ms, floored at floor_seconds, then rounded up
+		// strictly past a whole tick_ms (1999's NpcProcess ran on a 300 ms timer and fired on `>`); tick_ms 0 = no
+		// rounding.
+		[[nodiscard]] static double action_beat_seconds(int delay_ms, int cut_ms, double floor_seconds, int tick_ms);
+		// The tick a creature's beats round to: creatures.action_tick_ms, or 0 for a hand-paced creature
+		// (move_delay_ms 0), which keeps the cadence it was given.
+		[[nodiscard]] int action_tick_ms_of(const npc& subject) const;
+		// A creature's own once-rolled addition to its action times: 0..creatures.action_jitter_ms-1.
+		[[nodiscard]] int roll_action_jitter();
+		// The beat of its next step: ATime plus its jitter; a chase cuts it as a swing is cut (1999 spent the
+		// attack behaviour's ATime on every action of a chase).
+		[[nodiscard]] double step_beat_seconds(const npc& subject);
+		// Sets the next step's glide and rest from a fresh beat: the glide is the walk, or the beat when the walk
+		// is longer, and the rest is the remainder. A hand-paced creature keeps its step_interval / step_pause.
+		void pace_step(npc& subject);
+		// The rest when it does not step (rooted, blocked, staying): its on-tile rest, never under one tick.
+		[[nodiscard]] static double on_tile_rest_seconds(const npc& subject);
 		// The three global creature factors (worldserver.json creatures.*_factor; 1.0 = as authored).
 		[[nodiscard]] static int scaled_creature_damage(int rolled, double damage_factor);
 		[[nodiscard]] static int scaled_creature_health(int rolled, double health_factor);
@@ -1951,8 +2004,6 @@ namespace hb::server
 		[[nodiscard]] static chase_drop_reason resolve_chase_drop(bool target_ok, bool target_concealed,
 		                                                          bool target_leashed, bool we_strayed,
 		                                                          bool stalled);
-		// The word the chase-drop log line carries for each reason.
-		[[nodiscard]] static std::string_view chase_drop_reason_name(chase_drop_reason reason);
 
 		// --- the give-up (HB-0278; user, 2026-10-01) ---
 
@@ -2052,6 +2103,28 @@ namespace hb::server
 		// the caller's gate 4), or nullopt. The order is the rule, so it is testable.
 		[[nodiscard]] static std::optional<hb::shared::net::notice_code> stat_gate_notice(
 			int intelligence, int level, int spirit, int required_int, int required_level, int required_spirit);
+		// Is this item WORN: equipped and not broken (the rule player_defense states)? A bag copy never counts.
+		[[nodiscard]] static bool wears_item(const std::vector<hb::shared::net::inventory_item>& inventory, int item_id);
+		// The item gate (spells.required_item_id, HB-0388): open when the spell names none or its item is worn. Asked
+		// at arm, release and resolve, so a cast never resolves - or pays - without the item in hand.
+		[[nodiscard]] static bool spell_item_gate_open(const spell_definition& spell,
+		                                               const std::vector<hb::shared::net::inventory_item>& inventory);
+		// The hand rule (spells.requires_wand; 1999 Game.cpp:17586, shared/game/caster_gear.h): open when the spell
+		// does not ask, or every equipped item - broken ones included - leaves the hands free but for a wand.
+		[[nodiscard]] static bool spell_hands_gate_open(const spell_definition& spell,
+		                                                const std::vector<hb::shared::net::inventory_item>& inventory,
+		                                                const item_service& items);
+		// What the worn, unbroken items' on_cast effects do to a cast (HB-0388): the summed mana save, capped, and
+		// the magic damage factor, a product of every bonus and penalty. Bag and stored items never count.
+		struct worn_cast_gear
+		{
+			int mana_save_pct = hb::shared::game::mana_save_pct_none;
+			double magic_damage_factor = hb::shared::game::magic_damage_factor_normal;
+		};
+		[[nodiscard]] static worn_cast_gear worn_cast_gear_of(
+			const std::vector<hb::shared::net::inventory_item>& inventory, const item_service& items);
+		// The mana this cast costs its caster: spells.mana_cost less the worn mana save (1999 rounding).
+		[[nodiscard]] int cast_mana_cost(const client_session& session, const spell_definition& spell) const;
 		// Everything the magic shop's learn gate decides on, gathered by handle_spell_learn so the decision
 		// itself needs no session, no shop and no world.
 		struct spell_learn_gate_input
@@ -2175,6 +2248,13 @@ namespace hb::server
 		// The cast gate's stat backstop and its order (2026-09-09): Resurrection (INT 100 / SPI 200) cast by INT 200
 		// / SPI 10 must say spirit_too_low. The wire carries one code, so the order is the message.
 		[[nodiscard]] static bool self_test_stat_gate_notice();
+		// HB-0388 over a hand-built catalog: worn mana save sums and caps, none from the bag or a broken piece, the
+		// 1999 rounding, the damage bonus as a product, and both gates' cells (hands, item, and neither asked).
+		[[nodiscard]] static bool self_test_cast_gear();
+		// HB-0388 on the world: the shipped gated spell refused at arm, release and resolve without its item (nothing
+		// armed or spent, item_required said) and paid less its mana save with it; the hand rule refusing a held
+		// weapon before any cost; the damage bonus on a landed hit; a potion used through its effect slot.
+		[[nodiscard]] static bool self_test_gear_casts(hb::shared::db::database& world, map_service& maps);
 		// No release fizzles at any INT while magic failure is unbuilt (HB-0261): the chance is 100 at INT 12, 26 and 50.
 		[[nodiscard]] static bool self_test_spell_success_chance();
 		// HB-0375: the bow's falloff curve at the default dials (0, 1, 7.5, 15 tiles -> 100, 99, 82, 50%) and its
@@ -2255,6 +2335,16 @@ namespace hb::server
 		// HB-0279: a rectangle whose random rolls all miss still yields its one usable tile, and a rectangle,
 		// anchor and rings with none yield nothing.
 		[[nodiscard]] static bool self_test_spawn_tile_pick(hb::shared::db::database& world, map_service& maps);
+		// HB-0390: respawn on a player's map, none on an empty one, the boot window, and the fresh-spawn window.
+		[[nodiscard]] static bool self_test_map_respawn(hb::shared::db::database& world, map_service& maps);
+		// HB-0391: map-bound random spawns - weights, town singles, followers, the cap, the distance rule, the
+		// HB-0390 gates, and that none is ever stored.
+		[[nodiscard]] static bool self_test_random_spawns(hb::shared::db::database& world, map_service& maps);
+		// HB-0393: a random spawn's chase_distance tethers its target to it; a fixed spawn's leash is unchanged.
+		[[nodiscard]] static bool self_test_random_tether(hb::shared::db::database& world, map_service& maps);
+		// HB-0394: the 1999 cadence - jitter and tick rounding, one action per beat, troll and wyvern beats against
+		// 1999's projected means, and the walk_ms default path.
+		[[nodiscard]] static bool self_test_creature_cadence(hb::shared::db::database& world, map_service& maps);
 		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
 		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
 		// HB-0354: the post-action move hold through the real handlers - a step inside it is refused as
@@ -2959,6 +3049,25 @@ namespace hb::server
 		double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 		double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
+		// HB-0390: until this every map respawns, a player on it or not (creatures.boot_spawn_window_seconds).
+		double m_boot_spawn_window_end_seconds = 0.0;
+		// How long after the boot window its cost line waits, so the line carries the window's close as well.
+		static constexpr double boot_window_report_after_seconds = 10.0;
+		struct sim_tick_cost
+		{
+			std::size_t ticks = 0;
+			double total_seconds = 0.0;
+			double max_seconds = 0.0;
+		};
+		// What the boot window cost the sim tick, against the seconds after it (the one boot-window log line).
+		struct boot_window_cost
+		{
+			std::size_t activated = 0;
+			sim_tick_cost inside;
+			sim_tick_cost after;
+			bool reported = false;
+		};
+		boot_window_cost m_boot_window_cost;
 		double m_last_sim_seconds = 0.0;        // monotonic time of the last simulation step (gated to tick_interval)
 		double m_last_cache_sweep_seconds = 0.0; // monotonic time of the last periodic cache sweep
 		double m_last_clock_push_seconds = 0.0;  // monotonic time of the last world_clock broadcast
@@ -2977,14 +3086,12 @@ namespace hb::server
 		double m_phase_resolver_seconds = 0.0;
 		double m_phase_persistence_seconds = 0.0;
 
-		// --- the sim report: what the simulation step cost since the last report line ---
-		double m_sim_report_interval_seconds = default_sim_report_interval_seconds;
-		double m_last_sim_report_seconds = 0.0;
-		std::size_t m_report_sim_ticks = 0;
-		double m_report_sim_total_seconds = 0.0;
-		double m_report_sim_max_seconds = 0.0;
-		std::size_t m_report_awake_peak = 0; // most creatures awake on any tick since the last report line
-		// What the creature AI's costly parts spent since the last report line (HB-0265): numbers to quote.
+#ifdef DEF_CLAUDE_TESTING
+		// How often the live world's tile index is checked against a full scan, and when it last was.
+		static constexpr double tile_index_check_interval_seconds = 60.0;
+		double m_last_tile_check_seconds = 0.0;
+#endif
+		// What the creature AI's costly parts have spent (HB-0265): the creature-ai bench and its tests quote it.
 		struct creature_ai_cost
 		{
 			std::size_t search_calls = 0;     // nearest_player + nearest_hostile_npc
@@ -3025,11 +3132,13 @@ namespace hb::server
 		std::uint64_t m_accept_sequence = 0; // stamps client_session::accept_sequence
 		std::unordered_map<std::int64_t, const hb::shared::game::map_data*> m_map_data_by_id; // loaded maps
 		std::unordered_map<int, int> m_alive_per_spawn; // spawn id -> living instances (a corpse does not count)
+		// HB-0391: per map with a random spawn rule, its countdown and its living random spawns (followers included).
+		std::unordered_map<std::int64_t, double> m_random_respawn_time;
+		std::unordered_map<std::int64_t, int> m_random_alive_per_map;
 		int m_npc_activation_radius_tiles = npc_activation_radius_tiles;
 #ifdef DEF_CLAUDE_TESTING
 		bool m_activation_radius_overridden = false; // set_npc_activation_radius: a reload leaves the override alone
 #endif
-		creature_save_cycle m_save_cycle;
 		// Id snapshots the creature sweeps walk, so a kill or a wake mid-sweep never moves the list underfoot.
 		std::vector<std::uint32_t> m_tick_ids;
 		std::vector<std::uint32_t> m_status_ids;

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0389",
+  "summary": "Casting a spell puts the caster into combat (attack) stance",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-07T12:14:05Z",
+  "updated": "2026-10-07T12:14:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": ""
+}

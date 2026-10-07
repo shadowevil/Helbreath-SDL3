@@ -429,9 +429,6 @@ namespace hb::server
 	void persistence_worker::run_read_job(read_job& job)
 	{
 		persistence_completion completion;
-#ifdef DEF_CLAUDE_TESTING
-		const auto began = std::chrono::steady_clock::now();
-#endif
 		try
 		{
 			completion = m_backend->run_read(job.work);
@@ -440,11 +437,6 @@ namespace hb::server
 		{
 			log::error("{}: read job '{}' failed: {}", m_settings.name, job.label, failure.what());
 		}
-#ifdef DEF_CLAUDE_TESTING
-		// The worker time a read holds the queue (the loss-window measurement's busy share).
-		log::debug("{}: read job '{}' ran {:.2f} ms", m_settings.name, job.label,
-		           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
-#endif
 		m_local.pop_front();
 		++m_read_jobs;
 		std::vector<persistence_completion> completions;

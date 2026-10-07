@@ -91,22 +91,7 @@ namespace hb::client
 
 	} // namespace
 
-	// the authored spelling of a parsed anchor, for the load log
-	std::string_view status_overlays::spelling_of(status_aura_anchor anchor)
-	{
-		switch (anchor)
-		{
-		case status_aura_anchor::overhead:
-			return anchor_overhead;
-		case status_aura_anchor::body:
-			return anchor_body;
-		case status_aura_anchor::ground:
-			break;
-		}
-		return anchor_ground;
-	}
-
-	// the authored spelling of a parsed model, for the load log
+	// the authored spelling of a parsed model, for a load warning
 	std::string_view status_overlays::spelling_of(status_tint_model model)
 	{
 		switch (model)
@@ -123,44 +108,6 @@ namespace hb::client
 			break;
 		}
 		return blend_alpha;
-	}
-
-	// the whole parsed record on one line; each optional part prints only when authored, so one lost to a
-	// typo or a range warning is visibly missing at boot
-	void status_overlays::log_record(std::string_view name, const status_overlay& entry)
-	{
-		const std::string tint_text =
-			entry.has_aura_tint ? std::format(" tint({},{},{})", entry.aura_tint.r, entry.aura_tint.g,
-			                                  entry.aura_tint.b)
-			                    : std::string{};
-		const std::string ripple_text =
-			entry.ripple.enabled()
-				? std::format(" ripple {:.2f} px x{:.2f} over {:.2f} wave(s)", entry.ripple.pixels,
-			                  entry.ripple.speed, entry.ripple.waves)
-				: std::string{};
-		const std::string aura_effect_text =
-			entry.aura_effect.empty() ? std::string{} : std::format(" sheet '{}'", entry.aura_effect);
-		const std::string light_text =
-			entry.light.enabled
-				? std::format(" light({},{},{}) x{:.2f} r{:.0f}/{:.0f} lift {:.0f} flicker {:.2f} @ {:.0f} ms",
-			                  entry.light.tint.r, entry.light.tint.g, entry.light.tint.b, entry.light.intensity,
-			                  entry.light.radius, entry.light.radius_y, entry.light.lift, entry.light.flicker,
-			                  entry.light.flicker_seconds * units::milliseconds_per_second)
-				: std::string{};
-		const std::string static_text =
-			entry.has_static
-				? std::format(" static {} arcs forks {}/{} reach {:.2f} a{} @ {:.0f} ms", entry.static_charge.arcs,
-			                  entry.static_charge.branches, entry.static_charge.twigs, entry.static_charge.reach,
-			                  entry.static_charge.intensity,
-			                  entry.static_charge.flicker_seconds * units::milliseconds_per_second)
-				: std::string{};
-		log::debug("status '{}': {} rgba({},{},{},{}) offset({},{},{}) body_alpha {} shadow {} "
-		           "priority {} fade {:.0f}/{:.0f} ms, aura {}{}{}{}{}{}",
-		           name, spelling_of(entry.model), entry.overlay.r, entry.overlay.g, entry.overlay.b,
-		           entry.overlay.a, entry.offset_r, entry.offset_g, entry.offset_b, entry.body_alpha,
-		           entry.casts_shadow, entry.priority, entry.fade_in_seconds * units::milliseconds_per_second,
-		           entry.fade_out_seconds * units::milliseconds_per_second, spelling_of(entry.aura_anchor),
-		           aura_effect_text, tint_text, ripple_text, light_text, static_text);
 	}
 
 	bool status_overlays::load(asset_archives& archives)
@@ -365,7 +312,6 @@ namespace hb::client
 			entry.fade_out_seconds =
 				std::max(min_fade_ms, record.value("fade_out_ms", default_fade_out_ms)) / units::milliseconds_per_second;
 			m_overlays.insert_or_assign(name, entry);
-			log_record(name, entry);
 		}
 		log::info("statuses: loaded {} status presentation record(s)", m_overlays.size());
 		return true;

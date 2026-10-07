@@ -180,8 +180,6 @@ namespace hb::server
 		}
 		open.sold = load_buyback_rows(session);
 		session.conn.queue_message(open.serialize());
-		log::info("shop: '{}' opened '{}' (shop {}) at '{}' - {} ware(s), {} buy-back row(s)", session.name,
-		          shop->internal_name, shop->id, target->internal_name, open.stock.size(), open.sold.size());
 	}
 
 	std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session) const
@@ -283,8 +281,6 @@ namespace hb::server
 			open.spells.push_back(row);
 		}
 		session.conn.queue_message(open.serialize());
-		log::info("spell shop: '{}' opened '{}' (spell shop {}) at '{}' - {} spell(s)", session.name,
-		          shop->internal_name, shop->id, target->internal_name, open.spells.size());
 	}
 
 	const spell_shop_definition* world_runtime::validate_spell_shop_action(client_session& session,

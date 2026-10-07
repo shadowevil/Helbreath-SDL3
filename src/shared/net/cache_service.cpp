@@ -183,23 +183,31 @@ namespace hb::shared::net
 			return presets;
 		}
 
-		// the item DEFINITIONS the cache carries, each with its effect's internal name baked in; sorted by id.
-		// Server-authority columns are not projected.
-		[[nodiscard]] std::vector<item_cache_row> load_items(cache_catalog_reader& world)
+		// the item_effects rows and the item DEFINITIONS the cache carries (HB-0388), each list sorted by id.
+		// Server-authority columns (cooldowns, max_usage) are not projected.
+		[[nodiscard]] item_catalog_cache load_items(cache_catalog_reader& world)
 		{
+			namespace game = hb::shared::game;
 			using effect_columns = item_effect_columns;
 			using columns = item_columns;
+			static_assert(columns::first_effect_id + game::item_effect_slot_count - 1 ==
+			                  position_of(columns::names, "effect_id4"),
+			              "item_columns holds the four effect slots consecutively");
 
-			std::unordered_map<int, std::string> effect_names; // item_effects.id -> effect_name
-			world.for_each("item_effects", column_list(effect_columns::names), {}, [&effect_names](const live_row& record)
+			item_catalog_cache catalog;
+			world.for_each("item_effects", column_list(effect_columns::names), {}, [&catalog](const live_row& record)
 			{
-				effect_names.emplace(static_cast<int>(cell_int(record, effect_columns::id)),
-				                     cell_text(record, effect_columns::effect_name));
+				item_effect_cache_row row;
+				row.id = static_cast<std::uint16_t>(cell_int(record, effect_columns::id));
+				row.kind = static_cast<std::uint8_t>(cell_int(record, effect_columns::kind));
+				row.trigger = static_cast<std::uint8_t>(cell_int(record, effect_columns::trigger_type));
+				row.value_min = static_cast<std::int32_t>(cell_int(record, effect_columns::value_min));
+				row.value_max = static_cast<std::int32_t>(cell_int(record, effect_columns::value_max));
+				catalog.effects.push_back(row);
 				return true;
 			});
 
-			std::vector<item_cache_row> rows;
-			world.for_each("items", column_list(columns::names), {}, [&rows, &effect_names](const live_row& record)
+			world.for_each("items", column_list(columns::names), {}, [&catalog](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -209,10 +217,11 @@ namespace hb::shared::net
 				row.material_type = static_cast<std::uint16_t>(cell_int(record, columns::material_type));
 				row.item_type = static_cast<std::uint16_t>(cell_int(record, columns::item_type));
 				row.item_sub_type = static_cast<std::uint16_t>(cell_int(record, columns::item_sub_type));
-				row.effect_id = static_cast<std::uint16_t>(cell_int(record, columns::effect_id));
-				row.effect_type = static_cast<std::uint16_t>(cell_int(record, columns::effect_type));
-				row.effect_value1 = static_cast<std::int32_t>(cell_int(record, columns::effect_value1));
-				row.effect_value2 = static_cast<std::int32_t>(cell_int(record, columns::effect_value2));
+				for (std::size_t slot = 0; slot < game::item_effect_slot_count; ++slot)
+				{
+					// NULL or 0 reads as an empty slot
+					row.effect_ids[slot] = static_cast<std::uint16_t>(cell_int(record, columns::first_effect_id + slot));
+				}
 				row.max_stack = static_cast<std::int16_t>(cell_int(record, columns::max_stack));
 				row.damage_min = static_cast<std::uint16_t>(cell_int(record, columns::damage_min));
 				row.damage_max = static_cast<std::uint16_t>(cell_int(record, columns::damage_max));
@@ -224,21 +233,17 @@ namespace hb::shared::net
 				row.ammo_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_type));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
-				if (row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::armor) &&
-				    row.item_type != static_cast<std::uint16_t>(hb::shared::game::item_type::clothing))
+				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&
+				    row.item_type != static_cast<std::uint16_t>(game::item_type::clothing))
 				{
 					row.defense = 0;
 				}
-				const auto eff = effect_names.find(static_cast<int>(row.effect_id));
-				if (eff != effect_names.end())
-				{
-					row.effect_name = eff->second;
-				}
-				rows.push_back(std::move(row));
+				catalog.items.push_back(std::move(row));
 				return true;
 			});
-			std::sort(rows.begin(), rows.end(), by_id{});
-			return rows;
+			std::sort(catalog.effects.begin(), catalog.effects.end(), by_id{});
+			std::sort(catalog.items.begin(), catalog.items.end(), by_id{});
+			return catalog;
 		}
 
 		// the creature TEMPLATES the client cache carries (template id -> art display_id + internal name). Sorted by
@@ -253,6 +258,7 @@ namespace hb::shared::net
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
 				row.display_id = static_cast<std::uint16_t>(cell_int(record, columns::display_id));
 				row.internal_name = cell_text(record, columns::internal_name);
+				row.walk_ms = static_cast<std::uint16_t>(cell_int(record, columns::walk_ms));
 				rows.push_back(std::move(row));
 				return true;
 			});
@@ -655,6 +661,11 @@ namespace hb::shared::net
 				row.required_level = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_level));
 				// the third gate, projected so the row can grey itself; spell_service.cpp enforces it
 				row.required_spirit = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_spirit));
+				// the two cast gates of HB-0388, projected so the book can grey the row (NULL item reads 0 = none);
+				// world_runtime_casting.cpp enforces both
+				row.required_item_id = static_cast<std::uint16_t>(cell_int(record, spell_columns::required_item_id));
+				row.requires_wand =
+					static_cast<std::uint8_t>(cell_int(record, spell_columns::requires_wand) != 0 ? 1 : 0);
 				row.mana_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::mana_cost));
 				row.learn_cost = static_cast<std::int32_t>(cell_int(record, spell_columns::learn_cost));
 				row.circle = static_cast<std::uint16_t>(cell_int(record, spell_columns::circle));
@@ -1479,10 +1490,14 @@ namespace hb::shared::net
 		wire.tooltip_field_status_tick = distinct_band(field_tick_seed);
 		wire.circle = 5;
 		wire.tick_count = 1;
+		constexpr std::uint16_t gating_item_id = 30;
+		wire.required_item_id = gating_item_id;
+		wire.requires_wand = 1;
 		const std::vector<std::uint8_t> blob = serialize_spells_blob({wire});
-		// u16 row count, then per row: 22 u16, two length-prefixed strings, 2 i32, 1 u32 (the field lifetime) and 4
-		// bands of 4 i32 + a u16 + a u64
-		constexpr std::size_t row_u16_count = 22;
+		// u16 row count, then per row: 23 u16 (the last, required_item_id, after the bands), a closing u8
+		// (requires_wand), two length-prefixed strings, 2 i32, 1 u32 (the field lifetime) and 4 bands of 4 i32 + a
+		// u16 + a u64
+		constexpr std::size_t row_u16_count = 23;
 		constexpr std::size_t row_i32_count = 2;
 		constexpr std::size_t row_band_count = 4;
 		constexpr std::size_t band_i32_count = 4;
@@ -1493,7 +1508,7 @@ namespace hb::shared::net
 		const std::size_t expected_bytes = sizeof(std::uint16_t) + row_u16_count * sizeof(std::uint16_t) +
 		                                   row_i32_count * sizeof(std::int32_t) + sizeof(std::uint32_t) +
 		                                   row_band_count * band_bytes + sizeof(std::uint16_t) + wire.spell_name.size() +
-		                                   sizeof(std::uint16_t) + wire.display_id.size();
+		                                   sizeof(std::uint16_t) + wire.display_id.size() + sizeof(std::uint8_t);
 		check(blob.size() == expected_bytes,
 		      "spell blob: one row is exactly the byte layout the client must parse");
 		const std::vector<spell_cache_row> parsed = parse_spells_blob(blob);
@@ -1513,6 +1528,8 @@ namespace hb::shared::net
 			check(back.id == wire.id && back.spell_name == wire.spell_name && back.display_id == wire.display_id &&
 			          back.circle == wire.circle && back.tick_count == wire.tick_count,
 			      "spell blob: every field ahead of the tooltip bands keeps the offset it had");
+			check(back.required_item_id == gating_item_id && back.requires_wand == wire.requires_wand,
+			      "spell blob: required_item_id then requires_wand ride last, after the four tooltip bands (HB-0388)");
 		}
 
 		return check.ok();

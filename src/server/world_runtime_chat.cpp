@@ -206,9 +206,6 @@ namespace hb::server
 				++recipients;
 			}
 		}
-		log::debug("chat from '{}' on channel {}: {} recipient(s){}", speaker.name,
-		           static_cast<std::uint8_t>(line.channel), recipients,
-		           speaker_jumbles ? " (speaker is confused - every line jumbled)" : "");
 		return recipients;
 	}
 

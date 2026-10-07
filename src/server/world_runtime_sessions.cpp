@@ -261,7 +261,6 @@ namespace hb::server
 			}
 			session.inventory.push_back(item);
 		}
-		log::info("inventory: character {} loaded {} item(s)", claimed->character_id, session.inventory.size());
 		session.buyback_pool = std::move(preloaded.buyback);
 
 		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
@@ -349,26 +348,11 @@ namespace hb::server
 	void world_runtime::begin_arrival_grace(client_session& session, double now)
 	{
 		session.arrival_grace_until = now + m_player_tuning.arrival_grace_seconds;
-		log::debug("arrival grace: '{}' on '{}' is protected for {:.0f} s or until its first input", session.name,
-		           m_maps.label_of(session.map_id), m_player_tuning.arrival_grace_seconds);
 	}
 
-	void world_runtime::end_arrival_grace(client_session& session, std::string_view input, double now)
+	void world_runtime::end_arrival_grace(client_session& session)
 	{
-		if (session.arrival_grace_until == 0.0)
-		{
-			return;
-		}
-		const double deadline = session.arrival_grace_until;
 		session.arrival_grace_until = 0.0;
-		// The deadline is only cleared here, so a grace that ran out is told apart from one the input cut short.
-		if (now >= deadline)
-		{
-			log::debug("arrival grace: '{}' ended (expired {:.1f} s before the {})", session.name, now - deadline,
-			           input);
-			return;
-		}
-		log::debug("arrival grace: '{}' ended ({}, {:.1f} s early)", session.name, input, deadline - now);
 	}
 
 	bool world_runtime::pre_entry_timed_out(bool enter_request_received, double accepted_at_seconds, double now,
@@ -503,7 +487,7 @@ namespace hb::server
 		// the player acting ends their arrival grace, before the action is judged
 		if (input_ends_arrival_grace(id))
 		{
-			end_arrival_grace(session, "first input", now);
+			end_arrival_grace(session);
 		}
 
 		switch (id)

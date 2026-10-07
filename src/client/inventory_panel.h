@@ -1,5 +1,6 @@
 #pragma once
 
+#include "item_text.h" // effect_slots
 #include "renderer.h"
 
 #include <cstdint>
@@ -28,11 +29,8 @@ namespace hb::client
 		std::uint16_t item_sub_type = 0;
 		int material_type = 0;
 		int equip_position = 0;
-		// use-effect (item_effect enum, 0 = none); value1/value2 fill the {v1}/{v2} of the server's localized template
-		int effect_id = 0;
-		int effect_type = 0; // effect_trigger enum (0 = none, on_use = 1): the tooltip's "On use:" / "On hit:" prefix
-		int effect_value1 = 0;
-		int effect_value2 = 0;
+		// the effect slots (item_effects ids, 0 = empty; HB-0388): one tooltip line each, resolved through the cache
+		item_text::effect_slots effect_ids{};
 		// melee damage range for a weapon (0/0 for non-weapons); the tooltip shows "Damage: min-max"
 		int damage_min = 0;
 		int damage_max = 0;
@@ -47,8 +45,6 @@ namespace hb::client
 		int sell_price = 0;
 		std::string name;        // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
-		// the effect's raw internal name (empty = none); its localized description comes from the cache
-		std::string effect_name;
 	};
 
 	// The one item tooltip every window (inventory, Character sheet, shop) draws; the inventory window itself is
@@ -65,6 +61,13 @@ namespace hb::client
 		                                std::uint64_t held_guid);
 
 	private:
+		// one tooltip effect line, and whether it takes something away (drawn red rather than green)
+		struct effect_row
+		{
+			std::string text;
+			bool penalty = false;
+		};
+
 		// one left-aligned stat row at (text_x, y); advances y by the row height
 		static void draw_stat_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
 		                           int stat_h, const color& text_color);

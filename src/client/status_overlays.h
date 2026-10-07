@@ -170,11 +170,8 @@ namespace hb::client
 		}
 
 	private:
-		// the authored spelling of a parsed anchor / model, for the load log
-		[[nodiscard]] static std::string_view spelling_of(status_aura_anchor anchor);
+		// the authored spelling of a parsed model, for a load warning
 		[[nodiscard]] static std::string_view spelling_of(status_tint_model model);
-		// the whole parsed record on one debug line; an optional part prints only when authored
-		static void log_record(std::string_view name, const status_overlay& entry);
 
 		// the `aura_anchor` spellings; anything else is reported rather than taken as the default
 		static constexpr std::string_view anchor_ground = "ground";

@@ -77,13 +77,6 @@ namespace hb::server
 	                                      const std::string& reason)
 	{
 		m_cache_sweep_in_flight = false;
-		const std::size_t rebuilt_count = rebuilt.resources.size();
-		const std::size_t statements = rebuilt.statements;
-		const std::size_t localization_rows = rebuilt.localization_rows;
-		const double read_milliseconds = rebuilt.read_seconds * units::milliseconds_per_second;
-		const std::size_t content_statements = content.statements;
-		const double fingerprint_milliseconds = content.fingerprint_seconds * units::milliseconds_per_second;
-		const double load_milliseconds = content.load_seconds * units::milliseconds_per_second;
 
 		serving_content serving{m_items, m_creatures,   m_spells, m_dialogue,
 		                        m_shops, m_spell_shops, m_maps,   m_content_fingerprints};
@@ -98,19 +91,6 @@ namespace hb::server
 			log::warning("cache: {} sweep dropped - a catalog read failed on the reader (logged above); nothing "
 			             "swapped or pushed",
 			             reason);
-		}
-		else
-		{
-			log::info("cache: {} sweep - {} resource(s) rebuilt on the reader in {:.1f} ms ({} statement(s), {} "
-			          "localization row(s)), {} changed",
-			          reason, rebuilt_count, read_milliseconds, statements, localization_rows, result.pushed);
-			log::info("content: {} check - {} catalog(s) hashed on the reader in {:.1f} ms ({} statement(s)), fresh "
-			          "catalogs built in {:.1f} ms; {} reloaded, {} refused, {} cache resource(s) withheld; on the "
-			          "tick {:.3f} ms for the catalogs and {:.3f} ms for the cache",
-			          reason, content_group_count, fingerprint_milliseconds, content_statements, load_milliseconds,
-			          result.reloaded, result.refused, result.withheld,
-			          result.content_seconds * units::milliseconds_per_second,
-			          result.cache_seconds * units::milliseconds_per_second);
 		}
 		if (m_cache_sweep_follow_up.has_value())
 		{
@@ -263,6 +243,13 @@ namespace hb::server
 		{
 			return std::none_of(spawns.begin(), spawns.end(),
 			                    [&timer](const creature_spawn_def& spawn) { return spawn.id == timer.first; });
+		});
+		// So does a map whose random spawn rule left (HB-0391); its random creatures stay until they die.
+		const std::vector<random_spawn_rule>& rules = m_creatures.random_spawns();
+		std::erase_if(m_random_respawn_time, [&rules](const std::pair<const std::int64_t, double>& timer)
+		{
+			return std::none_of(rules.begin(), rules.end(),
+			                    [&timer](const random_spawn_rule& rule) { return rule.map_id == timer.first; });
 		});
 		log::info("content: {} live creature(s) took their templates' new values ({} with a pool clamped, {} whose "
 		          "look or swing speed changed, shown again to their observers); {} keep an old copy (template "

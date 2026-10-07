@@ -76,7 +76,7 @@ other block and the top level are silent.
 | `database.user` / `.password` | root / root (DEV build only; TEST and PROD refuse them in the file) | same | credentials | `database_config.cpp:138-185` | string rules; env-only off DEV | restart |
 | `database.ready_wait_seconds` | 300 | same | >= 1 | `database_config.cpp:120-136` | integer >= 1 | restart |
 | `database.schemas.{world,player,gamedata}` | hb_world / hb_player / hb_gamedata | same | schema names | `database_config.cpp:88-118` | non-empty, unknown schema key refused, name guard | restart |
-| `sim_report_seconds` | absent from the table; runtime default 60 (`world_runtime.h:152`) | absent | seconds; <= 0 turns the line off | `app.cpp:634-638`, `world_runtime.h:2301` | `is_number` only | live |
+| `sim_report_seconds` (**retired 2026-10-07**, the sim report line was removed) | absent from the table; runtime default 60 (`world_runtime.h:152`) | absent | seconds; <= 0 turns the line off | `app.cpp:634-638`, `world_runtime.h:2301` | `is_number` only | live |
 | `claude_testing_persistence.{flush_linger_ms, max_ops_per_transaction, linger_anchor, cache_recheck_on_writer}` | absent (DEF_CLAUDE_TESTING only) | absent | measurement overrides | `app.cpp:544-565` | `linger_anchor` name checked | restart (Debug only, 4 keys, not counted in the 97) |
 
 `loginserver.json` carries NO gameplay rule: `bind_address`, `port` 12100, `max_connections` 100, `password_pepper`,
@@ -237,6 +237,8 @@ no global key is proposed for them. Keys follow the existing naming: top-level b
 | `creatures.sleep_grace_seconds` | `creature_activity.h:20`, `creature_activity.cpp:19` | 60.0 | seconds with no player in range before a settled creature sleeps | medium | live |
 | `creatures.activation_view_percent` | `world_runtime.h:206`, radius `:208-209`, member `:2324`, used `:11148,11480,11500,11918` | 150 | creature wakes at this percent of the 20-tile view (150 = 30 tiles); must stay >= 100 | medium | live |
 | `creatures.respawn_jitter_ms` | `world_runtime.h:224`, `respawn_creatures` `:11132` | 3000 | random 0..N ms added to every spawn's own `respawn_delay_ms` | medium | live |
+| `creatures.spawn_active_seconds` | `world_config.h`, `npc::active_until_seconds` | 60.0 | a fresh spawn stays awake this long with no player in range (HB-0390) | medium | new only |
+| `creatures.boot_spawn_window_seconds` | `world_config.h`, `m_boot_spawn_window_end_seconds` | 60.0 | after boot every map respawns and every creature is awake this long (HB-0390) | medium | restart |
 | `creatures.save_cycle_seconds` | `creature_activity.h:22`, `.cpp:25` | 300.0 | a crash costs an awake creature at most this much movement; shared out over the live maps | low | live |
 | `creatures.decision_interval_seconds` | `world_runtime.h:210`, `:4802,11458,11923` | 0.5 | how often an awake creature thinks (feel and cost) | low | live |
 

@@ -45,6 +45,10 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   the user confirms it works, then `purge -Set <name|all>` (bare `purge` throws; `list` shows the set
   names). `restore -Set <name>` rolls back. **Sets older than 48 hours are purged without asking** (user
   rule, confirmed 2026-09-29: "48 hours") - at checkpoints, `list` and purge each one by name.
+  **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
+  when we detect that they are there"): a destructive boot's `hb_*__pd_<stamp>z` copy is kept only until its
+  change is confirmed, and the verify scripts' sweep (`db_schemas.ps1` `Remove-StaleLiveCopies`) drops any older
+  than 48 h; stray `hb_verify_*` schemas go after 24 h. Spot one by hand and it goes the same way.
 - **Maintain the two changelogs** (repo root) for every completed change, as two steps:
   `dev-changelog.md` (technical, split by area) first, then generalize it into `user-changelog.md`
   (what a player would notice, no jargon or paths). Both hold exactly **one living entry**, share a
@@ -211,7 +215,9 @@ Format, per-environment rules, the generator and the `schema_migrations` history
 - **Slicing art is baked too - never slice client-side** (binding user rule). If a sheet needs
   splitting into parts, that happens in the asset, not at draw time.
 - **A derived bake MUST report its cost** (binding user rule, 2026-07-28) - anything generated from
-  other art states what it cost to produce, so a bake can never quietly grow expensive.
+  other art states what it cost to produce, so a bake can never quietly grow expensive. Runtime bakes report only
+  when a bake crosses a named cost threshold (user ruling, 2026-10-07, "Report only when costly"): routine bakes stay
+  silent, and log lines narrating tested, working behaviour are deleted rather than filtered.
 - **Window-resolution UI** - position screen-anchored UI against `renderer::ui_width()`, never a
   hardcoded 640. Full-window overlays (fades, dim veils, cursor, backdrops) draw in output space,
   never `fill_rect(640x480)`; world-anchored overlays scale x by `ui_width/640`. 4:3 is the

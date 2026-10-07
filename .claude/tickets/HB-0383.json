@@ -1,0 +1,18 @@
+{
+  "id": "HB-0383",
+  "summary": "Creature crit columns are loaded but never used",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T03:19:50Z",
+  "updated": "2026-10-07T03:19:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "`hb_world.creatures.base_crit_chance` and `base_crit_damage` are loaded (`src/server/creature_service.cpp:38-39`) but nothing in combat reads them, so creatures never land a critical. Every template holds the defaults 0 and 1.0 (live dev DB, 2026-10-06). Also listed in `.claude/design/bugs/0018-creature-columns-that-are-loaded-and-never-applied.md`; that bug's regen part is out of date, because regen IS applied (`step_creature_regen`).\n\nDecide whether creatures crit. If yes: wire the columns into the creature strike path and author values. If no: retire the columns (retire-unused rule).\n"
+}

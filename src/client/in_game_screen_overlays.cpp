@@ -4,6 +4,7 @@
 #include "content_cache.h"
 #include "entity_renderer.h"
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
+#include "item_text.h"  // display_name: the ground label names the item as the tooltip does
 #include "lang.h"
 #include "renderer.h"
 #include "sprite.h"
@@ -165,11 +166,10 @@ namespace hb::client
 			{
 				continue;
 			}
-			// the item name, localized through the content cache (key 'item.<internal>.name'); falls back to the
-			// raw internal name until the cache delivers it (.claude/design/plans/partial/cache-system.md).
-			std::string text = m_context.content.localization().resolve(
-				hb::shared::game::localization::ns_item, slot.top->item_name,
-				hb::shared::game::localization::field_name, slot.top->item_name);
+			// the item name the tooltip shows (item_text::display_name): localized through the content cache, raw
+			// until delivered (.claude/design/plans/partial/cache-system.md), with a wand's mana save
+			std::string text =
+				item_text::display_name(m_context.content, slot.top->item_name, static_cast<int>(slot.top->item_id));
 			if (text.empty())
 			{
 				continue;

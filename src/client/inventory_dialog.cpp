@@ -5,7 +5,7 @@
 #include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the badge is drawn inside)
 #include "item_catalog.h"
-#include "item_text.h" // grouped_number (thousands separators on the stack count)
+#include "item_text.h" // grouped_number (the stack count) + display_name (the name a slot row reports)
 #include "item_ui_constants.h"
 #include "screen.h"
 #include "sprite.h"
@@ -14,10 +14,6 @@
 #include "shared/game/item.h"
 #include "shared/game/sprite_sheet.h"
 #include "shared/util/claude_testing.h"
-
-#ifdef DEF_CLAUDE_TESTING
-#include "shop_dialog.h" // item_display_name: the name a slot row reports
-#endif
 
 #include <algorithm>
 #include <cstdlib>
@@ -545,7 +541,8 @@ namespace hb::client
 			{
 				bounds = rect{origin_x + left, origin_y + top, right - left, bottom - top};
 			}
-			add_widget(out, "slot" + std::to_string(i), widget_kind::slot, item_display_name(ctx, item), bounds);
+			add_widget(out, "slot" + std::to_string(i), widget_kind::slot,
+			           item_text::display_name(ctx.content, item.name, item.item_id), bounds);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;

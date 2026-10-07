@@ -79,6 +79,9 @@ namespace hb::client
 		// A cataloged clip's length in seconds, read from its header (never a decode) and cached; 0 when the
 		// id is unknown or unreadable. The ambient director uses it to schedule rotation.
 		[[nodiscard]] double sound_length_seconds(std::string_view sound_id);
+		// Whether a one-shot of this id at (world_x, world_y) would be heard now rather than skipped as out of range
+		// (its own reach_tiles, else the listener's radius); a non-positional sound always is.
+		[[nodiscard]] bool within_reach(std::string_view sound_id, double world_x, double world_y) const;
 
 		// Decodes a one-shot into the clip cache now, so its first trigger does not pay for it. Streamed
 		// sounds (music, ambiance loops) have nothing to preload.
@@ -144,6 +147,10 @@ namespace hb::client
 		static constexpr double decibels_per_decade = 20.0; // linear gain = 10^(-dB / 20)
 		static constexpr double pan_fraction_per_tile = 0.08;
 		static constexpr double edge_attenuation_db = 40.0;
+		// A sound with its own reach_tiles and no reach_edge_db is still clearly heard at that reach: this far down
+		// there (a quarter of its volume), cut only past reach x audible_radius_margin (user, 2026-10-07: "still
+		// hear it 15 tiles out").
+		static constexpr double reach_edge_attenuation_db = 12.0;
 		static constexpr double audible_radius_margin = 1.15; // past the view edge, so an edge source never pops
 		static constexpr double default_audible_radius_tiles = 10.0; // until the in-world screen supplies one
 
@@ -183,8 +190,9 @@ namespace hb::client
 
 		// The opaque handle for slot `index` with its generation stamped above it (the inverse of impl::slot_for).
 		[[nodiscard]] static voice_handle make_handle(int index, std::uint32_t generation);
-		// Linear gain for a source dist_tiles away; 0 at or past the radius (dropped, like the original's skip).
-		[[nodiscard]] static float positional_gain(double dist_tiles, double radius_tiles);
+		// Linear gain for a source dist_tiles away, edge_db down at the radius; 0 at or past it (dropped, like the
+		// original's skip).
+		[[nodiscard]] static float positional_gain(double dist_tiles, double radius_tiles, double edge_db);
 		[[nodiscard]] static std::uint64_t now_milliseconds();
 
 		// Loops the ambiance bed with a CROSSFADE instead of a hard seam: shortly before a pass ends, a fresh

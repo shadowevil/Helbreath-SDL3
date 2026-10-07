@@ -1,0 +1,21 @@
+{
+  "id": "HB-0390",
+  "summary": "Creatures do not respawn on maps with no player, and respawn slowly or not at all on the player's map",
+  "status": "in_progress",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-07T12:15:56Z",
+  "updated": "2026-10-07T12:32:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/world_runtime_spawns.cpp",
+      "src/server/creature_activity.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "\n\n## Server findings and fix (server agent, 2026-10-07)\n\n**Measured (dev schemas, read-only):** 255 spawns on 61 maps, cap 4709. 232 spawns (cap 4686, about 20 each) use\nrespawn_delay_ms 2000, 22 spawns use 30000 (cap 1 each), and 1 uses 1000. Every spawn was at cap, and recent respawn\ninserts exist on maps 38, 34 and 57. Only 7 kills were logged this session.\n\n**Root cause.** Respawn was never gated by map activity. Unvisited maps did refill. Two things produced the symptom:\n- A respawned creature born more than 30 tiles from every player joined its map asleep (`creature_activity::enlist`).\n  The old `respawn_creatures` woke it only inside `m_npc_activation_radius_tiles`, so it stood frozen where it was born.\n- A spawn refills one creature per countdown: 2-5 s, plus up to 0.5 s of pass cadence before the next countdown\n  starts. Refilling a spawn of 20 takes about 50-110 s. That rate is unchanged and is still tuned by\n  `creatures.respawn_rate_factor`.\n\n**Fix, to the user's rulings:**\n- Only a map with an entered player respawns.\n- Every map respawns inside a boot window (`creatures.boot_spawn_window_seconds`, 60).\n- A fresh spawn simulates for `creatures.spawn_active_seconds` (60), seen or not. A spawn born on an empty map\n  during the boot window is active only until the window closes.\n- A creature still freezes only when it is settled, its window is over, and no player has been within 30 tiles for\n  `creatures.sleep_grace_seconds`.\n- Self-test: `world_runtime::self_test_map_respawn`.\n"
+}

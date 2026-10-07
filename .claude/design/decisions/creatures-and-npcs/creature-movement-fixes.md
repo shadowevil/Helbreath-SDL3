@@ -325,7 +325,7 @@ statements that set the final rule, confirmed with "That sounds good lets do it"
   target T: gave_up (at x,y anchor x,y leash L) - ignoring targets until back in its wander range - not taking that
   target again until home or 30 s`, inside it `... gave_up (...) - not taking that target again for 30 s`. Arriving
   home writes `npc N is home at x,y - no longer passing over target T`. Nothing is logged when the ignored target is
-  passed over. The sim report line ends with `N chase give-up(s)`.
+  passed over. (The sim report line that once ended with `N chase give-up(s)` was removed 2026-10-07.)
 - **Measured** (`self_test_chase_give_up`, its `chase give-up` lines; a slime - sight 4, chase 8, wander 3, 2.1 s a
   tile - that never swings; `arefarm`, creature at 225,186, a player standing still at 229,186, in sight, no path):
   - *Case 3, the target out of sight of home* (spawn tile 217,178, 8 tiles off, 60 s): 1 take, 1 give-up after 12.7 s -

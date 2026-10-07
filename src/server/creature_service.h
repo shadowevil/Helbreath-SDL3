@@ -3,10 +3,12 @@
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/util/claude_testing.h"
 
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace hb::server
@@ -48,6 +50,8 @@ namespace hb::server
 		bool interactable = false;  // clickable NPC: a click opens the dialogue interaction, never a swing
 		int move_delay_ms = 500;
 		int attack_delay_ms = 1000;
+		// HB-0394: one walk step (one tile), 1999's MOVE frame time x 8 frames; 0 = the shared default walk.
+		int walk_ms = 0;
 		int regen_time = 5000;
 		double regen_percent = 0.01;
 		int regen_tick = 1000;
@@ -58,9 +62,8 @@ namespace hb::server
 	struct creature_spawn_def
 	{
 		int id = 0;
-		int creature_id = 0;         // the creature for a SIMPLE spawn (and the fallback for a multi spawn)
-		bool multi_creature = false; // true -> each instance's creature is rolled from the weighted members
-		std::int64_t map_id = 0;     // hb_world maps.id
+		int creature_id = 0;     // the one creature this spawn rolls
+		std::int64_t map_id = 0; // hb_world maps.id
 		int point_x = 0;
 		int point_y = 0;
 		int range_x = 0;
@@ -73,11 +76,26 @@ namespace hb::server
 		int facing = spawn_facing_random; // fixed spawn facing 0-7 (4 = south), or random (monster default)
 	};
 
-	// One weighted candidate in a multi spawner's pool (hb_world creature_spawn_members).
-	struct spawn_member
+	// One creature a map's random spawn rolls by weight, leading followers_min..followers_max of its own kind
+	// (hb_world map_random_spawn_members, HB-0391).
+	struct random_spawn_member
 	{
 		int creature_id = 0;
 		int weight = 1;
+		int followers_min = 0;
+		int followers_max = 0;
+	};
+
+	// A map's random spawns (hb_world map_random_spawn_rules, HB-0391): its members appear anywhere walkable on the
+	// map, at most spawn_limit living at once (followers included), never nearer a player than
+	// min_player_distance_tiles. Not persisted: a boot refills them.
+	struct random_spawn_rule
+	{
+		std::int64_t map_id = 0;
+		int spawn_limit = 1;
+		int respawn_delay_ms = 2000;
+		int min_player_distance_tiles = 7;
+		std::vector<random_spawn_member> members; // never empty once loaded
 	};
 
 	// Loads creature templates and their map spawns from hb_world and answers template lookups; the read-only
@@ -92,8 +110,12 @@ namespace hb::server
 		[[nodiscard]] const creature_template* template_of(int creature_id) const;
 		[[nodiscard]] const std::vector<creature_spawn_def>& spawns() const { return m_spawns; }
 
-		// The weighted creature pool for a multi spawner (empty for a simple spawner or an unknown id).
-		[[nodiscard]] const std::vector<spawn_member>& members(int spawn_id) const;
+		// Every map's random spawn rule, each with at least one member.
+		[[nodiscard]] const std::vector<random_spawn_rule>& random_spawns() const { return m_random_spawns; }
+#ifdef DEF_CLAUDE_TESTING
+		// Test seam: puts a rule in place of the map's own, or adds it.
+		void self_test_define_random_spawn(random_spawn_rule rule);
+#endif
 
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
 
@@ -101,9 +123,12 @@ namespace hb::server
 		[[nodiscard]] const load_report& report() const { return m_report; }
 
 	private:
+		// The map_random_spawn_rules and their members; a rule with no usable member is dropped (a fault).
+		void load_random_spawns(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
+
 		std::unordered_map<int, creature_template> m_templates; // by creatures.id
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name
-		std::unordered_map<int, std::vector<spawn_member>> m_members; // multi-spawn pools, by spawn id
+		std::vector<random_spawn_rule> m_random_spawns;
 		load_report m_report;
 	};
 

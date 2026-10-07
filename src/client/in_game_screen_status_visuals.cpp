@@ -71,8 +71,6 @@ namespace hb::client
 		{
 			art.ink_bottom = ink_bottom;
 			art.ground_offset_y = std::max(0, aura_ground_line - ink_bottom);
-			hb::log::debug("status aura '{}': ink {}..{} in anchor space, ground offset +{}", display_id,
-			               ink_top, ink_bottom, art.ground_offset_y);
 		}
 		// The horizontal offset centres the sheet's ink on the anchor; it matches 1999's hand-typed x to 1 px.
 		// Truncating division on purpose: it lands 75/100/0 against 1999's 75/101/0.
@@ -81,8 +79,6 @@ namespace hb::client
 		if (m_effects.frame_extent_x(display_id, art.frame_start, art.frame_count, ink_left, ink_right))
 		{
 			art.center_offset_x = -(ink_left + ink_right) / aura_center_divisor;
-			hb::log::debug("status aura '{}': ink {}..{} across in anchor space, centre offset {:+}", display_id,
-			               ink_left, ink_right, art.center_offset_x);
 		}
 		const auto inserted = m_status_aura_art.emplace(display_id, art);
 		out_key = inserted.first->first;

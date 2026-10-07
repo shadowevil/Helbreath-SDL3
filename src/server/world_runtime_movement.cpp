@@ -132,7 +132,7 @@ namespace hb::server
 		}
 
 		// Accept. A 0-SP player is forced to walk (the client predicts the same, so there is no mismatch).
-		end_arrival_grace(session, "first step", now);
+		end_arrival_grace(session);
 		const bool running = request.running != 0 && session.current_sp > 0;
 		session.entity.set_direction(request.direction);
 		// The vacated tile: a spell beat landing mid-step needs both halves of the straddle (spells.md 4.4b).
@@ -148,8 +148,6 @@ namespace hb::server
 		hb::shared::net::move_confirm response;
 		response.sequence = request.sequence;
 		session.conn.queue_message(response.serialize());
-		log::debug("move ok: object {} seq {} -> ({},{})", session.entity.id(), request.sequence,
-		           request.to_x, request.to_y);
 		broadcast_move(session);
 		// walking away from a conversation partner ends the conversation once the step crosses the range
 		enforce_npc_interaction_range(session);
@@ -355,9 +353,6 @@ namespace hb::server
 		announce_enter(session);
 		bring_summons(session, m_now_seconds);
 		save_player(session);
-
-		log::info("teleport: '{}' warped {} -> {} ({},{})", session.name, m_maps.label_of(from_map),
-		          m_maps.label_of(session.map_id), dest_x, dest_y);
 		return true;
 	}
 

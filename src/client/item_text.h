@@ -1,11 +1,45 @@
 #pragma once
 
+#include "shared/game/item.h" // item_effect_slot_count
+
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
 
+namespace hb::client
+{
+	class content_cache;
+}
+
+namespace hb::shared::net
+{
+	struct item_effect_cache_row;
+}
+
 namespace hb::client::item_text
 {
+
+	// an item's effect slots as the items cache carries them (item_effects ids, 0 = empty)
+	using effect_slots = std::array<std::uint16_t, hb::shared::game::item_effect_slot_count>;
+
+	// The player-facing item name every surface draws (tooltip, bag, sheet, shop, ground label, prompts): the cached
+	// 'item.<name>.name', raw until delivered, then " MS.<n>" on every wand (even MS.0, user ruling) and on any other
+	// item that saves mana (HB-0388).
+	[[nodiscard]] std::string display_name(const content_cache& content, std::string_view internal_name, int item_id);
+
+	// The summed on_cast mana save percent of one item's effect slots (HB-0388); 0 when it has none.
+	[[nodiscard]] int mana_save_pct(const content_cache& content, const effect_slots& effect_ids);
+
+	// "<trigger>: <description>" for one configured effect: the trigger label is the client's, the description the
+	// server's 'effect.<kind>.description' with {value_min}/{value_max} filled (the raw kind key until delivered).
+	// "" for a kind this client does not know.
+	[[nodiscard]] std::string effect_line(const content_cache& content,
+	                                      const hb::shared::net::item_effect_cache_row& effect);
+
+	// Whether an effect kind takes something away from its wearer, so its tooltip line draws in the bad red rather
+	// than the effect green (user ruling, HB-0388); a later penalty kind joins the list here.
+	[[nodiscard]] bool effect_is_penalty(int kind);
 
 	// lang.json names for the item enum codes (shared/game/item.h) as the wire sends them. Every function here
 	// returns "" for a line the tooltip should omit (an unknown or "none" code, an absent value).
@@ -13,11 +47,6 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string sub_type_name(int item_sub_type);
 	[[nodiscard]] std::string material_name(int material_type);
 	[[nodiscard]] std::string equip_position_name(int equip_position);
-
-	// "<trigger>: <description>": the trigger label is the client's, the {v1}/{v2} description the server's
-	// (the raw effect_name until the cache delivers it)
-	[[nodiscard]] std::string effect_use_line(int effect_type, std::string_view effect_name,
-	                                          std::string_view localized_description, int value1, int value2);
 
 	// "Quantity: 50"; empty for a single
 	[[nodiscard]] std::string quantity_line(int quantity);

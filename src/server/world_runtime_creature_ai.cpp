@@ -2,8 +2,10 @@
 
 #include "shared/game/relationship.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -98,11 +100,6 @@ namespace hb::server
 			return;
 		}
 		subject.ignore_ends_at_home = false;
-		if (subject.ignored_target_id != 0)
-		{
-			log::debug("npc {} is home at {},{} - no longer passing over target {}", subject.entity.id(),
-			           subject.entity.tile_x(), subject.entity.tile_y(), subject.ignored_target_id);
-		}
 		subject.ignored_target_id = 0;
 	}
 
@@ -120,7 +117,8 @@ namespace hb::server
 		}
 		const bool sends_home = drop == chase_drop_reason::leashed || drop == chase_drop_reason::strayed ||
 		                        drop == chase_drop_reason::gave_up;
-		return sends_home && !leash_return_done(subject);
+		// A random spawn has no home to be sent to (HB-0393): it wanders on from where the chase ended.
+		return sends_home && !subject.random_spawn && !leash_return_done(subject);
 	}
 
 	bool world_runtime::may_acquire(const npc& subject)
@@ -196,6 +194,12 @@ namespace hb::server
 		{
 			return verdict; // no leash: neither the target nor the creature is ever past it
 		}
+		if (measure == leash_measure::target)
+		{
+			// A tether, not a leash: the creature may go anywhere, its target only so far from it.
+			verdict.target_beyond = game::chebyshev_distance(target.x, target.y, here.x, here.y) > leash_tiles;
+			return verdict;
+		}
 		// The creature's own travel, always; where the target stands only for a pet's leash to its summoner.
 		verdict.target_beyond = measure == leash_measure::creature_and_target &&
 		                        game::chebyshev_distance(target.x, target.y, anchor.x, anchor.y) > leash_tiles;
@@ -210,6 +214,12 @@ namespace hb::server
 			// A pet's anchor is a person.
 			return {{present_owner->entity.tile_x(), present_owner->entity.tile_y()},
 			        m_combat.spells.summon_leash_tiles, leash_measure::creature_and_target, true};
+		}
+		if (subject.random_spawn)
+		{
+			// HB-0393 (user, 2026-10-07): chase_distance is how far its target may get from it, wherever it is.
+			return {{subject.entity.tile_x(), subject.entity.tile_y()}, subject.leash_radius, leash_measure::target,
+			        false};
 		}
 		return {subject.chase_contact, subject.leash_radius, leash_measure::creature, false};
 	}
@@ -255,26 +265,6 @@ namespace hb::server
 			return chase_drop_reason::gave_up;
 		}
 		return chase_drop_reason::keep;
-	}
-
-	std::string_view world_runtime::chase_drop_reason_name(chase_drop_reason reason)
-	{
-		switch (reason)
-		{
-		case chase_drop_reason::keep:
-			return "keep";
-		case chase_drop_reason::target_lost:
-			return "gone";
-		case chase_drop_reason::concealed:
-			return "concealed";
-		case chase_drop_reason::leashed:
-			return "leashed";
-		case chase_drop_reason::strayed:
-			return "strayed";
-		case chase_drop_reason::gave_up:
-			return "gave_up";
-		}
-		return "unknown";
 	}
 
 	world_runtime::client_session* world_runtime::present_owner_of(const npc& subject)
@@ -389,15 +379,19 @@ namespace hb::server
 	{
 		if (m_activity.wake(subject, now))
 		{
-			++m_save_cycle.woken;
-			// A crowd woken by one step must not all think on one tick: each first decision falls somewhere in
-			// the next decision interval, out of sight in the margin beyond the view range.
-			const double first_decision = now + m_roll.range_real(0.0, npc_decision_interval_seconds);
-			subject.next_decision_time = first_decision;
-			subject.next_step_time = std::max(subject.next_step_time, first_decision);
-			// The time asleep is not caught up: a creature woken wounded waits its regen_time first.
-			restart_regen_clock(subject, now);
+			start_awake(subject, now);
 		}
+	}
+
+	void world_runtime::start_awake(npc& subject, double now)
+	{
+		// A crowd woken by one step must not all think on one tick: each first decision falls somewhere in the next
+		// decision interval, out of sight in the margin beyond the view range.
+		const double first_decision = now + m_roll.range_real(0.0, npc_decision_interval_seconds);
+		subject.next_decision_time = first_decision;
+		subject.next_step_time = std::max(subject.next_step_time, first_decision);
+		// The time asleep is not caught up: a creature woken wounded waits its regen_time first.
+		restart_regen_clock(subject, now);
 	}
 
 	void world_runtime::wake_creatures_near(const client_session& session, double now)
@@ -427,7 +421,7 @@ namespace hb::server
 	{
 		write_unit unit;
 		unit.label = std::string(unit_creature_sleep_save);
-		std::string written_ids; // the first sleep_save_log_id_limit of them, for the batch's debug line
+		std::vector<npc*> sleepers;
 		for (const std::uint32_t id : m_sleep_ids)
 		{
 			npc* subject = find_npc(id);
@@ -445,22 +439,13 @@ namespace hb::server
 			// One save through the gate, then no simulation and no saves until it is woken.
 			if (std::optional<write_op> row = take_creature_save(*subject, now, false))
 			{
-				if (unit.ops.size() < sleep_save_log_id_limit)
-				{
-					written_ids += std::format("{}{}", written_ids.empty() ? "" : ", ", id);
-				}
 				unit.ops.push_back(std::move(*row));
-				++m_save_cycle.sleep_saves;
 			}
-			m_activity.put_to_sleep(*subject);
-			++m_save_cycle.slept;
+			sleepers.push_back(subject);
 		}
+		m_activity.put_to_sleep(sleepers);
 		if (!unit.ops.empty())
 		{
-			const std::size_t unnamed =
-				unit.ops.size() > sleep_save_log_id_limit ? unit.ops.size() - sleep_save_log_id_limit : 0;
-			log::debug("world: creature sleep save - {} row(s) queued: creature(s) {}{}", unit.ops.size(), written_ids,
-			           unnamed != 0 ? std::format(" and {} more", unnamed) : std::string());
 			m_persistence.enqueue(std::move(unit));
 		}
 	}
@@ -479,7 +464,6 @@ namespace hb::server
 		if (subject.post != npc::post_stand::none && here.x == subject.spawn_x && here.y == subject.spawn_y)
 		{
 			subject.post = npc::post_stand::none;
-			log::debug("npc {} is back on its post {},{}", subject.entity.id(), here.x, here.y);
 		}
 		const int gap_to_owner =
 			owner_present ? game::chebyshev_distance(here.x, here.y, owner->entity.tile_x(),
@@ -576,7 +560,6 @@ namespace hb::server
 				// it ignores every target until it is back. A pet heels instead.
 				subject.leash_pulled = drop_pulls_leash(drop, subject, leashed_to_owner);
 				const bool gave_up = drop == chase_drop_reason::gave_up;
-				std::string ignore_note;
 				if (gave_up)
 				{
 					// It does not take that one target again for a while; pulled, only until it is home (user,
@@ -585,18 +568,7 @@ namespace hb::server
 					subject.ignored_target_id = subject.target_id;
 					subject.ignored_target_until = now + m_combat.creature_give_up_ignore_seconds;
 					subject.ignore_ends_at_home = subject.leash_pulled;
-					ignore_note = subject.ignore_ends_at_home
-					                  ? std::format(" - not taking that target again until home or {:.0f} s",
-					                                m_combat.creature_give_up_ignore_seconds)
-					                  : std::format(" - not taking that target again for {:.0f} s",
-					                                m_combat.creature_give_up_ignore_seconds);
 				}
-				// The evidence line for every drop: most of them show nothing on screen to explain it.
-				log::debug("npc {} dropped target {}: {} (at {},{} anchor {},{} leash {}){}{}", subject.entity.id(),
-				           subject.target_id, chase_drop_reason_name(drop), here.x, here.y, chase_anchor.x,
-				           chase_anchor.y, leash,
-				           subject.leash_pulled ? " - ignoring targets until back in its wander range" : "",
-				           ignore_note);
 				subject.target_id = 0;
 				// A pet heels; anything else wanders on from where it stands and may acquire again below.
 				subject.state = leashed_to_owner ? npc::ai_state::follow : npc::ai_state::wander;
@@ -615,8 +587,6 @@ namespace hb::server
 		{
 			subject.leash_pulled = false;
 			subject.evade_logged_ids.clear();
-			log::debug("npc {} back in its wander range at {},{} - taking targets again", subject.entity.id(), here.x,
-			           here.y);
 		}
 
 		// Acquire the nearest player or creature in aggro range that passes every filter (HB-0267): hostile,
@@ -650,8 +620,6 @@ namespace hb::server
 			if (subject.target_id != 0)
 			{
 				target_valid = true;
-				log::debug("npc {} acquired target {} at {},{}", subject.entity.id(), subject.target_id, here.x,
-				           here.y);
 			}
 		}
 
@@ -789,13 +757,15 @@ namespace hb::server
 
 		// A random reachable tile within wander_radius of the spawn point, via the shared m_roll. After a chase
 		// its next goal lies inside its own patch again, which is the only thing that brings it back (HB-0265).
-		// A posted creature never comes here: return_to_post.
-		game::tile_coord goal{subject.spawn_x, subject.spawn_y};
+		// A posted creature never comes here: return_to_post. A random spawn has no patch (HB-0393, user
+		// 2026-10-07): its spawn tile is ignored and each goal lies around where it stands.
+		const game::tile_coord middle = subject.random_spawn ? here : game::tile_coord{subject.spawn_x, subject.spawn_y};
+		game::tile_coord goal = middle;
 		const game::region_map* regions = regions_of(subject.map_id);
 		for (int attempt = 0; attempt < npc_wander_goal_attempts; ++attempt)
 		{
-			const int gx = subject.spawn_x + m_roll.range(-subject.wander_radius, subject.wander_radius);
-			const int gy = subject.spawn_y + m_roll.range(-subject.wander_radius, subject.wander_radius);
+			const int gx = middle.x + m_roll.range(-subject.wander_radius, subject.wander_radius);
+			const int gy = middle.y + m_roll.range(-subject.wander_radius, subject.wander_radius);
 			// A tile it cannot walk to (the far bank, a walled yard) is passed over like a blocked one.
 			const bool cut_off = regions != nullptr && regions->unreachable(here, {gx, gy});
 			// avoid aiming at a tile another entity already holds, so neighbours do not converge on one spot
@@ -841,12 +811,6 @@ namespace hb::server
 
 	void world_runtime::settle_beside_post(npc& subject, double now)
 	{
-		if (subject.post != npc::post_stand::beside)
-		{
-			log::debug("npc {} settles at {},{} beside its occupied post {},{} - trying the post again every {:.0f} s",
-			           subject.entity.id(), subject.entity.tile_x(), subject.entity.tile_y(), subject.spawn_x,
-			           subject.spawn_y, m_combat.creature_post_retry_seconds);
-		}
 		subject.post = npc::post_stand::beside;
 		subject.next_post_retry_time = now + m_combat.creature_post_retry_seconds;
 		subject.path.clear();
@@ -937,6 +901,64 @@ namespace hb::server
 		}
 	}
 
+	double world_runtime::action_beat_seconds(int delay_ms, int cut_ms, double floor_seconds, int tick_ms)
+	{
+		namespace units = hb::shared::units;
+		const double beat_seconds =
+			std::max(floor_seconds, static_cast<double>(delay_ms - cut_ms) / units::milliseconds_per_second);
+		if (tick_ms <= 0)
+		{
+			return beat_seconds;
+		}
+		// the first whole tick strictly past the beat: 1999's `dwTime - m_dwTime > ActionTime` on a 300 ms timer
+		const auto beat_ms = static_cast<std::int64_t>(std::llround(beat_seconds * units::milliseconds_per_second));
+		const std::int64_t ticks = beat_ms / tick_ms + 1;
+		return static_cast<double>(ticks * tick_ms) / units::milliseconds_per_second;
+	}
+
+	int world_runtime::action_tick_ms_of(const npc& subject) const
+	{
+		return subject.move_delay_ms > 0 ? m_creature_tuning.action_tick_ms : 0;
+	}
+
+	int world_runtime::roll_action_jitter()
+	{
+		const int jitter_ms = m_creature_tuning.action_jitter_ms;
+		if (jitter_ms <= 0)
+		{
+			return 0;
+		}
+		return m_roll.range(0, jitter_ms - 1);
+	}
+
+	double world_runtime::step_beat_seconds(const npc& subject)
+	{
+		const bool chasing = subject.state == npc::ai_state::chase;
+		const int cut_ms = chasing ? m_roll.range(0, m_creature_tuning.attack_variance_ms) : 0;
+		const double floor_seconds = chasing ? m_creature_tuning.attack_min_seconds : 0.0;
+		return action_beat_seconds(subject.move_delay_ms + subject.action_jitter_ms, cut_ms, floor_seconds,
+		                           action_tick_ms_of(subject));
+	}
+
+	void world_runtime::pace_step(npc& subject)
+	{
+		if (subject.move_delay_ms <= 0)
+		{
+			return;
+		}
+		namespace game = hb::shared::game;
+		const double beat_seconds = step_beat_seconds(subject);
+		const double walk_seconds =
+			subject.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk));
+		subject.step_interval = std::min(walk_seconds, beat_seconds);
+		subject.step_pause = beat_seconds - subject.step_interval;
+	}
+
+	double world_runtime::on_tile_rest_seconds(const npc& subject)
+	{
+		return std::max(subject.step_pause, min_step_pause_seconds);
+	}
+
 	void world_runtime::tick_npcs(double now)
 	{
 		namespace game = hb::shared::game;
@@ -1016,20 +1038,25 @@ namespace hb::server
 				}
 			}
 
-			// The glide has ended and it rests on the tile: tell observers once so the remote leaves its walk.
-			if (subject.moving_streamed && now >= subject.next_step_time - subject.step_pause)
+			// The glide has ended and it rests on the tile: tell observers once so the remote leaves its walk. Not
+			// when its next step is due within a tick (HB-0394): that step's move keeps the walk going instead.
+			const double step_due = std::max(subject.next_step_time, subject.swing_beat_until);
+			const bool steps_on_at_once =
+				subject.path_index < subject.path.size() && step_due - now <= tick_interval_seconds;
+			if (subject.moving_streamed && now >= subject.next_step_time - subject.step_pause && !steps_on_at_once)
 			{
 				broadcast_npc_stopped(subject);
 				subject.moving_streamed = false;
 			}
 
-			// An action fires only at the creature's own cadence: a step glides and rests, a stay rests.
-			if (now >= subject.next_step_time)
+			// An action fires only at the creature's own cadence: a step glides and rests, a stay rests. A swing's
+			// beat is an action too, so no step begins inside it.
+			if (now >= step_due)
 			{
 				if (npc_gates.blocks_move)
 				{
 					// rooted: no step or re-plan, and the schedule is pushed a beat out so it does not spin
-					subject.next_step_time = now + subject.step_pause * pace;
+					subject.next_step_time = now + on_tile_rest_seconds(subject) * pace;
 				}
 				else if (subject.path_index < subject.path.size())
 				{
@@ -1042,7 +1069,7 @@ namespace hb::server
 						subject.path_index = 0;
 						subject.chase_planned = false;
 						subject.next_decision_time = now;
-						subject.next_step_time = now + subject.step_pause * pace;
+						subject.next_step_time = now + on_tile_rest_seconds(subject) * pace;
 					}
 					else
 					{
@@ -1052,21 +1079,27 @@ namespace hb::server
 						subject.step_from_x = subject.entity.tile_x();
 						subject.step_from_y = subject.entity.tile_y();
 						subject.step_started_seconds = now;
+						pace_step(subject);
 						subject.entity.start_move(dir, false);
 						sync_tile(subject);
 						++subject.path_index;
+						// Next step after the glide and the rest; only the rest is slowed (the client owns the glide).
+						subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;
 						if (subject.state == npc::ai_state::chase)
 						{
 							// A step of its chase is progress, counted where the glide ends (HB-0278).
 							subject.chase_progress_time = now + subject.step_interval;
+							// One action per beat (HB-0394): the step's beat holds the next swing back.
+							if (subject.move_delay_ms > 0)
+							{
+								subject.next_attack_time = std::max(subject.next_attack_time, subject.next_step_time);
+							}
 						}
-						// Next step after the glide and the rest; only the rest is slowed (the client owns the glide).
-						subject.next_step_time = now + subject.step_interval + subject.step_pause * pace;
 						broadcast_npc_move(subject);
 						subject.moving_streamed = true;
 					}
 				}
-				else if (subject.state == npc::ai_state::wander && subject.wander_radius <= 0 &&
+				else if (subject.state == npc::ai_state::wander && subject.wander_radius <= 0 && !subject.random_spawn &&
 				         (subject.entity.tile_x() != subject.spawn_x || subject.entity.tile_y() != subject.spawn_y))
 				{
 					// A posted creature off its post has one goal, the post, and sets off at once: guards alone
@@ -1074,14 +1107,14 @@ namespace hb::server
 					return_to_post(subject, *map, now);
 					subject.next_step_time = subject.path_index < subject.path.size()
 					                             ? now
-					                             : now + subject.step_pause * pace;
+					                             : now + on_tile_rest_seconds(subject) * pace;
 				}
 				else if (subject.state == npc::ai_state::wander && subject.wander_radius > 0)
 				{
 					// Path finished: roll to stay one more delay or wander on; either way one delay out.
 					if (m_roll.chance(m_creature_tuning.wander_stay_chance))
 					{
-						subject.next_step_time = now + subject.step_pause * pace;
+						subject.next_step_time = now + on_tile_rest_seconds(subject) * pace;
 					}
 					else
 					{
@@ -1089,13 +1122,13 @@ namespace hb::server
 						// a found path steps next tick; an empty one (nowhere reachable) rests then re-rolls
 						subject.next_step_time = subject.path_index < subject.path.size()
 						                             ? now
-						                             : now + subject.step_pause * pace;
+						                             : now + on_tile_rest_seconds(subject) * pace;
 					}
 				}
 				else
 				{
 					// Adjacent, blocked, at heel, or standing on its post: rest a beat; decide_npc re-plans.
-					subject.next_step_time = now + subject.step_pause * pace;
+					subject.next_step_time = now + on_tile_rest_seconds(subject) * pace;
 				}
 			}
 

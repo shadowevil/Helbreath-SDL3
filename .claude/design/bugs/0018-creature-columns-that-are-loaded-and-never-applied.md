@@ -3,6 +3,9 @@
 Found 2026-09-06 by the SQL agent while capturing the Training Dummy as migration 0056. Not a
 regression - it appears never to have been implemented.
 
+**Update 2026-10-07:** the regen half is fixed - `step_creature_regen` (`world_runtime_creature_ai.cpp`)
+now applies the three regen columns. The rest of this file is the original finding.
+
 ## what is wrong
 
 `creatures` carries three regeneration columns - `regen_time`, `regen_percent`, `regen_tick` - and

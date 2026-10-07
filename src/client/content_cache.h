@@ -95,6 +95,8 @@ namespace hb::client
 		}
 		// the cached item definition for an item_id, or nullptr (the client renders a placeholder)
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
+		// the configured item effect an item's slot names (HB-0388), or nullptr: an empty slot or a cache miss
+		[[nodiscard]] const hb::shared::net::item_effect_cache_row* item_effect_of(std::uint16_t effect_id) const;
 		// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 		[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
 		// the cached spell for a hb_world spell id, or nullptr before delivery (the caller draws nothing, never guesses)
@@ -173,6 +175,8 @@ namespace hb::client
 		content_localization m_localization;
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
+		// by item_effects id - the rows an item's effect slots name, delivered in the same items blob
+		std::unordered_map<std::uint16_t, hb::shared::net::item_effect_cache_row> m_item_effects;
 		std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
 		std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by hb_world spell id
 		// by hb_world status_effects id - the resolution table for entity_status_effects' bare integer

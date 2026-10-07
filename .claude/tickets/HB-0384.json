@@ -1,0 +1,18 @@
+{
+  "id": "HB-0384",
+  "summary": "Agent bridge gaps found verifying bows (mid-flight capture, journal eviction, batch cap, stale bounds, zoom drift)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T03:19:50Z",
+  "updated": "2026-10-07T03:19:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Agent bridge gaps the test agent hit while verifying bows and arrows (2026-10-06). None blocked the work, but each cost a workaround:\n\n- No way to capture the arrow mid-flight; flights are 50-70 ms and a screenshot cannot be timed to them. The parked render-freeze / timed-burst idea fits.\n- Journal ring eviction drops rows during busy fights, which reads as missing events.\n- The batch call cap is too small for a full attack-and-observe sequence.\n- Widget bounds go stale after a dialog moves or re-lays out.\n- The debug zoom drifts between captures.\n\nEach needs a repro from the test agent before it is fixed; all of it lives inside DEF_CLAUDE_TESTING.\n"
+}

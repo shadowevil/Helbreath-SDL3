@@ -1,6 +1,7 @@
 #include "schema/models/models.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
+#include "shared/game/item.h"
 
 #include <format>
 #include <string>
@@ -53,23 +54,9 @@ namespace hb::shared::schema::models
 			}
 
 			{
-				table_builder t("creature_spawn_members");
-				t.integer("id").key().rowid();
-				t.integer("spawn_id");
-				t.integer("creature_id");
-				t.integer("weight").defaults("1");
-				t.references("creature_id", "creatures", "id", schemata::ReferentialAction::cascade);
-				t.references("spawn_id", "creature_spawns", "id", schemata::ReferentialAction::cascade);
-				t.index("idx_creature_spawn_members_spawn_id", {"spawn_id"});
-				t.index("idx_creature_spawn_members_creature_id", {"creature_id"});
-				model.add_table(t.take());
-			}
-
-			{
 				table_builder t("creature_spawns");
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
-				t.integer("multi_creature").defaults("0").flag();
 				t.integer("map_id");
 				t.integer("point_x");
 				t.integer("point_y");
@@ -117,6 +104,8 @@ namespace hb::shared::schema::models
 				t.integer("faction").defaults("1");
 				t.integer("invulnerable").defaults("0").flag();
 				t.integer("move_delay_ms").defaults("500");
+				// HB-0394: one walk step (one tile) in ms, from the 1999 client's move animation; 0 = the shared default.
+				t.integer("walk_ms").defaults("0").check("walk_ms >= 0");
 				t.integer("attack_delay_ms").defaults("1000");
 				t.integer("regen_time").defaults("5000");
 				t.real("regen_percent").defaults("0.01");
@@ -203,12 +192,32 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// One row = one fully configured effect (HB-0388): what it does (kind), when it fires (trigger_type) and its
+				// value range; an item points at up to four. A fixed value has value_min = value_max.
 				table_builder t("item_effects");
-				// Ids start at 1: items.effect_id = 0 is the real state "no effect", so it is no foreign key. key()
-				// without rowid() lets the CHECK stand (ER 3818).
+				// Ids start at 1: items.effect_id1..4 = 0 is the real state "empty slot", so they are no foreign key.
+				// key() without rowid() lets the CHECK stand (ER 3818).
 				t.integer("id").key().check("id >= 1");
-				t.text("effect_name");
+				t.text("effect_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("effect_name = lower(effect_name)");
+				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
+				// retiring the old range so the database drops it.
+				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                                    static_cast<int>(game::item_effect::magic_damage_penalty)));
+				// The 0017 range, before magic_damage_penalty (HB-0388).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::mana_save)));
+				// `trigger` is a MySQL reserved word.
+				t.integer("trigger_type")
+					.check(std::format("trigger_type BETWEEN {} AND {}",
+				                       static_cast<int>(game::effect_trigger::on_item_use),
+				                       static_cast<int>(game::effect_trigger::on_equipped_use)));
+				t.integer("value_min").defaults("0");
+				t.integer("value_max").defaults("0");
 				t.integer("cooldown_ms").defaults("0");
+				t.table_check("ck_item_effects_value_range", "value_max >= value_min");
 				model.add_table(t.take());
 			}
 
@@ -224,11 +233,12 @@ namespace hb::shared::schema::models
 				t.integer("is_equippable").defaults("0").flag();
 				// -1 = UNLIMITED (gold), a real state; otherwise 1..32767, the client cache's int16 (HB-0282).
 				t.integer("max_stack").defaults("1").check("max_stack = -1 OR max_stack BETWEEN 1 AND 32767");
-				// item_effects.id, or 0 for "no effect" - a real state, so NOT NULL and not a foreign key.
-				t.integer("effect_id").defaults("0");
-				t.integer("effect_value1").defaults("0");
-				t.integer("effect_value2").defaults("0");
-				t.integer("effect_type").defaults("0");
+				// Up to four item_effects.id, or 0 for an empty slot - a real state, so NOT NULL and not a foreign key.
+				// Slots fill from 1 upward (the three ck_items_effect_slot checks).
+				t.integer("effect_id1").defaults("0").check("effect_id1 >= 0");
+				t.integer("effect_id2").defaults("0").check("effect_id2 >= 0");
+				t.integer("effect_id3").defaults("0").check("effect_id3 >= 0");
+				t.integer("effect_id4").defaults("0").check("effect_id4 >= 0");
 				t.integer("max_usage").defaults("0");
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
@@ -241,6 +251,9 @@ namespace hb::shared::schema::models
 				// game::ammo_type (shared/game/item.h): 0 none. On a ranged weapon the ammunition it consumes, on an
 				// ammunition item the kind it is; 0 is the real state "uses / is none", so NOT NULL.
 				t.integer("ammo_type").defaults("0");
+				t.table_check("ck_items_effect_slot2_after_slot1", "effect_id2 = 0 OR effect_id1 <> 0");
+				t.table_check("ck_items_effect_slot3_after_slot2", "effect_id3 = 0 OR effect_id2 <> 0");
+				t.table_check("ck_items_effect_slot4_after_slot3", "effect_id4 = 0 OR effect_id3 <> 0");
 				model.add_table(t.take());
 			}
 
@@ -249,6 +262,35 @@ namespace hb::shared::schema::models
 				t.text("key").key().max_length(localization_key_max_length);
 				t.text("locale").key().max_length(localization_locale_max_length);
 				t.text("text");
+				model.add_table(t.take());
+			}
+
+			{
+				// A map's random spawns (HB-0391): a map with a row spawns from its members anywhere walkable, up to
+				// spawn_limit living at once, never closer than min_player_distance_tiles to a player. No row, none.
+				table_builder t("map_random_spawn_rules");
+				t.integer("map_id").key();
+				t.integer("spawn_limit").check("spawn_limit >= 1");
+				t.integer("respawn_delay_ms").defaults("2000").check("respawn_delay_ms >= 0");
+				t.integer("min_player_distance_tiles").defaults("7").check("min_player_distance_tiles >= 0");
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// One creature a map's random spawn rolls by weight, leading followers_min..followers_max of its own kind.
+				table_builder t("map_random_spawn_members");
+				t.integer("id").key().rowid();
+				t.integer("map_id");
+				t.integer("creature_id");
+				t.integer("weight").defaults("1").check("weight >= 1");
+				t.integer("followers_min").defaults("0").check("followers_min >= 0");
+				t.integer("followers_max").defaults("0");
+				t.references("map_id", "map_random_spawn_rules", "map_id", schemata::ReferentialAction::cascade);
+				t.references("creature_id", "creatures", "id", schemata::ReferentialAction::cascade);
+				t.unique_index("UX_map_random_spawn_members_map_id_creature_id", {"map_id", "creature_id"});
+				t.index("idx_map_random_spawn_members_creature_id", {"creature_id"});
+				t.table_check("ck_map_random_spawn_members_followers", "followers_max >= followers_min");
 				model.add_table(t.take());
 			}
 
@@ -358,6 +400,8 @@ namespace hb::shared::schema::models
 			}
 
 			model.retire_table(retired_history_table);
+			// HB-0391: multi-creature spawns became map_random_spawn_rules / map_random_spawn_members.
+			model.retire_table("creature_spawn_members");
 			model.add_table(database_environment_table());
 
 			{
@@ -536,8 +580,12 @@ namespace hb::shared::schema::models
 					.check("max_hits_per_target_per_strike >= 0");
 				t.integer("castable_in_no_damage_zone").defaults("0").flag();
 				t.integer("required_spirit").defaults("0").check("required_spirit >= 0");
+				// HB-0388: an item that must be EQUIPPED to cast it, or NULL for none (as gameobject_use_rules).
+				t.integer("required_item_id").null();
 				t.references("outcome_set_id", "spell_outcome_sets", "id", schemata::ReferentialAction::no_action);
+				t.references("required_item_id", "items", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_spells_outcome_set_id", {"outcome_set_id"});
+				t.index("idx_spells_required_item_id", {"required_item_id"});
 				t.table_check("ck_spells_buyable_needs_learnable", "buyable = 0 OR learnable = 1");
 				model.add_table(t.take());
 			}

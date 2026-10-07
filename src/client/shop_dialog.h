@@ -63,10 +63,6 @@ namespace hb::client
 		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx);
 	};
 
-	// The item's display name: the localized 'item.<internal>.name' once cached, else the raw internal name - the
-	// tooltip's own resolve, so every shop surface agrees with it.
-	[[nodiscard]] std::string item_display_name(screen_context& ctx, const panel_item& item);
-
 	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
 	// reads at one size across the shop lists and the confirm.
 	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,

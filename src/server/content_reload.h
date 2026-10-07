@@ -30,7 +30,7 @@ namespace hb::server
 	enum class content_group : std::uint8_t
 	{
 		items,       // items, item_effects
-		creatures,   // creatures, creature_spawns, creature_spawn_members (+ the map names its spawns resolve)
+		creatures,   // creatures, creature_spawns, map_random_spawn_rules and _members (+ the map names they resolve)
 		spells,      // spells, outcomes, damage types, the status catalog
 		dialogue,    // npc offerings, greetings, talk nodes and choices
 		shops,       // shops, shop_items
@@ -90,10 +90,6 @@ namespace hb::server
 		std::optional<gameobject_catalog> gameobjects;
 		// Every fingerprint read answered. An untrusted build is never used: a failed read hashes as "no rows".
 		bool trusted = false;
-		// What the check cost the reader, for its log line.
-		std::size_t statements = 0;
-		double fingerprint_seconds = 0.0;
-		double load_seconds = 0.0;
 	};
 
 	enum class reload_verdict : std::uint8_t
@@ -120,9 +116,6 @@ namespace hb::server
 		std::size_t refused = 0;
 		std::size_t pushed = 0;
 		std::size_t withheld = 0; // cache resources kept back because their group was refused
-		// Tick time: judging and swapping the catalogs (the hooks included), then swapping and pushing the cache.
-		double content_seconds = 0.0;
-		double cache_seconds = 0.0;
 	};
 
 	// THE SERVER SIDE OF THE CACHE CHECK (HB-0253; user, 2026-10-01: "the server should update, then send the update
@@ -131,9 +124,9 @@ namespace hb::server
 	{
 	public:
 		// --- any thread that owns `world` ---
-		// The group's tables hashed row by row; nullopt when a read failed. `statements` counts the reads.
+		// The group's tables hashed row by row; nullopt when a read failed.
 		[[nodiscard]] static std::optional<std::uint64_t> fingerprint(hb::shared::db::database& world,
-		                                                              content_group group, std::size_t& statements);
+		                                                              content_group group);
 		// Fingerprints every group, then loads a fresh catalog for each whose fingerprint is not `serving`'s.
 		[[nodiscard]] static content_build build(hb::shared::db::database& world, const content_fingerprints& serving);
 
