@@ -417,73 +417,113 @@ namespace hb::server
 		const int slots_used = bag_slots_used(session);
 		const bool is_currency = static_cast<item_type>(def.item_type) == item_type::currency;
 		const std::int64_t cap = stack_cap(def);
-		// Room in the stacks already held; a row at or over its max has none.
-		std::int64_t room = 0;
-		if (cap > 1 && (is_currency || bag_tops_up_at(slots_used, m_ground.inventory_item_max)))
+		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
+		if (cap <= 1)
 		{
-			for (const hb::shared::net::inventory_item& owned : session.inventory)
-			{
-				if (owned.location == location_inventory && static_cast<int>(owned.item_id) == def.id)
-				{
-					room += std::max<std::int64_t>(0, cap - static_cast<std::int64_t>(owned.quantity));
-				}
-			}
-		}
-		intake.topped_up = static_cast<int>(std::min<std::int64_t>(quantity, room));
-		if (is_currency)
-		{
-			intake.accepted = quantity; // gold takes no slot (user, 2026-10-01)
+			// Not stacking: one slot per unit, as many as there are free slots.
+			intake.slots_wanted = quantity;
+			intake.slots = std::min(quantity, free_slots);
+			intake.accepted = intake.slots;
 			return intake;
 		}
-		const std::int64_t leftover = quantity - intake.topped_up;
-		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
-		intake.slots_wanted = static_cast<int>((leftover + cap - 1) / cap);
-		intake.slots = std::min(intake.slots_wanted, free_slots);
-		intake.accepted = intake.topped_up + static_cast<int>(std::min<std::int64_t>(leftover, intake.slots * cap));
+		// A stacking item is ONE bag stack per item id (user, 2026-10-06, HB-0376): the stack held takes what it has
+		// room for and nothing spills into a second; with none held, one new stack of at most max_stack.
+		if (const hb::shared::net::inventory_item* held = bag_stack_of(session, def.id))
+		{
+			// A row at or over its max (legacy data) has no room; gold's room runs to the unlimited cap, never a slot.
+			const std::int64_t room = (is_currency || bag_tops_up_at(slots_used, m_ground.inventory_item_max))
+			                              ? std::max<std::int64_t>(0, cap - static_cast<std::int64_t>(held->quantity))
+			                              : 0;
+			intake.topped_up = static_cast<int>(std::min<std::int64_t>(quantity, room));
+			intake.accepted = intake.topped_up; // gold past the cap does not fit: a sale refuses it, nothing is lost
+			return intake;
+		}
+		if (is_currency)
+		{
+			intake.accepted = static_cast<int>(std::min<std::int64_t>(quantity, cap)); // gold takes no slot
+			return intake;
+		}
+		intake.slots_wanted = 1;
+		intake.slots = std::min(1, free_slots);
+		intake.accepted = intake.slots > 0 ? static_cast<int>(std::min<std::int64_t>(quantity, cap)) : 0;
 		return intake;
 	}
 
-	int world_runtime::self_grant_slots_wanted(const client_session& session, const spell_definition& spell) const
+	const hb::shared::net::inventory_item* world_runtime::bag_stack_of(const client_session& session, int item_id)
+	{
+		for (const hb::shared::net::inventory_item& owned : session.inventory)
+		{
+			if (owned.location == location_inventory && static_cast<int>(owned.item_id) == item_id)
+			{
+				return &owned;
+			}
+		}
+		return nullptr;
+	}
+
+	world_runtime::self_grant_need world_runtime::self_grant_need_of(const client_session& session,
+	                                                                 const spell_definition& spell) const
 	{
 		namespace game = hb::shared::game;
 		std::map<int, int> quantity_by_item;
-		std::map<int, const spell_outcome_def*> group_heaviest; // roll_group -> the member wanting the most slots
+		std::vector<std::vector<const spell_outcome_def*>> groups;
+		std::map<int, std::size_t> group_index; // roll_group -> its slot in `groups`
 		for (const spell_outcome_def& outcome : spell.outcomes)
 		{
 			if (outcome.kind != static_cast<int>(game::outcome_kind::create_item) ||
-			    outcome.target != static_cast<int>(game::outcome_target::caster))
+			    outcome.target != static_cast<int>(game::outcome_target::caster) ||
+			    m_items.definition_of(outcome.item_id) == nullptr)
 			{
-				continue;
-			}
-			const item_definition* def = m_items.definition_of(outcome.item_id);
-			if (def == nullptr)
-			{
-				continue; // an unknown definition grants nothing
+				continue; // not a grant to the caster, or an unknown definition, which grants nothing
 			}
 			if (outcome.roll_group == 0)
 			{
 				quantity_by_item[outcome.item_id] += outcome.quantity;
 				continue;
 			}
-			const spell_outcome_def*& heaviest = group_heaviest[outcome.roll_group];
-			if (heaviest == nullptr ||
-			    bag_intake_of(session, *def, outcome.quantity).slots_wanted >
-			        bag_intake_of(session, *m_items.definition_of(heaviest->item_id), heaviest->quantity).slots_wanted)
+			const auto [slot, added] = group_index.try_emplace(outcome.roll_group, groups.size());
+			if (added)
 			{
-				heaviest = &outcome;
+				groups.emplace_back();
 			}
+			groups[slot->second].push_back(&outcome);
 		}
-		for (const auto& [group, heaviest] : group_heaviest)
+		// What `quantity` more of an item does beside what the cast already grants of it.
+		const auto intake_with = [this, &session, &quantity_by_item](const spell_outcome_def& member)
 		{
-			static_cast<void>(group);
-			quantity_by_item[heaviest->item_id] += heaviest->quantity;
+			const auto base = quantity_by_item.find(member.item_id);
+			const int total = member.quantity + (base != quantity_by_item.end() ? base->second : 0);
+			return std::pair{bag_intake_of(session, *m_items.definition_of(member.item_id), total), total};
+		};
+		// A roll group counts as its worst member: one that does not fit whole, else the one wanting most slots.
+		for (const std::vector<const spell_outcome_def*>& members : groups)
+		{
+			const spell_outcome_def* worst = nullptr;
+			bool worst_fits = true;
+			int worst_slots = 0;
+			for (const spell_outcome_def* member : members)
+			{
+				const auto [intake, total] = intake_with(*member);
+				const bool fits = intake.accepted >= total;
+				const bool worse = worst == nullptr || (worst_fits && !fits) ||
+				                   (worst_fits == fits && intake.slots_wanted > worst_slots);
+				if (worse)
+				{
+					worst = member;
+					worst_fits = fits;
+					worst_slots = intake.slots_wanted;
+				}
+			}
+			quantity_by_item[worst->item_id] += worst->quantity;
 		}
-		int slots = 0;
+		self_grant_need need;
 		for (const auto& [item_id, quantity] : quantity_by_item)
 		{
-			slots += bag_intake_of(session, *m_items.definition_of(item_id), quantity).slots_wanted;
+			const bag_intake intake = bag_intake_of(session, *m_items.definition_of(item_id), quantity);
+			need.slots_wanted += intake.slots_wanted;
+			need.fits_whole = need.fits_whole && intake.accepted >= quantity;
 		}
-		return slots;
+		return need;
 	}
 
 	void world_runtime::log_bags_over_limit() const
@@ -539,37 +579,36 @@ namespace hb::server
 			return 0;
 		}
 		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
-		int remaining = quantity;
-
-		// Top up the bag's existing stacks first (stackable definitions only); a pickup comes through here too.
 		const int cap = stack_cap(def);
+
+		// A stacking item is one bag stack per item id (HB-0376): the stack held takes what it has room for and
+		// nothing more is minted; a pickup comes through here too.
 		if (cap > 1)
 		{
-			for (hb::shared::net::inventory_item& owned : session.inventory)
+			const auto held = std::find_if(session.inventory.begin(), session.inventory.end(),
+			                               [&def](const hb::shared::net::inventory_item& owned)
+			                               {
+				                               return owned.location == location_inventory &&
+				                                      static_cast<int>(owned.item_id) == def.id;
+			                               });
+			if (held != session.inventory.end())
 			{
-				if (remaining <= 0)
+				const int room = std::max(0, cap - static_cast<int>(held->quantity));
+				const int add = std::min(room, quantity);
+				if (add > 0)
 				{
-					break;
+					held->quantity = static_cast<std::uint32_t>(static_cast<int>(held->quantity) + add);
+					unit.ops.push_back(item_row_update(
+						held->guid, {{"quantity", static_cast<std::int64_t>(held->quantity)}, {"last_updated", now}}));
 				}
-				if (owned.location != location_inventory || static_cast<int>(owned.item_id) != def.id)
-				{
-					continue;
-				}
-				const int room = cap - static_cast<int>(owned.quantity);
-				if (room <= 0)
-				{
-					continue;
-				}
-				const int add = std::min(room, remaining);
-				owned.quantity = static_cast<std::uint32_t>(static_cast<int>(owned.quantity) + add);
-				unit.ops.push_back(item_row_update(
-					owned.guid, {{"quantity", static_cast<std::int64_t>(owned.quantity)}, {"last_updated", now}}));
-				remaining -= add;
+				return add;
 			}
 		}
 
-		// Mint the rest in rows of at most the item's max stack (one per unit for a non-stackable), fanned.
-		while (remaining > 0)
+		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise; fanned.
+		const int rows = cap > 1 ? 1 : quantity;
+		int remaining = quantity;
+		for (int row = 0; row < rows && remaining > 0; ++row)
 		{
 			const int mint_quantity = std::min(remaining, cap);
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.

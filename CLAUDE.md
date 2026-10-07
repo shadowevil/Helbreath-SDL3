@@ -189,6 +189,11 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   visibly obvious. **Strings have one owner** (user rule, 2026-09-28): "Avoid duplicating strings on
   the server and the client where possible. If the server must own it, it should be sent via cache. If
   the client must own it. It should be in a localization file."
+- **Player-seen text describes the feature as implemented** (user rule, 2026-10-06: "Going forward, avoid writing
+  messages like that in player seen area's - assume the feature is implemented"). Descriptions, tooltips and notices
+  never say a feature is missing, unbuilt or "not yet" in this world (the old Arrow Protection text read "No bow exists
+  in this world yet, so it turns nothing aside"). Write what it does once built: "A short comment in the spell creation
+  is fine - or in the code where it might be implemented ... Placeholders where values may go eventually is fine."
 - **Reuse the UI kit, never copy-paste it** - buttons and titles come from the shared `content_box`
   helpers, colors from `ui_colors.h`, fonts from `screen_context`, and static layout is measured once,
   not per frame.
@@ -244,6 +249,12 @@ that is not written down is lost.
   behaviour - measure it first so the report carries the real numbers, then say so in chat and carry
   on with what you were doing. If it is a doc fault and the fix is small, fix the doc as you go and
   say you did.
+- **Every database magic value goes to the wiki** (user rule, 2026-10-06: "Going forward any magic value in the
+  database such as a item type, npc faction npc flag etc... Should have that understanding sent to the wiki agent to
+  avoid misunderstanding how things work"). When a change adds or changes a coded value stored in a table (an enum
+  code, faction, flag, type), the PM sends its meaning to the `hb-wiki-documentation` session as a wiki entry request
+  in the same wave: which table and column, value -> meaning, and the defining file. Agents report new values to the PM
+  with their changelog bullets.
 - **Work outside this project is not automatically ours.** A request aimed at another repo or product
   may be declined or bounced back for confirmation rather than acted on silently. Say which project
   it looks like it belongs to and ask. Faults in the tools we CONSUME - the HBA Workbench, say - are

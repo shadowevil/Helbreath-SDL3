@@ -176,6 +176,11 @@ namespace hb::server
 		// placement, every tile's count matches its placements, and the served cache resource 7 carries exactly the
 		// loaded footprints. SKIPS, warned, when no footprint is loaded (world data 0010 not applied).
 		[[nodiscard]] bool self_test_footprints_applied(hb::shared::db::database& world) const;
+		// Test seams (HB-0375 review): no hb_world map is a safe zone and no compiled map has a no-damage pad, so
+		// the zone gates are reached only by flipping them here. Each returns false when the map or tile is not
+		// loaded; a test restores what it flipped.
+		bool self_test_set_damage_allowed(std::int64_t map_id, bool allowed);
+		bool self_test_set_nodamage(std::int64_t map_id, int x, int y, bool on);
 #endif
 
 	private:

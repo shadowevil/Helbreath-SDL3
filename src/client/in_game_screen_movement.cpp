@@ -38,7 +38,8 @@ namespace hb::client
 		// the busy window is shared with the flinch and the pickup; only an attack pose is a swing
 		const auto act = static_cast<game::entity_action>(m_player.action());
 		return m_swing_busy_seconds > 0.0
-		       && (act == game::entity_action::attack_peace || act == game::entity_action::attack_combat);
+		       && (act == game::entity_action::attack_peace || act == game::entity_action::attack_combat ||
+		           act == game::entity_action::bow_attack);
 	}
 
 	in_game_screen::move_gate in_game_screen::movement_gate() const
@@ -414,6 +415,15 @@ namespace hb::client
 		if (m_right_held)
 		{
 			m_player.start_rest(); // settle into the current stance's stand pose (combat keeps combat)
+			m_path.clear();
+			m_path_index = 0;
+			m_has_move_goal = false;
+			return;
+		}
+		// A bow stops at the first tile its target is in reach from; the pending attack fires next update (HB-0377).
+		if (pending_shot_in_reach())
+		{
+			m_player.start_rest();
 			m_path.clear();
 			m_path_index = 0;
 			m_has_move_goal = false;

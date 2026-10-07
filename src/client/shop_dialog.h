@@ -31,6 +31,10 @@ namespace hb::client
 	{
 		panel_item item;
 		int buy_price = -1;
+		// the most one Buy takes: shop_purchase_max, and for a stackable ware the room left in its one bag stack
+		// (0 = full: Buy is disabled). A ware that does not stack draws no stepper and buys one per press.
+		int purchase_max = 1;
+		bool stackable = false;
 	};
 
 	// One previously-sold item in the buy-back pool: the item to draw + what it sold for. The Sell tab lists
@@ -118,10 +122,8 @@ namespace hb::client
 		void set_repair_all_handler(std::function<void()> handler) { m_on_repair_all = std::move(handler); }
 		// the total gold to repair every damaged item, shown beside the "Repair All" button (red when unaffordable)
 		void set_repair_all_cost(int cost) { m_repair_all_cost = cost; }
-		// the server's pushed shop rates (world_rules), fed each frame; a lowered buy cap clamps the steppers
+		// the server's pushed shop rates (world_rules), fed each frame
 		void set_rates(const hb::shared::game::shop_rates& rates);
-		// the most one Buy may ask for, never below one
-		[[nodiscard]] int max_buy_quantity() const { return std::max(1, static_cast<int>(m_rates.max_buy_quantity)); }
 		// Re-resolves the slotted item on each inventory snapshot, so a finished repair shows full and an item that
 		// left the bag empties the slot. A no-op while the slot is empty.
 		void refresh_repair_slot();
@@ -248,7 +250,12 @@ namespace hb::client
 		// for a Buy ware, the +/- stepper. Only the button and steppers act.
 		void render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 		                 int unit_price, int quantity, bool with_stepper, bool affordable, std::string_view button_label,
-		                 bool card_hovered);
+		                 bool card_hovered, bool button_enabled = true);
+		// A Buy ware's stepper shows for a stackable ware with room in its stack; Buy acts while there is room.
+		[[nodiscard]] static bool ware_has_stepper(const shop_stock_entry& entry)
+		{
+			return entry.stackable && entry.purchase_max > 0;
+		}
 		// truncates `text` with a trailing "..." so it fits within max_width; returns it whole when it already fits
 		[[nodiscard]] static std::string truncate_ellipsis(font& f, std::string_view text, int max_width);
 		// "Weapon - Dagger" (type + sub-type), or just the type when there is no sub-type
@@ -286,7 +293,7 @@ namespace hb::client
 
 		int m_wearer_sex = 0;
 		int m_gold = 0;
-		hb::shared::game::shop_rates m_rates; // prices + the buy stepper cap, priced exactly as the server debits
+		hb::shared::game::shop_rates m_rates; // the buy-back and repair rates, priced exactly as the server debits
 		std::vector<shop_stock_entry> m_stock;
 		std::vector<shop_sold_entry> m_sold;
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1

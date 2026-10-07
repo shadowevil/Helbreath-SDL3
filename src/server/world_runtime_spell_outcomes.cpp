@@ -922,8 +922,8 @@ namespace hb::server
 			                        outcome.item_id));
 			return;
 		}
-		// A grant that does not fit whole is refused whole, as a shop buy is; spilling would overrule an entity
-		// target. Also gated at release before the mana is spent (handle_spell_release). Currency takes no slot.
+		// A grant that does not fit whole is refused whole (a shop buy trims to fit instead); spilling would
+		// overrule an entity target. Also gated at release before the mana is spent (handle_spell_release).
 		if (bag_intake_of(*victim_player, *def, outcome.quantity).accepted < outcome.quantity)
 		{
 			send_action_notice(*victim_player, hb::shared::net::notice_code::inventory_full);

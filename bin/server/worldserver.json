@@ -194,6 +194,15 @@
       // How long a resurrection offer stands before it lapses. Unit: ms. Range: 1 to 3600000. [applies to new only: offers made after the change]
       "resurrect_offer_ms": 30000
     },
+    // Bow shots: how far they reach and how the bow's damage falls off with distance.
+    "ranged": {
+      // The share of the bow's roll a shot keeps at max range; the arrow's roll is never reduced. Unit: percent. Range: 0 to 100. [live]
+      "min_damage_pct": 50,
+      // How far a shot reaches in a straight line, never past the 12x9 view box. Unit: tiles. Range: 1 to 15. [live]
+      "max_range_tiles": 15,
+      // The falloff curve's strength: 1 = straight line, higher keeps full damage longer, then drops. Range: above 0, up to 10. [live]
+      "falloff_exponent": 1.5
+    },
     // Gear wear.
     "durability": {
       // Durability a landed hit takes off the attacker's weapon; 0 = weapons never wear. Range: 0 to 1000. [live]
@@ -313,8 +322,6 @@
     // A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A change closes every open shop. Range: 1 to 10. [live]
     "buyback_markup": 1.15,
     // A full repair costs the sell value times this, in proportion to the wear; rounded to 0.001. A change closes every open shop. Range: 0 to 10. [live]
-    "repair_rate": 0.5,
-    // The most one Buy may ask for. A change closes every open shop. Range: 1 to 999. [live]
-    "max_buy_quantity": 99
+    "repair_rate": 0.5
   }
 }

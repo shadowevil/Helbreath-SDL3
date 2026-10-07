@@ -292,7 +292,7 @@ The success formula is explicitly a placeholder until skills land (`world_runtim
 | `shop.buyback_markup` | `shared/game/shop.h:24`, server `world_runtime.cpp:10193`, client `shop_dialog.cpp:691,836,1052` | 1.15 | buy-back costs this multiple of the sale value | **high** | care (client computes the displayed price from the same constant) |
 | `shop.repair_rate` | `shop.h:27`, server `:10255`, client `shop_dialog.cpp:504`, `in_game_screen.cpp:3966` | 0.5 | repair gold per missing durability fraction of sell value | **high** | care (client mirror) |
 | `shop.buyback_pool_max` | `shop.h:18`, `:9885-9887,10135` | 12 | previously sold items remembered per character; there is NO lifetime or expiry, rows live until bought back | low | live (a lowered cap truncates what is shown, `:9885`) |
-| `shop.max_buy_quantity` | `shop.h:21`, `:10051`, client stepper `in_game_screen.cpp:5846`, `shop_dialog.cpp:913` | 99 | most one Buy may ask | low | care (client stepper mirror) |
+| `shop.max_buy_quantity` | `shop.h:21`, `:10051`, client stepper `in_game_screen.cpp:5846`, `shop_dialog.cpp:913` | 99 | most one Buy may ask | low | care (client stepper mirror). **Retired 2026-10-06 (HB-0375):** the cap per Buy is now the item's `max_stack` (`shop_purchase_max`, `shop.h`); the key and `world_rules.shop_max_buy_quantity` are gone |
 
 Buy and sell prices are per-item data (`items.buy_price`, `sell_price`: `world_runtime.cpp:9860,10068,10127`). A buy-back
 lifetime would be a new rule (3.8). The gold item id 12 stays in code (an identity, 3.9).
@@ -351,7 +351,7 @@ each a multiplier applied where the template value is rolled or used: `creatures
 shop.repair_rate), **medium 9** (wander_stay_chance, sleep_grace_seconds, activation_view_percent, respawn_jitter_ms,
 weapon_wear_per_hit, armor_wear_per_hit, revive_hp_fraction, arrival_grace_seconds, creature_defense_softness), **low 14**
 (save_cycle_seconds, decision_interval_seconds, level_up_full_heal, four spell-success keys, cast_range_floor_tiles,
-beat_step_fallback_ms, composed_speed_floor, buyback_pool_max, max_buy_quantity, chat.rate_period_seconds, chat.rate_burst).
+beat_step_fallback_ms, composed_speed_floor, buyback_pool_max, chat.rate_period_seconds, chat.rate_burst).
 
 ## 4. Hot reload
 
@@ -395,7 +395,7 @@ Restart (13) = the 12 process keys plus `chat_log.directory`. The 4 Debug-only k
 | `spells.resurrect_offer_ms` | `resurrect_offer_expires_seconds` (`:4970`) | pending offers keep their expiry |
 | `sky.day_cycle_seconds`, `day_percent`, `night_percent` | `m_day_phase_seconds`, `m_night_phase_seconds`, wire durations, derived once (`sky_service.cpp:94-131`) | `sky_service` needs a `reconfigure` that re-derives them; clients follow on the next clock push (<= `clock_push_seconds`) |
 | `chat_log.enabled` | an opened directory and buffer (`chat_log.cpp:306-335`) | off is immediate; on needs the directory opened (treat as restart-to-enable) |
-| `shop.buyback_markup`, `repair_rate`, `max_buy_quantity`, `cast_range_floor_tiles`, `beat_step_fallback_ms` | client price math, server spell definitions copied at load | needs the client push (shop) and the HB-0253 spells reload (spell keys) |
+| `shop.buyback_markup`, `repair_rate`, `cast_range_floor_tiles`, `beat_step_fallback_ms` | client price math, server spell definitions copied at load | needs the client push (shop) and the HB-0253 spells reload (spell keys) |
 | spawned creatures (any future `creatures.*_scale`) | `npc` copies damage, delay, radii, hp, defense at spawn (`init_npc_from_template` `:11031-11045`, `roll_creature` `:11070-11074`) | new spawns only, unless the user wants a re-roll option (same rule as HB-0253) |
 
 I found no code that stores a reference to a config member across ticks (grep of `&m_combat`, `&m_leveling`, `&m_ground`,
@@ -454,7 +454,7 @@ a connected client keeps the old numbers until it re-enters:
 | `combat.defense.k`, `defense.cap` | character sheet mitigation | enter only |
 | pool maxima (derived from the `max_*` maps) | bars | pushed by `vitals_update` and `entity_experience` when the server recomputes |
 | `experience_next` (derived from the curve) | experience bar | pushed on every gain only (`:4288-4299`) |
-| `shop.buyback_markup`, `repair_rate`, `max_buy_quantity` | displayed prices and quantity stepper (shared constants, `shop.h`) | compile time; needs a carrier (not determined whether `shop_open`/`shop_state` has spare fields; not read) |
+| `shop.buyback_markup`, `repair_rate` | displayed prices and quantity stepper (shared constants, `shop.h`) | compile time; needs a carrier (not determined whether `shop_open`/`shop_state` has spare fields; not read) |
 | `sky.*` | none: `world_clock` (every `clock_push_seconds`) carries the phase durations, `map_weather` the levels | automatic |
 | ground item windows | none: `owner_protect_until` rides each `ground_item_appeared` | automatic |
 
@@ -621,7 +621,7 @@ existing live keys reload with the mechanism at no extra cost, and the 25 care k
 | 17-18 | `chat.rate_period_seconds`, `chat.rate_burst` | operational throttle |
 
 Batch 2 (with one client push and the HB-0253 spells reload): the 25 care keys, `shop.buyback_markup`, `shop.repair_rate`,
-`shop.max_buy_quantity`, the cast-range floor and the beat fallback. Batch 3 (low, optional): the spell-success formula, save
+the cast-range floor and the beat fallback. Batch 3 (low, optional): the spell-success formula, save
 cycle, decision interval, buy-back pool size, composed speed floor.
 
 ### 7.2 Open questions for the user

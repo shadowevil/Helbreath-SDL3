@@ -80,6 +80,12 @@ namespace hb::server
 		                std::string(buyback_history_table), std::move(values), {{key, id}}};
 	}
 
+	write_op buyback_row_update(std::int64_t id, hb::shared::db::fields values)
+	{
+		return write_op{write_kind::update, hb::shared::db::schema_kind::gamedata,
+		                std::string(buyback_history_table), std::move(values), {{std::string(buyback_history_key), id}}};
+	}
+
 	write_op buyback_row_remove(std::int64_t id)
 	{
 		return write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,

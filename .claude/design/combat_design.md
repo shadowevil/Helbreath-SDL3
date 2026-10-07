@@ -130,7 +130,7 @@ observers receive the outcome. Attack types (all melee for now):
 | basic | left-click target | 1 tile | combat-stance swing | - |
 | dash | quick-dash from 2 tiles | 2 -> 1 tile | step in + flat dmg/hit bonus | stamina (SP) cost |
 | critical | hold Alt | 1 tile | flat dmg/hit bonus | super-attack charge |
-| bow | (deferred) | ranged | - | bow item + arrows |
+| bow | combat-stance shot | ranged: whole screen, Euclidean <= `combat.ranged.max_range_tiles` | - | bow + matching arrows (`plans/bows_and_arrows.md`) |
 | spell | (shelved) | - | - | spell system |
 
 Peace stance: the "attack" plays the bow animation and deals **zero** damage. Combat stance lands
@@ -145,7 +145,7 @@ pickup all wait for the tile. The dash is the sole attack that begins mid-move (
 1. validate: target exists, in range, attack cooldown elapsed, target not `untargetable`.
 2. zone check: if either tile is `damage_allowed = false`, the attack does no damage (no-op).
 3. permission (PvP): a swing at a player is allowed UNLESS one of - traveler immunity (either side is
-   a traveler), OR target is same-faction and Ctrl is NOT held (friendly-fire needs Ctrl), OR the
+   a traveler), OR target is same-faction and the attacker is not (safe mode OFF and Ctrl held) - HB-0378, OR the
    attacker is a CIVILIAN swinging at an enemy-faction player (the civilian opt-out). Criminals are
    always open. The criminal BRAND is judged on the KILL (step 4), not per swing.
 4. roll damage (sec. 5), apply, clamp target HP to `[0, max]`, broadcast action + result (+ damage
@@ -211,23 +211,18 @@ something consumes them.
 |---|---|
 | 0 | default pointer |
 | 1,2 | hovering a tile holding an item (animate, cycle every 250 ms) |
-| 3 | sword - attack an enemy (or a neutral while Ctrl held) |
+| 3 | sword - attack an enemy (or a non-hostile with safe mode off and Ctrl held, HB-0378) |
 | 4 | friendly / no-target spell cast |
 | 5 | hostile spell / enemy target |
 | 6 | actionable / activated |
 | 8 | hourglass - input blocked (warps, transitions, scripted waits) |
 
-**Force-attack is required over ANY player target** (updated 2026-09-05) - enemy-faction and criminal
-players included, not only same-faction or neutral ones. It forces frame 3 (sword) and enables the swing.
-This matches the 1999 client, whose click gate tested the player body types AFTER the foe test and so was
-unconditional on players (`working/reference/original/Client/Game.cpp:31883-31884`). It also stops a mis-click
-during a mob fight from starting a duel. Force-attack is a **latched Ctrl+A**, not a held modifier.
-Force-attack never overrides traveler immunity, the civilian gate, or an `invulnerable` NPC.
-
-Note this is a CLIENT-side narrowing, deliberately: the server's `attack_permission_of` still permits an
-enemy-faction swing outright, because authority must not drop a legitimate PvP blow from a client that
-never set the flag. The client asks for strictly fewer swings than the server would allow, never one it
-would refuse - the conservative-affordance case `relationship.h` documents.
+**Safe mode and the Ctrl override** (HB-0378, user 2026-10-06; supersedes the 2026-09-05 "force-attack over
+ANY player target" client narrowing). Enemy-faction and criminal targets are struck with a plain click in either
+mode. Any other non-hostile target needs safe mode (the Ctrl+A latch, default OFF) off AND Ctrl held; with safe
+mode on it can never be struck, and the player's own area effects spare them. Neither ever overrides traveler
+immunity, the civilian gate, or an `invulnerable` NPC. Client cursor and server gate share one predicate,
+`game::may_strike` (`relationship.h`); the table is in `decisions/creatures-and-npcs/combat-ui-and-controls.md`.
 Frame chosen from the `relationship` result. Built animation-ready (frames 1/2 cycling proves the path).
 
 ### pickup
@@ -255,7 +250,7 @@ death + respawn; base HP regen; guards attack enemies; shop immunity; stance gat
 system + Ctrl-attack; nameplate faction/engagement/criminal coloring; `damage_allowed` zones; pickup
 flow + ground items; player HP/stats on the wire; stat-cap validation; hunger field added.
 
-**Deferred:** bow & arrows, spells, knockback, level-up/EXP, items/equipment, hunger penalty,
+**Deferred:** spells, knockback, level-up/EXP, items/equipment, hunger penalty,
 poison/DoT (poison floors at 1 HP), full hit-ratio/crit/hit-location/absorption, MP/SP costs,
 stamina/super-charge requirements.
 

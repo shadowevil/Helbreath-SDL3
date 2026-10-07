@@ -153,6 +153,22 @@ namespace hb::client
 		m_strikes.push_back(fresh);
 	}
 
+	void critical_static::start_riding(std::uint32_t attacker_id, std::uint32_t target_id, const body& attacker,
+	                                   const body& target, const world_point& from_point, const world_point& to_point,
+	                                   double delay_seconds, double flight_seconds)
+	{
+		start(attacker_id, target_id, attacker, target, delay_seconds);
+		if (!m_tuning.enabled || m_strikes.empty())
+		{
+			return;
+		}
+		strike& fresh = m_strikes.back();
+		fresh.rides_arrow = true;
+		fresh.travel_override_seconds = std::max(0.0, flight_seconds);
+		fresh.line_from = from_point;
+		fresh.line_to = to_point;
+	}
+
 	void critical_static::advance(double seconds)
 	{
 		for (strike& subject : m_strikes)
@@ -167,29 +183,30 @@ namespace hb::client
 			}
 			subject.age_seconds += seconds;
 		}
-		const double lifetime = lifetime_seconds();
-		std::erase_if(m_strikes, [lifetime](const strike& subject) { return subject.age_seconds >= lifetime; });
+		std::erase_if(m_strikes, [this](const strike& subject)
+		              { return subject.age_seconds >= lifetime_seconds(subject); });
 	}
 
-	double critical_static::travel_progress(double age_seconds) const
+	double critical_static::travel_progress(const strike& subject) const
 	{
-		if (m_tuning.travel_seconds <= 0.0)
+		const double travel = travel_seconds_of(subject);
+		if (travel <= 0.0)
 		{
 			return 1.0; // no GO: the field is whole from the impact
 		}
-		return std::clamp(age_seconds / m_tuning.travel_seconds, 0.0, 1.0);
+		return std::clamp(subject.age_seconds / travel, 0.0, 1.0);
 	}
 
-	double critical_static::fade_progress(double age_seconds) const
+	double critical_static::fade_progress(const strike& subject) const
 	{
-		const double faded = age_seconds - m_tuning.travel_seconds - m_tuning.hold_seconds;
+		const double faded = subject.age_seconds - travel_seconds_of(subject) - m_tuning.hold_seconds;
 		return std::clamp(faded / m_tuning.fade_seconds, 0.0, 1.0);
 	}
 
-	double critical_static::envelope(double age_seconds) const
+	double critical_static::envelope(const strike& subject) const
 	{
 		// rising with the front as it heads for the target, whole through FLASH, then out across FADE
-		return travel_progress(age_seconds) * (1.0 - std::pow(fade_progress(age_seconds), m_tuning.fade_curve));
+		return travel_progress(subject) * (1.0 - std::pow(fade_progress(subject), m_tuning.fade_curve));
 	}
 
 	int critical_static::arcs_for(double density, double field_tiles, int cap)
@@ -221,7 +238,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			const double strength = envelope(subject.age_seconds);
+			const double strength = envelope(subject);
 			if (strength <= 0.0)
 			{
 				continue;
@@ -263,14 +280,15 @@ namespace hb::client
 		constexpr double tile = static_cast<double>(hb::shared::game::tile_pixels);
 		// body point to body point, clear of the attacker's own body: the field closes on the target where its
 		// lightning-hit static would sit
-		const world_point attacker_point = body_point(subject.attacker);
-		const world_point to = body_point(subject.target);
+		// a ride-along strike runs the arrow's own line, from its release point
+		const world_point attacker_point = subject.rides_arrow ? subject.line_from : body_point(subject.attacker);
+		const world_point to = subject.rides_arrow ? subject.line_to : body_point(subject.target);
 		const double line_tiles = std::hypot(to.x - attacker_point.x, to.y - attacker_point.y) / tile;
 		if (line_tiles <= 0.0)
 		{
 			return; // stacked on the target: no line to burn along
 		}
-		const double start = std::min(m_tuning.clear_tiles / line_tiles, 1.0);
+		const double start = subject.rides_arrow ? 0.0 : std::min(m_tuning.clear_tiles / line_tiles, 1.0);
 		const double field_tiles = line_tiles * (1.0 - start);
 		if (field_tiles <= 0.0)
 		{
@@ -292,20 +310,20 @@ namespace hb::client
 		// a conveyor heading in across the whole life: fed from a drift's length behind the start, every spark
 		// slides on toward the target and the ones it carries past the target are absorbed
 		const double lead = m_tuning.drift_tiles / field_tiles;
-		const double life = std::clamp(subject.age_seconds / lifetime_seconds(), 0.0, 1.0);
+		const double life = std::clamp(subject.age_seconds / lifetime_seconds(subject), 0.0, 1.0);
 		field.lead = lead;
 		field.pull = lead * life;
 		// GO: a front lights the field from the start and its whole edge is on the target as the travel ends
 		const double front_width = m_tuning.front_width_tiles / field_tiles;
 		field.growing = true;
 		field.grow_width = front_width;
-		field.grow_front = (1.0 + front_width) * travel_progress(subject.age_seconds);
+		field.grow_front = (1.0 + front_width) * travel_progress(subject);
 		// FADE: a front puts it out from the start, its edge a fixed band in tiles so it is seen to travel, and the
 		// last sparks to go are on the target
 		const double fade_width = m_tuning.fade_width_tiles / field_tiles;
 		field.sweeping = true;
 		field.sweep_width = fade_width;
-		field.sweep_front = -fade_width + (1.0 + fade_width) * fade_progress(subject.age_seconds);
+		field.sweep_front = -fade_width + (1.0 + fade_width) * fade_progress(subject);
 		// as dense on a long strike as on a short one: a per-tile count, seeded over the lead too so the share the
 		// conveyor holds off the field is made up
 		const double seeded_share = 1.0 + lead;

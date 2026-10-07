@@ -51,6 +51,7 @@ namespace hb::shared::game
 		currency = 4,   // gold and other money - stacks freely and is EXEMPT from the bag item cap
 		clothing = 5,   // worn garments (shirts, trousers, footwear); like armor, MAY carry defense
 		resource = 6,   // crafting / drop materials (slime jelly, mushrooms); stacks, not equippable
+		ammunition = 7, // carried in the bag and used up by a ranged weapon (arrows); stacks, not equippable
 		// quest, ... added as items need them (food is a CONSUMABLE with sub_type food + a meat/bread material)
 	};
 
@@ -67,7 +68,18 @@ namespace hb::shared::game
 		food = 7,     // edible consumable (meat, bread, ...); the specific food is the material
 		cape = 8,     // back garment / cloak (armor, back slot)
 		hat = 9,      // headgear (wizard hat, ...; armor, head slot)
-		// sword, axe, bow, plate, ... added as items need them
+		bow = 10,     // ranged weapon that consumes ammunition (weapon, two-hand slot)
+		arrow = 11,   // bow ammunition (ammunition)
+		// sword, axe, plate, ... added as items need them
+	};
+
+	// What kind of ammunition a ranged weapon consumes, and what kind an ammunition item is (items.ammo_type): on a
+	// ranged weapon it is the ammunition the weapon consumes; on an ammunition item it is the kind of ammunition it is.
+	// A weapon fires an item whose ammo_type matches its own. none = neither (every other item).
+	enum class ammo_type : std::uint8_t
+	{
+		none = 0,
+		arrow = 1,
 	};
 
 	// Whether a garment is restricted to one sex (items.sex_restriction), numbered appearance sex + 1 so the check is

@@ -106,8 +106,44 @@ namespace hb::client
 		{
 			return;
 		}
+		draw_edge_scrims(target); // under the scrollbar, so the rail never darkens
 		draw_nine_slice(target, kit, rail_frames, rail_rect());
 		draw_nine_slice(target, kit, m_thumb_hot ? thumb_active_frames : thumb_normal_frames, thumb_rect());
+	}
+
+	void scroll_view::draw_edge_scrims(renderer& target) const
+	{
+		const rect area = content_rect();
+		const int height = std::min(scrim_height_pixels, area.height / 2); // a short viewport keeps a clear middle
+		if (height <= 0 || area.width <= 0)
+		{
+			return;
+		}
+		// each edge's strength follows how much lies beyond it, so the scrim fades in and out as the list scrolls
+		const double above = static_cast<double>(m_scroll_display);
+		const double below = static_cast<double>(max_scroll()) - above;
+		const double top_strength = std::clamp(above / scrim_height_pixels, 0.0, 1.0);
+		const double bottom_strength = std::clamp(below / scrim_height_pixels, 0.0, 1.0);
+		if (top_strength <= 0.0 && bottom_strength <= 0.0)
+		{
+			return;
+		}
+		for (int row = 0; row < height; ++row)
+		{
+			// linear ramp: strongest on the edge row, clear at the inner end
+			const double ramp = 1.0 - (row + 0.5) / height;
+			color ink = ui_colors::scroll_edge_scrim;
+			if (top_strength > 0.0)
+			{
+				ink.a = static_cast<std::uint8_t>(scrim_max_alpha * ramp * top_strength + 0.5);
+				target.fill_rect(rect{area.x, area.y + row, area.width, 1}, ink);
+			}
+			if (bottom_strength > 0.0)
+			{
+				ink.a = static_cast<std::uint8_t>(scrim_max_alpha * ramp * bottom_strength + 0.5);
+				target.fill_rect(rect{area.x, area.y + area.height - 1 - row, area.width, 1}, ink);
+			}
+		}
 	}
 
 	bool scroll_view::handle_event(const event& incoming)

@@ -159,16 +159,17 @@ namespace hb::client
 	{
 		m_stock.assign(stock.begin(), stock.end());
 		m_stock_qty.resize(m_stock.size(), 1); // preserve existing quantities; new wares default to 1
+		for (std::size_t i = 0; i < m_stock.size(); ++i)
+		{
+			// a ware's cap moves with the bag; a full stack still shows 1 (its Buy is disabled)
+			m_stock_qty[i] = std::clamp(m_stock_qty[i], 1, std::max(1, m_stock[i].purchase_max));
+		}
 		rebuild_filter_options();              // the filter dropdowns list only the types/sub-types in stock
 	}
 
 	void shop_dialog::set_rates(const hb::shared::game::shop_rates& rates)
 	{
 		m_rates = rates;
-		for (int& quantity : m_stock_qty)
-		{
-			quantity = std::min(quantity, max_buy_quantity());
-		}
 	}
 
 	void shop_dialog::set_sold(std::span<const shop_sold_entry> sold)
@@ -614,7 +615,7 @@ namespace hb::client
 
 	void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                              int unit_price, int quantity, bool with_stepper, bool affordable,
-	                              std::string_view button_label, bool card_hovered)
+	                              std::string_view button_label, bool card_hovered, bool button_enabled)
 	{
 		target.fill_rect(card, card_fill);
 		draw_outline(target, card, card_hovered ? card_border_hover : card_border);
@@ -659,6 +660,13 @@ namespace hb::client
 			                              c.qty.y + (c.qty.height - small_font.get_line_height()) / 2, qty_text_color);
 		}
 
+		if (!button_enabled)
+		{
+			// the kit's own disabled face: a full stack has no room for this ware
+			draw_kit_button_disabled(target, ctx.ui_widgets[ui_widgets::buttons], small_font, c.button, button_label,
+			                         ui_widgets::kit_btn_m_normal);
+			return;
+		}
 		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], small_font, c.button, button_label,
 		                ui_widgets::kit_btn_m_normal, false, false);
 	}
@@ -828,8 +836,8 @@ namespace hb::client
 				const int qty = m_stock_qty[m_filtered_stock[i]];
 				const int total = e.buy_price < 0 ? -1 : e.buy_price * std::max(1, qty);
 				const bool affordable = total < 0 || m_gold >= total;
-				render_card(target, ctx, m_stock_rows[i], e.item, e.buy_price, qty, true, affordable,
-				            lang::get("shop.buy"), static_cast<int>(i) == m_hover_index);
+				render_card(target, ctx, m_stock_rows[i], e.item, e.buy_price, qty, ware_has_stepper(e), affordable,
+				            lang::get("shop.buy"), static_cast<int>(i) == m_hover_index, e.purchase_max > 0);
 			}
 			return;
 		}
@@ -903,7 +911,9 @@ namespace hb::client
 		// only the buttons + steppers act; the card body is inert
 		for (std::size_t i = 0; i < rows.size(); ++i)
 		{
-			const bool with_stepper = page == page_buy;
+			// a ware bought one at a time has no stepper, so its card hit-tests none
+			const bool with_stepper =
+				page == page_buy && i < m_filtered_stock.size() && ware_has_stepper(m_stock[m_filtered_stock[i]]);
 			const card_controls c = layout_card_controls(rows[i], with_stepper);
 			if (page == page_buy)
 			{
@@ -912,17 +922,17 @@ namespace hb::client
 					break;
 				}
 				const std::size_t stock_idx = m_filtered_stock[i];
-				if (c.minus.contains(incoming.x, incoming.y))
+				if (with_stepper && c.minus.contains(incoming.x, incoming.y))
 				{
 					m_stock_qty[stock_idx] = std::max(1, m_stock_qty[stock_idx] - 1);
 					return true;
 				}
-				if (c.plus.contains(incoming.x, incoming.y))
+				if (with_stepper && c.plus.contains(incoming.x, incoming.y))
 				{
-					m_stock_qty[stock_idx] = std::min(max_buy_quantity(), m_stock_qty[stock_idx] + 1);
+					m_stock_qty[stock_idx] = std::min(m_stock[stock_idx].purchase_max, m_stock_qty[stock_idx] + 1);
 					return true;
 				}
-				if (c.button.contains(incoming.x, incoming.y))
+				if (m_stock[stock_idx].purchase_max > 0 && c.button.contains(incoming.x, incoming.y))
 				{
 					ctx.audio.play_ui_click();
 					if (m_on_buy)
@@ -1134,7 +1144,8 @@ namespace hb::client
 			{
 				continue;
 			}
-			const bool with_stepper = page == page_buy;
+			const bool with_stepper =
+				page == page_buy && i < m_filtered_stock.size() && ware_has_stepper(m_stock[m_filtered_stock[i]]);
 			const card_controls controls = layout_card_controls(row, with_stepper);
 			if (page == page_buy)
 			{
@@ -1147,11 +1158,16 @@ namespace hb::client
 				const std::string key = shop_row_key(entry.item, i, used_keys);
 				const int quantity = m_stock_qty[stock_index];
 				// the steppers carry no text, so the id is the handle; the inert qty box reports the count Buy charges
-				add_widget(out, "minus_" + key, widget_kind::button, {}, controls.minus);
-				add_widget_value(out, "qty_" + key, widget_kind::text_field, {}, controls.qty,
-				                 std::to_string(quantity), false);
-				add_widget(out, "plus_" + key, widget_kind::button, {}, controls.plus);
-				add_widget(out, "buy_" + key, widget_kind::button, lang::get("shop.buy"), controls.button);
+				if (with_stepper)
+				{
+					add_widget(out, "minus_" + key, widget_kind::button, {}, controls.minus);
+					add_widget_value(out, "qty_" + key, widget_kind::text_field, {}, controls.qty,
+					                 std::to_string(quantity), false);
+					add_widget(out, "plus_" + key, widget_kind::button, {}, controls.plus);
+				}
+				// a full stack disables Buy (drawn disabled), so the bridge reports it disabled too
+				add_widget(out, "buy_" + key, widget_kind::button, lang::get("shop.buy"), controls.button,
+				           entry.purchase_max > 0);
 				continue;
 			}
 			if (i >= m_sold.size())

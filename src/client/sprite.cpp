@@ -358,6 +358,29 @@ namespace hb::client
 		target.draw_rotated(*m_sheet, source, dest, angle_degrees);
 	}
 
+	bool sprite::draw_resized_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y, int width,
+	                                  int height, double angle_degrees)
+	{
+		if (m_resampler == nullptr || width <= 0 || height <= 0)
+		{
+			return false;
+		}
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr)
+		{
+			return true; // nothing to draw
+		}
+		// scale-ok: a dense source reduced by the sharp (Lanczos) resample to its exact size; the turn samples NEAREST
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height},
+		                                         width, height, sharp_nearest_turn);
+		if (resampled != nullptr)
+		{
+			target.draw_rotated(*resampled, rect{0, 0, width, height},
+			                    rect{center_x - width / 2, center_y - height / 2, width, height}, angle_degrees);
+		}
+		return true;
+	}
+
 	bool sprite::scaled_source(std::size_t frame_index, const rect& dest, rect& source)
 	{
 		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);

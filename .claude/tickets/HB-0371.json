@@ -1,7 +1,7 @@
 {
   "id": "HB-0371",
   "summary": "Hook self-test: A1 '20000 unclosed resize calls' timing check flaky (1.8-3.0 s vs 2.0 s limit)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-06T14:01:28Z",
-  "updated": "2026-10-06T19:09:22Z",
+  "updated": "2026-10-06T20:47:03Z",
   "links": {
     "commits": [],
     "files": [],
@@ -18,5 +18,5 @@
       "HB-0353"
     ]
   },
-  "body": "Found while staging HB-0172/HB-0353 (2026-10-06). The A1 self-test case \"A1 shell took too long on 20000 unclosed resize calls\" takes 1.8-3.0 s against a 2.0 s limit on the unmodified LIVE hooks as well. It failed in 3 of 6 full runs. Either make the case cheaper or loosen the bound to match measured headroom; a hook write, so stage + review.\n\n## 2026-10-06 - blocking finding before install (user-flagged)\n\nW2 does not inspect nested shell code. Live and stage_r4 give the same verdicts:\n- `rm -rf $d`: deny.\n- `eval 'rm -rf $d'`: allow.\n- `bash -c 'rm -rf $d'`: allow.\n- `printf 'rm -rf $d' | bash`: allow.\n- The reviewer's printf-to-`read`/`eval` loop probe: allow.\n\nRouted to the hooks agent: recurse into literal nested code (eval, `sh -c`, `-Command`, iex, `cmd /c`, a literal piped into a shell), and fire W2 when the nested code cannot be read but a delete verb with a non-literal target appears. Install and push are held until this passes review.\n"
+  "body": "Found while staging HB-0172/HB-0353 (2026-10-06). The A1 self-test case \"A1 shell took too long on 20000 unclosed resize calls\" takes 1.8-3.0 s against a 2.0 s limit on the unmodified LIVE hooks as well. It failed in 3 of 6 full runs. Either make the case cheaper or loosen the bound to match measured headroom; a hook write, so stage + review.\n\n## 2026-10-06 - blocking finding before install (user-flagged)\n\nW2 does not inspect nested shell code. Live and stage_r4 give the same verdicts:\n- `rm -rf $d`: deny.\n- `eval 'rm -rf $d'`: allow.\n- `bash -c 'rm -rf $d'`: allow.\n- `printf 'rm -rf $d' | bash`: allow.\n- The reviewer's printf-to-`read`/`eval` loop probe: allow.\n\nRouted to the hooks agent: recurse into literal nested code (eval, `sh -c`, `-Command`, iex, `cmd /c`, a literal piped into a shell), and fire W2 when the nested code cannot be read but a delete verb with a non-literal target appears. Install and push are held until this passes review.\n\n## Done (2026-10-06)\n\nInstalled 2026-10-06 from stage_r4 after read-only review (PASS WITH NITS, no regressions). Live self-test 1696 cases / 23 rules / 0 failures x3. Replay 30,192 calls: W2 328->331 calls, W3 937->947, every diff hand-checked, no false positives. 33/33 mutants caught. Live probes: the user's printf/read/eval probe, eval, bash -c and printf|bash with rm -rf $d are all denied; git status and bash -c 'rm -f <abs in-root>' are allowed. Backup set 20261006-154600-hb0373-hooks-nested-install.\n"
 }

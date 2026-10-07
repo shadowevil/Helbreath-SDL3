@@ -238,6 +238,9 @@ namespace hb::shared::schema::models
 				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price.
 				t.integer("buy_price").defaults("-1");
 				t.integer("max_durability").defaults("0");
+				// game::ammo_type (shared/game/item.h): 0 none. On a ranged weapon the ammunition it consumes, on an
+				// ammunition item the kind it is; 0 is the real state "uses / is none", so NOT NULL.
+				t.integer("ammo_type").defaults("0");
 				model.add_table(t.take());
 			}
 

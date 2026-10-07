@@ -276,6 +276,8 @@ namespace hb::client
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
+		m_arrow_shots.clear();     // ...and so were the arrows still in the air
+		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
 		m_ground_items.clear();
@@ -319,10 +321,11 @@ namespace hb::client
 		}
 		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
 		m_crit_attack_range = static_cast<int>(rules.crit_attack_range);
+		// ...and the bow's straight-line reach; the 12x9 view box is the shared rule's own (ranged_attack.h)
+		m_ranged_max_range_tiles = static_cast<int>(rules.ranged_max_range_tiles);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
 		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
 		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
-		m_shop_rates.max_buy_quantity = rules.shop_max_buy_quantity;
 		refresh_shop_wallet(); // the Repair-All total is priced with the repair rate
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_player, "world_rules", [&](journal_fields& fields)
@@ -338,7 +341,7 @@ namespace hb::client
 				.add("defense_cap_per_mille", rules.defense_cap_per_mille)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
-				.add("shop_max_buy_quantity", rules.shop_max_buy_quantity);
+				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles);
 		});
 #endif
 	}
@@ -366,6 +369,8 @@ namespace hb::client
 		m_damage_numbers.clear();
 		m_pending_impacts.clear();
 		m_critical_static.clear(); // HB-0365: strikes are anchored to bodies on the map being left
+		m_arrow_shots.clear();     // HB-0375: shots between bodies on the map being left
+		m_predicted_shots.clear(); // and our draws awaiting their answers
 		m_pending_hit_sounds.clear(); // the recoils they would sound belong to bodies on the map being left
 		// ...and the beat schedules they were being anchored onto: the casts they describe happened on the map
 		// being left, and a hit for one of them can no longer arrive.
@@ -1207,7 +1212,8 @@ namespace hb::client
 				const auto act = static_cast<game::entity_action>(m_player.action());
 				// a finished swing, hit-flinch, OR pickup settles back into the stance's stand pose
 				if (act == game::entity_action::attack_peace || act == game::entity_action::attack_combat ||
-				    act == game::entity_action::hit || act == game::entity_action::pickup)
+				    act == game::entity_action::bow_attack || act == game::entity_action::hit ||
+				    act == game::entity_action::pickup)
 				{
 					m_player.start_rest(); // settle into the current stance's stand pose (stance-aware)
 				}
@@ -1280,6 +1286,7 @@ namespace hb::client
 					const auto act = static_cast<game::entity_action>(remote.second.sim->action());
 					const bool one_shot_over = act == game::entity_action::attack_peace ||
 					                           act == game::entity_action::attack_combat ||
+					                           act == game::entity_action::bow_attack ||
 					                           act == game::entity_action::hit ||
 					                           act == game::entity_action::pickup;
 					const bool revived = act == game::entity_action::dying && !remote.second.dead;
@@ -1304,21 +1311,21 @@ namespace hb::client
 			const auto found = m_remote_entities.find(m_pending_attack_id);
 			if (found == m_remote_entities.end() || !attackable_target(found->second))
 			{
-				// target gone, dead, or no longer attackable. With force-attack a LATCH rather than a held key,
-				// this no longer fires just because Ctrl came up somewhere during a four-tile approach.
+				// target gone, dead, or no longer attackable - a non-hostile one the moment Ctrl comes up (HB-0378),
+				// the same frame the cursor stops offering the attack
 				m_pending_attack_id = 0;
 			}
 			else
 			{
-				const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
-				                                           found->second.sim->tile_x(),
-				                                           found->second.sim->tile_y());
-				const int max_reach =
-					(m_pending_attack_type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
 				if (!m_player.is_moving() && m_swing_busy_seconds <= 0.0)
 				{
-					if (reach >= hand_reach_tiles && reach <= max_reach)
+					// melee reach, or the bow's shared ranged rule (HB-0375)
+					if (attack_in_reach(*found->second.sim, m_pending_attack_type))
 					{
+						// a bow comes into range mid-approach: stop where we stand and shoot
+						m_path.clear();
+						m_path_index = 0;
+						m_has_move_goal = false;
 						begin_attack(m_pending_attack_id, m_pending_attack_type);
 						m_pending_attack_id = 0;
 					}
@@ -1376,12 +1383,7 @@ namespace hb::client
 			}
 			else
 			{
-				const int reach = game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(),
-				                                           found->second.sim->tile_x(),
-				                                           found->second.sim->tile_y());
-				const int max_reach =
-					(m_attack_target_type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
-				if (reach >= hand_reach_tiles && reach <= max_reach && !m_player.is_moving() &&
+				if (attack_in_reach(*found->second.sim, m_attack_target_type) && !m_player.is_moving() &&
 				    m_swing_busy_seconds <= 0.0)
 				{
 					begin_attack(m_attack_target_id, m_attack_target_type);
@@ -1389,6 +1391,8 @@ namespace hb::client
 			}
 		}
 
+		// arrows release and land first, so a landing's impact joins the queue below this same frame (HB-0375)
+		update_arrow_shots(step_seconds);
 		// the recoil sounds already scheduled count down first, so a recoil the loop below starts begins next frame
 		update_recoil_sounds(step_seconds);
 

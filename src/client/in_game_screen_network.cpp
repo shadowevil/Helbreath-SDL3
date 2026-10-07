@@ -493,6 +493,8 @@ namespace hb::client
 								? &m_player
 								: (target_remote != nullptr ? target_remote->sim.get() : nullptr);
 
+						const bool by_arrow =
+							event->delivery == static_cast<std::uint8_t>(hb::shared::net::attack_delivery::arrow);
 						// Play a remote attacker's swing, faced at its target; the local player's was predicted on the
 						// click.
 						if (attacker != nullptr && event->attacker_id != m_player.id())
@@ -521,76 +523,36 @@ namespace hb::client
 										as_player.set_combat_stance(combat_swing);
 									}
 								}
-								attacker->start_action(static_cast<std::uint8_t>(
-									combat_swing ? game::entity_action::attack_combat
-									             : game::entity_action::attack_peace));
-							}
-						}
-
-						// the swing, the impact and the victim's voice - all bound in data, all positional so
-						// the mixer pans them against the camera-centre listener
-						play_attack_sounds(*event, attacker, target, attacker_remote, target_remote);
-						// HB-0354: a surviving blow with damage staggers us on the server from now, ahead of the impact
-						if (event->target_id == m_player.id() && event->damage > 0 && event->killed == 0)
-						{
-							note_local_stagger();
-						}
-
-						// The damage number appears at the strike's impact, and only when the local player dealt or
-						// took it; the impact is still queued for others, since the same queue plays the flinch.
-						const double swing_duration =
-							attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
-						if (event->hit == hb::shared::net::attack_hit_landed && event->damage > 0 && target != nullptr)
-						{
-							const bool local_is_involved = event->attacker_id == m_player.id() ||
-							                               event->target_id == m_player.id();
-							m_pending_impacts.push_back({event->target_id, event->damage,
-							                             attack_impact_fraction * swing_duration,
-							                             local_is_involved});
-						}
-						else if (event->hit == hb::shared::net::attack_hit_evaded && target != nullptr)
-						{
-							// The word lands where the blow would have; no flinch and no impact or pain sound.
-							pending_impact impact;
-							impact.target_id = event->target_id;
-							impact.remaining_seconds = attack_impact_fraction * swing_duration;
-							mark_evaded(impact, evade_source::melee);
-							m_pending_impacts.push_back(impact);
-						}
-						// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
-						start_critical_static(*event, attack_impact_fraction * swing_duration);
-
-						// Killed: the target plays and holds its dying pose; the local player's death opens the revive
-						// flow.
-						if (event->killed != 0 && target != nullptr)
-						{
-							if (event->target_id == m_player.id())
-							{
-								mark_local_player_dead();
-								play_sound_at(m_player, sound_bindings::character(
-									sound_bindings::character_sound::dying, m_player.look().sex));
-							}
-							else if (target_remote != nullptr)
-							{
-								target_remote->dead = true;
-								target->start_action(target_remote->is_creature
-								                         ? static_cast<std::uint8_t>(game::creature_action::dying)
-								                         : static_cast<std::uint8_t>(game::entity_action::dying));
-								// the death cry: a creature's own, or the player voice for its sex
-								if (target_remote->is_creature)
+								// a bow has one shot pose whatever the stance; the melee poses carry no bow art
+								game::entity_action pose =
+									combat_swing ? game::entity_action::attack_combat : game::entity_action::attack_peace;
+								if (by_arrow)
 								{
-									play_creature_sound(*target_remote, sound_bindings::creature_sound::dying);
+									pose = game::entity_action::bow_attack;
 								}
-								else
-								{
-									play_sound_at(*target, sound_bindings::character(
-										sound_bindings::character_sound::dying, target->look().sex));
-								}
+								attacker->start_action(static_cast<std::uint8_t>(pose));
 							}
+						}
+
+						if (by_arrow)
+						{
+							begin_arrow_shot(*event, attacker);
+						}
+						else
+						{
+							resolve_melee_event(*event, attacker, target, attacker_remote, target_remote);
 						}
 #ifdef DEF_CLAUDE_TESTING
 						journal_attack_event(*event);
 #endif
+					}
+				}
+				// HB-0375: a bow shot's hit, sent as its arrow lands; shown no earlier than our drawn arrow does
+				else if (id == hb::shared::net::message_id::ranged_impact)
+				{
+					if (const auto impact = hb::shared::net::ranged_impact::deserialize(incoming))
+					{
+						handle_ranged_impact(*impact);
 					}
 				}
 				// --- spells (protocol.h 0x00BB-0x00BF; spell_learned is handled above, in any phase) --------
@@ -1014,6 +976,7 @@ namespace hb::client
 						if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
 						{
 							shop->refresh_repair_slot();
+							refresh_shop_lists(); // a ware's room in its one bag stack moves with the bag
 						}
 						// a studying book colours its prices against this wallet: a learn's debit (sent BEFORE its
 						// spell_learned) or any other gold move re-judges every unknown row on the next update

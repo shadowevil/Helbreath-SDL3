@@ -247,6 +247,14 @@ messages - 9 entity streaming - 10 combat, items and vitals - 11 time - 12 trans
 
 ## 8. the cast messages
 
+- **`attack_modes` replaced the `safe_attack` byte** (HB-0378, 2026-10-06) on `attack_request` and `spell_release_request`:
+  bit0 `attack_mode_safe` (the Ctrl+A latch, polarity as below), bit1 `attack_mode_force` (Ctrl held), bits 2-7 reserved and
+  sent 0; the struct default stays `attack_mode_safe`, so an old client's 1/0 still reads as safe on / safe off without Ctrl.
+  Swings and shots judge both bits through `game::may_strike`; casts read bit0 only. The paragraph below is the bit0 history.
+- **Ranged additions** (HB-0375, 2026-10-06): `attack_event` appends `u8 delivery` (`attack_delivery` melee 0 / arrow 1) and
+  `u8 no_ammo`; an arrow's `attack_event` carries hit, damage and killed as 0, and the landed hit arrives later in
+  `ranged_impact` (0x00FD: u32 attacker, u32 target, u8 attack_type, u8 hit, u8 killed, i32 damage). `world_rules` appends
+  `ranged_max_range_tiles` (and dropped `shop_max_buy_quantity`); `item_cache_row` appends `u8 ammo_type`.
 - **Safe attack mode is one bit with one polarity** on `attack_request.safe_attack` and `spell_release_request.safe_attack` (4.58): 1 =
   SAFE MODE ON, the default - a target that is not hostile (a same-faction player, a neutral creature) is PROTECTED and the swing is
   refused; 0 = OFF, everything the permission layer allows is struck, allies and (for a spell) the caster included. 1 is the CAUTIOUS

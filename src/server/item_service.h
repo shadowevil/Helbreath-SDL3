@@ -25,8 +25,12 @@ namespace hb::server
 		int item_sub_type = 0;
 		bool is_equippable = false;
 		int max_stack = 1; // 1 = no stacking; N = stack to N; -1 = unlimited
+		// ammo_type enum (0 = none): the ammunition a ranged weapon consumes, or the kind an ammunition item is.
+		// A weapon naming one shoots (handle_attack; shared/game/ranged_attack.h).
+		int ammo_type = 0;
 		// melee damage range for a WEAPON (hb_world items.damage_min/max). When this item is the equipped weapon,
-		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons.
+		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons. A bow's
+		// range is its shot's roll before falloff; an arrow's is added to the shot whole.
 		int damage_min = 0;
 		int damage_max = 0;
 		// Defense for a defensive garment, summed into the wearer's total when equipped; forced to 0 at load

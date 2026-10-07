@@ -431,6 +431,14 @@ namespace hb::server
 				config.spells.resurrect_offer_ms = offer_ms;
 			}
 		}
+		// The bow's dials (HB-0375); their ranges are the key table's, which refuses a file outside them.
+		if (combat.contains("ranged") && combat["ranged"].is_object())
+		{
+			const auto& ranged = combat["ranged"];
+			config.ranged.min_damage_pct = ranged.value("min_damage_pct", config.ranged.min_damage_pct);
+			config.ranged.max_range_tiles = ranged.value("max_range_tiles", config.ranged.max_range_tiles);
+			config.ranged.falloff_exponent = ranged.value("falloff_exponent", config.ranged.falloff_exponent);
+		}
 		if (combat.contains("durability") && combat["durability"].is_object())
 		{
 			const auto& durability = combat["durability"];
@@ -471,6 +479,8 @@ namespace hb::server
 		check(parsed.pvp == seeded.pvp && parsed.criminal == seeded.criminal,
 		      "combat config round trip: the pvp gates and the criminal brand");
 		check(parsed.spells == seeded.spells, "combat config round trip: the spell dials");
+		check(parsed.ranged == seeded.ranged && default_combat.contains("ranged"),
+		      "combat config round trip: the bow's range and falloff dials, written in the default block");
 		check(parsed == seeded, "combat config round trip: every field of the default block equals the seeded default");
 
 		// THE SIGHT FLOOR (HB-0265): seeded at 4, 0 switches it off, and a negative value keeps the seeded one.

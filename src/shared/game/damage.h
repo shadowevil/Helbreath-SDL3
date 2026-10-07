@@ -31,8 +31,8 @@ namespace hb::shared::game
 		retired_blood = 9,    // Bloody Shock Wave is Magic
 		retired_shadow = 10,  // carried by no spell, ever
 		retired_light = 11,   // carried by no spell, ever
-		// A DELIVERY UNDER `physical`, and a leaf forever. No ranged path exists yet, so nothing produces it and
-		// Arrow Protection's live 50% on it reaches nothing - asserted by name in the self-test.
+		// A DELIVERY UNDER `physical`, and a leaf forever. A bow shot carries it (ranged_pass_aspects, HB-0375), so
+		// Arrow Protection's row on it reaches every shot and nothing else - asserted by name in the self-test.
 		arrow = 12,
 		retired_energy = 13,  // 0111's "neutral"; every spell that carried it is Magic
 		retired_burn = 14,    // folded into `fire`
@@ -238,6 +238,16 @@ namespace hb::shared::game
 		return carried;
 	}
 
+	// A BOW SHOT'S HIT, {arrow, physical} (HB-0375): `physical` is what Berserk keys on, `arrow` what Arrow Protection
+	// does. A code constant, as melee_pass_aspects.
+	[[nodiscard]] constexpr aspect_set ranged_pass_aspects()
+	{
+		aspect_set carried;
+		carried.add(damage_type::arrow);
+		carried.add(damage_type::physical);
+		return carried;
+	}
+
 	// WHAT A HIT DISPLAYS AS: its element, Magic (0) when it carries no other. Several elements display the lowest
 	// code (lossy, and warned about at boot).
 	[[nodiscard]] constexpr damage_element display_element_of(const aspect_set& carried)
@@ -261,7 +271,8 @@ namespace hb::shared::game
 		return damage_element::magic;
 	}
 
-	// WHAT IS WIRED (legacy world 0112): melee sites carry melee_pass_aspects(), spells their declared closure, status
-	// ticks magic_pass_aspects(); unreached: `arrow`, `melee` as a rule key, and a weapon's second hit.
+	// WHAT IS WIRED (legacy world 0112): melee sites carry melee_pass_aspects(), a bow shot ranged_pass_aspects(),
+	// spells their declared closure, status ticks magic_pass_aspects(); unreached: `melee` as a rule key, and a
+	// weapon's second hit.
 
 } // namespace hb::shared::game

@@ -337,6 +337,22 @@ namespace hb::client
 			d.layer_order = m_spells.world_sprite_order(s);
 			items.push_back(d);
 		}
+		// Arrows in flight (HB-0375) sort by the ground tile under them, which moves with the arrow.
+		for (std::size_t a = 0; a < m_arrow_shots.size(); ++a)
+		{
+			const arrow_shot& shot = m_arrow_shots[a];
+			if (!shot.released || shot.flight_seconds <= 0.0)
+			{
+				continue; // still drawing the bow, or nothing to draw
+			}
+			const world_point ground = arrow_position(shot).ground;
+			draw_item d;
+			d.tile_y = static_cast<int>(std::floor(ground.y / tile_pixels));
+			d.tile_x = static_cast<int>(std::floor(ground.x / tile_pixels));
+			d.tie = air_draw_tie;
+			d.arrow_index = static_cast<int>(a);
+			items.push_back(d);
+		}
 
 		raise_over_large_objects(items);
 		// layer_order keeps co-located spell layers in authored order; draw_band outranks the row (corpses behind).
@@ -444,6 +460,11 @@ namespace hb::client
 				// a spell projectile in flight, or its impact burst
 				const auto spell = static_cast<std::size_t>(item.spell_index);
 				m_spells.draw_world_sprite(spell, target, m_camera);
+			}
+			else if (item.arrow_index >= 0)
+			{
+				// an arrow in flight, turned to its path
+				draw_arrow_shot(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]);
 			}
 			else if (item.streak_index >= 0)
 			{

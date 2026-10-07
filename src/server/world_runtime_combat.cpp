@@ -1,6 +1,7 @@
 #include "world_runtime.h"
 
 #include "shared/game/item.h"
+#include "shared/game/ranged_attack.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spell.h"
 #include "shared/util/log.h"
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // The world runtime's combat: mitigation, aggression and PK rules, health deltas, attacks, creature kills.
 // Members declared in world_runtime.h.
@@ -18,6 +20,7 @@ namespace hb::server
 {
 
 	namespace units = hb::shared::units;
+	namespace unix_time = hb::shared::util;
 
 	int world_runtime::mitigated_damage(int raw, int defense) const
 	{
@@ -513,26 +516,47 @@ namespace hb::server
 			target_is_player ? game::identity_of_player(target_player->entity)
 			                 : game::identity_of_creature(target_npc->entity),
 			m_combat.pvp);
-		if (permission == game::attack_permission::forbidden)
+		// The Ctrl gate (HB-0378), swings and shots alike: a non-hostile target needs safe mode OFF and Ctrl held.
+		const bool safe_mode = hb::shared::net::attack_modes_safe(request.attack_modes);
+		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
+		if (!game::may_strike(permission, safe_mode, force_held))
 		{
-			log::debug("attack refused: player {} may not damage target {} (permission gate)", session.entity.id(),
-			           request.target_id);
+			log::debug("attack refused: player {} may not strike target {} (permission={}, safe {}, ctrl {})",
+			           session.entity.id(), request.target_id, attack_permission_name(permission), safe_mode ? 1 : 0,
+			           force_held ? 1 : 0);
 			return;
-		}
-		// Safe attack mode (spells.md 4.58): 1 protects (the old ctrl_attack inverted), as the cast path reads it.
-		if (permission == game::attack_permission::needs_force && request.safe_attack != 0)
-		{
-			return; // a neutral/friendly target is protected while safe mode is on; the swing is dropped
 		}
 
 		// dealing combat ends any open NPC conversation (the keeper stops talking to a brawler)
 		end_npc_interaction(session, true);
 
+		// A bow fires basic and critical shots, a critical at the bow's full range (user, 2026-10-06); a dash is a
+		// melee lunge, so a dash request with a bow is fired as a basic shot. In PEACE a bow does not shoot: any
+		// request is the plain melee peace swing at melee reach (user, 2026-10-06), with no ammo, wear or impact.
+		const bool peace_attack = request.stance == stance_peace;
+		const bool peace_with_bow = peace_attack && equipped_ranged_weapon(session) != nullptr;
+		const item_definition* bow = peace_attack ? nullptr : equipped_ranged_weapon(session);
+		const std::uint8_t attack_type =
+			((bow != nullptr && request.attack_type == attack_type_dash) || peace_with_bow) ? attack_type_basic
+			                                                                                 : request.attack_type;
+		const int shot_dx = target_entity.tile_x() - session.entity.tile_x();
+		const int shot_dy = target_entity.tile_y() - session.entity.tile_y();
+
 		// Reach by attack type (no skill-mastery gate yet): a dash lunges one tile from exactly the dash distance
 		// then strikes (1999's DEF_OBJECTATTACKMOVE); a critical reaches crit_attack_range; a basic is adjacent.
 		int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
 		                                     target_entity.tile_x(), target_entity.tile_y());
-		if (request.attack_type == attack_type_dash)
+		if (bow != nullptr)
+		{
+			// A shot reaches in a straight line inside the 12x9 view box; no wall or line-of-sight test (user ruling).
+			if (!game::in_ranged_reach(shot_dx, shot_dy, m_combat.ranged.max_range_tiles))
+			{
+				log::debug("shot dropped: player {} target {} is {},{} tiles away, past the {}-tile reach",
+				           session.entity.id(), request.target_id, shot_dx, shot_dy, m_combat.ranged.max_range_tiles);
+				return;
+			}
+		}
+		else if (attack_type == attack_type_dash)
 		{
 			if (reach != dash_distance_tiles)
 			{
@@ -573,8 +597,8 @@ namespace hb::server
 		}
 		else
 		{
-			const int max_reach = (request.attack_type == attack_type_critical) ? m_combat.crit_attack_range
-			                                                                     : hand_melee_reach_tiles;
+			const int max_reach = (attack_type == attack_type_critical) ? m_combat.crit_attack_range
+			                                                             : hand_melee_reach_tiles;
 			if (reach < hand_melee_reach_tiles || reach > max_reach)
 			{
 				return;
@@ -588,9 +612,9 @@ namespace hb::server
 		hold_movement_after(session,
 		                    now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second);
 		// The attacker's output factor (Berserk, spells.md 4.50 item 18), read before the break below, under the
-		// statuses on at commit; the swing carries {melee, physical} (spells.md 4.73b).
-		const double attacker_output_scale =
-			catalog_damage_output_scale(m_spells, session.statuses, game::melee_pass_aspects());
+		// statuses on at commit; a swing carries {melee, physical} (spells.md 4.73b), a shot {arrow, physical}.
+		const game::aspect_set carried = bow != nullptr ? game::ranged_pass_aspects() : game::melee_pass_aspects();
+		const double attacker_output_scale = catalog_damage_output_scale(m_spells, session.statuses, carried);
 		// The swing is committed (a peace or no-damage swing too), so it breaks a concealment - before the blow,
 		// so an enemy is shown the attacker before watching them swing.
 		if (break_statuses_on_attack(session.statuses))
@@ -604,57 +628,54 @@ namespace hb::server
 			target_entity.tile_x() - session.entity.tile_x(), target_entity.tile_y() - session.entity.tile_y());
 		session.entity.set_direction(static_cast<std::uint8_t>(face));
 
-		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
-		const bool peace_attack = request.stance == stance_peace;
+		// The motion. A swing's damage and killed are stamped by apply_health_delta; a shot's ride ranged_impact.
+		hb::shared::net::attack_event event;
+		event.attacker_id = session.entity.id();
+		event.target_id = target_entity.id();
+		event.attack_type = attack_type;
+		event.stance = request.stance; // which motion played, not whether it harmed
+		event.delivery = static_cast<std::uint8_t>(bow != nullptr ? hb::shared::net::attack_delivery::arrow
+		                                                          : hb::shared::net::attack_delivery::melee);
 
+		// A shot with no matching ammunition still plays, so every observer sees the draw: nothing flies, nothing is
+		// spent or worn, and the target is not touched (no wake, no aggro).
+		hb::shared::net::inventory_item* ammo = bow != nullptr ? find_ammo_stack(session, bow->ammo_type) : nullptr;
+		if (bow != nullptr && ammo == nullptr)
+		{
+			log::debug("shot: player {} has no ammunition of type {} for target {}", session.entity.id(),
+			           bow->ammo_type, request.target_id);
+			event.hit = hb::shared::net::attack_hit_missed;
+			event.no_ammo = true;
+			broadcast_attack(event);
+			return;
+		}
+
+		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
 		// Zone gate: no damage on a no-damage map or when either tile is a no-damage pad; the swing still plays.
-		const game::map_data* attack_map = m_maps.map_of(session.map_id);
 		const bool zone_blocks =
-			!m_maps.damage_allowed(session.map_id) ||
-			(attack_map != nullptr &&
-			 (attack_map->is_nodamage(session.entity.tile_x(), session.entity.tile_y()) ||
-			  attack_map->is_nodamage(target_entity.tile_x(), target_entity.tile_y())));
+			!damage_allowed_between(session, session.map_id, target_entity.tile_x(), target_entity.tile_y());
 		const bool no_damage = peace_attack || zone_blocks;
 
+		if (bow != nullptr)
+		{
+			// The draw plays now with no number (user, 2026-10-06: the damage lands as the arrow does). A harmless
+			// shot (a combat-stance shot in a no-damage zone; peace never reaches here) spends no arrow, lands nothing.
+			event.hit = hb::shared::net::attack_hit_missed;
+			broadcast_attack(event);
+			if (!no_damage)
+			{
+				loose_arrow(session, *bow, *ammo, target_entity.id(), shot_dx, shot_dy, attack_type,
+				            attacker_output_scale, now); // `ammo` is gone from here
+			}
+			return;
+		}
+
+		// peace basic / no-damage zone: no landed hit -> no damage number
+		event.hit = no_damage ? hb::shared::net::attack_hit_missed : hb::shared::net::attack_hit_landed;
 		int damage = 0;
 		if (!no_damage)
 		{
-			// The worn weapon's range replaces the bare-hand range (not additive).
-			int dmg_min = m_combat.hand_damage_min;
-			int dmg_max = m_combat.hand_damage_max;
-			for (const hb::shared::net::inventory_item& worn : session.inventory)
-			{
-				if (worn.location != location_equipped)
-				{
-					continue;
-				}
-				// A broken weapon swings as a bare hand (the rule player_defense states).
-				if (worn.max_durability > 0 && worn.current_durability == 0)
-				{
-					continue;
-				}
-				const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
-				if (weapon_def != nullptr &&
-				    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
-				    weapon_def->damage_max > 0)
-				{
-					dmg_min = weapon_def->damage_min;
-					dmg_max = weapon_def->damage_max;
-					break;
-				}
-			}
-			// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash/critical
-			// bonus. No hit roll yet: that belongs to the skills effort.
-			const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
-			int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
-			if (request.attack_type == attack_type_dash)
-				total += m_combat.dash_flat_bonus;
-			else if (request.attack_type == attack_type_critical)
-				total += m_combat.critical_flat_bonus;
-			// Berserk scales the raw total, flat bonuses included, before mitigation - a boon, not armour-piercing.
-			total = scale_damage_output(total, attacker_output_scale);
-			damage = mitigated_damage(total, target_defense);
-
+			damage = roll_swing_damage(session, attack_type, attacker_output_scale, target_defense);
 			// Wear on both sides, outside apply_health_delta: metal met metal, which a spell must not inherit.
 			if (target_is_player)
 			{
@@ -662,15 +683,6 @@ namespace hb::server
 			}
 			apply_weapon_wear(session); // plans/completed/shop-dialog.md phase 2a
 		}
-
-		// The motion; apply_health_delta stamps damage and killed from what it applied.
-		hb::shared::net::attack_event event;
-		event.attacker_id = session.entity.id();
-		event.target_id = target_entity.id();
-		event.attack_type = request.attack_type;
-		// peace basic / no-damage zone: no landed hit -> no damage number
-		event.hit = no_damage ? hb::shared::net::attack_hit_missed : hb::shared::net::attack_hit_landed;
-		event.stance = request.stance; // which motion played, not whether it harmed
 
 		// The one health path (plans/spells.md sect. 5); a no-damage swing is the same call with a zero delta.
 		if (target_is_player)
@@ -681,6 +693,275 @@ namespace hb::server
 		{
 			apply_health_delta(*target_npc, -damage, struck_by(session), &event, now);
 		}
+	}
+
+	int world_runtime::roll_swing_damage(const client_session& session, std::uint8_t attack_type,
+	                                     double output_scale, int target_defense)
+	{
+		// The worn melee weapon's range replaces the bare-hand range (not additive); a ranged weapon is never one.
+		int dmg_min = m_combat.hand_damage_min;
+		int dmg_max = m_combat.hand_damage_max;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped)
+			{
+				continue;
+			}
+			// A broken weapon swings as a bare hand (the rule player_defense states).
+			if (worn.max_durability > 0 && worn.current_durability == 0)
+			{
+				continue;
+			}
+			const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (weapon_def != nullptr &&
+			    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
+			    !hb::shared::game::is_ranged_weapon(weapon_def->item_type, weapon_def->ammo_type) &&
+			    weapon_def->damage_max > 0)
+			{
+				dmg_min = weapon_def->damage_min;
+				dmg_max = weapon_def->damage_max;
+				break;
+			}
+		}
+		// Roll, scale by STR (+0% at the base floor to +str_damage_bonus_max at the cap), add the dash/critical
+		// bonus. No hit roll yet: that belongs to the skills effort.
+		const double str_frac = stat_ramp(session.stats.strength) * m_combat.str_damage_bonus_max;
+		int total = static_cast<int>(std::lround(m_roll.range(dmg_min, dmg_max) * (1.0 + str_frac)));
+		if (attack_type == attack_type_dash)
+		{
+			total += m_combat.dash_flat_bonus;
+		}
+		else if (attack_type == attack_type_critical)
+		{
+			total += m_combat.critical_flat_bonus;
+		}
+		// Berserk scales the raw total, flat bonuses included, before mitigation - a boon, not armour-piercing.
+		return mitigated_damage(scale_damage_output(total, output_scale), target_defense);
+	}
+
+	void world_runtime::loose_arrow(client_session& session, const item_definition& bow,
+	                                hb::shared::net::inventory_item& ammo, std::uint32_t target_id, int dx, int dy,
+	                                std::uint8_t attack_type, double output_scale, double now)
+	{
+		const item_definition* arrow = m_items.definition_of(static_cast<int>(ammo.item_id));
+		pending_arrow flight;
+		flight.attacker_id = session.entity.id();
+		flight.target_id = target_id;
+		flight.map_id = session.map_id;
+		flight.attack_type = attack_type;
+		// find_ammo_stack only returns a stack with a definition, so the arrow is always known here.
+		flight.raw_damage = roll_shot_damage(bow, *arrow, dx, dy, attack_type, output_scale);
+		flight.impact_at_seconds =
+			now + hb::shared::game::arrow_impact_delay_ms(m_combat.attack_swing_ms, dx, dy) /
+			          units::milliseconds_per_second;
+		m_pending_arrows.push_back(flight);
+		consume_ammo_unit(session, ammo);
+		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/bows_and_arrows.md)
+	}
+
+	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition& arrow, int dx, int dy,
+	                                    std::uint8_t attack_type, double output_scale)
+	{
+		namespace game = hb::shared::game;
+
+		// No stat scales a shot (user, 2026-10-06) and it always hits: the bow's roll falls off with the distance at
+		// the click, the arrowhead's does not. A critical adds melee's flat bonus the way melee adds it: unscaled.
+		const double distance = game::ranged_distance_tiles(dx, dy);
+		const double falloff = game::ranged_falloff(distance, m_combat.ranged.max_range_tiles,
+		                                            m_combat.ranged.min_damage_pct, m_combat.ranged.falloff_exponent);
+		const int bow_roll = m_roll.range(bow.damage_min, bow.damage_max);
+		const int arrow_roll = m_roll.range(arrow.damage_min, arrow.damage_max);
+		const int critical_bonus = attack_type == attack_type_critical ? m_combat.critical_flat_bonus : 0;
+		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff) + critical_bonus;
+		const int scaled = scale_damage_output(raw, output_scale); // Berserk, before the target's armour
+		log::debug("shot: {:.2f} tiles, bow {} x {:.3f} + arrow {} + critical {} = {} -> {} after output x{:.2f}",
+		           distance, bow_roll, falloff, arrow_roll, critical_bonus, raw, scaled, output_scale);
+		return scaled;
+	}
+
+	int world_runtime::landed_shot_damage(int raw_damage, int target_defense,
+	                                      const std::vector<active_status>& target_statuses) const
+	{
+		// Armour as for a swing (floored at 1), then the target's protection on {arrow, physical} (Arrow
+		// Protection), rounded with no floor so a full ward leaves nothing.
+		const double ward =
+			catalog_protection_scale(m_spells, target_statuses, hb::shared::game::ranged_pass_aspects());
+		return protection_scaled_damage(mitigated_damage(raw_damage, target_defense), ward);
+	}
+
+	void world_runtime::resolve_pending_arrows(double now)
+	{
+		if (m_pending_arrows.empty())
+		{
+			return;
+		}
+		// Taken out before landing: a landing kills and saves, and nothing it reaches may see a half-walked list.
+		std::vector<pending_arrow> due;
+		std::erase_if(m_pending_arrows, [&due, now](const pending_arrow& arrow)
+		{
+			if (arrow.impact_at_seconds > now)
+			{
+				return false;
+			}
+			due.push_back(arrow);
+			return true;
+		});
+		for (const pending_arrow& arrow : due)
+		{
+			land_arrow(arrow, now);
+		}
+	}
+
+	bool world_runtime::damage_allowed_between(const client_session& attacker, std::int64_t target_map_id,
+	                                           int target_x, int target_y) const
+	{
+		if (!m_maps.damage_allowed(attacker.map_id) || !m_maps.damage_allowed(target_map_id))
+		{
+			return false;
+		}
+		const hb::shared::game::map_data* attacker_map = m_maps.map_of(attacker.map_id);
+		const hb::shared::game::map_data* target_map = m_maps.map_of(target_map_id);
+		const bool attacker_on_pad =
+			attacker_map != nullptr && attacker_map->is_nodamage(attacker.entity.tile_x(), attacker.entity.tile_y());
+		const bool target_on_pad = target_map != nullptr && target_map->is_nodamage(target_x, target_y);
+		return !attacker_on_pad && !target_on_pad;
+	}
+
+	void world_runtime::land_arrow(const pending_arrow& arrow, double now)
+	{
+		namespace game = hb::shared::game;
+		// The target wherever it now stands (a fake homing: no range re-check); gone, dead or off the shot's map
+		// and the arrow is wasted, with nothing sent.
+		npc* target_npc = find_npc(arrow.target_id);
+		client_session* target_player = target_npc == nullptr ? find_session(arrow.target_id) : nullptr;
+		const bool npc_alive = target_npc != nullptr && !target_npc->dead && target_npc->map_id == arrow.map_id;
+		const bool player_alive = target_player != nullptr && target_player->entered && !target_player->dead &&
+		                          target_player->map_id == arrow.map_id;
+		if (!npc_alive && !player_alive)
+		{
+			log::debug("arrow from {} at {} wasted: the target is gone, dead or off the map", arrow.attacker_id,
+			           arrow.target_id);
+			return;
+		}
+		// A shooter who logged out meanwhile wastes the arrow, as a cast's gone caster does: a null source cannot
+		// be branded, so disconnecting must not make a PvP kill free.
+		client_session* shooter = find_session(arrow.attacker_id);
+		if (shooter == nullptr || !shooter->entered)
+		{
+			log::debug("arrow from {} at {} wasted: the shooter is gone", arrow.attacker_id, arrow.target_id);
+			return;
+		}
+		const game::entity& target_entity =
+			player_alive ? static_cast<const game::entity&>(target_player->entity) : target_npc->entity;
+		// The click's zone gate again, where both stand now: a target that stepped onto a no-damage pad is spared.
+		if (!damage_allowed_between(*shooter, arrow.map_id, target_entity.tile_x(), target_entity.tile_y()))
+		{
+			log::debug("arrow from {} at {} wasted: a no-damage zone at impact", arrow.attacker_id, arrow.target_id);
+			return;
+		}
+		const health_source source = struck_by(*shooter);
+
+		hb::shared::net::ranged_impact impact;
+		impact.attacker_id = arrow.attacker_id;
+		impact.target_id = arrow.target_id;
+		impact.attack_type = arrow.attack_type;
+		// A creature heading back after a leash pull evades a blow from outside its leash, as a swing would; the
+		// arrow still wakes it, as any blow does.
+		if (npc_alive)
+		{
+			wake_creature(*target_npc, now);
+		}
+		if (npc_alive && strike_evaded(*target_npc, arrow.attacker_id))
+		{
+			impact.hit = hb::shared::net::attack_hit_evaded;
+			broadcast_ranged_impact(impact);
+			return;
+		}
+		// The target's armour and wards as they stand when the arrow arrives.
+		bool killed = false;
+		if (player_alive)
+		{
+			impact.damage = landed_shot_damage(arrow.raw_damage, player_defense(*target_player),
+			                                   target_player->statuses);
+			apply_armor_wear(*target_player);
+			killed = apply_health_delta(*target_player, -impact.damage, source, nullptr, now);
+		}
+		else
+		{
+			const int defense = std::max(0, target_npc->defense + status_defense_bonus(target_npc->statuses));
+			impact.damage = landed_shot_damage(arrow.raw_damage, defense, target_npc->statuses);
+			killed = apply_health_delta(*target_npc, -impact.damage, source, nullptr, now);
+		}
+		// After the health path, as a spell's hit is: the number and, for a creature, its death.
+		impact.hit = hb::shared::net::attack_hit_landed;
+		impact.killed = killed ? 1 : 0;
+		broadcast_ranged_impact(impact);
+	}
+
+	int world_runtime::ranged_raw_damage(int bow_roll, int arrow_roll, double falloff)
+	{
+		return static_cast<int>(std::lround(static_cast<double>(bow_roll) * falloff)) + arrow_roll;
+	}
+
+	const item_definition* world_runtime::equipped_ranged_weapon(const client_session& session) const
+	{
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped)
+			{
+				continue;
+			}
+			// A broken bow is no bow: it is auto-unequipped as it breaks, so this only guards the rule.
+			if (worn.max_durability > 0 && worn.current_durability == 0)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (def != nullptr && hb::shared::game::is_ranged_weapon(def->item_type, def->ammo_type))
+			{
+				return def;
+			}
+		}
+		return nullptr;
+	}
+
+	hb::shared::net::inventory_item* world_runtime::find_ammo_stack(client_session& session, int weapon_ammo)
+	{
+		// The first matching stack in the bag's own order (the ruling: "the first bag stack").
+		for (hb::shared::net::inventory_item& held : session.inventory)
+		{
+			if (held.location != location_inventory || held.quantity == 0)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(held.item_id));
+			if (def != nullptr && hb::shared::game::is_ammunition_for(def->item_type, def->ammo_type, weapon_ammo))
+			{
+				return &held;
+			}
+		}
+		return nullptr;
+	}
+
+	void world_runtime::consume_ammo_unit(client_session& session, hb::shared::net::inventory_item& stack)
+	{
+		// One write per shot, queued write-behind (never on the tick), as a potion's use is.
+		const std::uint64_t guid = stack.guid; // copied first: the erase below invalidates `stack`
+		const std::int64_t stamped = unix_time::to_db(unix_time::now_unix_seconds());
+		write_unit unit = atomic_unit(unit_ammo_spent);
+		if (stack.quantity > 1)
+		{
+			stack.quantity = static_cast<std::uint32_t>(stack.quantity - 1);
+			unit.ops.push_back(item_row_update(guid, {{"quantity", static_cast<std::int64_t>(stack.quantity)},
+			                                          {"last_updated", stamped}}));
+		}
+		else
+		{
+			unit.ops.push_back(item_row_remove(guid));
+			erase_inventory_item(session, guid);
+		}
+		enqueue_player_unit(session.character_id, std::move(unit));
+		send_inventory_snapshot(session);
 	}
 
 	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double min_rest_seconds,
@@ -769,8 +1050,18 @@ namespace hb::server
 
 	void world_runtime::broadcast_attack(const hb::shared::net::attack_event& event)
 	{
+		broadcast_to_combatants(event.serialize(), event.attacker_id, event.target_id);
+	}
+
+	void world_runtime::broadcast_ranged_impact(const hb::shared::net::ranged_impact& impact)
+	{
+		broadcast_to_combatants(impact.serialize(), impact.attacker_id, impact.target_id);
+	}
+
+	void world_runtime::broadcast_to_combatants(const hb::shared::net::message& packed, std::uint32_t attacker_id,
+	                                            std::uint32_t target_id)
+	{
 		// The union of two streamed sets, not a geometric test, so no observer hears of an attacker it never saw.
-		const hb::shared::net::message serialized = event.serialize();
 		for (client_session& observer : m_clients)
 		{
 			if (!observer.entered)
@@ -779,12 +1070,12 @@ namespace hb::server
 			}
 			// Participants by identity (not in their own known_ids); attacker 0 reaches the target's observers.
 			const std::uint32_t self = observer.entity.id();
-			const bool sees = self == event.attacker_id || self == event.target_id ||
-			                  known_contains(observer.known_ids, event.attacker_id) ||
-			                  known_contains(observer.known_ids, event.target_id);
+			const bool sees = self == attacker_id || self == target_id ||
+			                  known_contains(observer.known_ids, attacker_id) ||
+			                  known_contains(observer.known_ids, target_id);
 			if (sees)
 			{
-				observer.conn.queue_message(serialized);
+				observer.conn.queue_message(packed);
 			}
 		}
 	}

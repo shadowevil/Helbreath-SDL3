@@ -45,6 +45,12 @@ namespace hb::client
 		void draw_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y,
 		                  double angle_degrees);
 
+		// The WORLD form of draw_rotated (HB-0375): the frame resampled sharp to width x height, then turned
+		// `angle_degrees` clockwise about (center_x, center_y) in the bound target's own pixels, sampled NEAREST.
+		// Needs sharp mode; false (nothing drawn) without it. The pivot is ignored.
+		bool draw_resized_rotated(renderer& target, std::size_t frame_index, int center_x, int center_y, int width,
+		                          int height, double angle_degrees);
+
 		// Draws the frame scaled into `dest`, modulated by `tint`. The pivot is ignored.
 		void draw_tinted_scaled(renderer& target, std::size_t frame_index, const rect& dest, const color& tint);
 
@@ -112,6 +118,7 @@ namespace hb::client
 		static constexpr std::uint8_t sharp_wrap_y = 4;        // a tile repeating vertically
 		static constexpr std::uint8_t sharp_rotated = 8;       // sampled LINEAR by a rotated blit (the marker)
 		static constexpr std::uint8_t sharp_cover = 16;        // a cover-fit crop of the frame (the backdrops)
+		static constexpr std::uint8_t sharp_nearest_turn = 0;  // no flag: a rotated blit samples NEAREST (the arrow)
 
 		// The frame's frame-local `region` resampled to `width` x `height` (cached), or nullptr when sharp mode is
 		// off or it is empty. Only a sharp_cover draw passes less than the whole frame.

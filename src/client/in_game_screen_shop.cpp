@@ -141,6 +141,19 @@ namespace hb::client
 		return entry;
 	}
 
+	int in_game_screen::bag_quantity_of(std::uint32_t item_id) const
+	{
+		int held = 0;
+		for (const panel_item& owned : m_owned_items)
+		{
+			if (owned.item_id == static_cast<int>(item_id))
+			{
+				held += owned.quantity;
+			}
+		}
+		return held;
+	}
+
 	void in_game_screen::refresh_shop_lists()
 	{
 		auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
@@ -155,6 +168,17 @@ namespace hb::client
 			shop_stock_entry entry;
 			entry.item = make_shop_panel_item(row.item_id, 1);
 			entry.buy_price = row.buy_price;
+			const hb::shared::net::item_cache_row* definition =
+				m_context.content.item_of(static_cast<std::uint16_t>(row.item_id));
+			const int max_stack = definition != nullptr ? definition->max_stack : 1;
+			entry.stackable = max_stack > 1;
+			entry.purchase_max = hb::shared::game::shop_purchase_max(max_stack);
+			if (entry.stackable)
+			{
+				// ONE bag stack per item_id (user, 2026-10-06): a purchase only tops up what the stack has room for.
+				// A mirror of the server's rule, which refuses anything past it.
+				entry.purchase_max = std::max(0, std::min(entry.purchase_max, max_stack - bag_quantity_of(row.item_id)));
+			}
 			stock.push_back(std::move(entry));
 		}
 		shop->set_stock(stock);
@@ -238,7 +262,10 @@ namespace hb::client
 		hb::shared::net::shop_buy_request request;
 		request.npc_guid = m_shop_npc_guid;
 		request.item_id = item_id;
-		const int max_quantity = std::max(1, static_cast<int>(m_shop_rates.max_buy_quantity)); // the server clamps alike
+		// one purchase fills at most one stack (shared shop_purchase_max; the server clamps alike)
+		const hb::shared::net::item_cache_row* definition =
+			m_context.content.item_of(static_cast<std::uint16_t>(item_id));
+		const int max_quantity = hb::shared::game::shop_purchase_max(definition != nullptr ? definition->max_stack : 1);
 		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, max_quantity));
 		m_connection.queue(request.serialize());
 	}

@@ -39,6 +39,7 @@ namespace hb::server
 			def.item_sub_type = static_cast<int>(items_columns.integer(row, "item_sub_type"));
 			def.is_equippable = items_columns.integer(row, "is_equippable") != 0;
 			def.max_stack = static_cast<int>(items_columns.integer(row, "max_stack"));
+			def.ammo_type = static_cast<int>(items_columns.integer(row, "ammo_type"));
 			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
 			def.defense = static_cast<int>(items_columns.integer(row, "defense"));

@@ -2,7 +2,6 @@
 (execute), W2 (delete) and W3 (write). delete_verb_targets lives here too: W2 judges HOW a delete's
 target is written and W3 judges WHERE it lands, over the same raw target list."""
 import re
-import shlex
 from typing import NamedTuple
 
 DELETE_VERBS = {"rm", "rmdir", "remove-item", "ri", "del", "erase", "rd"}
@@ -26,14 +25,16 @@ REDIRECT_TOKEN = re.compile(r"^\d*(>>?|<)")  # 2>nul, 2>&1, >>out.log, <in.txt, 
 # a heredoc operator: `<<` or `<<-`, but never one half of a `<<<` here-string (W2 hotfix, 2026-09-29)
 HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)(-?)")
 COMMENT_START = re.compile(r"(?:^|\s)#")  # an unquoted `#` at a word start begins a comment
+COMMENT_AFTER_OPERATOR = "\n;&|()"  # a `#` right after one of these starts a word, so a comment (split_top_level)
 HEREDOC_WORD_END = set(";&|<>()")  # an unquoted delimiter word stops at whitespace or one of these
 # shell grammar that can prefix a command in its segment without being the command itself: a loop or
 # `if` body after `do`/`then`/`else`, an `if`/`while`/`until` condition, `time [-p]`, `!`, a `(`
 # subshell - plus env assignments (`A=1 B=2`), in any interleaving. Stripped in one pass before the
 # command word is read, or `do rm $f` hides its `rm` (W2 hotfix, 2026-09-29; one pass, not a loop,
-# so a long chain stays linear - review, same day).
+# so a long chain stays linear - review, same day). An assignment's value may be quoted (`X="a b"`): the old `\S*`
+# cut it at the blank and left a lone quote that made the whole segment untokenizable (round 4).
 COMMAND_PREFIX = re.compile(r"^\s*(?:(?:do|then|else|elif|if|while|until|!|time(?:\s+-p)?)\s+|\(+\s*"
-                            r"|[A-Za-z_]\w*=\S*\s+)+", re.I)
+                            r"""|[A-Za-z_]\w*=(?:'[^']*'|"(?:[^"\\]|\\[\s\S])*"|[^\s'"])*\s+)+""", re.I)
 
 
 def heredoc_word(s, k):
@@ -104,40 +105,79 @@ def heredoc_openers(seg):
     return out
 
 
-def skip_heredoc_bodies(cmd, i, pending):
-    """The index just past the last body in `pending`, read from cmd[i] (the line after the one that
-    opened them) in order. A body ends at a line that IS its delimiter exactly (bash parity; `<<-`
-    strips leading tabs first); an unterminated one runs to the end, as bash reads it."""
+def skip_heredoc_bodies(cmd, i, pending, bodies=None):
+    """The index just past the last body in `pending` ((delimiter, strip_tabs[, opener segment]), ...), read from
+    cmd[i] (the line after the one that opened them) in order. A body ends at a line that IS its delimiter exactly
+    (bash parity; `<<-` strips leading tabs first); an unterminated one runs to the end, as bash reads it. With
+    `bodies`, each body is appended to it as (opener segment, body text)."""
     n = len(cmd)
-    for delim, strip_tabs in pending:
+    for entry in pending:
+        delim, strip_tabs = entry[0], entry[1]
+        start = i
+        end = n
         while i < n:
             eol = cmd.find("\n", i)
             line = cmd[i:eol if eol >= 0 else n].rstrip("\r")
+            line_start = i
             i = (eol + 1) if eol >= 0 else n
             if (line.lstrip("\t") if strip_tabs else line) == delim:
+                end = line_start
                 break
+        if bodies is not None:
+            bodies.append((entry[2] if len(entry) > 2 else "", cmd[start:end]))
     return i
 
 
-def split_top_level(cmd):
+def comment_starts(cmd, i):
+    """Whether an unquoted `#` at cmd[i] starts a comment for split_top_level: at the start, or after a blank (that an
+    odd run of backslashes does not escape) or an operator. Bash reading; in PowerShell a backslash is no escape, so
+    there this can only miss a comment, which keeps the old reading."""
+    if i == 0:
+        return True
+    prev = cmd[i - 1]
+    if prev in COMMENT_AFTER_OPERATOR:
+        return True
+    if prev not in " \t":
+        return False
+    if i >= 2 and cmd[i - 2] == "`":
+        return False  # PowerShell's escaped blank: the `#` is inside the word
+    k = i - 2
+    while k >= 0 and cmd[k] == "\\":
+        k -= 1
+    return (i - 2 - k) % 2 == 0
+
+
+def split_top_level(cmd, bodies=None):
     """cmd split into segments at an unquoted ; && || | & { } or a bare newline (a doubled ;/&/|
     counts as one boundary). `{`/`}` are split too (audit finding, 2026-09-28) so a delete nested in
     a PowerShell `if (...) { ... }`/`foreach (...) { ... }`/scriptblock, or a bash `{ ...; }` group
     or function body, is not hidden - this is a flat cut, not real brace-depth parsing, so it can
     over-split (e.g. a literal `{`/`}` inside an unquoted argument), which only ever means an
-    argument gets checked as its own segment, never that a real write/delete goes unseen.
+    argument gets checked as its own segment. The one exception is an expansion: the `{` of `${` (a Bash parameter
+    expansion, a PowerShell braced variable) and its matching `}` are kept in the word (round-4 finding, 2026-10-06:
+    the cut turned `rm -rf /c/x/${D}` into `rm -rf /c/x/$`, a literal-looking target, and W2 allowed it).
 
     Heredocs, as bash reads them (W2 hotfix, 2026-09-29): each real operator (heredoc_openers) queues
     its delimiter, the REST of its line is still split and checked as commands (`cat <<'EOF' && rm
     ...`, `cat <<EOF | python -`), and the bodies are swallowed whole starting at the next unquoted
     newline, so text inside one (Python, a file's contents, ...) is never mistaken for a typed delete
-    or write, while everything after the terminator is checked like any top-level command."""
+    or write, while everything after the terminator is checked like any top-level command. With `bodies`, each
+    heredoc body is appended to it as (opener segment, body text) (nested shell code, hooklib.nested).
+
+    A `#` comment (comment_starts) runs to the end of its line: its text stays in the segment (strip_comment decides
+    what to cut), but no quote opens and nothing splits inside it (round-4 nested-code finding: an apostrophe in
+    `# it's` opened a phantom quote that swallowed the next line's delete). Not inside an open backquote (bash ends
+    the substitution at its closing backquote, comment or not), and not at all in a command holding a PowerShell
+    `<#` block comment (its ` #>` is no line comment): there the old reading stands."""
     segments = []
     buf = []
     i = 0
     n = len(cmd)
     quote = None
     pending = []
+    expansion_depth = 0  # open `${` braces: their `{` and `}` belong to the word, not a block
+    line_comments = PS_BLOCK_COMMENT not in cmd
+    backquote_open = False
     while i < n:
         c = cmd[i]
         if quote:
@@ -154,17 +194,30 @@ def split_top_level(cmd):
             buf.append(c)
             i += 1
             continue
+        if (c == "{" and i > 0 and cmd[i - 1] == "$") or (c == "}" and expansion_depth > 0):
+            expansion_depth += 1 if c == "{" else -1
+            buf.append(c)
+            i += 1
+            continue
+        if c == "`" and (i == 0 or cmd[i - 1] != "\\"):
+            backquote_open = not backquote_open
+        if c == "#" and line_comments and not backquote_open and expansion_depth == 0 and comment_starts(cmd, i):
+            eol = cmd.find("\n", i)
+            eol = n if eol < 0 else eol
+            buf.append(cmd[i:eol])
+            i = eol
+            continue
         if c in (";", "&", "|", "\n", "{", "}"):
             j = i + 1
             if c != "\n" and j < n and cmd[j] == c:
                 j += 1
             seg = "".join(buf)
             segments.append(seg)
-            pending.extend(heredoc_openers(seg))
+            pending.extend(opener + (seg,) for opener in heredoc_openers(seg))
             buf = []
             i = j
             if c == "\n" and pending:
-                i = skip_heredoc_bodies(cmd, i, pending)
+                i = skip_heredoc_bodies(cmd, i, pending, bodies)
                 pending = []
             continue
         buf.append(c)
@@ -234,40 +287,185 @@ PS_ESCAPED_DQUOTE = re.compile(r'`"')  # PowerShell: the same, with the backtick
 # (a "..." string, where a `'$d'` expands); shlex knows neither. Written as escapes: source stays ASCII.
 PS_SMART_QUOTE = re.compile("[\u2018-\u201e]")
 PS_FLAG_COLON_WORD = re.compile(r"^-[A-Za-z]+:$")  # `-LiteralPath:` glued to its quoted value: the one quote PowerShell code makes mid-word on purpose
+PS_FLAG_MAX = 64  # characters a `-Flag:` word may hold (real flag names are far shorter); bounds the colon test
+# the only characters shlex (posix=False, whitespace_split) ends a word on - NOT str.isspace(): NBSP, VT, FF, FS, NEL,
+# U+2003, U+2028, U+3000 and the like are word characters to shlex (HB-0372)
+SHLEX_WHITESPACE = " \t\r\n"
+SHLEX_QUOTES = "'\""
+UNQUOTED_WORD = re.compile(r"[^ \t\r\n]+")
+# what a quoted run glued mid-word may not hold for shlex and the shell to still agree on the word (HB-0372): a word
+# break shlex would take (whitespace) or anything that can move where the shell's string ends (`$`, a backtick, and in
+# Bash a backslash; a PowerShell path's backslash is a plain character)
+GLUED_UNSAFE = re.compile(r"[ \t\r\n$`\\]")
+GLUED_UNSAFE_PS = re.compile(r"[ \t\r\n$`]")
+COMMENT_BLANK = " \t"  # a `#` starts a comment only after one of these (both shells), never after a CR or a quote
+# an expansion or substitution the `#` may sit inside, where it starts no comment: its opener and the bracket that
+# closes it. One still open at the `#` (expansions_closed) means no cut.
+EXPANSION_OPENERS = {"${": "}", "$(": ")", "$[": "]", "<(": ")", ">(": ")"}
+NESTED_CLOSERS = {"(": ")", "{": "}", "[": "]"}
+EXPANSION_UNSAFE = "'\"`\\"  # inside an expansion, a quote, backtick or backslash can move where it ends: no cut
+PS_BLOCK_COMMENT = "<#"
+# where a comment ends: a LF in both shells; PowerShell 5.1 also ends one at a lone CR (round-4 review N1; it does
+# not at U+0085, U+2028 or U+2029)
+COMMENT_END_PS = re.compile(r"[\r\n]")
 
 
-def quotes_in_step(text, powershell):
-    """Whether every quote in text opens at the START of a word, as shlex reads them. Both shells also open a string
-    in the MIDDLE of a word (`a"b $d c"` is one word that expands `$d`; Bash's `$'a\\' '/x/$d' /z'` is one word too),
-    which shlex reads as a bare character and then takes a later `'...'` inside that string for a single-quoted word of
-    its own. One pass, in the order shlex reads; a closing quote ends the word, as shlex ends it. PowerShell's
-    `-Flag:'value'` is the single mid-word quote it writes on purpose, so it stays in step."""
+def word_spans(s):
+    """[(start, end), ...] of the words shlex.split(s, posix=False) returns, in one linear pass (HB-0371). shlex builds
+    a word one character at a time (`self.token = self.token + c`), quadratic in its length: one 200 KB word took
+    1.3-3.0 s. Same reading: a word ends only on SHLEX_WHITESPACE; a quote opens a string only at the start of a word and
+    the string ends at the same quote (posix=False: no escapes), which also ends the word; a quote inside a word is a
+    plain character. ValueError on a string that never closes, as shlex raises."""
+    spans = []
+    i = 0
+    n = len(s)
+    while i < n:
+        c = s[i]
+        if c in SHLEX_WHITESPACE:
+            i += 1
+        elif c in SHLEX_QUOTES:
+            close = s.find(c, i + 1)
+            if close < 0:
+                raise ValueError("No closing quotation")
+            spans.append((i, close + 1))
+            i = close + 1
+        else:
+            end = UNQUOTED_WORD.match(s, i).end()
+            spans.append((i, end))
+            i = end
+    return spans
+
+
+def split_words(s):
+    """shlex.split(s, posix=False), linear (word_spans)."""
+    return [s[a:b] for a, b in word_spans(s)]
+
+
+def comment_blank_before(text, i, powershell):
+    """Whether the `#` at text[i] follows a real blank: the start of the text, or a space or tab that a Bash backslash
+    does not escape (an odd run of backslashes before it glues it into the word)."""
+    if i == 0:
+        return True
+    if text[i - 1] not in COMMENT_BLANK:
+        return False
+    if powershell:
+        return True
+    k = i - 2
+    while k >= 0 and text[k] == "\\":
+        k -= 1
+    return (i - 2 - k) % 2 == 0
+
+
+def read_words(text, powershell, find_comment=False):
+    """(in step, comment offset) for one reading of text's quotes, in the order shlex reads them. In step: no quote that
+    shlex and the shell read differently. Both shells also open a string in the MIDDLE of a word (`a"b $d c"` is one word
+    that expands `$d`; Bash's `$'a\\' '/x/$d' /z'` is one word too), which shlex reads as a bare character and then takes a
+    later `'...'` inside that string for a single-quoted word of its own. A mid-word string stays in step only when it
+    holds no whitespace, `$`, backtick or Bash backslash (GLUED_UNSAFE): both then read the same word around it
+    (`2>"/dev/null"`, `--opt="x"`). A closing word-start quote ends the word, as shlex ends it. PowerShell's
+    `-Flag:'value'` is the mid-word quote it writes on purpose. With find_comment, the offset of the first unquoted `#`
+    that begins a word after a real blank (comment_blank_before) is returned, else -1; the reading stops there."""
     quote = None
     in_word = False
     word_start = 0
-    for i, c in enumerate(text):
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
         if quote:
             if c == quote:
                 quote = None
                 in_word = False
-        elif c.isspace():
+        elif c in SHLEX_WHITESPACE:
             in_word = False
-        elif c == "'" or c == '"':
-            if in_word and not (powershell and PS_FLAG_COLON_WORD.match(text[word_start:i])):
-                return False
+        elif c in SHLEX_QUOTES:
+            if in_word and not (powershell and i - word_start <= PS_FLAG_MAX
+                                and PS_FLAG_COLON_WORD.match(text[word_start:i])):
+                close = text.find(c, i + 1)
+                if close < 0 or (GLUED_UNSAFE_PS if powershell else GLUED_UNSAFE).search(text, i + 1, close):
+                    return False, -1
+                i = close + 1
+                continue
             quote = c
             in_word = False
+        elif c == "#" and find_comment and not in_word and comment_blank_before(text, i, powershell):
+            return True, i
         elif not in_word:
             in_word = True
             word_start = i
-    return True
+        i += 1
+    return True, -1
+
+
+def quotes_in_step(text, powershell):
+    """Whether shlex and the shell read text's quotes alike (read_words)."""
+    return read_words(text, powershell)[0]
+
+
+def expansions_closed(head):
+    """Whether every expansion opened in head (EXPANSION_OPENERS: `${`, `$(`, `$[`, `<(`, `>(`) is closed again, with no
+    quote, backtick or backslash inside one (any of them can move where it ends). One pass with a stack of the brackets
+    still to close; a bracket opened inside an expansion is nested and must close too."""
+    stack = []
+    i = 0
+    n = len(head)
+    while i < n:
+        opener = head[i:i + 2]
+        if opener in EXPANSION_OPENERS:
+            stack.append(EXPANSION_OPENERS[opener])
+            i += 2
+            continue
+        c = head[i]
+        if stack:
+            if c in EXPANSION_UNSAFE:
+                return False
+            if c in NESTED_CLOSERS:
+                stack.append(NESTED_CLOSERS[c])
+            elif c == stack[-1]:
+                stack.pop()
+        i += 1
+    return not stack
+
+
+def comment_end(segment, at, powershell):
+    """The offset where the comment that starts at segment[at] ends (its line break), or -1 when it runs to the end."""
+    if powershell:
+        m = COMMENT_END_PS.search(segment, at)
+        return m.start() if m else -1
+    return segment.find("\n", at)
+
+
+def strip_comment(segment, powershell):
+    """segment without a trailing `# comment` (HB-0372: its words were read as arguments, so a delete with a comment
+    fired W2 on `#`, and an apostrophe in it withdrew the single-quote exemption). Cut only where the shell itself reads a
+    comment, from the `#` to the end of its line (comment_end; a later line of the segment is kept and read as before).
+    Any doubt keeps the segment whole, which reads the comment's words as arguments, as before: quotes not in step
+    (read_words), a Bash escape or `$'`/`$"` string before the `#` (BASH_QUOTE_ESCAPE), a backtick before it, an
+    expansion still open at it (expansions_closed), a PowerShell smart quote before it or a `<#` block comment anywhere
+    in the segment."""
+    if "#" not in segment:
+        return segment
+    in_step, at = read_words(segment, powershell, find_comment=True)
+    if not in_step or at < 0:
+        return segment
+    head = segment[:at]
+    if "`" in head or not expansions_closed(head):
+        return segment
+    if powershell:
+        if PS_BLOCK_COMMENT in segment or PS_SMART_QUOTE.search(head):
+            return segment
+    elif BASH_QUOTE_ESCAPE.search(head):
+        return segment
+    eol = comment_end(segment, at, powershell)
+    return head + (segment[eol:] if eol >= 0 else "")
 
 
 def single_quotes_trusted(segment, powershell):
     """Whether a `'...'` word of this segment is really single-quoted for the shell that runs it, not only for shlex:
     no escape or string form shlex cannot see (BASH_QUOTE_ESCAPE; PowerShell's backtick-escaped quote and smart quotes)
     and every quote opens at the start of a word (quotes_in_step). Any doubt withdraws the exemption: the target is
-    judged as if unquoted, which can only fire more."""
+    judged as if unquoted, which can only fire more. A comment the shell reads is not part of the segment (strip_comment)."""
+    segment = strip_comment(segment, powershell)
     if powershell:
         if PS_ESCAPED_DQUOTE.search(segment) or PS_SMART_QUOTE.search(segment):
             return False
@@ -327,16 +525,24 @@ def shell_tokens_q(segment, powershell=False):
     """shell_tokens, but each word is a Token that also says whether it was single-quoted (HB-0172). Only a
     word that is wholly `'...'` counts: shlex ends a quoted word at its closing quote, so `'a'$b` is the two
     words `'a'` and `$b`, and a quote glued mid-word (`a'$b'`) makes no single-quoted word at all. Nothing
-    counts in a segment where shlex and the shell can read the quotes differently (single_quotes_trusted)."""
+    counts in a segment where shlex and the shell can read the quotes differently (single_quotes_trusted). A trailing
+    comment is cut first (strip_comment), and an empty `""` / `''` glued to the end of the word before it is dropped:
+    Bash reads `'a'""` as the one word `a`, PowerShell as `a` and an empty argument, which names no path (HB-0372: it
+    used to be an empty target)."""
+    segment = strip_comment(segment, powershell)
     s = prepared_text(segment, powershell)
     try:
-        toks = shlex.split(s, posix=False)  # posix=False: never eats backslashes in C:\... paths
+        spans = word_spans(s)  # shlex.split(s, posix=False): never eats backslashes in C:\... paths
     except ValueError:
         return None
     out = []
     trusted = lazy_trust(segment, powershell)
-    for t in toks:
-        if REDIRECT_TOKEN.match(t):
+    prev_end = -1
+    for start, end in spans:
+        t = s[start:end]
+        glued_empty = start == prev_end and t in ('""', "''")
+        prev_end = end
+        if glued_empty or REDIRECT_TOKEN.match(t):
             continue
         single = is_single_quoted_word(t, trusted)
         if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):

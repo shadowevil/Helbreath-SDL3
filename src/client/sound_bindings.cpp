@@ -161,6 +161,17 @@ namespace hb::client::sound_bindings
 			}
 			load_weapon_table(document, "attack_by_weapon", "attack_default", data.swing);
 			load_weapon_table(document, "hit_by_weapon", "hit_default", data.hit);
+			// the named one-shots that ride the character set (an arrow's flight, a failed action)
+			if (document.contains("misc"))
+			{
+				for (const auto& [name, sound] : document.at("misc").items())
+				{
+					if (sound.is_string())
+					{
+						data.character_misc.emplace(name, sound.get<std::string>());
+					}
+				}
+			}
 
 			// model -> class, the interim resolver for remote players (see the header)
 			if (document.contains("attack_by_weapon"))
@@ -331,6 +342,12 @@ namespace hb::client::sound_bindings
 	std::string_view spell_field_loop(std::string_view spell_id)
 	{
 		return spell_sound(spell_id, &spell_row::field_loop);
+	}
+
+	std::string_view character_misc(std::string_view name)
+	{
+		const auto found = store().character_misc.find(std::string{name});
+		return found == store().character_misc.end() ? std::string_view{} : std::string_view{found->second};
 	}
 
 	std::string_view effect_voice(std::string_view effect_id)

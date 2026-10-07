@@ -72,7 +72,36 @@ _Moved from source comments by the 2026-09-28 short-comments sweep._
   first cast until they found Ctrl+A. Default FALSE since; the notice now follows turning protection ON,
   the deliberate act it should explain.
 
+## safe mode and the Ctrl override, re-ruled (HB-0378, user 2026-10-06)
+
+**Supersedes** the Ctrl wording in the 2026-06-17 entry above and the melee-sampler bullets in the next section
+(the 2026-09-29 "ANY PLAYER target needs safe mode off" input gate, and "Ctrl only ever REMOVED protection").
+User: "1. Yes, unless they are of enemy faction or criminal status 2. safe-attack is off by default. 3. When in
+safe mode, the player cannot 'attack' any friendlies, only enemies and criminals"; "Safe mode also allows them to
+avoid any self-damage".
+
+| target (`attack_permission_of`) | safe mode OFF (default) | safe mode ON |
+|---|---|---|
+| `allowed` - enemy faction, criminal | strikes | strikes |
+| `needs_force` - any other non-hostile | only with Ctrl held | never, Ctrl or not |
+| `forbidden` - keeper, traveler/civilian immunity | never | never |
+| self (own area effects) | can be hit | never |
+
+- One shared predicate, `game::may_strike(permission, safe_mode, force_held)` (`shared/game/relationship.h`), is
+  the cursor, the click gate, the hold-repeat and the server's `handle_attack` gate, for melee and bow shots alike.
+- Wire: the `safe_attack` byte on `attack_request` and `spell_release_request` became `attack_modes` (bit0 the
+  Ctrl+A latch, bit1 Ctrl held). The client sends both raw; nothing is pre-combined on the client.
+- Follow-up rulings (user, 2026-10-06), all matching the code as built:
+  - "Cast at friendlies do not need CTRL": casts read only bit0.
+  - Safe mode spares the caster from their own spell casts; "Field spells no": a field still burns its caster. A
+    field cannot be cast with safe mode on.
+  - "DoT no": self-inflicted damage over time is not spared.
+  - Melee in peace stance keeps its dash and critical inputs ("No" to removing them); peace attacks still deal no
+    damage.
+
 ## the attack affordance, the cursor and the safe-attack samplers (client, filed 2026-09-29)
+
+_Melee-sampler and player-target-gate bullets below are superseded by HB-0378 (section above); kept as history._
 
 _Moved from `in_game_screen.cpp` / `.h` comments (wave-2 batch c9). Spec: `plans/spells.md` 4.36, 4.58; the
 server side is `combat-resolution-rationale.md`._

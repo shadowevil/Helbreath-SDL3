@@ -129,6 +129,13 @@ namespace hb::client
 			body target{};
 			double delay_seconds = 0.0; // until the blow lands; nothing draws or lights before
 			double age_seconds = 0.0;   // since it landed
+			// RIDE-ALONG (HB-0375, arrows only): GO takes this long instead of the tuning's travel (< 0 = the
+			// tuning's), the line runs between these fixed points rather than the body points, and the bodies are
+			// not re-tracked - the field flies with the arrow, from its release point to its hit point
+			double travel_override_seconds = -1.0;
+			bool rides_arrow = false;
+			world_point line_from{};
+			world_point line_to{};
 			std::uint32_t seed = 0;
 			// the sparks' and the specks' random words, rolled on the first frame that needs them and replayed after
 			static_cache sparks_words;
@@ -141,6 +148,12 @@ namespace hb::client
 		// A critical swing was announced: from `delay_seconds` on (its impact) it runs GO, FLASH and FADE.
 		void start(std::uint32_t attacker_id, std::uint32_t target_id, const body& attacker, const body& target,
 		           double delay_seconds);
+
+		// A critical ARROW was loosed: from `delay_seconds` on, the front travels `from_point` -> `to_point` (the
+		// arrow's own line) over `flight_seconds`, then FLASH and FADE as any strike. The bodies keep the feet.
+		void start_riding(std::uint32_t attacker_id, std::uint32_t target_id, const body& attacker,
+		                  const body& target, const world_point& from_point, const world_point& to_point,
+		                  double delay_seconds, double flight_seconds);
 
 		// Ages every strike by real seconds and retires the spent ones.
 		void advance(double seconds);
@@ -216,16 +229,21 @@ namespace hb::client
 		// the sparks burn at their authored peak; the sweeping front, not a uniform strength, is what fades them
 		static constexpr double full_strength = 1.0;
 
-		// The whole life, from the impact: the hold, then the fade.
-		[[nodiscard]] double lifetime_seconds() const
+		// GO's length for this strike: its ride-along override, else the tuning's.
+		[[nodiscard]] double travel_seconds_of(const strike& subject) const
 		{
-			return m_tuning.travel_seconds + m_tuning.hold_seconds + m_tuning.fade_seconds;
+			return subject.travel_override_seconds >= 0.0 ? subject.travel_override_seconds : m_tuning.travel_seconds;
 		}
-		// How far through GO, and through FADE, `age_seconds` is: each 0 before its phase, 1 once past it.
-		[[nodiscard]] double travel_progress(double age_seconds) const;
-		[[nodiscard]] double fade_progress(double age_seconds) const;
-		// The LIGHT's strength at `age_seconds`: rising across GO, 1 through FLASH, falling to 0 across FADE.
-		[[nodiscard]] double envelope(double age_seconds) const;
+		// The whole life, from the impact: the travel, the hold, then the fade.
+		[[nodiscard]] double lifetime_seconds(const strike& subject) const
+		{
+			return travel_seconds_of(subject) + m_tuning.hold_seconds + m_tuning.fade_seconds;
+		}
+		// How far through GO, and through FADE, the strike is: each 0 before its phase, 1 once past it.
+		[[nodiscard]] double travel_progress(const strike& subject) const;
+		[[nodiscard]] double fade_progress(const strike& subject) const;
+		// The LIGHT's strength now: rising across GO, 1 through FLASH, falling to 0 across FADE.
+		[[nodiscard]] double envelope(const strike& subject) const;
 		// How many of a block's arcs a field `field_tiles` long burns: its density, up to the block's cap.
 		[[nodiscard]] static int arcs_for(double density, double field_tiles, int cap);
 		// The ground point a fraction `along` of the way from the attacker's foot to the target's.

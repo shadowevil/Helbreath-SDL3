@@ -155,6 +155,9 @@ namespace hb::shared::net
 		object_dialog_open = 0x00FA,          // server: that object's window is open - show this dialog kind
 		object_dialog_close_request = 0x00FB, // client: I closed the object's window (Close button / Escape)
 		object_dialog_end = 0x00FC,           // server: the object's window is over (closed, out of range, gone, ...)
+		// a bow shot's arrival (HB-0375): the damage lands as the arrow does, not on the click. Id MEASURED free on
+		// 2026-10-06.
+		ranged_impact = 0x00FD, // server: <attacker>'s arrow struck <target> for <damage> (the number + a kill)
 		// internal login <-> world channel: the WHOLE 0x0100 block is inter-server, and both servers refuse it on
 		// a client-facing socket (is_interserver_message below).
 		preload_request = 0x0100,
@@ -625,7 +628,8 @@ namespace hb::shared::net
 		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
 		std::int32_t shop_buyback_markup_per_mille = 0; // a buy-back costs the sale value times this, 1150 = x1.15
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
-		std::int32_t shop_max_buy_quantity = 0;         // the most one Buy may ask for
+		// a bow shot's farthest reach in tiles (Euclidean), inside the fixed 12x9 view box (game/ranged_attack.h)
+		std::int32_t ranged_max_range_tiles = 0;
 
 		[[nodiscard]] bool operator==(const world_rules&) const = default;
 		[[nodiscard]] message serialize() const;
@@ -1213,6 +1217,8 @@ namespace hb::shared::net
 		std::int32_t sell_price = 100;
 		std::int32_t buy_price = -1;
 		std::uint16_t max_durability = 0;
+		// ammo_type enum (0 = none): on a weapon the ammunition it fires (a ranged weapon), on ammunition its kind
+		std::uint8_t ammo_type = 0;
 	};
 
 	// One SPELL as the spells cache carries it - nothing a client could lie about (spells.md 4.32, 4.74); sorted
@@ -1592,6 +1598,25 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<entity_status_changed> deserialize(const message& received);
 	};
 
+	// attack_request.attack_modes / spell_release_request.attack_modes (HB-0378, user 2026-10-06). bit0: the SAFE
+	// MODE latch (Ctrl+A), sent raw; bit1: the Ctrl override is HELD at the request (at the release for a cast).
+	// Bits 2-7 are reserved and sent 0. An old client's 1/0 reads as safe on / safe off without Ctrl: both protect.
+	inline constexpr std::uint8_t attack_mode_safe = 0x01;
+	inline constexpr std::uint8_t attack_mode_force = 0x02;
+
+	[[nodiscard]] constexpr std::uint8_t pack_attack_modes(bool safe_mode, bool force_held)
+	{
+		return static_cast<std::uint8_t>((safe_mode ? attack_mode_safe : 0) | (force_held ? attack_mode_force : 0));
+	}
+	[[nodiscard]] constexpr bool attack_modes_safe(std::uint8_t attack_modes)
+	{
+		return (attack_modes & attack_mode_safe) != 0;
+	}
+	[[nodiscard]] constexpr bool attack_modes_force(std::uint8_t attack_modes)
+	{
+		return (attack_modes & attack_mode_force) != 0;
+	}
+
 	// Client: I am attacking <target_id>. The server validates reach, target, liveness and cooldown, then rolls and
 	// broadcasts the outcome.
 	struct attack_request
@@ -1601,9 +1626,9 @@ namespace hb::shared::net
 		std::uint32_t target_id = 0;
 		std::uint8_t attack_type = 0; // 0 = basic, 1 = dash, 2 = critical
 		std::uint8_t stance = 1;      // 0 = peace, 1 = combat at request time; a peace basic swing deals no damage
-		// SAFE ATTACK MODE (spells.md 4.58): 1 = on, the default - a non-hostile target is protected; 0 = off. It
-		// reads opposite to the old ctrl_attack and never opens what the permission layer forbids.
-		std::uint8_t safe_attack = 1;
+		// attack_mode_* bits (HB-0378): the safe-mode latch and the held Ctrl override, sent apart so the server
+		// applies game::may_strike. They never open what the permission layer forbids.
+		std::uint8_t attack_modes = attack_mode_safe;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<attack_request> deserialize(const message& received);
@@ -1615,8 +1640,15 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t attack_hit_landed = 1;
 	inline constexpr std::uint8_t attack_hit_evaded = 2;
 
-	// Server -> observers: <attacker> swung at <target>; drives the swing, the damage number and a kill's dying
-	// animation. A miss carries hit = 0 / damage = 0.
+	// attack_event.delivery: how the blow travels (HB-0375). An arrow is drawn in flight from attacker to target.
+	enum class attack_delivery : std::uint8_t
+	{
+		melee = 0,
+		arrow = 1,
+	};
+
+	// Server -> observers: <attacker> swung at <target> (the motion, the number, a kill). A bow shot (delivery
+	// arrow) carries hit/damage/killed 0 and its harm comes in ranged_impact; no_ammo 1 = the draw, no arrow.
 	struct attack_event
 	{
 		static constexpr message_id id = message_id::attack_event;
@@ -1630,9 +1662,28 @@ namespace hb::shared::net
 		// cannot infer it. A combat swing in a no-damage zone also reports hit 0.
 		std::uint8_t stance = 0;
 		std::int32_t damage = 0;
+		std::uint8_t delivery = static_cast<std::uint8_t>(attack_delivery::melee); // attack_delivery
+		bool no_ammo = false; // u8 on the wire: the shot found no matching ammunition in the bag
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<attack_event> deserialize(const message& received);
+	};
+
+	// Server -> observers: <attacker>'s arrow struck <target>, arrow_impact_delay_ms after the shot's attack_event.
+	// A wasted arrow (target or shooter gone, a no-damage zone at impact) sends none.
+	struct ranged_impact
+	{
+		static constexpr message_id id = message_id::ranged_impact;
+
+		std::uint32_t attacker_id = 0;
+		std::uint32_t target_id = 0;
+		std::uint8_t attack_type = 0; // the shot's echoed type: 0 basic, 2 critical
+		std::uint8_t hit = 0;         // attack_hit_landed, or attack_hit_evaded (a leash-pulled creature)
+		std::uint8_t killed = 0;      // 1 = this arrow dropped the target to 0 HP
+		std::int32_t damage = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<ranged_impact> deserialize(const message& received);
 	};
 
 	// Server -> client: an entity's current/max HP changed (took damage, healed, respawned). Sent for the
@@ -2053,9 +2104,9 @@ namespace hb::shared::net
 		std::uint16_t tile_x = 0;    // the aimed tile; 0 when entity-targeted
 		std::uint16_t tile_y = 0;
 		std::uint8_t direction = 0;  // the caster's facing at release time (0-7)
-		// SAFE ATTACK MODE, as attack_request::safe_attack (spells.md 4.58), sampled at the RELEASE (4.36) and
-		// snapshot onto the cast; it applies only to an offensive spell.
-		std::uint8_t safe_attack = 1;
+		// attack_mode_* bits, as attack_request::attack_modes, sampled at the RELEASE (4.36); safe mode (spells.md
+		// 4.58) is snapshot onto the cast and applies only to an offensive spell. Ctrl travels, unread by casts today.
+		std::uint8_t attack_modes = attack_mode_safe;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<spell_release_request> deserialize(const message& received);

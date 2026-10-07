@@ -298,6 +298,7 @@ namespace hb::client
 		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
 		void ensure_stats_init(); // set the two category dropdowns' option lists once
 		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
+		// The item a slot shows: an exact match, else (One-Handed slot only) a two-handed weapon, as 1999 drew it
 		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
 		void place_slots(const rect& box, const doll_metrics& dm);
 

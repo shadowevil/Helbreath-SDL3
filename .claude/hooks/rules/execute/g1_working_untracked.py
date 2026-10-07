@@ -4,14 +4,14 @@
                            git command that would put a path under working/ into the index: a forced `git add`
                            of working/ (or of a pathspec that includes it), an explicit `git add working/...`,
                            `git update-index --add`, `git mv` into working/, and a checkout / restore --staged /
-                           reset from another revision of a working/ path.
+                           reset from another revision of a working/ path, of the whole tree (`REV -- .`) or of a glob
+                           that can reach working/.
 
 A command text can only be judged where it names the path. What the index holds after a merge, a revert, a
 GUI client or a plain `git reset --hard <old commit>` is not in the text: that is the git pre-commit check
 described in RULES.md sect. 31, not this rule. The root is the event's `project_dir` (a test / replay stand-in),
 else CLAUDE_PROJECT_DIR, else the event's `cwd` (hooklib.paths.w3_root); a `cd` earlier in the same command and
 `git -C <dir>` move the directory a relative path is read against."""
-import fnmatch
 import os
 import time
 
@@ -36,16 +36,24 @@ CD_VERBS = frozenset({"cd", "chdir", "pushd", "set-location", "sl"})
 GLOBAL_VALUE_FLAGS = frozenset({"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"})
 UNDER = "under"  # the pathspec names working/ or something in it (a glob that matches working counts)
 BROAD = "broad"  # the pathspec covers the project root or above, so a FORCED add takes working/ with it
+# a glob whose first part does not name working but that can still match a path under it: git's default pathspec
+# globbing lets `*`, `?` and `[...]` match `/` too, so `*.png` from the root reaches working/x.png (HB-0372)
+GLOB = "glob"
+GLOB_CHARS = frozenset("*?[")
 REASON_ADD_FORCED = "a forced add of a working/ path"
 REASON_ADD_PLAIN = "an add of a working/ path (git refuses an ignored path without -f; the attempt is flagged)"
 REASON_ADD_BROAD = "a forced add of a pathspec that includes the ignored working/"
+REASON_ADD_GLOB = "a forced add of a glob that can match under working/ (a git glob crosses /)"
 REASON_UPDATE_INDEX = "update-index --add of a working/ path (it does not honour .gitignore)"
 REASON_MV = "a git mv into working/ (the moved file stays tracked there)"
 REASON_CHECKOUT = "a checkout from another revision of a working/ path (it stages the old file)"
 REASON_RESTORE = "a restore --staged from another revision of a working/ path"
 REASON_RESET = "a reset to another revision of a working/ path (it stages the old file)"
 SAME_REVISIONS = frozenset({"head", "@"})  # `git reset HEAD <path>` only unstages
-COMMAND_MAX_CHARS = 300_000  # a command past this is skipped (as A1 does): its segmenting is a per-character loop
+# a command past this is skipped: its segmenting is a per-character loop. 100,000 (HB-0372; was 300,000, where one
+# 290 KB word cost about 3.9 s per shell mode before the tokenizer went linear)
+COMMAND_MAX_CHARS = 100_000
+REVIEWED_CAP_CHARS = 100_000  # self-test: the cap the round-3 review asked for; raising it is a reviewed change
 MAX_PATHSPECS = 1000  # pathspecs and directories read per command; a hostile one cannot outrun the hook timeout
 
 
@@ -62,19 +70,97 @@ def is_absolute(path):
 
 
 def parse_magic(spec):
-    """(path, from the root, is an exclusion) for a git pathspec: `:/x`, `:!x`, `:^x`, `:(top,exclude)x`."""
+    """(path, from the root, is an exclusion, is literal) for a git pathspec: `:/x`, `:!x`, `:^x`,
+    `:(top,exclude)x`, `:(literal)x` (no globbing)."""
     if spec.startswith(":("):
         close = spec.find(")")
         if close > 0:
             magic = spec[2:close].split(",")
-            return spec[close + 1:], "top" in magic, "exclude" in magic
+            return spec[close + 1:], "top" in magic, "exclude" in magic, "literal" in magic
     if spec.startswith(":"):
         i = 1
         while i < len(spec) and spec[i] in "/!^":
             i += 1
         marks = spec[1:i]
-        return spec[i:], "/" in marks, "!" in marks or "^" in marks
-    return spec, False, False
+        return spec[i:], "/" in marks, "!" in marks or "^" in marks, False
+    return spec, False, False, False
+
+
+def glob_class_end(pattern, i):
+    """The index of the `]` closing the class that opens at pattern[i] (fnmatch rules: a `]` first is literal), or -1."""
+    j = i + 1
+    if j < len(pattern) and pattern[j] in "!^":
+        j += 1
+    if j < len(pattern) and pattern[j] == "]":
+        j += 1
+    return pattern.find("]", j)
+
+
+def class_matches(ch, body):
+    """Whether ch is in a glob class `[body]` (git's wildmatch: a leading `!` or `^` negates, `a-z` is a range, a `-`
+    first or last is literal). One pass over body: no regex is built (fnmatch's translate is quadratic on `[`)."""
+    negate = body[:1] in ("!", "^")
+    i = 1 if negate else 0
+    found = False
+    n = len(body)
+    while i < n and not found:
+        if i + 2 < n and body[i + 1] == "-":
+            found = body[i] <= ch <= body[i + 2]
+            i += 3
+        else:
+            found = body[i] == ch
+            i += 1
+    return found != negate
+
+
+def glob_matches(pattern, name):
+    """Whether a glob (`*`, `?`, `[...]`, git's default reading) matches all of name. It keeps the set of name offsets
+    reachable so far (at most len(name) + 1), so the cost is linear in the pattern for a short name; fnmatch built a
+    regex whose translation is quadratic on an unclosed `[` (round-4 review N3: 25,000 of them outran the hook timeout)."""
+    states = {0}
+    i = 0
+    n = len(pattern)
+    while i < n and states:
+        p = pattern[i]
+        if p == "*":
+            states = set(range(min(states), len(name) + 1))
+            i += 1
+            continue
+        if p == "[":
+            close = glob_class_end(pattern, i)
+            if close > 0:
+                body = pattern[i + 1:close]
+                states = {k + 1 for k in states if k < len(name) and class_matches(name[k], body)}
+                i = close + 1
+                continue
+        states = {k + 1 for k in states if k < len(name) and (p == "?" or name[k] == p)}
+        i += 1
+    return len(name) in states
+
+
+def glob_reaches(pattern, name):
+    """Whether a git glob (`*`, `?`, `[...]` all match `/`; the pattern relative to the root, `/`-separated) matches
+    `name` itself or a path under `name/`. Read against `name/` one character at a time: a `*` before its end can absorb
+    the rest; a pattern that reads all of `name/` matches whatever follows it."""
+    target = name + "/"
+    i = 0
+    for k, ch in enumerate(target):
+        if i >= len(pattern):
+            return k == len(name)
+        p = pattern[i]
+        if p == "*":
+            return True
+        if p == "[":
+            close = glob_class_end(pattern, i)
+            if close > 0:
+                if not class_matches(ch, pattern[i + 1:close]):
+                    return False
+                i = close + 1
+                continue
+        if p != "?" and p != ch:
+            return False
+        i += 1
+    return True
 
 
 class Reader:
@@ -95,32 +181,63 @@ class Reader:
         return os.path.normpath(p if is_absolute(p) else os.path.join(base, p))
 
     def classify(self, spec, cwd):
-        """UNDER, BROAD or None for one pathspec, read against cwd."""
+        """UNDER, BROAD, GLOB or None for one pathspec, read against cwd."""
         if self.left <= 0 or VAR_OR_SUBST.search(spec):
             return None  # spent, or not statically resolvable: not judged
-        path, top, exclude = parse_magic(spec)
+        path, top, exclude, literal = parse_magic(spec)
         if exclude:
             return None
         target = self.resolve(path, self.root if top else cwd) if path else (self.root if top else cwd)
         target_n = os.path.normcase(target)
         root_n = os.path.normcase(self.root)
         if w3_is_inside(root_n, target_n):
-            first = target_n[len(root_n):].lstrip("\\").split("\\", 1)[0]
+            rel = target_n[len(root_n):].lstrip("\\")
+            first = rel.split("\\", 1)[0]
             if not first:
                 return BROAD
-            return UNDER if fnmatch.fnmatch(WORKING_DIR, first) else None
+            if literal:
+                return UNDER if first == WORKING_DIR else None
+            if glob_matches(first, WORKING_DIR):
+                return UNDER
+            if GLOB_CHARS.intersection(rel) and glob_reaches(rel.replace("\\", "/"), WORKING_DIR):
+                return GLOB
+            return None
         if w3_is_inside(target_n, root_n):
             return BROAD  # an ancestor of the project root
         return None
 
+    def names_working(self, path, base):
+        """Whether path (read against base) is working/ itself or an ancestor of it inside the root: the only exclusion
+        that keeps all of working/ out (`:!working`, `:!.` at the root). A subpath (`:!working/x.png`) leaves the rest of
+        working/ in; a glob is not read (an over-report, never a miss)."""
+        if self.left <= 0 or not path or VAR_OR_SUBST.search(path) or GLOB_CHARS.intersection(path):
+            return False
+        target_n = os.path.normcase(self.resolve(path, base))
+        root_n = os.path.normcase(self.root)
+        return target_n == os.path.join(root_n, WORKING_DIR) or target_n == root_n
+
 
 def excludes_working(specs, cwd, reader):
-    """Whether a pathspec in specs EXCLUDES working/ (`:!working`), which keeps a broad forced add out of it."""
+    """Whether a pathspec in specs EXCLUDES all of working/ (`:!working`), which keeps a broad forced add, a glob or a
+    whole-tree checkout out of it. It must name working/ itself (Reader.names_working, HB-0372): `:!working/x.png`
+    excluded only that file and used to count."""
     for spec in specs:
-        path, top, exclude = parse_magic(spec)
-        if exclude and path and reader.classify(path, reader.root if top else cwd) == UNDER:
+        path, top, exclude, _literal = parse_magic(spec)
+        if exclude and reader.names_working(path, reader.root if top else cwd):
             return True
     return False
+
+
+def lazy_excludes(specs, cwd, reader):
+    """A no-argument callable giving excludes_working(specs, cwd, reader), computed at most once per command: asked per
+    pathspec it was quadratic (round-4 review N3: `git add -f . . . ...` at 99,000 characters took 4.8 s)."""
+    cache = []
+
+    def excluded():
+        if not cache:
+            cache.append(excludes_working(specs, cwd, reader))
+        return cache[0]
+    return excluded
 
 
 def split_args(args, value_flags=()):
@@ -157,6 +274,18 @@ def under_any(specs, cwd, reader):
     return None
 
 
+def staged_from_revision(specs, cwd, reader):
+    """The first pathspec a checkout / reset / restore --staged from another revision would stage working/ through:
+    one under it, or (unless an exclusion keeps working/ out) the whole tree (`REV -- .`, HB-0372) or a glob that
+    reaches it. A revision older than commit 8707e28 still holds working/."""
+    excluded = lazy_excludes(specs, cwd, reader)
+    for spec in specs:
+        kind = reader.classify(spec, cwd)
+        if kind == UNDER or (kind in (BROAD, GLOB) and not excluded()):
+            return spec
+    return None
+
+
 def add_hits(args, cwd, reader):
     flags, pos, after = split_args(args)
     short = short_flags(flags)
@@ -165,13 +294,14 @@ def add_hits(args, cwd, reader):
         return []  # a dry run adds nothing; -u only updates what is already tracked
     force = "--force" in flags or "f" in short
     hits = []
+    excluded = lazy_excludes(specs, cwd, reader)
     for spec in specs:
         kind = reader.classify(spec, cwd)
         if kind == UNDER:
             hits.append((spec, REASON_ADD_FORCED if force else REASON_ADD_PLAIN))
-        elif kind == BROAD and force and not excludes_working(specs, cwd, reader):
-            hits.append((spec, REASON_ADD_BROAD))
-    if force and ("--all" in flags or "A" in short) and not hits and not excludes_working(specs, cwd, reader):
+        elif kind in (BROAD, GLOB) and force and not excluded():
+            hits.append((spec, REASON_ADD_BROAD if kind == BROAD else REASON_ADD_GLOB))
+    if force and ("--all" in flags or "A" in short) and not hits and not excluded():
         kind = reader.classify(".", cwd)  # `git add -fA` takes the whole tree below the current directory
         if kind is not None:
             hits.append(("(whole tree)", REASON_ADD_BROAD if kind == BROAD else REASON_ADD_FORCED))
@@ -203,7 +333,7 @@ def checkout_hits(args, cwd, reader):
         rev, paths = (pos[0] if pos else None), after
     else:
         rev, paths = (pos[0] if len(pos) >= 2 else None), pos[1:]
-    spec = under_any(paths, cwd, reader) if rev else None
+    spec = staged_from_revision(paths, cwd, reader) if rev else None
     return [(spec, REASON_CHECKOUT)] if spec else []
 
 
@@ -211,7 +341,7 @@ def restore_hits(args, cwd, reader):
     flags, pos, after = split_args(args, ("-s", "--source"))
     staged = "--staged" in flags or "S" in short_flags(flags)
     sourced = "-s" in flags or any(f.startswith("--source") for f in flags)
-    spec = under_any(pos + after, cwd, reader) if staged and sourced else None
+    spec = staged_from_revision(pos + after, cwd, reader) if staged and sourced else None
     return [(spec, REASON_RESTORE)] if spec else []
 
 
@@ -223,7 +353,7 @@ def reset_hits(args, cwd, reader):
         rev, paths = (pos[0] if len(pos) >= 2 else None), pos[1:]
     if rev is None or rev.lower() in SAME_REVISIONS:
         return []
-    spec = under_any(paths, cwd, reader)
+    spec = staged_from_revision(paths, cwd, reader)
     return [(spec, REASON_RESET)] if spec else []
 
 
@@ -356,6 +486,29 @@ GIT_CASES = [
     ("git restore -s 9b246fa -S working/x", "", True),
     ("git reset 9b246fa -- working/x", "", True),
     ("git reset HEAD~1 -- working", "", True),
+    # HB-0372: a forced glob that can match under working/ (git globs cross /)
+    ("git add -f '*.png'", "", True),
+    ("git add -f *.png", "", True),
+    ("git add -f '*/x.png'", "", True),
+    ("git add -f '?orking/x'", "", True),
+    ("git add -f '[a-z]*.md'", "", True),
+    ("git add -f '*.png'", "working/sub", True),                         # from inside working
+    ("git add -f '../*.png'", "src", True),                              # back up to the root
+    ("git add -f ':(top)*.png'", "src", True),
+    # HB-0372: an exclusion keeps working/ out only when it names working itself
+    ("git add -f . ':!working/x.png'", "", True),                        # the rest of working/ goes in
+    ("git add -f -A ':!working/.claude-working'", "", True),
+    ("git add -f '*.png' ':!working/a.png'", "", True),
+    ("git add -f . ':!work*'", "", True),                                # a glob exclusion is not read: over-report
+    # HB-0372: the whole tree, or a glob, from another revision stages working/ when that revision held it
+    ("git checkout 9b246fa -- .", "", True),
+    ("git checkout 9b246fa .", "", True),
+    ("git checkout HEAD~3 -- :/", "src", True),
+    ("git reset 9b246fa -- .", "", True),
+    ("git reset HEAD~1 .", "", True),
+    ("git restore -s 9b246fa -S .", "", True),
+    ("git restore --source=HEAD~2 --staged --worktree .", "", True),
+    ("git checkout 9b246fa -- '*.png'", "", True),
     # not a staging of working/
     ("git add -f build/foo.dll", "", False),                             # another ignored path
     ("git add -f src/client/x.cpp", "", False),
@@ -372,6 +525,26 @@ GIT_CASES = [
     ("git add -f :!working", "", False),                                 # an exclusion
     ("git add -f . ':!working'", "", False),                             # broad, but working/ is excluded
     ("git add -f . ':(exclude)working'", "", False),
+    ("git add -f . ':!working/'", "", False),                            # a trailing slash still names working
+    ("git add -f . ':(exclude,top)working'", "src", False),
+    ("git add -f '*.png' ':!working'", "", False),                       # a glob, working/ excluded
+    ("git add -f 'src/*.png'", "", False),                               # a glob that cannot reach working/
+    ("git add -f 's*'", "", False),
+    ("git add -f '?/x.png'", "", False),
+    ("git add -f '*.png'", "src", False),                                # from src: src/*.png only
+    ("git add -f ':(literal)*.png'", "", False),                         # literal magic: no globbing
+    ("git add '*.png'", "", False),                                      # not forced: git skips the ignored ones
+    ("git add -u '*.png'", "", False),
+    ("git checkout -- .", "", False),                                    # from the index
+    ("git checkout .", "", False),
+    ("git checkout 9b246fa -- src", "", False),                          # not the whole tree
+    ("git checkout 9b246fa -- .", "src", False),                         # the whole of src only
+    ("git checkout 9b246fa -- . ':!working'", "", False),                # working/ excluded
+    ("git reset HEAD -- .", "", False),                                  # unstaging
+    ("git reset -- .", "", False),
+    ("git restore --staged .", "", False),                               # no --source: unstaging
+    ("git restore -s 9b246fa .", "", False),                             # work tree only
+    ("git checkout 9b246fa -- 'src/*.cpp'", "", False),
     ("git add -f $f", "", False),                                        # not statically resolvable
     ("git add -f x.png", "src", False),                                  # cwd outside working
     ("cd src && git add -f x.png", "", False),
@@ -413,6 +586,10 @@ PS_CASES = [
     ("git -C " + FQW + " add --force working\\x", "src", True),
     ("git add -f src\\x.cpp", "", False),
     ("git status working\\", "", False),
+    ("git add -f '*.png'", "", True),                                    # HB-0372: a glob, PowerShell
+    ("git checkout 9b246fa -- .", "", True),
+    ("git add -f . ':!working\\x.png'", "", True),
+    ("git add -f . ':!working'", "", False),
     ("Write-Host 'git add -f working\\x'", "", False),
 ]
 
@@ -429,14 +606,33 @@ def run_cases(cases, tool, failures):
 # parse timing: each hostile shape must finish under PERF_LIMIT_S, or the hook stalls every git call. A `cd` chain
 # grows the directory it builds, and thousands of pathspecs cost one path read each: both are bounded by MAX_PATHSPECS.
 PERF_LIMIT_S = 0.5
+
+
+def near_cap(head, unit, tail=""):
+    """head + unit repeated as often as fits under COMMAND_MAX_CHARS + tail: the largest command G1 still reads."""
+    return head + unit * ((COMMAND_MAX_CHARS - len(head) - len(tail)) // len(unit)) + tail
+
+
 PERF_CASES = [
-    "git add -f " + "working/x.png " * 20000,
-    "git add -f " + "src/x.png " * 20000,
-    "git add -f working/x; " * 11000,
+    near_cap("git add -f ", "working/x.png "),
+    near_cap("git add -f ", "src/x.png "),
+    near_cap("", "git add -f working/x; "),
     "git add -f working/x; " * 60000,  # past COMMAND_MAX_CHARS: skipped, not segmented
-    "cd working; " * 20000 + "git add -f x",
-    "git " + "-C a " * 20000 + "add -f working/x",
-    "git add -f " + "w*/ " * 20000,
+    near_cap("", "cd working; ", "git add -f x"),
+    near_cap("git ", "-C a ", "add -f working/x"),
+    near_cap("git add -f ", "w*/ "),
+    near_cap("git add -f ", "workin?x* "),  # globs that cannot reach working/, each read against `working/`
+    near_cap("git add -f ", "a"),  # one word just under the cap (HB-0372: a 290 KB word took 3.9 s before)
+    near_cap("git checkout 9b246fa -- ", ". "),
+    # round-4 review N3: fnmatch's translate is quadratic on an unclosed `[` (25,000 of them ran past the hook timeout,
+    # voiding the W2/W3 deny of the same call), and an exclusion asked per pathspec was quadratic (4.8 s at 99,000)
+    "git add -f x" + "[" * 25000 + "; rm -rf $d",
+    "git add -f " + "[" * 25000,
+    "git add -f *" + "[" * 25000,
+    near_cap("git add -f ", "[a"),
+    near_cap("git add -f ", "*[a]"),
+    near_cap("git add -f ", ". "),
+    near_cap("git add -f ", ". ", " ':!working'"),
 ]
 
 
@@ -452,12 +648,38 @@ def run_self_test():
         took = time.perf_counter() - started
         if took > PERF_LIMIT_S:
             failures.append("G1 took %.2fs (limit %.1fs) on %r" % (took, PERF_LIMIT_S, cmd[:30]))
+    # the cap itself: a command one character over COMMAND_MAX_CHARS is skipped, one at it is read
+    count_cap = 3
+    if COMMAND_MAX_CHARS > REVIEWED_CAP_CHARS:
+        failures.append("G1 COMMAND_MAX_CHARS is %d, over the reviewed %d (HB-0372)" % (COMMAND_MAX_CHARS, REVIEWED_CAP_CHARS))
+    at_cap = near_cap("git add -f working/x ", " ")
+    if not evaluate_shell({"tool_name": "Bash", "project_dir": FQW, "cwd": FQW, "tool_input": {"command": at_cap}}):
+        failures.append("G1 skipped a command at COMMAND_MAX_CHARS (%d chars)" % len(at_cap))
+    if evaluate_shell({"tool_name": "Bash", "project_dir": FQW, "cwd": FQW, "tool_input": {"command": at_cap + " "}}):
+        failures.append("G1 read a command over COMMAND_MAX_CHARS")
+    # glob_reaches, directly
+    glob_cases = [("*", True), ("*.png", True), ("w*", True), ("working", True), ("w?rking", True),
+                  ("working/x", True), ("[vw]orking/*", True), ("[!w]*", False), ("s*", False), ("src/*", False),
+                  ("work", False), ("workingx", False), ("?/x", False), ("[]w]orking", True), ("[w", False)]
+    count_cap += len(glob_cases)
+    for pattern, want in glob_cases:
+        if glob_reaches(pattern, WORKING_DIR) != want:
+            failures.append("glob_reaches(%r) must be %s" % (pattern, want))
+    # glob_matches (the first path part against `working`, which fnmatch did), directly
+    match_cases = [("working", True), ("work*", True), ("w*", True), ("*", True), ("w?rking", True), ("*ing", True),
+                   ("[a-z]orking", True), ("[!a-v]orking", True), ("[^w]orking", False), ("[]w]orking", True),
+                   ("w*x", False), ("work", False), ("workingx", False), ("[w", False), ("*[", False),
+                   ("w[o-o]r*", True), ("**g", True), ("[x-]orking", False), ("[-w]orking", True)]
+    count_cap += len(match_cases)
+    for pattern, want in match_cases:
+        if glob_matches(pattern, WORKING_DIR) != want:
+            failures.append("glob_matches(%r) must be %s" % (pattern, want))
     run_cases(GIT_CASES, "Bash", failures)
     run_cases(PS_CASES, "PowerShell", failures)
     for cases in (GIT_CASES, PS_CASES):
         if not any(c[2] for c in cases) or not any(not c[2] for c in cases):
             failures.append("G1 lacks a must-fire or must-not-fire case")
-    count = len(GIT_CASES) + len(PS_CASES) + len(PERF_CASES)
+    count = len(GIT_CASES) + len(PS_CASES) + len(PERF_CASES) + count_cap
     # a non-shell tool is never judged, a malformed event never raises
     count += 1
     if evaluate_shell({"tool_name": "Write", "project_dir": FQW, "tool_input": {"command": "git add -f working/x"}}):

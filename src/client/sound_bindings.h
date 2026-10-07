@@ -108,6 +108,7 @@ namespace hb::client::sound_bindings
 		std::array<std::string, weapon_class_count> swing{};
 		std::array<std::string, weapon_class_count> hit{};
 		std::unordered_map<std::string, weapon_class> weapon_by_model;
+		std::unordered_map<std::string, std::string> character_misc; // character_sounds.json "misc", by name
 		std::unordered_map<std::string, std::string> events;
 		std::vector<music_track> music;
 		std::unordered_map<std::string, spell_row> spells;         // by spell display id
@@ -133,6 +134,9 @@ namespace hb::client::sound_bindings
 	// The weapon class from the model pak name: a REMOTE player's worn entry carries no sub_type, so the model
 	// is the only identity for anyone but yourself until weapon sub_types reach the client.
 	[[nodiscard]] weapon_class weapon_class_for_model(std::string_view model);
+
+	// A named one-shot from character_sounds.json "misc" ("arrow_flight", "action_failed"); empty when unbound.
+	[[nodiscard]] std::string_view character_misc(std::string_view name);
 
 	// A named one-shot: interface feedback ("button_click", "item_obtained") or a world event
 	// ("item_drop", "daybreak"). One namespace, since the caller always knows which it wants.

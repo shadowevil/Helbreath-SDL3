@@ -122,17 +122,29 @@ namespace hb::client
 		{
 			return; // a miss or an evade has no impact and no pain
 		}
+		// Not yet matched: a creature's blow gives the hand thud where 1999 gave the blade impact. A bow's melee
+		// blow (a peace-stance swing) is a bash, never an arrow hit, so it thuds too.
+		sound_bindings::weapon_class weapon = weapon_class_of(event.attacker_id);
+		if (weapon == sound_bindings::weapon_class::bow)
+		{
+			weapon = sound_bindings::weapon_class::none;
+		}
+		play_impact_sounds(weapon, *target, target_remote);
+	}
+
+	void in_game_screen::play_impact_sounds(sound_bindings::weapon_class weapon, const game::entity& target,
+	                                        const remote_entity* target_remote)
+	{
 		// Both sound, impact first then the victim's voice (1999 MapData.cpp); the impact reads the attacker's weapon.
-		// Not yet matched: a creature's blow gives the hand thud where 1999 gave the blade impact.
-		play_sound_at(*target, sound_bindings::weapon_hit(weapon_class_of(event.attacker_id)));
+		play_sound_at(target, sound_bindings::weapon_hit(weapon));
 		if (target_remote != nullptr && target_remote->is_creature)
 		{
 			play_creature_sound(*target_remote, sound_bindings::creature_sound::damage);
 		}
 		else
 		{
-			play_sound_at(*target, sound_bindings::character(sound_bindings::character_sound::damage,
-			                                                target->look().sex));
+			play_sound_at(target, sound_bindings::character(sound_bindings::character_sound::damage,
+			                                               target.look().sex));
 		}
 	}
 

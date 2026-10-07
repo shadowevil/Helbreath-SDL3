@@ -63,8 +63,8 @@ namespace hb::shared::game
 		void set_criminal_count(int value) { m_criminal_count = std::max(0, value); }
 		[[nodiscard]] bool is_criminal() const { return m_criminal_count > 0; }
 
-		// Retime both melee swing actions so one full swing lasts `seconds`, the server's authoritative swing speed, so
-		// the animation never outpaces a hit; other actions keep the default timing.
+		// Retime both melee swing actions and the bow shot so one full swing lasts `seconds`, the server's authoritative
+		// swing speed, so the animation never outpaces a hit; other actions keep the default timing.
 		void set_attack_swing_seconds(double seconds)
 		{
 			if (seconds <= 0.0)
@@ -72,7 +72,8 @@ namespace hb::shared::game
 				return;
 			}
 			// the swing is authored in ms-per-frame (units::milliseconds_per_second, shared by every kind)
-			for (const entity_action a : {entity_action::attack_peace, entity_action::attack_combat})
+			for (const entity_action a :
+			     {entity_action::attack_peace, entity_action::attack_combat, entity_action::bow_attack})
 			{
 				action_timing& timing = m_timings[static_cast<std::size_t>(a)];
 				const int frames = std::max(1, static_cast<int>(timing.frames_per_direction));

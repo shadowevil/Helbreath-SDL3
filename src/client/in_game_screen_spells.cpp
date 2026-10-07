@@ -322,9 +322,9 @@ namespace hb::client
 		release.tile_x = static_cast<std::uint16_t>(std::max(0, tile_x));
 		release.tile_y = static_cast<std::uint16_t>(std::max(0, tile_y));
 		release.direction = static_cast<std::uint8_t>(facing);
-		// Safe attack mode sampled at the release (spells.md 4.36/4.58): the latch alone, never a held Ctrl
-		// (user rule, 2026-09-07). 1 = allies and caster protected, 0 = everything struck.
-		release.safe_attack = spell_safe_attack_armed() ? 1 : 0;
+		// The latch and a held Ctrl sampled at the release (spells.md 4.36, HB-0378); the server decides what a
+		// held Ctrl means for a cast.
+		release.attack_modes = attack_modes_now();
 		m_connection.queue(release.serialize());
 	}
 

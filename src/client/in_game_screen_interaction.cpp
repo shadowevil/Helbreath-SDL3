@@ -1,17 +1,27 @@
 #include "in_game_screen.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "angles.h" // degrees_per_radian (the arrow's turn)
+#include "asset_archives.h" // loaded_sprite (the arrow's sheet)
 #include "content_cache.h"
 #include "sprite.h"
 
+#include "shared/game/creature.h" // creature_action (a creature's dying pose)
 #include "shared/game/dialogue.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/item.h"
+#include "shared/game/ranged_attack.h" // the shot reach and the ranged-weapon test, shared with the server
 #include "shared/game/relationship.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
+#include "shared/util/log.h"
+#include "shared/util/units.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 // The in-game screen's interaction: picking, the cursor, held actions, attacks, pickup and NPC talk.
 // Members declared in in_game_screen.h.
@@ -19,6 +29,7 @@
 namespace hb::client
 {
 	namespace game = hb::shared::game;
+	namespace units = hb::shared::units;
 
 	bool in_game_screen::zone_blocks_damage(const game::entity& target) const
 	{
@@ -44,24 +55,15 @@ namespace hb::client
 		// The shared permission rule, the same one the server's damage gate calls.
 		const game::attack_permission permission =
 			game::attack_permission_of(identity_of(m_player, true), target_identity);
-		if (permission == game::attack_permission::forbidden)
-		{
-			return false; // turning safe attack mode off does not open this one (a keeper, or a PvP immunity)
-		}
-		// Client-only input gate from the original (Game.cpp:31884): a player target needs safe attack mode off.
-		// It only narrows what the server permits. needs_force now means "protectable" (4.58).
-		if (permission == game::attack_permission::needs_force || !remote.is_creature)
-		{
-			return !melee_safe_attack_armed();
-		}
-		return true;
+		// HB-0378: the server's own table, creatures and players alike - hostile always; non-hostile needs Ctrl,
+		// and never with safe mode on
+		return game::may_strike(permission, m_context.game.safe_attack, m_context.ctrl_down);
 	}
 
-	bool in_game_screen::melee_safe_attack_armed() const
+	std::uint8_t in_game_screen::attack_modes_now() const
 	{
-		// Safe attack mode for a swing (spells.md 4.58): the latch, with a held Ctrl as a momentary override.
-		// The one reading of it for physical combat: cursor, click gate, hold-repeat and attack_request.
-		return m_context.game.safe_attack && !m_context.ctrl_down;
+		// HB-0378: both halves raw, the Ctrl+A latch and a held Ctrl; the server reads them through may_strike
+		return hb::shared::net::pack_attack_modes(m_context.game.safe_attack, m_context.ctrl_down);
 	}
 
 	bool in_game_screen::spell_safe_attack_armed() const
@@ -172,6 +174,22 @@ namespace hb::client
 		return found != m_remote_entities.end() ? &found->second : nullptr;
 	}
 
+	const game::entity* in_game_screen::world_entity_of(std::uint32_t object_id) const
+	{
+		if (object_id == m_player.id())
+		{
+			return &m_player;
+		}
+		const remote_entity* remote = remote_of(object_id);
+		return remote != nullptr ? remote->sim.get() : nullptr;
+	}
+
+	bool in_game_screen::world_entity_is_player(std::uint32_t object_id) const
+	{
+		const remote_entity* remote = object_id == m_player.id() ? nullptr : remote_of(object_id);
+		return remote == nullptr || !remote->is_creature;
+	}
+
 	cursor_pick in_game_screen::pick_at(int logical_x, int logical_y)
 	{
 		// re-fit the cursor from the UI's 4:3 letterbox into the world's aspect (a no-op unless widescreen),
@@ -245,11 +263,11 @@ namespace hb::client
 		request.target_id = target_id;
 		request.attack_type = attack_type;
 		request.stance = stance;
-		// Safe attack mode sampled at the swing (spells.md 4.58), through the melee sampler the cursor gates on.
-		request.safe_attack = melee_safe_attack_armed() ? 1 : 0;
+		// the latch and a held Ctrl at the swing (HB-0378), the same two the cursor gates on
+		request.attack_modes = attack_modes_now();
 		m_connection.queue(request.serialize());
 #ifdef DEF_CLAUDE_TESTING
-		journal_attack_request(target_id, attack_type, request.safe_attack != 0);
+		journal_attack_request(target_id, attack_type, request.attack_modes);
 #endif
 	}
 
@@ -465,10 +483,23 @@ namespace hb::client
 			                                                        target.tile_y() - m_player.tile_y());
 			m_player.set_direction(static_cast<std::uint8_t>(face));
 		}
-		// Predict the swing: the stance picks the pose; a critical is a plain swing.
-		const bool combat_swing = m_player.is_combat_stance();
-		m_player.start_action(combat_swing ? game::entity_action::attack_combat
-		                                   : game::entity_action::attack_peace);
+		// Predict the swing: the stance picks the pose; a critical is a plain swing. A bow in combat stance has
+		// its shot pose; in peace stance it swings attack_peace like any weapon.
+		game::entity_action pose =
+			m_player.is_combat_stance() ? game::entity_action::attack_combat : game::entity_action::attack_peace;
+		if (shoots_arrows())
+		{
+			pose = game::entity_action::bow_attack;
+		}
+		if (wields_ranged_weapon() && !shoots_arrows())
+		{
+			attack_type = attack_type_basic; // a peace-stance bow swing is always basic (a stance change mid-chase)
+		}
+		m_player.start_action(pose);
+		if (pose == game::entity_action::bow_attack)
+		{
+			m_predicted_shots.push_back({target_id, own_release_seconds(m_player)}); // paired with its attack_event
+		}
 		// busy for the swing duration; the next swing / settle-to-stand waits it out (a plain swing has no
 		// extra hold - only the dash adds an impact hold, set in engage_target)
 		m_swing_busy_seconds = m_player.action_duration(m_player.action());
@@ -492,13 +523,17 @@ namespace hb::client
 		                                           target.tile_y());
 
 		// attack type from held modifiers. A dash is a movement, so it is only a left-click option (allow_move)
-		// and only from exactly the dash distance; Alt = critical (the long-reach strike); else basic.
+		// and only from exactly the dash distance; Alt = critical (the long-reach strike); else basic. A bow never
+		// dashes, and its critical reaches its full range (user, 2026-10-06). A bow in PEACE stance is a plain
+		// melee-reach swing whatever the modifiers (user, 2026-10-06).
+		const bool ranged = wields_ranged_weapon();
+		const bool peace_bow = ranged && !shoots_arrows();
 		std::uint8_t type = attack_type_basic;
-		if (m_context.alt_down)
+		if (m_context.alt_down && !peace_bow)
 		{
 			type = attack_type_critical;
 		}
-		else if (allow_move && m_context.shift_down && reach == dash_distance_tiles)
+		else if (!ranged && allow_move && m_context.shift_down && reach == dash_distance_tiles)
 		{
 			type = attack_type_dash;
 		}
@@ -537,10 +572,9 @@ namespace hb::client
 			type = attack_type_basic; // could not dash right now: treat as a basic approach/strike
 		}
 
-		// BASIC / CRITICAL: strike now if within this type's reach (basic = 1 tile, critical = crit reach);
-		// else engage + (left click only) walk/run in, queuing the swing to fire on arrival.
-		const int max_reach = (type == attack_type_critical) ? m_crit_attack_range : hand_reach_tiles;
-		const bool in_range = reach >= hand_reach_tiles && reach <= max_reach;
+		// BASIC / CRITICAL / SHOT: strike now if within this type's reach (basic = 1 tile, critical = crit reach, a
+		// bow the shared ranged rule); else engage + (left click only) walk/run in, queuing the swing for arrival.
+		const bool in_range = attack_in_reach(target, type);
 		m_attack_target_id = target_id; // engage for the hold-to-attack repeat (cleared on button-up)
 		m_attack_target_type = type;
 		if (in_range && !m_player.is_moving() && !busy)
@@ -555,7 +589,7 @@ namespace hb::client
 		{
 			m_pending_attack_id = target_id;
 			m_pending_attack_type = type;
-			if (reach > max_reach && allow_move)
+			if (!in_range && reach >= hand_reach_tiles && allow_move)
 			{
 				m_mouse_held = false; // a chase-to-attack is a one-shot approach, not a held drag-repath
 				m_repath_timer_seconds = 0.0;
@@ -563,6 +597,407 @@ namespace hb::client
 			}
 			// right click (no allow_move) out of reach: nothing moves; the pending self-cancels next update
 		}
+	}
+
+	bool in_game_screen::wields_ranged_weapon() const
+	{
+		for (const panel_item& piece : m_equipped_items)
+		{
+			const bool weapon_slot = piece.equip_position == static_cast<int>(game::equip_position::right_hand) ||
+			                         piece.equip_position == static_cast<int>(game::equip_position::two_hand);
+			// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
+			const bool broken = piece.max_durability > 0 && piece.current_durability <= 0;
+			if (!weapon_slot || broken)
+			{
+				continue;
+			}
+			const hb::shared::net::item_cache_row* definition =
+				m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id));
+			if (definition != nullptr && game::is_ranged_weapon(definition->item_type, definition->ammo_type))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool in_game_screen::shoots_arrows() const
+	{
+		return m_player.is_combat_stance() && wields_ranged_weapon();
+	}
+
+	bool in_game_screen::attack_in_reach(const game::entity& target, std::uint8_t attack_type) const
+	{
+		if (shoots_arrows())
+		{
+			// the server's own check, so a click it would refuse never sends; a big window shows tiles this refuses
+			return game::in_ranged_reach(target.tile_x() - m_player.tile_x(), target.tile_y() - m_player.tile_y(),
+			                             m_ranged_max_range_tiles);
+		}
+		const int reach =
+			game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), target.tile_x(), target.tile_y());
+		// a peace-stance bow is a plain swing: its critical has no long reach
+		const bool long_critical = attack_type == attack_type_critical && !wields_ranged_weapon();
+		const int max_reach = long_critical ? m_crit_attack_range : hand_reach_tiles;
+		return reach >= hand_reach_tiles && reach <= max_reach;
+	}
+
+	bool in_game_screen::pending_shot_in_reach() const
+	{
+		if (m_pending_attack_id == 0 || !shoots_arrows())
+		{
+			return false;
+		}
+		const auto found = m_remote_entities.find(m_pending_attack_id);
+		if (found == m_remote_entities.end() || !attackable_target(found->second))
+		{
+			return false;
+		}
+		return attack_in_reach(*found->second.sim, m_pending_attack_type);
+	}
+
+	void in_game_screen::resolve_melee_event(const hb::shared::net::attack_event& event, game::entity* attacker,
+	                                         game::entity* target, remote_entity* attacker_remote,
+	                                         remote_entity* target_remote)
+	{
+		// the swing, the impact and the victim's voice - all bound in data, all positional so the mixer pans them
+		// against the camera-centre listener
+		play_attack_sounds(event, attacker, target, attacker_remote, target_remote);
+		// HB-0354: a surviving blow with damage staggers us on the server from now, ahead of the impact
+		if (event.target_id == m_player.id() && event.damage > 0 && event.killed == 0)
+		{
+			note_local_stagger();
+		}
+
+		// The damage number appears at the strike's impact, and only when the local player dealt or took it; the
+		// impact is still queued for others, since the same queue plays the flinch.
+		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+		if (event.hit == hb::shared::net::attack_hit_landed && event.damage > 0 && target != nullptr)
+		{
+			const bool local_is_involved = event.attacker_id == m_player.id() || event.target_id == m_player.id();
+			m_pending_impacts.push_back(
+				{event.target_id, event.damage, attack_impact_fraction * swing_duration, local_is_involved});
+		}
+		else if (event.hit == hb::shared::net::attack_hit_evaded && target != nullptr)
+		{
+			// The word lands where the blow would have; no flinch and no impact or pain sound.
+			pending_impact impact;
+			impact.target_id = event.target_id;
+			impact.remaining_seconds = attack_impact_fraction * swing_duration;
+			mark_evaded(impact, evade_source::melee);
+			m_pending_impacts.push_back(impact);
+		}
+		// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
+		start_critical_static(event, attack_impact_fraction * swing_duration);
+
+		// Killed: the target plays and holds its dying pose; the local player's death opens the revive flow.
+		if (event.killed != 0 && target != nullptr)
+		{
+			apply_attack_kill(event.target_id);
+		}
+	}
+
+	void in_game_screen::apply_attack_kill(std::uint32_t target_id)
+	{
+		if (target_id == m_player.id())
+		{
+			mark_local_player_dead();
+			play_sound_at(m_player,
+			              sound_bindings::character(sound_bindings::character_sound::dying, m_player.look().sex));
+			return;
+		}
+		const auto found = m_remote_entities.find(target_id);
+		if (found == m_remote_entities.end() || found->second.sim == nullptr || found->second.dead)
+		{
+			return; // gone, or already dead: its dying pose is not restarted
+		}
+		remote_entity& target_remote = found->second;
+		game::entity& target = *target_remote.sim;
+		target_remote.dead = true;
+		target.start_action(target_remote.is_creature ? static_cast<std::uint8_t>(game::creature_action::dying)
+		                                              : static_cast<std::uint8_t>(game::entity_action::dying));
+		// the death cry: a creature's own, or the player voice for its sex
+		if (target_remote.is_creature)
+		{
+			play_creature_sound(target_remote, sound_bindings::creature_sound::dying);
+		}
+		else
+		{
+			play_sound_at(target, sound_bindings::character(sound_bindings::character_sound::dying, target.look().sex));
+		}
+	}
+
+	void in_game_screen::begin_arrow_shot(const hb::shared::net::attack_event& event, const game::entity* attacker)
+	{
+		// No matching ammunition: the draw plays (started by the caller), nothing flies and nothing is hit. Only
+		// the shooter is told why (user, 2026-10-06). The local prediction is spent either way.
+		const double release_seconds = attacker != nullptr ? arrow_release_delay(event, *attacker) : 0.0;
+		if (event.no_ammo)
+		{
+			if (event.attacker_id == m_player.id())
+			{
+				show_local_notice("world.notice.no_arrows");
+			}
+			return;
+		}
+		if (attacker == nullptr)
+		{
+			return; // a shooter we do not stream draws nothing; its ranged_impact still shows on arrival
+		}
+		arrow_shot shot;
+		shot.attacker_id = event.attacker_id;
+		shot.target_id = event.target_id;
+		shot.attack_type = event.attack_type;
+		shot.release_seconds = release_seconds;
+		m_arrow_shots.push_back(shot);
+	}
+
+	double in_game_screen::arrow_release_delay(const hb::shared::net::attack_event& event, const game::entity& shooter)
+	{
+		if (event.attacker_id != m_player.id())
+		{
+			return own_release_seconds(shooter); // a remote draw was started by this very event
+		}
+		// ours was predicted on the click: the oldest for this target; any older one went unanswered
+		const auto match = std::find_if(m_predicted_shots.begin(), m_predicted_shots.end(),
+		                                [&](const predicted_shot& shot) { return shot.target_id == event.target_id; });
+		if (match == m_predicted_shots.end())
+		{
+			return 0.0;
+		}
+		const double release_seconds = std::max(0.0, match->release_in_seconds);
+		m_predicted_shots.erase(m_predicted_shots.begin(), std::next(match));
+		return release_seconds;
+	}
+
+	double in_game_screen::own_release_seconds(const game::entity& shooter)
+	{
+		const auto shot = static_cast<std::uint8_t>(game::entity_action::bow_attack);
+		if (shooter.action() != shot)
+		{
+			return 0.0; // not drawing: loose at once
+		}
+		// the shared release share of the shooter's OWN shot length, less what it has played (phase x frame period)
+		const double shot_seconds = shooter.action_duration(shot);
+		const double frame_period_seconds =
+			shot_seconds / static_cast<double>(game::timing_of(game::entity_action::bow_attack).frames_per_direction);
+		const double played_seconds = shooter.animation_phase() * frame_period_seconds;
+		return std::max(0.0, game::arrow_release_fraction * shot_seconds - played_seconds);
+	}
+
+	void in_game_screen::update_arrow_shots(double step_seconds)
+	{
+		for (predicted_shot& predicted : m_predicted_shots)
+		{
+			predicted.release_in_seconds -= step_seconds;
+		}
+		std::erase_if(m_predicted_shots, [](const predicted_shot& predicted)
+		              { return predicted.release_in_seconds < -predicted_shot_expiry_seconds; });
+		for (auto it = m_arrow_shots.begin(); it != m_arrow_shots.end();)
+		{
+			if (!it->released)
+			{
+				it->release_seconds -= step_seconds;
+				if (it->release_seconds > 0.0)
+				{
+					++it;
+					continue;
+				}
+				// the release fell inside this step: the flight already has the rest of it
+				release_arrow(*it, std::clamp(-it->release_seconds, 0.0, step_seconds), step_seconds);
+			}
+			else
+			{
+				it->elapsed += step_seconds;
+			}
+			if (it->elapsed < it->flight_seconds)
+			{
+				++it;
+				continue;
+			}
+			// landed: a hit the server already sent shows now; one still to come shows the moment it arrives
+#ifdef DEF_CLAUDE_TESTING
+			journal_arrow(*it, "arrow_landed");
+#endif
+			const arrow_shot landed = *it;
+			it = m_arrow_shots.erase(it);
+			if (landed.impact_received)
+			{
+				// after the erase: a kill can drop us to the revive flow, which must not find a stale shot
+				show_arrow_hit(landed.attacker_id, landed.target_id, landed.hit, landed.damage, landed.killed);
+			}
+		}
+	}
+
+	void in_game_screen::release_arrow(arrow_shot& shot, double overshoot_seconds, double step_seconds)
+	{
+		shot.released = true;
+		shot.elapsed = overshoot_seconds;
+		const game::entity* shooter = world_entity_of(shot.attacker_id);
+		const game::entity* target = world_entity_of(shot.target_id);
+		if (shooter != nullptr)
+		{
+			play_sound_at(*shooter, sound_bindings::weapon_swing(sound_bindings::weapon_class::bow));
+			play_sound_at(*shooter, sound_bindings::character_misc(arrow_flight_sound_name));
+			// a critical shot adds the exertion voice over the release, as a critical swing does
+			if (shot.attack_type == attack_type_critical)
+			{
+				play_sound_at(*shooter, sound_bindings::character(sound_bindings::character_sound::critical,
+				                                                  shooter->look().sex));
+			}
+		}
+		if (shooter == nullptr || target == nullptr)
+		{
+			return; // an end is not streamed to us: nothing to draw, so it lands at once (flight 0)
+		}
+		// straight from the release point to the hit point, turned once for the whole flight (user: "No arching")
+		shot.from_ground = entity_render_center(*shooter, 0.0, tile_pixels);
+		shot.to_ground = entity_render_center(*target, 0.0, tile_pixels);
+		// silhouette_top is the head's offset above the feet (negative), measured on each body's own art
+		shot.from_lift = m_hitmask.silhouette_top(*shooter, world_entity_is_player(shot.attacker_id)) *
+		                 arrow_release_height_fraction;
+		shot.to_lift =
+			m_hitmask.silhouette_top(*target, world_entity_is_player(shot.target_id)) * arrow_hit_height_fraction;
+		const double dx = shot.to_ground.x - shot.from_ground.x;
+		const double dy = (shot.to_ground.y + shot.to_lift) - (shot.from_ground.y + shot.from_lift);
+		shot.angle_degrees = std::atan2(dy, dx) * degrees_per_radian;
+		// the server's own flight rule over the same tiles, so the arrow lands as the hit is applied
+		shot.flight_seconds = game::arrow_flight_ms(target->tile_x() - shooter->tile_x(),
+		                                            target->tile_y() - shooter->tile_y()) /
+		                      units::milliseconds_per_second;
+		// HB-0365 for arrows: a critical shot's static flies WITH the arrow - from now, on its line, over its flight
+		if (shot.attack_type == attack_type_critical)
+		{
+			critical_static::body from_body;
+			critical_static::body to_body;
+			if (locate_critical_body(shot.attacker_id, 0.0, from_body) &&
+			    locate_critical_body(shot.target_id, 0.0, to_body))
+			{
+				const world_point from_point{shot.from_ground.x, shot.from_ground.y + shot.from_lift};
+				const world_point to_point{shot.to_ground.x, shot.to_ground.y + shot.to_lift};
+				// one clock with the arrow: this update's later critical_static advance(step) ages it by the overshoot
+				m_critical_static.start_riding(shot.attacker_id, shot.target_id, from_body, to_body, from_point,
+				                               to_point, step_seconds - overshoot_seconds, shot.flight_seconds);
+			}
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_arrow(shot, "arrow_released");
+#endif
+	}
+
+	void in_game_screen::handle_ranged_impact(const hb::shared::net::ranged_impact& impact)
+	{
+		// HB-0354: a surviving victim is staggered on the server from now
+		if (impact.target_id == m_player.id() && impact.damage > 0 && impact.killed == 0)
+		{
+			note_local_stagger();
+		}
+		// the oldest shot of this pair still in flight (or still drawing) takes it, shown as that arrow lands
+		const auto waiting = std::find_if(m_arrow_shots.begin(), m_arrow_shots.end(), [&](const arrow_shot& shot)
+		{
+			return shot.attacker_id == impact.attacker_id && shot.target_id == impact.target_id &&
+			       !shot.impact_received;
+		});
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_entity, "ranged_impact", [&](journal_fields& fields)
+		{
+			fields.add("attacker_id", impact.attacker_id)
+				.add("target_id", impact.target_id)
+				.add("hit", impact.hit == hb::shared::net::attack_hit_landed)
+				.add("evaded", impact.hit == hb::shared::net::attack_hit_evaded)
+				.add("killed", impact.killed != 0)
+				.add("damage", static_cast<int>(impact.damage))
+				.add("held_for_arrow", waiting != m_arrow_shots.end());
+		});
+#endif
+		if (waiting != m_arrow_shots.end())
+		{
+			waiting->impact_received = true;
+			waiting->hit = impact.hit;
+			waiting->damage = impact.damage;
+			waiting->killed = impact.killed != 0;
+			return;
+		}
+		show_arrow_hit(impact.attacker_id, impact.target_id, impact.hit, impact.damage, impact.killed != 0);
+	}
+
+	void in_game_screen::show_arrow_hit(std::uint32_t attacker_id, std::uint32_t target_id, std::uint8_t hit,
+	                                    std::int32_t damage, bool killed)
+	{
+		if (const game::entity* target = world_entity_of(target_id); target != nullptr)
+		{
+			if (hit == hb::shared::net::attack_hit_landed)
+			{
+				// impact then pain, as a swing sounds - the impact chosen by the bow
+				play_impact_sounds(sound_bindings::weapon_class::bow, *target, remote_of(target_id));
+				if (damage > 0)
+				{
+					const bool local_is_involved = attacker_id == m_player.id() || target_id == m_player.id();
+					m_pending_impacts.push_back({target_id, damage, 0.0, local_is_involved});
+				}
+			}
+			else if (hit == hb::shared::net::attack_hit_evaded)
+			{
+				pending_impact impact;
+				impact.target_id = target_id;
+				mark_evaded(impact, evade_source::melee);
+				m_pending_impacts.push_back(impact);
+			}
+		}
+		if (killed)
+		{
+			apply_attack_kill(target_id);
+		}
+	}
+
+	void in_game_screen::draw_arrow_shot(renderer& target, const arrow_shot& shot)
+	{
+		if (!m_arrow_sprite_tried)
+		{
+			m_arrow_sprite_tried = true; // one attempt: a missing sheet logs once, then arrows fly unseen
+			load_arrow_sprite();
+		}
+		if (m_arrow_sprite == nullptr || shot.flight_seconds <= 0.0)
+		{
+			return;
+		}
+		const world_point air = arrow_position(shot).air;
+		// scale-ok: a dense source that scales with the world (ui-kit.md sect. 14), reduced by the sharp resample
+		static_cast<void>(m_arrow_sprite->draw_resized_rotated(target, 0, m_camera.to_screen_x(air.x),
+		                                                       m_camera.to_screen_y(air.y), arrow_drawn_length_pixels,
+		                                                       m_arrow_drawn_height, shot.angle_degrees));
+	}
+
+	in_game_screen::arrow_point in_game_screen::arrow_position(const arrow_shot& shot)
+	{
+		// straight from end to end, the lift blending from the release height to the hit height
+		const double t = shot.flight_seconds > 0.0 ? std::clamp(shot.elapsed / shot.flight_seconds, 0.0, 1.0) : 1.0;
+		arrow_point point;
+		point.ground.x = shot.from_ground.x + (shot.to_ground.x - shot.from_ground.x) * t;
+		point.ground.y = shot.from_ground.y + (shot.to_ground.y - shot.from_ground.y) * t;
+		point.air.x = point.ground.x;
+		point.air.y = point.ground.y + shot.from_lift + (shot.to_lift - shot.from_lift) * t;
+		return point;
+	}
+
+	void in_game_screen::load_arrow_sprite()
+	{
+		loaded_sprite source = m_context.archives.load_sprite(arrow_sprite_path);
+		if (source.empty() || source.frames.empty())
+		{
+			hb::log::warning("arrow sprite '{}' missing - arrows fly unseen", arrow_sprite_path);
+			return;
+		}
+		std::unique_ptr<texture> sheet =
+			m_context.target.create_texture(source.rgba.data(), source.width, source.height, false);
+		m_arrow_sprite =
+			std::make_unique<sprite>(std::string(arrow_sprite_path), std::move(sheet), std::move(source.frames));
+		m_arrow_sprite->enable_sharp(std::move(source.rgba), source.width, source.height, m_context.resampler);
+		// the art keeps its own proportions at the drawn length; measured once
+		const hb::shared::sprite_sheet::sprite_frame frame = m_arrow_sprite->get_frame(0);
+		m_arrow_drawn_height = std::max(1, static_cast<int>(std::lround(static_cast<double>(arrow_drawn_length_pixels) *
+		                                                                frame.height /
+		                                                                std::max(1, static_cast<int>(frame.width)))));
 	}
 
 	bool in_game_screen::npc_interactable(const remote_entity& remote) const

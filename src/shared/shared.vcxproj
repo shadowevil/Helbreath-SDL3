@@ -106,6 +106,7 @@
     <ClInclude Include="game\sprite_sheet.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
+    <ClInclude Include="game\ranged_attack.h" />
     <ClInclude Include="game\relationship.h" />
     <ClInclude Include="game\spell.h" />
     <ClInclude Include="game\spell_magnitude.h" />

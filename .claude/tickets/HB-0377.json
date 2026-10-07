@@ -1,0 +1,23 @@
+{
+  "id": "HB-0377",
+  "summary": "Bow shooter walks to adjacent before shooting instead of stopping at first in-reach tile",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-10-06T20:56:36Z",
+  "updated": "2026-10-06T21:17:00Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/in_game_screen.cpp:1318",
+      "src/client/in_game_screen_interaction.cpp:514"
+    ],
+    "tickets": [
+      "HB-0375"
+    ]
+  },
+  "body": "HB-0375 verification finding (test, 2026-10-06).\n\nA bow shooter ordered to attack a target outside the 12x9 box walks ALL the way to the target (adjacent) before shooting, instead of stopping at the first tile that is in ranged reach.\n\nRepro (2 of 2 runs): Pool01 with the Long Bow, combat stance, camera zoom raised so a target 13 tiles away is clickable (a 1.0x 1080p window never shows one - the dummy at dx 13 sits at window x 1958 of 1920). Standing at (124,41), the dummy at (137,40): hb_click_entity. Journal: walk_started goal (137,40) path_len 12 at 197143 ms; player_moved every ~550 ms through (125,40) (dx 12 = in reach) and on to (136,40); walk_stopped reason interrupted at (136,40) and attack_request_sent at 203694 ms; the shot left from 1 tile away. Run 2 identical (walk_started 230561, attack_request 237113 at (136,40)).\n\nCause to check: in_game_screen.cpp ~1318, the queued-attack branch (\"a bow comes into range mid-approach: stop where we stand and shoot\") is gated on !m_player.is_moving(), and the chained path steps never leave the player not-moving, so it only fires when the path ends.\n\nExpected (plan sect. 3.1): \"When the target is out of range, the archer walks closer, as melee does\" - melee stops at reach; the archer should stop at the first in-reach tile.\n\n## Done (2026-10-06)\n\nUser hand-tested the build on ShadowEvil: \"Everything checks out\". The fix stops the archer at each tile boundary once the target is in reach and shoots from there (pending_shot_in_reach in advance_along_path).\n"
+}

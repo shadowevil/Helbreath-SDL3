@@ -755,17 +755,20 @@ In-world, do NOT use hardcoded logical coords - use `space:"window"` + `hb_probe
   screen is the only one that implements it, so probing a menu returns an empty `detail` (only `frame_times`
   comes back). Its fields are nested under `detail`, and are conditional: `on_stance_button` appears only when
   `on_hud`, `world_tile`/`entity_id` only when not, and `creature_id` only when the pick is a creature.
-- **`safe_attack` in a probe is the ARMED value**, not the sticky toggle (corrected 2026-09-06 - it
-  used to report the latch alone, so a held-Ctrl modifier read wrong while blows were landing and
-  contradicted `attackable` in the same reply). The probe also breaks out `safe_attack_toggle` and
-  `ctrl_down`, so "why is it armed" needs no second call.
-  **RENAMED AND INVERTED 2026-09-07** (`spells.md` 4.58): the keys were `force_attack` /
-  `force_attack_toggle`, and the sense has flipped. **`safe_attack` true means allies and the caster
-  are PROTECTED** - the safe default - where `force_attack` true meant forcing THROUGH the protection.
-  **SPLIT 2026-09-07, later the same day**: Ctrl is a MELEE-only override, so there are now two armed
-  values and the probe reports both. `safe_attack` is the MELEE value, `m_safe_attack && !ctrl_down`;
-  `safe_attack_spell` is the CAST value, the latch alone. Held Ctrl makes them diverge, which is the
-  point - `attackable` follows the melee one and reads TRUE when it is false.
+- **Attack modes in the probe and journal are `safe_mode` and `force_held`** (HB-0378, 2026-10-06). They replace
+  `safe_attack`, `safe_attack_spell`, `safe_attack_toggle` and `ctrl_down`.
+  - `safe_mode` is the Ctrl+A latch, raw.
+  - `force_held` is Ctrl held at that moment.
+  - The same two bits travel on the wire as `attack_modes` (bit0 safe, bit1 force) on `attack_request` and
+    `spell_release_request`, and on the `attack_request_sent` / `spell_release_sent` journal rows.
+  - `attackable` follows the shared `game::may_strike(permission, safe_mode, force_held)`:
+    - a hostile target (permission `allowed`: an enemy faction, an enemy-nation player or a criminal) is always
+      attackable;
+    - a non-hostile target (`needs_force`) needs Ctrl with safe mode OFF, and is never attackable with safe mode ON;
+    - `forbidden` never is.
+  - Safe mode defaults to OFF. Cast targeting still reads the latch alone; Ctrl changes melee and shots only.
+  - History: the 2026-09-06 armed-value fix and the 2026-09-07 rename and split (`spells.md` 4.58) are superseded by
+    this entry.
 - **Held modifiers go through `hb_modifiers`** - and ONLY through it. `screen_context::shift_down` /
   `ctrl_down` / `alt_down` are refreshed every frame from `SDL_GetModState()`
   (`window::current_modifiers`, `src/client/window.cpp:124-131`), so a bridge event's `shift`/`ctrl` flags decorate that one event
