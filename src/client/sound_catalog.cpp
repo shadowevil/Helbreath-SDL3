@@ -109,6 +109,32 @@ namespace hb::client::sound_catalog
 			{
 				out.pitch_jitter = node.at("pitch_jitter").get<float>();
 			}
+			if (node.contains("reach_tiles") && !node.at("reach_tiles").is_null())
+			{
+				const float authored = node.at("reach_tiles").get<float>();
+				if (authored < 0.0f)
+				{
+					log::warning("sound catalog: '{}' has reach_tiles {} (must be >= 0) - using the view's reach",
+					             out.id, authored);
+				}
+				else
+				{
+					out.reach_tiles = authored;
+				}
+			}
+			if (node.contains("reach_edge_db") && !node.at("reach_edge_db").is_null())
+			{
+				const float authored = node.at("reach_edge_db").get<float>();
+				if (authored < 0.0f)
+				{
+					log::warning("sound catalog: '{}' has reach_edge_db {} (must be >= 0) - using the default",
+					             out.id, authored);
+				}
+				else
+				{
+					out.reach_edge_db = authored;
+				}
+			}
 			return true;
 		}
 

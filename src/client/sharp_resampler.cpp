@@ -279,11 +279,16 @@ namespace hb::client
 			return;
 		}
 		const double ms = std::chrono::duration<double, std::milli>(m_burst_time).count();
-		const double slowest_ms = std::chrono::duration<double, std::milli>(m_slowest_time).count();
-		log::info("sharp resample: {} frame(s) rebuilt over {} render frame(s), {:.3f} Mpx in, {:.2f} MB out, "
-		          "{:.1f} ms (slowest {} {:.2f} ms)",
-		          m_burst_rebuilds, m_burst_frames, static_cast<double>(m_burst_input_pixels) / pixels_per_megapixel,
-		          static_cast<double>(m_burst_output_bytes) / bytes_per_megabyte, ms, m_slowest_label, slowest_ms);
+		const double output_megabytes = static_cast<double>(m_burst_output_bytes) / bytes_per_megabyte;
+		if (ms >= costly_burst_ms || output_megabytes >= costly_burst_output_megabytes)
+		{
+			const double slowest_ms = std::chrono::duration<double, std::milli>(m_slowest_time).count();
+			log::info("sharp resample: {} frame(s) rebuilt over {} render frame(s), {:.3f} Mpx in, {:.2f} MB out, "
+			          "{:.1f} ms (slowest {} {:.2f} ms)",
+			          m_burst_rebuilds, m_burst_frames,
+			          static_cast<double>(m_burst_input_pixels) / pixels_per_megapixel, output_megabytes, ms,
+			          m_slowest_label, slowest_ms);
+		}
 		m_burst_frames = 0;
 		m_burst_rebuilds = 0;
 		m_burst_input_pixels = 0;

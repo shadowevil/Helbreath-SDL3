@@ -157,6 +157,10 @@ namespace hb::client
 		static constexpr std::size_t thrash_eviction_threshold = 8;
 		static constexpr double thrash_window_seconds = 5.0;
 		static constexpr std::size_t bytes_per_kibibyte = 1024;
+		// A bake reports its cost only past these (user, 2026-10-07: "report only when costly"). Routine bakes top
+		// out near 16.5 ms (the colour emoji) and 2 MiB (a 45 px title face); past these one bake costs two frames.
+		static constexpr double costly_font_bake_ms = 33.0;
+		static constexpr std::size_t costly_font_atlas_bytes = 4096 * bytes_per_kibibyte;
 		// At or below this a scale is a caller error; the scale already held is kept.
 		static constexpr float minimum_usable_scale = 0.001f;
 		static constexpr float unit_scale = 1.0f; // one device px per logical px: the unscaled UI

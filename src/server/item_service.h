@@ -3,9 +3,13 @@
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/game/item.h"
 #include "shared/util/claude_testing.h"
 
+#include <array>
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -38,12 +42,9 @@ namespace hb::server
 		int defense = 0;
 		// sex_requirement enum (0 = any); the server rejects an equip on the wrong sex and the client blocks it.
 		int sex_restriction = 0;
-		// Use-effect wiring: effect_id selects the effect (0 = none), value1/value2 feed its {v1}/{v2},
-		// effect_type is the trigger, max_usage is activations survived before destruction (0 = no effect).
-		int effect_id = 0;
-		int effect_value1 = 0;
-		int effect_value2 = 0;
-		int effect_type = 0;
+		// The effect slots (items.effect_id1..4, HB-0388): configured item_effects rows, filled from slot 1, 0 = empty.
+		// max_usage is activations survived before destruction.
+		std::array<int, hb::shared::game::item_effect_slot_count> effect_ids{};
 		int max_usage = 0;
 		// Shop economics (plans/completed/shop-dialog.md): sell_price 0 = not sellable, buy_price -1 = not
 		// buyable, max_durability 0 = indestructible.
@@ -54,17 +55,22 @@ namespace hb::server
 		std::unordered_map<std::string, std::string> descriptions; // locale -> description
 	};
 
-	// A use-effect definition (hb_world item_effects), addressed by its item_effect enum code. The cooldown
-	// lives here, not on the item, so two items sharing an effect share one cooldown.
+	// One CONFIGURED item effect (hb_world item_effects, HB-0388): what it does (kind), when it fires (trigger) and
+	// its value band; items name rows from their effect slots. Its text is keyed by kind ('effect.<kind>.*').
 	struct effect_definition
 	{
 		int id = 0;
 		std::string effect_name; // canonical internal name (logs / at-a-glance)
-		int cooldown_ms = 0;     // minimum ms between two activations of this effect (0 = none)
-		std::unordered_map<std::string, std::string> descriptions; // locale -> description template ({v1}/{v2})
+		int kind = 0;            // game::item_effect
+		int trigger = 0;         // game::effect_trigger (item_effects.trigger_type)
+		int value_min = 0;       // the rolled or fixed value band; a fixed value has min = max
+		int value_max = 0;
+		// Minimum ms between two activations of this KIND by one player (0 = none): every item of the kind shares it.
+		int cooldown_ms = 0;
+		std::unordered_map<std::string, std::string> descriptions; // locale -> template ({value_min} / {value_max})
 	};
 
-	// An item whose effect_id is neither 0 (no effect) nor an item_effects row.
+	// An item whose effect slot names neither 0 (empty) nor an item_effects row.
 	struct unresolved_effect
 	{
 		int item_id = 0;
@@ -82,8 +88,12 @@ namespace hb::server
 
 		[[nodiscard]] const item_definition* definition_of(int item_id) const;
 		[[nodiscard]] std::size_t definition_count() const { return m_definitions.size(); }
+		[[nodiscard]] const std::unordered_map<int, item_definition>& definitions() const { return m_definitions; }
 
 		[[nodiscard]] const effect_definition* effect_of(int effect_id) const;
+		// The item's first slot whose row fires on `trigger` and does something; nullptr when none does.
+		[[nodiscard]] const effect_definition* effect_fired_on(const item_definition& item,
+		                                                       hb::shared::game::effect_trigger trigger) const;
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
@@ -95,12 +105,32 @@ namespace hb::server
 			const std::unordered_map<int, item_definition>& definitions,
 			const std::unordered_map<int, effect_definition>& effects);
 
+		// Item ids by internal name: a family (the wands) shares one name, so a name holds every id carrying it.
+		using items_by_name = std::unordered_map<std::string, std::vector<int>>;
+		[[nodiscard]] static items_by_name index_by_name(const std::unordered_map<int, item_definition>& definitions);
+		// Binds one 'item.<name>.<field>' row to EVERY item named `item_name`; returns how many took it (0 for an
+		// unknown name or field). Pure and public for the self-test.
+		static std::size_t bind_item_text(std::unordered_map<int, item_definition>& definitions,
+		                                  const items_by_name& index, const std::string& item_name,
+		                                  std::string_view field, const std::string& locale, const std::string& text);
+
 #ifdef DEF_CLAUDE_TESTING
 		// The check over hand-built maps: 0 resolves, a known row resolves, an unknown or negative id is reported.
 		[[nodiscard]] static bool self_test_unresolved_effects();
+		// HB-0388: two items sharing a name both receive its name and description; an unknown name binds nothing.
+		[[nodiscard]] static bool self_test_shared_name_text();
+		// HB-0388: effect_fired_on picks the first slot of the asked trigger, skips empty, missing and inert rows.
+		[[nodiscard]] static bool self_test_effect_slots();
+		// Test seams: a hand-built catalog for the world self-tests, which need no database.
+		void self_test_define(item_definition definition);
+		void self_test_define_effect(effect_definition effect);
 #endif
 
 	private:
+		// items.effect_id1..4, in slot order
+		static constexpr std::array<std::string_view, hb::shared::game::item_effect_slot_count> effect_slot_columns = {
+			"effect_id1", "effect_id2", "effect_id3", "effect_id4"};
+
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
 		std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
 		load_report m_report;

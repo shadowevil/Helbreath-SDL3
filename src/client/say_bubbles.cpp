@@ -207,7 +207,6 @@ namespace hb::client
 		{
 			return;
 		}
-		const std::size_t row_count = rows.size();
 
 		speaker& who = speaker_for(line.speaker_id);
 		who.queue.push_back(bubble_message{std::move(rows)});
@@ -227,11 +226,6 @@ namespace hb::client
 		if (who.queue.size() == 1)
 		{
 			show_front(who, 0.0); // nothing was being spoken: this one starts now
-		}
-		else
-		{
-			hb::log::debug("say: speaker {} queued a {}-row line behind {} waiting", who.id, row_count,
-			               who.queue.size() - 1);
 		}
 	}
 
@@ -354,7 +348,6 @@ namespace hb::client
 					fields.add("speaker_id", who.id).add("resolved", anchored);
 				});
 #endif
-				hb::log::debug("say: speaker {} anchor {}", who.id, anchored ? "resolved" : "lost");
 			}
 			if (!anchored)
 			{

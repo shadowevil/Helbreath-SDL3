@@ -1,0 +1,15 @@
+-- release: 0.1.2-alpha
+-- phase: before_schema
+-- content sha256: 683e9f267309c8eb5546c55beb3176bf3328827b30d22119a2ec014fca0d4d3b
+-- content sha256 (name form): 1e0c066411d42eb2edc523796ec813b9b8f8d3e9ff8b79d868687b77e3d1328b
+-- (the world content after this file and 0017 run, equal to 0017's: on a fresh schema this file is recorded without
+-- running; on an existing one it empties item_effects before the schema pass and 0017 restates it after)
+-- HB-0388: empties item_effects so the schema pass can reshape it into one fully configured effect per row. The new
+-- kind and trigger_type columns are NOT NULL with no default and carry range CHECKs: on a table holding rows the pass
+-- refuses them, and under the DEV --allow-destructive-schema opt-in it would fill them with 0, which the CHECKs then
+-- refuse. Nothing points at item_effects (items.effect_id* are no foreign key), and the old items.effect_* columns
+-- are dropped by the same pass, so the two old rows (heal, satiate_hunger) carry nothing anyone still reads. The
+-- baseline 0017 states the table again after the pass. 0018 sorts AFTER that baseline on purpose (as 0007 did after
+-- 0006): a file before the newest baseline is superseded and never runs. On a brand-new schema it is recorded without
+-- running.
+DELETE FROM `item_effects`;

@@ -27,6 +27,8 @@ namespace hb::client::spell_text
 		none = 0,            // castable
 		insufficient_int,    // the INT requirement is no longer met
 		insufficient_spirit, // separate, so the row names WHICH point to put back; ranks below insufficient_int
+		item_not_equipped,   // the spell's required item is not worn (HB-0388); ranks below both stat gates
+		hands_not_free,      // a requires_wand spell with a shield, two-hander or non-wand weapon held; ranks last
 	};
 
 	// "Fire"; every spell names one of the five, 0 being Magic, not "no element" (spells.md 4.73b)
@@ -41,6 +43,10 @@ namespace hb::client::spell_text
 	[[nodiscard]] std::string required_int_line(int required_int);
 	// "" when the spell has no SPI gate, rather than printing a zero
 	[[nodiscard]] std::string required_spirit_line(int required_spirit);
+	// "Requires: Resurrection Wand" from the item's display name; "" when the spell needs no item
+	[[nodiscard]] std::string required_item_line(std::string_view item_name);
+	// "Cast with free hands or a wand" for a requires_wand spell; "" otherwise
+	[[nodiscard]] std::string requires_wand_line(bool requires_wand);
 
 	// milliseconds, as the cache and the wire carry them, as tooltip text: "2 seconds", "1.5 seconds"
 	[[nodiscard]] std::string duration_text(int milliseconds);

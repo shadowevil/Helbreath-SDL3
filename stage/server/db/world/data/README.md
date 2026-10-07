@@ -21,7 +21,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0005_seed_world_content.sql` | Baseline: 0004's content with 11 rows corrected (HB-0152, 2026-09-30), below. Superseded by 0006; kept as history. |
 | `0006_seed_world_content.sql` | Baseline: 0005's content with the object placements split into the `gameobjects` catalog and `gameobject_spawns` (HB-0321, 2026-10-03), below. Superseded by 0008; kept as history. |
 | `0007_empty_placements_for_the_catalog.sql` | `-- phase: before_schema`: empties the old `gameobjects` placements so the schema pass can reshape it into the catalog (HB-0321). Superseded by 0008; kept as history. |
-| `0008_seed_world_content.sql` | The current **baseline**: 0006's content without the catalog's dropped `footprint_reviewed` column (HB-0321, 2026-10-03), below. |
+| `0008_seed_world_content.sql` | Baseline: 0006's content without the catalog's dropped `footprint_reviewed` column (HB-0321, 2026-10-03), below. Superseded by 0017; kept as history. |
 | `0009_mailbox_interactions.sql` | The two mailbox types' use rules and dialog, and a placed pair on map 1 (HB-0326, 2026-10-03), below. |
 | `0010_object_footprints.sql` | The blocked tiles of every object type, generated from the footprint editor's JSON (HB-0321, 2026-10-03), below. |
 | `0011_object_footprints.sql` | The same table re-exported with the anchor rule: 86 prop types gain their anchor tile (HB-0337, 2026-10-03), below. |
@@ -30,6 +30,11 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0014_long_bow_and_arrow.sql` | The first ranged weapon and its ammunition: Long Bow (item 17) and Arrow (item 18), and the new `items.ammo_type` column (HB-0375, 2026-10-06), below. |
 | `0015_bow_and_arrow_in_the_blacksmith.sql` | The Long Bow and the Arrow go on sale at the blacksmith: two `shop_items` rows on `tom_smithy` (HB-0375, 2026-10-06), below. |
 | `0016_arrow_protection_text_with_bows.sql` | The two Arrow Protection descriptions stop saying no bow exists: two `localization` UPDATEs, with an `{arrow_protection_pct}` token (HB-0375, 2026-10-06), below. |
+| `0017_seed_world_content.sql` | Baseline: the item effect redesign (`item_effects` one configured effect per row, `items.effect_id1..4`), the twelve magic wands (items 19-30), `spells.required_item_id`, and the wizard tower's goods shop (HB-0388, 2026-10-07), below. Superseded by 0020; kept as history. |
+| `0018_empty_item_effects_for_the_redesign.sql` | `-- phase: before_schema`: empties `item_effects` so the schema pass can reshape it (HB-0388). |
+| `0019_resurrection_wand_damage_penalty.sql` | The Resurrection Wand lowers its wearer's spell damage by 10%: `item_effects` 11 `magic_damage_penalty_10` (new kind 5) in the wand's second slot (HB-0388, 2026-10-07), below. |
+| `0020_seed_world_content.sql` | The current **baseline**: map-bound random spawns, `map_random_spawn_rules` and `map_random_spawn_members` replacing the 24 multi-creature spawns (HB-0391, 2026-10-07), below. |
+| `0021_creature_walk_speed.sql` | Every creature template's 1999 walk speed: the new `creatures.walk_ms`, one tile in ms (HB-0394, 2026-10-07), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -145,6 +150,90 @@ a full stack is refused with `inventory_full`. Proved on a restored copy of `hb_
 ran, and the file's own header after), and by `world_boot_verify.ps1` on a fresh schema.
 
 **What 0016 changed** (HB-0375): bows exist now, so the enUS text of `spell.arrow_protection.description` and `status_effect.arrow_protection.description` no longer says "No bow exists in this world yet". Two `localization` UPDATEs, no row added or removed. The text carries an `{arrow_protection_pct}` token rather than a number, because the protection value is data (`status_effect_damage_modifiers`); the client does not bind that token yet (`src/client/status_icon_bar.cpp:323`), so it shows raw until it does. Proved on a restored copy of `hb_world` (its hash matched 0015's header before the file ran), which also gave the file's own hash lines.
+
+**What 0017 and 0018 changed** (HB-0388): the item effect redesign, the magic wands and the wizard tower's goods shop.
+0017 is a NEW BASELINE, because 0008 names `items.effect_id` / `effect_value1` / `effect_value2` / `effect_type`, which the
+new shape refuses, and a fresh schema runs only the newest baseline.
+
+- `item_effects` is one fully configured effect per row: `effect_name` (unique, lowercase), `kind` (`game::item_effect` in
+  `src/shared/game/item.h`: 1 heal, 2 satiate_hunger, 3 magic_damage_bonus, 4 mana_save), `trigger_type` (`game::effect_trigger`:
+  1 on_item_use, 2 on_cast, 3 on_equipped_use; `trigger` is a MySQL reserved word), `value_min` / `value_max` (a fixed value
+  has min = max, CHECK max >= min) and `cooldown_ms`. Rows: 1 `small_heal` (heal 5..35, the potion), 2 `satiate_hunger_meat`
+  (5..15), 3 `satiate_hunger_bread` (2..12), all on_item_use with cooldown 1000 - the three effects in use before, values
+  unchanged; 4-8 `mana_save_5/10/20/30/35` and 9-10 `magic_damage_bonus_10/15`, on_cast.
+- `items` drops the four `effect_*` columns and gains `effect_id1..effect_id4` (an `item_effects.id`, or 0 for an empty slot -
+  a real state, so no foreign key; slots fill from 1 upward, three table CHECKs). Items 3, 13 and 14 hold effects 1, 2, 3.
+- Effect text is keyed by KIND (`effect.<kind>.description`), with `{value_min}` / `{value_max}` tokens (they were `{v1}` /
+  `{v2}`); the client's trigger label goes in front of it.
+- `spells.required_item_id`: an item that must be EQUIPPED to cast, or NULL for none - a foreign key to `items(id)`, NO
+  ACTION, indexed, as `gameobject_use_rules.required_item_id`. Spell 60 `resurrection` needs 30, the Resurrection Wand, and
+  its enUS description says so. `spells.requires_wand` (unchanged) means casting needs a free weapon hand or a wand held.
+- Twelve wands, all weapon (1), sub-type wand (12), right hand (8), wood (2), sell 100: 19-23 `magic_wand` (display 91, the
+  MS.35 92; damage 2..8), 24-26 `berserk_wand` (284; 1..6; +15% magic damage), 27-29 `kloness_wand` (285; 1..6; +10%), 30
+  `resurrection_wand` (286; 1..6). Mana save: 19/24/27 none, 20 5%, 21/25/28 10%, 22/26/29 20%, 30 30%, 23 35%. The "MS.<n>"
+  a player sees is derived from the mana_save effect at display time, so each family shares one `item_name` and one
+  localization pair. Damage (EV1 d EV2 as min..max), durability (MaxLife) and buy price (Price, -1 where 1999's was
+  negative) come from the 1999 `Item.cfg` 256-258 and 291 and `Item3.cfg` 861-866; MS.5 (no 1999 row) takes the midpoint of
+  MS0 and MS10 (durability 1800, buy 1750), and the MS.0 berserk / kloness wands their family's values.
+- The wizard tower's goods shop: shop 3 `gandalf_wizard_goods` (buy and sell, no repair) with Magic Wand MS.0 / MS.10 / MS.20
+  and the Wizard Hat (`shop_items` 301-304; 1999's blacksmith page `contents2.txt` sold the same three wands), reached by
+  offering 4103 (kind 2 shop, `sort_order` 2) on creature 54 `gandalf`, after his Talk and Spell Shop offerings. The Wizard
+  Hat stays on sale at `marta_shop` (row 109) too.
+
+0018 (`-- phase: before_schema`) empties `item_effects` first: the new `kind` and `trigger_type` are NOT NULL with no
+default and carry range CHECKs, so the pass refuses them on a table with rows (or, under the opt-in, fills 0 and the CHECKs
+refuse). It sorts after the baseline on purpose, as 0007 did. On an existing schema the drop of the four `items` columns is
+destructive, so it takes ONE DEV boot with `--allow-destructive-schema` (snapshot first): 0018, then the pass, then 0017
+merges every row back. A boot without the opt-in runs 0018 and then refuses the drop, leaving no effects (potions and food
+do nothing) until a boot with it. Proved on restored copies of `hb_world` (hash = 0016's header before), with the schema
+pass stood in by hand because the build carrying the model was not yet made: 0018 + the reshape + 0017 gave 0017's header
+hash, a second run of 0017 left it unchanged, and 0017 into empty new-shape tables gave the same hash.
+
+**What 0019 added** (HB-0388): the Resurrection Wand (item 30) also lowers its wearer's outgoing spell damage by 10%. A
+new effect kind, `magic_damage_penalty` (5 in `game::item_effect`, on_cast, the wearer's spell damage loses `value_min`
+percent): the model's `item_effects.kind` CHECK widens to 1..5 and retires the old 1..4 range (`table_builder::retire_check`,
+since Schemata leaves a CHECK the model stops declaring in place). That is not destructive - every row already holds 1..4,
+so the new CHECK goes in additively (Schemata R35) and the retired one drops as widening - so an ordinary boot applies it.
+The file adds `item_effects` 11 `magic_damage_penalty_10` (kind 5, on_cast, 10..10, no cooldown), puts it in item 30's
+`effect_id2` (`effect_id1` stays 7, `mana_save_30`), adds `effect.magic_damage_penalty.description` ("Spells deal -{value_min}% damage.") and says it in the wand's
+description, and rewrites `effect.magic_damage_bonus.description` to "Spells deal +{value_min}% damage." (user ruling:
+the two read as a signed percent). Proved on a restored copy of `hb_world` (its hash matched 0018's header before the file ran), with the CHECK
+change stood in by hand, which gave the file's hash lines.
+
+**What 0020 changed** (HB-0391): random spawns are bound to the MAP, not to a spawn point. 1999 declared them per map
+(`random-mob-generator = 1 <level>` in the map's `.txt`; the level picked a creature table in `HGServer/Game.cpp`) and placed
+them on any free tile; the port had made each one a `multi_creature` spawn with the same (15,15) 210x210 rectangle on every
+map, which overran the 200-tile maps and covered a corner of the 400- and 500-tile ones.
+
+- `map_random_spawn_rules`, one row per map with random spawns (no row, none): `map_id` (key, CASCADE), `spawn_limit` (living
+  at once, >= 1), `respawn_delay_ms` (default 2000), `min_player_distance_tiles` (default 7: 1999 refused a lead spawn
+  within 7 tiles of a player, `Game.cpp:8758`).
+- `map_random_spawn_members`: `map_id` (-> the rules row, CASCADE), `creature_id` (CASCADE), `weight` (>= 1),
+  `followers_min` / `followers_max` (a lead brings that many of its own kind; CHECK max >= min); unique per (map, creature).
+- Retired: `creature_spawn_members` (`Model::retire_table`) and `creature_spawns.multi_creature`. A `creature_spawns` row is
+  always one creature again.
+- Data: the 24 multi spawns became 24 rule rows and 119 members. aresden and elvine: limit 50, rabbit 45, cat 45,
+  giant_ant 5, slime 5, single creatures (user ruling; the ordinary templates, orcs dropped). elvfarm: spawn 116's members as
+  they were, single. The other 21 maps: members and weights unchanged, limit 25, followers from 1999's `iTotalMob` switch
+  (`Game.cpp:26627-26681`). 1999's second roll on groups of more than 2 (`26684-26741`) is not modelled. **arefarm has no
+  random spawns**: its 1999 generator line is commented out (`arefarm.TXT:86`).
+- Random-spawned creatures are not saved (gamedata is unchanged); they refill on boot under the HB-0390 rules.
+
+It is a NEW BASELINE because 0017 names the retired table and column. On an existing schema the drops are destructive: one
+DEV boot with `--allow-destructive-schema` (snapshot first) drops them, creates the two tables, and 0020 merges - deleting
+the 24 multi spawns (their gamedata instances cascade) and inserting the new rows. Proved on restored copies of `hb_world`
+with the schema pass stood in by hand: the reshape + 0020 gave the header hash, a second run left it, and 0020 into empty
+new-shape tables gave the same hash.
+
+**What 0021 changed** (HB-0394): creatures walk at their 1999 speed. The model gains `creatures.walk_ms`, the duration
+of one walk step (one tile) in ms, 0 = the shared default walk (320 ms); the schema pass adds it NOT NULL DEFAULT 0 on an
+ordinary boot, and the file sets it with UPDATEs. The value is the 1999 client's move animation, `Client/MapData.cpp`:
+`m_stFrame[type][DEF_OBJECTMOVE].m_sFrameTime` x (`m_sMaxFrame` + 1), with that file's `restar` = 20, each template mapped
+to its `NPC.cfg` row by name (the row its `move_delay_ms` came from) for the type. 83 templates get a value (240 rabbit to
+1280 crops; troll 480, wyvern 720); 18 stay 0: tom, william, kennedy and gail (no move frame time), the crusade structures
+(towers, mana stones, detectors, energy shields, grand magic generators: move `m_sMaxFrame` 0) and training_dummy (no
+`NPC.cfg` row). Proved on a restored copy of `hb_world` (its hash matched 0020's header before the file ran), with the
+column added by hand as the schema pass would, which gave the file's hash lines.
 
 A seed is **generated, not hand-written**, from the live database:
 

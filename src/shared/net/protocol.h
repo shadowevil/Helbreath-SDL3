@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shared/game/appearance.h"
+#include "shared/game/item.h"
 #include "shared/game/object_footprint.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/message.h"
@@ -1171,7 +1172,7 @@ namespace hb::shared::net
 	enum class cache_resource : std::uint16_t
 	{
 		archetype_presets = 1, // structure: creation presets (code + seven stats) - char-select phase
-		items = 2,             // structure: item definitions (display + enum codes + effect) - world-enter phase
+		items = 2,             // structure: the item_effects rows, then the item definitions - world-enter phase
 		creatures = 3,         // structure: creature templates (display_id + internal_name) - world-enter phase
 		npc_dialogue = 4,      // structure: NPC offerings + greetings + talk tree - world-enter phase
 		spells = 5,            // structure: spell definitions (display + gates + tooltip numbers) - world-enter
@@ -1190,6 +1191,17 @@ namespace hb::shared::net
 	// the first per-locale localization slice id; every structure resource sits below it
 	inline constexpr std::uint16_t first_localized_cache_resource = 10;
 
+	// One configured item EFFECT as the items cache carries it (hb_world item_effects, HB-0388): what a tooltip quotes
+	// and what caster_gear.h sums. Its text is keyed by KIND (game::item_effect_key); cooldowns stay server-only.
+	struct item_effect_cache_row
+	{
+		std::uint16_t id = 0;      // hb_world item_effects(id) - what an item's effect slots name
+		std::uint8_t kind = 0;     // game::item_effect
+		std::uint8_t trigger = 0;  // game::effect_trigger (item_effects.trigger_type)
+		std::int32_t value_min = 0; // the {value_min} / {value_max} band; a fixed value has min = max
+		std::int32_t value_max = 0;
+	};
+
 	// One item DEFINITION as the items cache carries it: everything to render an item from its item_id, with the
 	// server-authority fields left out. Sorted by id in the blob.
 	struct item_cache_row
@@ -1201,11 +1213,8 @@ namespace hb::shared::net
 		std::uint16_t material_type = 0;  // material_type enum
 		std::uint16_t item_type = 0;      // item_type enum
 		std::uint16_t item_sub_type = 0;  // item_sub_type enum
-		std::uint16_t effect_id = 0;      // item_effect enum (0 = none)
-		std::uint16_t effect_type = 0;    // effect_trigger enum (0 = none, on_use = 1)
-		std::int32_t effect_value1 = 0;   // feeds the effect's {v1}
-		std::int32_t effect_value2 = 0;   // feeds the effect's {v2}
-		std::string effect_name;          // effect internal name (loc_effect key + raw fallback; empty = no effect)
+		// the effect slots (items.effect_id1..4): item_effect_cache_row ids, filled from slot 1, 0 = empty
+		std::array<std::uint16_t, hb::shared::game::item_effect_slot_count> effect_ids{};
 		std::int16_t max_stack = 1;       // 1 = no stacking; N = stack to N; -1 = unlimited
 		std::uint16_t damage_min = 0;     // melee damage range for a WEAPON (0 for non-weapons); shown in the tooltip
 		std::uint16_t damage_max = 0;     // (the server rolls this range on an attack; the client only displays it)
@@ -1263,6 +1272,12 @@ namespace hb::shared::net
 		hb::shared::game::magnitude_band tooltip_field_magnitude;
 		std::uint16_t tooltip_field_status_ms = 0;
 		hb::shared::game::magnitude_band tooltip_field_status_tick;
+		// the item that must be EQUIPPED to cast (spells.required_item_id, HB-0388), an items cache id; 0 = none.
+		// DISPLAY only like the stat gates: the server refuses a cast without it (notice_code::item_required).
+		std::uint16_t required_item_id = 0;
+		// 1 = cast only with free hands or a wand in the weapon hand (spells.requires_wand; caster_gear.h). DISPLAY
+		// only: the server refuses with notice_code::hands_not_free.
+		std::uint8_t requires_wand = 0;
 	};
 
 	// One creature TEMPLATE as the creatures cache carries it: art handle and internal name (keys loc_creature);
@@ -1272,6 +1287,7 @@ namespace hb::shared::net
 		std::uint16_t id = 0;         // hb_world creatures(id) - the template id entity_appeared references
 		std::uint16_t display_id = 0; // entity_registry art handle (the sprite to draw)
 		std::string internal_name;    // template internal name (loc_creature key + raw fallback)
+		std::uint16_t walk_ms = 0;    // HB-0394: one walk step (one tile) in ms; 0 = the shared default walk
 	};
 
 	// One STATUS as the status_effects cache carries it (spells.md 4.39): what a client must DISPLAY and no more;
@@ -1375,8 +1391,15 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<localization_row> parse_localization_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_archetype_blob(const std::vector<archetype_preset>& presets);
 	[[nodiscard]] std::vector<archetype_preset> parse_archetype_blob(std::span<const std::uint8_t> bytes);
-	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const std::vector<item_cache_row>& rows);
-	[[nodiscard]] std::vector<item_cache_row> parse_items_blob(std::span<const std::uint8_t> bytes);
+	// The items resource (HB-0388): the item_effects rows, then the items, each u16-count-prefixed and sorted by id -
+	// one snapshot, so an item never names an effect its blob lacks.
+	struct item_catalog_cache
+	{
+		std::vector<item_effect_cache_row> effects;
+		std::vector<item_cache_row> items;
+	};
+	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog);
+	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_creatures_blob(const std::vector<creature_cache_row>& rows);
 	[[nodiscard]] std::vector<creature_cache_row> parse_creatures_blob(std::span<const std::uint8_t> bytes);
 	[[nodiscard]] std::vector<std::uint8_t> serialize_npc_dialogue_blob(const npc_dialogue_cache& data);
@@ -1825,7 +1848,10 @@ namespace hb::shared::net
 		// object use refusals (HB-0326); an object's range, cooldown and level refusals reuse too_far, on_cooldown
 		// and level_too_low. Only the first unmet check is sent: range -> level -> faction -> item -> cooldown.
 		wrong_faction = 24,  // the object serves another faction
-		item_required = 25,  // the object needs an item the player does not carry
+		item_required = 25,  // the object needs an item the player does not carry, or (HB-0388) the spell needs an
+		                     // item EQUIPPED (spells.required_item_id); a spell refusal acts like status_forbids
+		hands_not_free = 26, // a requires_wand spell needs free hands or a wand in the weapon hand (HB-0388); a shield
+		                     // or a two-handed weapon blocks. Acts like status_forbids on the arm state
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,

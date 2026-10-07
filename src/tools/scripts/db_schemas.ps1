@@ -25,7 +25,9 @@
 #   * ONE shape is ever dropped or swept: that name, or the DEV opt-in's copy of it
 #     (<name>__pd_<yyyymmdd>t<hhmmss>z, at most 64). The live schemas (hb_world, hb_player,
 #     hb_gamedata) and any other name are refused before a single statement runs - the self-test proves
-#     it. A set drops gamedata -> player -> world (the reverse of the cross-schema keys);
+#     it. A set drops gamedata -> player -> world (the reverse of the cross-schema keys). The one other
+#     shape swept is a LIVE schema's DEV opt-in copy (hb_world__pd_<stamp>z), dropped by the verify sweep
+#     once it is older than 48 h (Remove-StaleLiveCopies); the live schemas themselves never match;
 #   * every session on an hb_verify_ schema, and every hb_verify_ drop, runs SET SESSION sql_log_bin = 0 (user
 #     decision Q7) - verify traffic never reaches the binary log;
 #   * the password reaches mysql.exe through MYSQL_PWD in the CHILD's environment only: never on a
@@ -59,6 +61,11 @@ $script:verify_stamp_format = "yyyyMMdd't'HHmmss"
 $script:verify_name_pattern = '^hb_verify_[a-z0-9]{1,8}_(\d{8}t\d{6})_(world|player|gamedata)(__pd_\d{8}t\d{6}z)?$'
 # Drop order: gamedata points at player and world, player at world (X1-X13).
 $script:verify_drop_order = @('_gamedata', '_player', '_world')
+# A LIVE schema's DEV opt-in copy (hb_world__pd_<stamp>z): the way back for one destructive boot. User rule
+# 2026-10-07 ("Make sure we drop what is not needed when we detect that they are there"): the verify sweep
+# drops a copy once it is older than the backup sets' 48 h keep window. Group 1 is the copy's own stamp.
+$script:live_copy_pattern = '^hb_(?:world|player|gamedata)__pd_(\d{8}t\d{6})z$'
+$script:live_copy_keep_hours = 48
 # Invoke-HbMysql is read-only by default. The server refuses a write in a READ ONLY session with error
 # 1792; it does not refuse the statements below, so -Query text holding one is refused client-side:
 # a server setting (SET GLOBAL / PERSIST), a way out of read-only (READ WRITE, transaction_read_only),
@@ -374,9 +381,63 @@ function Remove-StaleVerifySchemas {
 	$stale = Select-StaleVerifySchemas -Names (Get-VerifySchemas -Connection $Connection) -OlderThanHours $OlderThanHours -Report
 	if ($stale.Count -eq 0) {
 		Write-Output "no verify schema older than $OlderThanHours h"
-		return
 	}
-	Remove-VerifySchemas -Names $stale -Connection $Connection
+	else {
+		Remove-VerifySchemas -Names $stale -Connection $Connection
+	}
+	Remove-StaleLiveCopies -Connection $Connection
+}
+
+function Get-LiveCopies {
+	<# Every schema on the server whose name starts with a live schema's __pd_ copy prefix. #>
+	param([hashtable]$Connection)
+	if ($null -eq $Connection) {
+		$Connection = Get-HbDbConnection
+	}
+	return @(Invoke-HbMysql -Query "SHOW DATABASES WHERE ``Database`` REGEXP '^hb_(world|player|gamedata)__pd_'" -Connection $Connection)
+}
+
+function Select-StaleLiveCopies {
+	<# Of -Names, the live-copy-shaped ones whose UTC stamp is older than -OlderThanHours. Anything else,
+	the live schemas included, is never selected. Pure: no server. #>
+	param(
+		[string[]]$Names = @(),
+		[int]$OlderThanHours = $script:live_copy_keep_hours,
+		[datetime]$UtcNow = [datetime]::UtcNow
+	)
+	$cutoff = $UtcNow.AddHours(-$OlderThanHours)
+	$stale = @()
+	foreach ($name in $Names) {
+		if ($name -cnotmatch $script:live_copy_pattern) {
+			continue
+		}
+		$stamp = [datetime]::ParseExact($Matches[1], $script:verify_stamp_format,
+			[System.Globalization.CultureInfo]::InvariantCulture,
+			([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal))
+		if ($stamp -lt $cutoff) {
+			$stale += $name
+		}
+	}
+	return , $stale
+}
+
+function Remove-StaleLiveCopies {
+	<# Drop each live schema's DEV opt-in copy older than -OlderThanHours. Silent when there is none. #>
+	param(
+		[int]$OlderThanHours = $script:live_copy_keep_hours,
+		[hashtable]$Connection
+	)
+	if ($null -eq $Connection) {
+		$Connection = Get-HbDbConnection
+	}
+	$stale = Select-StaleLiveCopies -Names (Get-LiveCopies -Connection $Connection) -OlderThanHours $OlderThanHours
+	foreach ($name in $stale) {
+		if ($name -cnotmatch $script:live_copy_pattern) {
+			throw "refusing '$name': not a live schema's __pd_ copy"
+		}
+		Invoke-HbMysql -Query "DROP DATABASE IF EXISTS ``$name``" -NoBinlog -AllowWrite -Connection $Connection | Out-Null
+		Write-Output "dropped $name (destructive-boot copy older than $OlderThanHours h)"
+	}
 }
 
 function Invoke-VerifySelfTest {
@@ -425,6 +486,15 @@ function Invoke-VerifySelfTest {
 	$old = New-VerifySchemaNames -Script selftest -UtcNow ([datetime]::UtcNow.AddHours(-30))
 	$selected = Select-StaleVerifySchemas -Names ($protected + @($old.world, $names.world)) -OlderThanHours 24
 	Check (($selected -join ',') -eq $old.world) "the sweep selects only the stale verify name out of $($protected.Count) protected names + 2 verify names"
+
+	# The live-copy sweep: only a live schema's __pd_ copy past the keep window, never a live schema, a fresh
+	# copy, a verify copy or a near miss. Pure - nothing here is created.
+	$copy_now = [datetime]::UtcNow
+	$fresh_copy = 'hb_world__pd_{0}z' -f $copy_now.AddHours(-1).ToString($script:verify_stamp_format, [System.Globalization.CultureInfo]::InvariantCulture)
+	$stale_copy = 'hb_player__pd_{0}z' -f $copy_now.AddHours(-($script:live_copy_keep_hours + 1)).ToString($script:verify_stamp_format, [System.Globalization.CultureInfo]::InvariantCulture)
+	$copy_misses = @('hb_world', 'hb_player', 'hb_gamedata', "$($old.world)__pd_20200101t000000z", 'hb_world__pd_20200101t000000', 'xhb_world__pd_20200101t000000z', 'hb_dev_world__pd_20200101t000000z')
+	$copy_selected = Select-StaleLiveCopies -Names ($copy_misses + @($fresh_copy, $stale_copy)) -UtcNow $copy_now
+	Check (($copy_selected -join ',') -eq $stale_copy) "the live-copy sweep selects only the copy older than $($script:live_copy_keep_hours) h out of $($copy_misses.Count) near misses + 2 copies"
 	foreach ($name in $protected) {
 		$matched = $name -cmatch $script:verify_name_pattern
 		$refused = $false

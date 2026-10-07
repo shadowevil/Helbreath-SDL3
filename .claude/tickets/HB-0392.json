@@ -1,0 +1,20 @@
+{
+  "id": "HB-0392",
+  "summary": "Release world server ignores --run-seconds, so Release verify runs hang",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T13:24:56Z",
+  "updated": "2026-10-07T13:24:56Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/app.cpp:483"
+    ],
+    "tickets": []
+  },
+  "body": "Found by the server agent during the HB-0390 boot-window measurement (2026-10-07).\n\n`--run-seconds` is parsed only inside `#ifdef DEF_CLAUDE_TESTING` (`src/server/app.cpp:483-510`), so a Release world server never exits on its own. `world_boot_verify.ps1` offers `-Configuration Release`, but a Release run there hangs until its 600 s timeout and fails.\n\nDecide: drop the Release option from the verify scripts, or provide a Release-safe bounded run. Note the rule that all testing capability is wrapped in DEF_CLAUDE_TESTING, and that `performance_measurement.md` requires Release numbers.\n"
+}

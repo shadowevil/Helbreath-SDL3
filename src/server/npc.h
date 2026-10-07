@@ -74,6 +74,10 @@ namespace hb::server
 		// Is this instance a conjured summon? ONE test, so the "was it persisted", "does it follow", "does it
 		// count against the cap" and "may it inherit" questions can never answer differently from each other.
 		[[nodiscard]] bool is_summon() const { return summoner_character_id != 0; }
+		// HB-0391: one of its map's random spawns (map_random_spawn_rules), spawn_id 0, counted per map.
+		bool random_spawn = false;
+		// Does it have a gamedata.spawned_creatures row? A summon and a random spawn never do: a boot remakes them.
+		[[nodiscard]] bool is_persisted() const { return !is_summon() && !random_spawn; }
 
 		// rolled-once instance stats: fixed for the instance's life, persisted in gamedata.spawned_creatures
 		// so a reboot restores the exact creature (per-attack damage/crit and experience are rolled at use).
@@ -94,6 +98,8 @@ namespace hb::server
 		std::uint64_t roster_order = 0;
 		tile_index::slot tile_slot;
 		double last_player_near_seconds = 0.0; // the last time a player stood inside the activation radius
+		// HB-0390: a fresh spawn simulates until this, seen or not (creatures.spawn_active_seconds); 0 = no window.
+		double active_until_seconds = 0.0;
 
 		// The spawn point is a reference only - where wander goals are measured from - never a place it walks back
 		// to on purpose (user, 2026-10-01), except a posted creature (wander_radius 0), whose post it is. The
@@ -111,8 +117,13 @@ namespace hb::server
 		int damage_max = 1;
 		int attack_delay_ms = 1000; // the LONGEST rest between its strikes (its ATime); creature_swing_rest_seconds
 
-		// A step glides one tile over step_interval, then rests step_pause before the next; the total equals
-		// the original ATime cadence (hb_world move_delay_ms).
+		// HB-0394: the template's ATime (move_delay_ms) and this creature's own once-rolled addition to its action
+		// times (creatures.action_jitter_ms). move_delay_ms 0 keeps the step_interval / step_pause set by hand.
+		int move_delay_ms = 0;
+		int action_jitter_ms = 0;
+
+		// A step glides one tile over step_interval, then rests step_pause before the next; the total is one beat
+		// of the 1999 cadence (world_runtime::pace_step).
 		double step_interval = 0.0;      // the walk-slide duration; always set from action_duration(walk) at
 		                                 // spawn/resume (0 here is a deliberate "must be set" sentinel)
 		double step_pause = 0.0;         // rest on the tile after arriving, before the next step (>= one tick)
@@ -125,6 +136,8 @@ namespace hb::server
 		double step_started_seconds = 0.0;
 
 		double next_attack_time = 0.0; // earliest time this creature may strike its target again (attack cadence)
+		// HB-0394: a swing spends its whole beat, so no step begins before this (one 1999 action per beat)
+		double swing_beat_until = 0.0;
 		double flinch_until = 0.0; // staggered by a hit until this time: cannot move or strike while it plays
 
 		// Regeneration (world_runtime::step_creature_regen): the template's regen_time / regen_percent / regen_tick,
@@ -133,8 +146,7 @@ namespace hb::server
 		double regen_percent = 0.0;
 		int regen_tick_ms = 0;
 		double regen_ready_time = 0.0;   // the earliest time its next tick may land; pushed out as the clock restarts
-		double regen_started_time = 0.0; // when the run in hand began, for its finish line
-		bool regenerating = false;       // between the start and the finish log lines
+		bool regenerating = false;       // a run is under way: from the first tick until full hp or a blow
 		bool regen_pending = false;      // wounded with regen owed: not settled, so it stays awake until full
 
 		// death: when current_hp hits 0 the creature enters a brief dying state (plays the dying animation on

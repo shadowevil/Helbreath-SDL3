@@ -840,12 +840,22 @@ namespace hb::client
 		const std::string element_str = spell_text::element_line(entry.element);
 		const std::string int_str = spell_text::required_int_line(entry.required_int);
 		const std::string spirit_str = spell_text::required_spirit_line(entry.required_spirit);
+		// the item to wear (HB-0388): its name is server content, raw until localized and absent on a cache miss
+		const hb::shared::net::item_cache_row* required_item =
+			entry.required_item_id != 0 ? ctx.content.item_of(entry.required_item_id) : nullptr;
+		const std::string item_str = spell_text::required_item_line(
+			required_item != nullptr ? strings.resolve(loc::ns_item, required_item->item_name, loc::field_name,
+		                                               required_item->item_name)
+		                             : std::string{});
 		// the normal book reddens only the gate that LOCKED the row; a studying row reddens every unmet figure,
 		// as the row itself does
 		const bool int_unmet =
 			m_studying ? entry.int_unmet : entry.lock == spell_text::spell_lock::insufficient_int;
 		const bool spirit_unmet =
 			m_studying ? entry.spirit_unmet : entry.lock == spell_text::spell_lock::insufficient_spirit;
+		// the item and hand rows redden whenever unmet, as a studying row's figures do: they gate the cast
+		const bool item_unmet = entry.item_unmet;
+		const std::string hands_str = spell_text::requires_wand_line(entry.requires_wand);
 
 		// WOVEN: the description's named placeholders, resolved against what the client actually holds. The
 		// listed values are always available; anything else rides on the row.
@@ -875,8 +885,8 @@ namespace hb::client
 		}
 
 		const bool has_name = !display_name.empty();
-		const bool has_stats =
-			!mana_str.empty() || !element_str.empty() || !int_str.empty() || !spirit_str.empty();
+		const bool has_stats = !mana_str.empty() || !element_str.empty() || !int_str.empty() ||
+		                       !spirit_str.empty() || !item_str.empty() || !hands_str.empty();
 		const bool has_desc = !lines.empty();
 		if (!has_name && !has_stats && !has_desc && !has_footer)
 		{
@@ -896,6 +906,8 @@ namespace hb::client
 		content_w = std::max(content_w, ts::scaled_width(stat_font, element_str, ts::spell_stat_scale));
 		content_w = std::max(content_w, ts::scaled_width(stat_font, int_str, ts::spell_stat_scale));
 		content_w = std::max(content_w, ts::scaled_width(stat_font, spirit_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::scaled_width(stat_font, item_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::scaled_width(stat_font, hands_str, ts::spell_stat_scale));
 		for (const std::vector<spell_text::description_span>& line : lines)
 		{
 			int width = 0;
@@ -917,7 +929,8 @@ namespace hb::client
 		{
 			box_h += (has_name ? ts::section_gap : 0) + (mana_str.empty() ? 0 : stat_h) +
 			         (element_str.empty() ? 0 : stat_h) + (int_str.empty() ? 0 : stat_h) +
-			         (spirit_str.empty() ? 0 : stat_h);
+			         (spirit_str.empty() ? 0 : stat_h) + (item_str.empty() ? 0 : stat_h) +
+			         (hands_str.empty() ? 0 : stat_h);
 		}
 		if (has_desc)
 		{
@@ -971,6 +984,8 @@ namespace hb::client
 			// only the gates the row itself reddens redden here (int_unmet / spirit_unmet above)
 			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ts::stat_color);
 			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ts::stat_color);
+			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ts::stat_color);
+			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ts::stat_color);
 		}
 		if (has_desc)
 		{

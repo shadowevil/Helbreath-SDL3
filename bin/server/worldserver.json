@@ -17,8 +17,6 @@
   "max_players": 500,
   // Where db/ and maps/ are read from; . is the server's own folder. [needs a restart]
   "assets_dir": ".",
-  // Seconds between sim report log lines; 0 turns the line off. Range: 0 to 86400. [live]
-  "sim_report_seconds": 60.0,
   // The MySQL server and the three schemas. Read once at boot.
   "database": {
     // The MySQL server. [needs a restart]
@@ -296,6 +294,14 @@
     "activation_view_percent": 150,
     // A roll of 0 to this is added to every spawn's own respawn delay. Unit: ms. Range: 0 to 3600000. [applies to new only: respawn countdowns started after the change]
     "respawn_jitter_ms": 3000,
+    // Each creature adds a roll of 0 to this (less 1) to its move and attack times, once, as it spawns (1999: 300). Unit: ms. Range: 0 to 3600000. [applies to new only: creatures spawned after the change]
+    "action_jitter_ms": 300,
+    // A creature's step and swing times round up past a whole multiple of this, as 1999's 300 ms server timer did; 0 = no rounding. Unit: ms. Range: 0 to 3600000. [live]
+    "action_tick_ms": 300,
+    // How long a freshly spawned creature moves about with no player in range before it freezes. Unit: seconds. Range: 0 to 3600. [applies to new only: creatures spawned after the change]
+    "spawn_active_seconds": 60.0,
+    // How long after boot every map respawns its creatures, a player on it or not; after it only a map with a player respawns. Unit: seconds. Range: 0 to 3600. [needs a restart]
+    "boot_spawn_window_seconds": 60.0,
     // Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = double. Range: 0 to 1000. [live]
     "damage_factor": 1.0,
     // Multiplies a creature's rolled max HP; 1.0 = as authored. Range: 0.01 to 1000. [applies to new only: creatures spawned after the change]

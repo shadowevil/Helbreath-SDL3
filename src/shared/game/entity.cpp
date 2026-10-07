@@ -30,7 +30,13 @@ namespace hb::shared::game
 		m_tile_y = to_y;
 		set_direction(static_cast<std::uint8_t>(dir));
 		const std::uint8_t gait = running ? run_action() : walk_action();
-		start_action(gait);
+		// 1999 restarted the leg cycle at frame 0 on every motion (MapData.cpp bSetOwner, HB-0394): a walk begun from
+		// rest does too, and so does every step of a kind that restarts per step; a held walk keeps its phase
+		const bool continues_walk = is_moving_action(m_action);
+		if (start_action(gait) && (!continues_walk || restarts_walk_per_step()))
+		{
+			m_anim_elapsed = 0.0; // the phase only: the action and slide clocks run exactly as before
+		}
 		// the gait's own duration, not the current action's: a refused action change (dying) still moved the
 		// tile, so the slide must still be paced like the step it was
 		begin_slide(origin_x, origin_y, action_duration(gait));

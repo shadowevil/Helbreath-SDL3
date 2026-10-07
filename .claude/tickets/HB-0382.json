@@ -1,0 +1,18 @@
+{
+  "id": "HB-0382",
+  "summary": "44 creature templates have no spawn and never appear",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T03:19:50Z",
+  "updated": "2026-10-07T03:19:50Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "44 of the 101 creature templates in `hb_world.creatures` appear in no `creature_spawns` row and no `creature_spawn_members` row, so they never exist in the world (wiki gather, 2026-10-06, live dev DB).\n\nMissing: rudolph, unicorn, master_mage_orc, minotaur, hellclaw, tigerworm, wyvern, crops, and the crusade units and structures (ids 63-81, 83, 85-99). The crusade units named `*_aresden` / `*_elvine` are faction 2 (enemy), so even if spawned they would behave as plain monsters.\n\nDecide per creature: spawn it (where, how many), leave it for a later system (crusade), or retire it.\n"
+}

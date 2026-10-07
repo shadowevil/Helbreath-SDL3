@@ -149,9 +149,9 @@ namespace hb::server
 		{
 			log::warning("{}", line);
 		}
-		else
+		else if (trigger != save_trigger_periodic)
 		{
-			log::info("{}", line);
+			log::info("{}", line); // the shutdown save is a milestone; a routine periodic one is not
 		}
 	}
 
@@ -290,9 +290,9 @@ namespace hb::server
 
 	std::optional<write_op> world_runtime::take_creature_save(npc& instance, double now, bool force)
 	{
-		if (instance.dead || instance.is_summon())
+		if (instance.dead || !instance.is_persisted())
 		{
-			return std::nullopt; // a corpse is about to be reaped (its row removed); a summon has no row
+			return std::nullopt; // a corpse is about to be reaped (its row removed); a summon or random spawn has none
 		}
 		const creature_save_image image = save_image_of(instance);
 		if (image == instance.saved && !force)
@@ -343,11 +343,10 @@ namespace hb::server
 		creature_save_step step;
 		write_unit unit;
 		unit.label = std::format("{} (map {})", unit_creature_map_save, map_id);
-		unit.report = true;
 		const auto examine = [&step, &unit, now, resave_all](npc& subject)
 		{
 			++step.examined;
-			if (!subject.dead && !subject.is_summon() && save_image_of(subject) != subject.saved)
+			if (!subject.dead && subject.is_persisted() && save_image_of(subject) != subject.saved)
 			{
 				++step.changed;
 			}
@@ -410,37 +409,10 @@ namespace hb::server
 		const creature_save_step step = save_map_creatures(
 			m_activity, *due, [this](std::uint32_t id) { return find_npc(id); }, m_persistence, now, resave);
 		const double spent = monotonic_seconds() - started;
-		++m_save_cycle.steps;
-		if (step.examined == 0)
-		{
-			++m_save_cycle.skipped; // nothing on the map was awake since its last step: nothing was scanned
-		}
-		m_save_cycle.examined += step.examined;
-		m_save_cycle.changed += step.changed;
-		m_save_cycle.written += step.written;
-		m_save_cycle.largest_unit = std::max(m_save_cycle.largest_unit, step.written);
-		m_save_cycle.worst_step_seconds = std::max(m_save_cycle.worst_step_seconds, spent);
-		if (step.examined != 0)
-		{
-			log::debug("world: creature save step - map {}: {} creature(s) examined, {} changed, {} row(s) queued in "
-			           "{:.2f} ms",
-			           *due, step.examined, step.changed, step.written, spent * units::milliseconds_per_second);
-		}
 		if (spent >= loop_hitch_warn_seconds)
 		{
 			log::warning("world: creature save step - map {} took {:.1f} ms on the tick for {} row(s) - HITCH", *due,
 			             spent * units::milliseconds_per_second, step.written);
-		}
-		if (m_activity.cycle_wrapped())
-		{
-			log::info("world: creature save cycle - {} map step(s), {} skipped unscanned, {} creature(s) examined, {} "
-			          "changed, {} row(s) queued (largest unit {}), worst step {:.2f} ms on the tick; {} woke, {} "
-			          "slept with {} sleep save(s)",
-			          m_save_cycle.steps, m_save_cycle.skipped, m_save_cycle.examined, m_save_cycle.changed,
-			          m_save_cycle.written, m_save_cycle.largest_unit,
-			          m_save_cycle.worst_step_seconds * units::milliseconds_per_second, m_save_cycle.woken,
-			          m_save_cycle.slept, m_save_cycle.sleep_saves);
-			m_save_cycle = creature_save_cycle{};
 		}
 	}
 } // namespace hb::server

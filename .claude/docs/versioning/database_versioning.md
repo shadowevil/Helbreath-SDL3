@@ -122,7 +122,9 @@ Edit the **model**. Nothing else is versioned. A change is one of:
     copy keeps the old shape and carries no foreign keys), then logs its name and each destructive
     operation it applied. The copy is taken AFTER the `before_schema` data migrations (step 3 above), so it
     is the way back for the schema's shape and for rows those migrations did not touch - not for rows they
-    rewrote or deleted; take a `db_snapshot.ps1` snapshot first for those. The server never deletes it;
+    rewrote or deleted; take a `db_snapshot.ps1` snapshot first for those. The server never deletes it; the
+    verify scripts' stale sweep does, once it is older than 48 h (`db_schemas.ps1` `Remove-StaleLiveCopies`,
+    user rule 2026-10-07);
   - is a per-launch opt-in for the moment a model change needs one, never a setting to leave on.
 
 In DEV, dropping a schema is also a valid rebuild: the servers recreate it from the model, and only

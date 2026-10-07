@@ -13,6 +13,7 @@
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
+#include "shared/util/units.h" // milliseconds_per_second: walk_ms to the walk's seconds
 
 #include <chrono>
 #include <cstddef>
@@ -226,6 +227,15 @@ namespace hb::client
 							// key its animation clock to the real per-action frame counts of its pak, so
 							// frame_index strides by the true sheet width (else the facing is wrong)
 							m_context.creatures.configure_entity(*remote.sim);
+							// ...then its template's walk (HB-0394): one tile's glide and leg cycle on the server's own
+							// clock; 0 keeps the shared default as the server does, and so does a cache miss
+							if (const hb::shared::net::creature_cache_row* kind =
+							        m_context.content.creature_of(appeared->creature_id);
+							    kind != nullptr && kind->walk_ms > 0)
+							{
+								static_cast<game::creature&>(*remote.sim)
+									.set_walk_seconds(kind->walk_ms / hb::shared::units::milliseconds_per_second);
+							}
 							// The attack animation keeps its speed; the gap between strikes is the server's attack
 							// cadence. A fresh creature already stands; no appearance to apply.
 						}
@@ -262,9 +272,6 @@ namespace hb::client
 							                             ? static_cast<std::uint8_t>(game::creature_action::dying)
 							                             : static_cast<std::uint8_t>(game::entity_action::dying));
 						}
-						hb::log::info("remote {} appeared: object {} (display {}) at ({},{})",
-						              is_creature ? "creature" : "player", appeared->object_id,
-						              appeared->display_id, appeared->x, appeared->y);
 #ifdef DEF_CLAUDE_TESTING
 						frame_timing::get().note(frame_mark::entities_appeared);
 						journal_record(journal_channel::state_entity, "entity_appeared", [&](journal_fields& fields)
@@ -292,8 +299,6 @@ namespace hb::client
 							                            static_cast<std::int16_t>(moved->y),
 							                            static_cast<game::direction>(moved->direction),
 							                            moved->running != 0);
-							hb::log::debug("remote entity moved: object {} -> ({},{})", moved->object_id,
-							               moved->x, moved->y);
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_moved(moved->object_id, moved->x, moved->y, moved->running != 0);
 #endif
@@ -311,7 +316,6 @@ namespace hb::client
 							// a slain creature or player the server is retiring: fade the corpse out (update()
 							// removes it when the fade completes) rather than popping it instantly
 							found->second.fade_elapsed = 0.0;
-							hb::log::info("remote entity {} retired (corpse fading)", vanished->object_id);
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_left(vanished->object_id, "retired");
 #endif
@@ -325,7 +329,6 @@ namespace hb::client
 								end_remote_charge(found->second);
 							}
 							m_remote_entities.erase(vanished->object_id);
-							hb::log::info("remote entity vanished: object {}", vanished->object_id);
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_left(vanished->object_id, "out_of_view");
 #endif
@@ -340,7 +343,6 @@ namespace hb::client
 						if (found != m_remote_entities.end())
 						{
 							found->second.sim->start_rest(); // movement ended: leave the walk animation
-							hb::log::debug("remote entity stopped: object {}", stopped->object_id);
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_stopped(stopped->object_id, found->second.sim->tile_x(),
 							                       found->second.sim->tile_y());
@@ -368,8 +370,6 @@ namespace hb::client
 						{
 							found->second.sim->set_direction(turned->direction);
 						}
-						hb::log::debug("entity {} turned to face {}", turned->object_id,
-						               static_cast<int>(turned->direction));
 #ifdef DEF_CLAUDE_TESTING
 						journal_entity_facing(turned->object_id, turned->direction, is_self);
 #endif
@@ -384,8 +384,6 @@ namespace hb::client
 						if (found != m_remote_entities.end())
 						{
 							found->second.worn = worn_to_panel_items(changed->worn);
-							hb::log::debug("remote entity {} equipment updated ({} worn)", changed->object_id,
-							               changed->worn.size());
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_equipment(changed->object_id, changed->worn.size());
 #endif
@@ -925,6 +923,7 @@ namespace hb::client
 					// The full owned-item snapshot: rebuild the bag view wholesale.
 					if (const auto update = hb::shared::net::inventory_update::deserialize(incoming))
 					{
+						const std::vector<std::pair<int, bool>> worn_before = worn_gear();
 						m_owned_items.clear();
 						m_equipped_items.clear();
 						m_inventory_received = true;
@@ -968,8 +967,6 @@ namespace hb::client
 								m_owned_items.push_back(std::move(entry));
 							}
 						}
-						hb::log::info("inventory: received {} item(s) ({} in bag, {} equipped)",
-						              update->items.size(), m_owned_items.size(), m_equipped_items.size());
 						// gold and wear only ever change through a snapshot: refresh the shop wallet read-outs
 						// and re-resolve the repair slot so an open shop tracks the new truth
 						refresh_shop_wallet();
@@ -978,9 +975,10 @@ namespace hb::client
 							shop->refresh_repair_slot();
 							refresh_shop_lists(); // a ware's room in its one bag stack moves with the bag
 						}
-						// a studying book colours its prices against this wallet: a learn's debit (sent BEFORE its
-						// spell_learned) or any other gold move re-judges every unknown row on the next update
-						if (m_spell_shop_npc_guid != 0)
+						// the book re-judges its rows when the worn gear changed (item, hands, mana save; HB-0388),
+						// and while studying, whose prices colour against this wallet (a learn's debit is sent BEFORE
+						// its spell_learned); a refresh resets the book's hover, so not on every bag move
+						if (m_spell_shop_npc_guid != 0 || worn_gear() != worn_before)
 						{
 							m_spell_book_dirty = true;
 						}

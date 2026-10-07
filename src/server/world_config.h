@@ -45,6 +45,14 @@ namespace hb::server
 		double sleep_grace_seconds = 60.0; // a settled creature sleeps once no player was in range this long
 		int activation_view_percent = 150; // a creature wakes at this percent of the 20-tile view range
 		int respawn_jitter_ms = 3000;      // a respawn countdown is the spawn's delay plus a roll of 0..this
+		// HB-0394 (1999 cadence): each creature adds a roll of 0..this-1 to its action times, once, at spawn
+		// (Game.cpp:8907); and every beat rounds up past a whole action tick, 1999's 300 ms timer (0 = off).
+		int action_jitter_ms = 300;
+		int action_tick_ms = 300;
+		// HB-0390 (user, 2026-10-07): a fresh spawn simulates this long even unseen, then sleeps out of range.
+		double spawn_active_seconds = 60.0;
+		// HB-0390: after boot every map respawns this long, player or not; then only a map with a player does.
+		double boot_spawn_window_seconds = 60.0;
 		double damage_factor = 1.0;        // on every creature's rolled damage, at the swing
 		double health_factor = 1.0;        // on a creature's rolled max HP, when it spawns
 		double respawn_rate_factor = 1.0;  // 2.0 respawns twice as fast: divides a countdown when it starts
@@ -84,7 +92,6 @@ namespace hb::server
 		chat_tuning chat;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
 		std::size_t max_players = 500;
-		double sim_report_seconds = 60.0; // 0 turns the sim report line off
 	};
 
 	// The highest values any character holds: a reload may not lower a cap below them (user, 2026-10-01).

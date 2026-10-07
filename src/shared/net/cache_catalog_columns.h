@@ -53,18 +53,23 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index first_stat = position_of(names, "strength");
 	};
 
+	// hb_world item_effects (HB-0388): one configured effect - a kind, when it fires and its value band.
 	struct item_effect_columns
 	{
-		static constexpr auto names = std::to_array<std::string_view>({"id", "effect_name"});
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "kind", "trigger_type", "value_min", "value_max"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
-		static constexpr hb::shared::db::column_index effect_name = position_of(names, "effect_name");
+		static constexpr hb::shared::db::column_index kind = position_of(names, "kind");
+		static constexpr hb::shared::db::column_index trigger_type = position_of(names, "trigger_type");
+		static constexpr hb::shared::db::column_index value_min = position_of(names, "value_min");
+		static constexpr hb::shared::db::column_index value_max = position_of(names, "value_max");
 	};
 
 	struct item_columns
 	{
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
-			 "effect_id", "effect_type", "effect_value1", "effect_value2", "max_stack", "damage_min", "damage_max",
+			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_type"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
@@ -73,10 +78,8 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index material_type = position_of(names, "material_type");
 		static constexpr hb::shared::db::column_index item_type = position_of(names, "item_type");
 		static constexpr hb::shared::db::column_index item_sub_type = position_of(names, "item_sub_type");
-		static constexpr hb::shared::db::column_index effect_id = position_of(names, "effect_id");
-		static constexpr hb::shared::db::column_index effect_type = position_of(names, "effect_type");
-		static constexpr hb::shared::db::column_index effect_value1 = position_of(names, "effect_value1");
-		static constexpr hb::shared::db::column_index effect_value2 = position_of(names, "effect_value2");
+		// the four effect slots, consecutive in select order
+		static constexpr hb::shared::db::column_index first_effect_id = position_of(names, "effect_id1");
 		static constexpr hb::shared::db::column_index max_stack = position_of(names, "max_stack");
 		static constexpr hb::shared::db::column_index damage_min = position_of(names, "damage_min");
 		static constexpr hb::shared::db::column_index damage_max = position_of(names, "damage_max");
@@ -90,10 +93,12 @@ namespace hb::shared::net
 
 	struct creature_columns
 	{
-		static constexpr auto names = std::to_array<std::string_view>({"id", "display_id", "internal_name"});
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "display_id", "internal_name", "walk_ms"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
 		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index walk_ms = position_of(names, "walk_ms");
 	};
 
 	// hb_world gameobject_use_rules (HB-0326): the gates every click-to-use object type shares. faction and
@@ -244,7 +249,8 @@ namespace hb::shared::net
 			{"id", "spell_name", "display_id", "behaviour", "target_kind", "area_shape", "element", "category",
 			 "required_int", "required_level", "required_spirit", "mana_cost", "learn_cost", "circle", "cast_ms",
 			 "cooldown_ms", "cast_range_tiles", "area_x_tiles", "area_y_tiles", "line_start_tiles",
-			 "line_length_tiles", "line_width_tiles", "tick_count", "tick_interval_ms", "outcome_set_id"});
+			 "line_length_tiles", "line_width_tiles", "tick_count", "tick_interval_ms", "outcome_set_id",
+			 "required_item_id", "requires_wand"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index spell_name = position_of(names, "spell_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -270,6 +276,8 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index tick_count = position_of(names, "tick_count");
 		static constexpr hb::shared::db::column_index tick_interval_ms = position_of(names, "tick_interval_ms");
 		static constexpr hb::shared::db::column_index outcome_set_id = position_of(names, "outcome_set_id");
+		static constexpr hb::shared::db::column_index required_item_id = position_of(names, "required_item_id");
+		static constexpr hb::shared::db::column_index requires_wand = position_of(names, "requires_wand");
 	};
 
 } // namespace hb::shared::net

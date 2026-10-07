@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -16,7 +17,7 @@ namespace hb::server
 	{
 		m_templates.clear();
 		m_spawns.clear();
-		m_members.clear();
+		m_random_spawns.clear();
 		m_report = load_report{};
 
 		const hb::shared::db::row_set creatures_rows = m_report.read(world, "creatures", {}, {});
@@ -59,6 +60,7 @@ namespace hb::server
 			tmpl.interactable = creatures_columns.integer(row, "interactable") != 0;
 			tmpl.move_delay_ms = static_cast<int>(creatures_columns.integer(row, "move_delay_ms"));
 			tmpl.attack_delay_ms = static_cast<int>(creatures_columns.integer(row, "attack_delay_ms"));
+			tmpl.walk_ms = static_cast<int>(creatures_columns.integer(row, "walk_ms"));
 			tmpl.regen_time = static_cast<int>(creatures_columns.integer(row, "regen_time"));
 			tmpl.regen_percent = creatures_columns.real(row, "regen_percent");
 			tmpl.regen_tick = static_cast<int>(creatures_columns.integer(row, "regen_tick"));
@@ -82,7 +84,6 @@ namespace hb::server
 			creature_spawn_def spawn;
 			spawn.id = static_cast<int>(creature_spawns_columns.integer(row, "id"));
 			spawn.creature_id = static_cast<int>(creature_spawns_columns.integer(row, "creature_id"));
-			spawn.multi_creature = creature_spawns_columns.integer(row, "multi_creature") != 0;
 			if (!m_templates.contains(spawn.creature_id))
 			{
 				m_report.fault("creature spawn {}: no template for creature_id {} (skipped)", spawn.id,
@@ -108,28 +109,68 @@ namespace hb::server
 			m_spawns.push_back(std::move(spawn));
 		}
 
-		// weighted pools for the multi spawners. Members whose creature_id has no template are dropped (a
-		// spawner left with no usable members falls back to its creature_id at spawn time).
-		std::size_t member_rows = 0;
-		const hb::shared::db::row_set creature_spawn_members_rows = m_report.read(world, "creature_spawn_members", {}, {});
-		const named_columns creature_spawn_members_columns(creature_spawn_members_rows);
-		for (const hb::shared::db::row_set::row_view row : creature_spawn_members_rows)
+		load_random_spawns(world, known_map_ids);
+
+		log::info("creatures: loaded {} template(s), {} active spawn(s), {} map(s) with random spawns",
+		          m_templates.size(), m_spawns.size(), m_random_spawns.size());
+		return true;
+	}
+
+	void creature_service::load_random_spawns(hb::shared::db::database& world,
+	                                          const std::unordered_set<std::int64_t>& known_map_ids)
+	{
+		std::unordered_map<std::int64_t, random_spawn_rule> rules;
+		const hb::shared::db::row_set rule_rows = m_report.read(world, "map_random_spawn_rules", {}, {});
+		const named_columns rule_columns(rule_rows);
+		for (const hb::shared::db::row_set::row_view row : rule_rows)
 		{
-			const int creature_id = static_cast<int>(creature_spawn_members_columns.integer(row, "creature_id"));
-			if (!m_templates.contains(creature_id))
+			random_spawn_rule rule;
+			rule.map_id = rule_columns.integer(row, "map_id");
+			if (!known_map_ids.contains(rule.map_id))
 			{
+				m_report.fault("random spawn rule: unknown map_id {} (skipped)", rule.map_id);
 				continue;
 			}
-			spawn_member member;
-			member.creature_id = creature_id;
-			member.weight = std::max(1, static_cast<int>(creature_spawn_members_columns.integer(row, "weight")));
-			m_members[static_cast<int>(creature_spawn_members_columns.integer(row, "spawn_id"))].push_back(member);
-			++member_rows;
+			rule.spawn_limit = static_cast<int>(rule_columns.integer(row, "spawn_limit"));
+			rule.respawn_delay_ms = static_cast<int>(rule_columns.integer(row, "respawn_delay_ms"));
+			rule.min_player_distance_tiles = static_cast<int>(rule_columns.integer(row, "min_player_distance_tiles"));
+			rules.emplace(rule.map_id, std::move(rule));
 		}
 
-		log::info("creatures: loaded {} template(s), {} active spawn(s), {} multi-spawn member(s)",
-		          m_templates.size(), m_spawns.size(), member_rows);
-		return true;
+		const hb::shared::db::row_set member_rows = m_report.read(world, "map_random_spawn_members", {}, {});
+		const named_columns member_columns(member_rows);
+		for (const hb::shared::db::row_set::row_view row : member_rows)
+		{
+			const std::int64_t map_id = member_columns.integer(row, "map_id");
+			const auto rule = rules.find(map_id);
+			random_spawn_member member;
+			member.creature_id = static_cast<int>(member_columns.integer(row, "creature_id"));
+			if (rule == rules.end() || !m_templates.contains(member.creature_id))
+			{
+				m_report.fault("random spawn member {}: map {} has no rule or creature {} no template (skipped)",
+				               member_columns.integer(row, "id"), map_id, member.creature_id);
+				continue;
+			}
+			// The schema's checks hold these; the clamps only keep a roll's range sane if one is ever bypassed.
+			member.weight = std::max(1, static_cast<int>(member_columns.integer(row, "weight")));
+			member.followers_min = std::max(0, static_cast<int>(member_columns.integer(row, "followers_min")));
+			member.followers_max =
+				std::max(member.followers_min, static_cast<int>(member_columns.integer(row, "followers_max")));
+			rule->second.members.push_back(member);
+		}
+
+		for (auto& [map_id, rule] : rules)
+		{
+			if (rule.members.empty())
+			{
+				m_report.fault("random spawn rule for map {} names no usable creature (skipped)", map_id);
+				continue;
+			}
+			m_random_spawns.push_back(std::move(rule));
+		}
+		// One order however the hash map iterates, so a boot's fills and a test's rolls repeat.
+		std::sort(m_random_spawns.begin(), m_random_spawns.end(),
+		          [](const random_spawn_rule& left, const random_spawn_rule& right) { return left.map_id < right.map_id; });
 	}
 
 	const creature_template* creature_service::template_of(int creature_id) const
@@ -138,11 +179,12 @@ namespace hb::server
 		return found != m_templates.end() ? &found->second : nullptr;
 	}
 
-	const std::vector<spawn_member>& creature_service::members(int spawn_id) const
+#ifdef DEF_CLAUDE_TESTING
+	void creature_service::self_test_define_random_spawn(random_spawn_rule rule)
 	{
-		static const std::vector<spawn_member> none;
-		const auto found = m_members.find(spawn_id);
-		return found != m_members.end() ? found->second : none;
+		std::erase_if(m_random_spawns, [&rule](const random_spawn_rule& held) { return held.map_id == rule.map_id; });
+		m_random_spawns.push_back(std::move(rule));
 	}
+#endif
 
 } // namespace hb::server

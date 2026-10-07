@@ -447,8 +447,6 @@ namespace hb::server
 		}
 		std::ranges::sort(changed, {}, &map_sky::map_id);
 		const bool clock_moved = m_saved_time01 != m_time01;
-		log::debug("sky: checkpoint writes {} of {} map(s){}", changed.size(), m_maps.size(),
-		           clock_moved ? " and the clock" : "");
 		if (changed.empty() && !clock_moved)
 		{
 			return std::nullopt;

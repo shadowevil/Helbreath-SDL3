@@ -92,6 +92,10 @@ namespace hb::client::spell_text
 			return lang::localized("spell.locked.insufficient_int");
 		case spell_lock::insufficient_spirit:
 			return lang::localized("spell.locked.insufficient_spirit");
+		case spell_lock::item_not_equipped:
+			return lang::localized("spell.locked.item_not_equipped");
+		case spell_lock::hands_not_free:
+			return lang::localized("spell.locked.hands_not_free");
 		case spell_lock::none:
 		default:
 			return {};
@@ -141,6 +145,22 @@ namespace hb::client::spell_text
 		std::string text = lang::localized("spell.tooltip.required_spirit");
 		lang::inject(text, "{n}", std::to_string(required_spirit));
 		return text;
+	}
+
+	std::string required_item_line(std::string_view item_name)
+	{
+		if (item_name.empty())
+		{
+			return {};
+		}
+		std::string text = lang::localized("spell.tooltip.required_item");
+		lang::inject(text, "{name}", item_name);
+		return text;
+	}
+
+	std::string requires_wand_line(bool requires_wand)
+	{
+		return requires_wand ? lang::localized("spell.tooltip.requires_wand") : std::string{};
 	}
 
 	std::string duration_text(int milliseconds)

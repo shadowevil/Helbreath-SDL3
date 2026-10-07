@@ -126,7 +126,7 @@ namespace hb::server
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
 		  m_shop_rates(config.shop),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
-		  m_max_players(config.max_players), m_sim_report_interval_seconds(config.sim_report_seconds),
+		  m_max_players(config.max_players),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
 	{
 		m_starting_map_id = m_maps.id_of(hb::shared::game::starting_map_name).value_or(no_map_id);
@@ -208,7 +208,6 @@ namespace hb::server
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
 		m_max_players = config.max_players;
-		m_sim_report_interval_seconds = config.sim_report_seconds;
 		bool radius_follows_config = true;
 #ifdef DEF_CLAUDE_TESTING
 		radius_follows_config = !m_activation_radius_overridden;
@@ -445,68 +444,6 @@ namespace hb::server
 		return response;
 	}
 
-	void world_runtime::log_sim_report()
-	{
-#ifdef DEF_CLAUDE_TESTING
-		// Once a report, on the live world: a tile-change site that forgot to sync the index shows up here.
-		if (!tiles_match_scan())
-		{
-			log::error("world: the tile index disagrees with a full scan of the players and creatures");
-		}
-#endif
-		const double mean_seconds =
-			m_report_sim_ticks != 0 ? m_report_sim_total_seconds / static_cast<double>(m_report_sim_ticks) : 0.0;
-		std::size_t players = 0;
-		for (const client_session& session : m_clients)
-		{
-			if (session.entered)
-			{
-				++players;
-			}
-		}
-		// Where the awake creatures are: one lookup per awake creature, once a report.
-		std::unordered_map<std::int64_t, std::size_t> awake_per_map;
-		for (const std::uint32_t id : m_activity.awake())
-		{
-			if (const npc* subject = find_npc(id))
-			{
-				++awake_per_map[subject->map_id];
-			}
-		}
-		std::int64_t busiest_map_id = 0;
-		std::size_t busiest_awake = 0;
-		for (const auto& [map_id, awake] : awake_per_map)
-		{
-			// the lower id wins a tie, so the line does not flicker between equals
-			if (awake > busiest_awake || (awake == busiest_awake && map_id < busiest_map_id))
-			{
-				busiest_map_id = map_id;
-				busiest_awake = awake;
-			}
-		}
-		// The awake figures are this instant's; the peak is the most on any tick the line covers (HB-0258).
-		// The creature AI's parts are totals over the window, in ms, each with its call count (HB-0265).
-		log::info("world: sim report - {} tick(s), mean {:.3f} ms, max {:.3f} ms; {} of {} creature(s) awake now "
-		          "(peak {} since the last report) on {} map(s), busiest map {} with {}; {} player(s); creature ai: "
-		          "target search {} call(s) {:.3f} ms, path search {} call(s) {:.3f} ms (max {:.3f} ms; {} node(s) "
-		          "expanded, most {}, {} at the node budget, {} toward an unreachable goal), occupancy {} call(s) "
-		          "{:.3f} ms, {} chase give-up(s)",
-		          m_report_sim_ticks, mean_seconds * units::milliseconds_per_second,
-		          m_report_sim_max_seconds * units::milliseconds_per_second, m_activity.awake().size(), m_npcs.size(),
-		          m_report_awake_peak, awake_per_map.size(), busiest_map_id, busiest_awake, players,
-		          m_report_ai.search_calls, m_report_ai.search_seconds * units::milliseconds_per_second,
-		          m_report_ai.path_calls, m_report_ai.path_seconds * units::milliseconds_per_second,
-		          m_report_ai.path_max_seconds * units::milliseconds_per_second, m_report_ai.path_nodes,
-		          m_report_ai.path_max_nodes, m_report_ai.path_budget_hits, m_report_ai.path_unreachable,
-		          m_report_ai.occupancy_calls, m_report_ai.occupancy_seconds * units::milliseconds_per_second,
-		          m_report_ai.chase_give_ups);
-		m_report_ai = creature_ai_cost{};
-		m_report_awake_peak = 0;
-		m_report_sim_ticks = 0;
-		m_report_sim_total_seconds = 0.0;
-		m_report_sim_max_seconds = 0.0;
-	}
-
 	int world_runtime::run(hb::shared::db::database& player, hb::shared::db::database& gamedata, double run_seconds)
 	{
 		// Before a socket opens: every mint and sale from here on numbers its own row (db_off_tick P3).
@@ -550,7 +487,11 @@ namespace hb::server
 		m_last_world_save_seconds = std::chrono::duration<double>(started.time_since_epoch()).count();
 		// and the cache sweep: the constructor's load is fresh, so the first sweep is one interval in
 		m_last_cache_sweep_seconds = m_last_world_save_seconds;
-		m_last_sim_report_seconds = m_last_world_save_seconds;
+		// HB-0390 (user, 2026-10-07): every map respawns, and every creature simulates, for the boot window.
+		open_boot_window(m_last_world_save_seconds);
+#ifdef DEF_CLAUDE_TESTING
+		m_last_tile_check_seconds = m_last_world_save_seconds;
+#endif
 		m_activity.start_cycle(m_last_world_save_seconds);
 		bool running = true;
 		while (running)
@@ -606,10 +547,7 @@ namespace hb::server
 				}
 				m_last_sim_seconds = now;
 				m_phase_sim_seconds = monotonic_seconds() - sim_started;
-				++m_report_sim_ticks;
-				m_report_sim_total_seconds += m_phase_sim_seconds;
-				m_report_sim_max_seconds = std::max(m_report_sim_max_seconds, m_phase_sim_seconds);
-				m_report_awake_peak = std::max(m_report_awake_peak, m_activity.awake().size());
+				note_boot_window_tick(now, m_phase_sim_seconds);
 			}
 
 			// The periodic whole-set sweep; the tick only enqueues it (the reader reads, the completion pushes).
@@ -684,11 +622,17 @@ namespace hb::server
 			step_creature_saves(now); // creatures go one map per step, only the ones awake since its last step
 			// A changed worldserver.json is swapped in here, between two ticks, never inside one.
 			poll_config_reload(now);
-			if (m_sim_report_interval_seconds > 0.0 && now - m_last_sim_report_seconds >= m_sim_report_interval_seconds)
+#ifdef DEF_CLAUDE_TESTING
+			// On the live world: a tile-change site that forgot to sync the index shows up here.
+			if (now - m_last_tile_check_seconds >= tile_index_check_interval_seconds)
 			{
-				log_sim_report();
-				m_last_sim_report_seconds = now;
+				if (!tiles_match_scan())
+				{
+					log::error("world: the tile index disagrees with a full scan of the players and creatures");
+				}
+				m_last_tile_check_seconds = now;
 			}
+#endif
 			const std::size_t expired = m_pending.sweep(now);
 			if (expired != 0)
 			{

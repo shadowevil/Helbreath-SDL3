@@ -4,7 +4,6 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <format>
 #include <span>
@@ -69,11 +68,6 @@ namespace hb::server
 			{
 				slot.reset();
 			}
-		}
-
-		[[nodiscard]] double seconds_since(std::chrono::steady_clock::time_point started)
-		{
-			return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 		}
 
 		// The fresh and the serving load report of one group; the fresh one is nullptr when nothing was built.
@@ -143,7 +137,8 @@ namespace hb::server
 			std::vector<table_read>{{"items", {}}, {"item_effects", {}}},
 			std::vector<table_read>{{"creatures", {}},
 		                            {"creature_spawns", {}},
-		                            {"creature_spawn_members", {}},
+		                            {"map_random_spawn_rules", {}},
+		                            {"map_random_spawn_members", {}},
 		                            {"maps", {"id", "internal_name"}}},
 			std::vector<table_read>{{"spells", {}},
 		                            {"spell_outcomes", {}},
@@ -163,15 +158,13 @@ namespace hb::server
 		return tables[content_group_index(group)];
 	}
 
-	std::optional<std::uint64_t> content_reload::fingerprint(hb::shared::db::database& world, content_group group,
-	                                                         std::size_t& statements)
+	std::optional<std::uint64_t> content_reload::fingerprint(hb::shared::db::database& world, content_group group)
 	{
 		std::uint64_t running = hb::shared::util::fnv1a_64_standard_offset_basis;
 		for (const table_read& source : tables_of(group))
 		{
 			// Key-ordered by the facade, so equal rows always hash alike.
 			const hb::shared::db::row_set rows = world.select_rows(std::string(source.table), source.columns, {});
-			++statements;
 			if (world.last_failure().kind != hb::shared::db::failure_kind::none)
 			{
 				return std::nullopt;
@@ -234,13 +227,12 @@ namespace hb::server
 	content_build content_reload::build(hb::shared::db::database& world, const content_fingerprints& serving)
 	{
 		content_build built;
-		const auto fingerprint_started = std::chrono::steady_clock::now();
 		bool every_read_answered = true;
 		for (const content_group group : all_content_groups)
 		{
 			// Hashed BEFORE the load: an edit landing in between leaves an old fingerprint on a new catalog, and
 			// the next check simply reloads it again.
-			const std::optional<std::uint64_t> current = fingerprint(world, group, built.statements);
+			const std::optional<std::uint64_t> current = fingerprint(world, group);
 			if (!current.has_value())
 			{
 				every_read_answered = false;
@@ -251,7 +243,6 @@ namespace hb::server
 			state.rows_moved = serving[content_group_index(group)] != current;
 			state.changed = state.rows_moved;
 		}
-		built.fingerprint_seconds = seconds_since(fingerprint_started);
 		if (!every_read_answered)
 		{
 			return built; // untrusted: nothing is loaded and nothing will be swapped
@@ -261,7 +252,6 @@ namespace hb::server
 		const bool spells_moved = built.groups[content_group_index(content_group::spells)].changed;
 		built.groups[content_group_index(content_group::spell_shops)].changed |= spells_moved;
 
-		const auto load_started = std::chrono::steady_clock::now();
 		for (const content_group group : all_content_groups)
 		{
 			content_build::group_state& state = built.groups[content_group_index(group)];
@@ -276,7 +266,6 @@ namespace hb::server
 			}
 			load_group(world, group, built);
 		}
-		built.load_seconds = seconds_since(load_started);
 		built.trusted = true;
 		return built;
 	}
@@ -375,7 +364,6 @@ namespace hb::server
 		}
 
 		// 1. THE SERVER FIRST: every changed catalog that may serve is swapped in, and its live copies refreshed.
-		const auto content_started = std::chrono::steady_clock::now();
 		std::vector<hb::shared::net::cache_resource> withheld;
 		for (const content_group group : all_content_groups)
 		{
@@ -414,10 +402,8 @@ namespace hb::server
 				hooks.swapped(group);
 			}
 		}
-		result.content_seconds = seconds_since(content_started);
 
 		// 2. THEN THE CLIENTS: a refused group's resources stay as they are, for the connected and the newcomer.
-		const auto cache_started = std::chrono::steady_clock::now();
 		const auto kept_back = [&withheld](const hb::shared::net::cache_service::rebuilt_resource& resource)
 		{ return std::find(withheld.begin(), withheld.end(), resource.resource) != withheld.end(); };
 		result.withheld = static_cast<std::size_t>(
@@ -433,7 +419,6 @@ namespace hb::server
 			}
 		}
 		result.pushed = updates.size();
-		result.cache_seconds = seconds_since(cache_started);
 		return result;
 	}
 

@@ -1,10 +1,15 @@
 #include "item_text.h"
 
+#include "content_cache.h"
 #include "lang.h"
 
+#include "shared/game/caster_gear.h" // is_on_cast_effect: which effects are a mana save
 #include "shared/game/item.h"
+#include "shared/game/localization.h"
+#include "shared/net/protocol.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -14,13 +19,17 @@ namespace hb::client::item_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-		// "On use", ...: a shared enum's label, so the client owns it like item.type.*; "" for none / unknown
-		std::string effect_trigger_label(int effect_type)
+		// "On Item Use", ...: a shared enum's label, so the client owns it like item.type.*; "" for none / unknown
+		std::string effect_trigger_label(int trigger)
 		{
-			switch (static_cast<hb::shared::game::effect_trigger>(effect_type))
+			switch (static_cast<hb::shared::game::effect_trigger>(trigger))
 			{
-			case hb::shared::game::effect_trigger::on_use:
-				return lang::localized("item.effect.trigger.on_use");
+			case hb::shared::game::effect_trigger::on_item_use:
+				return lang::localized("item.effect.trigger.on_item_use");
+			case hb::shared::game::effect_trigger::on_cast:
+				return lang::localized("item.effect.trigger.on_cast");
+			case hb::shared::game::effect_trigger::on_equipped_use:
+				return lang::localized("item.effect.trigger.on_equipped_use");
 			case hb::shared::game::effect_trigger::none:
 			default:
 				return {};
@@ -79,6 +88,8 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.bow");
 		case hb::shared::game::item_sub_type::arrow:
 			return lang::localized("item.subtype.arrow");
+		case hb::shared::game::item_sub_type::wand:
+			return lang::localized("item.subtype.wand");
 		case hb::shared::game::item_sub_type::none:
 		default:
 			return {};
@@ -144,26 +155,70 @@ namespace hb::client::item_text
 		}
 	}
 
-	std::string effect_use_line(int effect_type, std::string_view effect_name,
-	                            std::string_view localized_description, int value1, int value2)
+	std::string display_name(const content_cache& content, std::string_view internal_name, int item_id)
 	{
-		// the cached 'effect.<name>.description' template with {v1}/{v2} injected, else the RAW internal name
-		if (effect_name.empty())
+		namespace loc = hb::shared::game::localization;
+		std::string name = content.localization().resolve(loc::ns_item, internal_name, loc::field_name, internal_name);
+		const bool known_id = item_id > 0 && item_id <= std::numeric_limits<std::uint16_t>::max();
+		const hb::shared::net::item_cache_row* def =
+			known_id ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
+		if (def == nullptr || name.empty())
+		{
+			return name;
+		}
+		const int save = mana_save_pct(content, def->effect_ids);
+		const bool wand = def->item_sub_type == static_cast<std::uint16_t>(hb::shared::game::item_sub_type::wand);
+		if (!wand && save <= 0)
+		{
+			return name;
+		}
+		std::string text = lang::localized("item.name.with_mana_save");
+		lang::inject(text, "{name}", name);
+		lang::inject(text, "{n}", std::to_string(save));
+		return text;
+	}
+
+	int mana_save_pct(const content_cache& content, const effect_slots& effect_ids)
+	{
+		int total = 0;
+		for (const std::uint16_t id : effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				id != hb::shared::game::no_item_effect ? content.item_effect_of(id) : nullptr;
+			if (effect != nullptr && hb::shared::game::is_on_cast_effect(effect->kind, effect->trigger,
+			                                                             hb::shared::game::item_effect::mana_save))
+			{
+				total += std::max(0, effect->value_min);
+			}
+		}
+		return total;
+	}
+
+	bool effect_is_penalty(int kind)
+	{
+		switch (static_cast<hb::shared::game::item_effect>(kind))
+		{
+		case hb::shared::game::item_effect::magic_damage_penalty:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	std::string effect_line(const content_cache& content, const hb::shared::net::item_effect_cache_row& effect)
+	{
+		// the cached 'effect.<kind>.description' with its band injected, else the RAW kind key
+		namespace loc = hb::shared::game::localization;
+		const std::string_view key =
+			hb::shared::game::item_effect_key(static_cast<hb::shared::game::item_effect>(effect.kind));
+		if (key.empty())
 		{
 			return {};
 		}
-		std::string body;
-		if (!localized_description.empty())
-		{
-			body = std::string(localized_description);
-			lang::inject(body, "{v1}", std::to_string(value1));
-			lang::inject(body, "{v2}", std::to_string(value2));
-		}
-		else
-		{
-			body = std::string(effect_name);
-		}
-		const std::string trigger = effect_trigger_label(effect_type);
+		std::string body = content.localization().resolve(loc::ns_effect, key, loc::field_description, key);
+		lang::inject(body, "{value_min}", std::to_string(effect.value_min));
+		lang::inject(body, "{value_max}", std::to_string(effect.value_max));
+		const std::string trigger = effect_trigger_label(effect.trigger);
 		if (trigger.empty())
 		{
 			return body; // unknown/none trigger: show the description/name alone rather than ": body"

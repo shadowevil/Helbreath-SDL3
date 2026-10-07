@@ -58,15 +58,15 @@ namespace hb::shared::game
 		// set_sheet_frame_counts, whose real frame count it uses.
 		void set_attack_swing_seconds(double seconds)
 		{
-			if (seconds <= 0.0)
-			{
-				return;
-			}
-			// the swing is authored in ms-per-frame (units::milliseconds_per_second, shared by every kind)
-			action_timing& timing = m_timings[static_cast<std::size_t>(creature_action::attack)];
-			const int frames = std::max(1, static_cast<int>(timing.frames_per_direction));
-			timing.frame_period_ms =
-				std::max(1, static_cast<int>(seconds * units::milliseconds_per_second / frames + 0.5));
+			retime_action(creature_action::attack, seconds);
+		}
+
+		// Retime the walk so one full cycle - one tile's glide - lasts `seconds` (creatures.walk_ms, HB-0394), keeping
+		// the frame count: the slide and the leg cycle share this one clock. <= 0 keeps the default. The client calls it
+		// AFTER set_sheet_frame_counts, which re-keys from the default table and would undo it.
+		void set_walk_seconds(double seconds)
+		{
+			retime_action(creature_action::walk, seconds);
 		}
 
 		// Re-key this instance's timing to the art's REAL per-direction frame counts, keeping each action's authored
@@ -115,6 +115,10 @@ namespace hb::shared::game
 
 		// creatures have no separate run gait: run_action() defaults to walk_action()
 
+		// every step restarts the leg cycle at frame 0, as 1999 did for every motion (HB-0394): a step that lands
+		// mid-walk (a cadence shorter than the walk) starts its own cycle rather than continuing the last one
+		[[nodiscard]] bool restarts_walk_per_step() const override { return true; }
+
 		[[nodiscard]] bool can_start(std::uint8_t next) const override
 		{
 			static_cast<void>(next);
@@ -122,8 +126,24 @@ namespace hb::shared::game
 		}
 
 	private:
+		// One full cycle of `action` lasts `seconds` over its current frame count; <= 0 keeps the timing. Timing is
+		// authored in ms-per-frame (units::milliseconds_per_second, shared by every kind).
+		void retime_action(creature_action action, double seconds)
+		{
+			if (seconds <= 0.0)
+			{
+				return;
+			}
+			action_timing& timing = m_timings[static_cast<std::size_t>(action)];
+			const int frames = std::max(1, static_cast<int>(timing.frames_per_direction));
+			timing.frame_period_ms = std::max(
+				1, static_cast<int>(seconds * units::milliseconds_per_second / frames + round_to_nearest_ms));
+		}
+
 		// adding half the divisor before dividing rounds to nearest instead of down
 		static constexpr int round_half_divisor = 2;
+		// adding half a millisecond before truncating rounds a period to the nearest ms
+		static constexpr double round_to_nearest_ms = 0.5;
 
 		// per-INSTANCE timing: the default table, re-keyed by set_sheet_frame_counts() to this display_id's own sheets
 		std::array<action_timing, creature_action_count> m_timings = creature_action_timings;

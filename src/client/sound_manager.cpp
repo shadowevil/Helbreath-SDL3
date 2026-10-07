@@ -43,14 +43,14 @@ namespace hb::client
 		return (generation << handle_index_bits) | static_cast<voice_handle>(index + 1);
 	}
 
-	float sound_manager::positional_gain(double dist_tiles, double radius_tiles)
+	float sound_manager::positional_gain(double dist_tiles, double radius_tiles, double edge_db)
 	{
 		if (radius_tiles <= 0.0 || dist_tiles >= radius_tiles)
 		{
 			return 0.0f;
 		}
 		const double travelled = dist_tiles / radius_tiles; // 0 at the listener, 1 at the edge
-		return static_cast<float>(std::pow(10.0, -(edge_attenuation_db * travelled) / decibels_per_decade));
+		return static_cast<float>(std::pow(10.0, -(edge_db * travelled) / decibels_per_decade));
 	}
 
 	std::uint64_t sound_manager::now_milliseconds()
@@ -122,6 +122,8 @@ namespace hb::client
 			double world_y = 0.0;
 			sound_channel channel = sound_channel::effect;
 			float base_gain = 1.0f;            // the sound_def gain
+			double reach_tiles = 0.0;          // the sound_def reach_tiles (0 = the listener's radius)
+			double reach_edge_db = 0.0;        // dB down at that reach (resolved at start)
 			// the director fade over the mix (crossfade, duck): ramps toward fade_target; a 0 target releases
 			float fade = 1.0f;
 			float fade_target = 1.0f;
@@ -260,8 +262,6 @@ namespace hb::client
 				clips.emplace(relative_path, cached_clip{}); // negative-cache the failure
 				return nullptr;
 			}
-			log::info("sound loaded: {} ({} ch, {} Hz, {:.2f} s)", relative_path, clip.channels,
-			          clip.sample_rate, clip.seconds());
 			clip_bytes += clip.bytes();
 			const auto [inserted, unused] = clips.emplace(relative_path, cached_clip{std::move(clip), ++clip_clock, 0});
 			static_cast<void>(unused);
@@ -291,7 +291,6 @@ namespace hb::client
 				{
 					return; // everything left is playing; a later load trims again
 				}
-				log::debug("sound evicted: {}", oldest->first);
 				clip_bytes -= oldest->second.clip.bytes();
 				clips.erase(oldest);
 			}
@@ -401,8 +400,6 @@ namespace hb::client
 			const double seconds =
 				static_cast<double>(decoder->length_frames()) / static_cast<double>(decoder->sample_rate());
 			lengths[relative_path] = seconds;
-			log::debug("sound streaming: {} ({} ch, {} Hz, {:.2f} s)", relative_path, decoder->channels(),
-			           decoder->sample_rate(), seconds);
 			binding.decoder = std::move(decoder);
 			binding.stream = std::move(stream);
 			return true;
@@ -472,6 +469,19 @@ namespace hb::client
 		//-----------------------------------------------------------------------------
 
 		// effective volume + pan for a voice under the live settings, listener, and its stop fade
+		// The one-shot range rule: Chebyshev tiles from the listener inside the sound's own reach, else the view's.
+		[[nodiscard]] bool in_reach(const sound_catalog::sound_def& def, double world_x, double world_y) const
+		{
+			if (!def.positional || !has_listener)
+			{
+				return true;
+			}
+			const double tile_size = static_cast<double>(hb::shared::game::tile_pixels);
+			const double dist_tiles = std::max(std::abs(world_x - listener_x), std::abs(world_y - listener_y)) / tile_size;
+			const double reach = def.reach_tiles > 0.0f ? def.reach_tiles * audible_radius_margin : audible_radius_tiles;
+			return dist_tiles < reach;
+		}
+
 		void compute_voice_mix(const voice_slot& slot, float& out_volume, float& out_pan) const
 		{
 			float gain = volume_fraction(settings.master_volume) *
@@ -488,7 +498,9 @@ namespace hb::client
 				const double dx_tiles = (slot.world_x - listener_x) / tile_size;
 				const double dy_tiles = (slot.world_y - listener_y) / tile_size;
 				const double dist_tiles = std::max(std::abs(dx_tiles), std::abs(dy_tiles)); // Chebyshev, like 1999
-				gain *= positional_gain(dist_tiles, audible_radius_tiles);
+				gain *= slot.reach_tiles > 0.0
+				            ? positional_gain(dist_tiles, slot.reach_tiles * audible_radius_margin, slot.reach_edge_db)
+				            : positional_gain(dist_tiles, audible_radius_tiles, edge_attenuation_db);
 				pan = static_cast<float>(std::clamp(dx_tiles * pan_fraction_per_tile, -1.0, 1.0));
 			}
 			if (slot.stopping)
@@ -714,8 +726,6 @@ namespace hb::client
 				// at the cap, restart_oldest RELEASES the oldest copy (a fade would sound one past the cap)
 				if (live >= def.max_voices && cap_policy == voice_cap_policy::restart_oldest && oldest != nullptr)
 				{
-					log::debug("sound '{}' is at its cap of {} from source {} - restarting the oldest copy", def.id,
-					           def.max_voices, source);
 #ifdef DEF_CLAUDE_TESTING
 					journal_record(journal_channel::audio_sound, "sound_stop", [&](journal_fields& fields)
 					{
@@ -731,8 +741,6 @@ namespace hb::client
 				if (live >= def.max_voices)
 				{
 					// the SOURCE is named too, so my own dropped footsteps read apart from another's (0 = none)
-					log::debug("sound '{}' already has {} voice(s) from source {} (max {}) - not stacking another",
-					           def.id, live, source, def.max_voices);
 #ifdef DEF_CLAUDE_TESTING
 					record_sound_refused(def.id, source,
 					                     source == no_sound_source ? refused_per_sound_cap : refused_per_source_cap);
@@ -744,9 +752,7 @@ namespace hb::client
 			// out of range, a one-shot is skipped like the original's; a loop starts silent and fades up instead
 			if (positional && !looping)
 			{
-				const double tile_size = static_cast<double>(hb::shared::game::tile_pixels);
-				const double dist_tiles = std::max(std::abs(world_x - listener_x), std::abs(world_y - listener_y)) / tile_size;
-				if (dist_tiles >= audible_radius_tiles)
+				if (!in_reach(def, world_x, world_y))
 				{
 #ifdef DEF_CLAUDE_TESTING
 					fold_out_of_range(def.id, source);
@@ -799,6 +805,8 @@ namespace hb::client
 			slot.world_y = world_y;
 			slot.channel = def.channel;
 			slot.base_gain = def.gain;
+			slot.reach_tiles = def.reach_tiles;
+			slot.reach_edge_db = def.reach_edge_db > 0.0f ? def.reach_edge_db : reach_edge_attenuation_db;
 			slot.started_at_ms = now;
 			slot.id = def.id;
 			slot.source = source;
@@ -825,8 +833,6 @@ namespace hb::client
 				return -1;
 			}
 			last_trigger[def.id] = now;
-			log::debug("sound play: {} ({}){}", def.id, slot.looping ? "loop" : "one-shot",
-			           slot.positional ? " positional" : "");
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::audio_sound, "sound_play", [&](journal_fields& fields)
 			{
@@ -910,7 +916,6 @@ namespace hb::client
 				log::warning("music start failed for '{}'", def.id);
 				return;
 			}
-			log::info("music playing: {}", def.id);
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::audio_sound, "music_start", [&](journal_fields& fields)
 			{
@@ -1154,6 +1159,12 @@ namespace hb::client
 		return m_impl->clip_length(def->path, def->channel);
 	}
 
+	bool sound_manager::within_reach(std::string_view sound_id, double world_x, double world_y) const
+	{
+		const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
+		return def != nullptr && m_impl->in_reach(*def, world_x, world_y);
+	}
+
 	void sound_manager::preload(std::string_view sound_id)
 	{
 		const sound_catalog::sound_def* def = sound_catalog::get(sound_id);
@@ -1198,7 +1209,6 @@ namespace hb::client
 		}
 		slot->stopping = true;
 		slot->stop_fade_remaining = voice_stop_fade_seconds;
-		log::debug("sound stop: {} (fading out)", slot->id);
 #ifdef DEF_CLAUDE_TESTING
 		// the other half of sound_play, so a voice with a lifetime - a loop, a cut wind-up - can be seen to END
 		journal_record(journal_channel::audio_sound, "sound_stop", [&](journal_fields& fields)
@@ -1245,7 +1255,6 @@ namespace hb::client
 			m_impl->note_all_music_stops(music_stopped_muted);
 #endif
 			fade_out_music();
-			log::debug("music '{}' deferred until the music channel is audible", track_id);
 			return;
 		}
 		m_impl->start_music(*def);
@@ -1342,15 +1351,6 @@ namespace hb::client
 			m_impl->refresh_all(); // live: currently-playing voices adopt the new mix immediately
 		}
 		sync_music_to_settings();
-		log::debug("audio settings applied: master {}{}, ambiance {}{}, effect {}{}, music {}{}, ui {}{}",
-		           settings.master_volume, settings.master_muted ? " (muted)" : "",
-		           settings.volume(sound_channel::ambiance),
-		           settings.muted(sound_channel::ambiance) ? " (muted)" : "",
-		           settings.volume(sound_channel::effect),
-		           settings.muted(sound_channel::effect) ? " (muted)" : "",
-		           settings.volume(sound_channel::music),
-		           settings.muted(sound_channel::music) ? " (muted)" : "",
-		           settings.volume(sound_channel::ui), settings.muted(sound_channel::ui) ? " (muted)" : "");
 	}
 
 	bool sound_manager::device_ready() const

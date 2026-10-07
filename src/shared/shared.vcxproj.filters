@@ -149,6 +149,9 @@
     <ClInclude Include="game\player.h">
       <Filter>helbreath</Filter>
     </ClInclude>
+    <ClInclude Include="game\caster_gear.h">
+      <Filter>helbreath</Filter>
+    </ClInclude>
     <ClInclude Include="game\ranged_attack.h">
       <Filter>helbreath</Filter>
     </ClInclude>

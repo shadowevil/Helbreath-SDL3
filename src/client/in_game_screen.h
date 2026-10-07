@@ -35,6 +35,7 @@
 #include "weather.h"
 #include "world_connection.h"
 
+#include "shared/game/caster_gear.h" // casting_hands - the hand rule the book greys requires_wand spells by
 #include "shared/game/dialogue.h" // offering_kind (the talk-vs-shop offering click routing)
 #include "shared/game/gameobject.h" // gameobject_action / gameobject_dialog_kind (the object hover cursor + window)
 #include "shared/game/holiday.h"
@@ -61,6 +62,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -482,6 +484,9 @@ namespace hb::client
 		static constexpr double arrow_hit_height_fraction = 0.5;
 		// The arrow's flight sound, a character_sounds.json "misc" name.
 		static constexpr std::string_view arrow_flight_sound_name = "arrow_flight";
+		// What is left of the flight sound when its arrow lands fades out this fast, so it never rings on at the
+		// target (user, 2026-10-07).
+		static constexpr double arrow_flight_land_fade_seconds = 0.05;
 		// A predicted shot still unanswered this long past its release was refused; dropped so it never pairs with
 		// a later shot's attack_event (an answer that late looses at once either way).
 		static constexpr double predicted_shot_expiry_seconds = 1.0;
@@ -1459,6 +1464,9 @@ namespace hb::client
 		                        const remote_entity* target_remote);
 		// A spell hit's recoil sounds on 1999's frames (thud on 4, voice on 5); a new recoil drops the last one's.
 		void restart_recoil_sounds(const hb::shared::game::entity& target, bool target_is_creature, bool with_sounds);
+		// One frame of the target's own hit action, as this instance plays it: the recoil sounds' unit.
+		[[nodiscard]] static double recoil_frame_seconds(const hb::shared::game::entity& target,
+		                                                 bool target_is_creature);
 		// Counts the scheduled recoil sounds down and plays each on its frame. A target that has died or left the
 		// stream first is dropped unplayed: a kill sounds its dying voice, never the recoil's.
 		void update_recoil_sounds(double step_seconds);
@@ -2140,6 +2148,17 @@ namespace hb::client
 		// ONE BOOK ROW FROM ITS CACHE ROW - the single place a row is built, known or not, so an unknown row's
 		// tooltip quotes this character's scaled figures exactly as a known row's does.
 		[[nodiscard]] spell_book_entry make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const;
+		// Whether an item of this definition is worn now: a spell's required item gates its book row (HB-0388).
+		[[nodiscard]] bool wears_item(std::uint16_t item_id) const;
+		// The worn definitions and whether each is broken, sorted: an inventory snapshot compares them to re-judge the
+		// book (its item gate, hand rule and mana costs) only on a change.
+		[[nodiscard]] std::vector<std::pair<int, bool>> worn_gear() const;
+		// Broken = worn out (0 of a positive max): it still fills its hand but saves no mana.
+		[[nodiscard]] static bool is_broken(const panel_item& item);
+		// The worn, unbroken items' summed mana save, capped as the server caps it (caster_gear.h).
+		[[nodiscard]] int worn_mana_save_pct() const;
+		// What the worn items put in the hands, for a requires_wand spell's hand rule (caster_gear.h).
+		[[nodiscard]] hb::shared::game::casting_hands worn_hands() const;
 		// A learn answer, spoken: the event line from lang.json (one per result), and the learned sting on success.
 		void announce_spell_learn_result(std::uint16_t spell_id, hb::shared::game::spell_learn_result result);
 		std::uint32_t m_spell_shop_npc_guid = 0; // the teacher whose study is open (0 = not studying)
@@ -2473,6 +2492,8 @@ namespace hb::client
 			double angle_degrees = 0.0;  // clockwise from east, the way the art's head points
 			double flight_seconds = 0.0; // 0 = nothing drawn (an end was not streamed to us)
 			double elapsed = 0.0;
+			voice_handle flight_voice = invalid_voice_handle; // the flight sound, moved with the arrow
+			bool flight_sound_tried = false; // started once, the first frame the arrow is within its reach
 			// a ranged_impact that beat the arrow, held for its landing
 			bool impact_received = false;
 			std::uint8_t hit = 0; // attack_hit_*
@@ -2507,6 +2528,9 @@ namespace hb::client
 		// The bow is loosed `overshoot_seconds` into this `step_seconds` frame: the release sounds, and a straight
 		// flight to where the target stands now, its clock (and a critical's riding static) already that far in.
 		void release_arrow(arrow_shot& shot, double overshoot_seconds, double step_seconds);
+		// Starts a flying arrow's flight sound the first frame the arrow is within its reach of the listener, so an
+		// arrow shot from afar still whistles in, louder as it closes (user, 2026-10-07); one try per arrow.
+		void start_flight_sound_in_reach(arrow_shot& shot);
 		// The server applied a shot's hit: shown now if its arrow has landed (or none is drawn), else held for it.
 		void handle_ranged_impact(const hb::shared::net::ranged_impact& impact);
 		// A shot's hit, shown: impact sound and pain, the damage number and flinch, the evade word, a death.
@@ -2567,6 +2591,9 @@ namespace hb::client
 			std::uint32_t cast_id = 0;
 			// Set when the target evaded the blow: the label is the evade word and every observer sees it.
 			evade_source evade = evade_source::none;
+			// An arrow's strike already sounded: the target's voice follows its flinch by one recoil frame, so the
+			// two never land together and bury the strike (1999 spaced them a frame apart).
+			bool voice_after_flinch = false;
 		};
 		std::vector<pending_impact> m_pending_impacts;
 		// A resist or an immunity reads out as a word and does not stagger (spells.md 4.75).

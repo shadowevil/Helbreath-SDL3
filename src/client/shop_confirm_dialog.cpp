@@ -6,7 +6,8 @@
 #include "lang.h"
 #include "panel.h" // draw_outline (the price-box border)
 #include "screen.h" // screen_context
-#include "shop_dialog.h" // draw_shop_item_icon / gold_price / item_display_name
+#include "item_text.h"   // display_name
+#include "shop_dialog.h" // draw_shop_item_icon / gold_price
 #include "sprite.h"
 #include "ui_colors.h"
 
@@ -100,8 +101,9 @@ namespace hb::client
 		}
 		else if (!m_spec.item.name.empty())
 		{
-			label.draw_text_centered(target, item_display_name(ctx, m_spec.item), area.x, area.width, name_y,
-			                         name_color);
+			label.draw_text_centered(target,
+			                         item_text::display_name(ctx.content, m_spec.item.name, m_spec.item.item_id),
+			                         area.x, area.width, name_y, name_color);
 		}
 
 		// the price wrapped in a box (the gold coin + the amount), centred below the name

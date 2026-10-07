@@ -50,6 +50,12 @@ namespace hb::client::sound_catalog
 		bool loop = false;                    // looping bed (ambiance loops, music tracks)
 		bool positional = false;              // pans/attenuates by world distance (defaulted from the channel)
 		float pitch_jitter = 0.0f;            // random pitch spread per trigger, +/- this fraction (0 = off)
+		// > 0: heard out to this many tiles on its own curve, whatever the view (an arrow's far impact, its flight);
+		// 0 = the listener's audible radius, like every other positional sound
+		float reach_tiles = 0.0f;
+		// dB down at reach_tiles: small keeps a far sound clear, large makes a near one fall off fast (0 = the
+		// sound_manager default for a reach)
+		float reach_edge_db = 0.0f;
 	};
 
 	// The process-wide catalog the loader fills.

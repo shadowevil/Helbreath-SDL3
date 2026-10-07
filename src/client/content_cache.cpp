@@ -236,12 +236,19 @@ namespace hb::client
 			m_presets = net::parse_archetype_blob(presets->second.bytes);
 		}
 
-		// the item definitions, keyed by item id (the client resolves an owned/ground item from its item_id)
+		// the item definitions, keyed by item id (the client resolves an owned/ground item from its item_id), and the
+		// item effects their slots name, by effect id - one blob, so a slot never names an effect it lacks
 		m_items.clear();
+		m_item_effects.clear();
 		const auto items = m_blobs.find(net::cache_resource::items);
 		if (items != m_blobs.end())
 		{
-			for (net::item_cache_row& row : net::parse_items_blob(items->second.bytes))
+			net::item_catalog_cache catalog = net::parse_items_blob(items->second.bytes);
+			for (const net::item_effect_cache_row& effect : catalog.effects)
+			{
+				m_item_effects.emplace(effect.id, effect);
+			}
+			for (net::item_cache_row& row : catalog.items)
 			{
 				const std::uint16_t id = row.id;
 				m_items.emplace(id, std::move(row));
@@ -353,6 +360,12 @@ namespace hb::client
 	{
 		const auto found = m_items.find(item_id);
 		return found != m_items.end() ? &found->second : nullptr;
+	}
+
+	const hb::shared::net::item_effect_cache_row* content_cache::item_effect_of(std::uint16_t effect_id) const
+	{
+		const auto found = m_item_effects.find(effect_id);
+		return found != m_item_effects.end() ? &found->second : nullptr;
 	}
 
 	const hb::shared::net::creature_cache_row* content_cache::creature_of(std::uint16_t creature_id) const

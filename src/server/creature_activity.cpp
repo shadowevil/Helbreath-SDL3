@@ -1,6 +1,7 @@
 #include "creature_activity.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace hb::server
 {
@@ -16,7 +17,7 @@ namespace hb::server
 	bool creature_activity::may_sleep(const npc& subject, double now, double sleep_grace_seconds)
 	{
 		return subject.awake && !subject.is_summon() && is_settled(subject, now) &&
-		       now - subject.last_player_near_seconds >= sleep_grace_seconds;
+		       now >= subject.active_until_seconds && now - subject.last_player_near_seconds >= sleep_grace_seconds;
 	}
 
 	double creature_activity::step_interval_seconds(std::size_t map_count)
@@ -64,8 +65,8 @@ namespace hb::server
 
 	void creature_activity::list_changed(npc& subject)
 	{
-		// A summon has no row, so nothing of it is ever due a save.
-		if (subject.save_listed || subject.is_summon())
+		// A summon or a random spawn has no row, so nothing of it is ever due a save.
+		if (subject.save_listed || !subject.is_persisted())
 		{
 			return;
 		}
@@ -160,6 +161,21 @@ namespace hb::server
 			return false;
 		}
 		subject.last_player_near_seconds = now;
+		return join_awake(subject);
+	}
+
+	bool creature_activity::activate(npc& subject, double until)
+	{
+		if (subject.dead)
+		{
+			return false;
+		}
+		subject.active_until_seconds = std::max(subject.active_until_seconds, until);
+		return join_awake(subject);
+	}
+
+	bool creature_activity::join_awake(npc& subject)
+	{
 		if (subject.awake)
 		{
 			return false;
@@ -178,6 +194,23 @@ namespace hb::server
 		}
 		std::erase(m_awake, subject.entity.id());
 		subject.awake = false;
+	}
+
+	void creature_activity::put_to_sleep(const std::vector<npc*>& subjects)
+	{
+		std::unordered_set<std::uint32_t> leaving;
+		for (npc* subject : subjects)
+		{
+			if (subject->awake)
+			{
+				subject->awake = false;
+				leaving.insert(subject->entity.id());
+			}
+		}
+		if (!leaving.empty())
+		{
+			std::erase_if(m_awake, [&leaving](std::uint32_t id) { return leaving.contains(id); });
+		}
 	}
 
 	void creature_activity::start_cycle(double now)

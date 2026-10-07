@@ -649,7 +649,6 @@ namespace hb::client
 		hb::shared::net::facing_change_request request;
 		request.direction = direction;
 		m_connection.queue(request.serialize());
-		hb::log::debug("facing change requested: {}", static_cast<int>(direction));
 #ifdef DEF_CLAUDE_TESTING
 		journal_facing_requested(direction);
 #endif

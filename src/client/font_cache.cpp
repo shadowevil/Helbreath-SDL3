@@ -459,6 +459,10 @@ namespace hb::client
 		// the input is vector outlines, not an image, so the glyph count stands in for input megapixels
 		const face_source& source = source_for(baked_entry.face);
 		const std::size_t bytes = baked_entry.baked == nullptr ? 0 : baked_entry.baked->atlas_bytes();
+		if (elapsed_ms < costly_font_bake_ms && bytes < costly_font_atlas_bytes)
+		{
+			return; // a routine bake stays quiet
+		}
 		const float logical_px = from_hundredths(baked_entry.logical_hundredths);
 		const float device_px = from_hundredths(baked_entry.device_hundredths);
 		log::info("font atlas: {} {:.2f}px logical -> {:.2f}px device, {} KiB, {:.2f} ms ({}{})",

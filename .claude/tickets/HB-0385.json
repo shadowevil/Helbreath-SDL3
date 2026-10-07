@@ -1,0 +1,22 @@
+{
+  "id": "HB-0385",
+  "summary": "Bow is hidden behind the body when facing West",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-07T10:53:36Z",
+  "updated": "2026-10-07T10:56:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/player_renderer.h"
+    ],
+    "tickets": [
+      "HB-0375"
+    ]
+  },
+  "body": "User report, 2026-10-07 (with screenshot): facing West, the equipped bow is hidden by the body.\n\nCause: `src/client/player_renderer.h:99-100` `weapon_behind_by_facing` draws the main-hand weapon in the under-body pass at N, W and NW, ported from the 1999 `_cDrawingOrder = {0,1,0,0,0,0,0,1,1}` (`working/reference/original/Client/Game.cpp:19`). The 1999 client used the same table for every weapon, bows (weapon sprites 40-43) included, so this is faithful to the original, but a bow reads wrong when hidden.\n\nFix (client): give bows their own per-facing order, at least drawing the bow over the body at W, and check each of the 8 facings for idle, walk and `bow_attack` against a capture. Rule out a per-facing pivot problem in the bow art first.\n\n## Ruling (user, 2026-10-07)\n\n\"The original may not be the correct. Because if we notice, the bow is held on the left hand. The left hand is visible facing west. So the bow should be as well\"\n\nThe bow follows the LEFT hand, not the 1999 right-hand weapon table. It draws over the body wherever the left hand is visible (W included), and behind wherever the left hand is hidden. That is roughly the mirror of `weapon_behind_by_facing`: behind at N, E and NE instead of N, W and NW. Confirm all 8 facings against captures while idle, walking and shooting.\n"
+}

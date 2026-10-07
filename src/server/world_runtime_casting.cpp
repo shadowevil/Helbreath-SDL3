@@ -41,7 +41,6 @@ namespace hb::server
 			}
 			session.known_spells.push_back(spell_id);
 		}
-		log::info("spells: character {} knows {} spell(s)", session.character_id, session.known_spells.size());
 	}
 
 	int world_runtime::spell_success_chance(int intelligence)
@@ -49,6 +48,101 @@ namespace hb::server
 		// INT only adds: magic failure is not built, so a low INT must not pull mastery below certain.
 		const int int_bonus = std::max(0, (intelligence - spell_int_roll_floor) / spell_int_roll_divisor);
 		return std::clamp(spell_mastery_default + int_bonus, spell_success_min_pct, spell_success_max_pct);
+	}
+
+	bool world_runtime::wears_item(const std::vector<hb::shared::net::inventory_item>& inventory, int item_id)
+	{
+		for (const hb::shared::net::inventory_item& item : inventory)
+		{
+			if (item.location != location_equipped || static_cast<int>(item.item_id) != item_id)
+			{
+				continue;
+			}
+			if (item.max_durability > 0 && item.current_durability == 0)
+			{
+				continue; // a broken piece is not worn for any rule (player_defense)
+			}
+			return true;
+		}
+		return false;
+	}
+
+	bool world_runtime::spell_item_gate_open(const spell_definition& spell,
+	                                         const std::vector<hb::shared::net::inventory_item>& inventory)
+	{
+		return !spell.required_item_id.has_value() || wears_item(inventory, *spell.required_item_id);
+	}
+
+	bool world_runtime::spell_hands_gate_open(const spell_definition& spell,
+	                                          const std::vector<hb::shared::net::inventory_item>& inventory,
+	                                          const item_service& items)
+	{
+		if (!spell.requires_wand)
+		{
+			return true;
+		}
+		hb::shared::game::casting_hands hands;
+		for (const hb::shared::net::inventory_item& item : inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			// Broken or not, a worn item fills its hand.
+			if (const item_definition* def = items.definition_of(static_cast<int>(item.item_id)))
+			{
+				hands = hb::shared::game::add_worn_to_hands(hands, def->equip_position, def->item_sub_type);
+			}
+		}
+		return hb::shared::game::hands_free_to_cast(hands);
+	}
+
+	world_runtime::worn_cast_gear world_runtime::worn_cast_gear_of(
+		const std::vector<hb::shared::net::inventory_item>& inventory, const item_service& items)
+	{
+		namespace game = hb::shared::game;
+		worn_cast_gear gear;
+		for (const hb::shared::net::inventory_item& item : inventory)
+		{
+			if (item.location != location_equipped || (item.max_durability > 0 && item.current_durability == 0))
+			{
+				continue; // a bag copy or a broken piece gives nothing (the rule player_defense states)
+			}
+			const item_definition* def = items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			for (const int effect_id : def->effect_ids)
+			{
+				const effect_definition* effect = items.effect_of(effect_id);
+				if (effect == nullptr)
+				{
+					continue;
+				}
+				if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::mana_save))
+				{
+					gear.mana_save_pct = game::add_mana_save_pct(gear.mana_save_pct, effect->value_min);
+				}
+				else if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::magic_damage_bonus))
+				{
+					gear.magic_damage_factor = fold_damage_output_factor(
+						gear.magic_damage_factor, game::magic_damage_bonus_factor(effect->value_min));
+				}
+				else if (game::is_on_cast_effect(effect->kind, effect->trigger, game::item_effect::magic_damage_penalty))
+				{
+					gear.magic_damage_factor = fold_damage_output_factor(
+						gear.magic_damage_factor, game::magic_damage_penalty_factor(effect->value_min));
+				}
+			}
+		}
+		return gear;
+	}
+
+	int world_runtime::cast_mana_cost(const client_session& session, const spell_definition& spell) const
+	{
+		return hb::shared::game::mana_cost_after_save(spell.mana_cost,
+		                                              worn_cast_gear_of(session.inventory, m_items).mana_save_pct);
 	}
 
 	bool world_runtime::knows_spell(const client_session& session, int spell_id) const
@@ -160,8 +254,26 @@ namespace hb::server
 			return;
 		}
 
-		// 5. mana: checked here, spent at resolution.
-		if (session.current_mp < spell->mana_cost)
+		// 4b. The hand rule (HB-0388; 1999 Game.cpp:17586): free hands or a wand, refused before any cost.
+		if (!spell_hands_gate_open(*spell, session.inventory, m_items))
+		{
+			log::debug("cast refused: player {} holds something other than a wand - '{}' needs free hands",
+			           session.entity.id(), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::hands_not_free);
+			return;
+		}
+
+		// 4c. The item gate (HB-0388): a spell naming an item arms only while it is worn, refused before any cost.
+		if (!spell_item_gate_open(*spell, session.inventory))
+		{
+			log::debug("cast refused: player {} does not wear item {} that '{}' requires", session.entity.id(),
+			           spell->required_item_id.value_or(0), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::item_required);
+			return;
+		}
+
+		// 5. mana, less the worn mana save: checked here, spent at resolution.
+		if (session.current_mp < cast_mana_cost(session, *spell))
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
 			return;
@@ -201,8 +313,6 @@ namespace hb::server
 		// Authoritative: observers pace the rune circle to this, never a client constant.
 		begin.cast_ms = static_cast<std::uint16_t>(std::clamp(spell->cast_ms, 0, wire_u16_max));
 		broadcast_to_observers_of(session.entity.id(), begin.serialize(), true);
-		log::debug("cast armed: player {} wound up '{}' ({} ms) - holds until cast or cancelled",
-		           session.entity.id(), spell->spell_name, spell->cast_ms);
 	}
 
 	// --- spell diagnostics: enum names for log lines only, kept here so nothing on the wire depends on them ---
@@ -380,6 +490,23 @@ namespace hb::server
 			log::debug("release refused: player {} is silenced by a status - '{}' held armed, nothing spent",
 			           session.entity.id(), spell->spell_name);
 			send_action_notice(session, hb::shared::net::notice_code::status_forbids);
+			return;
+		}
+
+		// 5c. The two gear gates re-asked (HB-0388): the hands may have changed since the arm. Each refuses the click
+		//     and holds the arm, as the silence does; nothing is spent.
+		if (!spell_hands_gate_open(*spell, session.inventory, m_items))
+		{
+			log::debug("release refused: player {} holds something other than a wand - '{}' held armed",
+			           session.entity.id(), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::hands_not_free);
+			return;
+		}
+		if (!spell_item_gate_open(*spell, session.inventory))
+		{
+			log::debug("release refused: player {} no longer wears item {} that '{}' requires - held armed",
+			           session.entity.id(), spell->required_item_id.value_or(0), spell->spell_name);
+			send_action_notice(session, hb::shared::net::notice_code::item_required);
 			return;
 		}
 
@@ -579,8 +706,6 @@ namespace hb::server
 		const int success_chance = spell_success_chance(session.stats.intelligence);
 		if (m_roll.range(1, spell_success_max_pct) > success_chance)
 		{
-			log::debug("cast fizzled: player {} lost '{}' on the success roll (chance {}%)",
-			           session.entity.id(), spell->spell_name, success_chance);
 			cancel_cast(session, hb::shared::net::notice_code::cast_failed, now);
 			return;
 		}
@@ -599,12 +724,6 @@ namespace hb::server
 			session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
 				aim_x - session.entity.tile_x(), aim_y - session.entity.tile_y())));
 		}
-		log::debug("cast released: player {} aimed '{}' at ({}, {}) via {}, resolving in {} ms",
-		           session.entity.id(), spell->spell_name, aim_x, aim_y,
-		           aimed_entity_id != 0 ? std::format("entity {}", aimed_entity_id)
-		                                : std::format("the sent tile ({}, {})", static_cast<int>(request.tile_x),
-		                                              static_cast<int>(request.tile_y)),
-		           static_cast<int>(std::max(0.0, session.cast_resolve_seconds - now) * units::milliseconds_per_second));
 	}
 
 	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&,
@@ -674,6 +793,22 @@ namespace hb::server
 			{
 				// the catalog changed under a live wind-up (a cache force-push after a content edit)
 				cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
+				continue;
+			}
+			// The gear gates' last ask (HB-0388), where the mana is paid: a change of hands after the release ends the
+			// cast unpaid rather than letting it resolve without its gear.
+			if (!spell_hands_gate_open(*spell, session.inventory, m_items))
+			{
+				log::debug("cast cancelled: player {} took up something other than a wand before '{}' resolved",
+				           session.entity.id(), spell->spell_name);
+				cancel_cast(session, hb::shared::net::notice_code::hands_not_free, now);
+				continue;
+			}
+			if (!spell_item_gate_open(*spell, session.inventory))
+			{
+				log::debug("cast cancelled: player {} let go of item {} before '{}' resolved", session.entity.id(),
+				           spell->required_item_id.value_or(0), spell->spell_name);
+				cancel_cast(session, hb::shared::net::notice_code::item_required, now);
 				continue;
 			}
 			session.cast_armed = false;

@@ -153,7 +153,6 @@ namespace hb::client
 			m_font_scale = m_scale;
 			static_cast<void>(m_context.fonts.drop(font_face::emoji, emoji_store::emoji_face_height,
 			                                       leaving));
-			hb::log::debug("chat: re-resolved the block's atlases at scale {:.2f}", m_scale);
 		}
 	}
 
@@ -419,10 +418,6 @@ namespace hb::client
 		{
 			m_log_height = std::clamp(saved.chat_log_height, chat_log_min_height, chat_log_max_height);
 		}
-		if (m_log_width != chat_log_default_width || m_log_height != chat_log_default_height)
-		{
-			hb::log::debug("chat: log restored at {}x{} logical", m_log_width, m_log_height);
-		}
 	}
 
 	void chat_overlay::apply_log_size(int width, int height, int ui_width)
@@ -449,7 +444,6 @@ namespace hb::client
 		{
 			m_context.persist_game_settings();
 		}
-		hb::log::debug("chat: stored the log size {}x{} logical", m_log_width, m_log_height);
 	}
 
 	void chat_overlay::note_resize(std::string_view reason) const
@@ -894,8 +888,6 @@ namespace hb::client
 		{
 			m_on_send(channel, payload);
 		}
-		hb::log::debug("chat: sent {} bytes on the {} channel", payload.size(),
-		               channel_name(channel));
 		m_cooldown_seconds = chat_send_cooldown_seconds;
 		close_input(); // the line renders when the server's broadcast arrives - never echoed locally
 	}

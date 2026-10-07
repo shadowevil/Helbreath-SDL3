@@ -173,7 +173,6 @@ namespace hb::client
 			oldest->sheet = decoded_tile_sheet{};
 			oldest->state = sheet_state::idle;
 		}
-		hb::log::debug("tile sheet cache: {} KB decoded", m_resident_bytes / bytes_per_kilobyte);
 	}
 
 } // namespace hb::client

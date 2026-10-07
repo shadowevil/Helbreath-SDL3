@@ -410,13 +410,6 @@ namespace hb::client
 		m_last_strike_x = strike_x;
 		m_last_strike_y = strike_y;
 		m_has_last_strike = true;
-#ifdef DEF_CLAUDE_TESTING
-		// a dozen strikes should print a dozen different spots, none of them the view centre
-		hb::log::debug("lightning strike at ({:.0f}, {:.0f}) - {} candidate(s), view centre ({:.0f}, "
-		               "{:.0f}), offset {:.0f} px",
-		               strike_x, strike_y, candidates.size(), view_center_x, view_center_y,
-		               std::hypot(strike_x - view_center_x, strike_y - view_center_y));
-#endif
 		build_strike_path();
 	}
 

@@ -137,11 +137,7 @@ namespace hb::client
 			// the local clock's drift from a re-stated value (a refresh is reported apart); includes one-way latency
 			if (before != nullptr && before->ceiling_seconds > 0.0)
 			{
-				const double drift_ms = (before->remaining_seconds - fresh_seconds) * units::milliseconds_per_second;
 				const bool refreshed = fresh_seconds > before->remaining_seconds + drift_refresh_threshold_seconds;
-				log::debug("status clock: id {} aged {:.3f}s server {:.3f}s {} {:.1f} ms", live.status_effect_id,
-				           before->remaining_seconds, fresh_seconds, refreshed ? "refreshed by" : "drift",
-				           refreshed ? -drift_ms : drift_ms);
 				if (refreshed)
 				{
 					journal_status("status_refreshed", made, fresh_seconds);
@@ -165,13 +161,6 @@ namespace hb::client
 			// read the deadline here: update() ran before the network pump, so the cached value is a frame stale
 			const double left_on_our_clock = std::chrono::duration<double>(past.expires_at - received_at).count();
 			journal_status("status_ended", past, past.ceiling_seconds > 0.0 ? left_on_our_clock : 0.0);
-			if (past.ceiling_seconds > 0.0)
-			{
-				log::debug("status clock: id {} retired by server with {:.1f} ms still on the local clock "
-				           "(over a {:.1f}s life)",
-				           past.entry.status_effect_id, left_on_our_clock * units::milliseconds_per_second,
-				           past.ceiling_seconds);
-			}
 		}
 #endif
 

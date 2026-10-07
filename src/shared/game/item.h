@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace hb::shared::game
 {
@@ -70,6 +74,7 @@ namespace hb::shared::game
 		hat = 9,      // headgear (wizard hat, ...; armor, head slot)
 		bow = 10,     // ranged weapon that consumes ammunition (weapon, two-hand slot)
 		arrow = 11,   // bow ammunition (ammunition)
+		wand = 12,    // a caster's weapon: swings like a light melee weapon, saves mana (weapon, right-hand slot)
 		// sword, axe, plate, ... added as items need them
 	};
 
@@ -106,20 +111,68 @@ namespace hb::shared::game
 		storage = 2,
 	};
 
-	// What CAUSES an item's effect to fire (items.effect_type), kept on the item since one effect may fire
-	// differently per item; none = no active effect.
+	// WHEN a configured item effect fires (item_effects.trigger_type); none = never (an unused row).
 	enum class effect_trigger : std::uint8_t
 	{
 		none = 0,
-		on_use = 1, // double-click / explicit activation (a potion drunk, a scroll read)
+		on_item_use = 1,     // using the item from the bag (a potion drunk, a scroll read)
+		on_cast = 2,         // each spell the wearer casts while the item is EQUIPPED (a wand's mana save, its bonus)
+		on_equipped_use = 3, // using the item while it is EQUIPPED; no item carries one and no use path reads it yet
 	};
 
-	// WHICH effect an item runs (items.effect_id, the item_effects catalog id), STABLE; 0 = no effect.
+	// WHAT a configured item effect does (item_effects.kind), STABLE; 0 = nothing. Not the item_effects row id: a row
+	// is one configured effect (a kind, a trigger and a value band), and many rows may share a kind.
 	enum class item_effect : std::uint8_t
 	{
 		none = 0,
-		heal = 1,           // restore HP by a rolled amount in [effect_value1, effect_value2]
-		satiate_hunger = 2, // restore hunger by a rolled PERCENT in [effect_value1, effect_value2] of max hunger
+		heal = 1,               // on_item_use: restore HP by a rolled amount in [value_min, value_max]
+		satiate_hunger = 2,     // on_item_use: restore hunger by a rolled PERCENT in [value_min, value_max] of max
+		magic_damage_bonus = 3, // on_cast: the wearer's spell damage gains value_min percent (15 = x1.15)
+		mana_save = 4,          // on_cast: the wearer's spells cost value_min percent less (caster_gear.h)
+		magic_damage_penalty = 5, // on_cast: the wearer's spell damage loses value_min percent (10 = x0.90)
 	};
+
+	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
+	inline constexpr std::size_t item_effect_slot_count = 4;
+	inline constexpr int no_item_effect = 0;
+
+	// Every kind that does something, for the reverse lookup below; append with the enum.
+	inline constexpr std::array item_effect_kinds = {
+		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
+		item_effect::magic_damage_penalty};
+
+	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
+	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
+	{
+		switch (kind)
+		{
+		case item_effect::heal:
+			return "heal";
+		case item_effect::satiate_hunger:
+			return "satiate_hunger";
+		case item_effect::magic_damage_bonus:
+			return "magic_damage_bonus";
+		case item_effect::mana_save:
+			return "mana_save";
+		case item_effect::magic_damage_penalty:
+			return "magic_damage_penalty";
+		case item_effect::none:
+			break;
+		}
+		return {};
+	}
+
+	// The kind a localization key segment names (item_effect_key's inverse); nullopt for none.
+	[[nodiscard]] constexpr std::optional<item_effect> item_effect_of_key(std::string_view key)
+	{
+		for (const item_effect kind : item_effect_kinds)
+		{
+			if (item_effect_key(kind) == key)
+			{
+				return kind;
+			}
+		}
+		return std::nullopt;
+	}
 
 } // namespace hb::shared::game

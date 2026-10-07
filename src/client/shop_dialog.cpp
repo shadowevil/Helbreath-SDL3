@@ -104,14 +104,6 @@ namespace hb::client
 
 	// --------------------------------------------------------------- shared helpers
 
-	std::string item_display_name(screen_context& ctx, const panel_item& item)
-	{
-		// un-localized server content falls back to the raw internal name, so it stays visibly raw (the
-		// project-wide interim rule) - the exact resolve the item tooltip performs
-		namespace loc = hb::shared::game::localization;
-		return ctx.content.localization().resolve(loc::ns_item, item.name, loc::field_name, item.name);
-	}
-
 	void draw_shop_item_icon(renderer& target, screen_context& ctx, const rect& area, const panel_item& item,
 	                         int wearer_sex)
 	{
@@ -637,8 +629,8 @@ namespace hb::client
 		// the name (localized like the tooltip, ellipsised so it never runs under the price) + the
 		// "type - sub-type" line a few px below it
 		const int name_right = price_w > 0 ? price_x - name_price_gap : card.x + card.width - card_pad;
-		const std::string name =
-			truncate_ellipsis(name_font, item_display_name(ctx, item), std::max(0, name_right - text_x));
+		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name, item.item_id),
+		                                           std::max(0, name_right - text_x));
 		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
 		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
 		{
@@ -808,8 +800,9 @@ namespace hb::client
 			                         box.width - 2 * repair_icon_inset, box.height - 2 * repair_icon_inset},
 			                    m_repair_item, m_wearer_sex);
 			int y = box.y + box.height + repair_name_gap;
-			ctx.dialog_font_bold.draw_text_centered(target, item_display_name(ctx, m_repair_item), area.x,
-			                                        area.width, y, name_color);
+			ctx.dialog_font_bold.draw_text_centered(
+				target, item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id), area.x,
+				area.width, y, name_color);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
 			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
@@ -1122,7 +1115,9 @@ namespace hb::client
 			const bool filled = m_repair_item.guid != 0;
 			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
-			           filled ? item_display_name(ctx, m_repair_item) : std::string{}, m_repair_box, filled);
+			           filled ? item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id)
+			                  : std::string{},
+			           m_repair_box, filled);
 			const rect footer = agent_footer_rect(ctx);
 			if (footer.height > 0)
 			{

@@ -8,6 +8,7 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,9 +23,8 @@ namespace hb::server
 		m_effects.clear();
 		m_report = load_report{};
 
-		// item + effect DEFINITIONS keyed by their own ids. Also index each by its internal NAME, since the
+		// item + effect DEFINITIONS keyed by their own ids. Items are indexed by internal NAME after the read, since the
 		// unified localization table is keyed by a namespaced name ('item.<name>' / 'effect.<name>'), not by id.
-		std::unordered_map<std::string, int> item_by_name;
 		const hb::shared::db::row_set items_rows = m_report.read(world, "items", {}, {});
 		const named_columns items_columns(items_rows);
 		for (const hb::shared::db::row_set::row_view row : items_rows)
@@ -54,19 +54,18 @@ namespace hb::server
 				             def.item_type, def.defense);
 				def.defense = 0;
 			}
-			def.effect_id = static_cast<int>(items_columns.integer(row, "effect_id"));
-			def.effect_value1 = static_cast<int>(items_columns.integer(row, "effect_value1"));
-			def.effect_value2 = static_cast<int>(items_columns.integer(row, "effect_value2"));
-			def.effect_type = static_cast<int>(items_columns.integer(row, "effect_type"));
+			for (std::size_t slot = 0; slot < def.effect_ids.size(); ++slot)
+			{
+				def.effect_ids[slot] = static_cast<int>(items_columns.integer(row, effect_slot_columns[slot]));
+			}
 			def.max_usage = static_cast<int>(items_columns.integer(row, "max_usage"));
 			def.sell_price = static_cast<int>(items_columns.integer(row, "sell_price"));
 			def.buy_price = static_cast<int>(items_columns.integer(row, "buy_price"));
 			def.max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
-			item_by_name.emplace(def.item_name, def.id);
 			m_definitions.emplace(def.id, std::move(def));
 		}
+		const items_by_name item_ids_by_name = index_by_name(m_definitions);
 
-		std::unordered_map<std::string, int> effect_by_name;
 		const hb::shared::db::row_set item_effects_rows = m_report.read(world, "item_effects", {}, {});
 		const named_columns item_effects_columns(item_effects_rows);
 		for (const hb::shared::db::row_set::row_view row : item_effects_rows)
@@ -74,8 +73,17 @@ namespace hb::server
 			effect_definition eff;
 			eff.id = static_cast<int>(item_effects_columns.integer(row, "id"));
 			eff.effect_name = item_effects_columns.text(row, "effect_name");
+			eff.kind = static_cast<int>(item_effects_columns.integer(row, "kind"));
+			eff.trigger = static_cast<int>(item_effects_columns.integer(row, "trigger_type"));
+			eff.value_min = static_cast<int>(item_effects_columns.integer(row, "value_min"));
+			eff.value_max = static_cast<int>(item_effects_columns.integer(row, "value_max"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
-			effect_by_name.emplace(eff.effect_name, eff.id);
+			if (eff.value_max < eff.value_min)
+			{
+				m_report.fault("items: effect '{}' (id {}) has value_max {} below value_min {} - read as the fixed {}",
+				               eff.effect_name, eff.id, eff.value_max, eff.value_min, eff.value_min);
+				eff.value_max = eff.value_min;
+			}
 			m_effects.emplace(eff.id, std::move(eff));
 		}
 
@@ -104,36 +112,33 @@ namespace hb::server
 
 			if (identifier == loc::ns_item)
 			{
-				const auto id = item_by_name.find(entity);
-				if (id == item_by_name.end())
+				const std::size_t bound = bind_item_text(m_definitions, item_ids_by_name, entity, field, locale, text);
+				if (bound == 0 && !item_ids_by_name.contains(entity))
 				{
 					log::warning("localization: no item definition for '{}' (skipped)", key);
 					continue;
 				}
-				item_definition& def = m_definitions.at(id->second);
-				if (field == loc::field_name)
-				{
-					def.names.emplace(std::move(locale), std::move(text));
-					++item_strings;
-				}
-				else if (field == loc::field_description)
-				{
-					def.descriptions.emplace(std::move(locale), std::move(text));
-					++item_strings;
-				}
+				item_strings += bound > 0 ? 1 : 0; // one string, however many items share its name
 			}
 			else if (identifier == loc::ns_effect)
 			{
-				const auto id = effect_by_name.find(entity);
-				if (id == effect_by_name.end())
+				// Effect text is keyed by KIND (HB-0388), so it binds to every configured row of that kind.
+				const std::optional<game::item_effect> kind = game::item_effect_of_key(entity);
+				if (!kind.has_value())
 				{
-					log::warning("localization: no effect definition for '{}' (skipped)", key);
+					log::warning("localization: no effect kind for '{}' (skipped)", key);
 					continue;
 				}
 				// effects carry only a description template today; a stray field is simply ignored
 				if (field == loc::field_description)
 				{
-					m_effects.at(id->second).descriptions.emplace(std::move(locale), std::move(text));
+					for (auto& [effect_id, effect] : m_effects)
+					{
+						if (effect.kind == static_cast<int>(*kind))
+						{
+							effect.descriptions.emplace(locale, text);
+						}
+					}
 					++effect_strings;
 				}
 			}
@@ -143,8 +148,8 @@ namespace hb::server
 		const std::vector<unresolved_effect> unresolved = unresolved_effects(m_definitions, m_effects);
 		for (const unresolved_effect& fault : unresolved)
 		{
-			m_report.fault("items: item '{}' (id {}) names effect_id {}, which is neither 0 (no effect) nor an "
-			             "item_effects row - it has no cooldown and no description template",
+			m_report.fault("items: item '{}' (id {}) names effect {} in a slot, which is neither 0 (empty) nor an "
+			             "item_effects row - the slot does nothing",
 			             m_definitions.at(fault.item_id).item_name, fault.item_id, fault.effect_id);
 		}
 
@@ -154,6 +159,60 @@ namespace hb::server
 		return true;
 	}
 
+	const effect_definition* item_service::effect_fired_on(const item_definition& item,
+	                                                       hb::shared::game::effect_trigger trigger) const
+	{
+		for (const int effect_id : item.effect_ids)
+		{
+			const effect_definition* effect = effect_of(effect_id);
+			if (effect != nullptr && effect->trigger == static_cast<int>(trigger) &&
+			    effect->kind != static_cast<int>(hb::shared::game::item_effect::none))
+			{
+				return effect;
+			}
+		}
+		return nullptr;
+	}
+
+	item_service::items_by_name item_service::index_by_name(const std::unordered_map<int, item_definition>& definitions)
+	{
+		items_by_name index;
+		for (const auto& [item_id, definition] : definitions)
+		{
+			index[definition.item_name].push_back(item_id);
+		}
+		return index;
+	}
+
+	std::size_t item_service::bind_item_text(std::unordered_map<int, item_definition>& definitions,
+	                                         const items_by_name& index, const std::string& item_name,
+	                                         std::string_view field, const std::string& locale, const std::string& text)
+	{
+		namespace loc = hb::shared::game::localization;
+		const auto ids = index.find(item_name);
+		if (ids == index.end())
+		{
+			return 0;
+		}
+		// A family of items may share one name (HB-0388: the wands differ by stats, not text), so every one is bound.
+		std::size_t bound = 0;
+		for (const int item_id : ids->second)
+		{
+			item_definition& definition = definitions.at(item_id);
+			if (field == loc::field_name)
+			{
+				definition.names.emplace(locale, text);
+				++bound;
+			}
+			else if (field == loc::field_description)
+			{
+				definition.descriptions.emplace(locale, text);
+				++bound;
+			}
+		}
+		return bound;
+	}
+
 	std::vector<unresolved_effect> item_service::unresolved_effects(
 		const std::unordered_map<int, item_definition>& definitions,
 		const std::unordered_map<int, effect_definition>& effects)
@@ -161,13 +220,15 @@ namespace hb::server
 		std::vector<unresolved_effect> faults;
 		for (const auto& [item_id, definition] : definitions)
 		{
-			const bool no_effect = definition.effect_id == static_cast<int>(hb::shared::game::item_effect::none);
-			if (!no_effect && !effects.contains(definition.effect_id))
+			for (const int effect_id : definition.effect_ids)
 			{
-				faults.push_back(unresolved_effect{item_id, definition.effect_id});
+				if (effect_id != hb::shared::game::no_item_effect && !effects.contains(effect_id))
+				{
+					faults.push_back(unresolved_effect{item_id, effect_id});
+				}
 			}
 		}
-		std::ranges::sort(faults, {}, &unresolved_effect::item_id);
+		std::ranges::stable_sort(faults, {}, &unresolved_effect::item_id);
 		return faults;
 	}
 
@@ -193,11 +254,12 @@ namespace hb::server
 		constexpr int second_item = 20;
 		constexpr int third_item = 30;
 		constexpr int fourth_item = 40;
+		constexpr std::size_t second_slot = 1;
 		const auto item_with = [](int id, int effect_id)
 		{
 			item_definition definition;
 			definition.id = id;
-			definition.effect_id = effect_id;
+			definition.effect_ids.front() = effect_id;
 			return definition;
 		};
 		std::unordered_map<int, item_definition> definitions;
@@ -206,10 +268,20 @@ namespace hb::server
 		definitions.emplace(second_item, item_with(second_item, known_effect));
 		definitions.emplace(first_item, item_with(first_item, 0));
 		std::unordered_map<int, effect_definition> effects;
-		effects.emplace(known_effect, effect_definition{known_effect, "heal", 0, {}});
+		effect_definition heal_row;
+		heal_row.id = known_effect;
+		heal_row.effect_name = "small_heal";
+		effects.emplace(known_effect, heal_row);
 
 		const std::vector<unresolved_effect> faults = unresolved_effects(definitions, effects);
 		hb::shared::util::self_test_checks check;
+		// HB-0388: every slot is checked, not only the first.
+		std::unordered_map<int, item_definition> second_slot_fault = definitions;
+		second_slot_fault.at(second_item).effect_ids[second_slot] = unknown_effect;
+		const std::vector<unresolved_effect> slot_faults = unresolved_effects(second_slot_fault, effects);
+		check(slot_faults.size() == 3 && slot_faults.front().item_id == second_item &&
+		          slot_faults.front().effect_id == unknown_effect,
+		      "item effect references: an unknown row in slot 2 is reported beside a known slot 1");
 		check(faults.size() == 2, "item effect references: exactly the unknown and the negative id are reported");
 		check(faults.size() == 2 && faults[0].item_id == third_item && faults[0].effect_id == unknown_effect &&
 		          faults[1].item_id == fourth_item && faults[1].effect_id == negative_effect,
@@ -217,6 +289,104 @@ namespace hb::server
 		check(unresolved_effects(definitions, {}).size() == 3,
 		      "item effect references: with no effect rows every non-zero id is unresolved");
 		return check.ok();
+	}
+
+	bool item_service::self_test_shared_name_text()
+	{
+		namespace loc = hb::shared::game::localization;
+		constexpr int first_wand = 19;
+		constexpr int second_wand = 20;
+		constexpr int other_item = 31;
+		const std::string family_name = "magic_wand";
+		const std::string locale = "en";
+		const std::string name_text = "Magic Wand";
+		const std::string description_text = "A wand.";
+		const auto item_named = [](int id, const std::string& name)
+		{
+			item_definition definition;
+			definition.id = id;
+			definition.item_name = name;
+			return definition;
+		};
+		std::unordered_map<int, item_definition> definitions;
+		definitions.emplace(first_wand, item_named(first_wand, family_name));
+		definitions.emplace(second_wand, item_named(second_wand, family_name));
+		definitions.emplace(other_item, item_named(other_item, "dagger"));
+		const items_by_name index = index_by_name(definitions);
+
+		hb::shared::util::self_test_checks check;
+		check(bind_item_text(definitions, index, family_name, loc::field_name, locale, name_text) == 2 &&
+		          bind_item_text(definitions, index, family_name, loc::field_description, locale, description_text) == 2,
+		      "item text: a name shared by two items binds to both");
+		const item_definition& first = definitions.at(first_wand);
+		const item_definition& second = definitions.at(second_wand);
+		check(first.names.contains(locale) && second.names.contains(locale) &&
+		          first.names.at(locale) == name_text && second.names.at(locale) == name_text &&
+		          second.descriptions.contains(locale) && second.descriptions.at(locale) == description_text,
+		      "item text: both items sharing the name carry its name and description, not only the first id");
+		check(definitions.at(other_item).names.empty(), "item text: an item with another name is untouched");
+		check(bind_item_text(definitions, index, "no_such_item", loc::field_name, locale, name_text) == 0,
+		      "item text: an unknown name binds nothing");
+		return check.ok();
+	}
+
+	bool item_service::self_test_effect_slots()
+	{
+		namespace game = hb::shared::game;
+		constexpr int wand_id = 1;
+		constexpr int potion_id = 2;
+		constexpr int bare_id = 3;
+		constexpr int mana_save_row = 11;
+		constexpr int heal_row = 12;
+		constexpr int inert_row = 13;
+		constexpr int missing_row = 99;
+		constexpr std::size_t third_slot = 2;
+		constexpr std::size_t fourth_slot = 3;
+		const auto row = [](int id, game::item_effect kind, game::effect_trigger trigger)
+		{
+			effect_definition effect;
+			effect.id = id;
+			effect.kind = static_cast<int>(kind);
+			effect.trigger = static_cast<int>(trigger);
+			return effect;
+		};
+		item_service catalog;
+		catalog.self_test_define_effect(row(mana_save_row, game::item_effect::mana_save, game::effect_trigger::on_cast));
+		catalog.self_test_define_effect(row(heal_row, game::item_effect::heal, game::effect_trigger::on_item_use));
+		catalog.self_test_define_effect(row(inert_row, game::item_effect::none, game::effect_trigger::on_item_use));
+		item_definition wand;
+		wand.id = wand_id;
+		wand.effect_ids.front() = mana_save_row;
+		item_definition potion;
+		potion.id = potion_id;
+		potion.effect_ids = {missing_row, inert_row, heal_row, game::no_item_effect};
+		item_definition bare;
+		bare.id = bare_id;
+
+		hb::shared::util::self_test_checks check;
+		const effect_definition* use = catalog.effect_fired_on(potion, game::effect_trigger::on_item_use);
+		check(use != nullptr && use->id == heal_row && potion.effect_ids[third_slot] == heal_row,
+		      "item effect slots: the use effect is the first slot firing on_item_use that does something - a missing "
+		      "and an inert row before it are passed over");
+		check(catalog.effect_fired_on(wand, game::effect_trigger::on_item_use) == nullptr &&
+		          catalog.effect_fired_on(wand, game::effect_trigger::on_cast) != nullptr,
+		      "item effect slots: a wand's on_cast row is no use effect, and is found as on_cast");
+		check(catalog.effect_fired_on(bare, game::effect_trigger::on_item_use) == nullptr &&
+		          potion.effect_ids[fourth_slot] == game::no_item_effect,
+		      "item effect slots: an item with every slot empty fires nothing");
+		return check.ok();
+	}
+
+	void item_service::self_test_define(item_definition definition)
+	{
+		const int id = definition.id;
+		m_definitions.insert_or_assign(id, std::move(definition));
+	}
+
+	void item_service::self_test_define_effect(effect_definition effect)
+	{
+		const int id = effect.id;
+		m_effects.insert_or_assign(id, std::move(effect));
 	}
 #endif
 

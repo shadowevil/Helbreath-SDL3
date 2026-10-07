@@ -143,7 +143,9 @@ user rule.)
 
 Any pass that DERIVES data from sprite art at runtime - a light mask, a shadow band, a normal or depth
 map, an atlas built from frames - has to **measure and report what it cost**, per asset and in total, at
-`log::info`:
+`log::info`. **Report only when costly** (user ruling, 2026-10-07): the report fires when a bake crosses a named
+`constexpr` cost threshold (time, and memory where measured), so a routine bake is silent and a slow or large
+one still shows. The figures it carries:
 
 - **input megapixels** (the source area actually scanned or blurred),
 - **wall time**,

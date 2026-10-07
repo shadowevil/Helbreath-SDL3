@@ -55,7 +55,6 @@ namespace hb::client
 
 	private:
 		static constexpr float native_render_density = 1.0f; // the art IS its on-screen size
-		static constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
 
 		// The shared body of both loads; the sharp pair is null for an ordinary group.
 		[[nodiscard]] bool load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,

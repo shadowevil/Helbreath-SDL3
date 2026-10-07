@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -41,8 +42,6 @@ namespace hb::server
 			if (summon != nullptr && !summon->dead && summon->expires_at_seconds > 0.0 &&
 			    now >= summon->expires_at_seconds)
 			{
-				log::debug("summon: creature {} ('{}') conjured by character {} expired and vanished", id,
-				           summon->internal_name, summon->summoner_character_id);
 				m_reap_ids.push_back(id);
 			}
 		}
@@ -65,8 +64,8 @@ namespace hb::server
 					std::erase(observer.known_ids, id);
 				}
 			}
-			// A summon was never persisted, so there is no row to remove.
-			if (!retiring->is_summon())
+			// A summon or a random spawn was never persisted, so there is no row to remove.
+			if (retiring->is_persisted())
 			{
 				m_persistence.enqueue(single_statement_unit(
 					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
@@ -170,8 +169,7 @@ namespace hb::server
 			int alive = m_alive_per_spawn[spawn.id];
 			while (alive < spawn.spawn_limit)
 			{
-				// the creature is chosen per instance: a multi spawner weight-rolls a fresh pick each time
-				const creature_template* tmpl = m_creatures.template_of(pick_spawn_creature(spawn));
+				const creature_template* tmpl = m_creatures.template_of(spawn.creature_id);
 				if (tmpl == nullptr)
 				{
 					break; // no usable creature (load validates ids, so this is a safety net)
@@ -198,8 +196,26 @@ namespace hb::server
 			m_persistence.enqueue(std::move(fresh_rows));
 		}
 
-		log::info("world: creature population = {} ({} resumed, {} freshly spawned, their rows queued) in {:.1f} ms",
-		          m_npcs.size(), resumed, fresh, (monotonic_seconds() - now) * units::milliseconds_per_second);
+		// Random spawns have no rows (HB-0391): every boot fills each map's rule to its cap afresh.
+		std::size_t random_fresh = 0;
+		for (const random_spawn_rule& rule : m_creatures.random_spawns())
+		{
+			const game::map_data* map = m_maps.map_of(rule.map_id);
+			while (map != nullptr && random_alive_on(rule.map_id) < rule.spawn_limit)
+			{
+				const std::size_t placed = spawn_random_group(rule, *map, now).size();
+				if (placed == 0)
+				{
+					break; // no tile fitted: the boot window's respawns try again
+				}
+				random_fresh += placed;
+			}
+		}
+
+		log::info("world: creature population = {} ({} resumed, {} freshly spawned, their rows queued, {} random "
+		          "spawn(s), never stored) in {:.1f} ms",
+		          m_npcs.size(), resumed, fresh, random_fresh,
+		          (monotonic_seconds() - now) * units::milliseconds_per_second);
 	}
 
 	world_runtime::boot_tile world_runtime::pick_boot_tile(const creature_spawn_def& spawn,
@@ -252,6 +268,7 @@ namespace hb::server
 		instance.max_mp = row.max_mp;
 		instance.current_mp = row.current_mp;
 		instance.defense = row.defense;
+		instance.action_jitter_ms = roll_action_jitter();
 		instance.entity.set_id(row.guid);
 		// Its row as read, first: that is what `saved` must say the row holds.
 		instance.entity.set_tile(static_cast<std::int16_t>(row.tile.x), static_cast<std::int16_t>(row.tile.y));
@@ -275,32 +292,23 @@ namespace hb::server
 		return placed;
 	}
 
-	int world_runtime::pick_spawn_creature(const creature_spawn_def& spawn)
+	const random_spawn_member& world_runtime::pick_random_member(const random_spawn_rule& rule)
 	{
-		if (!spawn.multi_creature)
-		{
-			return spawn.creature_id;
-		}
-		const std::vector<spawn_member>& members = m_creatures.members(spawn.id);
-		if (members.empty())
-		{
-			return spawn.creature_id; // a multi spawner with no usable members falls back to its creature_id
-		}
 		int total = 0;
-		for (const spawn_member& member : members)
+		for (const random_spawn_member& member : rule.members)
 		{
 			total += member.weight;
 		}
 		int roll = m_roll.range(1, total);
-		for (const spawn_member& member : members)
+		for (const random_spawn_member& member : rule.members)
 		{
 			roll -= member.weight;
 			if (roll <= 0)
 			{
-				return member.creature_id;
+				return member;
 			}
 		}
-		return members.back().creature_id;
+		return rule.members.back();
 	}
 
 	void world_runtime::init_npc_from_template(npc& instance, const creature_template& tmpl,
@@ -337,7 +345,15 @@ namespace hb::server
 			instance.entity.set_faction(static_cast<game::faction>(tmpl.faction)); // a summon fights for its summoner
 		}
 		instance.entity.set_invulnerable(tmpl.invulnerable);
+		// The template's walk (walk_ms; 0 = the shared default, so a reload back to 0 reverts it).
+		instance.move_delay_ms = tmpl.move_delay_ms;
+		const double default_walk_seconds = game::action_duration_seconds(
+			game::creature_action_timings[static_cast<std::size_t>(game::creature_action::walk)]);
+		instance.entity.set_walk_seconds(tmpl.walk_ms > 0
+		                                     ? static_cast<double>(tmpl.walk_ms) / units::milliseconds_per_second
+		                                     : default_walk_seconds);
 		// Per-tile cadence is 1999's ATime (move_delay_ms): slide for the walk animation, rest the remainder.
+		// pace_step re-cuts the two from a fresh beat at every step.
 		instance.step_interval =
 			instance.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk));
 		instance.step_pause = std::max(
@@ -374,12 +390,7 @@ namespace hb::server
 	{
 		subject.regen_ready_time =
 			now + static_cast<double>(std::max(0, subject.regen_delay_ms)) / units::milliseconds_per_second;
-		if (subject.regenerating)
-		{
-			subject.regenerating = false;
-			log::debug("regen: creature {} '{}' interrupted at hp {}/{} after {:.1f} s", subject.entity.id(),
-			           subject.internal_name, subject.current_hp, subject.max_hp, now - subject.regen_started_time);
-		}
+		subject.regenerating = false;
 	}
 
 	void world_runtime::step_creature_regen(npc& subject, double now)
@@ -402,14 +413,7 @@ namespace hb::server
 		{
 			return;
 		}
-		if (!subject.regenerating)
-		{
-			subject.regenerating = true;
-			subject.regen_started_time = now;
-			log::debug("regen: creature {} '{}' starts regenerating at hp {}/{} ({} a tick, every {} ms)",
-			           subject.entity.id(), subject.internal_name, subject.current_hp, subject.max_hp,
-			           regen_tick_amount(subject.max_hp, subject.regen_percent), subject.regen_tick_ms);
-		}
+		subject.regenerating = true;
 		subject.current_hp =
 			std::min(subject.max_hp, subject.current_hp + regen_tick_amount(subject.max_hp, subject.regen_percent));
 		subject.regen_ready_time = now + static_cast<double>(subject.regen_tick_ms) / units::milliseconds_per_second;
@@ -417,8 +421,6 @@ namespace hb::server
 		{
 			subject.regenerating = false;
 			subject.regen_pending = false;
-			log::debug("regen: creature {} '{}' is at full hp {} after {:.1f} s", subject.entity.id(),
-			           subject.internal_name, subject.max_hp, now - subject.regen_started_time);
 		}
 	}
 
@@ -449,6 +451,7 @@ namespace hb::server
 		instance.max_mp = m_roll.range(tmpl.mp_min, tmpl.mp_max);
 		instance.current_mp = instance.max_mp;
 		instance.defense = m_roll.range(tmpl.defense_min, tmpl.defense_max);
+		instance.action_jitter_ms = roll_action_jitter();
 
 		// Home on the creature's OWN spawn tile, not the shared anchor, which collapsed a spawn into a jam.
 		instance.spawn_x = x;
@@ -471,7 +474,7 @@ namespace hb::server
 
 	npc* world_runtime::spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map)
 	{
-		const creature_template* tmpl = m_creatures.template_of(pick_spawn_creature(spawn));
+		const creature_template* tmpl = m_creatures.template_of(spawn.creature_id);
 		if (tmpl == nullptr)
 		{
 			return nullptr;
@@ -487,60 +490,296 @@ namespace hb::server
 		return &add_npc(std::move(instance), m_now_seconds);
 	}
 
+	std::unordered_set<std::int64_t> world_runtime::player_maps() const
+	{
+		std::unordered_set<std::int64_t> maps;
+		for (const client_session& session : m_clients)
+		{
+			if (session.entered)
+			{
+				maps.insert(session.map_id);
+			}
+		}
+		return maps;
+	}
+
+	bool world_runtime::map_respawns(bool map_has_player, double now) const
+	{
+		return map_has_player || now < m_boot_spawn_window_end_seconds;
+	}
+
 	void world_runtime::respawn_creatures(double now)
 	{
 		// A timed cleanup on its own clock, whoever is awake. The head counts are kept as creatures spawn and die
 		// (a corpse awaiting its reaping does not count toward the cap).
+		const std::unordered_set<std::int64_t> occupied = player_maps();
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
-			const auto found = m_alive_per_spawn.find(spawn.id);
-			const int count = found != m_alive_per_spawn.end() ? found->second : 0;
-			if (count >= spawn.spawn_limit)
+			const bool map_has_player = occupied.contains(spawn.map_id);
+			// An empty map is skipped whole: a countdown already running keeps its time for the next arrival.
+			if (map_respawns(map_has_player, now))
 			{
-				m_spawn_respawn_time.erase(spawn.id); // at cap: no countdown
-				continue;
+				respawn_spawn(spawn, now, map_has_player);
 			}
-			const auto timer = m_spawn_respawn_time.find(spawn.id);
-			if (timer == m_spawn_respawn_time.end())
+		}
+		for (const random_spawn_rule& rule : m_creatures.random_spawns())
+		{
+			const bool map_has_player = occupied.contains(rule.map_id);
+			if (map_respawns(map_has_player, now))
 			{
-				// just noticed it is under its cap: start the (jittered) respawn countdown
-				// the jitter and the rate factor are read here, as the countdown starts: a running one keeps its time
-				const double delay = respawn_delay_seconds(
-					m_roll.range(spawn.respawn_delay_ms, spawn.respawn_delay_ms + m_creature_tuning.respawn_jitter_ms),
-					m_creature_tuning.respawn_rate_factor);
-				m_spawn_respawn_time[spawn.id] = now + delay;
-				continue;
+				respawn_random(rule, now, map_has_player);
 			}
-			if (now < timer->second)
+		}
+	}
+
+	template <typename key_type>
+	bool world_runtime::countdown_ran_out(std::unordered_map<key_type, double>& timers, key_type key, bool under_cap,
+	                                      int delay_ms, double now)
+	{
+		if (!under_cap)
+		{
+			timers.erase(key); // at cap: no countdown
+			return false;
+		}
+		const auto timer = timers.find(key);
+		if (timer == timers.end())
+		{
+			// just noticed it is under its cap: start the (jittered) respawn countdown
+			// the jitter and the rate factor are read here, as the countdown starts: a running one keeps its time
+			timers[key] = now + respawn_delay_seconds(m_roll.range(delay_ms, delay_ms + m_creature_tuning.respawn_jitter_ms),
+			                                          m_creature_tuning.respawn_rate_factor);
+			return false;
+		}
+		if (now < timer->second)
+		{
+			return false; // still counting down
+		}
+		// if still under cap after this roll, the next pass starts a fresh countdown (staggered respawns)
+		timers.erase(timer);
+		return true;
+	}
+
+	void world_runtime::show_fresh_creature(npc& fresh, double now, bool map_has_player)
+	{
+		activate_fresh_spawn(fresh, now, map_has_player);
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered)
 			{
-				continue; // still counting down
+				stream_to(observer, fresh.entity.id(), fresh.map_id, fresh.entity, fresh.internal_name,
+				          hb::shared::net::entity_kind::creature, fresh.attack_delay_ms);
 			}
-			// the countdown elapsed: roll one fresh instance and stream it to nearby observers so it appears
-			const hb::shared::game::map_data* map = m_maps.map_of(spawn.map_id);
-			if (map != nullptr)
+		}
+	}
+
+	void world_runtime::respawn_random(const random_spawn_rule& rule, double now, bool map_has_player)
+	{
+		const hb::shared::game::map_data* map = m_maps.map_of(rule.map_id);
+		const bool under_cap = random_alive_on(rule.map_id) < rule.spawn_limit;
+		if (map == nullptr ||
+		    !countdown_ran_out(m_random_respawn_time, rule.map_id, under_cap, rule.respawn_delay_ms, now))
+		{
+			return;
+		}
+		// A round no tile fits is skipped; the next countdown tries again.
+		for (const std::uint32_t id : spawn_random_group(rule, *map, now))
+		{
+			if (npc* fresh = find_npc(id))
 			{
-				if (npc* fresh = spawn_one(spawn, *map))
+				show_fresh_creature(*fresh, now, map_has_player);
+			}
+		}
+	}
+
+	int world_runtime::random_alive_on(std::int64_t map_id) const
+	{
+		const auto found = m_random_alive_per_map.find(map_id);
+		return found != m_random_alive_per_map.end() ? found->second : 0;
+	}
+
+	void world_runtime::count_alive(const npc& subject, int change)
+	{
+		if (subject.is_summon())
+		{
+			return; // a summon fills no spawn
+		}
+		if (subject.random_spawn)
+		{
+			m_random_alive_per_map[subject.map_id] += change;
+			return;
+		}
+		m_alive_per_spawn[subject.spawn_id] += change;
+	}
+
+	std::vector<std::uint32_t> world_runtime::spawn_random_group(const random_spawn_rule& rule,
+	                                                             const hb::shared::game::map_data& map, double now)
+	{
+		std::vector<std::uint32_t> group;
+		const int room = rule.spawn_limit - random_alive_on(rule.map_id);
+		if (room <= 0)
+		{
+			return group;
+		}
+		const random_spawn_member& member = pick_random_member(rule);
+		const creature_template* tmpl = m_creatures.template_of(member.creature_id);
+		const std::optional<hb::shared::game::tile_coord> lead = pick_random_spawn_tile(rule, map);
+		if (tmpl == nullptr || !lead.has_value())
+		{
+			return group;
+		}
+		// Followers count against the cap: a group that would overrun it brings fewer.
+		const int followers = std::min(m_roll.range(member.followers_min, member.followers_max), room - 1);
+		group.push_back(add_random_creature(rule, *tmpl, *lead, now));
+		for (const hb::shared::game::tile_coord& tile : pick_follower_tiles(rule, map, *lead, followers))
+		{
+			group.push_back(add_random_creature(rule, *tmpl, tile, now));
+		}
+		return group;
+	}
+
+	std::uint32_t world_runtime::add_random_creature(const random_spawn_rule& rule, const creature_template& tmpl,
+	                                                 hb::shared::game::tile_coord tile, double now)
+	{
+		creature_spawn_def no_spawner; // spawn_id 0 and a random facing: no creature_spawns row owns it
+		no_spawner.map_id = rule.map_id;
+		no_spawner.creature_id = tmpl.id;
+		npc instance = roll_creature(no_spawner, tmpl, tile.x, tile.y);
+		instance.random_spawn = true;
+		return add_npc(std::move(instance), now).entity.id();
+	}
+
+	bool world_runtime::random_spawn_tile_usable(const random_spawn_rule& rule, const hb::shared::game::map_data& map,
+	                                             int x, int y) const
+	{
+		// Walkable, free, no teleport underfoot, and no living player nearer than the rule allows (1999: 7 tiles).
+		return map.is_passable(x, y) && !tile_occupied(rule.map_id, x, y, 0) &&
+		       !m_maps.teleport_at(rule.map_id, x, y).has_value() &&
+		       !m_tiles.any_within(rule.map_id, x, y, rule.min_player_distance_tiles - 1,
+		                           tile_index::occupant_kind::player);
+	}
+
+	std::optional<hb::shared::game::tile_coord> world_runtime::pick_random_spawn_tile(
+		const random_spawn_rule& rule, const hb::shared::game::map_data& map)
+	{
+		for (int attempt = 0; attempt < random_spawn_tile_attempts && map.width > 0 && map.height > 0; ++attempt)
+		{
+			const int x = m_roll.range(0, map.width - 1);
+			const int y = m_roll.range(0, map.height - 1);
+			if (random_spawn_tile_usable(rule, map, x, y))
+			{
+				return hb::shared::game::tile_coord{x, y};
+			}
+		}
+		return std::nullopt;
+	}
+
+	std::vector<hb::shared::game::tile_coord> world_runtime::pick_follower_tiles(
+		const random_spawn_rule& rule, const hb::shared::game::map_data& map, hb::shared::game::tile_coord lead,
+		int count)
+	{
+		std::vector<hb::shared::game::tile_coord> picked;
+		for (int ring = 1; ring <= random_follower_reach_tiles && static_cast<int>(picked.size()) < count; ++ring)
+		{
+			std::vector<hb::shared::game::tile_coord> usable;
+			for (int dy = -ring; dy <= ring; ++dy)
+			{
+				for (int dx = -ring; dx <= ring; ++dx)
 				{
-					// born inside a standing player's range: awake from the start
-					if (m_tiles.any_within(fresh->map_id, fresh->entity.tile_x(), fresh->entity.tile_y(),
-					                       m_npc_activation_radius_tiles, tile_index::occupant_kind::player))
+					const bool on_ring = std::max(dx < 0 ? -dx : dx, dy < 0 ? -dy : dy) == ring;
+					if (on_ring && random_spawn_tile_usable(rule, map, lead.x + dx, lead.y + dy))
 					{
-						wake_creature(*fresh, now);
-					}
-					for (client_session& observer : m_clients)
-					{
-						if (observer.entered)
-						{
-							stream_to(observer, fresh->entity.id(), fresh->map_id, fresh->entity,
-							          fresh->internal_name, hb::shared::net::entity_kind::creature,
-							          fresh->attack_delay_ms);
-						}
+						usable.push_back({lead.x + dx, lead.y + dy});
 					}
 				}
 			}
-			// clear the timer; if still under cap, the next pass starts a fresh countdown (staggered respawns)
-			m_spawn_respawn_time.erase(spawn.id);
+			// A random pick from the ring each time, so a group never lines up the same way.
+			while (!usable.empty() && static_cast<int>(picked.size()) < count)
+			{
+				const auto index = static_cast<std::size_t>(m_roll.range(0, static_cast<int>(usable.size()) - 1));
+				picked.push_back(usable[index]);
+				usable.erase(usable.begin() + static_cast<std::ptrdiff_t>(index));
+			}
 		}
+		return picked;
+	}
+
+	void world_runtime::respawn_spawn(const creature_spawn_def& spawn, double now, bool map_has_player)
+	{
+		const auto found = m_alive_per_spawn.find(spawn.id);
+		const bool under_cap = (found != m_alive_per_spawn.end() ? found->second : 0) < spawn.spawn_limit;
+		if (!countdown_ran_out(m_spawn_respawn_time, spawn.id, under_cap, spawn.respawn_delay_ms, now))
+		{
+			return;
+		}
+		// the countdown elapsed: roll one fresh instance and stream it to nearby observers so it appears
+		const hb::shared::game::map_data* map = m_maps.map_of(spawn.map_id);
+		npc* fresh = map != nullptr ? spawn_one(spawn, *map) : nullptr;
+		if (fresh != nullptr)
+		{
+			show_fresh_creature(*fresh, now, map_has_player);
+		}
+	}
+
+	void world_runtime::activate_fresh_spawn(npc& fresh, double now, bool map_has_player)
+	{
+		// It walks off its spawn tile out of sight; a player who comes near keeps it going past the window.
+		const double window_end = now + m_creature_tuning.spawn_active_seconds;
+		const double until = map_has_player ? window_end : std::min(window_end, m_boot_spawn_window_end_seconds);
+		activate_creature(fresh, now, until);
+	}
+
+	void world_runtime::activate_creature(npc& subject, double now, double until)
+	{
+		if (m_activity.activate(subject, until))
+		{
+			start_awake(subject, now);
+		}
+	}
+
+	void world_runtime::open_boot_window(double now)
+	{
+		m_boot_spawn_window_end_seconds = now + m_creature_tuning.boot_spawn_window_seconds;
+		m_boot_window_cost = boot_window_cost{};
+		for (npc& subject : m_npcs)
+		{
+			if (!subject.dead)
+			{
+				activate_creature(subject, now, m_boot_spawn_window_end_seconds);
+				++m_boot_window_cost.activated;
+			}
+		}
+	}
+
+	void world_runtime::note_boot_window_tick(double now, double sim_seconds)
+	{
+		if (m_boot_window_cost.reported)
+		{
+			return;
+		}
+		const bool inside = now < m_boot_spawn_window_end_seconds;
+		sim_tick_cost& part = inside ? m_boot_window_cost.inside : m_boot_window_cost.after;
+		++part.ticks;
+		part.total_seconds += sim_seconds;
+		part.max_seconds = std::max(part.max_seconds, sim_seconds);
+		if (now < m_boot_spawn_window_end_seconds + boot_window_report_after_seconds)
+		{
+			return;
+		}
+		// Once a boot: what the window cost the sim tick, against the seconds after it, and what is still awake.
+		const auto mean_ms = [](const sim_tick_cost& cost)
+		{
+			return cost.ticks != 0 ? cost.total_seconds / static_cast<double>(cost.ticks) * units::milliseconds_per_second
+			                       : 0.0;
+		};
+		const boot_window_cost& cost = m_boot_window_cost;
+		log::info("world: boot window - {} creature(s) active for {:.0f} s: sim tick mean {:.3f} ms, max {:.3f} ms over "
+		          "{} tick(s); the {:.0f} s after it: mean {:.3f} ms, max {:.3f} ms over {} tick(s); {} creature(s) "
+		          "still awake",
+		          cost.activated, m_creature_tuning.boot_spawn_window_seconds, mean_ms(cost.inside),
+		          cost.inside.max_seconds * units::milliseconds_per_second, cost.inside.ticks,
+		          boot_window_report_after_seconds, mean_ms(cost.after),
+		          cost.after.max_seconds * units::milliseconds_per_second, cost.after.ticks, m_activity.awake().size());
+		m_boot_window_cost.reported = true;
 	}
 
 	std::optional<hb::shared::game::tile_coord> world_runtime::pick_spawn_tile(
@@ -639,9 +878,9 @@ namespace hb::server
 
 	npc& world_runtime::add_npc(npc instance, double now)
 	{
-		if (!instance.dead && !instance.is_summon())
+		if (!instance.dead)
 		{
-			++m_alive_per_spawn[instance.spawn_id];
+			count_alive(instance, 1);
 		}
 		m_npc_slots[instance.entity.id()] = m_npcs.size();
 		m_npcs.push_back(std::move(instance));

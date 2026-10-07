@@ -732,6 +732,11 @@ namespace hb::client
 		// No matching ammunition: the draw plays (started by the caller), nothing flies and nothing is hit. Only
 		// the shooter is told why (user, 2026-10-06). The local prediction is spent either way.
 		const double release_seconds = attacker != nullptr ? arrow_release_delay(event, *attacker) : 0.0;
+		// step 1 of the bow's three (draw, flight, hit taken): the draw sounds as the shot starts, ammo or not
+		if (attacker != nullptr)
+		{
+			play_sound_at(*attacker, sound_bindings::weapon_swing(sound_bindings::weapon_class::bow));
+		}
 		if (event.no_ammo)
 		{
 			if (event.attacker_id == m_player.id())
@@ -812,9 +817,13 @@ namespace hb::client
 			}
 			if (it->elapsed < it->flight_seconds)
 			{
+				start_flight_sound_in_reach(*it);
+				const world_point ground = arrow_position(*it).ground;
+				m_context.audio.set_voice_position(it->flight_voice, ground.x, ground.y);
 				++it;
 				continue;
 			}
+			m_context.audio.fade_out_and_stop(it->flight_voice, arrow_flight_land_fade_seconds);
 			// landed: a hit the server already sent shows now; one still to come shows the moment it arrives
 #ifdef DEF_CLAUDE_TESTING
 			journal_arrow(*it, "arrow_landed");
@@ -837,8 +846,6 @@ namespace hb::client
 		const game::entity* target = world_entity_of(shot.target_id);
 		if (shooter != nullptr)
 		{
-			play_sound_at(*shooter, sound_bindings::weapon_swing(sound_bindings::weapon_class::bow));
-			play_sound_at(*shooter, sound_bindings::character_misc(arrow_flight_sound_name));
 			// a critical shot adds the exertion voice over the release, as a critical swing does
 			if (shot.attack_type == attack_type_critical)
 			{
@@ -848,6 +855,10 @@ namespace hb::client
 		}
 		if (shooter == nullptr || target == nullptr)
 		{
+			if (shooter != nullptr)
+			{
+				play_sound_at(*shooter, sound_bindings::character_misc(arrow_flight_sound_name));
+			}
 			return; // an end is not streamed to us: nothing to draw, so it lands at once (flight 0)
 		}
 		// straight from the release point to the hit point, turned once for the whole flight (user: "No arching")
@@ -865,6 +876,8 @@ namespace hb::client
 		shot.flight_seconds = game::arrow_flight_ms(target->tile_x() - shooter->tile_x(),
 		                                            target->tile_y() - shooter->tile_y()) /
 		                      units::milliseconds_per_second;
+		// step 2: the arrow flying, from where the arrow is now (or once it comes within reach); it moves with it
+		start_flight_sound_in_reach(shot);
 		// HB-0365 for arrows: a critical shot's static flies WITH the arrow - from now, on its line, over its flight
 		if (shot.attack_type == attack_type_critical)
 		{
@@ -883,6 +896,22 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		journal_arrow(shot, "arrow_released");
 #endif
+	}
+
+	void in_game_screen::start_flight_sound_in_reach(arrow_shot& shot)
+	{
+		if (shot.flight_sound_tried)
+		{
+			return;
+		}
+		const std::string_view flight_sound = sound_bindings::character_misc(arrow_flight_sound_name);
+		const world_point ground = arrow_position(shot).ground;
+		if (!m_context.audio.within_reach(flight_sound, ground.x, ground.y))
+		{
+			return; // still beyond hearing: no voice spent yet
+		}
+		shot.flight_sound_tried = true;
+		shot.flight_voice = m_context.audio.play_stoppable(flight_sound, ground.x, ground.y, shot.attacker_id);
 	}
 
 	void in_game_screen::handle_ranged_impact(const hb::shared::net::ranged_impact& impact)
@@ -928,12 +957,19 @@ namespace hb::client
 		{
 			if (hit == hb::shared::net::attack_hit_landed)
 			{
-				// impact then pain, as a swing sounds - the impact chosen by the bow
-				play_impact_sounds(sound_bindings::weapon_class::bow, *target, remote_of(target_id));
 				if (damage > 0)
 				{
+					// the arrow's own strike now; the pain voice follows the flinch a frame later (pending_impact)
+					play_sound_at(*target, sound_bindings::weapon_hit(sound_bindings::weapon_class::bow));
 					const bool local_is_involved = attacker_id == m_player.id() || target_id == m_player.id();
-					m_pending_impacts.push_back({target_id, damage, 0.0, local_is_involved});
+					pending_impact impact{target_id, damage, 0.0, local_is_involved};
+					impact.voice_after_flinch = true;
+					m_pending_impacts.push_back(std::move(impact));
+				}
+				else
+				{
+					// no damage, no flinch: strike and voice together, as a swing sounds
+					play_impact_sounds(sound_bindings::weapon_class::bow, *target, remote_of(target_id));
 				}
 			}
 			else if (hit == hb::shared::net::attack_hit_evaded)

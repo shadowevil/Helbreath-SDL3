@@ -24,6 +24,7 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -2018,12 +2019,15 @@ namespace hb::server
 		arrow_row.id = seeded_arrow_id;
 		arrow_row.item_name = "arrow";
 		arrow_row.ammo_type = static_cast<std::uint8_t>(game::ammo_type::arrow);
-		const std::vector<std::uint8_t> blob = net::serialize_items_blob({arrow_row});
-		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob);
-		// count u16, then the row: fixed 48 bytes plus its two strings (here "arrow" and none).
-		constexpr std::size_t item_row_fixed_bytes = 48;
+		net::item_catalog_cache arrow_catalog;
+		arrow_catalog.items.push_back(arrow_row);
+		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
+		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
+		// an empty effect list's u16 count and the item count, then the row: fixed 42 bytes (HB-0388: four u16 effect
+		// slots replaced the effect fields) plus its name.
+		constexpr std::size_t item_row_fixed_bytes = 42;
 		const std::size_t expected_blob_bytes =
-			sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
+			2 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
 		check(blob.size() == expected_blob_bytes && blob.back() == arrow_row.ammo_type && parsed.size() == 1 &&
 		          parsed.front().ammo_type == arrow_row.ammo_type,
 		      std::format("ranged wire: the item row ends in ammo_type, {} bytes for one arrow row (got {})",
@@ -3409,17 +3413,11 @@ namespace hb::server
 		      "chase drop: a target that is dead, gone or on another map is lost");
 		check(resolve_chase_drop(here, no, yes, no, no) == chase_drop_reason::leashed,
 		      "chase drop: a pet's target past the leash to its summoner is dropped");
-		check(chase_drop_reason_name(chase_drop_reason::target_lost) == "gone" &&
-		          chase_drop_reason_name(chase_drop_reason::concealed) == "concealed" &&
-		          chase_drop_reason_name(chase_drop_reason::leashed) == "leashed" &&
-		          chase_drop_reason_name(chase_drop_reason::strayed) == "strayed" &&
-		          chase_drop_reason_name(chase_drop_reason::gave_up) == "gave_up",
-		      "chase drop: every reason has its word in the drop log line");
 		check(resolve_chase_drop(here, no, no, yes, no) == chase_drop_reason::strayed,
 		      "chase drop: a creature that strayed from its anchor breaks off");
 
-		// Precedence decides what the log says: gone outranks concealed, so a death or logout while concealed is not
-		// reported as the spell working (the concealment log line is the verification evidence).
+		// Precedence decides the reason: gone outranks concealed, so a death or logout while concealed is not taken
+		// for the spell working.
 		check(resolve_chase_drop(gone, yes, yes, yes, yes) == chase_drop_reason::target_lost,
 		      "chase drop: a target that is GONE is reported as lost, never as concealed");
 		// Concealed outranks both leashes because it is the one the target chose;
@@ -3428,7 +3426,7 @@ namespace hb::server
 		          resolve_chase_drop(here, yes, no, yes, no) == chase_drop_reason::concealed,
 		      "chase drop: concealment is reported ahead of either leash");
 
-		// --- THE GIVE-UP (HB-0278): the last reason, so the log names whatever else ended the chase first ---
+		// --- THE GIVE-UP (HB-0278): the last reason, so whatever else ended the chase first is the reason ---
 		check(resolve_chase_drop(here, no, no, no, yes) == chase_drop_reason::gave_up &&
 		          resolve_chase_drop(here, yes, no, no, yes) == chase_drop_reason::concealed &&
 		          resolve_chase_drop(here, no, yes, no, yes) == chase_drop_reason::leashed &&
@@ -6016,10 +6014,12 @@ namespace hb::server
 		constexpr int full_variance_ms = creature_tuning{}.attack_variance_ms;
 		constexpr double min_rest = creature_tuning{}.attack_min_seconds;
 		constexpr double tolerance = 1e-9;
+		constexpr int no_tick = 0; // the 300 ms tick rounding is self_test_creature_cadence's
 		constexpr double slime_longest_seconds = 2.1;
 		constexpr double slime_shortest_seconds = 1.4; // 2100 ms less the whole 700 ms variance
-		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, unscaled);
-		const double shortest = creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, min_rest, unscaled);
+		const double longest = creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, no_tick, unscaled);
+		const double shortest =
+			creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, min_rest, no_tick, unscaled);
 		check(std::abs(longest - slime_longest_seconds) < tolerance,
 		      "swing rest: no variance rolled rests the whole attack delay");
 		check(std::abs(shortest - slime_shortest_seconds) < tolerance,
@@ -6027,26 +6027,27 @@ namespace hb::server
 		bool inside = true;
 		for (int variance_ms = 0; variance_ms <= full_variance_ms; ++variance_ms)
 		{
-			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, min_rest, unscaled);
+			const double rest = creature_swing_rest_seconds(slime_delay_ms, variance_ms, min_rest, no_tick, unscaled);
 			inside = inside && rest >= shortest - tolerance && rest <= longest + tolerance;
 		}
 		check(inside, "swing rest: every roll lands between the shaved delay and the delay, never past it");
 		// THE FLOOR: a fast creature never strikes faster than the floor, whatever is rolled.
 		constexpr int fast_delay_ms = 800;
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, unscaled) -
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, no_tick, unscaled) -
 		               min_rest) < tolerance,
 		      "swing rest: the floor holds when the variance would cut below it");
 		// A SLOWING STATUS stretches the result, floor included (the 1999 freeze's +50%).
 		constexpr double chilled = 1.5;
-		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, chilled) - slime_longest_seconds * chilled) <
-		          tolerance,
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, 0, min_rest, no_tick, chilled) -
+		               slime_longest_seconds * chilled) < tolerance,
 		      "swing rest: a slowing status stretches the rest");
-		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, chilled) -
+		check(std::abs(creature_swing_rest_seconds(fast_delay_ms, full_variance_ms, min_rest, no_tick, chilled) -
 		               min_rest * chilled) < tolerance,
 		      "swing rest: a slowing status stretches the floor too");
 		// THE FLOOR AND THE VARIANCE ARE CONFIG (creatures.attack_min_seconds / attack_variance_ms): a raised floor holds.
 		constexpr double raised_floor_seconds = 1.8;
-		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, raised_floor_seconds, unscaled) -
+		check(std::abs(creature_swing_rest_seconds(slime_delay_ms, full_variance_ms, raised_floor_seconds, no_tick,
+		                                           unscaled) -
 		               raised_floor_seconds) < tolerance,
 		      "swing rest: a raised creatures.attack_min_seconds is the new floor");
 		// THE THREE GLOBAL FACTORS: 1.0 is the authored value, health never rolls below 1, a doubled rate halves the wait.
@@ -6259,17 +6260,16 @@ namespace hb::server
 			const std::optional<std::int64_t> first = cycle.take_due_map(boot + step);
 			const bool twice = cycle.take_due_map(boot + step).has_value();
 			const std::optional<std::int64_t> second = cycle.take_due_map(boot + 2.0 * step);
-			const bool wrapped_early = cycle.cycle_wrapped();
 			const std::optional<std::int64_t> third = cycle.take_due_map(boot + 3.0 * step);
-			const bool wrapped = cycle.cycle_wrapped();
+			const std::optional<std::int64_t> wrapped = cycle.take_due_map(boot + 4.0 * step);
 			check(cycle.map_count() == 3 && !early && !twice && first == busy_map && second == quiet_map &&
-			          third == crowded_map && !wrapped_early && wrapped,
+			          third == crowded_map && wrapped == busy_map,
 			      "creature saves: one map per step, in joining order, and the cycle wraps after the last");
 			// a stall of ten cycles: ONE step when the loop comes back, then the normal wait
 			const double after_stall = boot + 10.0 * creature_activity::save_cycle_seconds;
 			const std::optional<std::int64_t> resumed = cycle.take_due_map(after_stall);
-			check(resumed == busy_map && !cycle.take_due_map(after_stall + step - tolerance).has_value() &&
-			          cycle.take_due_map(after_stall + step) == quiet_map,
+			check(resumed == quiet_map && !cycle.take_due_map(after_stall + step - tolerance).has_value() &&
+			          cycle.take_due_map(after_stall + step) == crowded_map,
 			      "creature saves: a stalled loop resumes the cycle - it never queues the missed steps in a burst");
 		}
 
@@ -7154,7 +7154,7 @@ namespace hb::server
 		check(cost.search_calls != 0 && cost.path_calls != 0 && cost.occupancy_calls != 0 &&
 		          cost.search_seconds >= 0.0 && cost.occupancy_seconds >= 0.0 &&
 		          cost.path_max_seconds <= cost.path_seconds && cost.path_budget_hits == 0,
-		      "creature targeting: the sim report counted the target searches, path searches and occupancy tests");
+		      "creature targeting: m_report_ai counted the target searches, path searches and occupancy tests");
 		return check.ok();
 	}
 
@@ -9187,7 +9187,7 @@ namespace hb::server
 			}
 			for (int rolled = 0; rolled < spawn.spawn_limit; ++rolled)
 			{
-				const creature_template* tmpl = rig.creatures.template_of(sim.pick_spawn_creature(spawn));
+				const creature_template* tmpl = rig.creatures.template_of(spawn.creature_id);
 				const std::optional<game::tile_coord> tile = tmpl != nullptr ? sim.pick_spawn_tile(spawn, *map)
 				                                                             : std::optional<game::tile_coord>{};
 				if (!tile.has_value())
@@ -9324,10 +9324,9 @@ namespace hb::server
 
 		// The serving side as app.cpp builds it: fingerprint first, then load.
 		content_fingerprints fingerprints{};
-		std::size_t statements = 0;
 		for (const content_group group : all_content_groups)
 		{
-			fingerprints[content_group_index(group)] = content_reload::fingerprint(world, group, statements);
+			fingerprints[content_group_index(group)] = content_reload::fingerprint(world, group);
 		}
 		item_service items;
 		creature_service creatures;
@@ -9827,15 +9826,13 @@ namespace hb::server
 		tuned.combat.revive_hp_fraction = half;
 		tuned.leveling.level_up_full_heal = false;
 		tuned.max_players = fewer_players;
-		tuned.sim_report_seconds = 0.0;
 		tuned.sky.clock_push_seconds = slow_clock_push_seconds;
 		tuned.sky.day_cycle_seconds = other_day_cycle_seconds;
 		tuned.chat_log.retention_days = kept_days;
 		sim.apply_config(tuned);
 		check(sim.m_combat == tuned.combat && sim.m_leveling == tuned.leveling && sim.m_ground == tuned.ground &&
 		          sim.m_creature_tuning == tuned.creatures && sim.m_player_tuning == tuned.players &&
-		          sim.m_chat_tuning == tuned.chat && sim.m_max_players == fewer_players &&
-		          sim.m_sim_report_interval_seconds == 0.0,
+		          sim.m_chat_tuning == tuned.chat && sim.m_max_players == fewer_players,
 		      "config apply: every tunable block is swapped in one call");
 		check(sim.roll_creature_damage(striker) == flat_damage * static_cast<int>(tripled),
 		      "config apply: creatures.damage_factor 3.0 triples the next swing's roll");
@@ -11121,6 +11118,946 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_map_respawn(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint32_t player_id = 91;
+		constexpr std::int64_t player_character = 191;
+		constexpr double start = 1000.0; // past the sleep grace, as a server clock always is
+		constexpr double short_of = 0.5; // a moment before a window ends
+		constexpr double long_wait = 3600.0; // far longer than any respawn countdown
+		constexpr double later_visit = 5000.0;
+		constexpr double boot_visit = 9000.0;
+		constexpr int boot_case_least_limit = 2; // two die before case 5, and one must still stand asleep
+		constexpr creature_tuning defaults{};
+
+		// THE RULE AND ITS DIALS (user, 2026-10-07).
+		check(defaults.spawn_active_seconds == 60.0 && defaults.boot_spawn_window_seconds == 60.0,
+		      "map respawn: the fresh-spawn window and the boot window both default to 60 s");
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "map respawn: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1);
+		check(!sim.map_respawns(false, start) && sim.map_respawns(true, start),
+		      "map respawn: outside the boot window only a map with a player respawns");
+
+		// A spawn whose whole search area sits beyond the activation radius of a far corner of its map.
+		const creature_spawn_def* chosen = nullptr;
+		const game::map_data* chosen_map = nullptr;
+		game::tile_coord far_corner{};
+		for (const creature_spawn_def& spawn : rig.creatures.spawns())
+		{
+			const game::map_data* map = maps.map_of(spawn.map_id);
+			// its longest countdown must end inside the boot window, or case 5 has nothing to see
+			const double longest_countdown = respawn_delay_seconds(spawn.respawn_delay_ms + defaults.respawn_jitter_ms,
+			                                                       defaults.respawn_rate_factor);
+			if (map == nullptr || spawn.spawn_limit < boot_case_least_limit || longest_countdown >= defaults.boot_spawn_window_seconds)
+			{
+				continue;
+			}
+			const game::tile_coord corner{spawn.point_x < map->width / 2 ? map->width - 1 : 0,
+			                              spawn.point_y < map->height / 2 ? map->height - 1 : 0};
+			const int reach = std::max(spawn.range_width, spawn.range_height) + npc_spawn_search_radius;
+			if (game::chebyshev_distance(corner.x, corner.y, spawn.point_x, spawn.point_y) >
+			    sim.m_npc_activation_radius_tiles + reach)
+			{
+				chosen = &spawn;
+				chosen_map = map;
+				far_corner = corner;
+				break;
+			}
+		}
+		std::optional<map_identity> identity;
+		for (const map_identity& loaded : maps.loaded_maps())
+		{
+			if (chosen != nullptr && loaded.id == chosen->map_id)
+			{
+				identity = loaded;
+			}
+		}
+		if (chosen == nullptr || !identity)
+		{
+			log::warning("map respawn self-test: no loaded spawn lies far enough from a map corner - SKIPPED");
+			return check.ok();
+		}
+		const creature_spawn_def& spawn = *chosen;
+		const auto alive = [&sim, &spawn]()
+		{
+			return sim.m_alive_per_spawn[spawn.id];
+		};
+		// One respawn pass at `now`, as the run loop makes it.
+		const auto pass = [&sim](double now)
+		{
+			sim.m_now_seconds = now;
+			sim.respawn_creatures(now);
+		};
+		// The spawn's newest live creature at or past `from_guid`, or nullptr.
+		const auto newest_since = [&sim, &spawn](std::uint32_t from_guid) -> npc*
+		{
+			npc* found = nullptr;
+			for (std::uint32_t guid = from_guid; guid < sim.m_next_creature_guid; ++guid)
+			{
+				npc* candidate = sim.find_npc(guid);
+				if (candidate != nullptr && candidate->spawn_id == spawn.id && !candidate->dead)
+				{
+					found = candidate;
+				}
+			}
+			return found;
+		};
+		// Kills one live creature of the spawn; false when it has none.
+		const auto kill_one = [&sim, &newest_since](double now)
+		{
+			npc* victim = newest_since(creature_guid_base);
+			if (victim == nullptr)
+			{
+				return false;
+			}
+			sim.kill_creature(*victim, now);
+			return true;
+		};
+		// The first pass starts the countdown, the second lands on its due moment; returns that moment.
+		const auto run_out_countdown = [&sim, &spawn, &pass](double now)
+		{
+			pass(now);
+			const auto timer = sim.m_spawn_respawn_time.find(spawn.id);
+			const double due = timer != sim.m_spawn_respawn_time.end() ? timer->second : now;
+			pass(due);
+			return due;
+		};
+		// Puts the creature through the sleep gate at `now`, as the tick's sweep does.
+		const auto sweep = [&sim](npc& subject, double now)
+		{
+			sim.m_sleep_ids.clear();
+			if (creature_activity::may_sleep(subject, now, sim.m_creature_tuning.sleep_grace_seconds))
+			{
+				sim.m_sleep_ids.push_back(subject.entity.id());
+			}
+			sim.sleep_settled_creatures(now);
+		};
+
+		// The spawn at its cap, and a player standing in the far corner of its map.
+		sim.m_now_seconds = start;
+		bool placed = true;
+		while (placed && alive() < spawn.spawn_limit)
+		{
+			placed = sim.spawn_one(spawn, *chosen_map) != nullptr;
+		}
+		check(alive() == spawn.spawn_limit, "map respawn: the spawn fills to its cap");
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, *identity, far_corner.x, far_corner.y);
+
+		// 1. A DEATH ON A PLAYER'S MAP RESPAWNS, FAR FROM THE PLAYER, AND THE NEWCOMER IS ACTIVE FOR ITS WINDOW.
+		check(kill_one(start), "map respawn: a creature of the spawn dies");
+		const std::uint32_t before_respawn = sim.m_next_creature_guid;
+		const double born = run_out_countdown(start);
+		npc* fresh = newest_since(before_respawn);
+		check(alive() == spawn.spawn_limit && fresh != nullptr,
+		      "map respawn: a death on a map with a player respawns when the countdown runs out");
+		if (fresh == nullptr)
+		{
+			return check.ok();
+		}
+		check(game::chebyshev_distance(fresh->entity.tile_x(), fresh->entity.tile_y(), far_corner.x, far_corner.y) >
+		          sim.m_npc_activation_radius_tiles,
+		      "map respawn: the newcomer is born beyond every player's activation radius");
+		check(fresh->awake && fresh->active_until_seconds == born + defaults.spawn_active_seconds,
+		      "map respawn: born unseen, it is awake for the fresh-spawn window");
+
+		// 2. THE WINDOW ENDS OUT OF VIEW: IT FREEZES.
+		sweep(*fresh, born + defaults.spawn_active_seconds - short_of);
+		check(fresh->awake, "map respawn: inside its window an unseen newcomer keeps simulating");
+		sweep(*fresh, born + defaults.spawn_active_seconds);
+		check(!fresh->awake, "map respawn: its window over and no player in range, it freezes");
+
+		// 3. IN VIEW IT STAYS ACTIVE, PAST ITS WINDOW AND PAST THE GRACE.
+		const double seen_at = born + defaults.spawn_active_seconds + short_of;
+		sim.self_test_place(player, fresh->entity.tile_x() + 1, fresh->entity.tile_y());
+		sim.wake_creatures_near(player, seen_at);
+		check(fresh->awake, "map respawn: a player coming near wakes it");
+		const double long_after = seen_at + long_wait;
+		sweep(*fresh, long_after);
+		check(fresh->awake && fresh->last_player_near_seconds == long_after,
+		      "map respawn: a creature with a player in range never freezes");
+		sim.self_test_place(player, far_corner.x, far_corner.y);
+
+		// 4. AN EMPTY MAP DOES NOT RESPAWN, HOWEVER LONG IT WAITS.
+		player.entered = false;
+		sim.sync_tile(player);
+		check(kill_one(later_visit), "map respawn: another creature of the spawn dies");
+		pass(later_visit);
+		pass(later_visit + long_wait);
+		check(alive() == spawn.spawn_limit - 1 && !sim.m_spawn_respawn_time.contains(spawn.id),
+		      "map respawn: a map with no player starts no countdown and respawns nothing");
+
+		// 5. THE BOOT WINDOW: EVERY CREATURE PLACED AT BOOT SIMULATES, EVERY MAP RESPAWNS, AND BOTH STOP WHEN IT CLOSES.
+		// One live creature of the spawn, put to sleep as a boot places them all (case 3's visit woke its neighbours).
+		std::uint32_t boot_placed_id = 0;
+		for (std::uint32_t guid = creature_guid_base; guid < sim.m_next_creature_guid && boot_placed_id == 0; ++guid)
+		{
+			npc* candidate = sim.find_npc(guid);
+			if (candidate != nullptr && candidate->spawn_id == spawn.id && !candidate->dead)
+			{
+				sim.m_activity.put_to_sleep(*candidate);
+				boot_placed_id = guid;
+			}
+		}
+		const std::size_t live_before_boot = static_cast<std::size_t>(alive());
+		sim.open_boot_window(boot_visit);
+		const double window_end = boot_visit + defaults.boot_spawn_window_seconds;
+		npc* boot_placed = sim.find_npc(boot_placed_id);
+		check(boot_placed != nullptr && boot_placed->awake && boot_placed->active_until_seconds == window_end &&
+		          sim.m_boot_window_cost.activated >= live_before_boot,
+		      "map respawn: a creature placed at boot is awake, unseen, until the boot window closes");
+		check(sim.m_boot_spawn_window_end_seconds == window_end && sim.map_respawns(false, window_end - short_of) &&
+		          !sim.map_respawns(false, window_end),
+		      "map respawn: the boot window opens every map until its end and no longer");
+		const std::uint32_t before_boot = sim.m_next_creature_guid;
+		const double boot_born = run_out_countdown(boot_visit);
+		npc* boot_fresh = newest_since(before_boot);
+		check(boot_born < window_end && alive() == spawn.spawn_limit && boot_fresh != nullptr,
+		      "map respawn: inside the boot window a map with no player respawns");
+		if (boot_fresh == nullptr)
+		{
+			return check.ok();
+		}
+
+		// 6. ITS UNSEEN NEWCOMER FREEZES WHEN THE WINDOW CLOSES, WITH NO WINDOW OF ITS OWN BEYOND IT.
+		check(boot_fresh->awake && boot_fresh->active_until_seconds == window_end,
+		      "map respawn: a creature born in the boot window on an empty map is active until the window closes");
+		sweep(*boot_fresh, window_end - short_of);
+		check(boot_fresh->awake, "map respawn: before the boot window closes it keeps simulating");
+		sweep(*boot_fresh, window_end);
+		check(!boot_fresh->awake, "map respawn: unseen when the boot window closes, it freezes");
+		boot_placed = sim.find_npc(boot_placed_id);
+		if (boot_placed != nullptr)
+		{
+			sweep(*boot_placed, window_end - short_of);
+			const bool awake_inside = boot_placed->awake;
+			sweep(*boot_placed, window_end);
+			check(awake_inside && !boot_placed->awake,
+			      "map respawn: the boot-placed creature simulates to the window's end, then freezes unseen");
+		}
+		check(kill_one(window_end), "map respawn: a creature dies after the boot window");
+		pass(window_end);
+		pass(window_end + long_wait);
+		check(alive() == spawn.spawn_limit - 1,
+		      "map respawn: once the boot window closes a map with no player respawns nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_random_spawns(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::uint64_t roll_seed = 0x0391;
+		constexpr std::string_view field_map = "middleland"; // big and open: every rule below has room on it
+		constexpr std::uint32_t player_id = 92;
+		constexpr std::int64_t player_character = 192;
+		constexpr double start = 1000.0;
+		constexpr double long_wait = 3600.0;
+		constexpr int quick_respawn_ms = 1000;
+		constexpr int weight_rolls = 20000;
+		constexpr double weight_tolerance = 0.02; // about four standard deviations of the rarest member's share
+		constexpr double whole_weight = 100.0;
+		constexpr std::array<int, 4> town_weights{45, 45, 5, 5}; // the Aresden and Elvine lists
+		constexpr int town_singles = 10;
+		constexpr int group_rounds = 40;
+		constexpr int roomy_limit = 100000; // never the binding cap where the cap is not what is tested
+		constexpr int follower_least = 2;
+		constexpr int follower_most = 4;
+		constexpr int small_cap = 5;
+		constexpr int four_strong_followers = 3; // a leader and three: four of the small cap's five
+		constexpr int keep_away_tiles = 7;
+		constexpr int beyond_any_map = 100000; // a distance no tile of any map can keep
+		constexpr int one_follower = 1;
+		constexpr creature_tuning defaults{};
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<std::int64_t> map_id = maps.id_of(field_map);
+		const game::map_data* map = map_id.has_value() ? maps.map_of(*map_id) : nullptr;
+		check(rig.loaded, "random spawns: the catalogs load");
+		if (!rig.loaded || map == nullptr)
+		{
+			log::warning("random spawns self-test: '{}' is not loaded - SKIPPED", field_map);
+			return check.ok();
+		}
+		std::vector<int> kinds; // four distinct creatures to be the members
+		for (const creature_spawn_def& spawn : rig.creatures.spawns())
+		{
+			if (kinds.size() < town_weights.size() && std::find(kinds.begin(), kinds.end(), spawn.creature_id) == kinds.end())
+			{
+				kinds.push_back(spawn.creature_id);
+			}
+		}
+		if (kinds.size() < town_weights.size())
+		{
+			log::warning("random spawns self-test: fewer than {} creatures are spawned anywhere - SKIPPED",
+			             town_weights.size());
+			return check.ok();
+		}
+		sim.m_roll.seed(roll_seed);
+		sim.m_clients.reserve(1);
+		const map_identity field{*map_id, std::string(field_map)};
+		const auto rule_of = [&kinds, &town_weights, &field](int limit, int followers_min, int followers_max,
+		                                                    int distance)
+		{
+			random_spawn_rule rule;
+			rule.map_id = field.id;
+			rule.spawn_limit = limit;
+			rule.respawn_delay_ms = quick_respawn_ms;
+			rule.min_player_distance_tiles = distance;
+			for (std::size_t index = 0; index < town_weights.size(); ++index)
+			{
+				rule.members.push_back({kinds[index], town_weights[index], followers_min, followers_max});
+			}
+			return rule;
+		};
+		const auto is_kind = [&kinds](int creature_id)
+		{
+			return std::find(kinds.begin(), kinds.end(), creature_id) != kinds.end();
+		};
+		// The random spawns placed since `from_guid`.
+		const auto placed_since = [&sim](std::uint32_t from_guid)
+		{
+			std::vector<npc*> placed;
+			for (std::uint32_t guid = from_guid; guid < sim.m_next_creature_guid; ++guid)
+			{
+				npc* body = sim.find_npc(guid);
+				if (body != nullptr && body->random_spawn && !body->dead)
+				{
+					placed.push_back(body);
+				}
+			}
+			return placed;
+		};
+
+		// 1. THE WEIGHTS: each member's share of many rolls is its weight's share.
+		const random_spawn_rule town = rule_of(roomy_limit, 0, 0, keep_away_tiles);
+		std::array<int, town_weights.size()> rolled{};
+		for (int roll = 0; roll < weight_rolls; ++roll)
+		{
+			const int picked = sim.pick_random_member(town).creature_id;
+			for (std::size_t index = 0; index < kinds.size(); ++index)
+			{
+				rolled[index] += picked == kinds[index] ? 1 : 0;
+			}
+		}
+		bool shares_hold = true;
+		for (std::size_t index = 0; index < town_weights.size(); ++index)
+		{
+			const double share = static_cast<double>(rolled[index]) / weight_rolls;
+			shares_hold = shares_hold && std::abs(share - town_weights[index] / whole_weight) <= weight_tolerance;
+		}
+		check(shares_hold, "random spawns: over many rolls each member's share is its weight's share (45/45/5/5)");
+
+		// 2. A TOWN SPAWNS SINGLES: no followers, no spawner, no row.
+		bool singles = true;
+		const std::uint32_t before_town = sim.m_next_creature_guid;
+		for (int round = 0; round < town_singles; ++round)
+		{
+			singles = singles && sim.spawn_random_group(town, *map, start).size() == 1;
+		}
+		const std::vector<npc*> townsfolk = placed_since(before_town);
+		const bool town_bodies = std::all_of(townsfolk.begin(), townsfolk.end(), [&is_kind, &field](const npc* body)
+		{
+			return body->map_id == field.id && body->spawn_id == 0 && !body->is_persisted() && is_kind(body->creature_id);
+		});
+		check(singles && townsfolk.size() == static_cast<std::size_t>(town_singles) && town_bodies &&
+		          sim.random_alive_on(field.id) == town_singles,
+		      "random spawns: a town's rule places single creatures of its list, no spawner owns them, none is stored");
+
+		// 3. FOLLOWERS: each leader brings followers_min..followers_max of its own kind, beside it.
+		const random_spawn_rule packs = rule_of(roomy_limit, follower_least, follower_most, 0);
+		bool counts_in_range = true;
+		bool same_kind_beside = true;
+		int fewest = follower_most;
+		int most = follower_least;
+		for (int round = 0; round < group_rounds; ++round)
+		{
+			const std::vector<std::uint32_t> group = sim.spawn_random_group(packs, *map, start);
+			const int followers = static_cast<int>(group.size()) - 1;
+			counts_in_range = counts_in_range && followers >= follower_least && followers <= follower_most;
+			fewest = std::min(fewest, followers);
+			most = std::max(most, followers);
+			const npc* leader = group.empty() ? nullptr : sim.find_npc(group.front());
+			for (const std::uint32_t id : group)
+			{
+				const npc* body = sim.find_npc(id);
+				same_kind_beside = same_kind_beside && leader != nullptr && body != nullptr &&
+				                   body->creature_id == leader->creature_id &&
+				                   game::chebyshev_distance(body->entity.tile_x(), body->entity.tile_y(),
+				                                            leader->entity.tile_x(), leader->entity.tile_y()) <=
+				                       random_follower_reach_tiles;
+			}
+		}
+		check(counts_in_range && fewest == follower_least && most == follower_most,
+		      "random spawns: every leader brings followers within its range, and the range's ends both occur");
+		check(same_kind_beside, "random spawns: followers are the leader's kind and stand beside it");
+
+		// 4. THE CAP COUNTS FOLLOWERS: a group that would overrun it brings fewer, and a full map places none.
+		const int already = sim.random_alive_on(field.id);
+		const random_spawn_rule capped = rule_of(already + small_cap, four_strong_followers, four_strong_followers, 0);
+		const std::size_t first_group = sim.spawn_random_group(capped, *map, start).size();
+		const std::size_t second_group = sim.spawn_random_group(capped, *map, start).size();
+		const std::size_t third_group = sim.spawn_random_group(capped, *map, start).size();
+		check(first_group == four_strong_followers + 1 && second_group == 1 && third_group == 0 &&
+		          sim.random_alive_on(field.id) == already + small_cap,
+		      "random spawns: followers count against the cap - 4, then a lone 1, then none, at 5 of 5");
+
+		// 5. THE DISTANCE RULE: nothing is placed within 7 tiles of a player, and the rest of the map is open.
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field, map->width / 2, map->height / 2);
+		const random_spawn_rule wary = rule_of(roomy_limit, follower_least, follower_most, keep_away_tiles);
+		const std::uint32_t before_wary = sim.m_next_creature_guid;
+		for (int round = 0; round < group_rounds; ++round)
+		{
+			static_cast<void>(sim.spawn_random_group(wary, *map, start));
+		}
+		int nearest = beyond_any_map;
+		int west = map->width;
+		int east = 0;
+		for (const npc* body : placed_since(before_wary))
+		{
+			nearest = std::min(nearest, game::chebyshev_distance(body->entity.tile_x(), body->entity.tile_y(),
+			                                                     player.entity.tile_x(), player.entity.tile_y()));
+			west = std::min(west, static_cast<int>(body->entity.tile_x()));
+			east = std::max(east, static_cast<int>(body->entity.tile_x()));
+		}
+		check(nearest >= keep_away_tiles, "random spawns: no leader or follower lands within 7 tiles of a player");
+		check(east - west > map->width / 2, "random spawns: they land anywhere on the map, not around one point");
+		check(sim.spawn_random_group(rule_of(roomy_limit, 0, 0, beyond_any_map), *map, start).empty(),
+		      "random spawns: when no tile keeps the distance the round is skipped");
+
+		// 6. NOTHING IS STORED: placing, killing, reaping, saving and sleeping a random spawn queue no write.
+		sim.m_persistence.pump();
+		const std::size_t pending_before = sim.m_persistence.stats().pending_ops;
+		const std::vector<std::uint32_t> doomed = sim.spawn_random_group(town, *map, start);
+		npc* victim = doomed.empty() ? nullptr : sim.find_npc(doomed.front());
+		const std::vector<npc*> stored_check = placed_since(before_town);
+		bool never_listed = true;
+		for (npc* body : stored_check)
+		{
+			sim.m_activity.list_changed(*body);
+			never_listed = never_listed && !body->save_listed && !take_creature_save(*body, start, true).has_value();
+		}
+		if (victim != nullptr)
+		{
+			const int alive_before_kill = sim.random_alive_on(field.id);
+			sim.kill_creature(*victim, start);
+			check(sim.random_alive_on(field.id) == alive_before_kill - 1, "random spawns: a death frees a place");
+			sim.reap_dead_creatures(start + sim.m_combat.corpse_linger_seconds + 1.0);
+		}
+		sim.m_persistence.pump();
+		check(never_listed && victim != nullptr && sim.m_persistence.stats().pending_ops == pending_before,
+		      "random spawns: none is listed for a save or saved, and placing, killing and reaping queue no write");
+
+		// 7. THE GATES (HB-0390): an empty map respawns nothing, every map does in the boot window, a player's map does.
+		rig.creatures.self_test_define_random_spawn(rule_of(roomy_limit, one_follower, one_follower, 0));
+		const auto pass = [&sim](double now)
+		{
+			sim.m_now_seconds = now;
+			sim.respawn_creatures(now);
+		};
+		// The first pass starts the map's countdown, the second lands on its due moment; returns that moment.
+		const auto run_out_countdown = [&sim, &field, &pass](double now)
+		{
+			pass(now);
+			const auto timer = sim.m_random_respawn_time.find(field.id);
+			const double due = timer != sim.m_random_respawn_time.end() ? timer->second : now;
+			pass(due);
+			return due;
+		};
+		player.entered = false;
+		sim.sync_tile(player);
+		const int empty_before = sim.random_alive_on(field.id);
+		pass(start);
+		pass(start + long_wait);
+		check(sim.random_alive_on(field.id) == empty_before && !sim.m_random_respawn_time.contains(field.id),
+		      "random spawns: a map with no player starts no countdown and places nothing");
+
+		const double boot_at = start + 2.0 * long_wait;
+		const double window_end = boot_at + defaults.boot_spawn_window_seconds;
+		sim.m_boot_spawn_window_end_seconds = window_end;
+		const std::uint32_t before_boot = sim.m_next_creature_guid;
+		const double boot_born = run_out_countdown(boot_at);
+		const std::vector<npc*> boot_group = placed_since(before_boot);
+		check(boot_born < window_end && boot_group.size() == static_cast<std::size_t>(one_follower + 1),
+		      "random spawns: inside the boot window a map with no player places a group");
+		check(std::all_of(boot_group.begin(), boot_group.end(), [window_end](const npc* body)
+		                  { return body->awake && body->active_until_seconds == window_end; }),
+		      "random spawns: born unseen in the boot window, leader and follower are active until it closes");
+
+		sim.m_boot_spawn_window_end_seconds = 0.0;
+		player.entered = true;
+		sim.sync_tile(player);
+		const double visit_at = window_end + long_wait;
+		const std::uint32_t before_visit = sim.m_next_creature_guid;
+		const double visit_born = run_out_countdown(visit_at);
+		const std::vector<npc*> visit_group = placed_since(before_visit);
+		check(visit_group.size() == static_cast<std::size_t>(one_follower + 1) &&
+		          std::all_of(visit_group.begin(), visit_group.end(), [visit_born, &defaults](const npc* body)
+		                      { return body->awake && body->active_until_seconds == visit_born + defaults.spawn_active_seconds; }),
+		      "random spawns: with a player on the map a group respawns, each body active for the fresh-spawn window");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_random_tether(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// A slime, as seeded: sight 4 (the floor), chase 8, wander 3, one tile per 2.1 s.
+		constexpr std::uint32_t slime_guid = creature_guid_base + 1;
+		constexpr std::uint32_t kiter_id = 13;
+		constexpr std::int64_t kiter_character = 45;
+		constexpr int slime_sight = 4;
+		constexpr int slime_chase = 8;
+		constexpr int slime_wander = 3;
+		constexpr double slime_glide_seconds = 0.32;
+		constexpr double slime_rest_seconds = 1.78;
+		constexpr double slime_step_seconds = slime_glide_seconds + slime_rest_seconds;
+		constexpr double tick_seconds = 0.1;
+		constexpr double kite_seconds = 120.0;
+		constexpr double wander_seconds = 60.0;
+		constexpr int field_half = 10;
+		constexpr int birth_west = 8; // the slime's birth tile, west of the field's centre: room to chase east
+		constexpr double never = 1.0e12;
+		constexpr std::uint64_t tether_roll_seed = 0x0393;
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "random tether: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		const game::tile_coord birth{centre.x - birth_west, centre.y};
+		const game::tile_coord field_west{centre.x - field_half, centre.y};
+		const game::tile_coord field_east{centre.x + field_half, centre.y};
+		sim.m_roll.seed(tether_roll_seed);
+		sim.m_combat.creature_chase_give_up_seconds = never; // the tether alone decides here
+		double now = 1000.0;
+		sim.m_clients.reserve(1);
+		client_session& kiter = sim.self_test_enter_player(kiter_id, kiter_character, field_map, field_east.x, birth.y);
+
+		const auto place_slime = [&](bool random_spawn, int chase, game::tile_coord at) -> npc&
+		{
+			npc rolled = self_test_creature(slime_guid, field_map.id, at.x, at.y);
+			rolled.random_spawn = random_spawn;
+			rolled.spawn_x = at.x;
+			rolled.spawn_y = at.y;
+			rolled.is_aggressive = true;
+			rolled.entity.set_faction(game::faction::enemy);
+			rolled.wander_radius = slime_wander;
+			rolled.aggro_radius = slime_sight;
+			rolled.leash_radius = chase;
+			rolled.step_interval = slime_glide_seconds;
+			rolled.step_pause = slime_rest_seconds;
+			rolled.next_attack_time = never;
+			npc& slime = sim.add_npc(std::move(rolled), now);
+			sim.wake_creature(slime, now);
+			slime.next_decision_time = now;
+			slime.next_step_time = now;
+			return slime;
+		};
+		struct kite_result
+		{
+			bool held_at_end = false; // still on its target when the kite ends
+			bool pulled = false;      // a leash pull sent it home at some point
+			int farthest = 0;         // tiles from its birth tile, the most it reached
+			int ended = 0;            // tiles from its birth tile at the end
+		};
+		// The kiter stands at the edge of its sight, then walks east one tile per creature step to the field's edge.
+		const auto kite = [&](npc& slime) -> kite_result
+		{
+			sim.self_test_place(kiter, birth.x + slime_sight, birth.y);
+			kite_result result;
+			double next_kiter_step = 0.0;
+			const double began = now;
+			while (now - began < kite_seconds)
+			{
+				sim.self_test_tick(now, tick_seconds);
+				result.pulled = result.pulled || slime.leash_pulled;
+				result.farthest = std::max(result.farthest, game::chebyshev_distance(slime.entity.tile_x(),
+				                                                                     slime.entity.tile_y(), birth.x,
+				                                                                     birth.y));
+				if (slime.target_id != 0 && next_kiter_step == 0.0)
+				{
+					next_kiter_step = now + slime_step_seconds;
+				}
+				if (next_kiter_step != 0.0 && now >= next_kiter_step && kiter.entity.tile_x() < field_east.x)
+				{
+					sim.self_test_place(kiter, kiter.entity.tile_x() + 1, kiter.entity.tile_y());
+					next_kiter_step += slime_step_seconds;
+				}
+			}
+			result.held_at_end = slime.target_id == kiter.entity.id();
+			result.ended = game::chebyshev_distance(slime.entity.tile_x(), slime.entity.tile_y(), birth.x, birth.y);
+			return result;
+		};
+
+		// 1. A RANDOM SPAWN FOLLOWS WHILE ITS TARGET STAYS WITHIN chase_distance OF IT, HOWEVER FAR IT GOES.
+		npc& roamer = place_slime(true, slime_chase, birth);
+		const kite_result random_kite = kite(roamer);
+		check(random_kite.held_at_end && !random_kite.pulled && random_kite.farthest > slime_chase,
+		      "random tether: a random spawn keeps chasing a target inside chase_distance of it, past chase_distance "
+		      "from where it started, with no leash pull");
+
+		// 2. PAST chase_distance IT LETS GO, AND WANDERS ON FROM THERE WITH NO WALK BACK.
+		const game::tile_coord let_go{roamer.entity.tile_x(), roamer.entity.tile_y()};
+		sim.self_test_place(kiter, let_go.x - (slime_chase + 1), let_go.y);
+		roamer.next_decision_time = now;
+		sim.self_test_tick(now, tick_seconds);
+		check(roamer.target_id == 0 && roamer.state == npc::ai_state::wander && !roamer.leash_pulled &&
+		          roamer.spawn_x == birth.x && roamer.spawn_y == birth.y,
+		      "random tether: a target one tile past chase_distance is dropped, no pull, the spawn tile left as marked");
+		// Its first wander goal after letting go: around where it stood, not its birth tile.
+		std::optional<game::tile_coord> first_goal;
+		const double wander_began = now;
+		while (!first_goal.has_value() && now - wander_began < wander_seconds)
+		{
+			sim.self_test_tick(now, tick_seconds);
+			if (!roamer.path.empty())
+			{
+				first_goal = roamer.path.back();
+			}
+		}
+		check(first_goal.has_value() && roamer.target_id == 0 &&
+		          game::chebyshev_distance(first_goal->x, first_goal->y, let_go.x, let_go.y) <= slime_wander + 1 &&
+		          game::chebyshev_distance(first_goal->x, first_goal->y, birth.x, birth.y) > slime_wander,
+		      "random tether: it wanders on around where it let go, with no walk back toward its birth tile");
+		sim.self_test_place(kiter, roamer.entity.tile_x() + 1, roamer.entity.tile_y());
+		roamer.next_decision_time = now;
+		sim.self_test_tick(now, tick_seconds);
+		check(roamer.target_id == kiter.entity.id(), "random tether: it may take a target again at once");
+		sim.remove_npc(slime_guid);
+
+		// 3. chase_distance -1 IS NO TETHER: a target across the whole field is never dropped for distance.
+		npc& unbound = place_slime(true, creature_template::chase_unlimited, field_west);
+		sim.self_test_place(kiter, field_east.x, field_east.y);
+		sim.take_target(unbound, kiter.entity.id());
+		bool kept = true;
+		for (int decision = 0; decision < static_cast<int>(wander_seconds / tick_seconds); ++decision)
+		{
+			sim.self_test_place(kiter, field_east.x, field_east.y); // it stays as far off as the field allows
+			sim.self_test_tick(now, tick_seconds);
+			kept = kept && unbound.target_id == kiter.entity.id();
+		}
+		check(kept, "random tether: with chase_distance -1 a random spawn never drops its target for distance");
+		sim.remove_npc(slime_guid);
+
+		// 4. A FIXED SPAWN IS UNCHANGED: leashed from its point of contact, pulled home, back in its wander range.
+		npc& guard = place_slime(false, slime_chase, birth);
+		const kite_result fixed_kite = kite(guard);
+		check(!fixed_kite.held_at_end && fixed_kite.pulled && fixed_kite.farthest == slime_chase + 1 &&
+		          fixed_kite.ended <= slime_wander && guard.spawn_x == birth.x && guard.spawn_y == birth.y,
+		      "random tether: a fixed spawn still breaks off one step past chase_distance from its contact point and "
+		      "goes back to its spawn tile");
+		sim.remove_npc(slime_guid);
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_cadence(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace units = hb::shared::units;
+		hb::shared::util::self_test_checks check;
+
+		// 1999's cadence knobs (Game.cpp:8907, 8970-8980; Wmain.cpp:554) and two seeded ATimes.
+		constexpr int jitter_ms = 300;
+		constexpr int tick_ms = 300;
+		constexpr int variance_ms = 700;
+		constexpr double attack_floor_seconds = 0.6;
+		constexpr int troll_delay_ms = 700;
+		constexpr int wyvern_delay_ms = 600;
+		constexpr double troll_walk_seconds = 0.48;  // 1999: 8 frames x 60 ms
+		constexpr double wyvern_walk_seconds = 0.72; // 1999: 8 frames x 90 ms
+		constexpr double one_tick_beat = 0.9;        // the shortest a 600-899 ms beat can last on a 300 ms timer
+		constexpr double two_tick_beat = 1.2;
+		constexpr double troll_wander_mean = 1.0;    // (200 x 0.9 + 100 x 1.2) / 300
+		constexpr double troll_chase_mean_most = 0.95;
+		constexpr double tolerance = 1e-9;
+		constexpr int jitter_rolls = 5000;
+		constexpr int chase_rolls_per_jitter = 20;
+		constexpr std::uint64_t cadence_roll_seed = 0x0394;
+		constexpr double never = 1.0e12;
+
+		// 1. TICK ROUNDING: a beat lands on the first whole tick strictly past it; tick 0 leaves it as it was.
+		constexpr int last_one_tick_ms = 899; // 1999 fired on `>`, so a beat of exactly 900 waits for the next tick
+		constexpr int exactly_three_ticks_ms = 900;
+		constexpr double troll_untimed_seconds = 0.7;
+		constexpr int no_tick = 0;
+		check(std::abs(action_beat_seconds(troll_delay_ms, 0, 0.0, tick_ms) - one_tick_beat) < tolerance &&
+		          std::abs(action_beat_seconds(last_one_tick_ms, 0, 0.0, tick_ms) - one_tick_beat) < tolerance &&
+		          std::abs(action_beat_seconds(exactly_three_ticks_ms, 0, 0.0, tick_ms) - two_tick_beat) < tolerance &&
+		          std::abs(action_beat_seconds(wyvern_delay_ms, variance_ms, attack_floor_seconds, tick_ms) -
+		                   one_tick_beat) < tolerance &&
+		          std::abs(action_beat_seconds(troll_delay_ms, 0, 0.0, no_tick) - troll_untimed_seconds) < tolerance,
+		      "cadence: 700 and 899 ms beat at 0.9 s, 900 at 1.2 s, the 0.6 s floor at 0.9 s, no tick leaves 0.7 s");
+		constexpr double chilled = 1.5;
+		check(std::abs(creature_swing_rest_seconds(troll_delay_ms, 0, attack_floor_seconds, tick_ms, chilled) -
+		               one_tick_beat * chilled) < tolerance,
+		      "cadence: a slowing status stretches the ticked swing beat");
+
+		self_test_rig rig(world, maps);
+		world_runtime& sim = *rig.sim;
+		constexpr int field_half = 6;
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "cadence: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const map_identity& field_map = found_field->identity;
+		const game::tile_coord centre = found_field->centre;
+		sim.m_roll.seed(cadence_roll_seed);
+		sim.m_creature_tuning.action_jitter_ms = jitter_ms;
+		sim.m_creature_tuning.action_tick_ms = tick_ms;
+		sim.m_creature_tuning.attack_variance_ms = variance_ms;
+		sim.m_creature_tuning.attack_min_seconds = attack_floor_seconds;
+		sim.m_combat.creature_chase_give_up_seconds = never;
+
+		// 2. JITTER: rolled once per creature, 0..299, every value reachable; 0 configured rolls nothing.
+		int lowest = jitter_ms;
+		int highest = -1;
+		for (int roll = 0; roll < jitter_rolls; ++roll)
+		{
+			const int rolled = sim.roll_action_jitter();
+			lowest = std::min(lowest, rolled);
+			highest = std::max(highest, rolled);
+		}
+		sim.m_creature_tuning.action_jitter_ms = 0;
+		const int unjittered = sim.roll_action_jitter();
+		sim.m_creature_tuning.action_jitter_ms = jitter_ms;
+		check(lowest == 0 && highest == jitter_ms - 1 && unjittered == 0,
+		      "cadence: the jitter rolls 0 to 299 and creatures.action_jitter_ms 0 rolls nothing");
+
+		// 3. TROLL AND WYVERN BEATS against 1999's projected means: wander 1.0 / 0.9 s, chase about 0.91 / 0.9 s.
+		const auto beats = [&](int delay_ms, npc::ai_state state, int samples_per_jitter)
+		{
+			npc sample = self_test_creature(creature_guid_base + 1, field_map.id, centre.x, centre.y);
+			sample.move_delay_ms = delay_ms;
+			sample.state = state;
+			std::vector<double> rolled;
+			for (int jitter = 0; jitter < jitter_ms; ++jitter)
+			{
+				sample.action_jitter_ms = jitter;
+				for (int sample_index = 0; sample_index < samples_per_jitter; ++sample_index)
+				{
+					rolled.push_back(sim.step_beat_seconds(sample));
+				}
+			}
+			return rolled;
+		};
+		const auto mean_of = [](const std::vector<double>& values)
+		{ return std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size()); };
+		const auto all_ticked = [&](const std::vector<double>& values)
+		{
+			return std::all_of(values.begin(), values.end(),
+			                   [&](double beat)
+			                   {
+				                   return std::abs(beat - one_tick_beat) < tolerance ||
+				                          std::abs(beat - two_tick_beat) < tolerance;
+			                   });
+		};
+		const std::vector<double> troll_wander = beats(troll_delay_ms, npc::ai_state::wander, 1);
+		const std::vector<double> troll_chase = beats(troll_delay_ms, npc::ai_state::chase, chase_rolls_per_jitter);
+		const std::vector<double> wyvern_wander = beats(wyvern_delay_ms, npc::ai_state::wander, 1);
+		const std::vector<double> wyvern_chase = beats(wyvern_delay_ms, npc::ai_state::chase, chase_rolls_per_jitter);
+		log::info("creature cadence: troll wander {:.3f}s chase {:.3f}s a tile, wyvern wander {:.3f}s chase {:.3f}s "
+		          "(1999 projected: 1.000 / 0.914, 0.900 / 0.900)",
+		          mean_of(troll_wander), mean_of(troll_chase), mean_of(wyvern_wander), mean_of(wyvern_chase));
+		check(all_ticked(troll_wander) && std::abs(mean_of(troll_wander) - troll_wander_mean) < tolerance,
+		      "cadence: a troll wanders a tile per 0.9 or 1.2 s, 1.0 s on average, as 1999's 1000 ms");
+		check(all_ticked(troll_chase) && mean_of(troll_chase) >= one_tick_beat &&
+		          mean_of(troll_chase) <= troll_chase_mean_most,
+		      "cadence: a chasing troll steps every 0.9 or 1.2 s, 0.90-0.95 s on average, as 1999's 914 ms");
+		const auto all_one_tick = [&](const std::vector<double>& values)
+		{
+			return std::all_of(values.begin(), values.end(),
+			                   [&](double beat) { return std::abs(beat - one_tick_beat) < tolerance; });
+		};
+		check(all_one_tick(wyvern_wander) && all_one_tick(wyvern_chase),
+		      "cadence: a wyvern steps every 0.9 s, wandering or chasing, as 1999's 900 ms");
+
+		// 4. THE walk_ms DEFAULT PATH: 0 is the shared walk, a value retimes it, back to 0 reverts it; the glide is
+		// the walk, or the beat when the walk is longer.
+		const double default_walk_seconds = game::action_duration_seconds(
+			game::creature_action_timings[static_cast<std::size_t>(game::creature_action::walk)]);
+		const auto walk_of = [](const npc& subject)
+		{ return subject.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk)); };
+		creature_template troll_row;
+		troll_row.move_delay_ms = troll_delay_ms;
+		troll_row.attack_delay_ms = troll_delay_ms;
+		npc troll = self_test_creature(creature_guid_base + 2, field_map.id, centre.x, centre.y);
+		apply_creature_template(troll, troll_row, 0);
+		const double walk_unset = walk_of(troll);
+		troll_row.walk_ms = static_cast<int>(troll_walk_seconds * units::milliseconds_per_second);
+		apply_creature_template(troll, troll_row, 0);
+		const double walk_set = walk_of(troll);
+		sim.pace_step(troll);
+		const bool troll_glides_its_walk = std::abs(troll.step_interval - troll_walk_seconds) < tolerance &&
+		                                   std::abs(troll.step_interval + troll.step_pause - one_tick_beat) < tolerance;
+		troll_row.walk_ms = 0;
+		apply_creature_template(troll, troll_row, 0);
+		check(std::abs(walk_unset - default_walk_seconds) < tolerance &&
+		          std::abs(walk_set - troll_walk_seconds) < tolerance &&
+		          std::abs(walk_of(troll) - default_walk_seconds) < tolerance && troll.move_delay_ms == troll_delay_ms,
+		      "cadence: walk_ms 0 keeps the shared walk, 480 retimes it to 0.48 s, a reload back to 0 reverts it");
+		check(troll_glides_its_walk, "cadence: a troll glides its 0.48 s walk and rests the rest of its 0.9 s beat");
+		creature_template wyvern_row;
+		wyvern_row.move_delay_ms = wyvern_delay_ms;
+		wyvern_row.walk_ms = static_cast<int>(wyvern_walk_seconds * units::milliseconds_per_second);
+		npc wyvern = self_test_creature(creature_guid_base + 3, field_map.id, centre.x, centre.y);
+		apply_creature_template(wyvern, wyvern_row, 0);
+		sim.pace_step(wyvern);
+		constexpr int long_walk_ms = 1000; // longer than any 0.9 s beat
+		creature_template long_row;
+		long_row.move_delay_ms = wyvern_delay_ms;
+		long_row.walk_ms = long_walk_ms;
+		npc strider = self_test_creature(creature_guid_base + 4, field_map.id, centre.x, centre.y);
+		apply_creature_template(strider, long_row, 0);
+		sim.pace_step(strider);
+		check(std::abs(wyvern.step_interval - wyvern_walk_seconds) < tolerance &&
+		          std::abs(wyvern.step_interval + wyvern.step_pause - one_tick_beat) < tolerance &&
+		          std::abs(strider.step_interval - one_tick_beat) < tolerance && strider.step_pause < tolerance &&
+		          std::abs(on_tile_rest_seconds(strider) - min_step_pause_seconds) < tolerance,
+		      "cadence: a wyvern glides 0.72 s of its 0.9 s beat; a walk longer than the beat glides the beat, and its "
+		      "rest when it does not step is still a tick");
+
+		// 5. ONE ACTION PER BEAT: a troll walks to a player and swings; the player steps back and it follows. No
+		// two actions - steps or swings - ever fall inside one beat.
+		constexpr std::uint32_t troll_guid = creature_guid_base + 5;
+		constexpr std::uint32_t quarry_id = 14;
+		constexpr std::int64_t quarry_character = 46;
+		constexpr int start_gap = 3;
+		constexpr int sturdy_hp = 1000000;
+		constexpr double fight_seconds = 8.0;
+		constexpr double follow_seconds = 8.0;
+		double now = 1000.0;
+		sim.m_clients.reserve(1);
+		client_session& quarry =
+			sim.self_test_enter_player(quarry_id, quarry_character, field_map, centre.x + start_gap, centre.y);
+		quarry.max_hp = sturdy_hp;
+		quarry.current_hp = sturdy_hp;
+		npc hunter_row = self_test_creature(troll_guid, field_map.id, centre.x, centre.y);
+		troll_row.walk_ms = static_cast<int>(troll_walk_seconds * units::milliseconds_per_second);
+		apply_creature_template(hunter_row, troll_row, 0);
+		hunter_row.spawn_x = centre.x;
+		hunter_row.spawn_y = centre.y;
+		hunter_row.is_aggressive = true;
+		hunter_row.entity.set_faction(game::faction::enemy);
+		hunter_row.aggro_radius = field_half;
+		hunter_row.leash_radius = creature_template::chase_unlimited;
+		hunter_row.wander_radius = 0;
+		npc& hunter = sim.add_npc(std::move(hunter_row), now);
+		sim.wake_creature(hunter, now);
+		hunter.next_decision_time = now;
+		hunter.next_step_time = now;
+
+		enum class action_kind
+		{
+			step,
+			swing,
+		};
+		struct action_seen
+		{
+			double at = 0.0;
+			action_kind kind = action_kind::step;
+		};
+		std::vector<action_seen> actions;
+		const auto watch = [&](double seconds)
+		{
+			const double began = now;
+			while (now - began < seconds)
+			{
+				const game::tile_coord before{hunter.entity.tile_x(), hunter.entity.tile_y()};
+				const double swing_before = hunter.next_attack_time;
+				sim.self_test_tick(now, tick_interval_seconds);
+				if (hunter.entity.tile_x() != before.x || hunter.entity.tile_y() != before.y)
+				{
+					actions.push_back({now, action_kind::step});
+				}
+				else if (hunter.next_attack_time != swing_before)
+				{
+					actions.push_back({now, action_kind::swing});
+				}
+			}
+		};
+		watch(fight_seconds);
+		sim.self_test_place(quarry, quarry.entity.tile_x() + 1, quarry.entity.tile_y());
+		watch(follow_seconds);
+		const auto count_of = [&](action_kind kind)
+		{
+			return std::count_if(actions.begin(), actions.end(),
+			                     [kind](const action_seen& seen) { return seen.kind == kind; });
+		};
+		bool step_after_swing = false;
+		bool swing_after_step = false;
+		double shortest_gap = never;
+		for (std::size_t index = 1; index < actions.size(); ++index)
+		{
+			shortest_gap = std::min(shortest_gap, actions[index].at - actions[index - 1].at);
+			step_after_swing = step_after_swing || (actions[index - 1].kind == action_kind::swing &&
+			                                        actions[index].kind == action_kind::step);
+			swing_after_step = swing_after_step || (actions[index - 1].kind == action_kind::step &&
+			                                        actions[index].kind == action_kind::swing);
+		}
+		check(count_of(action_kind::step) >= start_gap && count_of(action_kind::swing) >= start_gap &&
+		          step_after_swing && swing_after_step && shortest_gap >= one_tick_beat - tolerance,
+		      "cadence: one action per beat - a step pushes the swing to the next beat and a swing the step");
+		sim.remove_npc(troll_guid);
+
+		// 6. NO STOP BETWEEN STEPS DUE WITHIN A TICK: a creature whose glide fills its beat keeps its walk going
+		// down a path; one that rests on the tile stops between steps.
+		const auto walk_path = [&](const creature_template& row, std::uint32_t guid)
+		{
+			npc walker_row = self_test_creature(guid, field_map.id, centre.x, centre.y);
+			apply_creature_template(walker_row, row, 0);
+			walker_row.spawn_x = centre.x;
+			walker_row.spawn_y = centre.y;
+			walker_row.wander_radius = field_half;
+			walker_row.is_aggressive = false;
+			walker_row.next_attack_time = never;
+			npc& walker = sim.add_npc(std::move(walker_row), now);
+			sim.wake_creature(walker, now);
+			walker.next_decision_time = now;
+			walker.next_step_time = now;
+			walker.path = {{centre.x - 1, centre.y}, {centre.x - 2, centre.y}, {centre.x - 3, centre.y}};
+			walker.path_index = 0;
+			bool stopped_mid_path = false;
+			const double began = now;
+			while (walker.path_index < walker.path.size() && now - began < follow_seconds)
+			{
+				const bool streaming_before = walker.moving_streamed;
+				sim.self_test_tick(now, tick_interval_seconds);
+				stopped_mid_path = stopped_mid_path || (streaming_before && !walker.moving_streamed &&
+				                                        walker.path_index < walker.path.size());
+			}
+			sim.remove_npc(guid);
+			return stopped_mid_path;
+		};
+		long_row.walk_ms = long_walk_ms;
+		const bool strider_stopped = walk_path(long_row, creature_guid_base + 6);
+		const bool troll_stopped = walk_path(troll_row, creature_guid_base + 7);
+		check(!strider_stopped && troll_stopped,
+		      "cadence: a step due within a tick sends no stop between steps; a 0.42 s rest on the tile still does");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace net = hb::shared::net;
@@ -11295,6 +12232,475 @@ namespace hb::server
 		      "move hold: once the flinch ends the swing's hold still refuses, as action_recovery");
 		check(!step(west, at + swing + hold - tolerance).has_value() && stands_at(west),
 		      "move hold: the step after the swing's hold is accepted");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_cast_gear()
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// A hand-built catalog (HB-0388): rows and items named for what they do; no id means anything.
+		constexpr int save_35_row = 1;
+		constexpr int save_30_row = 2;
+		constexpr int save_20_row = 3;
+		constexpr int bonus_15_row = 4;
+		constexpr int bonus_10_row = 5;
+		constexpr int save_on_use_row = 6;
+		constexpr int wand_35_id = 101;
+		constexpr int wand_30_id = 102;
+		constexpr int necklace_20_id = 103;
+		constexpr int wand_bonus_10_id = 104;
+		constexpr int sword_id = 105;
+		constexpr int bow_id = 106;
+		constexpr int shield_id = 107;
+		constexpr int odd_item_id = 108;
+		constexpr int penalty_10_row = 7;
+		constexpr int resurrection_like_id = 109; // a 30% save beside a 10% damage penalty (HB-0388)
+		constexpr int necklace_bonus_10_id = 110;
+		constexpr int penalty_10 = 10;
+		constexpr int save_35 = 35;
+		constexpr int save_30 = 30;
+		constexpr int save_20 = 20;
+		constexpr int bonus_15 = 15;
+		constexpr int bonus_10 = 10;
+		constexpr std::uint16_t full_durability = 10;
+		const auto effect_row = [](int id, game::item_effect kind, game::effect_trigger trigger, int value)
+		{
+			effect_definition effect;
+			effect.id = id;
+			effect.kind = static_cast<int>(kind);
+			effect.trigger = static_cast<int>(trigger);
+			effect.value_min = value;
+			effect.value_max = value;
+			return effect;
+		};
+		const auto item = [](int id, game::equip_position slot, game::item_sub_type sub_type,
+		                     std::initializer_list<int> effect_ids)
+		{
+			item_definition definition;
+			definition.id = id;
+			definition.equip_position = static_cast<int>(slot);
+			definition.item_sub_type = static_cast<int>(sub_type);
+			std::size_t slot_index = 0;
+			for (const int effect_id : effect_ids)
+			{
+				definition.effect_ids[slot_index++] = effect_id;
+			}
+			return definition;
+		};
+		item_service catalog;
+		const game::effect_trigger on_cast = game::effect_trigger::on_cast;
+		catalog.self_test_define_effect(effect_row(save_35_row, game::item_effect::mana_save, on_cast, save_35));
+		catalog.self_test_define_effect(effect_row(save_30_row, game::item_effect::mana_save, on_cast, save_30));
+		catalog.self_test_define_effect(effect_row(save_20_row, game::item_effect::mana_save, on_cast, save_20));
+		catalog.self_test_define_effect(
+			effect_row(bonus_15_row, game::item_effect::magic_damage_bonus, on_cast, bonus_15));
+		catalog.self_test_define_effect(
+			effect_row(bonus_10_row, game::item_effect::magic_damage_bonus, on_cast, bonus_10));
+		catalog.self_test_define_effect(
+			effect_row(save_on_use_row, game::item_effect::mana_save, game::effect_trigger::on_item_use, save_35));
+		catalog.self_test_define_effect(
+			effect_row(penalty_10_row, game::item_effect::magic_damage_penalty, on_cast, penalty_10));
+		const game::item_sub_type wand = game::item_sub_type::wand;
+		catalog.self_test_define(item(wand_35_id, game::equip_position::right_hand, wand, {save_35_row, bonus_15_row}));
+		catalog.self_test_define(item(wand_30_id, game::equip_position::right_hand, wand, {save_30_row}));
+		catalog.self_test_define(
+			item(necklace_20_id, game::equip_position::neck, game::item_sub_type::none, {save_20_row}));
+		catalog.self_test_define(item(wand_bonus_10_id, game::equip_position::right_hand, wand, {bonus_10_row}));
+		catalog.self_test_define(item(sword_id, game::equip_position::right_hand, game::item_sub_type::dagger, {}));
+		catalog.self_test_define(item(bow_id, game::equip_position::two_hand, game::item_sub_type::bow, {}));
+		catalog.self_test_define(item(shield_id, game::equip_position::left_hand, game::item_sub_type::shield, {}));
+		catalog.self_test_define(
+			item(odd_item_id, game::equip_position::neck, game::item_sub_type::none, {save_on_use_row}));
+		catalog.self_test_define(
+			item(resurrection_like_id, game::equip_position::right_hand, wand, {save_30_row, penalty_10_row}));
+		catalog.self_test_define(
+			item(necklace_bonus_10_id, game::equip_position::neck, game::item_sub_type::none, {bonus_10_row}));
+
+		const auto held = [](int id, std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.item_id = static_cast<std::uint32_t>(id);
+			row.location = location;
+			row.max_durability = full_durability;
+			row.current_durability = full_durability;
+			return row;
+		};
+		const auto worn = [&held](int id) { return held(id, location_equipped); };
+		const auto bagged = [&held](int id) { return held(id, location_inventory); };
+		net::inventory_item broken_wand = worn(wand_35_id);
+		broken_wand.current_durability = 0;
+		const auto gear = [&catalog](const std::vector<net::inventory_item>& inventory)
+		{ return worn_cast_gear_of(inventory, catalog); };
+
+		// 1. MANA SAVE: the equipped wand counts, the same wand in the bag or broken does not, saves sum, cap at 80.
+		check(gear({worn(wand_35_id)}).mana_save_pct == save_35, "cast gear: an equipped wand's mana save counts");
+		check(gear({bagged(wand_35_id)}).mana_save_pct == game::mana_save_pct_none &&
+		          gear({broken_wand}).mana_save_pct == game::mana_save_pct_none,
+		      "cast gear: the same wand in the bag, or broken in the hand, saves nothing");
+		check(gear({worn(wand_30_id), worn(necklace_20_id)}).mana_save_pct == save_30 + save_20,
+		      "cast gear: two equipped items' saves sum");
+		check(gear({worn(wand_35_id), worn(wand_30_id), worn(necklace_20_id)}).mana_save_pct ==
+		          game::mana_save_pct_cap,
+		      "cast gear: three saves summing past 80 are capped at 80, 1999's MS max");
+		check(gear({worn(odd_item_id)}).mana_save_pct == game::mana_save_pct_none,
+		      "cast gear: a mana_save row that fires on_item_use is no on_cast save");
+
+		// 2. THE 1999 ROUNDING: the kept share rounded down, never below one, a free spell stays free.
+		constexpr int cost_30 = 30;
+		constexpr int cost_30_at_35 = 19; // 30 x 0.65 = 19.5, truncated
+		constexpr int cost_100 = 100;
+		constexpr int cost_100_at_cap = 20;
+		constexpr int save_past_cap = 95;
+		check(game::mana_cost_after_save(cost_30, save_35) == cost_30_at_35 &&
+		          game::mana_cost_after_save(cost_30, game::mana_save_pct_none) == cost_30 &&
+		          game::mana_cost_after_save(1, game::mana_save_pct_cap) == game::mana_saved_cost_floor &&
+		          game::mana_cost_after_save(0, save_35) == 0 &&
+		          game::mana_cost_after_save(cost_100, save_past_cap) == cost_100_at_cap,
+		      "cast gear: 30 at 35% costs 19, nothing saved costs 30, 1 never drops to 0, a free spell stays "
+		      "free, and a save past the cap is read at 80");
+
+		// 3. THE DAMAGE BONUS: a factor, composed as a product, and only from the hand.
+		constexpr double factor_tolerance = 1e-9;
+		constexpr int roll = 100;
+		constexpr int roll_at_15 = 115;
+		constexpr double berserk_like = 2.0;
+		constexpr int roll_at_15_and_double = 230;
+		const double one_wand = gear({worn(wand_35_id)}).magic_damage_factor;
+		const double both = gear({worn(wand_35_id), worn(wand_bonus_10_id)}).magic_damage_factor;
+		check(std::abs(one_wand - game::magic_damage_bonus_factor(bonus_15)) < factor_tolerance &&
+		          gear({bagged(wand_35_id)}).magic_damage_factor == game::magic_damage_factor_normal,
+		      "cast gear: an equipped 15% bonus is x1.15, the same wand in the bag x1.0");
+		check(std::abs(both - game::magic_damage_bonus_factor(bonus_15) * game::magic_damage_bonus_factor(bonus_10)) <
+		          factor_tolerance,
+		      "cast gear: two bonuses compose as a product, as status output factors do");
+		check(scale_damage_output(roll, fold_damage_output_factor(game::magic_damage_factor_normal, one_wand)) ==
+		              roll_at_15 &&
+		          scale_damage_output(roll, fold_damage_output_factor(berserk_like, one_wand)) == roll_at_15_and_double,
+		      "cast gear: a 100 roll pays 115 with the wand, and 230 beside a doubling status factor");
+
+		// 3b. THE DAMAGE PENALTY (the Resurrection Wand, user 2026-10-07): the same product, the other way.
+		constexpr int roll_at_minus_10 = 90;
+		constexpr int roll_at_plus_10_minus_10 = 99; // 100 x 1.10 x 0.90, clear of a rounding tie
+		constexpr int penalty_past_whole = 150;
+		const double penalised = gear({worn(resurrection_like_id)}).magic_damage_factor;
+		const double mixed = gear({worn(resurrection_like_id), worn(necklace_bonus_10_id)}).magic_damage_factor;
+		check(scale_damage_output(roll, penalised) == roll_at_minus_10 &&
+		          gear({worn(resurrection_like_id)}).mana_save_pct == save_30 &&
+		          gear({bagged(resurrection_like_id)}).magic_damage_factor == game::magic_damage_factor_normal,
+		      "cast gear: a 100 roll lands 90 with an equipped 10% penalty (its 30% save still counts), 100 from the bag");
+		check(scale_damage_output(roll, mixed) == roll_at_plus_10_minus_10,
+		      "cast gear: a 10% bonus and a 10% penalty compose as one product - 100 lands 99, not 100");
+		check(game::magic_damage_penalty_factor(penalty_past_whole) == 0.0 &&
+		          game::magic_damage_penalty_factor(-penalty_10) == game::magic_damage_factor_normal,
+		      "cast gear: a penalty past 100% reads as 100 (deals nothing, never negative); a negative one as none");
+
+		// 4. THE HAND RULE (1999 Game.cpp:17586): free hands or a wand alone in the weapon hand.
+		spell_definition needs_hands;
+		needs_hands.requires_wand = true;
+		spell_definition free_hands = needs_hands;
+		free_hands.requires_wand = false;
+		net::inventory_item broken_sword = worn(sword_id);
+		broken_sword.current_durability = 0;
+		const auto hands_open = [&catalog, &needs_hands](const std::vector<net::inventory_item>& inventory)
+		{ return spell_hands_gate_open(needs_hands, inventory, catalog); };
+		check(hands_open({}) && hands_open({worn(wand_35_id)}) && hands_open({worn(necklace_20_id)}),
+		      "hand rule: empty hands, a wand, or a necklace cast");
+		check(!hands_open({worn(sword_id)}) && !hands_open({worn(bow_id)}) && !hands_open({worn(shield_id)}) &&
+		          !hands_open({worn(wand_35_id), worn(shield_id)}),
+		      "hand rule: a sword, a bow, a shield - or a shield beside a wand - refuse");
+		check(!hands_open({broken_sword}) && hands_open({bagged(sword_id), bagged(shield_id)}),
+		      "hand rule: a broken sword still fills the hand; the same weapons in the bag do not");
+		check(spell_hands_gate_open(free_hands, {worn(sword_id), worn(shield_id)}, catalog),
+		      "hand rule: a spell with requires_wand 0 ignores what the hands hold");
+
+		// 5. THE ITEM GATE: nullopt is open; an id opens only when that item is worn and whole.
+		spell_definition gated;
+		gated.required_item_id = wand_30_id;
+		check(spell_item_gate_open(spell_definition{}, {}), "item gate: a spell naming no item needs nothing");
+		check(!spell_item_gate_open(gated, {}) && !spell_item_gate_open(gated, {bagged(wand_30_id)}) &&
+		          !spell_item_gate_open(gated, {worn(wand_35_id)}),
+		      "item gate: refused with no item, the item only in the bag, or another wand in the hand");
+		net::inventory_item broken_gate_wand = worn(wand_30_id);
+		broken_gate_wand.current_durability = 0;
+		check(spell_item_gate_open(gated, {worn(wand_30_id)}) && !spell_item_gate_open(gated, {broken_gate_wand}),
+		      "item gate: open with the item equipped, shut again once it is broken");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_gear_casts(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 88;
+		constexpr std::int64_t player_character = 188;
+		constexpr std::uint32_t target_guid = creature_guid_base + 88;
+		constexpr int target_hp = 10'000;
+		constexpr int ample_stat = 1'000;   // past every seeded INT / level / SPI requirement
+		constexpr int ample_mana = 100'000; // past every seeded mana cost
+		constexpr int low_hp = 1;
+		constexpr std::uint64_t gate_item_guid = 2001;
+		constexpr std::uint64_t weapon_guid = 2002;
+		constexpr std::uint64_t potion_guid = 2003;
+		constexpr std::uint32_t potion_stack = 2;
+		constexpr double past_wind_up = 60.0; // past every seeded cast_ms
+		constexpr int fixed_roll = 100;
+		constexpr int fixed_roll_at_15 = 115;
+		constexpr int bonus_15 = 15;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "gear casts: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+
+		// The shipped content, found by what it is, never by id: the item-gated spell and its item, a castable
+		// requires_wand spell with no item, a weapon-hand weapon that is no wand, a damage spell, and a use potion.
+		const spell_definition* gated = nullptr;
+		const spell_definition* hands_spell = nullptr;
+		const spell_definition* damage_spell = nullptr;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			const bool castable = spell.behaviour != static_cast<int>(game::spell_behaviour::unimplemented);
+			if (castable && spell.required_item_id.has_value() &&
+			    rig.items.definition_of(*spell.required_item_id) != nullptr && (gated == nullptr || id < gated->id))
+			{
+				gated = &spell;
+			}
+			if (castable && spell.requires_wand && !spell.required_item_id.has_value() && spell.mana_cost > 0 &&
+			    (hands_spell == nullptr || id < hands_spell->id))
+			{
+				hands_spell = &spell;
+			}
+			const bool damages = std::any_of(spell.outcomes.begin(), spell.outcomes.end(), [](const spell_outcome_def& o)
+			                                 { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+			if (castable && damages && (damage_spell == nullptr || id < damage_spell->id))
+			{
+				damage_spell = &spell;
+			}
+		}
+		const item_definition* weapon = nullptr;
+		const item_definition* potion = nullptr;
+		for (const auto& [id, item] : rig.items.definitions())
+		{
+			if (item.equip_position == static_cast<int>(game::equip_position::right_hand) &&
+			    item.item_sub_type != static_cast<int>(game::item_sub_type::wand) &&
+			    (weapon == nullptr || id < weapon->id))
+			{
+				weapon = &item;
+			}
+			const effect_definition* use = rig.items.effect_fired_on(item, game::effect_trigger::on_item_use);
+			if (use != nullptr && use->kind == static_cast<int>(game::item_effect::heal) &&
+			    (potion == nullptr || id < potion->id))
+			{
+				potion = &item;
+			}
+		}
+		const bool seeded = gated != nullptr && hands_spell != nullptr && damage_spell != nullptr && weapon != nullptr &&
+		                    potion != nullptr;
+		check(seeded, "gear casts: hb_world holds an item-gated spell and its item, a requires_wand spell, a damage "
+		              "spell, a weapon-hand weapon and a healing potion (HB-0388 seed)");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+		const item_definition& gate_item = *rig.items.definition_of(*gated->required_item_id);
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		const game::tile_coord centre = found_field->centre;
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		player.stats.intelligence = ample_stat;
+		player.stats.level = ample_stat;
+		player.stats.spirit = ample_stat;
+		player.max_mp = ample_mana;
+		player.current_mp = ample_mana;
+		player.known_spells = {gated->id, hands_spell->id};
+
+		const auto hold = [&player](std::uint64_t guid, const item_definition& def, std::uint32_t quantity,
+		                            std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(def.id);
+			row.quantity = quantity;
+			row.location = location;
+			row.max_durability = static_cast<std::uint16_t>(def.max_durability);
+			row.current_durability = row.max_durability;
+			player.inventory.push_back(row);
+		};
+		const auto move_to = [&player](std::uint64_t guid, std::uint8_t location)
+		{
+			for (net::inventory_item& row : player.inventory)
+			{
+				if (row.guid == guid)
+				{
+					row.location = location;
+				}
+			}
+		};
+		// The notices one call queued, in order.
+		const auto notices_since = [&player](std::size_t mark)
+		{
+			std::vector<net::notice_code> codes;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					codes.push_back(static_cast<net::notice_code>(notice->code));
+				}
+			}
+			return codes;
+		};
+		const auto said = [](const std::vector<net::notice_code>& codes, net::notice_code code)
+		{ return std::find(codes.begin(), codes.end(), code) != codes.end(); };
+		double at = 1000.0;
+		const auto arm = [&sim, &player, &notices_since, &at](const spell_definition& spell)
+		{
+			net::spell_arm_request request;
+			request.spell_id = static_cast<std::uint16_t>(spell.id);
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_spell_arm(player, request, at);
+			return notices_since(mark);
+		};
+		const auto release = [&sim, &player, &notices_since, &at](const spell_definition& spell)
+		{
+			net::spell_release_request request;
+			request.spell_id = static_cast<std::uint16_t>(spell.id);
+			request.tile_x = static_cast<std::uint16_t>(player.entity.tile_x());
+			request.tile_y = static_cast<std::uint16_t>(player.entity.tile_y());
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_spell_release(player, request, at);
+			return notices_since(mark);
+		};
+		const auto resolve = [&sim, &player, &notices_since, &at]()
+		{
+			at += past_wind_up;
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.resolve_pending_casts(at);
+			return notices_since(mark);
+		};
+
+		// 1. THE ITEM GATE AT ARM: refused before any cost, nothing armed, item_required said; armed with the item.
+		hold(gate_item_guid, gate_item, 1, location_inventory);
+		std::vector<net::notice_code> codes = arm(*gated);
+		check(!player.cast_armed && player.current_mp == ample_mana && said(codes, net::notice_code::item_required),
+		      "gear casts: the gated spell, its item only in the bag, arms nothing, spends nothing, says item_required");
+		move_to(gate_item_guid, location_equipped);
+		codes = arm(*gated);
+		check(player.cast_armed && codes.empty(), "gear casts: with its item equipped the gated spell arms");
+
+		// 2. AT RELEASE: the item taken off refuses the click and holds the arm; worn again, the release goes.
+		move_to(gate_item_guid, location_inventory);
+		codes = release(*gated);
+		check(player.cast_armed && !player.cast_released && said(codes, net::notice_code::item_required),
+		      "gear casts: a release with the item taken off is refused, the arm held, item_required said");
+		move_to(gate_item_guid, location_equipped);
+		codes = release(*gated);
+		check(player.cast_released, "gear casts: the release goes once the item is worn again");
+
+		// 3. AT RESOLVE: the item let go after the release ends the cast unpaid.
+		move_to(gate_item_guid, location_inventory);
+		codes = resolve();
+		check(!player.cast_armed && player.current_mp == ample_mana && said(codes, net::notice_code::item_required),
+		      "gear casts: the item let go before the resolve cancels the cast unpaid, item_required said");
+
+		// 4. PAID WITH THE ITEM, LESS ITS MANA SAVE.
+		move_to(gate_item_guid, location_equipped);
+		static_cast<void>(arm(*gated));
+		static_cast<void>(release(*gated));
+		static_cast<void>(resolve());
+		const int expected_cost = game::mana_cost_after_save(
+			gated->mana_cost, worn_cast_gear_of(player.inventory, rig.items).mana_save_pct);
+		check(!player.cast_armed && player.current_mp == ample_mana - expected_cost,
+		      std::format("gear casts: the gated spell resolves with its item worn and costs {} of its {} mana (the "
+		                  "item's save applied; paid {})",
+		                  expected_cost, gated->mana_cost, ample_mana - player.current_mp));
+
+		// 5. THE HAND RULE: a weapon in the weapon hand refuses before any cost; free hands cast.
+		player.current_mp = ample_mana;
+		move_to(gate_item_guid, location_inventory);
+		hold(weapon_guid, *weapon, 1, location_equipped);
+		codes = arm(*hands_spell);
+		check(!player.cast_armed && player.current_mp == ample_mana && said(codes, net::notice_code::hands_not_free),
+		      std::format("gear casts: '{}' with '{}' in the weapon hand arms nothing, spends nothing, says "
+		                  "hands_not_free",
+		                  hands_spell->spell_name, weapon->item_name));
+		move_to(weapon_guid, location_inventory);
+		codes = arm(*hands_spell);
+		check(player.cast_armed && codes.empty(), "gear casts: with free hands the same spell arms");
+		move_to(weapon_guid, location_equipped);
+		codes = release(*hands_spell);
+		check(player.cast_armed && !player.cast_released && said(codes, net::notice_code::hands_not_free),
+		      "gear casts: a weapon taken up before the release refuses the click and holds the arm");
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		move_to(weapon_guid, location_inventory);
+
+		// 6. THE DAMAGE BONUS ON A LANDED HIT: a fixed 100 roll pays 100 bare-handed and 115 with a 15% factor.
+		npc placed = self_test_creature(target_guid, found_field->identity.id, centre.x + 1, centre.y);
+		placed.entity.set_faction(game::faction::enemy);
+		placed.max_hp = target_hp;
+		placed.current_hp = target_hp;
+		npc& target = sim.add_npc(std::move(placed), at);
+		spell_definition fixed = *damage_spell;
+		const auto damage_row = std::find_if(fixed.outcomes.begin(), fixed.outcomes.end(), [](const spell_outcome_def& o)
+		                                     { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+		spell_outcome_def outcome = *damage_row;
+		outcome.magnitude_min = fixed_roll;
+		outcome.magnitude_max = fixed_roll;
+		outcome.magnitude_bonus = 0;
+		outcome.scale_stat = 0;
+		outcome.chance_pct = outcome_chance_certain_pct;
+		fixed.outcomes = {outcome};
+		const auto strike = [&sim, &player, &target, &fixed, &found_field, &at](std::uint32_t cast_id, double factor)
+		{
+			pending_cast cast;
+			cast.cast_id = cast_id;
+			cast.caster_id = player.entity.id();
+			cast.map_id = found_field->identity.id;
+			cast.caster_identity = game::identity_of_player(player.entity);
+			cast.safe_attack = false;
+			cast.spell = fixed;
+			cast.caster_stats = player.stats;
+			cast.caster_magic_damage_factor = factor;
+			scheduled_application application;
+			application.tile_x = target.entity.tile_x();
+			application.tile_y = target.entity.tile_y();
+			const int before = target.current_hp;
+			sim.apply_spell_beat(cast, application, player, at);
+			return before - target.current_hp;
+		};
+		constexpr std::uint32_t bare_cast_id = 9001;
+		constexpr std::uint32_t wand_cast_id = 9002;
+		const int bare = strike(bare_cast_id, game::magic_damage_factor_normal);
+		const int boosted = strike(wand_cast_id, game::magic_damage_bonus_factor(bonus_15));
+		check(bare == fixed_roll && boosted == fixed_roll_at_15,
+		      std::format("gear casts: a fixed {} roll of '{}' lands {} bare and {} with a 15% bonus (got {} and {})",
+		                  fixed_roll, damage_spell->spell_name, fixed_roll, fixed_roll_at_15, bare, boosted));
+
+		// 7. A POTION THROUGH ITS EFFECT SLOT: the on_item_use row heals within its band and spends one unit.
+		const effect_definition& heal = *rig.items.effect_fired_on(*potion, game::effect_trigger::on_item_use);
+		player.max_hp = target_hp;
+		player.current_hp = low_hp;
+		hold(potion_guid, *potion, potion_stack, location_inventory);
+		net::use_item_request use;
+		use.guid = potion_guid;
+		sim.handle_use_item(player, use, at);
+		const int healed = player.current_hp - low_hp;
+		const auto left = std::find_if(player.inventory.begin(), player.inventory.end(),
+		                               [](const net::inventory_item& row) { return row.guid == potion_guid; });
+		check(healed >= heal.value_min && healed <= heal.value_max && left != player.inventory.end() &&
+		          left->quantity == potion_stack - 1,
+		      std::format("gear casts: '{}' heals {} through its on_item_use slot (band {}..{}) and spends one unit",
+		                  potion->item_name, healed, heal.value_min, heal.value_max));
 		return check.ok();
 	}
 #endif

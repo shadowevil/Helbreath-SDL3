@@ -95,7 +95,7 @@ namespace hb::shared::game
 		void start_move(direction dir, bool running);
 
 		// Slides to an ABSOLUTE destination tile, restarting the walk/run clock (remote entities, whose steps arrive on
-		// network cadence).
+		// network cadence); the leg cycle restarts at frame 0 from rest, or every step where restarts_walk_per_step.
 		void slide_to(std::int16_t to_x, std::int16_t to_y, direction dir, bool running);
 
 		// Corrects the logical tile but keeps the SPRITE continuous, gliding from where it is drawn (a rejected step's
@@ -195,6 +195,9 @@ namespace hb::shared::game
 		{
 			return action == walk_action() || action == run_action();
 		}
+		// Whether every step restarts the leg cycle at frame 0, even straight after another step (HB-0394). Default no:
+		// a player's held walk keeps one continuous phase; a walk begun from rest restarts for every kind regardless.
+		[[nodiscard]] virtual bool restarts_walk_per_step() const { return false; }
 
 		// gate on an action change; base allows everything, kinds tighten (e.g. lock dying). The
 		// server's verdict ultimately wins.

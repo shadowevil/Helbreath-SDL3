@@ -237,14 +237,7 @@ namespace hb::server
 			}
 		}
 
-		const int hp_before = victim.current_hp;
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
-		if (harmful)
-		{
-			// HB-0255: a creature's blow left no line, so a real loss read as a fault in the log.
-			log::debug("damage: player {} '{}' took {} from {} - hp {} -> {}", victim.entity.id(), victim.name, -delta,
-			           source.id, hp_before, victim.current_hp);
-		}
 		// Only a non-restoring change can kill, so a heal at 0 hp is never a death.
 		const bool killed = !restorative && victim.current_hp <= 0;
 
@@ -351,8 +344,6 @@ namespace hb::server
 			{
 				take_target(victim, source.id);
 				victim.next_decision_time = now; // re-plan toward the attacker immediately
-				log::debug("npc {} turns on its attacker {} at {},{}", victim.entity.id(), source.id,
-				           victim.entity.tile_x(), victim.entity.tile_y());
 			}
 		}
 		// Target inheritance, offensive half: in the damage funnel so spells count, never on the killing blow.
@@ -587,9 +578,8 @@ namespace hb::server
 			session.step_from_y = session.entity.tile_y();
 			session.entity.start_move(game::direction_from_delta(dx, dy), false);
 			sync_tile(session);
-			// Charged to the movement budget like any tile, or a dash chain is a speedhack; logged for the same reason.
+			// Charged to the movement budget like any tile, or a dash chain is a speedhack.
 			spend_move_budget(session, now, move_floor_of(session));
-			log::debug("move ok (dash): object {} -> ({},{})", session.entity.id(), step_x, step_y);
 			// Still arriving for the swing's duration, so creatures cannot strike it mid-lunge.
 			session.settled_at_seconds = now + static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second;
 			broadcast_move(session);
@@ -773,10 +763,7 @@ namespace hb::server
 		const int arrow_roll = m_roll.range(arrow.damage_min, arrow.damage_max);
 		const int critical_bonus = attack_type == attack_type_critical ? m_combat.critical_flat_bonus : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff) + critical_bonus;
-		const int scaled = scale_damage_output(raw, output_scale); // Berserk, before the target's armour
-		log::debug("shot: {:.2f} tiles, bow {} x {:.3f} + arrow {} + critical {} = {} -> {} after output x{:.2f}",
-		           distance, bow_roll, falloff, arrow_roll, critical_bonus, raw, scaled, output_scale);
-		return scaled;
+		return scale_damage_output(raw, output_scale); // Berserk, before the target's armour
 	}
 
 	int world_runtime::landed_shot_damage(int raw_damage, int target_defense,
@@ -965,10 +952,9 @@ namespace hb::server
 	}
 
 	double world_runtime::creature_swing_rest_seconds(int attack_delay_ms, int variance_ms, double min_rest_seconds,
-	                                                  double speed_scale)
+	                                                  int tick_ms, double speed_scale)
 	{
-		const double varied_ms = static_cast<double>(attack_delay_ms) - variance_ms;
-		return std::max(min_rest_seconds, varied_ms / units::milliseconds_per_second) * speed_scale;
+		return action_beat_seconds(attack_delay_ms, variance_ms, min_rest_seconds, tick_ms) * speed_scale;
 	}
 
 	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
@@ -978,9 +964,14 @@ namespace hb::server
 		// Cadence: a slowing status stretches it exactly as it stretches a player's floors.
 		const int variance_ms = m_roll.range(0, m_creature_tuning.attack_variance_ms);
 		subject.next_attack_time =
-			now + creature_swing_rest_seconds(subject.attack_delay_ms, variance_ms,
-			                                  m_creature_tuning.attack_min_seconds,
+			now + creature_swing_rest_seconds(subject.attack_delay_ms + subject.action_jitter_ms, variance_ms,
+			                                  m_creature_tuning.attack_min_seconds, action_tick_ms_of(subject),
 			                                  gates_of(subject.statuses).speed_scale);
+		// One action per beat (HB-0394): the swing's beat holds the next step back too.
+		if (subject.move_delay_ms > 0)
+		{
+			subject.swing_beat_until = subject.next_attack_time;
+		}
 		subject.chase_progress_time = std::max(subject.chase_progress_time, now); // a strike attempted is progress
 		// face the victim so the swing reads correctly on observers
 		const game::direction face = game::direction_from_delta(victim.tile_x() - subject.entity.tile_x(),
@@ -1087,10 +1078,7 @@ namespace hb::server
 		if (!subject.dead)
 		{
 			m_activity.mark_dead(subject);
-			if (!subject.is_summon())
-			{
-				--m_alive_per_spawn[subject.spawn_id];
-			}
+			count_alive(subject, -1);
 		}
 		subject.dead = true;
 		sync_tile(subject); // a corpse holds no tile
@@ -1117,6 +1105,5 @@ namespace hb::server
 		}
 		// a dead NPC stops mid-sentence: force-end every conversation held with it
 		end_npc_interactions_with(subject.entity.id());
-		log::debug("creature {} killed", subject.entity.id());
 	}
 } // namespace hb::server

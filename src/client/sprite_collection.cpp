@@ -70,8 +70,6 @@ namespace hb::client
 			log::error("sprite collection '{}': no sprites under '{}'", m_name, prefix);
 			return false;
 		}
-		std::size_t loaded = 0;
-		std::size_t retained_bytes = 0;
 		for (std::size_t i = 0; i < sprites.size(); ++i)
 		{
 			loaded_sprite& source = sprites[i];
@@ -102,17 +100,9 @@ namespace hb::client
 			                                     std::move(source.frames));
 			if (resampler != nullptr)
 			{
-				retained_bytes += source.rgba.size();
 				made->enable_sharp(std::move(source.rgba), source.width, source.height, *resampler);
 			}
 			set(first_slot + i, std::move(made));
-			++loaded;
-		}
-		log::info("sprite collection '{}': loaded {} sprite(s) from '{}'", m_name, loaded, prefix);
-		if (resampler != nullptr)
-		{
-			log::info("sprite collection '{}': {:.2f} MB of atlas pixels kept on the CPU for sharp resampling", m_name,
-			          static_cast<double>(retained_bytes) / bytes_per_megabyte);
 		}
 		return true;
 	}

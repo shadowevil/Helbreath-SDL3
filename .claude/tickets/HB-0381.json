@@ -1,0 +1,18 @@
+{
+  "id": "HB-0381",
+  "summary": "Install the reviewed WK1 and PT1 log-only hook rules",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-07T03:19:49Z",
+  "updated": "2026-10-07T03:19:49Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Install the two reviewed log-only hook rules, staged at `working/.claude-working/hooks/stage_wiki/hooks/`, and commit them as the first change on the next branch.\n\n- **WK1** (WK1e/WK1l/WK1c) is a reminder when a write adds a coded database value (an explicit `= N` enumerator in `src/shared/game/*.h`, a code legend in a numbered-migration comment, or an INTEGER column with a code-shaped name). It backs the CLAUDE.md rule \"Every database magic value goes to the wiki\". Waivers: `// wiki-ok:` / `-- wiki-ok:`.\n- **PT1** flags build-state wording (\"not yet implemented\", \"no X exists in this world yet\", \"coming soon\", TODO...) in player-seen `localization` literals in world SQL. It backs the rule \"Player-seen text describes the feature as implemented\". Waiver: `-- built-ok:`.\n\nReview: three read-only passes, the last a PASS (2026-10-06). Staged self-test: 1942 cases, 0 failures (live 1696). Neither rule can block (ENFORCE stays {W2, W3}).\n\nInstall steps: back up `.claude/hooks/` and `.claude/settings.json`; copy `rules/write/wk1_database_values.py`, `rules/write/pt1_player_text.py`, `std_guard.py`, `hooklib/selftest.py`, `replay.py` and `RULES.md` from the stage; re-run the self-test from the live path; point the CLAUDE.md rule text at the ids.\n\nKnown non-blocking nits, for the hit log:\n- WK1c misses `ALTER TABLE t ADD faction INTEGER` (no COLUMN), BIGINT/INT/TINYINT and quoted names.\n- WK1l fires on `-- HB-0375 = bows`.\n- The SQL helpers live in the WK1 module, not `hooklib/`.\n- `selftest.py` prints a stale rule count.\n- `lang.json` (inside `general.hba`) is invisible to a Write/Edit hook; a verify-script scan is the better home.\n"
+}

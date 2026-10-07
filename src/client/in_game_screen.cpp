@@ -628,6 +628,10 @@ namespace hb::client
 		case hb::shared::net::notice_code::item_required:
 			id = "world.notice.item_required";
 			break;
+		// A requires_wand spell with a shield, two-hander or non-wand weapon held (HB-0388, notice_code 26).
+		case hb::shared::net::notice_code::hands_not_free:
+			id = "world.notice.hands_not_free";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show
@@ -1469,6 +1473,13 @@ namespace hb::client
 					// ...and its sounds restart with it: a spell's recoil schedules the thud and the voice, and any recoil
 					// drops what the target's previous one had still to play (restart_recoil_sounds).
 					restart_recoil_sounds(*target, target_is_creature, it->hit_sounds);
+					if (it->voice_after_flinch)
+					{
+						// after the restart, which would drop it: only the voice is left to play
+						const double gap = (recoil_voice_frame - recoil_thud_frame) *
+						                   recoil_frame_seconds(*target, target_is_creature);
+						m_pending_hit_sounds.push_back(pending_hit_sounds{it->target_id, 0.0, gap, true});
+					}
 				}
 			}
 			it = m_pending_impacts.erase(it);

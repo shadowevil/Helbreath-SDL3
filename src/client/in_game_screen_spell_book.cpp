@@ -5,6 +5,8 @@
 #include "dialogs.h"
 #include "lang.h"
 
+#include "item_text.h"                    // mana_save_pct: an item's summed save, as its name quotes it
+#include "shared/game/caster_gear.h"     // the hand rule and the mana save, as the server applies them (HB-0388)
 #include "shared/game/spell_magnitude.h" // the tooltip's ranges, by the formula the server's roll uses
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -38,11 +40,16 @@ namespace hb::client
 		entry.display_id = row.display_id;
 		entry.spell_id = row.id;
 		entry.circle = static_cast<int>(row.circle);
-		entry.mana = static_cast<int>(row.mana_cost);
+		// the cost the server charges: the base under the worn gear's mana save (caster_gear.h)
+		entry.mana = game::mana_cost_after_save(static_cast<int>(row.mana_cost), worn_mana_save_pct());
 		entry.required_int = static_cast<int>(row.required_int);
 		entry.required_spirit = static_cast<int>(row.required_spirit);
 		entry.element = static_cast<hb::shared::game::damage_element>(row.element);
-		// Castability is derived, never stored (4.17), and display only; INT is reported before SPI.
+		entry.required_item_id = row.required_item_id;
+		entry.item_unmet = row.required_item_id != 0 && !wears_item(row.required_item_id);
+		entry.requires_wand = row.requires_wand != 0;
+		entry.hands_unmet = entry.requires_wand && !game::hands_free_to_cast(worn_hands());
+		// Castability is derived, never stored (4.17), and display only; INT before SPI, then the item, then the hands.
 		entry.lock = spell_text::spell_lock::none;
 		if (player_int < static_cast<int>(row.required_int))
 		{
@@ -51,6 +58,14 @@ namespace hb::client
 		else if (player_spirit < static_cast<int>(row.required_spirit))
 		{
 			entry.lock = spell_text::spell_lock::insufficient_spirit;
+		}
+		else if (entry.item_unmet)
+		{
+			entry.lock = spell_text::spell_lock::item_not_equipped;
+		}
+		else if (entry.hands_unmet)
+		{
+			entry.lock = spell_text::spell_lock::hands_not_free;
 		}
 		// The client supplies the placeholder values: each band is scaled by this character's stats (spells.md 4.74)
 		// via the server's own shared functions; a band binds only when its computed max is above 0.
@@ -87,6 +102,54 @@ namespace hb::client
 		bind_range("field_status_tick_min", "field_status_tick_max",
 		           game::status_tick_range(row.tooltip_field_status_tick, stat_for(row.tooltip_field_status_tick)));
 		return entry;
+	}
+
+	bool in_game_screen::wears_item(std::uint16_t item_id) const
+	{
+		return std::ranges::any_of(m_equipped_items, [item_id](const panel_item& worn)
+		                           { return worn.item_id == static_cast<int>(item_id); });
+	}
+
+	std::vector<std::pair<int, bool>> in_game_screen::worn_gear() const
+	{
+		std::vector<std::pair<int, bool>> gear;
+		gear.reserve(m_equipped_items.size());
+		for (const panel_item& worn : m_equipped_items)
+		{
+			gear.emplace_back(worn.item_id, is_broken(worn));
+		}
+		std::ranges::sort(gear);
+		return gear;
+	}
+
+	bool in_game_screen::is_broken(const panel_item& item)
+	{
+		return item.max_durability > 0 && item.current_durability == 0;
+	}
+
+	int in_game_screen::worn_mana_save_pct() const
+	{
+		// every worn, unbroken item's save sums, capped (caster_gear.h): the server's own fold
+		int save = game::mana_save_pct_none;
+		for (const panel_item& worn : m_equipped_items)
+		{
+			if (!is_broken(worn))
+			{
+				save = game::add_mana_save_pct(save, item_text::mana_save_pct(m_context.content, worn.effect_ids));
+			}
+		}
+		return save;
+	}
+
+	game::casting_hands in_game_screen::worn_hands() const
+	{
+		// every worn item fills its hand, broken or not (caster_gear.h)
+		game::casting_hands hands;
+		for (const panel_item& worn : m_equipped_items)
+		{
+			hands = game::add_worn_to_hands(hands, worn.equip_position, worn.item_sub_type);
+		}
+		return hands;
 	}
 
 	bool in_game_screen::precedes_in_book(const spell_book_entry& a, const spell_book_entry& b)

@@ -85,6 +85,10 @@ namespace hb::client
 		static constexpr int channels = 4;             // RGBA
 		static constexpr double bytes_per_megabyte = 1024.0 * 1024.0;
 		static constexpr double pixels_per_megapixel = 1.0e6;
+		// A burst reports its cost only past these (user, 2026-10-07: "report only when costly"). Routine bursts
+		// top out near 57 ms / 12 MB (a full-window backdrop at 1440p); past this it is a hitch of several frames.
+		static constexpr double costly_burst_ms = 100.0;
+		static constexpr double costly_burst_output_megabytes = 32.0;
 		// below 128 x 128 pixels of a pass, the hand-off to the workers costs more than the split saves
 		static constexpr std::int64_t parallel_min_pixels = 128 * 128;
 		// no chunk thinner than this many rows: each one is a queued job

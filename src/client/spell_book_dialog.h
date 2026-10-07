@@ -39,11 +39,19 @@ namespace hb::client
 		std::uint16_t spell_id = 0;
 		std::string display_id;
 		int circle = 0;    // 0-9; which page of the book the row sits on
-		int mana = 0;      // the cast cost, drawn at the right of the row (0 = costs nothing, drawn blank)
+		int mana = 0;      // the cast cost after the worn mana save, drawn at the right of the row (0 = blank)
 		int required_int = 0; // the INT that bought it; 0 = no requirement
 		// The SPI the spell demands (0 = none; only the resurrection line has one). The server gates on it too,
 		// so the book must show a spirit-gated spell as locked.
 		int required_spirit = 0;
+		// The item that must be WORN to cast it (items id, 0 = none; HB-0388), and whether it is not worn now. Display
+		// only like the stat gates: the server refuses the cast with item_required regardless.
+		std::uint16_t required_item_id = 0;
+		bool item_unmet = false;
+		// Cast only with free hands or a wand in the weapon hand (spells.requires_wand), and whether the worn gear
+		// breaks that rule now; display only, the server refuses with hands_not_free.
+		bool requires_wand = false;
+		bool hands_unmet = false;
 		// Always one of the five; Magic is the default for a spell that names no other (spells.md 4.73b).
 		hb::shared::game::damage_element element = hb::shared::game::damage_element::magic;
 		// Why this row cannot be cast right now. A locked row is drawn GREY WITH ITS REASON, never hidden: losing

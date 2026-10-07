@@ -2,6 +2,7 @@
 
 #include "content_cache.h"
 #include "dialogs.h"
+#include "item_text.h" // display_name: the drop prompt names the item as the tooltip does
 #include "lang.h"
 
 #include "shared/game/item.h"
@@ -42,16 +43,12 @@ namespace hb::client
 		entry.item_sub_type = static_cast<int>(def.item_sub_type);
 		entry.material_type = static_cast<int>(def.material_type);
 		entry.equip_position = static_cast<int>(def.equip_position);
-		entry.effect_id = static_cast<int>(def.effect_id);
-		entry.effect_type = static_cast<int>(def.effect_type);
-		entry.effect_value1 = def.effect_value1;
-		entry.effect_value2 = def.effect_value2;
+		entry.effect_ids = def.effect_ids;
 		entry.damage_min = static_cast<int>(def.damage_min);
 		entry.damage_max = static_cast<int>(def.damage_max);
 		entry.defense = static_cast<int>(def.defense);
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
 		entry.sell_price = def.sell_price;
-		entry.effect_name = def.effect_name;
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
 	}
 
@@ -202,14 +199,12 @@ namespace hb::client
 
 	std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
 	{
-		namespace loc = hb::shared::game::localization;
-		// name the item in the prompt when we can, localized through the content cache (key 'item.<name>.name') so
-		// it matches the tooltip; the raw internal name is the key + the fallback. Else a generic prompt.
+		// name the item in the prompt when we can, by the name the tooltip shows (item_text::display_name); the
+		// raw internal name is the fallback. Else a generic prompt.
 		const panel_item* item = find_owned_item_by_guid(guid);
 		if (item != nullptr && !item->name.empty())
 		{
-			std::string display =
-				m_context.content.localization().resolve(loc::ns_item, item->name, loc::field_name, item->name);
+			std::string display = item_text::display_name(m_context.content, item->name, item->item_id);
 			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
 		}
 		return std::string(lang::get("world.drop_confirm_generic"));
