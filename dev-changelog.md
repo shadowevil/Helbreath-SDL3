@@ -9,6 +9,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- World data migration `0027_map_population_caps` (release 0.2.0-alpha) matches the 1999 population caps (HB-0416): 23 random spawn limits become `maximum-object - 30` less the map's fixed total (btfield 870, huntzone 320, dglv2 723, aresden/elvine 396 ...), abaddon, default and druncncity shrink to their 1999 cap (druncncity's random rule dropped), dglv2 gains the 21 spot spawns the import skipped (Orc, the 1999 default) and each inner barracks room a 50 Attack-Dummy spawn; `0028_map_population_caps_hash` restates the content hash 0027 was applied without (one no-op statement).
 - World data migration `0026_creature_barlog_to_dragon` (release 0.2.0-alpha) renames creature 35 `barlog` to `dragon`, its enUS name moving from `creature.barlog.name` to `creature.dragon.name` = "Dragon" (HB-0413).
 - 56 templates stay at 0: town animals, dummies, crops, fixed NPCs, guards and crusade units, which 1999 never rolled for.
 - World data migration `0023_guard_neutral_name` (release 0.2.0-alpha) renames creature 58 from "Neutral Guard" to "Guard" (`localization` `creature.guard_neutral.name` / `enUS`), so the town guards read "Aresden Guard", "Elvine Guard" and "Guard" (HB-0401).
