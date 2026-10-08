@@ -133,6 +133,11 @@ try {
 		$firstError = Get-VerifyFirstError $side[1]
 		if ($null -ne $firstError) { Fail "$($side[0]) server logged an ERROR: $firstError" }
 	}
+	# A login and world exe built from different source states refuse their link at WARN level, which the ERROR
+	# scan above misses (2026-10-07: a stale loginserver passed here and broke the dev pair).
+	foreach ($side in @(@('world', $log), @('login', $run.login_log))) {
+		if ($side[1] -match 'hb_schema mismatch[^\r\n]*') { Fail "$($side[0]) server refused the world link: $($Matches[0])" }
+	}
 	if ($log -notmatch "active map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
 	if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
 

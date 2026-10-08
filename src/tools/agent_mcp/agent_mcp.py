@@ -60,6 +60,15 @@ DISCOVER_PING_SECONDS = 2.0
 # wait_for's own deadline, which the caller passes explicitly.
 BRIDGE_TIMEOUT_SECONDS = 5.0
 
+# path_bench (HB-0398) holds the client's frame for every timed run: a Debug bench of the shipped A* on an
+# unreachable goal runs to seconds, so it gets its own deadline. The repeats cap MATCHES the client's
+# (agent_bridge: max_path_bench_repeats).
+PATH_BENCH_TIMEOUT_SECONDS = 120.0
+PATH_BENCH_MAX_REPEATS = 20
+# inject_message's types (HB-0395), the client's closed set (agent_bridge: inject_type_*).
+INJECT_TYPES = ("script_strings", "entity_subtitle_changed", "script_text", "raw")
+INJECT_AUDIENCES = ("notify", "announce")
+
 # Separate and shorter: a connect either succeeds promptly against a local listener or nothing is
 # there. Folding this into the command timeout made a missing client look like a slow one.
 BRIDGE_CONNECT_SECONDS = 2.0
@@ -1495,6 +1504,55 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_path_bench",
+		"description": "Time the click-to-move pathfinder candidates (HB-0398) on the LIVE map from where the player "
+		               "stands: a short and a long walk, a click on ground nothing can reach and a click on a creature, "
+		               "each under A* (shipped), A* flat and Jump Point Search, with the reachability pre-check off "
+		               "then on. Replies with a table (first run ms - a cold scratch -, warm median ms, nodes expanded, "
+		               "tiles scanned, steps, path cost, the pre-check's verdict) and the rows whose path cost or end "
+		               "differs from the shipped A*'s (the correctness check). 'fixture' (a path inside the repo, e.g. "
+		               "working/.claude-working/client/default.fixture) also saves the timed map, for the path_bench "
+		               "tool to replay in Release. Debug only; the client's frame is held while it runs.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"fixture": {"type": "string", "description": "save the timed map here (repo-relative or absolute, "
+				                                              "inside the repo)"},
+				"repeats": {"type": "integer", "description": "timed runs per row, 1..{} (default 3)".format(
+					PATH_BENCH_MAX_REPEATS)},
+				"raw": {"type": "boolean", "description": "reply with the client's JSON instead of the table"},
+			},
+		},
+	},
+	{
+		"name": "hb_inject",
+		"description": "Dispatch server messages built by the client's own protocol serializers as if the world socket "
+		               "had read them (HB-0395), to test what the client does with content nothing in play sends yet. "
+		               "type 'script_strings' {rows: [{id, text}]} replaces the whole script-string table, as the "
+		               "server's cache update does; 'entity_subtitle_changed' {object_id, slot, subtitle_id, colour?: "
+		               "[r,g,b]} (no colour = the default gold); 'script_text' {string_id, audience: 'notify' | "
+		               "'announce'}; 'raw' {id, payload?} sends message id `id` (u16, protocol.h message_id) then "
+		               "the payload hex bytes exactly as given, unchecked, so a malformed message (a bad count, a "
+		               "trailing byte) reaches the real parser. The messages run on the next pump. Replies "
+		               "{type, queued}.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"type": {"type": "string", "enum": list(INJECT_TYPES)},
+				"rows": {"type": "array", "description": "script_strings: [{id, text}, ...]"},
+				"object_id": {"type": "integer", "description": "entity_subtitle_changed: the entity"},
+				"slot": {"type": "integer", "description": "entity_subtitle_changed: the subtitle slot"},
+				"subtitle_id": {"type": "integer", "description": "entity_subtitle_changed: the script string id"},
+				"colour": {"type": "array", "description": "entity_subtitle_changed: [r, g, b] (optional)"},
+				"string_id": {"type": "integer", "description": "script_text: the script string id"},
+				"audience": {"type": "string", "enum": list(INJECT_AUDIENCES)},
+				"id": {"type": "integer", "description": "raw: the message id (u16), e.g. 512 = entity_motion_bundle"},
+				"payload": {"type": "string", "description": "raw: the body after the id, hex, two digits a byte"},
+			},
+			"required": ["type"],
+		},
+	},
+	{
 		"name": "hb_cast_at",
 		"description": "Cast a spell AT AN ENTITY by id (from hb_entities) - the two clicks of a cast without aiming "
 		               "a tile: arm the spell, resolve the entity's CURRENT window point through `entities`, click it "
@@ -2574,7 +2632,7 @@ BATCH_ALLOWED = {
 	# The world tools: look up what is around (entities, a tile's pixel), act on it (click an entity, walk to a
 	# tile, set the sky), so "list, click, wait" is one call.
 	"hb_entities", "hb_click_entity", "hb_tile_to_screen", "hb_walk_to", "hb_set_time_of_day", "hb_set_audio",
-	"hb_cast_at",
+	"hb_cast_at", "hb_path_bench", "hb_inject",
 }
 
 JOURNAL_DRAIN_KEYS = ("client", "channels", "types", "exclude_types", "max", "from_ms", "to_ms", "after_seq",
@@ -2594,6 +2652,9 @@ WORLD_TOOL_KEYS = {
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
+	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
+	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
+	              "payload"),
 }
 AUDIO_VOLUME_KEYS = ("master", "music", "effects")
 ENTITY_KINDS = ("player", "npc", "creature", "item")
@@ -2703,7 +2764,31 @@ def world_tool_problem(tool, arguments):
 			parse_time_of_day(arguments.get("t01"))
 		except ValueError as error:
 			return str(error)
+	if tool == "hb_path_bench":
+		return path_bench_problem(arguments)
+	if tool == "hb_inject" and arguments.get("type") not in INJECT_TYPES:
+		return "hb_inject type must be one of {} (got {!r})".format(", ".join(INJECT_TYPES), arguments.get("type"))
 	return None
+
+
+def path_bench_problem(arguments):
+	"""hb_path_bench's repeats and fixture path, checked before anything runs. None when fine."""
+	repeats = parse_int(arguments.get("repeats"))
+	if arguments.get("repeats") is not None and (repeats is None or not 1 <= repeats <= PATH_BENCH_MAX_REPEATS):
+		return "hb_path_bench repeats must be a whole number 1..{} (got {!r})".format(
+			PATH_BENCH_MAX_REPEATS, arguments["repeats"])
+	fixture = arguments.get("fixture")
+	if fixture is not None:
+		if not isinstance(fixture, str) or not fixture.strip():
+			return "hb_path_bench fixture must be a file path"
+		if not inside_any(fixture_path(fixture), [repo_root()]):
+			return "hb_path_bench fixture must be inside the repo (scratch: working/.claude-working/<role>/)"
+	return None
+
+
+def fixture_path(value):
+	"""A fixture path as the client needs it: absolute, a relative one taken from the repo root."""
+	return value if os.path.isabs(value) else os.path.join(repo_root(), value)
 
 
 def parse_int(value):
@@ -3361,6 +3446,26 @@ def run_world_tool(name, arguments, target):
 			return tool_error(error)
 		return {"content": text_content(label(target) + ("audio now: " if args else "audio: ") + format_audio(result))}
 
+	if name == "hb_path_bench":
+		args = {}
+		if arguments.get("fixture"):
+			args["fixture"] = os.path.abspath(fixture_path(arguments["fixture"]))
+		if arguments.get("repeats") is not None:
+			args["repeats"] = parse_int(arguments["repeats"])
+		result, error = require_bridge(target, "path_bench", args, timeout=PATH_BENCH_TIMEOUT_SECONDS)
+		if error:
+			return tool_error(error)
+		text = json.dumps(result) if arguments.get("raw") else format_path_bench(result)
+		return {"content": text_content(headed(target, text))}
+
+	if name == "hb_inject":
+		args = {key: arguments[key] for key in WORLD_TOOL_KEYS[name] if key != "client" and key in arguments}
+		result, error = require_bridge(target, "inject_message", args)
+		if error:
+			return tool_error(error)
+		return {"content": text_content(label(target) + "injected {}: {} message(s) queued for the next pump".format(
+			result.get("type"), result.get("queued")))}
+
 	if name == "hb_walk_to":
 		return run_walk_to(arguments, target)
 
@@ -3368,6 +3473,32 @@ def run_world_tool(name, arguments, target):
 		return run_cast_at(arguments, target)
 
 	return run_click_entity(arguments, target)
+
+
+def format_path_bench(result):
+	"""hb_path_bench's reply as a table: one row per request, candidate and pre-check setting."""
+	lines = ["path bench on {} ({}x{}, {} teleport tiles, {} occupants), {} run(s) per row{}".format(
+		result.get("map"), *(result.get("size") or ["?", "?"]), result.get("teleports"), result.get("occupants"),
+		result.get("repeats"), "; fixture " + result["fixture"] if result.get("fixture") else "")]
+	for case in result.get("cases") or []:
+		lines.append("  {:<12} {} -> {}{}".format(case.get("label"), case.get("start"), case.get("goal"),
+		                                         " (occupied)" if case.get("goal_occupied") else ""))
+	lines.append("{:<12} {:<13} {:<5} {:>9} {:>9} {:>6} {:>7} {:>5} {:>6}  {}".format(
+		"case", "candidate", "reach", "first_ms", "median_ms", "nodes", "scanned", "steps", "cost", "verdict"))
+	for row in result.get("rows") or []:
+		lines.append("{:<12} {:<13} {:<5} {:>9.3f} {:>9.3f} {:>6} {:>7} {:>5} {:>6}  {}{}{}".format(
+			row.get("label"), row.get("candidate"), "on" if row.get("reach_check") else "off", row.get("first_ms", 0.0),
+			row.get("median_ms", 0.0), row.get("nodes"), row.get("scanned"), row.get("steps"), row.get("cost"),
+			row.get("verdict"), " REFUSED" if row.get("refused") else "", " BUDGET" if row.get("budget_spent") else ""))
+	mismatches = result.get("mismatches") or []
+	rows = result.get("rows") or []
+	if mismatches:
+		lines.append("MISMATCH (cost or end differs from astar_hashed): " + ", ".join(
+			"{}/{}/{}".format(rows[i].get("label"), rows[i].get("candidate"), "on" if rows[i].get("reach_check") else "off")
+			for i in mismatches if 0 <= i < len(rows)))
+	else:
+		lines.append("correctness: every candidate matches astar_hashed's path cost and end, per case and setting")
+	return "\n".join(lines)
 
 
 def entities_args(arguments):

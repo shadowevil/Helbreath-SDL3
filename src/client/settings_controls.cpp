@@ -85,6 +85,12 @@ namespace hb::client
 					apply_slider_range(def.id, *made.sld);
 					break;
 				}
+				case kind::segmented:
+				{
+					made.seg = std::make_unique<segmented_control>();
+					made.seg->set_options(settings_catalog::option_texts(def, values.display));
+					break;
+				}
 				case kind::info:
 				default:
 					break; // a read-out has no control
@@ -102,7 +108,7 @@ namespace hb::client
 			return {};
 		}
 		const slot& found = m_slots[index];
-		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get()};
+		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get(), found.seg.get()};
 	}
 
 	std::vector<bound_setting> settings_control_bank::rows_of(settings_catalog::category which) const
@@ -122,6 +128,18 @@ namespace hb::client
 		return rows;
 	}
 
+	rect place_segmented(segmented_control& control, font& label_font, int label_end, int right, int min_width, int y,
+	                     int height)
+	{
+		if (!control.measured())
+		{
+			control.measure(label_font);
+		}
+		const int room = std::max(0, right - (label_end + segmented_label_gap));
+		const int width = std::min(room, std::max(min_width, control.natural_width()));
+		return rect{right - width, y, width, height};
+	}
+
 	settings_catalog::setting_value control_value(const bound_setting& row)
 	{
 		using settings_catalog::setting_value;
@@ -136,6 +154,10 @@ namespace hb::client
 		if (row.sld != nullptr)
 		{
 			return setting_value::from_number(row.sld->value());
+		}
+		if (row.seg != nullptr)
+		{
+			return setting_value::from_index(row.seg->selected());
 		}
 		return {};
 	}
@@ -162,6 +184,10 @@ namespace hb::client
 		else if (row.sld != nullptr)
 		{
 			row.sld->set_value(current.as_number());
+		}
+		else if (row.seg != nullptr)
+		{
+			row.seg->set_selected(current.as_index());
 		}
 	}
 
@@ -201,6 +227,12 @@ namespace hb::client
 		{
 			ctx.apply_audio_settings();
 		}
+#ifdef DEF_CLAUDE_TESTING
+		if (has_flag(flags, apply_flags::rebake_item_icons) && ctx.apply_item_upscaler)
+		{
+			ctx.apply_item_upscaler();
+		}
+#endif
 		if (has_flag(flags, apply_flags::persist_graphics) && ctx.persist_graphics_settings)
 		{
 			ctx.persist_graphics_settings();

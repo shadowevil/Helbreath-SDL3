@@ -73,6 +73,7 @@ namespace hb::client
 		}
 		[[maybe_unused]] const game::footprint_change change =
 			game::apply_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
+		note_path_footprint_changed(object);
 #ifdef DEF_CLAUDE_TESTING
 		journal_object_footprint("object_footprint_set", object_id, object, change);
 #endif
@@ -86,6 +87,7 @@ namespace hb::client
 		}
 		[[maybe_unused]] const game::footprint_change change =
 			game::remove_object_footprint(m_map, object.tile_x, object.tile_y, object.footprint);
+		note_path_footprint_changed(object);
 #ifdef DEF_CLAUDE_TESTING
 		journal_object_footprint("object_footprint_cleared", object_id, object, change);
 #endif
@@ -94,20 +96,26 @@ namespace hb::client
 
 	void in_game_screen::clear_map_objects()
 	{
-		m_map_objects.clear();
 		game::clear_object_footprints(m_map);
+		for (const auto& entry : m_map_objects)
+		{
+			note_path_footprint_changed(entry.second);
+		}
+		m_map_objects.clear();
 	}
 
 	void in_game_screen::refresh_object_footprints()
 	{
-		m_footprint_cache_generation = m_context.content.generation();
+		m_footprint_cache_generation =
+			m_context.content.generation_of({hb::shared::net::cache_resource::object_footprints});
 		// the walk-behind columns derive from the same rows (HB-0341): re-derived on next sight
 		m_object_depth_columns.clear();
 		m_walk_behind_occluders.clear();
 		game::clear_object_footprints(m_map);
 		for (auto& [object_id, object] : m_map_objects)
 		{
-			object.footprint.clear(); // already lifted wholesale above
+			note_path_footprint_changed(object); // already lifted wholesale above
+			object.footprint.clear();
 			block_object_tiles(object_id, object);
 		}
 	}

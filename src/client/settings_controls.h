@@ -26,8 +26,12 @@ namespace hb::client
 		toggle* tog = nullptr;
 		dropdown* drop = nullptr;
 		slider* sld = nullptr;
+		segmented_control* seg = nullptr;
 
-		[[nodiscard]] bool has_control() const { return tog != nullptr || drop != nullptr || sld != nullptr; }
+		[[nodiscard]] bool has_control() const
+		{
+			return tog != nullptr || drop != nullptr || sld != nullptr || seg != nullptr;
+		}
 	};
 
 	// The CONTROLS for every catalog setting, one per row seeded through its read() and handed back by id; a
@@ -59,10 +63,19 @@ namespace hb::client
 			std::unique_ptr<toggle> tog;
 			std::unique_ptr<dropdown> drop;
 			std::unique_ptr<slider> sld;
+			std::unique_ptr<segmented_control> seg;
 		};
 
 		std::array<slot, static_cast<std::size_t>(settings_catalog::setting_id::count)> m_slots;
 	};
+
+	inline constexpr int segmented_label_gap = 10; // a segmented row's label (and hint badge) to its control
+
+	// Where a segmented row's control sits: right-aligned to `right` at its natural width (at least `min_width`),
+	// never reaching back past `label_end` plus a gap - narrower than that, its segments share what room there is.
+	// Measures the control's labels in `label_font` on first use (the static layout is measured once).
+	[[nodiscard]] rect place_segmented(segmented_control& control, font& label_font, int label_end, int right,
+	                                   int min_width, int y, int height);
 
 	// The control's current value in the catalog's shape (what a change writes back).
 	[[nodiscard]] settings_catalog::setting_value control_value(const bound_setting& row);

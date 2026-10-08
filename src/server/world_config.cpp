@@ -63,6 +63,7 @@ namespace hb::server
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
+		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double ground_lifetime_low_ms = 1000.0;
 		// The soft cap (user, 2026-10-01): what one inventory snapshot frame carries. The wire's u16 is the hard one.
 		constexpr double bag_slots_high = 1800.0;
@@ -514,6 +515,28 @@ namespace hb::server
 			keys.push_back(switch_key("creatures.regen_enabled", creatures.regen_enabled, reload_class::live,
 			                          "Whether a wounded creature regenerates HP by its template's regen_time, "
 			                          "regen_percent and regen_tick."));
+			keys.push_back(for_new(above(number_key("creatures.mana_regen_min_seconds", creatures.mana_regen_min_seconds,
+			                                        0.0, one_hour_seconds, reload_class::new_only,
+			                                        "The shortest mana regen interval a creature rolls, once, as it "
+			                                        "spawns; at most mana_regen_max_seconds.",
+			                                        "seconds")),
+			                       "creatures spawned after the change"));
+			keys.push_back(for_new(above(number_key("creatures.mana_regen_max_seconds", creatures.mana_regen_max_seconds,
+			                                        0.0, one_hour_seconds, reload_class::new_only,
+			                                        "The longest mana regen interval a creature rolls, once, as it "
+			                                        "spawns.",
+			                                        "seconds")),
+			                       "creatures spawned after the change"));
+			keys.push_back(integer_key("creatures.mana_regen_min_percent", creatures.mana_regen_min_percent, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "The least share of its max MP one creature mana regen restores; at most "
+			                           "mana_regen_max_percent. 0 and 0 = no creature mana regen.",
+			                           "percent"));
+			keys.push_back(integer_key("creatures.mana_regen_max_percent", creatures.mana_regen_max_percent, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "The most share of its max MP one creature mana regen restores, capped at the "
+			                           "maximum.",
+			                           "percent"));
 
 			keys.push_back(for_new(number_key("players.arrival_grace_seconds", player_tuning{}.arrival_grace_seconds, 0.0,
 			                                  one_hour_seconds, reload_class::new_only,
@@ -528,6 +551,12 @@ namespace hb::server
 			                          "A player earns back one chat line this often.", "seconds"));
 			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
 			                           "Chat lines a player may send at once before the rate limit bites."));
+
+			keys.push_back(number_key("scripts.state_save_seconds", script_tuning{}.state_save_seconds,
+			                          state_save_low_seconds, one_hour_seconds, reload_class::live,
+			                          "How often every script's state is written to scripts/metadata; a clean "
+			                          "shutdown writes it too.",
+			                          "seconds"));
 
 			const hb::shared::game::shop_rates shop;
 			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
@@ -563,6 +592,7 @@ namespace hb::server
 				              "multiply the authored values (1.0 = as authored)."},
 				{"players", "Player rules that are not combat."},
 				{"chat", "The chat rate limit."},
+				{"scripts", "The script framework; each script's own tunables live in scripts/<script>.json."},
 				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
 			};
 		}
@@ -653,6 +683,8 @@ namespace hb::server
 			check_ordered(document, prefix + "amount_min", prefix + "amount_max", faults);
 		}
 		check_ordered(document, "sky.dwell_min_seconds", "sky.dwell_max_seconds", faults);
+		check_ordered(document, "creatures.mana_regen_min_seconds", "creatures.mana_regen_max_seconds", faults);
+		check_ordered(document, "creatures.mana_regen_min_percent", "creatures.mana_regen_max_percent", faults);
 		return faults;
 	}
 
@@ -703,12 +735,18 @@ namespace hb::server
 		tuning.health_factor = creatures.value("health_factor", tuning.health_factor);
 		tuning.respawn_rate_factor = creatures.value("respawn_rate_factor", tuning.respawn_rate_factor);
 		tuning.regen_enabled = creatures.value("regen_enabled", tuning.regen_enabled);
+		tuning.mana_regen_min_seconds = creatures.value("mana_regen_min_seconds", tuning.mana_regen_min_seconds);
+		tuning.mana_regen_max_seconds = creatures.value("mana_regen_max_seconds", tuning.mana_regen_max_seconds);
+		tuning.mana_regen_min_percent = creatures.value("mana_regen_min_percent", tuning.mana_regen_min_percent);
+		tuning.mana_regen_max_percent = creatures.value("mana_regen_max_percent", tuning.mana_regen_max_percent);
 
 		built.players.arrival_grace_seconds =
 			block("players").value("arrival_grace_seconds", built.players.arrival_grace_seconds);
 		const nlohmann::json& chat = block("chat");
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+		built.scripts.state_save_seconds =
+			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;
@@ -907,7 +945,8 @@ namespace hb::server
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
-			       left.players == right.players && left.chat == right.chat && left.shop == right.shop &&
+			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts &&
+			       left.shop == right.shop &&
 			       left.max_players == right.max_players;
 		}
 
@@ -1011,6 +1050,11 @@ namespace hb::server
 		          cross_check_world_config(with("combat.regen.mp.interval_max_ms", below_regen_min)).size() == 1 &&
 		          cross_check_world_config(with("sky.dwell_min_seconds", 1000.0)).size() == 1,
 		      "world config: a minimum above its maximum is a fault");
+		constexpr double above_mana_max_seconds = 11.0;
+		constexpr int above_mana_max_percent = 6;
+		check(cross_check_world_config(with("creatures.mana_regen_min_seconds", above_mana_max_seconds)).size() == 1 &&
+		          cross_check_world_config(with("creatures.mana_regen_min_percent", above_mana_max_percent)).size() == 1,
+		      "world config: a creature mana regen minimum (seconds or percent) above its maximum is a fault");
 		// The total is derived, not a key (user, 2026-10-03): an old file that still names it is warned about only.
 		std::vector<std::string> old_total_faults;
 		std::vector<std::string> old_total_unknown;

@@ -142,6 +142,10 @@ namespace hb::client
 		// draws UI art pre-resampled to its exact pixel size (sharp_resampler.h); a UI sheet a screen loads itself
 		// passes it to sprite_collection::load_sharp_group
 		sharp_resampler& resampler;
+#ifdef DEF_CLAUDE_TESTING
+		// re-applies the Debug tab's item-upscaler pick (HB-0396); may be empty
+		std::function<void()> apply_item_upscaler;
+#endif
 
 		// Per-frame input state the game keeps current.
 		int mouse_x = initial_mouse_x;

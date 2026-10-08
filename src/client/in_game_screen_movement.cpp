@@ -10,6 +10,7 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -165,14 +166,48 @@ namespace hb::client
 		return false;
 	}
 
+	world_point in_game_screen::world_at_screen(int screen_x, int screen_y) const
+	{
+		// UI-logical mouse -> the world's aspect -> zoomed world-view space; the picked pixel's centre, half a pixel in.
+		constexpr double pixel_center = 0.5;
+		m_context.target.map_ui_to_world(screen_x, screen_y, screen_x, screen_y);
+		return world_point{
+			m_camera.to_world_x(static_cast<int>(std::lround(screen_x * m_camera_zoom))) + pixel_center,
+			m_camera.to_world_y(static_cast<int>(std::lround(screen_y * m_camera_zoom))) + pixel_center};
+	}
+
 	game::tile_coord in_game_screen::tile_at_screen(int screen_x, int screen_y) const
 	{
-		// UI-logical mouse -> the world's aspect -> zoomed world-view space.
-		m_context.target.map_ui_to_world(screen_x, screen_y, screen_x, screen_y);
-		const double world_x = m_camera.to_world_x(static_cast<int>(std::lround(screen_x * m_camera_zoom)));
-		const double world_y = m_camera.to_world_y(static_cast<int>(std::lround(screen_y * m_camera_zoom)));
-		return game::tile_coord{static_cast<int>(std::floor(world_x / tile_pixels)),
-		                        static_cast<int>(std::floor(world_y / tile_pixels))};
+		// the pixel's centre never crosses a tile edge, so flooring it gives the pixel's own tile
+		const world_point at = world_at_screen(screen_x, screen_y);
+		return game::tile_coord{static_cast<int>(std::floor(at.x / tile_pixels)),
+		                        static_cast<int>(std::floor(at.y / tile_pixels))};
+	}
+
+	bool in_game_screen::walk_ordered_to(game::tile_coord goal) const
+	{
+		// issue_move_to's locks leave an older path in place, so they are checked here rather than inferred from it
+		const bool locked = m_player_dead || m_warp_fade != warp_fade::none || m_cast_lock_seconds > 0.0;
+		return !locked && m_has_move_goal && m_move_goal == goal && !m_path.empty();
+	}
+
+	void in_game_screen::spawn_tap_ring(int screen_x, int screen_y)
+	{
+		const world_point at = world_at_screen(screen_x, screen_y);
+		if (!m_tap_marker.spawn(at))
+		{
+			return; // the Graphics toggle is off: no ring, so nothing to journal
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "tap_ring", [&](journal_fields& fields)
+		{
+			fields.add("world_x", at.x)
+				.add("world_y", at.y)
+				.add("tile_x", static_cast<int>(std::floor(at.x / tile_pixels)))
+				.add("tile_y", static_cast<int>(std::floor(at.y / tile_pixels)))
+				.add("live", static_cast<std::int64_t>(m_tap_marker.rings().size()));
+		});
+#endif
 	}
 
 	void in_game_screen::face_cursor(int screen_x, int screen_y)
@@ -193,7 +228,8 @@ namespace hb::client
 		{
 			return; // already facing that way; a held right button would otherwise re-send it ten times a second
 		}
-		// Turn locally now; a refused facing is corrected by the server's entity_facing_changed.
+		// Turn locally now. A refused turn is silent (the server echoes turns to observers only), so our facing can
+		// differ from the server's until the next step or action carries one.
 		m_player.set_direction(facing);
 		send_facing_change(facing);
 	}
@@ -261,12 +297,12 @@ namespace hb::client
 		const map_passability map(m_map, occupied);
 		const game::tile_coord start{m_player.tile_x(), m_player.tile_y()};
 		m_path_index = 0;
+#ifdef DEF_CLAUDE_TESTING
+		plan_move_with_candidates(map, start);
+#else
 		if (m_teleport_tiles.empty())
 		{
 			m_path = game::find_path(map, start, m_move_goal);
-#ifdef DEF_CLAUDE_TESTING
-			agent_walk_ordered();
-#endif
 			return;
 		}
 		// HB-0348: stepping on a teleport always warps, so a route crosses none but the goal's own cluster
@@ -276,31 +312,136 @@ namespace hb::client
 		if (!path.empty() && path.back() == m_move_goal)
 		{
 			m_path = std::move(path);
-#ifdef DEF_CLAUDE_TESTING
-			agent_walk_ordered();
-#endif
 			return;
 		}
 		// Short of the goal: if the open map gets strictly nearer, only a teleport stood between, so refuse rather
 		// than walk part-way or through it. Otherwise the goal is out of reach anyway: walk as near as is safe.
-		const auto octile = [](game::tile_coord from, game::tile_coord to)
-		{
-			const int dx = std::abs(from.x - to.x);
-			const int dy = std::abs(from.y - to.y);
-			return game::path_cost_diagonal * std::min(dx, dy)
-			       + game::path_cost_orthogonal * (std::max(dx, dy) - std::min(dx, dy));
-		};
 		const std::vector<game::tile_coord> open_path = game::find_path(map, start, m_move_goal);
 		const game::tile_coord safe_end = path.empty() ? start : path.back();
 		const game::tile_coord open_end = open_path.empty() ? start : open_path.back();
-		if (octile(open_end, m_move_goal) < octile(safe_end, m_move_goal))
+		if (game::octile_distance(open_end.x, open_end.y, m_move_goal.x, m_move_goal.y) <
+		    game::octile_distance(safe_end.x, safe_end.y, m_move_goal.x, m_move_goal.y))
 		{
 			refuse_move(m_move_goal);
 			return;
 		}
 		m_path = std::move(path);
+#endif
+	}
+
 #ifdef DEF_CLAUDE_TESTING
+	void in_game_screen::plan_move_with_candidates(const game::passability& map, game::tile_coord start)
+	{
+		static_assert(game::path_candidates[default_debug_pathfinder] == game::path_candidate::astar_hashed,
+		              "the Debug tab's default pathfinder is the search release builds ship");
+		const int last = static_cast<int>(game::path_candidates.size()) - 1;
+		const int pick = std::clamp(m_context.game.debug_pathfinder, 0, last);
+		m_path_planner.set_candidate(game::path_candidates[static_cast<std::size_t>(pick)]);
+		m_path_planner.set_reach_check(m_context.game.debug_path_reach_check);
+		if (m_path_planner.reach_check())
+		{
+			refresh_path_regions();
+		}
+		// HB-0348: stepping on a teleport always warps, so a route crosses none but the goal's own cluster
+		const std::unordered_set<std::uint32_t> goal_cluster = teleport_cluster_at(m_move_goal);
+		const teleport_avoiding_passability avoiding(map, m_teleport_tiles, goal_cluster);
+		game::path_request request;
+		request.open = &map;
+		request.safe = m_teleport_tiles.empty() ? nullptr : &avoiding;
+		request.open_regions = m_path_planner.reach_check() ? &m_path_open_regions : nullptr;
+		request.safe_regions = m_path_planner.reach_check() ? &m_path_safe_regions : nullptr;
+		request.start = start;
+		request.goal = m_move_goal;
+		request.width = m_map.width;
+		request.height = m_map.height;
+		game::path_plan plan = m_path_planner.plan(request);
+		record_path_plan(start, plan);
+		if (plan.refused)
+		{
+			refuse_move(m_move_goal);
+			return;
+		}
+		m_path = std::move(plan.path);
 		agent_walk_ordered();
+	}
+
+	void in_game_screen::refresh_path_regions()
+	{
+		if (!m_path_open_regions.stale() && !m_path_safe_regions.stale())
+		{
+			return;
+		}
+		const auto started = std::chrono::steady_clock::now();
+		m_path_open_regions.refresh();
+		m_path_safe_regions.refresh();
+		m_path_region_update_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+	}
+
+	void in_game_screen::record_path_plan(game::tile_coord start, const game::path_plan& plan)
+	{
+		m_path_history.push_back(path_request_record{start, m_move_goal, plan.stats, plan.refused});
+		while (m_path_history.size() > path_history_size)
+		{
+			m_path_history.pop_front();
+		}
+		journal_record(journal_channel::state_player, "path_planned", [&](journal_fields& fields)
+		{
+			fields.add("candidate", game::path_candidate_name(plan.stats.candidate))
+				.add("reach_check", plan.stats.reach_check)
+				.add("verdict", game::reach_verdict_name(plan.stats.verdict))
+				.add("ms", plan.stats.milliseconds)
+				.add("searches", plan.stats.searches)
+				.add("nodes", plan.stats.expanded_nodes)
+				.add("scanned", plan.stats.scanned_tiles)
+				.add("budget_spent", plan.stats.budget_spent)
+				.add("steps", plan.stats.steps)
+				.add("cost", plan.stats.cost)
+				.add("refused", plan.refused)
+				.add("from_x", start.x)
+				.add("from_y", start.y)
+				.add("goal_x", m_move_goal.x)
+				.add("goal_y", m_move_goal.y);
+		});
+	}
+#endif
+
+	void in_game_screen::build_path_regions()
+	{
+#ifdef DEF_CLAUDE_TESTING
+		const auto started = std::chrono::steady_clock::now();
+		// the static shape only: occupants move every tick, so the planner reads them live instead
+		const std::unordered_set<std::uint32_t> nobody;
+		const map_passability terrain(m_map, nobody);
+		m_path_open_regions.build(terrain, m_map.width, m_map.height);
+		const teleport_avoiding_passability no_teleports(terrain, m_teleport_tiles, nobody);
+		m_path_safe_regions.build(no_teleports, m_map.width, m_map.height);
+		m_path_regions_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		m_path_region_update_ms = 0.0;
+#endif
+	}
+
+	void in_game_screen::note_path_tile_changed([[maybe_unused]] int x, [[maybe_unused]] int y)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		if (!m_map.in_bounds(x, y))
+		{
+			return; // a footprint tile off the map changes nothing
+		}
+		const bool open = m_map.is_passable(x, y);
+		m_path_open_regions.set_walkable(x, y, open);
+		m_path_safe_regions.set_walkable(x, y, open && !m_teleport_tiles.contains(pack_tile(x, y)));
+#endif
+	}
+
+	void in_game_screen::note_path_footprint_changed([[maybe_unused]] const map_object& object)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		for (const game::footprint_offset offset : object.footprint)
+		{
+			note_path_tile_changed(object.tile_x + offset.dx, object.tile_y + offset.dy);
+		}
 #endif
 	}
 

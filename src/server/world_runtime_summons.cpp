@@ -351,7 +351,7 @@ namespace hb::server
 		conjured.creature_id = tmpl->id;
 		conjured.map_id = map_id;
 		conjured.facing = creature_spawn_def::spawn_facing_random;
-		npc instance = roll_creature(conjured, *tmpl, x, y);
+		npc instance = roll_creature(conjured, *tmpl, x, y, spawn_kind::summon);
 		// The caster's faction (1999, Game.cpp:19271), or it would attack its summoner; ownership is separate.
 		instance.entity.set_faction(caster.entity.get_faction());
 		// Owned by character id, never object id, so a relog keeps the pet and its cap (user, 2026-09-08).
@@ -364,7 +364,7 @@ namespace hb::server
 		const double lifetime = static_cast<double>(lifetime_ms) / units::milliseconds_per_second;
 		instance.expires_at_seconds = now + lifetime;
 		// Never persisted, or every reboot would restore it (see decisions/server-tuning.md, summoner_character_id).
-		npc* placed = &add_npc(std::move(instance), now);
+		npc* placed = &add_npc(std::move(instance), now, spawn_kind::summon);
 		// The note records where it actually landed.
 		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);

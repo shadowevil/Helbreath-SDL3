@@ -35,6 +35,8 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0019_resurrection_wand_damage_penalty.sql` | The Resurrection Wand lowers its wearer's spell damage by 10%: `item_effects` 11 `magic_damage_penalty_10` (new kind 5) in the wand's second slot (HB-0388, 2026-10-07), below. |
 | `0020_seed_world_content.sql` | The current **baseline**: map-bound random spawns, `map_random_spawn_rules` and `map_random_spawn_members` replacing the 24 multi-creature spawns (HB-0391, 2026-10-07), below. |
 | `0021_creature_walk_speed.sql` | Every creature template's 1999 walk speed: the new `creatures.walk_ms`, one tile in ms (HB-0394, 2026-10-07), below. |
+| `0022_creature_modifier_chance.sql` | Every creature template's 1999 special-ability chance: the new `creatures.modifier_chance_percent` (HB-0395, 2026-10-07), below. |
+| `0023_guard_neutral_name.sql` | The neutral town guard (creature 58) is named "Guard" instead of "Neutral Guard": one `localization` UPDATE (HB-0401, 2026-10-07), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -234,6 +236,20 @@ to its `NPC.cfg` row by name (the row its `move_delay_ms` came from) for the typ
 (towers, mana stones, detectors, energy shields, grand magic generators: move `m_sMaxFrame` 0) and training_dummy (no
 `NPC.cfg` row). Proved on a restored copy of `hb_world` (its hash matched 0020's header before the file ran), with the
 column added by hand as the schema pass would, which gave the file's hash lines.
+
+**What 0022 changed** (HB-0395): the chance a spawn of a creature type rolls for an entity modifier. The model gains
+`creatures.modifier_chance_percent` (INTEGER NOT NULL DEFAULT 0, CHECK 0 to 100; 0 = this type is never modified, 100 = every
+spawn takes one, split by the modifiers' weights); the schema pass adds it on an ordinary boot, and the file sets it with
+UPDATEs. The value is the 1999 `iProbSA` of `HGServer/Game.cpp` `CGame::MobGenerator` (random mob generator table,
+:26550-26611), each template mapped to its mob by NPC name. 45 templates get a value (slime 5 to skeleton, cyclops, ice_golem
+and unicorn 35; most 20); 56 stay 0: the town animals rabbit and cat, the dummies and training_dummy, crops, the shopkeepers and
+fixed NPCs, the guards, and the crusade structures, knights and war machines (1999 never rolled for them). Proved on a restored
+copy of `hb_world` (its hash matched 0021's header before the file ran), with the column added by hand as the schema pass would,
+which gave the file's hash lines.
+
+**What 0023 changed** (HB-0401): the neutral town guard's name. The three guards read "Aresden Guard", "Elvine Guard" and "Guard"; the neutral one was seeded as "Neutral Guard", naming a side it does not take. One UPDATE of `localization`
+`creature.guard_neutral.name` / `enUS` (the only locale the world holds); no other row, key or column changes, and no coded value is added. Proved on a restored copy of `hb_world` (its hash matched 0022's header
+before the file ran), and `world_boot_verify.ps1 -NoBuild` checked a fresh schema (baseline 0020 + 0021 to 0023) against the file's hash lines.
 
 A seed is **generated, not hand-written**, from the live database:
 

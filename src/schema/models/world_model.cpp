@@ -107,6 +107,8 @@ namespace hb::shared::schema::models
 				// HB-0394: one walk step (one tile) in ms, from the 1999 client's move animation; 0 = the shared default.
 				t.integer("walk_ms").defaults("0").check("walk_ms >= 0");
 				t.integer("attack_delay_ms").defaults("1000");
+				// HB-0395: chance (percent) a spawn of this type rolls for an entity modifier; 0 = never modified.
+				t.integer("modifier_chance_percent").defaults("0").check("modifier_chance_percent BETWEEN 0 AND 100");
 				t.integer("regen_time").defaults("5000");
 				t.real("regen_percent").defaults("0.01");
 				t.integer("regen_tick").defaults("1000");

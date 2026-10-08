@@ -1,5 +1,6 @@
 #include "sdl_renderer.h"
 
+#include "aa_shaders.h"    // the anti-aliasing sampler (HB-0396)
 #include "graphics_settings.h"
 #include "frame_timing.h"  // gated internally by DEF_CLAUDE_TESTING
 #include "light_shaders.h" // the in-code fragment shaders - there are no shader files to ship
@@ -19,11 +20,13 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace hb::client
 {
-	sdl_renderer::sdl_texture::sdl_texture(SDL_Texture* native)
+	sdl_renderer::sdl_texture::sdl_texture(SDL_Texture* native, ui_smoothing smoothing)
 		: m_native(native)
+		, m_smoothing(smoothing)
 	{
 	}
 
@@ -340,14 +343,26 @@ namespace hb::client
 			m_logical_scale = 1.0f;
 		}
 
-		// world magnify filter: LINEAR with anti-aliasing, else PIXELART (sharp-bilinear); both honour the
-		// sub-pixel scroll
-		// scale-ok: the world's anti-aliasing setting; the UI never draws through this mode
-		const SDL_ScaleMode world_mode = settings.antialiasing ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART;
+		// anti-aliasing strengths (HB-0396); the states exist only once a strength above 0 has asked for them
+		m_world_aa = snap_aa_strength(settings.world_antialiasing);
+		m_ui_aa = snap_aa_strength(settings.ui_antialiasing);
+		const bool world_between = m_world_aa > aa_strength_off && m_world_aa < aa_strength_full;
+		const bool aa_ready = (world_between || m_ui_aa > aa_strength_off) && ensure_aa_states();
+		m_world_aa_shaded = world_between && aa_ready;
+		update_aa_uniforms();
+
+		// world magnify filter: the two ends are SDL's own and cost no shader - 0% PIXELART (sharp bilinear), 100%
+		// LINEAR, the user's chosen AA-on look; between, the shader eases the seam. All honour the sub-pixel scroll.
+		// scale-ok: the world's full anti-aliasing is plain bilinear by the user's choice; the UI never draws with it
+		const int linear_from = m_world_aa_shaded ? aa_strength_full : world_aa_unshaded_linear_from;
+		const SDL_ScaleMode world_mode =
+			m_world_aa >= linear_from && m_world_aa > aa_strength_off ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART;
 		m_world_scale_mode = static_cast<int>(world_mode);
 		update_world_scale_mode();
 
-		const std::string_view world_mode_name = world_mode == SDL_SCALEMODE_LINEAR ? "linear (AA)" : "pixelart";
+		const std::string world_mode_name =
+			m_world_aa_shaded ? std::format("smoothstep {}%", m_world_aa)
+			                  : std::string(world_mode == SDL_SCALEMODE_LINEAR ? "linear (AA)" : "pixelart");
 		int output_w = 0, output_h = 0;
 		SDL_GetRenderOutputSize(m_renderer, &output_w, &output_h);
 		log::info("display: output {}x{}, logical {}x{}, scale {:.3f}, filter {}, backend {}", output_w,
@@ -642,6 +657,13 @@ namespace hb::client
 		{
 			SDL_DestroyGPURenderState(m_smoke_state);
 		}
+		for (SDL_GPURenderState* const aa : {m_world_aa_state, m_ui_aa_state, m_ui_pair_state, m_circle_aa_state})
+		{
+			if (aa != nullptr)
+			{
+				SDL_DestroyGPURenderState(aa);
+			}
+		}
 #ifdef DEF_CLAUDE_TESTING
 		// the probe's pair too, released the same way as the depth objects
 		if (m_probe_state != nullptr)
@@ -674,6 +696,13 @@ namespace hb::client
 			if (m_smoke_depth_shader != nullptr)
 			{
 				SDL_ReleaseGPUShader(device, m_smoke_depth_shader);
+			}
+			for (SDL_GPUShader* const aa : {m_aa_shader, m_aa_ui_shader, m_aa_pair_shader, m_aa_circle_shader})
+			{
+				if (aa != nullptr)
+				{
+					SDL_ReleaseGPUShader(device, aa);
+				}
 			}
 			if (m_point_sampler != nullptr)
 			{
@@ -801,7 +830,14 @@ namespace hb::client
 		// flushed on both sides of the swap, as in enter/leave_output_space
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_world_view_w, m_world_view_h, world_mode);
+		// 10..75% world anti-aliasing: the composite's seams eased by the shader (HB-0396)
+		const bool shaded = m_world_aa_shaded && !m_custom_state_bound && m_world_aa_state != nullptr &&
+		                    SDL_SetGPURenderState(m_renderer, m_world_aa_state);
 		SDL_RenderTexture(m_renderer, m_world_target, nullptr, &dest);
+		if (shaded)
+		{
+			SDL_SetGPURenderState(m_renderer, nullptr);
+		}
 		SDL_FlushRenderer(m_renderer);
 		SDL_SetRenderLogicalPresentation(m_renderer, m_ui_width, m_logical_height, ui_mode);
 	}
@@ -1258,11 +1294,36 @@ namespace hb::client
 		// the next state in turn; the warm path, once per emitter per frame, is a uniform upload and a bind
 		SDL_GPURenderState*& depth_state = m_depth_states[m_depth_state_next];
 		m_depth_state_next = (m_depth_state_next + 1) % depth_state_pool_size;
+		if (!ensure_depth_state(depth_state))
+		{
+			return false;
+		}
+		return set_depth_lit_uniforms(depth_state, light_row, row_softness);
+	}
+
+	void sdl_renderer::prewarm_depth_lit()
+	{
+		// the cheap test first: the whole pool is built together, so a live last slot means nothing to do
+		if (m_depth_shader_failed || m_depth.texture == nullptr || m_depth_states.back() != nullptr)
+		{
+			return;
+		}
+		for (SDL_GPURenderState*& depth_state : m_depth_states)
+		{
+			if (!ensure_depth_state(depth_state))
+			{
+				return; // latched failed: begin_depth_lit draws the pre-shader way, as it would have lazily
+			}
+		}
+	}
+
+	bool sdl_renderer::ensure_depth_state(SDL_GPURenderState*& depth_state)
+	{
 		if (depth_state != nullptr)
 		{
-			return set_depth_lit_uniforms(depth_state, light_row, row_softness);
+			return true;
 		}
-		// refuse the driver that reports success and drops the draws; latched, below the warm return
+		// refuse the driver that reports success and drops the draws; latched
 		if (depth_lit_backend_blocked())
 		{
 			m_depth_shader_failed = true;
@@ -1286,7 +1347,7 @@ namespace hb::client
 			m_depth_shader_failed = true;
 			return false;
 		}
-		return set_depth_lit_uniforms(depth_state, light_row, row_softness);
+		return true;
 	}
 
 	bool sdl_renderer::set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness)
@@ -1625,6 +1686,154 @@ namespace hb::client
 		m_custom_state_bound = false;
 	}
 
+	bool sdl_renderer::ensure_aa_states()
+	{
+		if (m_aa_failed || !depth_lit_available())
+		{
+			return false; // no custom fragment shader on this backend: SDL's own filters stand in
+		}
+		if (m_world_aa_state != nullptr && m_ui_aa_state != nullptr && m_ui_pair_state != nullptr &&
+		    m_circle_aa_state != nullptr)
+		{
+			return true;
+		}
+		if (m_aa_shader == nullptr)
+		{
+			m_aa_shader = create_fragment_shader(aa_sample_blobs, aa_shader_samplers, depth_shader_uniform_buffers,
+			                                     "anti-aliasing");
+		}
+		if (m_aa_ui_shader == nullptr)
+		{
+			m_aa_ui_shader = create_fragment_shader(aa_ui_blobs, aa_shader_samplers, depth_shader_uniform_buffers,
+			                                        "UI anti-aliasing");
+		}
+		if (m_aa_pair_shader == nullptr)
+		{
+			m_aa_pair_shader = create_fragment_shader(aa_pair_blobs, aa_shader_samplers, depth_shader_uniform_buffers,
+			                                          "UI anti-aliasing pair");
+		}
+		if (m_aa_circle_shader == nullptr)
+		{
+			m_aa_circle_shader = create_fragment_shader(aa_circle_blobs, aa_shader_samplers,
+			                                            depth_shader_uniform_buffers, "anti-aliased circle");
+		}
+		if (m_aa_shader != nullptr && m_aa_ui_shader != nullptr && m_aa_pair_shader != nullptr &&
+		    m_aa_circle_shader != nullptr)
+		{
+			m_world_aa_state = create_render_state(m_aa_shader, nullptr, "world anti-aliasing");
+			m_ui_aa_state = create_render_state(m_aa_ui_shader, nullptr, "UI anti-aliasing");
+			m_ui_pair_state = create_render_state(m_aa_pair_shader, nullptr, "UI anti-aliasing pair");
+			m_circle_aa_state = create_render_state(m_aa_circle_shader, nullptr, "anti-aliased circle");
+		}
+		if (m_world_aa_state == nullptr || m_ui_aa_state == nullptr || m_ui_pair_state == nullptr ||
+		    m_circle_aa_state == nullptr)
+		{
+			// once: the latch stops every later apply asking again
+			log::warning("anti-aliasing shader off: its shader or render states could not be built");
+			m_aa_failed = true;
+			return false;
+		}
+		return true;
+	}
+
+	void sdl_renderer::update_aa_uniforms()
+	{
+		if (m_world_aa_state == nullptr || m_ui_aa_state == nullptr || m_ui_pair_state == nullptr ||
+		    m_circle_aa_state == nullptr)
+		{
+			return;
+		}
+		// world: the band runs from PIXELART's one output px (0%) to one whole texel (100%, plain bilinear)
+		const float world = static_cast<float>(m_world_aa) / aa_percent_per_unit;
+		// UI: a seam of up to one output px, never wider - a clean seam, not a blur - and the pairs' xBR share
+		const float ui = static_cast<float>(m_ui_aa) / aa_percent_per_unit;
+		const std::array<float, aa_uniform_floats> world_band{world_aa_base_band * (1.0f - world), world, 0.0f, 0.0f};
+		const std::array<float, aa_uniform_floats> ui_band{ui * ui_aa_full_band, 0.0f, 0.0f, 0.0f};
+		const std::array<float, aa_uniform_floats> pair_band{0.0f, 0.0f, ui, 0.0f};
+		const std::array<float, aa_uniform_floats> circle_band{circle_content_band, 0.0f, 0.0f, 0.0f};
+		const std::array uploads{std::pair{m_world_aa_state, &world_band}, std::pair{m_ui_aa_state, &ui_band},
+		                         std::pair{m_ui_pair_state, &pair_band}, std::pair{m_circle_aa_state, &circle_band}};
+		for (const auto& [state, band] : uploads)
+		{
+			if (!SDL_SetGPURenderStateFragmentUniforms(state, depth_uniform_slot, band->data(),
+			                                           static_cast<std::uint32_t>(sizeof(*band))))
+			{
+				log::warning("anti-aliasing uniforms failed: {}", SDL_GetError());
+			}
+		}
+	}
+
+	bool sdl_renderer::ui_pairs_wanted() const
+	{
+		return m_ui_aa > aa_strength_off && m_ui_pair_state != nullptr;
+	}
+
+	bool sdl_renderer::begin_ui_aa(const sdl_texture& source)
+	{
+		SDL_GPURenderState* const state = source.smoothing() == ui_smoothing::paired    ? m_ui_pair_state
+		                                  : source.smoothing() == ui_smoothing::allowed ? m_ui_aa_state
+		                                                                                : nullptr;
+		if (m_ui_aa == aa_strength_off || state == nullptr || m_custom_state_bound)
+		{
+			return false;
+		}
+		// the window, or the output-sized circle capture: a draw into the world layer or a scratch target is not UI
+		SDL_Texture* const target = SDL_GetRenderTarget(m_renderer);
+		if (target != nullptr && !(m_circle_active && m_circle_compose_output && target == m_circle_compose))
+		{
+			return false;
+		}
+		// plain alpha blends only: an additive glow or a premultiplied screen overlay keeps SDL's own sampling
+		SDL_BlendMode mode = SDL_BLENDMODE_NONE;
+		if (!SDL_GetTextureBlendMode(source.get_native(), &mode) || mode != SDL_BLENDMODE_BLEND)
+		{
+			return false;
+		}
+		return SDL_SetGPURenderState(m_renderer, state);
+	}
+
+	void sdl_renderer::end_ui_aa(bool bound)
+	{
+		if (bound)
+		{
+			SDL_SetGPURenderState(m_renderer, nullptr);
+		}
+	}
+
+	void sdl_renderer::composite_circle_rim(const SDL_FRect& region)
+	{
+		// the region's capture pixels, snapped edge by edge, land back on the same output pixels 1:1
+		const float sx = m_circle_compose_scale_x;
+		const float sy = m_circle_compose_scale_y;
+		const float px0 = std::round(region.x * sx);
+		const float py0 = std::round(region.y * sy);
+		const float px1 = std::round((region.x + region.w) * sx);
+		const float py1 = std::round((region.y + region.h) * sy);
+		const SDL_FRect source{px0, py0, px1 - px0, py1 - py0};
+		const SDL_FRect dest{px0 / sx, py0 / sy, (px1 - px0) / sx, (py1 - py0) / sy};
+		// the vertex colour carries the quad's local 0..1 position for the shader's disc; it is not a tint
+		const float u0 = px0 / static_cast<float>(m_circle_compose_w);
+		const float v0 = py0 / static_cast<float>(m_circle_compose_h);
+		const float u1 = px1 / static_cast<float>(m_circle_compose_w);
+		const float v1 = py1 / static_cast<float>(m_circle_compose_h);
+		const float right = dest.x + dest.w;
+		const float bottom = dest.y + dest.h;
+		const std::array<SDL_Vertex, quad_corner_count> corners{{
+			{{dest.x, dest.y}, {0.0f, 0.0f, 1.0f, 1.0f}, {u0, v0}},
+			{{right, dest.y}, {1.0f, 0.0f, 1.0f, 1.0f}, {u1, v0}},
+			{{right, bottom}, {1.0f, 1.0f, 1.0f, 1.0f}, {u1, v1}},
+			{{dest.x, bottom}, {0.0f, 1.0f, 1.0f, 1.0f}, {u0, v1}},
+		}};
+		if (!SDL_SetGPURenderState(m_renderer, m_circle_aa_state))
+		{
+			SDL_RenderTexture(m_renderer, m_circle_compose, &source, &dest); // square, but nothing lost
+			return;
+		}
+		SDL_RenderGeometry(m_renderer, m_circle_compose, corners.data(), static_cast<int>(corners.size()),
+		                   quad_indices.data(), quad_index_count);
+		SDL_SetGPURenderState(m_renderer, nullptr);
+	}
+
 	void sdl_renderer::begin_draw_bounds()
 	{
 		m_bounds_open = true;
@@ -1832,7 +2041,7 @@ namespace hb::client
 	}
 
 	std::unique_ptr<texture> sdl_renderer::create_texture(const std::uint8_t* rgba_pixels, int width, int height,
-	                                                      bool smooth)
+	                                                      bool smooth, ui_smoothing smoothing)
 	{
 		SDL_Texture* native = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
 		                                        SDL_TEXTUREACCESS_STATIC, width, height);
@@ -1852,7 +2061,7 @@ namespace hb::client
 		// scale-ok: `smooth` is asked for only by procedural gradients (glows, light maps), a rotated blit whose size is
 		// already exact, and the fallback atlas of an HD sheet; UI art draws through the sharp pre-resample path
 		SDL_SetTextureScaleMode(native, smooth ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
-		return std::make_unique<sdl_texture>(native);
+		return std::make_unique<sdl_texture>(native, smoothing);
 	}
 
 	void sdl_renderer::draw(const texture& source_texture, const rect& source, int dest_x, int dest_y)
@@ -1871,7 +2080,9 @@ namespace hb::client
 		                    static_cast<float>(dest.width), static_cast<float>(dest.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		end_ui_aa(smoothed);
 	}
 
 	void sdl_renderer::draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
@@ -1903,7 +2114,9 @@ namespace hb::client
 		                    static_cast<float>(source.width), static_cast<float>(source.height)};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		end_ui_aa(smoothed);
 	}
 
 	void sdl_renderer::draw_tinted_additive(const texture& source_texture, const rect& source, int dest_x,
@@ -1945,7 +2158,9 @@ namespace hb::client
 		SDL_FRect dest_rect{dest_x, dest_y, dest_width, dest_height};
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap); // text/fill smooth; HD chrome snaps
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		end_ui_aa(smoothed);
 	}
 
 	void sdl_renderer::draw_tinted_scaled_additive(const texture& source_texture, const rect& source,
@@ -2008,7 +2223,9 @@ namespace hb::client
 		SDL_FRect dest_rect = dest;
 		apply_ui_scale(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h, snap);
 		note_draw_bounds(dest_rect.x, dest_rect.y, dest_rect.w, dest_rect.h);
+		const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 		SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+		end_ui_aa(smoothed);
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 #ifdef DEF_CLAUDE_TESTING
 		note_blend_draw(blend);
@@ -2066,8 +2283,18 @@ namespace hb::client
 		scale_x = 1.0f;
 		scale_y = 1.0f;
 		// a texture target draws logical coordinates 1:1, and so does the output-space overlay
-		if (m_output_space || SDL_GetRenderTarget(m_renderer) != nullptr)
+		if (m_output_space)
 		{
+			return;
+		}
+		if (SDL_Texture* const target = SDL_GetRenderTarget(m_renderer); target != nullptr)
+		{
+			// except the output-sized circle capture, whose render scale maps logical onto its own pixels
+			if (m_circle_active && m_circle_compose_output && target == m_circle_compose)
+			{
+				scale_x = m_circle_compose_scale_x;
+				scale_y = m_circle_compose_scale_y;
+			}
 			return;
 		}
 		SDL_FRect content{};
@@ -2137,7 +2364,9 @@ namespace hb::client
 		}
 		else
 		{
+			const bool smoothed = begin_ui_aa(to_sdl(source_texture));
 			SDL_RenderTexture(m_renderer, native, &source_rect, &dest_rect);
+			end_ui_aa(smoothed);
 		}
 		SDL_SetTextureBlendMode(native, SDL_BLENDMODE_BLEND); // restore (textures are shared/cached)
 	}
@@ -2327,8 +2556,25 @@ namespace hb::client
 			return;
 		}
 		// sized to the logical view (a texture target draws 1:1); the composite upscales it through the
-		// presentation, smoothly
-		if (m_circle_compose == nullptr || m_circle_compose_w != m_ui_width || m_circle_compose_h != m_logical_height)
+		// presentation, smoothly. With UI anti-aliasing on it is sized to the output instead, its render scale
+		// mapping logical onto it, so the art inside is smoothed at the pixels it shows at.
+		int compose_w = m_ui_width;
+		int compose_h = m_logical_height;
+		m_circle_compose_output = false;
+		m_circle_compose_scale_x = 1.0f;
+		m_circle_compose_scale_y = 1.0f;
+		SDL_FRect content{};
+		if (m_ui_aa > aa_strength_off && m_ui_aa_state != nullptr && m_circle_aa_state != nullptr &&
+		    !m_custom_state_bound && SDL_GetRenderTarget(m_renderer) == nullptr &&
+		    SDL_GetRenderLogicalPresentationRect(m_renderer, &content) && content.w > 0.0f && content.h > 0.0f)
+		{
+			m_circle_compose_output = true;
+			compose_w = static_cast<int>(std::lround(content.w));
+			compose_h = static_cast<int>(std::lround(content.h));
+			m_circle_compose_scale_x = static_cast<float>(compose_w) / static_cast<float>(m_ui_width);
+			m_circle_compose_scale_y = static_cast<float>(compose_h) / static_cast<float>(m_logical_height);
+		}
+		if (m_circle_compose == nullptr || m_circle_compose_w != compose_w || m_circle_compose_h != compose_h)
 		{
 			if (m_circle_compose != nullptr)
 			{
@@ -2336,16 +2582,17 @@ namespace hb::client
 				m_circle_compose = nullptr;
 			}
 			m_circle_compose = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_RGBA32,
-			                                     SDL_TEXTUREACCESS_TARGET, m_ui_width, m_logical_height);
+			                                     SDL_TEXTUREACCESS_TARGET, compose_w, compose_h);
 			if (m_circle_compose == nullptr)
 			{
-				log::warning("circle clip target {}x{} failed: {}", m_ui_width, m_logical_height, SDL_GetError());
+				log::warning("circle clip target {}x{} failed: {}", compose_w, compose_h, SDL_GetError());
+				m_circle_compose_output = false;
 				m_circle_fallback = true; // no target: degrade to a rectangular clip (corners show)
 				push_clip(bounds);
 				return;
 			}
-			m_circle_compose_w = m_ui_width;
-			m_circle_compose_h = m_logical_height;
+			m_circle_compose_w = compose_w;
+			m_circle_compose_h = compose_h;
 			SDL_SetTextureScaleMode(m_circle_compose, SDL_SCALEMODE_PIXELART);
 			SDL_SetTextureBlendMode(m_circle_compose, SDL_BLENDMODE_BLEND);
 		}
@@ -2354,18 +2601,24 @@ namespace hb::client
 		if (!SDL_SetRenderTarget(m_renderer, m_circle_compose))
 		{
 			log::warning("circle clip set target failed: {}", SDL_GetError());
+			m_circle_compose_output = false;
 			m_circle_fallback = true;
 			push_clip(bounds);
 			return;
 		}
+		// the scale is the capture's own (a target keeps its view): 1 at logical size, output px per logical px else
+		SDL_SetRenderScale(m_renderer, m_circle_compose_scale_x, m_circle_compose_scale_y);
 		// zero only this scope's region (a full clear was a measured frame-rate drop on the GPU backend);
 		// NONE makes the fill write rather than blend
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_NONE);
 		SDL_SetRenderDrawColor(m_renderer, transparent_level, transparent_level, transparent_level,
 		                       transparent_level);
-		const SDL_FRect cleared{static_cast<float>(m_circle_region.x), static_cast<float>(m_circle_region.y),
-		                        static_cast<float>(m_circle_region.width),
-		                        static_cast<float>(m_circle_region.height)};
+		// at output size the composite's snapped edges may reach a pixel past the region, so clear a margin too
+		const float margin = m_circle_compose_output ? circle_clear_margin : 0.0f;
+		const SDL_FRect cleared{static_cast<float>(m_circle_region.x) - margin,
+		                        static_cast<float>(m_circle_region.y) - margin,
+		                        static_cast<float>(m_circle_region.width) + margin * 2.0f,
+		                        static_cast<float>(m_circle_region.height) + margin * 2.0f};
 		SDL_RenderFillRect(m_renderer, &cleared);
 		SDL_SetRenderDrawBlendMode(m_renderer, SDL_BLENDMODE_BLEND); // restore for the draws that follow
 		m_circle_active = true;
@@ -2434,9 +2687,18 @@ namespace hb::client
 			    SDL_BLENDFACTOR_SRC_ALPHA, SDL_BLENDOPERATION_ADD));
 		}
 
-		// trim the corners: multiply the captured alpha by the mask over the bounds region
 		const SDL_FRect region{static_cast<float>(m_circle_region.x), static_cast<float>(m_circle_region.y),
 		                       static_cast<float>(bw), static_cast<float>(bh)};
+		// UI anti-aliasing on: the output-sized capture goes back 1:1, the shader cutting the disc per OUTPUT pixel
+		if (m_circle_compose_output)
+		{
+			m_circle_compose_output = false;
+			SDL_SetRenderTarget(m_renderer, m_circle_saved_target);
+			m_circle_saved_target = nullptr;
+			composite_circle_rim(region);
+			return;
+		}
+		// trim the corners: multiply the captured alpha by the mask over the bounds region
 		if (m_circle_mask != nullptr && m_alpha_mult_blend != 0)
 		{
 			SDL_SetTextureBlendMode(m_circle_mask, static_cast<SDL_BlendMode>(m_alpha_mult_blend));

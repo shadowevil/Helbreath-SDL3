@@ -36,29 +36,50 @@ namespace hb::client
 	}
 
 	void sprite::enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
-	                          sharp_resampler& resampler)
+	                          sharp_resampler& resampler, enlarge_filter enlarge)
 	{
 		m_atlas_pixels = std::move(atlas_rgba);
 		m_atlas_width = atlas_width;
 		m_atlas_height = atlas_height;
 		m_resampler = &resampler;
+		m_enlarge = enlarge;
 		m_sharp_cache.clear();
 		m_sharp_cache_bytes = 0;
+		m_pair_tickets.clear();
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sprite::set_enlarge_filter(enlarge_filter enlarge)
+	{
+		if (enlarge == m_enlarge)
+		{
+			return;
+		}
+		m_enlarge = enlarge;
+		m_sharp_cache.clear();
+		m_sharp_cache_bytes = 0;
+		m_pair_tickets.clear();
+	}
+#endif
+
+	std::uint64_t sprite::sharp_key(std::size_t frame_index, std::uint8_t flags, int width, int height)
+	{
+		constexpr std::uint64_t size_mask = (std::uint64_t{1} << sharp_key_size_bits) - 1;
+		return (static_cast<std::uint64_t>(frame_index) << sharp_key_frame_shift) |
+		       (static_cast<std::uint64_t>(flags) << sharp_key_flag_shift) |
+		       ((static_cast<std::uint64_t>(height) & size_mask) << sharp_key_size_bits) |
+		       (static_cast<std::uint64_t>(width) & size_mask);
 	}
 
 	const texture* sprite::sharp_texture(renderer& target, std::size_t frame_index,
 	                                     const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region,
 	                                     int width, int height, std::uint8_t flags)
 	{
-		constexpr std::uint64_t size_mask = (std::uint64_t{1} << sharp_key_size_bits) - 1;
 		if (m_resampler == nullptr || width <= 0 || height <= 0 || region.width <= 0 || region.height <= 0)
 		{
 			return nullptr;
 		}
-		const std::uint64_t key = (static_cast<std::uint64_t>(frame_index) << sharp_key_frame_shift) |
-		                          (static_cast<std::uint64_t>(flags) << sharp_key_flag_shift) |
-		                          ((static_cast<std::uint64_t>(height) & size_mask) << sharp_key_size_bits) |
-		                          (static_cast<std::uint64_t>(width) & size_mask);
+		const std::uint64_t key = sharp_key(frame_index, flags, width, height);
 		const std::uint64_t now = target.frame_serial();
 		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
 		{
@@ -71,12 +92,67 @@ namespace hb::client
 			source, width, height,
 			(flags & sharp_premultiplied) != 0 ? alpha_model::premultiplied : alpha_model::straight,
 			(flags & sharp_wrap_x) != 0 ? edge_mode::wrap : edge_mode::clamp,
-			(flags & sharp_wrap_y) != 0 ? edge_mode::wrap : edge_mode::clamp,
+			(flags & sharp_wrap_y) != 0 ? edge_mode::wrap : edge_mode::clamp, m_enlarge,
 			std::format("{}#{}", m_name, frame_index));
 		sharp_entry entry;
-		// a rotated blit filters only the turn (the size is already exact); every other draw is NEAREST 1:1
-		entry.pixels = target.create_texture(pixels.data(), width, height, (flags & sharp_rotated) != 0);
+		// a rotated blit filters only the turn (the size is already exact); every other draw is NEAREST 1:1, which
+		// UI anti-aliasing leaves alone - it smooths a UI frame through its pair (paired_texture)
+		const bool rotated = (flags & sharp_rotated) != 0;
+		entry.pixels = target.create_texture(pixels.data(), width, height, rotated, ui_smoothing::never);
 		entry.bytes = pixels.size();
+		entry.first_frame = now;
+		entry.last_frame = now;
+		m_sharp_cache_bytes += entry.bytes;
+		const texture* made = entry.pixels.get();
+		m_sharp_cache.insert_or_assign(key, std::move(entry));
+		trim_sharp_cache(now);
+		return made;
+	}
+
+	const texture* sprite::paired_texture(renderer& target, std::size_t frame_index,
+	                                      const hb::shared::sprite_sheet::sprite_frame& frame, int width, int height)
+	{
+		const std::uint64_t key = sharp_key(frame_index, sharp_paired, width, height);
+		const std::uint64_t now = target.frame_serial();
+		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
+		{
+			hit->second.last_frame = now;
+			return hit->second.pixels.get();
+		}
+		const auto plain = m_sharp_cache.find(sharp_key(frame_index, 0, width, height));
+		const auto pending = m_pair_tickets.find(key);
+		if (pending == m_pair_tickets.end())
+		{
+			if (plain != m_sharp_cache.end() && now >= plain->second.first_frame + pair_settle_frames)
+			{
+				const resample_source source{m_atlas_pixels.data(), m_atlas_width, frame.x, frame.y, frame.width,
+				                             frame.height};
+				m_pair_tickets.emplace(key, m_resampler->request_pair(source, width, height, m_enlarge,
+				                                                      std::format("{}#{}", m_name, frame_index)));
+			}
+			return nullptr;
+		}
+		std::vector<std::uint8_t> pixels;
+		const pair_status status = m_resampler->poll_pair(pending->second, pixels);
+		if (status == pair_status::baking)
+		{
+			return nullptr;
+		}
+		m_pair_tickets.erase(pending);
+		if (status != pair_status::ready)
+		{
+			return nullptr; // dropped before it was collected: the next settled draw asks again
+		}
+		// the pair's left half is the plain bake, so the plain entry goes: two bakes' memory, never three
+		if (plain != m_sharp_cache.end())
+		{
+			m_sharp_cache_bytes -= plain->second.bytes;
+			m_sharp_cache.erase(plain);
+		}
+		sharp_entry entry;
+		entry.pixels = target.create_texture(pixels.data(), width * pair_halves, height, false, ui_smoothing::paired);
+		entry.bytes = pixels.size();
+		entry.first_frame = now;
 		entry.last_frame = now;
 		m_sharp_cache_bytes += entry.bytes;
 		const texture* made = entry.pixels.get();
@@ -122,8 +198,21 @@ namespace hb::client
 		{
 			return false;
 		}
-		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height}, pixels.width,
-		                                               pixels.height, flags);
+		// UI anti-aliasing smooths an enlarged plain alpha draw through its pair, once baked (HB-0396)
+		const bool pairable = flags == 0 && angle_degrees == 0.0 && blend == pixel_blend::alpha &&
+		                      (pixels.width > frame->width || pixels.height > frame->height) &&
+		                      target.ui_pairs_wanted();
+		if (pairable)
+		{
+			if (const texture* paired = paired_texture(target, frame_index, *frame, pixels.width, pixels.height))
+			{
+				target.draw_at_pixels(*paired, rect{0, 0, pixels.width, pixels.height}, pixels, tint, blend,
+				                      angle_degrees);
+				return true;
+			}
+		}
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height},
+		                                         pixels.width, pixels.height, flags);
 		if (resampled != nullptr)
 		{
 			target.draw_at_pixels(*resampled, rect{0, 0, pixels.width, pixels.height}, pixels, tint, blend,

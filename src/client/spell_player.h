@@ -156,6 +156,16 @@ namespace hb::client
 		// draw_world_shadow's answer for the LAYER, before the draw, so a lamp is not billed a whole masked
 		// pass for an empty mask. May say true on a frame the draw skips; never false on one it draws.
 		[[nodiscard]] bool world_sprite_casts_shadow(std::size_t index) const;
+		// An AIRBORNE layer that emits no light, for the soft contact pool on the ground below it (HB-0397: "Spells
+		// that emit light get light pools. Spells that don't emit light get shadow pools").
+		struct airborne_body
+		{
+			world_point ground{};    // the ground point straight below it
+			double lift = 0.0;       // world px above that point
+			double half_width = 0.0; // the art's widest half-frame, the pool's size at ground level
+		};
+		// Fills `out` for an unlit layer in the air now; false when lit, a beam, grounded, waiting or finished.
+		[[nodiscard]] bool world_sprite_airborne_unlit(std::size_t index, airborne_body& out) const;
 
 		static constexpr std::size_t json_pair_size = 2; // an authored [x, y] / [a, b] step or offset
 

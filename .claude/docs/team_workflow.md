@@ -298,7 +298,7 @@ entry itself. Format and rules: `.claude/docs/changelog_format.md`.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.
 7. The PM may commit locally once the change set is coherent and verified - never mid-agent, never
-   a half-finished tree, never on `master`. **Pushes and pull requests happen ONLY when the user asks
+   a half-finished tree, never on `dev` (the default branch PRs target). **Pushes and pull requests happen ONLY when the user asks
    in chat** (2026-09-11) - never on the PM's own initiative - and no history is ever rewritten. Agents never touch git at all. **The commit does NOT
    clear the changelogs** (user rule, 2026-09-05) - they are cleared only when a new branch is cut,
    so the entry accumulates across the branch and is complete by the time it is PR'd.

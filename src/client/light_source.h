@@ -65,6 +65,48 @@ namespace hb::client
 	inline constexpr float light_ground_iso_ratio = 0.5f;
 	inline constexpr float light_focus_radius_y = light_focus_radius * light_ground_iso_ratio;
 
+	// A soft ground pool's taper: the field light every radial pool is baked and drawn with.
+	inline constexpr double ground_pool_falloff_power = 3.0; // long and faint - a pool ends in nothing much
+	// How long a soft pool's light is along a line through its centre, in radii: the falloff's integral over
+	// [-1, 1], 2 / (power + 1). A row of pools this far apart sums to an even strip of its own peak.
+	inline constexpr double ground_pool_axis_length_radii = 2.0 / (ground_pool_falloff_power + 1.0);
+
+	// THE LIFTED POOL (HB-0397): a light hanging above the ground throws a pool that grows with its height.
+	// A source this high is fully AIRBORNE; on the floor it lights the ground with its own pixels and needs none.
+	inline constexpr double lifted_pool_airborne_height = 48.0; // world px, ~1.5 tiles
+	// An airborne effect's pool at no lift: an underlay, not the light (retired-lights.md 11a).
+	inline constexpr double lifted_pool_underlay_share = 0.35;
+	// The lift at which the share is fully grown: 4 tiles, under Celebrating Light's 140-155 px bursts.
+	inline constexpr double lifted_pool_full_height = 128.0; // world px
+	// The share at full lift: the ground pool IS the light there, since the source hangs in the air. Sized so a
+	// gain-0.6 burst peaks at ~1.0, the pre-07-30 Celebrating Light pool.
+	inline constexpr double lifted_pool_full_share = 1.65;
+	// Reach gained per world px of lift - a higher source spreads wider - and its ceiling (4 tiles), so a meteor at
+	// 460 px cannot wash half the screen.
+	inline constexpr double lifted_pool_reach_per_lift = 0.35;
+	inline constexpr double lifted_pool_max_reach = 128.0; // world px
+
+	// How airborne a source `height` world px up is: 0 on the floor, 1 from the airborne height on.
+	[[nodiscard]] inline double lifted_pool_airborne(double height)
+	{
+		return std::clamp(height / lifted_pool_airborne_height, 0.0, 1.0);
+	}
+
+	// The pool's share at `lift`: the underlay below the airborne height, growing to the full share.
+	[[nodiscard]] inline double lifted_pool_share(double lift)
+	{
+		const double grown = std::clamp((lift - lifted_pool_airborne_height)
+		                                    / (lifted_pool_full_height - lifted_pool_airborne_height),
+		                                0.0, 1.0);
+		return lifted_pool_underlay_share + (lifted_pool_full_share - lifted_pool_underlay_share) * grown;
+	}
+
+	// The reach a pool gains from `lift`, added to its own.
+	[[nodiscard]] inline double lifted_pool_reach(double lift)
+	{
+		return std::min(lift * lifted_pool_reach_per_lift, lifted_pool_max_reach);
+	}
+
 	// THE MOON: a fixed lamp due south of the map, its soft shadows fading in as the sun's fade out.
 	inline constexpr double light_moon_x = 0.5;             // due south of the map center
 	inline constexpr double light_moon_south = 2.0;         // map heights south (matches the noon sun line)

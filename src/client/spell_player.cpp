@@ -2413,6 +2413,33 @@ namespace hb::client
 		}
 	}
 
+	bool spell_player::world_sprite_airborne_unlit(std::size_t index, airborne_body& out) const
+	{
+		const live_fx& fx = m_live[index];
+		// a lit layer gets its light pool instead, and a beam is light
+		if (fx.layer == nullptr || fx.layer->effect.empty() || world_sprite_emits_light(index))
+		{
+			return false;
+		}
+		const double life = fx.elapsed - fx.start_delay;
+		if (life < 0.0)
+		{
+			return false; // not begun
+		}
+		if (fx.is_projectile ? life >= fx.flight_seconds : !layer_frame_at(*fx.layer, life, fx.hold_override))
+		{
+			return false; // landed, or its window is over
+		}
+		out.lift = instance_elevation(fx, life);
+		if (out.lift <= 0.0)
+		{
+			return false; // on the ground: nothing hangs over it
+		}
+		instance_ground(fx, life, out.ground.x, out.ground.y);
+		out.half_width = m_effects.sprite_radius(fx.layer->effect);
+		return out.half_width > 0.0;
+	}
+
 	bool spell_player::world_sprite_casts_shadow(std::size_t index) const
 	{
 		const live_fx& fx = m_live[index];

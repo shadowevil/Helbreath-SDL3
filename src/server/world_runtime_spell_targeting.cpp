@@ -115,7 +115,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::collect_outcome_tiles(const client_session& caster, const spell_definition& spell,
+	void world_runtime::collect_outcome_tiles(hb::shared::game::tile_coord caster_tile, const spell_definition& spell,
 	                                          const spell_outcome_def& outcome, int aim_x, int aim_y,
 	                                          std::vector<hb::shared::game::tile_coord>& tiles,
 	                                          std::vector<tile_source>& sources) const
@@ -145,7 +145,7 @@ namespace hb::server
 		switch (static_cast<game::outcome_target>(outcome.target))
 		{
 		case game::outcome_target::caster:
-			single_tile(caster.entity.tile_x(), caster.entity.tile_y());
+			single_tile(caster_tile.x, caster_tile.y);
 			break;
 		case game::outcome_target::target_entity:
 		case game::outcome_target::target_tile:
@@ -155,18 +155,18 @@ namespace hb::server
 			rectangle(aim_x, aim_y, outcome.radius);
 			break;
 		case game::outcome_target::area_around_caster:
-			rectangle(caster.entity.tile_x(), caster.entity.tile_y(), outcome.radius);
+			rectangle(caster_tile.x, caster_tile.y, outcome.radius);
 			break;
 		case game::outcome_target::line_caster_to_target:
 			// radius reaches the corridor too since 2026-09-07 (spells.md 4.50 item 1), as a per-step square; a
 			// corridor's impact is its whole walked line (user, 2026-09-07).
-			collect_line_tiles(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y, spell,
-			                   outcome.radius, tiles, sources);
+			collect_line_tiles(caster_tile.x, caster_tile.y, aim_x, aim_y, spell, outcome.radius, tiles,
+			                   sources);
 			break;
 		}
 	}
 
-	hb::shared::game::tile_coord world_runtime::multi_strike_anchor(const client_session& caster,
+	hb::shared::game::tile_coord world_runtime::multi_strike_anchor(hb::shared::game::tile_coord caster_tile,
 	                                                                const spell_outcome_def& outcome,
 	                                                                int aim_x, int aim_y)
 	{
@@ -178,7 +178,7 @@ namespace hb::server
 		{
 		case game::outcome_target::caster:
 		case game::outcome_target::area_around_caster:
-			return {caster.entity.tile_x(), caster.entity.tile_y()};
+			return caster_tile;
 		default:
 			return {aim_x, aim_y};
 		}
@@ -221,11 +221,11 @@ namespace hb::server
 		return static_cast<int>(total);
 	}
 
-	void world_runtime::roll_strike_points(const client_session& caster, const spell_outcome_def& outcome,
+	void world_runtime::roll_strike_points(hb::shared::game::tile_coord caster_tile, const spell_outcome_def& outcome,
 	                                       int aim_x, int aim_y, const hb::shared::game::map_data* map,
 	                                       std::vector<strike_point>& strikes, int& dropped_off_map)
 	{
-		const hb::shared::game::tile_coord anchor = multi_strike_anchor(caster, outcome, aim_x, aim_y);
+		const hb::shared::game::tile_coord anchor = multi_strike_anchor(caster_tile, outcome, aim_x, aim_y);
 
 		// A square (scatter_radius is a half-extent), rolled uniformly. Scatter 0 is legal: every strike lands on
 		// the anchor as its own beat, and the splash still spreads (Mass Lightning Arrow's shape).
@@ -483,10 +483,10 @@ namespace hb::server
 		}
 
 		// Mana and cooldown are paid ONCE, here (the 1999 MAGIC_NOEFFECT point, spell_system.md 8.4): a
-		// no-target cast still costs, and beats never re-charge (4.4a). The worn gear is read once, here, too.
+		// no-target cast still costs, and beats never re-charge (4.4a). The mana is what the arm worked out (HB-0395);
+		// the worn gear's damage factor is read here.
 		const worn_cast_gear gear = worn_cast_gear_of(session.inventory, m_items);
-		session.current_mp = std::max(
-			0, session.current_mp - hb::shared::game::mana_cost_after_save(spell.mana_cost, gear.mana_save_pct));
+		session.current_mp = std::max(0, session.current_mp - session.cast_mana_cost);
 		send_player_vitals(session);
 		if (spell.cooldown_ms > 0)
 		{
@@ -494,18 +494,141 @@ namespace hb::server
 				now + static_cast<double>(spell.cooldown_ms) / units::milliseconds_per_second;
 		}
 
+		cast_caster caster;
+		caster.id = caster_id;
+		caster.map_id = session.map_id;
+		caster.tile = {session.entity.tile_x(), session.entity.tile_y()};
+		caster.facing = session.entity.facing();
+		caster.stats = session.stats;
+		caster.magic_damage_factor = gear.magic_damage_factor;
+		caster.identity = game::identity_of_player(session.entity);
+		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
+		caster.safe_attack = session.cast_safe_attack;
+		caster.kind = caster_kind::player;
+
+		session.cast_spell_id = 0;
+		session.cast_target_id = 0;
+		session.cast_id = 0;
+		session.cast_mana_cost = 0;
+		schedule_spell_cast(caster, &session, spell, aim_x, aim_y, cast_id, aim_note, now);
+	}
+
+	bool world_runtime::resolve_creature_cast(npc& caster, const spell_definition& spell, int aim_x, int aim_y,
+	                                          cast_target_rule rule, double now)
+	{
+		return !try_creature_cast(caster, spell, aim_x, aim_y, rule, now, creature_cast_swing{}).has_value();
+	}
+
+	std::optional<scripts::cast_refusal> world_runtime::try_creature_cast(npc& caster, const spell_definition& spell,
+	                                                                      int aim_x, int aim_y, cast_target_rule rule,
+	                                                                      double now, const creature_cast_swing& swing)
+	{
+		namespace game = hb::shared::game;
+
+		// In range of where it stands, as a player's release is; a death blast on its own tile always is.
+		if (game::chebyshev_distance(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y) >
+		    spell.cast_range_tiles)
+		{
+			return scripts::cast_refusal::out_of_range;
+		}
+		// Its own pool pays (plan sect. 6): the spell's cost as creature_spell_cost leaves it, never below 0.
+		int mana_cost = spell.mana_cost;
+		static_cast<void>(fire_creature_hook<scripts::creature_spell_cost>(
+			caster, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::creature_spell_cost{
+					.context = context, .spell_id = spell.id, .base_cost = spell.mana_cost, .mana_cost = mana_cost};
+			}));
+		mana_cost = std::max(0, mana_cost);
+		if (caster.current_mp < mana_cost)
+		{
+			return scripts::cast_refusal::unaffordable;
+		}
+		apply_pool_delta(caster, game::stat_pool::mp, -mana_cost);
+		// A cast at a mark takes the swing's cadence and faces it first, so the spell launches the way it looks; a
+		// shown swing is its motion, told before the spell's own packets (attack_delivery spell, no blow).
+		if (swing.mark != nullptr)
+		{
+			begin_creature_swing(caster, *swing.mark, now);
+			if (swing.shown)
+			{
+				hb::shared::net::attack_event motion =
+					creature_swing_event(caster, swing.mark->id(), attack_type_basic);
+				motion.hit = hb::shared::net::attack_hit_missed;
+				motion.delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::spell);
+				broadcast_attack(motion);
+			}
+		}
+
+		// Blank stats: every outcome rolls at its base, with no caster scaling (user, 2026-10-07).
+		cast_caster snapshot;
+		snapshot.id = caster.entity.id();
+		snapshot.map_id = caster.map_id;
+		snapshot.tile = {caster.entity.tile_x(), caster.entity.tile_y()};
+		snapshot.facing = caster.entity.facing();
+		snapshot.identity = game::identity_of_creature(caster.entity);
+		snapshot.kind = caster_kind::creature;
+		snapshot.target_rule = rule;
+		schedule_spell_cast(snapshot, nullptr, spell, aim_x, aim_y, m_next_cast_id++, std::string_view(), now);
+		return std::nullopt;
+	}
+
+	bool world_runtime::creature_cast_reaches(const pending_cast& pending, bool harms,
+	                                          const client_session* victim_player, const npc* victim_npc,
+	                                          double now) const
+	{
+		namespace game = hb::shared::game;
+
+		// A keeper is never harmed, whatever the rule (user, 2026-10-07).
+		const bool keeper = victim_npc != nullptr && victim_npc->entity.is_invulnerable();
+		if (pending.target_rule == cast_target_rule::everyone)
+		{
+			return !(harms && keeper);
+		}
+		// Faction: what the caster would attack, by its own prey filters with the leash left out - a spell's reach
+		// is its footprint, not the chase's. Its own side is spared unless it struck first: the one it fights back
+		// against stays fair game while its chase holds (user, 2026-10-07). A caster already reaped falls back to its
+		// snapshot's hostility.
+		bool prey = false;
+		if (const npc* caster = find_npc(pending.caster_id); caster != nullptr)
+		{
+			prey_terms terms = prey_terms_of(*caster, nullptr, now);
+			terms.leash_tiles = creature_template::chase_unlimited;
+			terms.aggressor_id = caster->target_id;
+			prey = victim_player != nullptr ? player_is_prey(*caster, *victim_player, terms)
+			                                : creature_is_prey(*caster, *victim_npc, terms);
+		}
+		else
+		{
+			const game::combatant_identity victim = victim_player != nullptr
+			                                            ? game::identity_of_player(victim_player->entity)
+			                                            : game::identity_of_creature(victim_npc->entity);
+			prey = game::compute_relationship(pending.caster_identity, victim) == game::relationship::enemy;
+		}
+		// A harm lands only on prey; a boon only on what it would not attack.
+		return harms ? prey && !keeper : !prey;
+	}
+
+	void world_runtime::schedule_spell_cast(const cast_caster& caster, client_session* placing_player,
+	                                        const spell_definition& spell, int aim_x, int aim_y,
+	                                        std::uint32_t cast_id, std::string_view aim_note, double now)
+	{
+		namespace game = hb::shared::game;
+
 		// The schedule, not the outcome: one application per (outcome, tile) stamped with its wire beat's
 		// offset (spells.md 4.4a). The pending cast is self-contained, since the caster may change or leave.
 		pending_cast pending;
 		pending.cast_id = cast_id;
-		pending.caster_id = caster_id;
-		pending.map_id = session.map_id;
+		pending.caster_id = caster.id;
+		pending.kind = caster.kind;
+		pending.target_rule = caster.target_rule;
+		pending.map_id = caster.map_id;
 		pending.spell = spell;
-		pending.caster_stats = session.stats;
-		pending.caster_magic_damage_factor = gear.magic_damage_factor;
-		pending.caster_identity = game::identity_of_player(session.entity);
-		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
-		pending.safe_attack = session.cast_safe_attack;
+		pending.caster_stats = caster.stats;
+		pending.caster_magic_damage_factor = caster.magic_damage_factor;
+		pending.caster_identity = caster.identity;
+		pending.safe_attack = caster.safe_attack;
 		pending.aim_x = aim_x;
 		pending.aim_y = aim_y;
 		pending.started_at = now;
@@ -526,7 +649,7 @@ namespace hb::server
 		// footprint's record, so an undrawn outcome's victims do not log as walked-in (4.42).
 		std::unordered_map<std::uint32_t, std::uint32_t> tile_anchors;
 		// Footprints near an edge run off the map; every tile is bounds-checked before it becomes a beat.
-		const hb::shared::game::map_data* cast_map = m_maps.map_of(session.map_id);
+		const hb::shared::game::map_data* cast_map = m_maps.map_of(caster.map_id);
 
 		// The resolution record (debug only): one record per cast, emitted when the last beat lands, tile
 		// sweep as counts and every victim spelled out with its reason or damage.
@@ -544,7 +667,7 @@ namespace hb::server
 		auto beat_offset_of_tile = [&](int tile_x, int tile_y, int roll_index = 0, int strike_step_ms = 0)
 		{
 			const int reach =
-				game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), tile_x, tile_y);
+				game::chebyshev_distance(caster.tile.x, caster.tile.y, tile_x, tile_y);
 			const int ramped_ms = reach * spell.beat_step_ms;
 			return strike_beat_offset_ms(ramped_ms, roll_index, strike_step_ms, offsets_clamped);
 		};
@@ -557,9 +680,9 @@ namespace hb::server
 			{
 				return cached->second;
 			}
-			const client_session* anchor_player = player_at(session.map_id, tile_x, tile_y);
+			const client_session* anchor_player = player_at(caster.map_id, tile_x, tile_y);
 			const npc* anchor_npc =
-				anchor_player == nullptr ? npc_at(session.map_id, tile_x, tile_y) : nullptr;
+				anchor_player == nullptr ? npc_at(caster.map_id, tile_x, tile_y) : nullptr;
 			const std::uint32_t anchor_id = anchor_player != nullptr ? anchor_player->entity.id()
 			                                : anchor_npc != nullptr  ? anchor_npc->entity.id()
 			                                                         : 0;
@@ -649,8 +772,13 @@ namespace hb::server
 			{
 				// Not branched on (ground_fields.md 9): a zero-cell placement sends no notice after a passed cast;
 				// place_ground_field logs it and the per-gate counts go in the note.
-				std::string field_note;
-				place_ground_field(session, spell, outcome, aim_x, aim_y, cast_id, now, field_note);
+				// A field is placed by a player; a creature's cast places none (noted).
+				std::string field_note = " SKIPPED - a creature caster places no field";
+				if (placing_player != nullptr)
+				{
+					field_note.clear();
+					place_ground_field(*placing_player, spell, outcome, aim_x, aim_y, cast_id, now, field_note);
+				}
 				if (!outcome_notes.empty())
 				{
 					outcome_notes += ", ";
@@ -668,15 +796,15 @@ namespace hb::server
 			tile_sources.clear();
 			if (multi_strike)
 			{
-				roll_strike_points(session, outcome, aim_x, aim_y, cast_map, strikes, strikes_off_map);
+				roll_strike_points(caster.tile, outcome, aim_x, aim_y, cast_map, strikes, strikes_off_map);
 				collect_strike_footprint(strikes, outcome.radius,
-				                         multi_strike_anchor(session, outcome, aim_x, aim_y),
+				                         multi_strike_anchor(caster.tile, outcome, aim_x, aim_y),
 				                         outcome.scatter_radius, tiles, tile_sources);
 			}
 			else
 			{
 				// One strike, roll 0; the collector fills tile_sources since only it knows direct from splash.
-				collect_outcome_tiles(session, spell, outcome, aim_x, aim_y, tiles, tile_sources);
+				collect_outcome_tiles(caster.tile, spell, outcome, aim_x, aim_y, tiles, tile_sources);
 			}
 			tiles_collected += static_cast<int>(tiles.size());
 			// Impact tiles, for the record: "9 tiles, 9 direct" on a radius-1 outcome means the split did not apply.
@@ -838,7 +966,7 @@ namespace hb::server
 		pending.schedule_note = std::format(
 			"aim ({},{}) map '{}'{} | outcomes {} [{}] | tiles {} off-map {} | beats {}/{}{} | ramp {} ms/tile | "
 			"schedule {} over {} ms{}{}",
-			aim_x, aim_y, m_maps.label_of(session.map_id), aim_note, spell.outcomes.size(), outcome_notes,
+			aim_x, aim_y, m_maps.label_of(caster.map_id), aim_note, spell.outcomes.size(), outcome_notes,
 			tiles_collected, tiles_off_map, beats.size(), hb::shared::net::max_spell_beats,
 			beats_truncated ? " CAP REACHED" : "", spell.beat_step_ms, pending.applications.size(),
 			schedule_span_ms, offsets_clamped ? " OFFSET CEILING" : "",
@@ -848,20 +976,16 @@ namespace hb::server
 		// Per-observer culling (4.24) is not implemented: every spell stays inside the render radius.
 		hb::shared::net::spell_cast_resolved resolved;
 		resolved.cast_id = cast_id;
-		resolved.caster_id = caster_id;
+		resolved.caster_id = caster.id;
 		resolved.spell_id = static_cast<std::uint16_t>(spell.id);
-		resolved.origin_x = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_x())));
-		resolved.origin_y = static_cast<std::uint16_t>(std::max(0, static_cast<int>(session.entity.tile_y())));
-		resolved.direction = session.entity.facing();
+		resolved.origin_x = static_cast<std::uint16_t>(std::max(0, caster.tile.x));
+		resolved.origin_y = static_cast<std::uint16_t>(std::max(0, caster.tile.y));
+		resolved.direction = caster.facing;
 		// The RESOLVED aim (after 4.56), the same one that built the beats; the client anchors to it.
 		resolved.aim_x = static_cast<std::uint16_t>(std::max(0, aim_x));
 		resolved.aim_y = static_cast<std::uint16_t>(std::max(0, aim_y));
 		resolved.beats = std::move(beats);
-		broadcast_to_observers_of(caster_id, resolved.serialize(), true);
-
-		session.cast_spell_id = 0;
-		session.cast_target_id = 0;
-		session.cast_id = 0;
+		broadcast_to_observers_of(caster.id, resolved.serialize(), true);
 
 		m_pending_casts.push_back(std::move(pending));
 		if (locked)

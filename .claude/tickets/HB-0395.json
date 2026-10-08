@@ -8,7 +8,7 @@
   "tags": [],
   "author": "pm",
   "created": "2026-10-07T14:29:59Z",
-  "updated": "2026-10-07T14:59:16Z",
+  "updated": "2026-10-07T15:53:26Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +16,5 @@
     ],
     "tickets": []
   },
-  "body": "\n\n## PM 2026-10-07: plan revised\n\nUser answers folded in: per-entity hook instances, subscription hooks with reference fields, boss_mode / summon_use flags, subtitle text from the script settings localization via cache, state files in bin/server/scripts/metadata, mana regen on a per-creature 5-10 s timer, bad settings file renamed to .bad with a warning, source in src/server/scripts/. Full hook catalogue being drafted for review; every hook lands in phase 1 before any script runs.\n"
+  "body": "\n\n## PM 2026-10-07: plan revised\n\nUser answers folded in: per-entity hook instances, subscription hooks with reference fields, boss_mode / summon_use flags, subtitle text from the script settings localization via cache, state files in bin/server/scripts/metadata, mana regen on a per-creature 5-10 s timer, bad settings file renamed to .bad with a warning, source in src/server/scripts/. Full hook catalogue being drafted for review; every hook lands in phase 1 before any script runs.\n\n## PM 2026-10-07: phase 1 started\n\nPlan approved by the user. dev-11 merged (PR shadowevil/Helbreath-SDL3#11); phase 1 runs on dev-12-script-hooks. Wave 1 dispatched: server-A (combat, spells, statuses, creature AI, leveling groundwork + caster-free spell core), server-B (item lifecycle, unequip funnel, gold helper, spawn kind, creature mana regen, map and global points), sql (creatures.modifier_chance_percent seeded from 1999). Wave 2: hook framework, wire contract, client subtitles. Wave 3: every hook fired, probe tests. Then the test agent.\n"
 }

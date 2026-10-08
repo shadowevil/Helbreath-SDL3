@@ -7,247 +7,468 @@
     <Filter Include="engine">
       <UniqueIdentifier>{4f0b6f3e-2c1d-5a7e-9b8c-6d2e1f3a4b5c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\persistence">
+      <UniqueIdentifier>{09c5eb83-4cf3-580a-8c3c-8c3fb219ff57}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{e28d8e00-f1de-5cde-a9a6-9ecdc90d684c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\chat">
+      <UniqueIdentifier>{af1ec8df-70da-524a-92f8-c0fa49f55c8e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\combat">
+      <UniqueIdentifier>{be82cce4-f86e-5f95-9892-0c2cb2166a83}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\config">
+      <UniqueIdentifier>{e0838500-23f5-5cde-a0c5-7809dfbb6770}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content">
+      <UniqueIdentifier>{550568d9-e967-58e3-b5bc-2a6598f90e28}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\creatures">
+      <UniqueIdentifier>{d52dec82-2647-5c01-81f0-2f24ba0b0233}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogue">
+      <UniqueIdentifier>{1734b119-5d46-5b31-81a7-e9179b7dca52}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\items">
+      <UniqueIdentifier>{d02a83ee-f4a6-54d9-85ae-b8afc24006cd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\leveling">
+      <UniqueIdentifier>{6879698a-ac02-5bee-b2bb-bb12296dbb0a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts">
+      <UniqueIdentifier>{d16b3c5e-1322-5087-9fd4-9b68cb681bb3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\creature_scripts">
+      <UniqueIdentifier>{ff93268a-77bc-5293-98f6-ba324e786517}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\framework">
+      <UniqueIdentifier>{240f4b64-43c7-577b-811d-77faaa83ed04}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\hooks">
+      <UniqueIdentifier>{a990abbc-4c0e-55ba-812e-ead27376c378}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\registers">
+      <UniqueIdentifier>{4987339c-3ed1-50c1-af75-f7b10344ca51}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\runtime_bridge">
+      <UniqueIdentifier>{1c433b98-1b10-5ed4-986e-e516b8aeb059}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\services">
+      <UniqueIdentifier>{23d5379e-1088-5656-92a8-d728e11d795c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\self_test">
+      <UniqueIdentifier>{7fe26c41-c37c-5137-806e-a5f2b3a5f473}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\sessions">
+      <UniqueIdentifier>{558c73ce-4ff3-516b-a875-8776e2e938e1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\shops">
+      <UniqueIdentifier>{351841bf-cf12-5bc2-8ad5-cd2a29bada25}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\spells">
+      <UniqueIdentifier>{7675b214-47ff-5106-abbf-b03e2faf0d8d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world">
+      <UniqueIdentifier>{27223a49-2a4e-5736-b7f2-66b88408cb47}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="app.cpp">
-      <Filter>application</Filter>
-    </ClCompile>
+    <ClCompile Include="app.cpp" />
     <ClCompile Include="chat_log.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\chat</Filter>
     </ClCompile>
     <ClCompile Include="combat_config.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\config</Filter>
     </ClCompile>
     <ClCompile Include="content_reload.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\content</Filter>
     </ClCompile>
     <ClCompile Include="creature_activity.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClCompile>
     <ClCompile Include="tile_index.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="creature_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClCompile>
     <ClCompile Include="dialogue_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\dialogue</Filter>
     </ClCompile>
     <ClCompile Include="item_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="leveling.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\leveling</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="gameobject_catalog.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\content</Filter>
     </ClCompile>
     <ClCompile Include="map_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="pending_entries.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\sessions</Filter>
     </ClCompile>
     <ClCompile Include="persistence_backend.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClCompile>
     <ClCompile Include="persistence_character.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClCompile>
     <ClCompile Include="persistence_player.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClCompile>
     <ClCompile Include="persistence_worker.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClCompile>
     <ClCompile Include="schema_identity.cpp">
       <Filter>application</Filter>
     </ClCompile>
     <ClCompile Include="shop_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\shops</Filter>
     </ClCompile>
     <ClCompile Include="sky_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="spell_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="spell_shop_service.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\shops</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="world_config.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\config</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_casting.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_chat.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\chat</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_combat.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\combat</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_creature_ai.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_death.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\combat</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_fields.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_ground_items.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_inventory.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\items</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_leveling.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\leveling</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_login_link.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\sessions</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_movement.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_npc_interaction.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\dialogue</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_persistence.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_sessions.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\sessions</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_shops.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\shops</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_spawns.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_spell_outcomes.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_spell_targeting.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_statuses.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_streaming.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\sessions</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_summons.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_content.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\content</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_hook_points.cpp">
+      <Filter>helbreath\scripts\runtime_bridge</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_settings.cpp">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_settings_self_test.cpp">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_state.cpp">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_strings.cpp">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_text.cpp">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_groundwork_b.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_scripts.cpp">
+      <Filter>helbreath\scripts\runtime_bridge</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_scripts.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_motion.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_script_hooks.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_guards.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\hook_context.cpp">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity\guard_combat.cpp">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\hook_table.cpp">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_entry.cpp">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_host.cpp">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\script_registry.cpp">
+      <Filter>helbreath\scripts\framework</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="active_status.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClInclude>
-    <ClInclude Include="app.h">
-      <Filter>application</Filter>
-    </ClInclude>
+    <ClInclude Include="app.h" />
     <ClInclude Include="chat_log.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\chat</Filter>
     </ClInclude>
     <ClInclude Include="combat_config.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\config</Filter>
     </ClInclude>
     <ClInclude Include="content_reload.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\content</Filter>
     </ClInclude>
     <ClInclude Include="creature_activity.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClInclude>
     <ClInclude Include="tile_index.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="creature_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClInclude>
     <ClInclude Include="dialogue_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\dialogue</Filter>
     </ClInclude>
     <ClInclude Include="item_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\items</Filter>
     </ClInclude>
     <ClInclude Include="leveling.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\leveling</Filter>
     </ClInclude>
     <ClInclude Include="gameobject_catalog.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\content</Filter>
     </ClInclude>
     <ClInclude Include="map_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="named_columns.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="npc.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\creatures</Filter>
     </ClInclude>
     <ClInclude Include="pending_entries.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\sessions</Filter>
     </ClInclude>
     <ClInclude Include="persistence.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_backend.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_character.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_player.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_unit.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_worker.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="schema_identity.h">
       <Filter>application</Filter>
     </ClInclude>
     <ClInclude Include="shop_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\shops</Filter>
     </ClInclude>
     <ClInclude Include="sky_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="spell_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\spells</Filter>
     </ClInclude>
     <ClInclude Include="server_services.h">
       <Filter>helbreath</Filter>
     </ClInclude>
     <ClInclude Include="service_util.h">
-      <Filter>engine</Filter>
+      <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="spell_shop_service.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\shops</Filter>
     </ClInclude>
     <ClInclude Include="world_config.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\config</Filter>
     </ClInclude>
     <ClInclude Include="world_runtime.h">
       <Filter>helbreath</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\all_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\behavior_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\entity_guard_aresden.h">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\entity_guard_elvine.h">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\entity_guard_neutral.h">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\guard_combat.h">
+      <Filter>helbreath\scripts\creature_scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\creature_hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifiers.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\global_event_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\global_hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\hook_context.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\hook_enums.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\hook_id.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\hook_table.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\item_hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\item_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\map_hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\map_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\player_hooks.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\probe_scripts.h">
+      <Filter>helbreath\scripts\registers</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_api.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_binding.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_entry.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_host.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_layers.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_registry.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_types.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_settings.h">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_state.h">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_strings.h">
+      <Filter>helbreath\scripts\services</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_text.h">
+      <Filter>helbreath\scripts\services</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

@@ -95,6 +95,9 @@ namespace hb::client
 
 		// re-resolves every displayed string and the buttons, on a state change or a live cache push
 		void refresh_content();
+		// the cache stamp of what the bar reads (the NPC, its dialogue and their text): a push of anything else
+		// leaves the bar alone
+		[[nodiscard]] std::uint64_t content_revision() const;
 		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
 		// true when the current node is the entry node of one of this NPC's talk offerings
 		[[nodiscard]] bool at_talk_root() const;
@@ -209,7 +212,7 @@ namespace hb::client
 		int m_layout_width = 0;
 		int m_layout_anchor = 0;
 
-		// the content-cache generation the strings were resolved against; update() re-resolves when it advances
+		// the content_revision the strings were resolved against; update() re-resolves when it advances
 		std::uint64_t m_last_content_generation = 0;
 	};
 

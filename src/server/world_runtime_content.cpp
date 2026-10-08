@@ -107,13 +107,25 @@ namespace hb::server
 		case content_group::items:
 			refresh_ground_items();
 			refresh_inventories();
+			relink_item_scripts(); // the item filter steps again (HB-0395)
 			close_npc_windows({.item_shops = true}); // an open shop shows the old prices
 			break;
 		case content_group::creatures:
 			refresh_live_creatures();
+			static_cast<void>(m_scripts.relink_creatures(m_npcs)); // the filter steps again (HB-0395)
+			for (const npc& creature : m_npcs)
+			{
+				if (!creature.dead)
+				{
+					static_cast<void>(fire_creature_hook<scripts::creature_template_reloaded>(
+						creature, m_now_seconds, [](const scripts::hook_context& context)
+						{ return scripts::creature_template_reloaded{.context = context}; }));
+				}
+			}
 			break;
 		case content_group::spells:
 			prune_known_spells();
+			m_scripts.recheck_spells(); // a script naming a spell that is gone faults (HB-0395)
 			close_npc_windows({.spell_shops = true}); // an open spell shop shows the old learn costs
 			break;
 		case content_group::dialogue:

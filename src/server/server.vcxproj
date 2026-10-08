@@ -96,6 +96,25 @@
     <ClCompile Include="world_runtime_summons.cpp" />
     <ClCompile Include="world_runtime_content.cpp" />
     <ClCompile Include="world_runtime_self_test.cpp" />
+    <ClCompile Include="world_runtime_hook_points.cpp" />
+    <ClCompile Include="world_runtime_self_test_groundwork_b.cpp" />
+    <ClCompile Include="world_runtime_scripts.cpp" />
+    <ClCompile Include="world_runtime_self_test_scripts.cpp" />
+    <ClCompile Include="world_runtime_self_test_motion.cpp" />
+    <ClCompile Include="world_runtime_self_test_script_hooks.cpp" />
+    <ClCompile Include="world_runtime_self_test_guards.cpp" />
+    <ClCompile Include="scripts\hook_context.cpp" />
+    <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp" />
+    <ClCompile Include="scripts\entity\guard_combat.cpp" />
+    <ClCompile Include="scripts\hook_table.cpp" />
+    <ClCompile Include="scripts\script_entry.cpp" />
+    <ClCompile Include="scripts\script_host.cpp" />
+    <ClCompile Include="scripts\script_registry.cpp" />
+    <ClCompile Include="scripts\script_settings.cpp" />
+    <ClCompile Include="scripts\script_settings_self_test.cpp" />
+    <ClCompile Include="scripts\script_state.cpp" />
+    <ClCompile Include="scripts\script_strings.cpp" />
+    <ClCompile Include="scripts\script_text.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="active_status.h" />
@@ -129,6 +148,41 @@
     <ClInclude Include="spell_shop_service.h" />
     <ClInclude Include="world_config.h" />
     <ClInclude Include="world_runtime.h" />
+    <ClInclude Include="scripts\all_scripts.h" />
+    <ClInclude Include="scripts\behavior_scripts.h" />
+    <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h" />
+    <ClInclude Include="scripts\entity\entity_guard_aresden.h" />
+    <ClInclude Include="scripts\entity\entity_guard_elvine.h" />
+    <ClInclude Include="scripts\entity\entity_guard_neutral.h" />
+    <ClInclude Include="scripts\entity\guard_combat.h" />
+    <ClInclude Include="scripts\creature_hooks.h" />
+    <ClInclude Include="scripts\entity_modifiers.h" />
+    <ClInclude Include="scripts\entity_scripts.h" />
+    <ClInclude Include="scripts\global_event_scripts.h" />
+    <ClInclude Include="scripts\global_hooks.h" />
+    <ClInclude Include="scripts\hook_context.h" />
+    <ClInclude Include="scripts\hook_enums.h" />
+    <ClInclude Include="scripts\hook_id.h" />
+    <ClInclude Include="scripts\hook_table.h" />
+    <ClInclude Include="scripts\hooks.h" />
+    <ClInclude Include="scripts\item_hooks.h" />
+    <ClInclude Include="scripts\item_scripts.h" />
+    <ClInclude Include="scripts\map_hooks.h" />
+    <ClInclude Include="scripts\map_scripts.h" />
+    <ClInclude Include="scripts\player_hooks.h" />
+    <ClInclude Include="scripts\probe_scripts.h" />
+    <ClInclude Include="scripts\script.h" />
+    <ClInclude Include="scripts\script_api.h" />
+    <ClInclude Include="scripts\script_binding.h" />
+    <ClInclude Include="scripts\script_entry.h" />
+    <ClInclude Include="scripts\script_host.h" />
+    <ClInclude Include="scripts\script_layers.h" />
+    <ClInclude Include="scripts\script_registry.h" />
+    <ClInclude Include="scripts\script_types.h" />
+    <ClInclude Include="scripts\script_settings.h" />
+    <ClInclude Include="scripts\script_state.h" />
+    <ClInclude Include="scripts\script_strings.h" />
+    <ClInclude Include="scripts\script_text.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

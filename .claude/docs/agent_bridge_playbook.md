@@ -17,7 +17,7 @@ ones that cost time when skipped):
 2. **Launch a client to drive** - the commands, the flags, and what to check first.
 2a. **SEVERAL clients at once** - the multi-client recipe, and what "at the same moment" buys you.
 2b. **Reusable flows** - `hb_flow`, the one-connection rule, the pool accounts.
-3. **The tools (34)** - one line each, then the testing kill (3a), the journal (3b) and finding / reaching things / casting (3c).
+3. **The tools (36)** - one line each, then the testing kill (3a), the journal (3b) and finding / reaching things / casting (3c).
 4. **Coordinates (READ THIS)** - logical vs output pixels; the single most expensive mistake here.
 5. **End-to-end** - log in -> world -> combat.
 6. **Known-good coordinates** - logical 640x480 menu positions.
@@ -249,7 +249,7 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 `provision --pm` / `checkout --pm --by "<who: why>"` (kits it; the character must be logged out) /
 `release --pm --account <name>` / `kit --pm --account <name>`; `list` shows the leases.
 
-## 3. The tools (34)
+## 3. The tools (36)
 
 `hb_ping`, `hb_get_state`, `hb_probe {x,y,space?,full?,frame_times?}`, `hb_widgets`,
 `hb_screenshot {name?,path?,region?,scale?,format?,quality?,inline?}`, `hb_mouse_move {x,y,space?}`, `hb_click {x,y,space?,right?,shift?,ctrl?}`,
@@ -258,7 +258,8 @@ The store `working/test_accounts/accounts.json` is gitignored and the PM's alone
 `hb_text {value}`, `hb_set_text {value}`, `hb_wheel {x,y,space?,notches}`, `hb_wait {ms}`,
 `hb_kill_player`, plus `hb_wait_for`, `hb_batch`, `hb_flow` (sect. 2b), the journal tools (sect. 3b), the world
 tools `hb_entities`, `hb_click_entity`, `hb_tile_to_screen`, `hb_walk_to`, `hb_set_time_of_day` and `hb_cast_at` (sect. 3c),
-`hb_set_audio` (below) and `hb_reload_pivots` (re-reads sprite pivots from the watched `.hba` tree; Debug only). Full schemas in the README.
+`hb_set_audio` (below), `hb_reload_pivots` (re-reads sprite pivots from the watched `.hba` tree; Debug only),
+`hb_path_bench {fixture?,repeats?,raw?}` and `hb_inject {type,...}` (both below). Full schemas in the README.
 `hb_wait` is capped at 10 s by design (the sleep runs in the MCP server; use `hb_wait_for` to wait on the
 game, or several waits across batches).
 
@@ -293,6 +294,22 @@ Highlights:
   `memory` is the process's working set, commit and peak working set, the sound clip cache against its 32 MiB
   budget (bytes, entries), and the tile-sheet and minimap caches; use it to see a leak or a cache bound without
   an external tool.
+- **`hb_path_bench {fixture?, repeats?, raw?}`** (HB-0398) times the click-to-move pathfinder candidates on the LIVE
+  map from the player's tile: a short and a long walk, an unreachable click and a click on a creature, each under
+  A* (shipped), A* flat and Jump Point Search, pre-check off then on. The reply is a table (first ms = cold scratch,
+  warm median ms, nodes, tiles scanned, steps, cost, verdict) plus the rows whose path cost or end differs from the
+  shipped A* (the correctness check). `fixture` (inside the repo; scratch goes in `working/.claude-working/<role>/`)
+  also saves the timed map for `path_bench.exe --fixture` to replay in Release. The client's frame is held while it
+  runs (seconds in Debug). Each real click also journals `state.player path_planned`, and `hb_get_state`'s `path`
+  object holds the Debug tab's picks and the last 16 requests. A session whose MCP host predates the tool runs the
+  same command as `python src/tools/agent_mcp/hb_flow.py path-bench --port N [--fixture working/...] [--repeats N]`.
+- **`hb_inject {type, ...}`** (HB-0395) dispatches server messages built by the client's own serializers as if the
+  world socket had read them, for content nothing in play sends yet: `script_strings {rows:[{id,text}]}` (the whole
+  table), `entity_subtitle_changed {object_id, slot, subtitle_id, colour?:[r,g,b]}`, `script_text {string_id,
+  audience:"notify"|"announce"}`, and `raw {id, payload?}` - a u16 message id (`protocol.h` `message_id`; 512 is
+  `entity_motion_bundle`) then the body as hex, two digits a byte, fed through the same pump unchecked, so a malformed
+  message (a count of 0, a trailing byte) can be tested. Replies `{type, queued}`; the messages run on the next pump.
+  Batchable.
 - **`hb_set_text`** clears then types - use it, not `hb_text`, for a field that may be prefilled.
 - **`hb_probe`** is your friend in-world (see next section). Its reply is COMPACT by default; `full:true`
   brings back the verbose blocks and `frame_times:true` the frame-time report (sect. 4).

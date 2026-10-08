@@ -28,6 +28,12 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 - **Title on a content-box plate** -> `draw_content_box_title(...)` centers a title on a
   dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
   a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
+- **Segmented control** -> `segmented_control` (`ui_controls.h`, HB-0396): one bordered field split into adjacent
+  option buttons, the selected one filled (`segment_selected_fill`), 1px dividers, labels in the kit button face,
+  measured once and clipped to their own segment. A settings row gets it on both Settings surfaces by declaring
+  `kind::segmented` with an options list in `settings_catalog`. The field box itself is the shared
+  `draw_field_box` (also behind dropdowns). The user's spec for strength settings (2026-10-07): "a rectangle with
+  internal buttons for 0%, 10%, 25%, 50%, 75%, 100%".
 
 ### Every popup has a button (user rule, 2026-10-03)
 

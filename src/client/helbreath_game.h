@@ -8,6 +8,7 @@
 #include "font.h"
 #include "font_cache.h"
 #include "game.h"
+#include "item_catalog.h"
 #include "pivot_reload.h"
 #include "player_renderer.h"
 #include "screen.h"
@@ -21,6 +22,7 @@
 
 #include "shared/game/entity_registry.h"
 
+#include <array>
 #include <chrono>
 #include <optional>
 #include <string>
@@ -115,7 +117,13 @@ namespace hb::client
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
 		static constexpr std::string_view objects_group = "sprites/objects";
 		static constexpr std::size_t first_group_slot = 0;
-		static constexpr bool crisp_chrome = false; // the item icon sheets sample NEAREST
+		// the item atlas sheets drawn sharp: the pack icons only (item_catalog::pack_atlas_sprite)
+		static constexpr std::array<std::size_t, 1> sharp_item_atlases{item_catalog::pack_atlas_sprite};
+		// the NEAREST item atlas sheets UI anti-aliasing may smooth: the equip sheet the dolls wear. (The pack icons
+		// are smoothed through their sharp frames; the ground icons are world art.)
+		static constexpr std::array<std::size_t, 1> smoothed_item_atlases{item_catalog::equip_atlas_sprite};
+		// how the dialogs enlarge the 1x pack icons: the user's pick of the HB-0396 candidates
+		static constexpr enlarge_filter item_icon_filter = enlarge_filter::sharp_unsharp;
 		// the backdrops are authored at screen size: drawn by cover fit, never at a logical size of their own
 		static constexpr float backdrop_density = 1.0f;
 		static constexpr float round_to_nearest = 0.5f;
@@ -127,6 +135,10 @@ namespace hb::client
 		[[nodiscard]] bound_fonts pin_fonts(font_density density);
 		// Re-targets the dialog-density bindings to display scale x UI scale, so dialog text stays crisp.
 		void retarget_dialog_fonts();
+#ifdef DEF_CLAUDE_TESTING
+		// The Debug tab's item-upscaler pick, applied to the pack icons (their cached sizes rebake on next draw).
+		void apply_item_upscaler();
+#endif
 
 		// The bulk-load phases the loading screen runs under its progress bar, one lang.json label each.
 		void build_loading_stages(renderer& target);

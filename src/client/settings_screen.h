@@ -54,6 +54,7 @@ namespace hb::client
 			toggle* tog = nullptr;
 			dropdown* drop = nullptr;
 			slider* sld = nullptr;
+			segmented_control* seg = nullptr;
 			bool has_preview = false; // draw a small "Preview" button beside the control (the scale rows)
 			// the sound rows' on/off tick, drawn at the row's right edge after the slider
 			toggle* mute = nullptr;
@@ -63,7 +64,7 @@ namespace hb::client
 			std::string_view hint;
 
 			// this row in the bank's shape, for control_value / store_control
-			[[nodiscard]] bound_setting bound() const { return bound_setting{def, tog, drop, sld}; }
+			[[nodiscard]] bound_setting bound() const { return bound_setting{def, tog, drop, sld, seg}; }
 			// a System read-out: no control, just a live value drawn beside the label
 			[[nodiscard]] bool is_info() const
 			{

@@ -44,6 +44,8 @@ namespace hb::client::settings_catalog
 		constexpr apply_flags ui_scale_change = apply_flags::rebake_fonts | live_graphics;
 		// Dev view-state: flipped live and deliberately never persisted (it must not leak into client.json).
 		constexpr apply_flags session_only = apply_flags::none;
+		// session-only too, but the icon sheet must be told: its cached sizes rebake the new way
+		constexpr apply_flags item_upscaler_change = apply_flags::rebake_item_icons;
 
 		// --- index <-> value tables: option i means the i-th entry ----------------------------------------
 
@@ -58,7 +60,34 @@ namespace hb::client::settings_catalog
 		constexpr std::array<float, 5> camera_zoom_presets = {1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
 		// the minimap LOD choices the row offers; the stored int (also stepped by +/- and the wheel) is clamped in
 		constexpr int debug_minimap_option_count = 3;
+		// item_upscaler_choices' length (sharp_resampler.h): Nearest | Sharp bilinear | Sharp + unsharp | Scale2x | xBR
+		constexpr int debug_item_upscaler_option_count = 5;
+		// path_candidates' length (shared/game/path_candidates.h): A* hashed | A* flat | Jump Point Search
+		constexpr int debug_pathfinder_option_count = 3;
 #endif
+
+		// an anti-aliasing row: option i is aa_strength_steps[i], so the stored percent is read back as its step
+		setting_value read_aa_strength(int percent)
+		{
+			const int snapped = snap_aa_strength(percent);
+			for (std::size_t i = 0; i < aa_strength_steps.size(); ++i)
+			{
+				if (aa_strength_steps[i] == snapped)
+				{
+					return setting_value::from_index(static_cast<int>(i));
+				}
+			}
+			return setting_value::from_index(0);
+		}
+
+		void write_aa_strength(setting_value chosen, int& field)
+		{
+			const std::size_t index = static_cast<std::size_t>(std::max(0, chosen.as_index()));
+			if (index < aa_strength_steps.size())
+			{
+				field = aa_strength_steps[index];
+			}
+		}
 
 		// the preset nearest a stored float: a scale is stored as its value, so any config lands on a choice
 		template <std::size_t N>
@@ -158,7 +187,7 @@ namespace hb::client::settings_catalog
 
 		// --- the table: label, control, hint, section AND binding on one row, so a mismatch shows ---------
 
-		constexpr std::array<entry, 12> graphics_entries{{
+		constexpr std::array<entry, 14> graphics_entries{{
 			{setting_id::resolution, kind::dropdown, "settings.row_resolution", "settings.hint_resolution",
 			 section_display,
 			 [](const settings_bundle& values) {
@@ -263,10 +292,18 @@ namespace hb::client::settings_catalog
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.cursor_scale = chosen.as_number(); },
 			 save_graphics},
 
-			{setting_id::antialiasing, kind::toggle, "settings.row_antialiasing", "settings.hint_antialiasing",
-			 section_quality,
-			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.antialiasing); },
-			 [](settings_bundle& values, setting_value chosen) { values.graphics.antialiasing = chosen.as_bool(); },
+			{setting_id::world_antialiasing, kind::segmented, "settings.row_world_antialiasing",
+			 "settings.hint_world_antialiasing", section_quality,
+			 [](const settings_bundle& values) { return read_aa_strength(values.graphics.world_antialiasing); },
+			 [](settings_bundle& values, setting_value chosen)
+			 { write_aa_strength(chosen, values.graphics.world_antialiasing); },
+			 live_graphics},
+
+			{setting_id::ui_antialiasing, kind::segmented, "settings.row_ui_antialiasing",
+			 "settings.hint_ui_antialiasing", {},
+			 [](const settings_bundle& values) { return read_aa_strength(values.graphics.ui_antialiasing); },
+			 [](settings_bundle& values, setting_value chosen)
+			 { write_aa_strength(chosen, values.graphics.ui_antialiasing); },
 			 live_graphics},
 
 			{setting_id::shadows, kind::dropdown, "settings.row_shadows", "settings.hint_shadows", section_quality,
@@ -284,6 +321,13 @@ namespace hb::client::settings_catalog
 			 "settings.hint_invisibility_ripple", section_quality,
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.invisibility_ripple); },
 			 [](settings_bundle& values, setting_value chosen) { values.graphics.invisibility_ripple = chosen.as_bool(); },
+			 live_graphics},
+
+			// read live by the world draw (HB-0400): unticked, a walk click leaves no ring and none is baked
+			{setting_id::tap_marker, kind::toggle, "settings.row_tap_marker", "settings.hint_tap_marker",
+			 section_quality,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.graphics.tap_marker); },
+			 [](settings_bundle& values, setting_value chosen) { values.graphics.tap_marker = chosen.as_bool(); },
 			 live_graphics},
 		}};
 
@@ -371,7 +415,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 17> debug_entries{{
+		constexpr std::array<entry, 20> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -454,6 +498,29 @@ namespace hb::client::settings_catalog
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_legacy_ambient); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_legacy_ambient = chosen.as_bool(); },
 			 session_only},
+			// HB-0396: which upscaler the dialogs' item icons are drawn with, to compare them in game
+			{setting_id::debug_item_upscaler, kind::segmented, "settings.row_debug_item_upscaler",
+			 "settings.hint_debug_item_upscaler", {},
+			 [](const settings_bundle& values) {
+				 return setting_value::from_index(
+					 std::clamp(values.game.debug_item_upscaler, 0, debug_item_upscaler_option_count - 1));
+			 },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_item_upscaler = chosen.as_index(); },
+			 item_upscaler_change},
+			// HB-0398: which search plans click-to-move, and the reachability pre-check ahead of it, read on each click
+			{setting_id::debug_pathfinder, kind::segmented, "settings.row_debug_pathfinder",
+			 "settings.hint_debug_pathfinder", {},
+			 [](const settings_bundle& values) {
+				 return setting_value::from_index(
+					 std::clamp(values.game.debug_pathfinder, 0, debug_pathfinder_option_count - 1));
+			 },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_pathfinder = chosen.as_index(); },
+			 session_only},
+			{setting_id::debug_path_reach_check, kind::toggle, "settings.row_debug_path_reach_check",
+			 "settings.hint_debug_path_reach_check", {},
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_path_reach_check); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.debug_path_reach_check = chosen.as_bool(); },
+			 session_only},
 		}};
 #endif
 
@@ -511,6 +578,12 @@ namespace hb::client::settings_catalog
 			{"settings.opt_fps_none", "settings.opt_fps_current", "settings.opt_fps_current_avg",
 			 "settings.opt_fps_current_avg_low", "settings.opt_fps_current_low", "settings.opt_fps_avg_low",
 			 "settings.opt_fps_avg", "settings.opt_fps_low"}};
+		// aa_strength_steps: 0 / 10 / 25 / 50 / 75 / 100 percent, for both anti-aliasing rows
+		static constexpr std::array<std::string_view, 6> aa_strength_options{
+			{"settings.opt_aa_0", "settings.opt_aa_10", "settings.opt_aa_25", "settings.opt_aa_50",
+			 "settings.opt_aa_75", "settings.opt_aa_100"}};
+		static_assert(aa_strength_options.size() == aa_strength_steps.size(),
+		              "one option per strength step - the index IS the value");
 		// ground_names_mode: hold / toggle
 		static constexpr std::array<std::string_view, 2> ground_names_options{
 			{"settings.opt_ground_hold", "settings.opt_ground_toggle"}};
@@ -525,6 +598,15 @@ namespace hb::client::settings_catalog
 			{"settings.opt_minimap_full", "settings.opt_minimap_mid", "settings.opt_minimap_close"}};
 		static_assert(debug_minimap_options.size() == debug_minimap_option_count,
 		              "the minimap row clamps its stored LOD into this list");
+		static constexpr std::array<std::string_view, 5> debug_item_upscaler_options{
+			{"settings.opt_upscaler_nearest", "settings.opt_upscaler_sharp_bilinear",
+			 "settings.opt_upscaler_sharp_unsharp", "settings.opt_upscaler_scale2x", "settings.opt_upscaler_xbr"}};
+		static_assert(debug_item_upscaler_options.size() == debug_item_upscaler_option_count,
+		              "one option per item_upscaler_choices entry - the index IS the value");
+		static constexpr std::array<std::string_view, 3> debug_pathfinder_options{
+			{"settings.opt_path_astar_hashed", "settings.opt_path_astar_flat", "settings.opt_path_jump_point"}};
+		static_assert(debug_pathfinder_options.size() == debug_pathfinder_option_count,
+		              "one option per path_candidates entry - the index IS the value");
 #endif
 
 		switch (which)
@@ -545,6 +627,9 @@ namespace hb::client::settings_catalog
 			return fps_readout_options;
 		case setting_id::ground_names:
 			return ground_names_options;
+		case setting_id::world_antialiasing:
+		case setting_id::ui_antialiasing:
+			return aa_strength_options;
 #ifdef DEF_CLAUDE_TESTING
 		case setting_id::debug_shadow:
 			return shadow_options; // the Graphics row's setting, so its list
@@ -552,6 +637,10 @@ namespace hb::client::settings_catalog
 			return debug_zoom_options;
 		case setting_id::debug_minimap:
 			return debug_minimap_options;
+		case setting_id::debug_item_upscaler:
+			return debug_item_upscaler_options;
+		case setting_id::debug_pathfinder:
+			return debug_pathfinder_options;
 #endif
 		default:
 			return {}; // not a dropdown, or a list the display supplies at runtime

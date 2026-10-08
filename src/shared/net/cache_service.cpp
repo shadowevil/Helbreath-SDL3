@@ -979,6 +979,26 @@ namespace hb::shared::net
 		return apply_rebuild(std::move(supplied), std::string());
 	}
 
+	std::optional<cache_update> cache_service::supply_localized(
+		cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
+		const std::string& push_locale)
+	{
+		if (!is_localized(resource) || std::find(m_owned.begin(), m_owned.end(), resource) != m_owned.end())
+		{
+			log::error("cache: resource {} cannot be supplied per locale - it is a structure resource or read from "
+			           "hb_world by this service",
+			           static_cast<std::uint16_t>(resource));
+			return std::nullopt;
+		}
+		rebuilt_resource supplied;
+		supplied.resource = resource;
+		for (auto& [locale, bytes] : per_locale)
+		{
+			supplied.entries.emplace_back(std::move(locale), make_entry(std::move(bytes)));
+		}
+		return apply_rebuild(std::move(supplied), push_locale);
+	}
+
 	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)
 	{
 		bool changed = false;

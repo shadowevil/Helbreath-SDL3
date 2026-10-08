@@ -6,6 +6,7 @@
 
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -48,21 +49,37 @@ namespace hb::client
 
 	bool sprite_collection::load_group(renderer& target, const asset_archives& archives,
 	                                   std::string_view prefix, std::size_t first_slot, bool smooth,
-	                                   float render_density)
+	                                   float render_density, ui_smoothing smoothing)
 	{
-		return load_slots(target, archives, prefix, first_slot, smooth, render_density, nullptr, nullptr);
+		return load_slots(target, archives, prefix, first_slot, smooth, render_density, nullptr, nullptr,
+		                  enlarge_filter::catmull_rom, {}, smoothing, {});
 	}
 
 	bool sprite_collection::load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
 	                                         std::size_t first_slot, float render_density, sharp_resampler& resampler,
 	                                         const ui_frame_sizes* sizes)
 	{
-		return load_slots(target, archives, prefix, first_slot, false, render_density, &resampler, sizes);
+		return load_slots(target, archives, prefix, first_slot, false, render_density, &resampler, sizes,
+		                  enlarge_filter::catmull_rom, {}, ui_smoothing::never, {});
+	}
+
+	bool sprite_collection::load_pixel_art_group(renderer& target, const asset_archives& archives,
+	                                             std::string_view prefix, std::size_t first_slot,
+	                                             sharp_resampler& resampler, enlarge_filter enlarge,
+	                                             std::span<const std::size_t> sharp_slots,
+	                                             std::span<const std::size_t> smoothed_slots)
+	{
+		// an empty list would mean every slot, so no slot named means none smoothed
+		const ui_smoothing smoothing = smoothed_slots.empty() ? ui_smoothing::never : ui_smoothing::allowed;
+		return load_slots(target, archives, prefix, first_slot, false, native_render_density, &resampler, nullptr,
+		                  enlarge, sharp_slots, smoothing, smoothed_slots);
 	}
 
 	bool sprite_collection::load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
 	                                   std::size_t first_slot, bool smooth, float render_density,
-	                                   sharp_resampler* resampler, const ui_frame_sizes* sizes)
+	                                   sharp_resampler* resampler, const ui_frame_sizes* sizes,
+	                                   enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
+	                                   ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots)
 	{
 		std::vector<loaded_sprite> sprites = archives.load_group(prefix);
 		if (sprites.empty())
@@ -77,10 +94,14 @@ namespace hb::client
 			{
 				continue; // a converter-skipped slot: leave it as the empty fallback, index preserved
 			}
-			// an HD sheet samples LINEAR, native pixel art NEAREST; `smooth` forces LINEAR (backdrops)
+			// an HD sheet samples LINEAR, native pixel art NEAREST; `smooth` forces LINEAR (backdrops), which UI
+			// anti-aliasing never touches
 			const bool use_smooth = smooth || render_density != native_render_density;
+			const bool smoothed_slot =
+				smoothed_slots.empty() || std::ranges::find(smoothed_slots, i) != smoothed_slots.end();
+			const ui_smoothing slot_smoothing = !use_smooth && smoothed_slot ? smoothing : ui_smoothing::never;
 			std::unique_ptr<texture> sheet =
-				target.create_texture(source.rgba.data(), source.width, source.height, use_smooth);
+				target.create_texture(source.rgba.data(), source.width, source.height, use_smooth, slot_smoothing);
 
 			// each frame's on-screen (design) size is atlas / render_density - the one HD-to-logical mapping
 			if (render_density != native_render_density)
@@ -98,9 +119,11 @@ namespace hb::client
 			}
 			auto made = std::make_unique<sprite>(std::format("{}[{}]", prefix, i), std::move(sheet),
 			                                     std::move(source.frames));
-			if (resampler != nullptr)
+			const bool sharp = resampler != nullptr &&
+			                   (sharp_slots.empty() || std::ranges::find(sharp_slots, i) != sharp_slots.end());
+			if (sharp)
 			{
-				made->enable_sharp(std::move(source.rgba), source.width, source.height, *resampler);
+				made->enable_sharp(std::move(source.rgba), source.width, source.height, *resampler, enlarge);
 			}
 			set(first_slot + i, std::move(made));
 		}

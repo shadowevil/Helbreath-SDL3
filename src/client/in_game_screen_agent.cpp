@@ -27,6 +27,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -122,6 +123,11 @@ namespace hb::client
 
 	void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& event)
 	{
+		using hb::shared::net::attack_delivery;
+		const auto delivery = static_cast<attack_delivery>(event.delivery);
+		const std::string_view delivery_name = delivery == attack_delivery::arrow   ? "arrow"
+		                                       : delivery == attack_delivery::spell ? "spell"
+		                                                                            : "melee";
 		journal_record(journal_channel::state_entity, "attack_event", [&](journal_fields& fields)
 		{
 			fields.add("attacker_id", event.attacker_id)
@@ -132,7 +138,7 @@ namespace hb::client
 				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage))
-				.add("arrow", event.delivery == static_cast<std::uint8_t>(hb::shared::net::attack_delivery::arrow))
+				.add("delivery", delivery_name)
 				.add("no_ammo", event.no_ammo);
 		});
 	}
@@ -449,6 +455,13 @@ namespace hb::client
 						// The plate's two lines as text, so a harness can assert the identity mask.
 						probe["plate_name"] = plate_name_of(*remote);
 						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
+						// the script subtitle lines between them, top to bottom, as drawn (HB-0395)
+						nlohmann::json subtitles = nlohmann::json::array();
+						for (const subtitle_plate_line& line : subtitle_plate_of(*remote).lines)
+						{
+							subtitles.push_back(line.text);
+						}
+						probe["plate_subtitles"] = std::move(subtitles);
 						// what one swing of this entity lasts and what it is doing now: a remote player's swing
 						// is re-timed by world_rules, invisible to a screenshot (HB-0315)
 						probe["action"] = subject.action();
@@ -570,11 +583,23 @@ namespace hb::client
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
 			// the player's pools, flat so a wait_for state condition can read them (HB-0361)
+			// the server-notice line while it shows (action refusals, script_text), flat for wait_for; null when none
+			state["notice_text"] = m_notice_seconds > 0.0 && !m_notice_text.empty() ? nlohmann::json(m_notice_text)
+			                                                                         : nlohmann::json(nullptr);
 			state["hp"] = m_vitals.hp;
 			state["hp_max"] = m_vitals.max_hp;
 			state["mp"] = m_vitals.mp;
 			state["mp_max"] = m_vitals.max_mp;
 			state["armed_spell"] = nlohmann::json::parse(agent_armed_spell_json());
+			state["path"] = nlohmann::json::parse(agent_path_json());
+			// HB-0400: the live tap rings in world px and their life in [0,1]; the count flat for wait_for
+			nlohmann::json rings = nlohmann::json::array();
+			for (const tap_marker::ring& r : m_tap_marker.rings())
+			{
+				rings.push_back({{"world_x", r.at.x}, {"world_y", r.at.y}, {"progress", tap_marker::progress_of(r)}});
+			}
+			state["tap_ring_count"] = rings.size();
+			state["tap_rings"] = std::move(rings);
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;
@@ -711,6 +736,11 @@ namespace hb::client
 		case agent_world_command::set_time_of_day:
 			reply_json = agent_set_time_of_day(request.time01);
 			return true;
+		case agent_world_command::inject_message:
+			reply_json = agent_inject_messages(request);
+			return true;
+		case agent_world_command::path_bench:
+			return agent_path_bench(request, reply_json, error);
 		default:
 			error = "unknown world command";
 			return false;
@@ -953,6 +983,34 @@ namespace hb::client
 			row["dead"] = remote.dead;
 			row["attackable"] = attackable_target(remote);
 			row["interactable"] = npc_interactable(remote);
+			if (remote.is_creature)
+			{
+				// The script subtitle lines (HB-0395): every set slot, with what the plate draws for it - `text` is
+				// null and `drawn` false when the script_strings cache lacks the id; `colour` is the drawn colour.
+				nlohmann::json subtitles = nlohmann::json::array();
+				const subtitle_plate& plate = subtitle_plate_of(remote);
+				for (std::size_t slot = 0; slot < remote.subtitles.size(); ++slot)
+				{
+					const hb::shared::net::subtitle_line& line = remote.subtitles[slot];
+					if (line.subtitle_id == 0)
+					{
+						continue;
+					}
+					const auto drawn = std::ranges::find(plate.lines, static_cast<std::uint8_t>(slot),
+					                                     &subtitle_plate_line::slot);
+					const bool is_drawn = drawn != plate.lines.end();
+					nlohmann::json entry;
+					entry["slot"] = slot;
+					entry["subtitle_id"] = line.subtitle_id;
+					entry["has_colour"] = line.has_colour != 0;
+					entry["drawn"] = is_drawn;
+					entry["text"] = is_drawn ? nlohmann::json(drawn->text) : nlohmann::json(nullptr);
+					const color tint = is_drawn ? drawn->tint : subtitle_tint_of(line);
+					entry["colour"] = {tint.r, tint.g, tint.b};
+					subtitles.push_back(std::move(entry));
+				}
+				row["subtitles"] = std::move(subtitles);
+			}
 			row["on_screen"] = on_screen;
 			const agent_entity_aim aim = agent_aim_at(object_id, remote);
 			row["clickable"] = aim.found;
@@ -1150,6 +1208,16 @@ namespace hb::client
 		return reply.dump();
 	}
 
+	std::string in_game_screen::agent_inject_messages(const agent_world_request& request)
+	{
+		// dispatched on the next pump, behind whatever the socket read in the same frame
+		m_agent_injected.insert(m_agent_injected.end(), request.messages.begin(), request.messages.end());
+		nlohmann::json reply;
+		reply["type"] = request.message_type;
+		reply["queued"] = request.messages.size();
+		return reply.dump();
+	}
+
 	void in_game_screen::agent_walk_ordered()
 	{
 		m_agent_walk_outcome = m_path.empty() ? agent_walk_outcome::no_path : agent_walk_outcome::started;
@@ -1247,6 +1315,128 @@ namespace hb::client
 		// a path walked to its end short of the goal found no way on; a path CLEARED was taken over by an action
 		const std::string_view inferred = m_path.empty() ? std::string_view("interrupted") : std::string_view("blocked");
 		agent_walk_end(m_agent_walk.stop_hint.empty() ? inferred : m_agent_walk.stop_hint);
+	}
+
+	game::path_fixture in_game_screen::agent_path_fixture()
+	{
+		game::path_fixture fixture;
+		fixture.map_name = m_map_name;
+		fixture.width = m_map.width;
+		fixture.height = m_map.height;
+		fixture.passable.resize(static_cast<std::size_t>(std::max(0, m_map.width)) *
+		                        static_cast<std::size_t>(std::max(0, m_map.height)));
+		for (int y = 0; y < m_map.height; ++y)
+		{
+			for (int x = 0; x < m_map.width; ++x)
+			{
+				fixture.passable[m_map.index(x, y)] = m_map.is_passable(x, y) ? 1 : 0;
+			}
+		}
+		for (const std::uint32_t key : m_teleport_tiles)
+		{
+			fixture.teleports.push_back(game::tile_coord{static_cast<int>(key >> tile_key_y_bits),
+			                                             static_cast<int>(key & tile_key_y_mask)});
+		}
+		for (const auto& entry : m_remote_entities)
+		{
+			if (entry.second.sim != nullptr && !entry.second.dead)
+			{
+				fixture.occupants.push_back(game::tile_coord{entry.second.sim->tile_x(), entry.second.sim->tile_y()});
+			}
+		}
+		// the requests are picked on the static shape, from where the player stands
+		refresh_path_regions();
+		const std::unordered_set<std::uint32_t> nobody;
+		const map_passability terrain(m_map, nobody);
+		fixture.cases = game::make_path_bench_cases(terrain, m_path_open_regions,
+		                                            game::tile_coord{m_player.tile_x(), m_player.tile_y()},
+		                                            fixture.occupants, m_map.width, m_map.height);
+		return fixture;
+	}
+
+	bool in_game_screen::agent_path_bench(const agent_world_request& request, std::string& reply_json,
+	                                      std::string& error)
+	{
+		const game::path_fixture fixture = agent_path_fixture();
+		if (fixture.cases.empty())
+		{
+			error = "the player stands on no walkable region: no requests to time";
+			return false;
+		}
+		if (!request.fixture_path.empty() && !game::save_path_fixture(fixture, request.fixture_path))
+		{
+			error = "could not write the fixture to " + request.fixture_path;
+			return false;
+		}
+		const std::vector<game::path_bench_row> rows = game::run_path_bench(fixture, request.bench_repeats);
+		nlohmann::json reply;
+		reply["map"] = fixture.map_name;
+		reply["size"] = {fixture.width, fixture.height};
+		reply["teleports"] = fixture.teleports.size();
+		reply["occupants"] = fixture.occupants.size();
+		reply["repeats"] = request.bench_repeats;
+		reply["fixture"] = request.fixture_path.empty() ? nlohmann::json(nullptr) : nlohmann::json(request.fixture_path);
+		nlohmann::json cases = nlohmann::json::array();
+		for (const game::path_bench_case& entry : fixture.cases)
+		{
+			cases.push_back({{"label", entry.label},
+			                 {"start", {entry.start.x, entry.start.y}},
+			                 {"goal", {entry.goal.x, entry.goal.y}},
+			                 {"goal_occupied", entry.goal_occupied}});
+		}
+		reply["cases"] = std::move(cases);
+		nlohmann::json table = nlohmann::json::array();
+		for (const game::path_bench_row& row : rows)
+		{
+			table.push_back({{"label", row.label},
+			                 {"candidate", game::path_candidate_name(row.candidate)},
+			                 {"reach_check", row.reach_check},
+			                 {"verdict", game::reach_verdict_name(row.stats.verdict)},
+			                 {"first_ms", row.first_ms},
+			                 {"median_ms", row.median_ms},
+			                 {"searches", row.stats.searches},
+			                 {"nodes", row.stats.expanded_nodes},
+			                 {"scanned", row.stats.scanned_tiles},
+			                 {"budget_spent", row.stats.budget_spent},
+			                 {"steps", row.stats.steps},
+			                 {"cost", row.stats.cost},
+			                 {"end", {row.end.x, row.end.y}},
+			                 {"refused", row.refused}});
+		}
+		reply["rows"] = std::move(table);
+		reply["mismatches"] = game::path_bench_mismatches(rows);
+		reply_json = reply.dump();
+		return true;
+	}
+
+	std::string in_game_screen::agent_path_json() const
+	{
+		nlohmann::json path;
+		const int last = static_cast<int>(game::path_candidates.size()) - 1;
+		const int pick = std::clamp(m_context.game.debug_pathfinder, 0, last);
+		path["pathfinder"] = game::path_candidate_name(game::path_candidates[static_cast<std::size_t>(pick)]);
+		path["reach_check"] = m_context.game.debug_path_reach_check;
+		path["regions_ms"] = m_path_regions_ms;             // both region maps built at map load
+		path["region_update_ms"] = m_path_region_update_ms; // the last click's take-in of changed tiles
+		nlohmann::json recent = nlohmann::json::array();
+		for (const path_request_record& record : m_path_history)
+		{
+			recent.push_back({{"candidate", game::path_candidate_name(record.stats.candidate)},
+			                  {"reach_check", record.stats.reach_check},
+			                  {"verdict", game::reach_verdict_name(record.stats.verdict)},
+			                  {"ms", record.stats.milliseconds},
+			                  {"searches", record.stats.searches},
+			                  {"nodes", record.stats.expanded_nodes},
+			                  {"scanned", record.stats.scanned_tiles},
+			                  {"budget_spent", record.stats.budget_spent},
+			                  {"steps", record.stats.steps},
+			                  {"cost", record.stats.cost},
+			                  {"refused", record.refused},
+			                  {"from", {record.start.x, record.start.y}},
+			                  {"goal", {record.goal.x, record.goal.y}}});
+		}
+		path["recent"] = std::move(recent);
+		return path.dump();
 	}
 #endif
 } // namespace hb::client

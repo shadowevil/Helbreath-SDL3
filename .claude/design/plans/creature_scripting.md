@@ -230,14 +230,14 @@ color set by the script"):
 
 ```
 Slime
-Explosive   <- the modifier's line, in its colour
 Enraged     <- the entity script's line, in its colour
+Explosive   <- the modifier's line, in its colour
 Enemy
 ```
 
 - A creature runs at most three scripts (entity, modifier, behavior), so at most three lines, stacked in that order.
 - **Colour is optional** (user, 2026-10-07): a line set without a colour draws in the original 1999 gold (the 1999
-  client drew ability text in RGB 240, 240, 70 - `Client/Game.cpp` `DrawNpcName` ~:29149), added to `ui_colors.h` as
+  client drew ability text in RGB 240, 240, 70 - `Client/Game.cpp` `DrawNpcName`, :29161), added to `ui_colors.h` as
   the named default. The default is the client's: a line with no colour carries a "no colour" flag on the wire, not
   the gold value.
 - A script sets or clears its own line through `hook_context::set_subtitle(key, colour)` (colour optional), usually at

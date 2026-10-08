@@ -23,7 +23,7 @@ namespace hb::server
 		// No target, home, not walking or staggered, no timed status left and no regeneration owed.
 		[[nodiscard]] static bool is_settled(const npc& subject, double now);
 		// Settled, past its fresh-spawn window (npc::active_until_seconds) and out of every player's range for the
-		// whole grace (creatures.sleep_grace_seconds); a summon never sleeps.
+		// whole grace (creatures.sleep_grace_seconds); a summon never sleeps, nor a woken boss_mode creature.
 		[[nodiscard]] static bool may_sleep(const npc& subject, double now, double sleep_grace_seconds);
 		// The wait between two map steps: the cycle shared out over the live maps.
 		[[nodiscard]] static double step_interval_seconds(std::size_t map_count);

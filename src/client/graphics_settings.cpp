@@ -81,9 +81,14 @@ namespace hb::client
 				settings.shadow, "shadow_mode");
 			// the retired "damage_numbers_decorative" / "damage_numbers_sprite_font" keys are ignored and
 			// dropped on the next save: combat text has one face per tier now (plans/font_overhaul.md)
-			settings.antialiasing = graphics.value("antialiasing", settings.antialiasing);
+			// the retired bool "antialiasing" key migrates on load (true -> full world anti-aliasing, false -> none)
+			// and is dropped on the next save
+			const int migrated_world_aa = graphics.value("antialiasing", false) ? aa_strength_full : aa_strength_off;
+			settings.world_antialiasing = graphics.value("world_antialiasing", migrated_world_aa);
+			settings.ui_antialiasing = graphics.value("ui_antialiasing", settings.ui_antialiasing);
 			settings.tree_sway = graphics.value("tree_sway", settings.tree_sway);
 			settings.invisibility_ripple = graphics.value("invisibility_ripple", settings.invisibility_ripple);
+			settings.tap_marker = graphics.value("tap_marker", settings.tap_marker);
 			// the retired "light_screen_blend" key (spells.md 4.79) is ignored and dropped on the next save
 			settings.action_bar_scale = graphics.value("action_bar_scale", settings.action_bar_scale);
 			settings.ui_scale = graphics.value("ui_scale", settings.ui_scale);
@@ -105,6 +110,8 @@ namespace hb::client
 			std::clamp(settings.action_bar_scale, min_action_bar_scale, max_action_bar_scale);
 		settings.ui_scale = std::clamp(settings.ui_scale, min_ui_scale, max_ui_scale);
 		settings.cursor_scale = std::clamp(settings.cursor_scale, min_cursor_scale, max_cursor_scale);
+		settings.world_antialiasing = snap_aa_strength(settings.world_antialiasing);
+		settings.ui_antialiasing = snap_aa_strength(settings.ui_antialiasing);
 		return settings;
 	}
 
@@ -118,9 +125,11 @@ namespace hb::client
 		graphics["vsync"] = settings.vsync;
 		graphics["aspect_mode"] = client_config::name_of(aspect_names, settings.aspect);
 		graphics["shadow_mode"] = client_config::name_of(shadow_names, settings.shadow);
-		graphics["antialiasing"] = settings.antialiasing;
+		graphics["world_antialiasing"] = settings.world_antialiasing;
+		graphics["ui_antialiasing"] = settings.ui_antialiasing;
 		graphics["tree_sway"] = settings.tree_sway;
 		graphics["invisibility_ripple"] = settings.invisibility_ripple;
+		graphics["tap_marker"] = settings.tap_marker;
 		graphics["action_bar_scale"] = settings.action_bar_scale;
 		graphics["ui_scale"] = settings.ui_scale;
 		graphics["cursor_scale"] = settings.cursor_scale;

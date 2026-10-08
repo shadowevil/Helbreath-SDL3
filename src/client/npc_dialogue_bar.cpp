@@ -104,7 +104,7 @@ namespace hb::client
 			return;
 		}
 		const content_cache& content = m_context.content;
-		m_last_content_generation = content.generation(); // strings below are resolved against this revision
+		m_last_content_generation = content_revision(); // strings below are resolved against this revision
 		const content_localization& strings = content.localization();
 
 		// name + role resolve through loc_creature ('creature.<internal>.name/.role'); the raw internal
@@ -180,6 +180,13 @@ namespace hb::client
 		default:
 			return {};
 		}
+	}
+
+	std::uint64_t npc_dialogue_bar::content_revision() const
+	{
+		using resource = hb::shared::net::cache_resource;
+		return m_context.content.generation_of(
+			{resource::creatures, resource::npc_dialogue, resource::loc_creature, resource::loc_dialogue});
 	}
 
 	std::vector<npc_dialogue_bar::bar_button> npc_dialogue_bar::resolve_button_specs() const
@@ -464,7 +471,7 @@ namespace hb::client
 		m_typewriter.update(step_seconds);
 		m_caret_seconds += step_seconds;
 		// re-resolve only when a live cache push bumped the generation, not every frame
-		if (m_context.content.generation() != m_last_content_generation)
+		if (content_revision() != m_last_content_generation)
 		{
 			refresh_content();
 		}

@@ -57,6 +57,12 @@ namespace hb::server
 		double health_factor = 1.0;        // on a creature's rolled max HP, when it spawns
 		double respawn_rate_factor = 1.0;  // 2.0 respawns twice as fast: divides a countdown when it starts
 		bool regen_enabled = true;         // the master switch of creature regeneration
+		// HB-0395 (user, 2026-10-07): each creature rolls its mana regen interval in this range once, at spawn, and
+		// each regen restores a roll of this percent range of its max MP, capped.
+		double mana_regen_min_seconds = 5.0;
+		double mana_regen_max_seconds = 10.0;
+		int mana_regen_min_percent = 1;
+		int mana_regen_max_percent = 5;
 
 		[[nodiscard]] bool operator==(const creature_tuning&) const = default;
 	};
@@ -79,6 +85,15 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const chat_tuning&) const = default;
 	};
 
+	// worldserver.json "scripts" (HB-0395): the script framework's own dials.
+	struct script_tuning
+	{
+		// How often every script's state is written to scripts/metadata (plan creature_scripting sect. 5a).
+		double state_save_seconds = 60.0;
+
+		[[nodiscard]] bool operator==(const script_tuning&) const = default;
+	};
+
 	// Everything worldserver.json tunes that a reload can swap, as the world runtime reads it.
 	struct world_config
 	{
@@ -90,6 +105,7 @@ namespace hb::server
 		creature_tuning creatures;
 		player_tuning players;
 		chat_tuning chat;
+		script_tuning scripts;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
 		std::size_t max_players = 500;
 	};

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <cstdlib> // std::abs(int)
 #include <filesystem>
 
 namespace hb::client
@@ -31,6 +33,28 @@ namespace hb::client
 		crisp_soft, // sharp base, the tip softens a little
 		soft,       // sharp base, the tip fully feathers out
 	};
+
+	// Anti-aliasing strength, a percent: the steps the World and UI rows offer (HB-0396). 0 draws exactly as before
+	// with no shader; the world's 100 is its plain bilinear look, the UI's the xBR bake of its art in full.
+	inline constexpr std::array<int, 6> aa_strength_steps{0, 10, 25, 50, 75, 100};
+	constexpr int aa_strength_off = 0;
+	constexpr int aa_strength_full = 100;
+	// a fresh client's UI strength: half xBR, half the sharp resample - the look the user picked (HB-0396)
+	constexpr int ui_aa_strength_default = 50;
+
+	// the step nearest a stored strength, so a hand-edited client.json still lands on an offered choice
+	[[nodiscard]] inline int snap_aa_strength(int percent)
+	{
+		int best = aa_strength_steps[0];
+		for (const int step : aa_strength_steps)
+		{
+			if (std::abs(step - percent) < std::abs(best - percent))
+			{
+				best = step;
+			}
+		}
+		return best;
+	}
 
 	// the default output resolution: a clean 2x of the 640x480 logical view
 	constexpr int default_output_scale = 2;
@@ -120,12 +144,16 @@ namespace hb::client
 		bool vsync = true;
 		aspect_mode aspect = aspect_mode::letterbox;
 		shadow_mode shadow = shadow_mode::crisp; // object/entity shadow style (default = the authentic crisp look)
-		// anti-aliasing for the magnified world only (bilinear vs. crisp); the UI is unaffected
-		bool antialiasing = false;
+		// anti-aliasing strength in percent (one of aa_strength_steps): the magnified world's seams, and the UI's
+		// enlarged art (xBR blended over the sharp resample) and magnified pixel-art seams
+		int world_antialiasing = aa_strength_off;
+		int ui_antialiasing = ui_aa_strength_default;
 		// the trees' gentle canopy sway; off = trees draw static
 		bool tree_sway = true;
 		// the ripple an invisible body's rows move in, never its translucency (spells.md 4.80)
 		bool invisibility_ripple = true;
+		// the glowing ring on the ground where a walk click lands (HB-0400); off = no ring, nothing baked
+		bool tap_marker = true;
 		// user scale of the in-game action bar, applied at render time (the sanctioned draw-scale exception).
 		float action_bar_scale = default_action_bar_scale;
 		// user scale of the in-game dialog windows only, applied at render time

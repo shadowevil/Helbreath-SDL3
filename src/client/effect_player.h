@@ -265,10 +265,7 @@ namespace hb::client
 		// Last-ditch cap on additive passes per `spend`, under the authored max_gain bound: a later route into
 		// the number costs a wrong look, never unbounded per-frame work.
 		static constexpr int max_light_passes = 16;
-		// The ground pool's share of an effect's light - an underlay, not the light (retired-lights.md 11a).
-		static constexpr double effect_pool_underlay_share = 0.35;
-		// The height at which an effect is fully AIRBORNE and takes the whole underlay; none at ground level.
-		static constexpr double effect_pool_airborne_height = 48.0; // world px, ~1.5 tiles
+		// The ground pool under an airborne or lifted effect follows the shared lifted-pool rule (light_source.h).
 
 		// The per-frame delay an instance plays at - the ONE place the override resolves.
 		[[nodiscard]] static double instance_frame_ms(const instance& live)

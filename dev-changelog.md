@@ -1,99 +1,137 @@
-## Magic wands, bow sounds that follow the arrow, and a quieter console
+## Script hooks groundwork, creature mana and sharper item art
 
 ### SQL
 
 **Added**
-- World baseline `0017_seed_world_content.sql` (supersedes 0008): the twelve magic wands, items 19-30, with 1999 damage, durability and prices, and one enUS name/description pair per family (HB-0388).
-- `item_effects` 4-10: `mana_save_5/10/20/30/35` and `magic_damage_bonus_10/15`, all `on_cast`, min = max.
-- `spells.required_item_id` (nullable, FK `items(id)` NO ACTION, indexed): Resurrection (spell 60) requires the Resurrection Wand (item 30), and its description says so.
-- Shop 3 `gandalf_wizard_goods` on Gandalf (offering 4103): Magic Wand MS.0/10/20 and the Wizard Hat.
-- `stage/server/db/dev/player_grant_wands.sql`: a re-runnable dev grant of one of each wand.
-- World migration `0019_resurrection_wand_damage_penalty`: `item_effects` 11 `magic_damage_penalty_10` in the Resurrection Wand's second slot, with its enUS text; an ordinary boot widens the `kind` CHECK to 1..5.
-- `table_builder::retire_check()` in `src/schema/models/models.h`, so a model can retire a CHECK it changes.
-- `map_random_spawn_rules` (per-map `spawn_limit`, `respawn_delay_ms`, `min_player_distance_tiles`) and `map_random_spawn_members` (weighted creatures with `followers_min`/`followers_max`): map-bound random spawns (HB-0391).
-- `creatures.walk_ms` (NOT NULL DEFAULT 0, CHECK >= 0) and world migration `0021_creature_walk_speed`: 83 templates get their 1999 walk time per tile (MOVE frame time x 8, 240 ms rabbit to 1280 ms crops), 18 non-walkers stay 0 (HB-0394).
-- World baseline `0020_seed_world_content.sql` (supersedes 0017): Aresden and Elvine get rabbit 45 / cat 45 / giant_ant 5 / slime 5 at limit 50, single creatures; Elvfarm keeps its list as single creatures; the other 21 maps keep their lists with 1999 follower counts; Arefarm has none. The deploy needed one DEV `--allow-destructive-schema` boot.
+- `creatures.modifier_chance_percent` (INTEGER NOT NULL DEFAULT 0, CHECK 0..100): the per-type chance a spawn rolls for an entity modifier (HB-0395).
+- World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
-- The magic damage effect texts read as a signed percent: "Spells deal +N% damage." and "Spells deal -N% damage."
-- `item_effects` holds one configured effect per row (`effect_name` unique, `kind`, `trigger_type`, `value_min`/`value_max`, `cooldown_ms`); the three effects in use carry over as `small_heal`, `satiate_hunger_meat` and `satiate_hunger_bread`.
-- Effect descriptions are keyed by kind with `{value_min}`/`{value_max}` tokens; before-schema `0018_empty_item_effects_for_the_redesign.sql` empties `item_effects`, and the deploy needs one DEV `--allow-destructive-schema` boot.
-
-**Removed**
-- `items.effect_id`, `effect_value1`, `effect_value2` and `effect_type`, replaced by `items.effect_id1..effect_id4` (0 = empty, filled from slot 1).
-- `creature_spawn_members`, `creature_spawns.multi_creature` and the 24 multi-creature spawns, replaced by the map random-spawn tables (HB-0391).
+- 56 templates stay at 0: town animals, dummies, crops, fixed NPCs, guards and crusade units, which 1999 never rolled for.
+- World data migration `0023_guard_neutral_name` (release 0.2.0-alpha) renames creature 58 from "Neutral Guard" to "Guard" (`localization` `creature.guard_neutral.name` / `enUS`), so the town guards read "Aresden Guard", "Elvine Guard" and "Guard" (HB-0401).
 
 ### Server (login/world)
 
 **Fixed**
-- A respawned creature born more than 30 tiles from every player no longer stands frozen on its birth tile; it is active for `creatures.spawn_active_seconds` (60 s) whether seen or not (HB-0390).
-- A creature whose next step is due within a tick no longer sends `entity_stopped` between steps, so fast chasers no longer flash a stand pose mid-chase (HB-0394).
-- Localization binds to every item sharing an `item_name`, so all wands in a family get their name and description.
+- Spell, field and arrow numbers on a player in arrival grace now show 0 (the damage applied), not the roll.
+- `script_api.h` includes `hook_table.h`, so a script can subscribe with the author's header alone.
+- A traveler is never branded a criminal: their kills give no brand, and a stored count on a traveler is cleared at load.
+- A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
-- Item effect slots: use effects resolve through the first `on_item_use` slot; the use cooldown is keyed by effect kind.
-- Worn mana save: equipped, unbroken `mana_save` effects sum (cap 80%) and cut a spell's cost with 1999 rounding (`shared/game/caster_gear.h`); a free spell stays free.
-- Worn magic damage bonus: `magic_damage_bonus` effects multiply direct and splash spell damage, fixed when the cast resolves; fields, DoT and drain are untouched.
-- `item_effect::magic_damage_penalty` (5): a worn on_cast effect that multiplies the wearer's direct and splash spell damage by (1 - value_min/100), in the same product as the bonus (Resurrection Wand -10%).
-- `spells.required_item_id` gate at arm, release and resolve, refusing with `item_required` and no cost.
-- `spells.requires_wand` is a live hand rule (1999): a shield, a two-handed item or a non-wand weapon refuses the cast with the new `notice_code::hands_not_free` (26).
-- `item_sub_type::wand` (12), `effect_trigger::on_cast` / `on_equipped_use`, `item_effect::magic_damage_bonus` / `mana_save`, `item_effect_key`.
-- Map-bound random spawns: each map's rule spawns weighted members anywhere walkable, at least `min_player_distance_tiles` from every player, capped per map with followers counted; leaders bring `followers_min..followers_max` of their own kind beside them; never persisted, a boot fills every rule to its cap, and they follow the HB-0390 gates; `self_test_random_spawns` (HB-0391).
-- Random spawns are tethered, not leashed: they chase while the target is within `chase_distance` of them, then drop it with no leash pull or walk back, and pick wander goals around where they stand; their spawn tile is kept but unused; `self_test_random_tether` (HB-0393).
-- Fixed and random spawns share one respawn countdown and one activate-and-show step; `npc::is_persisted()` keeps random spawns and summons out of every row-writing path (HB-0391).
-- Creatures roll a once-per-instance 0..`creatures.action_jitter_ms`-1 addition to their move and attack delays, and step and swing beats round up to the first whole `creatures.action_tick_ms` (300 ms) past the beat, as 1999's NpcProcess timer did (HB-0394).
-- `self_test_creature_cadence`: jitter, tick rounding, one action per beat, troll and wyvern beats against 1999's means, the `walk_ms` default path and the no-stop-between-steps rule (HB-0394).
-- Self-tests: shared-name text, effect slots, cast gear (mana save, cap, rounding, bonus, hand rule, item gate) and gear casts on the world.
+- Script framework core in `src/server/scripts/`: six script kinds, 33 typed hook structs, per-entity hook tables with a bitmask fast path, ordered chains with stop, per-subscriber exception isolation and a 2 ms time budget.
+- Script registry with never-reused id enums per kind; boot throws on a duplicate id/name, and filter steps, cardinality and reference checks fault named scripts at boot.
+- Script host builds creature instances at spawn (summon_use honoured), item instances on inventory arrival, map and global instances at boot, and destroys them on remove; a creatures reload rebuilds only changed script sets and carries their state.
+- Entity modifiers roll at creature roll: type chance (`creatures.modifier_chance_percent`), then `accepts`, then a weighted pick of at most one.
+- `--list-script-targets` prints which creatures, items and maps each script targets, then exits.
+- Per-script settings files (`scripts/<type>_<name>.json`), written from code defaults when missing, polled every 2-4 s and applied all-or-nothing; a bad file at boot becomes `.bad` and the script runs on its defaults, a bad live save disables the script until a good one.
+- Script strings table (ids never reused while the server runs, raw text capped at 256 per script), shipped as cache resource 18 `script_strings` per locale and pushed at most once per tick ahead of any message naming a new id; `cache_service::supply_localized` for a server-supplied per-locale resource.
+- Creature subtitles: three 6-byte lines appended to `entity_appeared`, plus `entity_subtitle_changed` (0x00FE) and `script_text` (0x00FF) for notices and announcements.
+- Script state files (`scripts/metadata/<stem>.state.json`), written every `scripts.state_save_seconds` (default 60, 5-3600, live), about a second after a modifier lands on a persisted creature, and at clean shutdown, through a temp-file rename on a writer thread; persisted creatures get their modifier back at boot.
+- Self-tests `script_hook_chain`, `script_registry`, `script_modifiers`, `script_flags` and `script_files`, with Debug-only probe scripts in a reserved id range.
+- All 33 catalogue hooks fire at their points (creature, player, item, map and global) at one bitmask test of cost when nothing subscribes; creature wakes, despawns, kills and gold grants carry their cause.
+- A spell a script names is checked at script link and on a spells reload; unusable script picks (a non-prey target, a raise past the gold cap, a refused cast) are refused and counted per hook.
+- A relink that drops a creature's script clears its subtitle line, and an items reload relinks item scripts.
+- Self-tests `script_hooks_creature_life`, `_creature_decisions`, `_combat`, `_player` and `_inert_and_gaps` prove every hook's inputs, edits, stop and order, and that an inert subscriber leaves every outcome unchanged.
+- `damage_delivery` input and `health_outcome` return on both `apply_health_delta` overloads; every caller shows the applied damage (HB-0395 groundwork).
+- One creature outgoing-damage point (`creature_outgoing_damage`, `creature_strike`) and one attack-gate reach decision (`run_attack_gate`, `choose_attack`) for player and creature victims.
+- `switch_target` re-targets mid-chase keeping the leash anchor and give-up clock.
+- `end_statuses` removal funnel with `status_end_reason`; `apply_status` takes a `status_carrier`.
+- `resolve_creature_cast`: a creature pays from its own mana at base magnitude with no hit roll, under a `faction` or `everyone` target rule (invulnerable keepers never harmed), and its cast outlives its death; only self-tests call it so far.
+- Script-hook fire points in `world_runtime_hook_points.cpp` (empty in release): item arrived / departing / unequipped, gold gaining, creature rolled and spawned, map entered and left, boot done, shutdown, and a 1 Hz global tick.
+- Every bag row enters through `enlist_inventory_item` with an origin and leaves through `erase_inventory_item` or `unload_inventory` with a cause; one `unequip_item` path with a cause (requested, displaced, broken, load_fixup, removed).
+- Creature mana regen: each creature rolls its own `creatures.mana_regen_min_seconds`..`max_seconds` (5-10 s) interval at spawn and regains `mana_regen_min_percent`..`max_percent` (1-5%) of max MP per regen, only while awake, with no catch-up after sleep.
+- Self-tests: health funnel, creature damage point, attack gate, target switch, status end, arm-time cost, creature cast rule, dying caster, item fire points, spawn kinds, creature mana regen, map and global points.
+- `entity_motion_bundle` (0x0200, HB-0399): step, stop and turn for creatures and other players batch per session into u8 count + entries (u8 op, u32 object_id, i16 x/y for a step), capped at 128 entries; the open batch closes when any other message is queued, at the cap and at every 2 ms flush, so player motion still leaves at once and creature motion goes out about once per tick.
+- Self-test for the motion batch: ordering against other messages, the 128-entry cap and the flush close.
+- `creature_choose_action` gains `critical` and `reach_tiles` (HB-0401): a script's critical swing goes out as attack type 2 with `combat.critical_flat_bonus`, from the reach it chose (clamped 1 up to the larger of sight and own reach), and the chase closes to that reach; `creature_damage_outgoing` gains a `critical` input.
+- `script_world` gains `nearest_prey(guid, players|creatures|both)` and `is_player(id)`.
+- Entity scripts `guard_aresden` / `guard_elvine` / `guard_neutral` over one `guard_combat` base: every swing a critical within 4 tiles, Lightning (spell 18) past 4 from the guard's own mana with a 3 s per-guard pause, closing in when it cannot cast; settings `critical_reach_tiles`, `ranged_spell_id`, `cast_pause_ms`.
+- Behavior script `faction_enforcer`, linked to every aggressive non-monster creature that is neither invulnerable nor interactable: takes the nearest enemy, player or creature, each decision beat, switching only to a strictly nearer one; factions in `creatures_only_factions` (default neutral) hunt creatures only and, unless `creatures_only_answer_players`, do not turn on a player who strikes them.
+- Self-tests `self_test_creature_critical_reach`, `self_test_guard_scripts`, `self_test_faction_enforcer`, run with a known critical bonus so they prove it is added to every creature critical.
+- Guards attack out to `cast_max_tiles` (default 6): a critical swing at 1-4 tiles; at 5-6 a swing that carries Lightning with no blow of its own (`creature_choose_action.spell_as_swing`, an `attack_event` with `attack_delivery::spell = 2` ahead of the spell's packets); past 6, or without mana, they close in; `cast_pause_ms` defaults to 0.
+- A creature cast's `faction` rule also hits the one the caster is fighting back against (target or splash), even on its own side; innocent same-faction bystanders stay spared.
+- `entity_appeared.protection` bits: keeper (0x01, was `invulnerable`) and player-proof (0x02); the neutral guard is player-proof by rule and the shared `attack_permission_of` forbids every player path against it.
+- `entity_appeared` gains `summon_flags` (0x01 summoned) and `summoner_id` (the owner's current object id, 0 while offline); a summon owner's login and logout re-send that owner's live summons.
+- Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
-- The items cache blob carries the `item_effects` rows ahead of the items, and item rows carry four effect slots instead of the old effect fields; the spell cache row appends `required_item_id` and `requires_wand`.
-- `effect_trigger::on_use` renamed `on_item_use`.
-- A chasing creature takes one action per beat (a step holds back the next swing and a swing the next step), and the chase step uses the swing's cut and floor (HB-0394).
-- A creature's glide is the shorter of its template `walk_ms` (0 = default) and its beat, and it rests the remainder; the creatures cache row appends a `u16 walk_ms` (HB-0394).
-- Respawning runs only on maps with an entered player, anywhere on the map, and pauses on empty maps with any running countdown kept; for `creatures.boot_spawn_window_seconds` (60 s) after boot every map respawns, and creatures born then on an empty map freeze when the window closes (HB-0390).
-- `creature_activity::may_sleep` waits for a fresh spawn's window; `activate` wakes without marking a player near, and `start_awake` is the shared first-decision and regen-clock setup; new keys `creatures.spawn_active_seconds` and `creatures.boot_spawn_window_seconds`, with `self_test_map_respawn` (HB-0390).
+- `move_confirm`, `move_reject` and `server_time_response` overtake an open motion bundle.
+- Player spell mana cost is worked out once at arm and charged from that figure at resolve.
+- `resolve_spell_cast` is a player wrapper over a caster-snapshot core (`schedule_spell_cast`); `grant_experience` takes an `experience_source`; `regen_pool` takes the session and a `stat_pool`.
+- `grant_gold` takes a source and returns what it granted, and gold picked up off the ground goes through it.
+- `roll_creature` and `add_npc` take a spawn kind (resumed, boot_fresh, respawn, random, summon); the boot top-up moved into `top_up_spawn`.
+- A creature whose script has `boss_mode` never sleeps once woken; `creature_service` reads `modifier_chance_percent` (world migration 0022).
+- The status clear at world enter goes through `end_statuses` with a new `logout` reason.
 
 **Removed**
-- `world.sim_report_seconds` and the periodic sim report line (`log_sim_report`); `bin/server/worldserver.json` regenerated without the key.
-- Per-event world log narration of tested behaviour (moves, creature save cycles, chase drops), with the helpers only it read (`creature_save_cycle`, `chase_drop_reason_name`); refusals and problems still log.
+- `entity_moved` (0x0084), `entity_stopped` (0x008B) and `entity_facing_changed` (0x00B9) are no longer sent; the motion bundle carries them.
 
 ### Client
 
 **Fixed**
-- A creature's walk restarts its leg cycle at frame 0 on every step, and any entity's walk begun from rest does too (1999 bSetOwner), so a creature no longer snaps from a stand pose into mid-stride; a player's held walk keeps its continuous phase (HB-0394).
-- An arrow's impact (`char_hit_arrow`) is audible: full gain, a per-sound 15-tile reach, and the target's pain voice now follows the strike by one recoil frame instead of masking it.
+- A pushed cache resource identical to the held copy no longer rebuilds anything, and a changed one re-derives only the views that read it (HB-0395 test: a `script_strings` push cost a 13-22 ms Debug frame spike).
+- `tap_ring` is no longer journaled when the tap-marker Graphics toggle is off.
+- A remote entity's motion stop ends only a walk, so a creature swing sent in the same tick as its stop is no longer cut to the stand pose (guards swinging from range).
+- Guards play the standard heavy weapon swing (`char_attack_swing_heavy`, 1999's `C2`) on every attack; they had no `monster_sounds.json` entry.
+- Damage numbers, resist/immune words and the miss/evade word show only when the local player or one of its summons dealt or took the blow (`readout_is_local`); the evade word is no longer shown to every observer.
+- The click that aims a spell no longer becomes a hold-to-walk when the cast clears (replacing HB-0354's held-cast rule), which removed a 164-247 ms (Debug) path search toward the occupied aim tile (HB-0398).
+- The critical strike's ground light covers its whole lit stretch, from the fading front to the travelling one, as a row of soft pools (spaced at most half a radius, even brightness, round ends, 2:1 foreshortened) whose brightness follows only the fade (HB-0397).
+- An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
-- Remote creatures take their template's `walk_ms` from the creatures cache (`creature::set_walk_seconds`, after the sheet re-key), so one tile's glide and the leg cycle run at the 1999 per-creature pace; 0 keeps the 320 ms default (HB-0394).
-- Per-sound `reach_tiles` / `reach_edge_db` in `sounds.json` give one sound its own hearing range and falloff without touching the shared positional curve.
-- Item tooltips list one "<trigger>: <description>" line per filled effect slot, from the cached item_effects rows with `{value_min}`/`{value_max}` filled in.
-- Every wand's name carries " MS.<n>" from its summed on_cast mana save (even MS.0), as does any other item that saves mana, through one `item_text::display_name` used by every item surface.
-- Spell book rows that need a worn item grey out with "Item not equipped", and rows for `requires_wand` spells grey out with "Hands not free" while a shield, two-handed item or non-wand weapon is held; their tooltips state the requirement, red while unmet.
-- The `item_required` and `hands_not_free` cast refusals disarm an armed spell and return a released cast to armed.
-- Casting from peace stance requests combat stance when the server's `spell_cast_begin` for our own cast arrives (1999 `UseMagic`'s toggle moment), so a refused arm leaves the stance alone and the wind-up is undisturbed (HB-0389).
-- Item tooltip effect lines for a penalty kind (`item_text::effect_is_penalty`, today `magic_damage_penalty`) draw in the shared requirement red; every other effect line stays green.
-- Lang keys: `world.notice.hands_not_free`, `item.subtype.wand`, `item.effect.trigger.on_cast` / `on_equipped_use`, `item.name.with_mana_save`, `spell.locked.item_not_equipped` / `hands_not_free`, `spell.tooltip.required_item` / `requires_wand`.
+- Script subtitles (HB-0395): `script_strings` (cache resource 18) is fetched and refreshed as an id -> text table; creature nameplates draw up to three subtitle lines between name and faction in each line's colour or the 1999 gold (`ui_colors::subtitle_default_gold`), updated by `entity_subtitle_changed`; `script_text` shows on the server-notice line; bridge `inject_message` and subtitle fields for tests (DEF_CLAUDE_TESTING).
+- Sharp + unsharp item-icon resample (coverage sharp bilinear, then a Gaussian unsharp mask: sigma 2 px, amount 80%, threshold 2 levels), baked once per icon and size (HB-0396).
+- `segmented_control` UI-kit component (`ui_controls.h`): one bordered field of adjacent option buttons, wired into both Settings surfaces through `kind::segmented` and reported to the bridge per segment.
+- Debug-tab "Item upscaler" row (Nearest / Sharp bilinear / Sharp + unsharp / Scale2x / xBR) that rebakes the icon atlas live for the session; DEF_CLAUDE_TESTING only.
+- `pixel_art_upscaler`: xBR ships (UI AA); EPX Scale2x/Scale3x and the nearest / sharp-bilinear tap builders stay compiled out of Release.
+- Seven `data/lang.json` keys in `general.hba` for the upscaler row and its options.
+- World and UI anti-aliasing strength rows (0/10/25/50/75/100%) in Graphics > Quality on both settings surfaces, replacing the on/off checkbox; `antialiasing` true/false migrates to world 100/0, a fresh `client.json` starts UI at 50% (`aa_shaders.h`, SPIR-V + DXIL, HB-0396).
+- World AA: 0% = PIXELART and 100% = LINEAR exactly as before with no shader; 10-75% widen a smoothstep seam band from 1 output px to one texel.
+- UI AA blends an xBR enlarge of item icons and enlarged UI art over the sharp resample by strength, only along the alpha silhouette (1 source texel either side plus a 0.5-texel fade, also unsharp-masked); interior pixels stay byte-identical at every strength. The pair is baked on a background worker after a size holds 30 frames and logs its cost only past 250 ms.
+- Magnified pixel-art UI (portrait doll, character-sheet doll, equip sheet, minimap) and scaled text get a seam band that widens with magnification (full from 2x); with UI AA on, the portrait circle captures at output resolution and its rim is cut per output pixel.
+- The client applies `entity_motion_bundle` (0x0200) entry by entry in order, each step, stop or turn exactly as the message it replaces, keeping the per-entity journal events; during a warp fade-out a bundle's steps and stops are re-packed in order and buffered for replay, while its turns apply at once; a malformed bundle is dropped and only the first is logged (HB-0399).
+- `entity_motion_bundle` and `ranged_impact` names in the packet journal.
+- `attack_delivery::spell` swings play the attacker's attack animation and swing sound only, with no number, miss word, crackle, impact or pain sound, or flinch; `entity_appeared.protection` (keeper, player-proof) and `summon_flags` / `summoner_id` are read onto the entity and journalled; the cursor treats a player-proof creature as not attackable through `attack_permission_of`.
+- Tap marker (`tap_marker.{h,cpp}`, HB-0400): a walk click shows a flat 2:1 white ring on the ground that eases out from a dot to half a tile with an inward glow over 350 ms and fades; its 21 frames are baked once at exact size and drawn 1:1 additively after the lighting pass (so it glows at night), depth-masked so sprites cover it; Graphics toggle `tap_marker` (default on) on both settings surfaces.
+- Debug-tab "Pathfinder" row (A* shipped / A* flat / Jump point) and "Path reach check" toggle (HB-0398), inside `DEF_CLAUDE_TESTING`; release builds keep the shipped A*.
+- Shared `path_candidates` (Jump Point Search, reachability pre-check with occupied/unreachable retarget, timed planner, fixture I/O, bench runner), gated on `DEF_CLAUDE_TESTING || HB_PATH_BENCH`.
+- Per-request path stats: a fourth performance-overlay line, `hb_get_state.path` (picks, region build ms, last 16 requests) and the `state.player/path_planned` journal event.
+- Bridge command `path_bench {fixture?, repeats?}` with MCP tool `hb_path_bench` and CLI flow `hb_flow.py path-bench`; MCP tool `hb_inject` wrapping the `inject_message` bridge command, including a `raw {id, payload}` form that feeds any message id and hex bytes through the real network pump.
+- The pre-check keeps its regions in `chunk_regions` (32x32 chunks joined across borders): built once at map load, a teleport or footprint change relabels one chunk (path_bench: 0.03-0.07 ms Release, 0.5-0.8 ms Debug per change, every checkpoint equal to a whole flood); `hb_get_state.path.region_update_ms`.
+- Jump Point Search stops at a scanned-tile budget (8 tiles per node of the A* budget).
 
 **Changed**
-- The bow's draw sound plays as the shot starts; the arrow-flight sound starts the first frame the arrow is within its steep per-sound reach of the listener (at the release for your own shots, mid-flight for incoming ones), travels with the arrow, grows or fades with its distance and fades out quickly when the arrow lands; `sound_manager::within_reach` shares the one-shot cull's rule.
-- `sounds.hba` lets `char_attack_bow` overlap 3 deep, so held shots no longer drop every third draw.
-- Sharp-resample and font-atlas bake costs log only past named thresholds (100 ms / 32 MB per burst; 33 ms / 4 MiB per atlas); routine bakes are silent.
-- The spell book's mana cost shows the cost after worn, unbroken gear's mana save, by the shared `caster_gear.h` rule the server charges.
-- The items cache is read as one item_effects + items snapshot; trigger labels are On Item Use / On Cast / On Equipped Use (`item.effect.trigger.on_use` renamed `on_item_use`), and `world.notice.item_required` reads "to do that" so it covers spells.
+- Dialog item icons (inventory, shop, character sheet, drag, portrait) enlarge with Sharp + unsharp instead of Catmull-Rom; reductions keep Lanczos.
+- `sprite_collection::load_pixel_art_group` takes the enlarge filter and the slots that use the sharp path.
+- Arrows in flight cast a projected silhouette shadow at their ground point, offset by height along the sun, moon or a lamp and turned along the shadow's track, like players and trees; an unlit airborne spell layer gets a soft round contact shadow that widens and fades with height (no current spell triggers it).
+- `critical_static.json` (in `general.hba`): `light.position` retired, `light.radius` / `light.radius_y` replaced by one `light.half_width` (default 28, 4-480); the pool-growth-with-height math is one helper in `light_source.h` shared by `effect_player` and `critical_static`.
+- The depth-aware light shader and its 64-state pool are built when the depth stamp is created (map entry or resize), and the six damage-number font atlases at world entry (~19 ms Debug), instead of on first use.
+- A lifted light source's ground pool grows with the lift, in share (0.35 up to 1.65 at 128 px) and reach (+0.35 px per px, capped at +128 px); Blizzard shards, Ice Strike bursts, falling Meteor Strike and every glowing bolt now light the ground beneath them.
+- The dropdown field box became the shared `draw_field_box` kit helper; `form_field_border(_hot)`, `form_option_hover` and `segment_selected_fill` moved into `ui_colors.h`.
+- `octile_distance` moved from a file-local helper in `pathfinding.cpp` into `pathfinding.h`; the release `issue_move_to` uses it (same arithmetic).
+- The `send_facing_change` and face_cursor comments now say the server echoes a turn to observers only and a refused turn is silent.
+- `content_cache` stamps each resource with `generation_of`; footprints, the spell book, the status audit, subtitle plates and the NPC dialogue bar wait only on what they read.
 
 **Removed**
-- Per-event and per-asset client log narration, plus the per-bake font/icon/emoji, teleport-smoke field and sprite-collection memory lines and the counters only they read; the journal still carries the events.
-- `shop_dialog`'s `item_display_name`, superseded by `item_text::display_name`.
+- The client handlers and packet-journal names for `entity_moved` (0x0084), `entity_stopped` (0x008B) and `entity_facing_changed` (0x00B9).
+- Routine log lines "cache: applied pushed update", "npc dialogue parsed" and "status keys audited"; `content_cache::generation()`.
 
 ### Project
 
-**Added**
-- `db_schemas.ps1` `Remove-StaleLiveCopies`: every verify script's stale sweep now also drops a live schema's destructive-boot `__pd_` copy older than 48 h, with a pure self-test of the selection; CLAUDE.md records the rule.
-
 **Changed**
-- CLAUDE.md and `coding_standards/ui-kit.md` sect. 14: runtime bakes report only past a named cost threshold, and log lines narrating tested behaviour are deleted rather than filtered.
-- Docs drop the retired sim report (`server-tuning.md`, `worldserver_config_audit.md`, `database_reliance_survey.md`, `creature-movement-fixes.md`); the bridge driver no longer waits on the deleted `move ok:` line; `environment.md` names the 0017 baseline.
-- `bin/server/worldserver.json` regenerated with `creatures.action_jitter_ms` and `creatures.action_tick_ms`; plan `.claude/design/plans/creature_scripting.md` (HB-0395, awaiting approval).
-- Tickets HB-0379 to HB-0388 filed (doc sweep, Arrow Protection token, hook install, unspawned creatures, creature crits, bridge gaps, bow draw order, fonts on demand, wands).
+- Releases for dev-12: client 0.4.0-alpha, server 0.3.0-alpha, sql 0.2.0-alpha.
+- `dev` is the default branch (origin/HEAD set to it; CLAUDE.md and `team_workflow.md` updated); PRs target it.
+- `bin/server/worldserver.json` regenerated with the four `creatures.mana_regen_*` keys and `scripts.state_save_seconds`.
+- `bin/server/scripts/` (script settings and state files) is gitignored.
+- `coding_standards/ui-kit.md` sect. 14 documents `segmented_control` and `kind::segmented`.
+- `path_bench.exe` tools project (HB-0398): replays path fixtures or `.map` files in Debug and Release and prints the candidate table, the correctness check, the map-load region build and the per-change update cost.
+- `world_boot_verify.ps1` fails when either server logs an `hb_schema mismatch` (a stale login exe passed it on 2026-10-07).
+- Every project's `.vcxproj.filters` gives each sub-family (2+ units sharing a folder or purpose) its own sub-filter, with no single-unit or duplicate-purpose filter; only `main.cpp` and the application class (`app`, `helbreath_game`) stay at the root (client 43 filters, server 24, shared 15; `coding_standards/project-organization.md` sect. 16).
+- `hook_catalogue.md` lists `creature_choose_action`'s `critical`, `reach_tiles` and `spell_as_swing` and `creature_damage_outgoing`'s `critical` input.
 
-Summary: Magic wands with configurable item effect slots, mana save, a magic damage bonus and spell gates arrive alongside bow sounds with per-sound reach and a far quieter log on client and server. (2026-10-07)
+**Removed**
+- `shared/game/amphis.h`, an empty `creature` subclass, and its `make_entity` special case.
+- Plan `.claude/design/plans/creature_scripting.md` with `hook_catalogue.md` and `script_examples.md` (HB-0395, approved).
+
+Summary: Phase 1 wave 1 of the script hook system gives every future hook a single fire point across combat, spells, statuses, items, gold, spawns, maps and the world loop, adds creature mana regen and creature casting, seeds the modifier chance column, and dialog item icons switch to a sharp-bilinear plus unsharp-mask resample with a reusable segmented control. (2026-10-07)

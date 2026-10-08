@@ -59,6 +59,9 @@ namespace hb::shared::game
 		// Never damaged (shop/quest keepers) but still targetable and solid; streamed for the friendly cursor
 		bool is_invulnerable() const { return m_invulnerable; }
 		void set_invulnerable(bool value) { m_invulnerable = value; }
+		// No PLAYER may damage it (the neutral guard, HB-0401); creatures still may. Streamed for the cursor.
+		bool is_player_proof() const { return m_player_proof; }
+		void set_player_proof(bool value) { m_player_proof = value; }
 
 		appearance& look() { return m_appearance; }
 		const appearance& look() const { return m_appearance; }
@@ -237,6 +240,7 @@ namespace hb::shared::game
 		std::uint16_t m_display_id = 0; // entity_registry handle (0 = not a registry entity, e.g. a player)
 		faction m_faction = faction::traveler; // team; creatures set theirs from the template, players from the row
 		bool m_invulnerable = false;           // keepers: never damaged (still targetable/solid)
+		bool m_player_proof = false;           // never damaged by a player; creatures still may
 		appearance m_appearance{};
 		std::uint8_t m_direction = static_cast<std::uint8_t>(direction::south); // face the camera by default
 		std::int16_t m_tile_x = 0;

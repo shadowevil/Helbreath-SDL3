@@ -26,14 +26,17 @@ namespace hb::client
 		{
 			if (!m_female_loaded)
 			{
-				static_cast<void>(m_doll_female.load_group(ctx.target, ctx.archives, doll_group_female));
+				static_cast<void>(m_doll_female.load_group(ctx.target, ctx.archives, doll_group_female, doll_first_slot,
+				                                           false, sprite_collection::native_render_density,
+				                                           ui_smoothing::allowed));
 				m_female_loaded = true;
 			}
 			return m_doll_female;
 		}
 		if (!m_male_loaded)
 		{
-			static_cast<void>(m_doll_male.load_group(ctx.target, ctx.archives, doll_group_male));
+			static_cast<void>(m_doll_male.load_group(ctx.target, ctx.archives, doll_group_male, doll_first_slot, false,
+			                                         sprite_collection::native_render_density, ui_smoothing::allowed));
 			m_male_loaded = true;
 		}
 		return m_doll_male;

@@ -189,6 +189,7 @@ namespace hb::client
 		static constexpr int layer_undrawn = layer_chest_armor; // an accessory with no doll overlay: the order is moot
 
 		// the doll's sprite_collection slots, and the sex code that picks the female doll
+		static constexpr std::size_t doll_first_slot = 0;
 		static constexpr std::size_t doll_body = 0;
 		static constexpr std::size_t doll_underwear = 1;
 		static constexpr std::size_t doll_hair = 2;

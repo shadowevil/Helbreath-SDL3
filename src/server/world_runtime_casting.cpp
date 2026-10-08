@@ -272,8 +272,22 @@ namespace hb::server
 			return;
 		}
 
-		// 5. mana, less the worn mana save: checked here, spent at resolution.
-		if (session.current_mp < cast_mana_cost(session, *spell))
+		// 5. mana, less the worn mana save, then player_spell_cost: worked out once, here (HB-0395), and charged at
+		//    resolution; never below 0.
+		const int base_cost = cast_mana_cost(session, *spell);
+		int mana_cost = base_cost;
+		static_cast<void>(fire_player_hook<scripts::player_spell_cost>(
+			session, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::player_spell_cost{.context = context,
+				                                  .player_id = session.entity.id(),
+				                                  .spell_id = spell->id,
+				                                  .base_cost = base_cost,
+				                                  .mana_cost = mana_cost};
+			}));
+		mana_cost = std::max(0, mana_cost);
+		if (session.current_mp < mana_cost)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
 			return;
@@ -283,6 +297,7 @@ namespace hb::server
 		session.cast_armed = true;
 		session.cast_released = false;
 		session.cast_spell_id = spell->id;
+		session.cast_mana_cost = mana_cost;
 		session.cast_target_id = 0; // no aim yet - it arrives on spell_release_request
 		session.cast_tile_x = session.entity.tile_x();
 		session.cast_tile_y = session.entity.tile_y();
@@ -295,7 +310,7 @@ namespace hb::server
 
 		// The wind-up breaks a concealment (user, 2026-09-08; see decisions/world-self-test.md): after the aimless
 		// gates, before spell_cast_begin, so an enemy is shown the caster before the rune circle.
-		if (break_statuses_on_cast(session.statuses))
+		if (break_statuses_on_cast(carrier_of(session), session.statuses))
 		{
 			log::debug("statuses: player {} broke a status by winding up '{}'", session.entity.id(),
 			           spell->spell_name);
@@ -743,6 +758,7 @@ namespace hb::server
 		session.cast_spell_id = 0;
 		session.cast_target_id = 0;
 		session.cast_id = 0;
+		session.cast_mana_cost = 0;
 		// Any cancel, by any route, starts the post-action move hold (HB-0354).
 		hold_movement_after(session, now);
 		return true;
@@ -834,15 +850,20 @@ namespace hb::server
 				{
 					break; // sorted by offset, so the first one that is not due ends the drain
 				}
-				// The caster is found by id per beat, never held: dead or warped, the beats land on the cast's map;
-				// gone, the rest is abandoned, since a null caster cannot be branded for a kill.
-				client_session* caster = find_session(pending.caster_id);
-				if (caster == nullptr)
+				// A player caster is found by id per beat, never held: dead or warped, the beats land on the cast's
+				// map; gone, the rest is abandoned, since a null caster cannot be branded for a kill. A creature's
+				// cast has no session and lands whatever befalls its caster (a death blast, HB-0395).
+				client_session* caster = nullptr;
+				if (pending.kind == caster_kind::player)
 				{
-					pending.abandoned = true;
-					break;
+					caster = find_session(pending.caster_id);
+					if (caster == nullptr)
+					{
+						pending.abandoned = true;
+						break;
+					}
 				}
-				apply_spell_beat(pending, application, *caster, now);
+				apply_spell_beat(pending, application, caster, now);
 				++pending.next;
 			}
 		}

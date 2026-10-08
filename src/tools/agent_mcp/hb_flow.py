@@ -235,6 +235,13 @@ def run_walk_to(args):
 		return world.walk_to(sess, (args.x, args.y), arrive=not args.no_arrive)
 
 
+def run_path_bench(args):
+	if args.fixture:
+		common.require_scratch_path(args.fixture, "--fixture")
+	with _session(args) as sess:
+		return sess.path_bench(fixture=args.fixture, repeats=args.repeats)
+
+
 def run_time_entry(args):
 	click = None
 	if args.click_x is not None and args.click_y is not None:
@@ -299,6 +306,9 @@ def build_parser():
 		add(name, handler, text, bridge_port=False).add_argument("--file", required=True, type=repo_path)
 
 	add("state", run_state, "get_state")
+	sub = add("path-bench", run_path_bench, "time the click-to-move pathfinder candidates on the live map (HB-0398)")
+	sub.add_argument("--fixture", type=repo_path, help="also save the timed map here (under working/), for path_bench.exe")
+	sub.add_argument("--repeats", type=int, help="timed runs per row (client default 3, max 20)")
 	add("widgets", run_widgets, "the widgets on screen")
 	sub = add("wait-screen", run_wait_screen, "wait for a screen id (settled)")
 	sub.add_argument("--screen", required=True)

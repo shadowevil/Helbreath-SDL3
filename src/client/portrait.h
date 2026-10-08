@@ -38,6 +38,7 @@ namespace hb::client
 		static constexpr std::size_t underwear_layer = 1;
 		static constexpr std::size_t hair_layer = 2;
 
+		static constexpr std::size_t doll_first_slot = 0; // the layers fill the collection from its first slot
 		static constexpr std::string_view doll_group_male = "sprites/equip_doll_male";
 		static constexpr std::string_view doll_group_female = "sprites/equip_doll_female";
 

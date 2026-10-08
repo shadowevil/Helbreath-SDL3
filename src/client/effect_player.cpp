@@ -3,7 +3,7 @@
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "asset_archives.h"
 #include "camera.h"
-#include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
+#include "light_source.h" // light_ground_iso_ratio + the lifted-pool rule a ground pool follows
 #include "client_config.h"
 #include "renderer.h"
 
@@ -631,7 +631,7 @@ namespace hb::client
 		// THE GLOW: the weight map drawn at growing size about its centre, weights 1/(k+1) normalised to
 		// spill_total; growth is foreshortened 2:1 on the ground, circular for an airborne source.
 		const double base_height = resolved.height > 0.0 ? resolved.height : art.light.height_pixels;
-		const double airborne = std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
+		const double airborne = lifted_pool_airborne(base_height);
 		const auto vertical_rate =
 			static_cast<float>(light_ground_iso_ratio + (1.0 - light_ground_iso_ratio) * airborne);
 		double weight_total = 0.0;
@@ -724,16 +724,17 @@ namespace hb::client
 		out.height = base_height + elevation;
 		out.depth_tile_y = static_cast<int>(std::floor(world_y / hb::shared::game::tile_pixels));
 		out.depth_tile_x = static_cast<int>(std::floor(world_x / hb::shared::game::tile_pixels));
+		// THE POOL IS A SOFT UNDERLAY for AIRBORNE art only: art on the floor already lights it, so the share
+		// fades out with the height - the art's own plus the layer's lift, which is where the art is drawn.
+		const double lift = std::max(0.0, elevation);
+		const double airborne = lifted_pool_airborne(base_height + lift);
+		// A lifted source's pool grows in share and reach with the lift (HB-0397); an unlifted one is unchanged.
+		const double pool_share = lifted_pool_share(lift);
 		out.shape = light_shape::radial;
-		out.radius = derived.radius_pixels;
+		out.radius = derived.radius_pixels + lifted_pool_reach(lift);
 		out.radius_y = out.radius * light_ground_iso_ratio; // it lies on the ground like any other pool
 		out.tint = resolved.tint.value_or(derived.tint);
-		// THE POOL IS A SOFT UNDERLAY for AIRBORNE art only: art on the floor already lights it, so the share
-		// fades out with the derived height.
-		const double airborne =
-			std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
-		out.intensity =
-			static_cast<float>(level * resolved.gain * effect_pool_underlay_share * airborne);
+		out.intensity = static_cast<float>(level * resolved.gain * pool_share * airborne);
 		out.hard_edged = false;
 		out.produces_shadows = resolved.produces_shadows;
 		// no visible source: the effect is drawn additively and already is the flare

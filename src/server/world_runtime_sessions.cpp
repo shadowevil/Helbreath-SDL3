@@ -162,8 +162,15 @@ namespace hb::server
 		session.entity.set_faction(player_faction);
 		session.entity.set_engagement(
 			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
-		// A count, never a flag (was is_criminal until the standards wave).
-		session.entity.set_criminal_count(static_cast<int>(row.criminal_count));
+		// A count, never a flag (was is_criminal until the standards wave). A traveler is never a criminal (user,
+		// 2026-10-07): a stored count on one is dropped, said once, and saved as 0 with the character.
+		const bool traveler = player_faction == hb::shared::game::faction::traveler;
+		if (traveler && row.criminal_count > 0)
+		{
+			log::warning("character {} is a traveler with criminal count {} - a traveler cannot be a criminal, cleared",
+			             claimed->character_id, row.criminal_count);
+		}
+		session.entity.set_criminal_count(traveler ? 0 : static_cast<int>(row.criminal_count));
 		session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
 		m_held.raise(stats);
 		session.unspent_stat_points = unspent_points;
@@ -242,29 +249,36 @@ namespace hb::server
 			durability = std::clamp(durability, 0, def->max_durability);
 			item.current_durability = static_cast<std::uint16_t>(durability);
 			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
-			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
-			// repaired here on load rather than refused by every reader.
-			if (item.location == location_equipped && item.max_durability > 0 && item.current_durability == 0)
-			{
-				item.location = location_inventory;
-				fixups.ops.push_back(item_row_update(
-					item.guid,
-					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
-				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
-				          "load (a broken item is never worn)",
-				          claimed->character_id, item.guid);
-			}
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
 				session.item_usage_counts[item.guid] = usage_count;
 			}
-			session.inventory.push_back(item);
+			enlist_inventory_item(session, item, item_origin::loaded);
+			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
+			// repaired here on load rather than refused by every reader.
+			hb::shared::net::inventory_item& loaded = session.inventory.back();
+			if (loaded.location == location_equipped && loaded.max_durability > 0 && loaded.current_durability == 0)
+			{
+				unequip_item(session, loaded, unequip_cause::load_fixup);
+				fixups.ops.push_back(item_row_update(
+					loaded.guid,
+					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
+				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
+				          "load (a broken item is never worn)",
+				          claimed->character_id, loaded.guid);
+			}
 		}
 		session.buyback_pool = std::move(preloaded.buyback);
 
-		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
-		session.statuses.clear();
+		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999 - through
+		// the one removal funnel, as the logout they belong to (HB-0395).
+		static_cast<void>(end_statuses(carrier_of(session), session.statuses, status_end_reason::logout,
+		                               [](std::vector<active_status>& list)
+		                               {
+			                               list.clear();
+			                               return true;
+		                               }));
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
@@ -444,11 +458,18 @@ namespace hb::server
 			{
 				if (client->entered)
 				{
+					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
 					save_player(*client);    // persist the final position before the session is gone
 					announce_leave(*client); // tell nearby clients this entity is gone
+					unload_inventory(*client); // after the save, which reads the bag
 				}
+				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held
 				sync_tile(*client);
+				if (was_entered)
+				{
+					resend_summons_of(client->character_id); // their summons now name no owner (HB-0401)
+				}
 				client->conn.close();
 				client = m_clients.erase(client);
 				log::info("client session closed ({} session(s))", m_clients.size());
@@ -608,7 +629,7 @@ namespace hb::server
 			std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
 				.count());
 		response.client_token = request.client_token;
-		session.conn.queue_message(response.serialize());
+		session.conn.queue_overtaking(response.serialize()); // a clock reply names no entity (HB-0399)
 	}
 
 	bool world_runtime::admit_to_world(client_session& session, const hb::shared::net::message& incoming)
@@ -626,8 +647,11 @@ namespace hb::server
 			return false;
 		}
 		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
+		// Before its own stream: those already watching its summons learn the new id; it learns them fresh (HB-0401).
+		resend_summons_of(session.character_id);
 		announce_enter(session); // exchange appearances with everyone already in range
 		send_entry_snapshot(session);
+		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;
 	}
 

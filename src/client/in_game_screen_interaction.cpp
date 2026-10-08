@@ -18,7 +18,9 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -672,9 +674,9 @@ namespace hb::client
 		// The damage number appears at the strike's impact, and only when the local player dealt or took it; the
 		// impact is still queued for others, since the same queue plays the flinch.
 		const double swing_duration = attacker != nullptr ? attacker->action_duration(attacker->action()) : 0.0;
+		const bool local_is_involved = readout_is_local(event.attacker_id, event.target_id);
 		if (event.hit == hb::shared::net::attack_hit_landed && event.damage > 0 && target != nullptr)
 		{
-			const bool local_is_involved = event.attacker_id == m_player.id() || event.target_id == m_player.id();
 			m_pending_impacts.push_back(
 				{event.target_id, event.damage, attack_impact_fraction * swing_duration, local_is_involved});
 		}
@@ -684,7 +686,7 @@ namespace hb::client
 			pending_impact impact;
 			impact.target_id = event.target_id;
 			impact.remaining_seconds = attack_impact_fraction * swing_duration;
-			mark_evaded(impact, evade_source::melee);
+			mark_evaded(impact, evade_source::melee, local_is_involved);
 			m_pending_impacts.push_back(impact);
 		}
 		// HB-0365: a critical swing crackles along its path from the same impact, whatever it did
@@ -953,6 +955,7 @@ namespace hb::client
 	void in_game_screen::show_arrow_hit(std::uint32_t attacker_id, std::uint32_t target_id, std::uint8_t hit,
 	                                    std::int32_t damage, bool killed)
 	{
+		const bool local_is_involved = readout_is_local(attacker_id, target_id);
 		if (const game::entity* target = world_entity_of(target_id); target != nullptr)
 		{
 			if (hit == hb::shared::net::attack_hit_landed)
@@ -961,7 +964,6 @@ namespace hb::client
 				{
 					// the arrow's own strike now; the pain voice follows the flinch a frame later (pending_impact)
 					play_sound_at(*target, sound_bindings::weapon_hit(sound_bindings::weapon_class::bow));
-					const bool local_is_involved = attacker_id == m_player.id() || target_id == m_player.id();
 					pending_impact impact{target_id, damage, 0.0, local_is_involved};
 					impact.voice_after_flinch = true;
 					m_pending_impacts.push_back(std::move(impact));
@@ -976,7 +978,7 @@ namespace hb::client
 			{
 				pending_impact impact;
 				impact.target_id = target_id;
-				mark_evaded(impact, evade_source::melee);
+				mark_evaded(impact, evade_source::melee, local_is_involved);
 				m_pending_impacts.push_back(impact);
 			}
 		}
@@ -986,14 +988,19 @@ namespace hb::client
 		}
 	}
 
-	void in_game_screen::draw_arrow_shot(renderer& target, const arrow_shot& shot)
+	bool in_game_screen::ensure_arrow_sprite()
 	{
 		if (!m_arrow_sprite_tried)
 		{
 			m_arrow_sprite_tried = true; // one attempt: a missing sheet logs once, then arrows fly unseen
 			load_arrow_sprite();
 		}
-		if (m_arrow_sprite == nullptr || shot.flight_seconds <= 0.0)
+		return m_arrow_sprite != nullptr;
+	}
+
+	void in_game_screen::draw_arrow_shot(renderer& target, const arrow_shot& shot)
+	{
+		if (!ensure_arrow_sprite() || shot.flight_seconds <= 0.0)
 		{
 			return;
 		}
@@ -1002,6 +1009,54 @@ namespace hb::client
 		static_cast<void>(m_arrow_sprite->draw_resized_rotated(target, 0, m_camera.to_screen_x(air.x),
 		                                                       m_camera.to_screen_y(air.y), arrow_drawn_length_pixels,
 		                                                       m_arrow_drawn_height, shot.angle_degrees));
+	}
+
+	void in_game_screen::draw_arrow_shadow(renderer& target, const arrow_shot& shot,
+	                                       const shadow_projection& projection)
+	{
+		if (projection.strength <= 0.0f || shot.flight_seconds <= 0.0 || !ensure_arrow_sprite()
+		    || m_arrow_shadow_sheet == nullptr)
+		{
+			return;
+		}
+		// a lift is screen-up (negative); the projection is per unit of height ABOVE the ground
+		const auto shadow_of = [&projection](const world_point& ground, double lift)
+		{
+			const double height = -lift;
+			return world_point{ground.x + height * projection.x_per_height,
+			                   ground.y + height * projection.y_per_height};
+		};
+		const arrow_point now = arrow_position(shot);
+		const world_point centre = shadow_of(now.ground, now.air.y - now.ground.y);
+		// the shadow runs along its OWN track (the ground path plus the falling height), not the arrow's screen angle
+		const world_point track_from = shadow_of(shot.from_ground, shot.from_lift);
+		const world_point track_to = shadow_of(shot.to_ground, shot.to_lift);
+		const double track_x = track_to.x - track_from.x;
+		const double track_y = track_to.y - track_from.y;
+		const double angle = (track_x != 0.0 || track_y != 0.0) ? std::atan2(track_y, track_x)
+		                                                        : shot.angle_degrees / degrees_per_radian;
+		const double cos_a = std::cos(angle);
+		const double sin_a = std::sin(angle);
+		const double half_length = arrow_drawn_length_pixels / 2.0;
+		const double half_height = m_arrow_drawn_height / 2.0;
+		const std::array<double, quad_corner_count> local_x{-half_length, half_length, half_length, -half_length};
+		const std::array<double, quad_corner_count> local_y{-half_height, -half_height, half_height, half_height};
+		const double screen_x = m_camera.to_screen_x(centre.x);
+		const double screen_y = m_camera.to_screen_y(centre.y);
+		quad_corners xs{};
+		quad_corners ys{};
+		for (std::size_t c = 0; c < quad_corner_count; ++c)
+		{
+			xs[c] = static_cast<float>(screen_x + local_x[c] * cos_a - local_y[c] * sin_a);
+			ys[c] = static_cast<float>(screen_y + local_x[c] * sin_a + local_y[c] * cos_a);
+		}
+		// black at shadow darkness x projection strength, exactly as a raised effect's silhouette
+		const auto alpha = static_cast<std::uint8_t>(std::lround(
+			std::clamp(projection.strength, 0.0f, 1.0f) * shadow_darkness * static_cast<float>(channel_max)));
+		const hb::shared::sprite_sheet::sprite_frame frame = m_arrow_sprite->get_frame(0);
+		// scale-ok: a shadow silhouette sampled NEAREST from the dense sheet, the arrow's own turn filter
+		target.draw_quad(*m_arrow_shadow_sheet, rect{frame.x, frame.y, frame.width, frame.height}, xs, ys,
+		                 color{0, 0, 0, alpha});
 	}
 
 	in_game_screen::arrow_point in_game_screen::arrow_position(const arrow_shot& shot)
@@ -1026,6 +1081,8 @@ namespace hb::client
 		}
 		std::unique_ptr<texture> sheet =
 			m_context.target.create_texture(source.rgba.data(), source.width, source.height, false);
+		// NEAREST, like the arrow's own turn: the shadow quad samples the dense sheet directly
+		m_arrow_shadow_sheet = m_context.target.create_texture(source.rgba.data(), source.width, source.height, false);
 		m_arrow_sprite =
 			std::make_unique<sprite>(std::string(arrow_sprite_path), std::move(sheet), std::move(source.frames));
 		m_arrow_sprite->enable_sharp(std::move(source.rgba), source.width, source.height, m_context.resampler);

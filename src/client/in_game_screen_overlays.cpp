@@ -9,6 +9,7 @@
 #include "renderer.h"
 #include "sprite.h"
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
+#include "ui_effects.h" // ease_out_cubic - the damage number's climb
 
 #include "shared/game/entity_registry.h"
 #include "shared/game/relationship.h"
@@ -83,12 +84,6 @@ namespace hb::client
 		constexpr double c3 = c1 + 1.0;
 		const double u = t - 1.0;
 		return 1.0 + c3 * u * u * u + c1 * u * u;
-	}
-
-	double in_game_screen::ease_out_cubic(double t)
-	{
-		const double u = 1.0 - t;
-		return 1.0 - u * u * u;
 	}
 
 	double in_game_screen::damage_number_rise_at(double age)
@@ -234,7 +229,8 @@ namespace hb::client
 
 		// The frame's pick: only its name is shown, for players and corpses too.
 
-		// The hovered entity's nameplate below it: line 1 the name (red for a criminal), line 2 the faction.
+		// The hovered entity's nameplate below it: the name (red for a criminal), a creature's script subtitle lines,
+		// then the faction.
 		font& label_font = m_context.font_regular;
 		if (m_hovered_creature_id != 0)
 		{
@@ -264,11 +260,10 @@ namespace hb::client
 					entity_overlay_anchor(subject, extra_seconds, center_x, foot_y);
 					const float top_y = foot_y + static_cast<float>(creature_name_gap_pixels) * world_scale;
 
-					// a centered, shadowed line helper
-					const auto draw_line = [&](const std::string& text, float y, color tint)
+					// a centered, shadowed line helper; `width` is the line's logical measure at this plate font
+					const auto draw_line = [&](const std::string& text, int width, float y, color tint)
 					{
-						const float x =
-							center_x - static_cast<float>(plate_font.measure_text(text)) * plate_scale / 2.0f;
+						const float x = center_x - static_cast<float>(width) * plate_scale / 2.0f;
 						plate_font.draw_text_scaled(target, text, x + 1.0f, y + 1.0f, plate_scale,
 						                            creature_name_shadow);
 						plate_font.draw_text_scaled(target, text, x, y, plate_scale, tint);
@@ -280,14 +275,26 @@ namespace hb::client
 
 					// line 1: the name - white, or red for a flagged criminal player
 					const bool is_criminal = subject_is_player && displayed.criminal_count > 0;
-					draw_line(name, top_y, is_criminal ? name_line_criminal : name_line_color);
+					draw_line(name, plate_font.measure_text(name), top_y,
+					          is_criminal ? name_line_criminal : name_line_color);
 
-					// Line 2, the allegiance: under `disguises_factions` 1999's grey "(Unknown)" (Game.cpp:29124),
+					// The script subtitle lines (HB-0395), slot order, each in its own colour; measured once per text
+					// or scale change, so only the draw runs per frame.
+					subtitle_plate& subtitles = subtitle_plate_of(found->second);
+					measure_subtitle_plate(subtitles, plate_font, plate_scale);
+					float faction_y = top_y + scaled_line;
+					for (const subtitle_plate_line& line : subtitles.lines)
+					{
+						draw_line(line.text, line.width, faction_y, line.tint);
+						faction_y += scaled_line;
+					}
+
+					// The last line, the allegiance: under `disguises_factions` 1999's grey "(Unknown)" (Game.cpp:29124),
 					// which is the whole of Confusion. The text comes from one helper; only the colour is decided here.
 					const std::string allegiance = plate_allegiance_of(subject, subject_is_player);
 					if (illusion_disguises_factions())
 					{
-						draw_line(allegiance, top_y + scaled_line, name_color_unknown);
+						draw_line(allegiance, plate_font.measure_text(allegiance), faction_y, name_color_unknown);
 					}
 					else
 					{
@@ -299,7 +306,7 @@ namespace hb::client
 						const color faction_color = rel == game::relationship::enemy      ? name_color_enemy
 						                            : rel == game::relationship::friendly ? name_color_friendly
 						                                                                  : name_color_neutral;
-						draw_line(allegiance, top_y + scaled_line, faction_color);
+						draw_line(allegiance, plate_font.measure_text(allegiance), faction_y, faction_color);
 					}
 				}
 			}
@@ -379,6 +386,22 @@ namespace hb::client
 			const color shadow{0, 0, 0, static_cast<std::uint8_t>(alpha / 2)};
 			draw_font.draw_text_scaled(target, text, draw_x + 1.0f, draw_y + 1.0f, draw_scale, shadow);
 			draw_font.draw_text_scaled(target, text, draw_x, draw_y, draw_scale, fill);
+		}
+	}
+
+	void in_game_screen::prewarm_damage_number_fonts()
+	{
+		// one amount per tier, each direct and splash: the same style and atlas lookup the draw makes
+		const float world_scale = world_text_scale();
+		for (const int amount : {damage_number_medium_threshold - 1, damage_number_medium_threshold,
+		                         damage_number_big_threshold})
+		{
+			for (const bool splash : {false, true})
+			{
+				const readout_style style = damage_number_style(amount, false, splash);
+				static_cast<void>(m_context.fonts.at(style.face, style.base->get_pixel_height(),
+				                                     static_cast<float>(style.scale) * world_scale));
+			}
 		}
 	}
 
@@ -664,6 +687,62 @@ namespace hb::client
 			return {};
 		}
 		return m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name, internal);
+	}
+
+	color in_game_screen::subtitle_tint_of(const hb::shared::net::subtitle_line& line)
+	{
+		if (line.has_colour == 0)
+		{
+			return ui_colors::subtitle_default_gold;
+		}
+		return color{line.r, line.g, line.b, ui_colors::subtitle_default_gold.a};
+	}
+
+	subtitle_plate& in_game_screen::subtitle_plate_of(const remote_entity& remote) const
+	{
+		subtitle_plate& plate = remote.subtitle_view;
+		// the plate reads the script strings alone, so only their push re-resolves it (HB-0395)
+		const std::uint64_t generation =
+			m_context.content.generation_of({hb::shared::net::cache_resource::script_strings});
+		if (!plate.stale && plate.content_generation == generation)
+		{
+			return plate;
+		}
+		plate.lines.clear();
+		for (std::size_t slot = 0; slot < remote.subtitles.size(); ++slot)
+		{
+			const hb::shared::net::subtitle_line& line = remote.subtitles[slot];
+			// id 0 is no line; an id the cache lacks draws nothing (the server pushes the string before the id)
+			const std::string* text = line.subtitle_id != 0 ? m_context.content.script_string_of(line.subtitle_id)
+			                                                : nullptr;
+			if (text == nullptr || text->empty())
+			{
+				continue;
+			}
+			subtitle_plate_line drawn;
+			drawn.slot = static_cast<std::uint8_t>(slot);
+			drawn.subtitle_id = line.subtitle_id;
+			drawn.text = *text;
+			drawn.tint = subtitle_tint_of(line);
+			plate.lines.push_back(std::move(drawn));
+		}
+		plate.stale = false;
+		plate.content_generation = generation;
+		plate.measured_scale = 0.0f; // the text may have changed: measure again before the next draw
+		return plate;
+	}
+
+	void in_game_screen::measure_subtitle_plate(subtitle_plate& plate, const font& plate_font, float plate_scale)
+	{
+		if (plate.measured_scale == plate_scale)
+		{
+			return;
+		}
+		for (subtitle_plate_line& line : plate.lines)
+		{
+			line.width = plate_font.measure_text(line.text);
+		}
+		plate.measured_scale = plate_scale;
 	}
 
 	std::string in_game_screen::plate_allegiance_of(const game::entity& subject, bool is_player) const

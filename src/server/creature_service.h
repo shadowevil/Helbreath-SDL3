@@ -55,6 +55,8 @@ namespace hb::server
 		int regen_time = 5000;
 		double regen_percent = 0.01;
 		int regen_tick = 1000;
+		// HB-0395: the chance (0-100) a fresh spawn of this type rolls for an entity modifier; 0 = never modified.
+		int modifier_chance_percent = 0;
 	};
 
 	// Where a creature spawns (hb_world creature_spawns): a home anchor, a spawn/roam rectangle, a
@@ -115,9 +117,13 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// Test seam: puts a rule in place of the map's own, or adds it.
 		void self_test_define_random_spawn(random_spawn_rule rule);
+		// Test seam (HB-0395): a template's modifier chance, as a creatures reload would set it.
+		void self_test_set_modifier_chance(int creature_id, int percent);
 #endif
 
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
+		// Every template by id, in no order: the script filter steps walk it (HB-0395).
+		[[nodiscard]] const std::unordered_map<int, creature_template>& templates() const { return m_templates; }
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }

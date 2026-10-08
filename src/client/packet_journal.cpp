@@ -35,9 +35,7 @@ namespace hb::client::packet_journal
 		{message_id::move_confirm, "move_confirm"},
 		{message_id::move_reject, "move_reject"},
 		{message_id::entity_appeared, "entity_appeared"},
-		{message_id::entity_moved, "entity_moved"},
 		{message_id::entity_vanished, "entity_vanished"},
-		{message_id::entity_stopped, "entity_stopped"},
 		{message_id::creature_spawn_region, "creature_spawn_region"},
 		{message_id::object_appeared, "object_appeared"},
 		{message_id::object_vanished, "object_vanished"},
@@ -65,7 +63,6 @@ namespace hb::client::packet_journal
 		{message_id::entity_status_changed, "entity_status_changed"},
 		{message_id::stance_change_request, "stance_change_request"},
 		{message_id::facing_change_request, "facing_change_request"},
-		{message_id::entity_facing_changed, "entity_facing_changed"},
 		{message_id::drop_item_request, "drop_item_request"},
 		{message_id::action_notice, "action_notice"},
 		{message_id::use_item_request, "use_item_request"},
@@ -117,6 +114,10 @@ namespace hb::client::packet_journal
 		{message_id::object_dialog_open, "object_dialog_open"},
 		{message_id::object_dialog_close_request, "object_dialog_close_request"},
 		{message_id::object_dialog_end, "object_dialog_end"},
+		{message_id::entity_subtitle_changed, "entity_subtitle_changed"},
+		{message_id::script_text, "script_text"},
+		{message_id::ranged_impact, "ranged_impact"},
+		{message_id::entity_motion_bundle, "entity_motion_bundle"},
 	});
 	constexpr std::string_view unnamed_message = "unknown"; // a payload too short to carry an id
 

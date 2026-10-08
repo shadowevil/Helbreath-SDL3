@@ -154,6 +154,9 @@ namespace hb::client
 			                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages,
 			                                        *m_world_assets, m_sharp_resampler});
+#ifdef DEF_CLAUDE_TESTING
+		m_screen_context->apply_item_upscaler = [this]() { apply_item_upscaler(); };
+#endif
 		m_screen_manager.set_context(*m_screen_context);
 
 		build_loading_stages(target);
@@ -195,9 +198,13 @@ namespace hb::client
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
 		{
-			// the item icon sheets (ground / pack / equip) the catalog frame indices index into
-			static_cast<void>(m_item_atlases.load_group(target, *m_assets, item_catalog::item_atlas_group,
-			                                            first_group_slot, crisp_chrome));
+			// the item icon sheets (ground / pack / equip) the catalog frame indices index into. The pack icons are 1x
+			// pixel art every dialog enlarges by a window- and UI-scale factor, so they draw pre-resampled through
+			// item_icon_filter (HB-0396); the ground icons are world art and the equip sheet layers on the NEAREST doll
+			static_cast<void>(m_item_atlases.load_pixel_art_group(target, *m_assets, item_catalog::item_atlas_group,
+			                                                      first_group_slot, m_sharp_resampler,
+			                                                      item_icon_filter, sharp_item_atlases,
+			                                                      smoothed_item_atlases));
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_ready", [this]()
 		{
@@ -318,6 +325,20 @@ namespace hb::client
 		m_fonts->set_device_scale(logical_scale);
 		retarget_dialog_fonts(); // the dialog density is display scale x UI scale, so it moved too
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void helbreath_game::apply_item_upscaler()
+	{
+		static_assert(item_upscaler_choices[default_debug_item_upscaler] == item_icon_filter,
+		              "the Debug tab must open on the filter release builds ship");
+		const int pick = std::clamp(m_screen_context->game.debug_item_upscaler, 0,
+		                            static_cast<int>(item_upscaler_choices.size()) - 1);
+		if (sprite* icons = m_item_atlases.find(first_group_slot + item_catalog::pack_atlas_sprite))
+		{
+			icons->set_enlarge_filter(item_upscaler_choices[static_cast<std::size_t>(pick)]);
+		}
+	}
+#endif
 
 	void helbreath_game::retarget_dialog_fonts()
 	{

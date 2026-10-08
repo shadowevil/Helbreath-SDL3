@@ -81,6 +81,8 @@ namespace hb::client
 			walk_to,
 			set_time_of_day,
 			set_audio,
+			inject_message,
+			path_bench,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -111,6 +113,8 @@ namespace hb::client
 			{"walk_to", command::walk_to},
 			{"set_time_of_day", command::set_time_of_day},
 			{"set_audio", command::set_audio},
+			{"inject_message", command::inject_message},
+			{"path_bench", command::path_bench},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h).
@@ -155,6 +159,25 @@ namespace hb::client
 		// The sky clock's range: t01 runs [0, 1) and wraps.
 		static constexpr double time_of_day_min = 0.0;
 		static constexpr double time_of_day_max = 1.0;
+
+		// inject_message's `type` names (HB-0395) - a wire contract with the MCP bridge, like the command names.
+		static constexpr std::string_view inject_type_script_strings = "script_strings";
+		static constexpr std::string_view inject_type_subtitle_changed = "entity_subtitle_changed";
+		static constexpr std::string_view inject_type_script_text = "script_text";
+		static constexpr std::string_view inject_type_raw = "raw";
+		// raw's payload is hex, two digits a byte; the cap keeps one injection inside a sane message size
+		static constexpr std::size_t hex_digits_per_byte = 2;
+		static constexpr int hex_base = 16;
+		static constexpr std::size_t max_inject_raw_bytes = 65535;
+		// script_text's `audience` words, in script_text_audience order (notify = 0, announce = 1).
+		static constexpr std::array<std::string_view, 2> inject_audience_names{"notify", "announce"};
+		// A subtitle `colour` is [r, g, b].
+		static constexpr std::size_t inject_colour_channels = 3;
+
+		// path_bench's timed runs per request (HB-0398): the first is cold, the rest give the warm median. A bench
+		// holds one frame for every run, so the cap keeps a Debug client inside the world server's patience.
+		static constexpr int default_path_bench_repeats = 3;
+		static constexpr int max_path_bench_repeats = 20;
 
 		// A journal run collapses into one counted row from this length; a run of one is a lone event.
 		static constexpr std::size_t min_coalesced_run = 2;
@@ -308,6 +331,27 @@ namespace hb::client
 		                                             std::string& error);
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
+		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an
+		// absolute path) also saves what was timed, for the path_bench tool to replay in any configuration.
+		[[nodiscard]] static bool read_path_bench(const json& args, agent_world_request& out, std::string& error);
+		// inject_message {type, ...}: builds the server message(s) with the real protocol serializers (HB-0395).
+		// script_strings {rows: [{id, text}]} -> cache_update(script_strings) replacing the whole table, as the server's;
+		// entity_subtitle_changed {object_id, slot, subtitle_id, colour?: [r,g,b]} (no colour = the default gold);
+		// script_text {string_id, audience: "notify" | "announce"};
+		// raw {id, payload?: "hex"} -> message id `id` (u16) then the payload bytes as given, unchecked, so a
+		// malformed message (a bad count, a trailing byte) reaches the same pump and parser a real one does.
+		[[nodiscard]] static bool read_injected_messages(const json& args, agent_world_request& out,
+		                                                 std::string& error);
+		[[nodiscard]] static bool read_injected_script_strings(const json& args, agent_world_request& out,
+		                                                       std::string& error);
+		[[nodiscard]] static bool read_injected_subtitle(const json& args, agent_world_request& out,
+		                                                 std::string& error);
+		[[nodiscard]] static bool read_injected_script_text(const json& args, agent_world_request& out,
+		                                                    std::string& error);
+		[[nodiscard]] static bool read_injected_raw(const json& args, agent_world_request& out, std::string& error);
+		// A REQUIRED whole number in [0, max]; the error names the key and the range.
+		[[nodiscard]] static bool read_required_bounded(const json& args, std::string_view key, std::uint32_t max,
+		                                                std::uint32_t& out, std::string& error);
 
 		// The journal commands: the CONSUMING pager the MCP pump runs on, the non-consuming event-log read
 		// (newest first), and channel / capacity config.

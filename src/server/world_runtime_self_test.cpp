@@ -2625,7 +2625,7 @@ namespace hb::server
 				application.outcome_index = index;
 				application.tile_x = player.entity.tile_x();
 				application.tile_y = player.entity.tile_y();
-				sim.apply_spell_beat(cast, application, player, now);
+				sim.apply_spell_beat(cast, application, &player, now);
 			}
 			return cast.victim_notes;
 		};
@@ -6793,7 +6793,7 @@ namespace hb::server
 		rolled.step_pause = rest_seconds;
 		rolled.next_attack_time = never;
 		npc& hunter = sim.add_npc(std::move(rolled), now);
-		sim.wake_creature(hunter, now);
+		sim.wake_creature(hunter, now, scripts::wake_cause::struck);
 		hunter.next_decision_time = now;
 		hunter.next_step_time = now;
 		hunter.path = {{centre.x - 1, centre.y}, {centre.x - 2, centre.y}, {centre.x - 3, centre.y}};
@@ -7054,7 +7054,7 @@ namespace hb::server
 		swing.target_id = hunter_guid;
 		swing.hit = hb::shared::net::attack_hit_landed;
 		const int hp_whole = hunter.current_hp;
-		const bool evade_killed = sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), &swing, now);
+		const bool evade_killed = sim.apply_health_delta(hunter, -struck_hp, struck_by(walker), &swing, now).killed;
 		const bool second_evade = sim.strike_evaded(hunter, walker_id);
 		check(!evade_killed && second_evade && hunter.current_hp == hp_whole && hunter.flinch_until == 0.0 &&
 		          hunter.target_id == 0 && hunter.state == npc::ai_state::wander && hunter.leash_pulled,
@@ -7092,7 +7092,7 @@ namespace hb::server
 				application.outcome_index = index;
 				application.tile_x = hunter.entity.tile_x();
 				application.tile_y = hunter.entity.tile_y();
-				sim.apply_spell_beat(cast, application, walker, now);
+				sim.apply_spell_beat(cast, application, &walker, now);
 			}
 			return cast.victim_notes; // the cast's resolution record: what each outcome did to whom
 		};
@@ -7268,7 +7268,7 @@ namespace hb::server
 			rolled.step_pause = slime_rest_seconds;
 			rolled.next_attack_time = never;
 			npc& slime = sim.add_npc(std::move(rolled), now);
-			sim.wake_creature(slime, now);
+			sim.wake_creature(slime, now, scripts::wake_cause::struck);
 			slime.next_decision_time = now;
 			slime.next_step_time = now;
 			// As far off as it will still be taken: at the edge of its sight.
@@ -7484,7 +7484,7 @@ namespace hb::server
 			rolled.step_pause = slime_rest_seconds;
 			rolled.next_attack_time = never;
 			npc& slime = sim.add_npc(std::move(rolled), now);
-			sim.wake_creature(slime, now);
+			sim.wake_creature(slime, now, scripts::wake_cause::struck);
 			slime.next_decision_time = now;
 			slime.next_step_time = now;
 			return slime;
@@ -7670,7 +7670,7 @@ namespace hb::server
 			rolled.step_pause = slime_rest_seconds;
 			rolled.next_attack_time = never; // it never swings: the scenes are about where it goes
 			npc& slime = sim.add_npc(std::move(rolled), now);
-			sim.wake_creature(slime, now);
+			sim.wake_creature(slime, now, scripts::wake_cause::struck);
 			slime.next_decision_time = now;
 			slime.next_step_time = now;
 			return slime;
@@ -8758,7 +8758,7 @@ namespace hb::server
 		constexpr std::size_t creature_count = 2 + static_cast<std::size_t>(game::direction_count);
 		sim.m_npcs.reserve(creature_count);
 		npc& guard = sim.add_npc(std::move(rolled), now);
-		sim.wake_creature(guard, now);
+		sim.wake_creature(guard, now, scripts::wake_cause::struck);
 		guard.next_decision_time = now;
 		guard.next_step_time = now;
 		add_blocker(post_blocker_guid, post);
@@ -9199,7 +9199,7 @@ namespace hb::server
 		}
 		for (npc& subject : sim.m_npcs)
 		{
-			sim.wake_creature(subject, now);
+			sim.wake_creature(subject, now, scripts::wake_cause::struck);
 		}
 		// Players stood beside the aggressive spawns, so those creatures hunt.
 		const auto is_free = [&sim, map, &field](int x, int y)
@@ -9811,7 +9811,7 @@ namespace hb::server
 		player.stats.level = 1;
 		sim.recompute_max_pools(player);
 		player.current_hp = wounded_hp;
-		sim.grant_experience(player, sim.m_levels.bracket(1));
+		sim.grant_experience(player, sim.m_levels.bracket(1), experience_source::other);
 		check(sim.roll_creature_damage(striker) == flat_damage && seeded_grace &&
 		          sim.m_npc_activation_radius_tiles == npc_activation_radius_tiles && player.stats.level == 2 &&
 		          player.current_hp == player.max_hp,
@@ -9846,7 +9846,7 @@ namespace hb::server
 		const bool second_line = sim.take_chat_token(player, now);
 		check(first_line && !second_line, "config apply: chat.rate_burst 1 lets one line through, then limits");
 		player.current_hp = wounded_hp;
-		sim.grant_experience(player, sim.m_levels.bracket(2));
+		sim.grant_experience(player, sim.m_levels.bracket(2), experience_source::other);
 		check(player.stats.level == 3 && player.current_hp == wounded_hp,
 		      "config apply: with experience.level_up_full_heal off a level-up leaves the pools as they were");
 		check(revive_hp_of(player.max_hp, sim.m_combat.revive_hp_fraction) ==
@@ -11668,7 +11668,7 @@ namespace hb::server
 			rolled.step_pause = slime_rest_seconds;
 			rolled.next_attack_time = never;
 			npc& slime = sim.add_npc(std::move(rolled), now);
-			sim.wake_creature(slime, now);
+			sim.wake_creature(slime, now, scripts::wake_cause::struck);
 			slime.next_decision_time = now;
 			slime.next_step_time = now;
 			return slime;
@@ -11964,7 +11964,7 @@ namespace hb::server
 		hunter_row.leash_radius = creature_template::chase_unlimited;
 		hunter_row.wander_radius = 0;
 		npc& hunter = sim.add_npc(std::move(hunter_row), now);
-		sim.wake_creature(hunter, now);
+		sim.wake_creature(hunter, now, scripts::wake_cause::struck);
 		hunter.next_decision_time = now;
 		hunter.next_step_time = now;
 
@@ -12033,7 +12033,7 @@ namespace hb::server
 			walker_row.is_aggressive = false;
 			walker_row.next_attack_time = never;
 			npc& walker = sim.add_npc(std::move(walker_row), now);
-			sim.wake_creature(walker, now);
+			sim.wake_creature(walker, now, scripts::wake_cause::struck);
 			walker.next_decision_time = now;
 			walker.next_step_time = now;
 			walker.path = {{centre.x - 1, centre.y}, {centre.x - 2, centre.y}, {centre.x - 3, centre.y}};
@@ -12675,7 +12675,7 @@ namespace hb::server
 			application.tile_x = target.entity.tile_x();
 			application.tile_y = target.entity.tile_y();
 			const int before = target.current_hp;
-			sim.apply_spell_beat(cast, application, player, at);
+			sim.apply_spell_beat(cast, application, &player, at);
 			return before - target.current_hp;
 		};
 		constexpr std::uint32_t bare_cast_id = 9001;
@@ -12701,6 +12701,954 @@ namespace hb::server
 		          left->quantity == potion_stack - 1,
 		      std::format("gear casts: '{}' heals {} through its on_item_use slot (band {}..{}) and spends one unit",
 		                  potion->item_name, healed, heal.value_min, heal.value_max));
+		return check.ok();
+	}
+
+	// --- HB-0395 phase 1 groundwork (server-A): the single points the creature hooks will fire from ---
+
+	bool world_runtime::self_test_health_funnel_outcome(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t victim_id = 89;
+		constexpr std::int64_t victim_character = 189;
+		constexpr std::uint32_t shooter_id = 90;
+		constexpr std::int64_t shooter_character = 190;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 89;
+		constexpr std::uint32_t absent_caster = creature_guid_base + 90; // no such creature: a caster already reaped
+		constexpr std::uint32_t beat_cast_id = 9501;
+		constexpr std::uint32_t test_field_id = 9502;
+		constexpr int shooter_east = 2;  // the shooter stands two tiles east of the victim
+		constexpr int creature_south = 1; // the creature one tile south of it, out of the spell's tile
+		constexpr int pool_hp = 1000;    // outlasts every blow until the last scene kills on purpose
+		constexpr int blow = 7;
+		constexpr int arrow_raw = 9;
+		constexpr int poison_magnitude = 5;
+		constexpr double poison_seconds = 30.0;
+		constexpr double start = 1000.0;
+		constexpr double just_after = 0.001;
+		constexpr int overkill_factor = 2; // a blow twice what is left: the funnel reports it whole
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "health funnel: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		const game::map_data* field_map = maps.map_of(map_id);
+		const status_effect_definition* poison = rig.spells.status_of_name("poison");
+		const bool ready = poison != nullptr && poison->default_tick_ms > 0 && maps.damage_allowed(map_id) &&
+		                   field_map != nullptr && !field_map->is_nodamage(centre.x, centre.y) &&
+		                   !field_map->is_nodamage(centre.x + shooter_east, centre.y);
+		check(ready, "health funnel: hb_world holds a periodic poison and the test ground allows damage");
+		if (!ready)
+		{
+			return check.ok();
+		}
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(2); // both sessions are held by reference below
+		client_session& victim =
+			sim.self_test_enter_player(victim_id, victim_character, found_field->identity, centre.x, centre.y);
+		client_session& shooter = sim.self_test_enter_player(shooter_id, shooter_character, found_field->identity,
+		                                                     centre.x + shooter_east, centre.y);
+		victim.max_hp = pool_hp;
+		victim.current_hp = pool_hp;
+		npc placed = self_test_creature(creature_guid, map_id, centre.x, centre.y + creature_south);
+		placed.max_hp = pool_hp;
+		placed.current_hp = pool_hp;
+		npc& creature = sim.add_npc(std::move(placed), start);
+		double at = start;
+
+		// 1. THE FUNNEL'S OWN ANSWER: the damage it applied, never the number it was handed for a heal or an evade.
+		const health_outcome hurt =
+			sim.apply_health_delta(victim, -blow, health_source{}, nullptr, at, damage_delivery::melee);
+		check(hurt.damage == blow && !hurt.killed && victim.current_hp == pool_hp - blow &&
+		          sim.m_funnel_record.last_delivery == damage_delivery::melee,
+		      "health funnel: a blow on a player returns the damage applied and records its delivery");
+		const health_outcome mended =
+			sim.apply_health_delta(victim, blow, health_source{}, nullptr, at, damage_delivery::other);
+		check(mended.damage == 0 && !mended.killed && victim.current_hp == pool_hp,
+		      "health funnel: a heal returns no damage");
+		creature.leash_pulled = true; // heading home, and the striker is nowhere: the blow is evaded
+		const health_outcome evaded = sim.apply_health_delta(creature, -blow, health_source{nullptr, absent_caster},
+		                                                     nullptr, at, damage_delivery::melee);
+		creature.leash_pulled = false;
+		check(evaded.damage == 0 && !evaded.killed && creature.current_hp == pool_hp,
+		      "health funnel: a creature's evade returns no damage");
+
+		// What one caller showed and what the victim actually lost.
+		struct shown_blow
+		{
+			bool sent = false;
+			int shown = 0;
+			int taken = 0;
+		};
+		const auto spell_hit_since = [](const client_session& listener, std::size_t mark, std::uint32_t target)
+		{
+			shown_blow seen;
+			for (const net::message& sent : self_test_queued_messages(listener, mark))
+			{
+				const std::optional<net::spell_hit> hit = net::spell_hit::deserialize(sent);
+				if (hit.has_value() && hit->target_id == target)
+				{
+					seen.sent = true;
+					seen.shown = hit->amount;
+				}
+			}
+			return seen;
+		};
+
+		// 2. A SPELL BEAT stamps the funnel's number: an arriving player's grace shows 0, not the roll.
+		spell_outcome_def burst;
+		burst.ordinal = 1;
+		burst.kind = static_cast<int>(game::outcome_kind::damage);
+		burst.magnitude_min = blow;
+		burst.magnitude_max = blow;
+		pending_cast beat_cast;
+		beat_cast.cast_id = beat_cast_id;
+		beat_cast.caster_id = absent_caster;
+		beat_cast.kind = caster_kind::creature;
+		beat_cast.target_rule = cast_target_rule::everyone; // no faction question: the number is under test
+		beat_cast.map_id = map_id;
+		beat_cast.spell.category = static_cast<int>(game::spell_category::offensive);
+		beat_cast.spell.outcomes.push_back(burst);
+		scheduled_application on_victim;
+		on_victim.tile_x = victim.entity.tile_x();
+		on_victim.tile_y = victim.entity.tile_y();
+		const auto beat = [&]()
+		{
+			const std::size_t mark = victim.conn.queued_bytes().size();
+			const int before = victim.current_hp;
+			sim.apply_spell_beat(beat_cast, on_victim, nullptr, at);
+			shown_blow seen = spell_hit_since(victim, mark, victim_id);
+			seen.taken = before - victim.current_hp;
+			return seen;
+		};
+		sim.begin_arrival_grace(victim, at);
+		const shown_blow graced_beat = beat();
+		check(graced_beat.sent && graced_beat.shown == 0 && graced_beat.taken == 0 &&
+		          sim.m_funnel_record.last_delivery == damage_delivery::spell,
+		      std::format("health funnel: a spell on an arriving player shows what the grace let through, 0 (showed "
+		                  "{}, took {})",
+		                  graced_beat.shown, graced_beat.taken));
+		sim.end_arrival_grace(victim);
+		const shown_blow open_beat = beat();
+		check(open_beat.sent && open_beat.shown == blow && open_beat.taken == blow,
+		      "health funnel: a spell on a settled player shows the damage it took");
+
+		// 3. AN ARROW, the same: the shooter is told what the target lost.
+		pending_arrow arrow;
+		arrow.attacker_id = shooter_id;
+		arrow.target_id = victim_id;
+		arrow.map_id = map_id;
+		arrow.raw_damage = arrow_raw;
+		const auto shoot = [&]()
+		{
+			const std::size_t mark = shooter.conn.queued_bytes().size();
+			const int before = victim.current_hp;
+			sim.land_arrow(arrow, at);
+			shown_blow seen;
+			for (const net::message& sent : self_test_queued_messages(shooter, mark))
+			{
+				if (const std::optional<net::ranged_impact> impact = net::ranged_impact::deserialize(sent))
+				{
+					seen.sent = true;
+					seen.shown = impact->damage;
+				}
+			}
+			seen.taken = before - victim.current_hp;
+			return seen;
+		};
+		sim.begin_arrival_grace(victim, at);
+		const shown_blow graced_arrow = shoot();
+		check(graced_arrow.sent && graced_arrow.shown == 0 && graced_arrow.taken == 0 &&
+		          sim.m_funnel_record.last_delivery == damage_delivery::arrow,
+		      std::format("health funnel: an arrow on an arriving player shows 0 (showed {}, took {})",
+		                  graced_arrow.shown, graced_arrow.taken));
+		sim.end_arrival_grace(victim);
+		const shown_blow open_arrow = shoot();
+		check(open_arrow.sent && open_arrow.taken > 0 && open_arrow.shown == open_arrow.taken,
+		      "health funnel: an arrow on a settled player shows the damage it took");
+
+		// 4. A FIELD TICK, the same.
+		ground_field field;
+		field.field_id = test_field_id;
+		field.caster_id = absent_caster;
+		field.map_id = map_id;
+		std::string field_notes;
+		int notes_kept = 0;
+		int notes_dropped = 0;
+		const std::string field_label = "health funnel field";
+		const auto burn = [&]()
+		{
+			const std::size_t mark = victim.conn.queued_bytes().size();
+			const int before = victim.current_hp;
+			sim.resolve_field_damage_outcome(field, nullptr, &victim, nullptr, victim_id, true, field_label, burst,
+			                                 false, at, field_notes, notes_kept, notes_dropped);
+			shown_blow seen = spell_hit_since(victim, mark, victim_id);
+			seen.taken = before - victim.current_hp;
+			return seen;
+		};
+		sim.begin_arrival_grace(victim, at);
+		const shown_blow graced_field = burn();
+		check(graced_field.sent && graced_field.shown == 0 && graced_field.taken == 0 &&
+		          sim.m_funnel_record.last_delivery == damage_delivery::field,
+		      std::format("health funnel: a field on an arriving player shows 0 (showed {}, took {})",
+		                  graced_field.shown, graced_field.taken));
+		sim.end_arrival_grace(victim);
+		const shown_blow open_field = burn();
+		check(open_field.sent && open_field.shown == blow && open_field.taken == blow,
+		      "health funnel: a field on a settled player shows the damage it took");
+
+		// 5. A STATUS TICK on a creature: the funnel's answer is the hp it lost.
+		const double poison_tick = status_tick_seconds_of(poison->default_tick_ms);
+		creature.statuses.push_back(fresh_active_status(poison->id, poison_magnitude, at + poison_seconds, poison_tick,
+		                                                status_source{}, at));
+		sim.wake_creature(creature, at, scripts::wake_cause::afflicted);
+		const int creature_before = creature.current_hp;
+		at += poison_tick + just_after;
+		sim.tick_status_effects(at);
+		const int ticked = creature_before - creature.current_hp;
+		check(ticked > 0 && sim.m_funnel_record.last_delivery == damage_delivery::status_tick &&
+		          sim.m_funnel_record.last_outcome.damage == ticked && !sim.m_funnel_record.last_outcome.killed,
+		      std::format("health funnel: a poison tick on a creature returns the {} hp it took", ticked));
+
+		// 6. THE KILL: overkill is reported whole, with the kill.
+		creature.current_hp = blow;
+		const health_outcome felled = sim.apply_health_delta(creature, -blow * overkill_factor, health_source{},
+		                                                     nullptr, at, damage_delivery::other);
+		check(felled.killed && felled.damage == blow * overkill_factor && creature.dead,
+		      "health funnel: a killing blow returns the kill and the whole blow");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_damage_point(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 91;
+		constexpr std::int64_t player_character = 191;
+		constexpr std::uint32_t attacker_guid = creature_guid_base + 91;
+		constexpr std::uint32_t victim_guid = creature_guid_base + 92;
+		constexpr int pool_hp = 1000;
+		constexpr int fixed_roll = 20; // damage_min == damage_max: the roll is known
+		constexpr int armoured = 25;   // a creature victim's defense, so the armour step shows
+		constexpr int adjacent = 1;
+		constexpr int unarmoured = 0;
+		constexpr double start = 1000.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "creature damage: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x + adjacent, centre.y);
+		player.max_hp = pool_hp;
+		player.current_hp = pool_hp;
+		npc attacker_row = self_test_creature(attacker_guid, map_id, centre.x, centre.y);
+		attacker_row.entity.set_faction(game::faction::enemy);
+		attacker_row.damage_min = fixed_roll;
+		attacker_row.damage_max = fixed_roll;
+		npc victim_row = self_test_creature(victim_guid, map_id, centre.x - adjacent, centre.y);
+		victim_row.max_hp = pool_hp;
+		victim_row.current_hp = pool_hp;
+		sim.add_npc(std::move(attacker_row), start);
+		sim.add_npc(std::move(victim_row), start);
+		npc& attacker = *sim.find_npc(attacker_guid); // looked up after both adds: add_npc may move the roster
+		npc& victim = *sim.find_npc(victim_guid);
+
+		// THE ONE POINT: the template roll times the creature damage factor, floored at 1 against no armour.
+		const int expected = std::max(1, scaled_creature_damage(fixed_roll, sim.m_creature_tuning.damage_factor));
+		check(sim.creature_outgoing_damage(attacker, unarmoured) == expected,
+		      std::format("creature damage: the outgoing point turns a fixed {} into {}", fixed_roll, expected));
+
+		// A PLAYER victim takes it, and the swing it is told about carries the same number.
+		const std::size_t mark = player.conn.queued_bytes().size();
+		sim.creature_attack(attacker, player, start);
+		std::optional<net::attack_event> swing;
+		for (const net::message& sent : self_test_queued_messages(player, mark))
+		{
+			if (const std::optional<net::attack_event> event = net::attack_event::deserialize(sent))
+			{
+				swing = event;
+			}
+		}
+		check(pool_hp - player.current_hp == expected && swing.has_value() && swing->damage == expected &&
+		          swing->attacker_id == attacker_guid && sim.m_funnel_record.last_delivery == damage_delivery::melee,
+		      std::format("creature damage: a player takes {} and is shown it (took {})", expected,
+		                  pool_hp - player.current_hp));
+
+		// A CREATURE victim takes the same roll through the same point, its armour read by creature_defense.
+		sim.creature_attack_creature(attacker, victim, start);
+		check(pool_hp - victim.current_hp == expected,
+		      std::format("creature damage: an unarmoured creature takes the same {} (took {})", expected,
+		                  pool_hp - victim.current_hp));
+		victim.current_hp = pool_hp;
+		victim.defense = armoured;
+		const int through_armour = sim.creature_outgoing_damage(attacker, sim.creature_defense(victim));
+		sim.creature_attack_creature(attacker, victim, start);
+		check(sim.creature_defense(victim) == armoured && pool_hp - victim.current_hp == through_armour,
+		      std::format("creature damage: armour {} cuts it to {} on the same point (took {})", armoured,
+		                  through_armour, pool_hp - victim.current_hp));
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_attack_gate_reach(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 93;
+		constexpr std::int64_t player_character = 193;
+		constexpr std::uint32_t attacker_guid = creature_guid_base + 93;
+		constexpr std::uint32_t victim_guid = creature_guid_base + 94;
+		constexpr int pool_hp = 1000;
+		constexpr int melee_reach = 1;
+		constexpr int beyond_reach = melee_reach + 1;
+		constexpr double start = 1000.0;
+
+		// THE CHOICE, pure: within reach a swing, past it nothing - the place a spell choice will join.
+		npc reach_probe;
+		reach_probe.attack_radius = melee_reach;
+		check(choose_attack(reach_probe, melee_reach) == attack_choice::melee &&
+		          choose_attack(reach_probe, beyond_reach) == attack_choice::none,
+		      "attack gate: the choice swings within attack_radius and holds past it");
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "attack gate: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
+		                                                    centre.x + melee_reach, centre.y);
+		player.max_hp = pool_hp;
+		player.current_hp = pool_hp;
+		npc attacker_row = self_test_creature(attacker_guid, map_id, centre.x, centre.y);
+		attacker_row.entity.set_faction(game::faction::enemy);
+		attacker_row.attack_radius = melee_reach;
+		npc victim_row = self_test_creature(victim_guid, map_id, centre.x - melee_reach, centre.y);
+		victim_row.max_hp = pool_hp;
+		victim_row.current_hp = pool_hp;
+		sim.add_npc(std::move(attacker_row), start);
+		sim.add_npc(std::move(victim_row), start);
+		npc& attacker = *sim.find_npc(attacker_guid); // looked up after both adds: add_npc may move the roster
+		npc& victim = *sim.find_npc(victim_guid);
+		// Both settled on their tiles, so only the reach decides.
+		attacker.next_step_time = 0.0;
+		victim.next_step_time = 0.0;
+
+		// A PLAYER: struck at reach, untouched one tile past it.
+		take_target(attacker, player_id);
+		sim.run_attack_gate(attacker, start);
+		const bool player_struck = player.current_hp < pool_hp;
+		player.current_hp = pool_hp;
+		sim.self_test_place(player, centre.x + beyond_reach, centre.y);
+		sim.run_attack_gate(attacker, start);
+		check(player_struck && player.current_hp == pool_hp,
+		      "attack gate: a player is struck at melee reach and not one tile past it");
+
+		// A CREATURE: the same gate, the same answers.
+		take_target(attacker, victim_guid);
+		sim.run_attack_gate(attacker, start);
+		const bool creature_struck = victim.current_hp < pool_hp;
+		victim.current_hp = pool_hp;
+		sim.self_test_place(victim, centre.x - beyond_reach, centre.y);
+		sim.run_attack_gate(attacker, start);
+		check(creature_struck && victim.current_hp == pool_hp,
+		      "attack gate: a creature is struck at melee reach and not one tile past it");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_target_switch_keeps_leash()
+	{
+		hb::shared::util::self_test_checks check;
+
+		constexpr std::int64_t map_id = 1;
+		constexpr int start_x = 10;
+		constexpr int start_y = 10;
+		constexpr int chased_tiles = 3; // how far it ran before the switch
+		constexpr std::uint32_t subject_guid = creature_guid_base + 95;
+		constexpr std::uint32_t first_target = 96;
+		constexpr std::uint32_t second_target = 97;
+		constexpr std::uint32_t third_target = 98;
+		constexpr int measured_gap = 4;
+		constexpr double progress_at = 50.0;
+
+		npc subject = self_test_creature(subject_guid, map_id, start_x, start_y);
+		take_target(subject, first_target);
+		subject.entity.set_tile(static_cast<std::int16_t>(start_x + chased_tiles), static_cast<std::int16_t>(start_y));
+		subject.chase_best_gap = measured_gap;
+		subject.chase_progress_time = progress_at;
+		subject.path.push_back({start_x + chased_tiles + 1, start_y});
+		subject.chase_planned = true;
+
+		// THE SWITCH: a new target, the old plan dropped, the contact point and the give-up clock kept.
+		switch_target(subject, second_target);
+		check(subject.target_id == second_target && subject.state == npc::ai_state::chase &&
+		          subject.path.empty() && !subject.chase_planned,
+		      "target switch: the new target is taken and the old path dropped");
+		check(subject.chase_contact == hb::shared::game::tile_coord{start_x, start_y} &&
+		          subject.chase_best_gap == measured_gap && subject.chase_progress_time == progress_at,
+		      "target switch: the leash anchor and the give-up clock stand");
+
+		// TAKING a target is the other thing: it re-anchors where the creature stands and restarts the clock.
+		take_target(subject, third_target);
+		check(subject.chase_contact == hb::shared::game::tile_coord{start_x + chased_tiles, start_y} &&
+		          subject.chase_best_gap == npc::chase_gap_unmeasured && subject.chase_progress_time == 0.0,
+		      "target switch: take_target re-anchors and restarts the give-up clock");
+
+		// A creature not chasing has no anchor to keep: the switch takes the target.
+		npc idle = self_test_creature(subject_guid, map_id, start_x, start_y);
+		switch_target(idle, first_target);
+		check(idle.target_id == first_target && idle.state == npc::ai_state::chase &&
+		          idle.chase_contact == hb::shared::game::tile_coord{start_x, start_y},
+		      "target switch: a creature not chasing takes the target, anchored where it stands");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_status_end_funnel(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 99;
+		constexpr std::int64_t player_character = 199;
+		constexpr std::uint32_t creature_guid = creature_guid_base + 99;
+		constexpr std::uint32_t test_field_id = 9503;
+		constexpr int pool_hp = 1000;
+		constexpr int graze = 1;               // the smallest blow that breaks on damage
+		constexpr int ward_ms = 60000;         // outlasts the scene
+		constexpr double long_seconds = 100.0; // a carried status that outlasts the scene
+		constexpr double short_seconds = 1.0;  // a carried status that expires inside it
+		constexpr double past_expiry = 2.0;
+		constexpr std::size_t one_status = 1;
+		constexpr std::size_t both_statuses = 2; // invisible and poison, carried together at the death
+		constexpr int no_magnitude = 0;
+		constexpr int not_periodic_ms = 0;
+		constexpr int adjacent = 1;
+		constexpr double start = 1000.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "status end: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		// Invisible breaks on damage, a cast and an attack, and dies with its carrier: one row drives every reason.
+		const status_effect_definition* invisible = rig.spells.status_of_name("invisible");
+		const status_effect_definition* poison = rig.spells.status_of_name("poison");
+		const bool seeded = invisible != nullptr && poison != nullptr && invisible->breaks_on_damage &&
+		                    invisible->breaks_on_cast && invisible->breaks_on_attack &&
+		                    !invisible->persists_through_death && !poison->persists_through_death;
+		check(seeded, "status end: hb_world holds invisible (breaks on damage, cast and attack) and poison");
+		if (!seeded)
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		player.max_hp = pool_hp;
+		player.current_hp = pool_hp;
+		npc placed = self_test_creature(creature_guid, map_id, centre.x + adjacent, centre.y);
+		placed.max_hp = pool_hp;
+		placed.current_hp = pool_hp;
+		npc& creature = sim.add_npc(std::move(placed), start);
+		sim.wake_creature(creature, start, scripts::wake_cause::struck);
+		double at = start;
+
+		const auto ended = [&sim](status_end_reason reason)
+		{ return sim.m_funnel_record.statuses_ended[static_cast<std::size_t>(reason)]; };
+		const auto carry = [&at](std::vector<active_status>& statuses, const status_effect_definition& status,
+		                         double seconds)
+		{
+			statuses.push_back(
+				fresh_active_status(status.id, no_magnitude, at + seconds, status_tick_seconds_of(not_periodic_ms),
+				                    status_source{}, at));
+		};
+
+		// THE APPLY POINT knows its carrier.
+		const bool on_creature = sim.apply_status(carrier_of(creature), creature.statuses, *invisible, no_magnitude,
+		                                          ward_ms, not_periodic_ms, status_source{}, at);
+		const status_carrier creature_carrier = sim.m_funnel_record.last_applied_to;
+		const bool on_player =
+			sim.apply_status(carrier_of(player), player.statuses, *invisible, no_magnitude, ward_ms,
+			                 not_periodic_ms, status_source{}, at);
+		const status_carrier player_carrier = sim.m_funnel_record.last_applied_to;
+		check(on_creature && on_player && creature_carrier.id == creature_guid && creature_carrier.creature &&
+		          player_carrier.id == player_id && !player_carrier.creature,
+		      "status end: the apply point names the creature and the player it lands on");
+
+		// A DAMAGE BREAK, through the health funnel.
+		const std::size_t damage_before = ended(status_end_reason::broken_by_damage);
+		static_cast<void>(
+			sim.apply_health_delta(creature, -graze, health_source{}, nullptr, at, damage_delivery::other));
+		check(creature.statuses.empty() && ended(status_end_reason::broken_by_damage) == damage_before + one_status,
+		      "status end: a blow breaks the creature's invisibility through the funnel");
+
+		// A CAST BREAK and an ATTACK BREAK on the player.
+		const std::size_t cast_before = ended(status_end_reason::broken_by_cast);
+		const bool cast_broke = sim.break_statuses_on_cast(carrier_of(player), player.statuses);
+		check(cast_broke && player.statuses.empty() && ended(status_end_reason::broken_by_cast) == cast_before + one_status,
+		      "status end: winding up a cast breaks invisibility through the funnel");
+		carry(player.statuses, *invisible, long_seconds);
+		const std::size_t attack_before = ended(status_end_reason::broken_by_attack);
+		const bool attack_broke = sim.break_statuses_on_attack(carrier_of(player), player.statuses);
+		check(attack_broke && player.statuses.empty() &&
+		          ended(status_end_reason::broken_by_attack) == attack_before + one_status,
+		      "status end: an attack breaks invisibility through the funnel");
+
+		// EXPIRY, in the tick sweep.
+		carry(creature.statuses, *invisible, short_seconds);
+		const std::size_t expired_before = ended(status_end_reason::expired);
+		sim.tick_status_effects(at + past_expiry);
+		check(creature.statuses.empty() && ended(status_end_reason::expired) == expired_before + one_status,
+		      "status end: an expired status leaves through the funnel");
+
+		// A SPELL'S DISPEL and a FIELD'S.
+		spell_outcome_def dispel;
+		dispel.ordinal = 1;
+		dispel.kind = static_cast<int>(game::outcome_kind::remove_status);
+		dispel.status_effect_id = invisible->id;
+		carry(creature.statuses, *invisible, long_seconds);
+		const std::size_t spell_before = ended(status_end_reason::dispelled_by_spell);
+		pending_cast cast;
+		scheduled_application application;
+		const std::string label = "status end";
+		sim.resolve_remove_status_outcome(cast, application, cast.spell, dispel, nullptr, &creature, creature_guid,
+		                                  cast.caster_id, label, false, at);
+		check(creature.statuses.empty() && ended(status_end_reason::dispelled_by_spell) == spell_before + one_status,
+		      "status end: a spell's dispel removes through the funnel");
+		carry(creature.statuses, *invisible, long_seconds);
+		const std::size_t field_before = ended(status_end_reason::dispelled_by_field);
+		ground_field field;
+		field.field_id = test_field_id;
+		field.map_id = map_id;
+		std::string field_notes;
+		int notes_kept = 0;
+		int notes_dropped = 0;
+		sim.resolve_field_remove_status_outcome(field, nullptr, &creature, creature_guid, true, label, dispel, false,
+		                                        at, field_notes, notes_kept, notes_dropped);
+		check(creature.statuses.empty() && ended(status_end_reason::dispelled_by_field) == field_before + one_status,
+		      "status end: a field's dispel removes through the funnel");
+
+		// DEATH: both kills shed through the funnel, every status counted.
+		carry(creature.statuses, *invisible, long_seconds);
+		carry(creature.statuses, *poison, long_seconds);
+		const std::size_t creature_death_before = ended(status_end_reason::death);
+		sim.kill_creature(creature, at);
+		check(creature.statuses.empty() && ended(status_end_reason::death) == creature_death_before + both_statuses,
+		      "status end: a creature's death sheds both its statuses through the funnel");
+		carry(player.statuses, *invisible, long_seconds);
+		const std::size_t player_death_before = ended(status_end_reason::death);
+		sim.kill_player(player, at);
+		check(player.statuses.empty() && ended(status_end_reason::death) == player_death_before + one_status,
+		      "status end: a player's death sheds through the funnel");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_arm_time_spell_cost(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 100;
+		constexpr std::int64_t player_character = 200;
+		constexpr int ample_stat = 1'000;   // past every seeded INT / level / SPI requirement
+		constexpr int ample_mana = 100'000; // past every seeded mana cost
+		constexpr std::uint64_t gate_item_guid = 2101;
+		constexpr double past_wind_up = 60.0; // past every seeded cast_ms
+		constexpr int changed_after_arm = 3;  // stands in for gear that changed between the arm and the resolve
+		constexpr double start = 1000.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "arm-time cost: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		// The item-gated spell gear_casts resolves: its item may carry a mana save, which the arm must fold in.
+		const spell_definition* gated = nullptr;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			const bool castable = spell.behaviour != static_cast<int>(game::spell_behaviour::unimplemented);
+			if (castable && spell.mana_cost > 0 && spell.required_item_id.has_value() &&
+			    rig.items.definition_of(*spell.required_item_id) != nullptr && (gated == nullptr || id < gated->id))
+			{
+				gated = &spell;
+			}
+		}
+		check(gated != nullptr, "arm-time cost: hb_world holds an item-gated spell with a mana cost (HB-0388 seed)");
+		if (gated == nullptr)
+		{
+			return check.ok();
+		}
+		const item_definition& gate_item = *rig.items.definition_of(*gated->required_item_id);
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		const game::tile_coord centre = found_field->centre;
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		player.stats.intelligence = ample_stat;
+		player.stats.level = ample_stat;
+		player.stats.spirit = ample_stat;
+		player.max_mp = ample_mana;
+		player.current_mp = ample_mana;
+		player.known_spells = {gated->id};
+		net::inventory_item worn;
+		worn.guid = gate_item_guid;
+		worn.item_id = static_cast<std::uint32_t>(gate_item.id);
+		worn.quantity = 1;
+		worn.location = location_equipped;
+		worn.max_durability = static_cast<std::uint16_t>(gate_item.max_durability);
+		worn.current_durability = worn.max_durability;
+		player.inventory.push_back(worn);
+
+		double at = start;
+		const auto arm = [&sim, &player, gated, &at]()
+		{
+			player.spell_cooldown_until.clear(); // each scene casts afresh
+			net::spell_arm_request request;
+			request.spell_id = static_cast<std::uint16_t>(gated->id);
+			sim.handle_spell_arm(player, request, at);
+		};
+		const auto release_and_resolve = [&sim, &player, gated, &at]()
+		{
+			net::spell_release_request request;
+			request.spell_id = static_cast<std::uint16_t>(gated->id);
+			request.tile_x = static_cast<std::uint16_t>(player.entity.tile_x());
+			request.tile_y = static_cast<std::uint16_t>(player.entity.tile_y());
+			sim.handle_spell_release(player, request, at);
+			at += past_wind_up;
+			sim.resolve_pending_casts(at);
+		};
+
+		// 1. THE ARM WORKS THE COST OUT, once, with the worn save, and spends nothing yet.
+		const int worked_out = sim.cast_mana_cost(player, *gated);
+		arm();
+		check(player.cast_armed && player.cast_mana_cost == worked_out && player.current_mp == ample_mana,
+		      std::format("arm-time cost: the arm stores {} mana for '{}' and spends nothing", worked_out,
+		                  gated->spell_name));
+
+		// 2. THE RESOLVE CHARGES IT, and the cast forgets it.
+		release_and_resolve();
+		check(!player.cast_armed && ample_mana - player.current_mp == worked_out && player.cast_mana_cost == 0,
+		      std::format("arm-time cost: the resolve charges the stored {} (paid {})", worked_out,
+		                  ample_mana - player.current_mp));
+
+		// 3. CHARGED FROM THE ARM, never worked out again: a cost moved after the arm is what is paid.
+		player.current_mp = ample_mana;
+		arm();
+		player.cast_mana_cost = worked_out + changed_after_arm;
+		release_and_resolve();
+		check(ample_mana - player.current_mp == worked_out + changed_after_arm,
+		      "arm-time cost: the resolve pays the arm's figure, not a fresh one");
+
+		// 4. A CANCEL forgets it.
+		arm();
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+		check(!player.cast_armed && player.cast_mana_cost == 0, "arm-time cost: a cancelled arm keeps no cost");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_cast_target_rule(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t player_id = 101;
+		constexpr std::int64_t player_character = 201;
+		constexpr std::uint32_t caster_guid = creature_guid_base + 101;
+		constexpr std::uint32_t ally_guid = creature_guid_base + 102;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 103;
+		constexpr int pool_hp = 1000;
+		constexpr int blast = 12;
+		constexpr int blast_radius = 1; // caster in the middle, the three others on its edge
+		constexpr int blast_mana = 10;
+		constexpr int caster_mana = 25; // two blasts, not three
+		constexpr int blast_range = 8;
+		constexpr double start = 1000.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "creature cast: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		const game::map_data* field_map = maps.map_of(map_id);
+		const spell_definition* damage_spell = nullptr;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			const bool damages = std::any_of(spell.outcomes.begin(), spell.outcomes.end(), [](const spell_outcome_def& o)
+			                                 { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+			if (damages && (damage_spell == nullptr || id < damage_spell->id))
+			{
+				damage_spell = &spell;
+			}
+		}
+		const bool ready = damage_spell != nullptr && maps.damage_allowed(map_id) && field_map != nullptr &&
+		                   !field_map->is_nodamage(centre.x - blast_radius, centre.y) &&
+		                   !field_map->is_nodamage(centre.x + blast_radius, centre.y) &&
+		                   !field_map->is_nodamage(centre.x, centre.y + blast_radius);
+		check(ready, "creature cast: hb_world holds a damage spell and the test ground allows damage");
+		if (!ready)
+		{
+			return check.ok();
+		}
+
+		// A blast around the caster at a known size: one locked beat, every tile paying the whole roll.
+		spell_definition blast_spell = *damage_spell;
+		const auto damage_row = std::find_if(blast_spell.outcomes.begin(), blast_spell.outcomes.end(),
+		                                     [](const spell_outcome_def& o)
+		                                     { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+		spell_outcome_def outcome = *damage_row;
+		outcome.target = static_cast<int>(game::outcome_target::area_around_caster);
+		outcome.radius = blast_radius;
+		outcome.magnitude_min = blast;
+		outcome.magnitude_max = blast;
+		outcome.magnitude_bonus = 0;
+		outcome.scale_stat = 0;
+		outcome.chance_pct = outcome_chance_certain_pct;
+		outcome.roll_group = 0;
+		outcome.strike_count = strike_count_single;
+		outcome.scatter_radius = scatter_radius_none;
+		outcome.splash_damage_pct = splash_damage_pct_full;
+		blast_spell.outcomes = {outcome};
+		blast_spell.retarget_each_tick = false;
+		blast_spell.mana_cost = blast_mana;
+		blast_spell.cast_range_tiles = blast_range;
+		blast_spell.max_hits_per_target_per_tick = 0;
+		blast_spell.max_hits_per_target_total = 0;
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
+		                                                    centre.x + blast_radius, centre.y);
+		player.max_hp = pool_hp;
+		player.current_hp = pool_hp;
+		npc caster_row = self_test_creature(caster_guid, map_id, centre.x, centre.y);
+		caster_row.entity.set_faction(game::faction::enemy);
+		caster_row.max_hp = pool_hp;
+		caster_row.current_hp = pool_hp;
+		caster_row.max_mp = caster_mana;
+		caster_row.current_mp = caster_mana;
+		npc ally_row = self_test_creature(ally_guid, map_id, centre.x - blast_radius, centre.y);
+		ally_row.entity.set_faction(game::faction::enemy); // the caster's own side
+		ally_row.max_hp = pool_hp;
+		ally_row.current_hp = pool_hp;
+		npc keeper_row = self_test_creature(keeper_guid, map_id, centre.x, centre.y + blast_radius);
+		keeper_row.entity.set_invulnerable(true);
+		keeper_row.max_hp = pool_hp;
+		keeper_row.current_hp = pool_hp;
+		sim.add_npc(std::move(caster_row), start);
+		sim.add_npc(std::move(ally_row), start);
+		sim.add_npc(std::move(keeper_row), start);
+		npc& caster = *sim.find_npc(caster_guid); // looked up after every add: add_npc may move the roster
+		npc& ally = *sim.find_npc(ally_guid);
+		npc& keeper = *sim.find_npc(keeper_guid);
+
+		const auto heal_everyone = [&]()
+		{
+			player.current_hp = pool_hp;
+			caster.current_hp = pool_hp;
+			ally.current_hp = pool_hp;
+			keeper.current_hp = pool_hp;
+		};
+		const auto cast = [&](cast_target_rule rule, int aim_x)
+		{
+			const std::size_t mark = player.conn.queued_bytes().size();
+			const bool cast_went = sim.resolve_creature_cast(caster, blast_spell, aim_x, centre.y, rule, start);
+			std::optional<net::spell_hit> told;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				const std::optional<net::spell_hit> hit = net::spell_hit::deserialize(sent);
+				if (hit.has_value() && hit->target_id == player_id)
+				{
+					told = hit;
+				}
+			}
+			return std::pair{cast_went, told};
+		};
+
+		// 1. FACTION: the blast spares its own side, its keeper and itself; the player it hunts takes the base roll.
+		const auto [faction_went, faction_hit] = cast(cast_target_rule::faction, centre.x);
+		check(faction_went && pool_hp - player.current_hp == blast && ally.current_hp == pool_hp &&
+		          keeper.current_hp == pool_hp && caster.current_hp == pool_hp,
+		      std::format("creature cast: a faction blast hits the player for its base {} and spares its own side, "
+		                  "the keeper and itself (player took {}, ally {})",
+		                  blast, pool_hp - player.current_hp, pool_hp - ally.current_hp));
+		check(faction_hit.has_value() && faction_hit->caster_id == caster_guid && faction_hit->amount == blast,
+		      "creature cast: the player is told by the existing spell_hit, the creature's guid as the caster");
+		check(caster.current_mp == caster_mana - blast_mana, "creature cast: the blast is paid from the creature's mana");
+
+		// 2. EVERYONE: its own side is struck too; the keeper and the caster are not.
+		heal_everyone();
+		const auto [everyone_went, everyone_hit] = cast(cast_target_rule::everyone, centre.x);
+		check(everyone_went && pool_hp - player.current_hp == blast && pool_hp - ally.current_hp == blast &&
+		          keeper.current_hp == pool_hp && caster.current_hp == pool_hp && everyone_hit.has_value(),
+		      std::format("creature cast: an everyone blast strikes the player and its own side, never the keeper or "
+		                  "itself (player took {}, ally {}, keeper {})",
+		                  pool_hp - player.current_hp, pool_hp - ally.current_hp, pool_hp - keeper.current_hp));
+
+		// 3. REFUSALS spend nothing: an aim beyond range, then a pool that cannot pay.
+		heal_everyone();
+		const int mana_left = caster.current_mp;
+		const std::size_t casts_before = sim.m_pending_casts.size();
+		const auto [far_went, far_hit] = cast(cast_target_rule::everyone, centre.x + blast_range + 1);
+		check(!far_went && !far_hit.has_value() && caster.current_mp == mana_left &&
+		          sim.m_pending_casts.size() == casts_before,
+		      "creature cast: an aim beyond the spell's range is refused unpaid");
+		const auto [poor_went, poor_hit] = cast(cast_target_rule::everyone, centre.x);
+		check(mana_left < blast_mana && !poor_went && !poor_hit.has_value() && caster.current_mp == mana_left &&
+		          player.current_hp == pool_hp && ally.current_hp == pool_hp,
+		      "creature cast: a creature that cannot pay casts nothing and spends nothing");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_cast_outlives_caster(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr std::uint32_t near_id = 104;
+		constexpr std::int64_t near_character = 204;
+		constexpr std::uint32_t far_id = 105;
+		constexpr std::int64_t far_character = 205;
+		constexpr std::uint32_t caster_guid = creature_guid_base + 104;
+		constexpr int pool_hp = 1000;
+		constexpr int blast = 12;
+		constexpr int near_tiles = 1;
+		constexpr int far_tiles = 2;
+		constexpr int blast_radius = far_tiles;
+		constexpr int step_ms = 200; // each tile out lands this much later
+		constexpr double step_seconds = static_cast<double>(step_ms) / hb::shared::units::milliseconds_per_second;
+		constexpr double just_after = 0.001;
+		constexpr double start = 1000.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "dying caster: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::tile_coord centre = found_field->centre;
+		const std::int64_t map_id = found_field->identity.id;
+		const game::map_data* field_map = maps.map_of(map_id);
+		const spell_definition* damage_spell = nullptr;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			const bool damages = std::any_of(spell.outcomes.begin(), spell.outcomes.end(), [](const spell_outcome_def& o)
+			                                 { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+			if (damages && (damage_spell == nullptr || id < damage_spell->id))
+			{
+				damage_spell = &spell;
+			}
+		}
+		const bool ready = damage_spell != nullptr && maps.damage_allowed(map_id) && field_map != nullptr &&
+		                   !field_map->is_nodamage(centre.x + near_tiles, centre.y) &&
+		                   !field_map->is_nodamage(centre.x + far_tiles, centre.y);
+		check(ready, "dying caster: hb_world holds a damage spell and the test ground allows damage");
+		if (!ready)
+		{
+			return check.ok();
+		}
+
+		// A death blast whose ring lands a beat at a time, so its caster can die between the beats.
+		spell_definition blast_spell = *damage_spell;
+		const auto damage_row = std::find_if(blast_spell.outcomes.begin(), blast_spell.outcomes.end(),
+		                                     [](const spell_outcome_def& o)
+		                                     { return o.kind == static_cast<int>(game::outcome_kind::damage); });
+		spell_outcome_def outcome = *damage_row;
+		outcome.target = static_cast<int>(game::outcome_target::area_around_caster);
+		outcome.radius = blast_radius;
+		outcome.magnitude_min = blast;
+		outcome.magnitude_max = blast;
+		outcome.magnitude_bonus = 0;
+		outcome.scale_stat = 0;
+		outcome.chance_pct = outcome_chance_certain_pct;
+		outcome.roll_group = 0;
+		outcome.strike_count = strike_count_single;
+		outcome.scatter_radius = scatter_radius_none;
+		outcome.splash_damage_pct = splash_damage_pct_full;
+		blast_spell.outcomes = {outcome};
+		blast_spell.retarget_each_tick = true;
+		blast_spell.beat_step_ms = step_ms;
+		blast_spell.mana_cost = 0;
+		blast_spell.max_hits_per_target_per_tick = 0;
+		blast_spell.max_hits_per_target_total = 0;
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(2); // both sessions are held by reference below
+		client_session& near_player = sim.self_test_enter_player(near_id, near_character, found_field->identity,
+		                                                         centre.x + near_tiles, centre.y);
+		client_session& far_player = sim.self_test_enter_player(far_id, far_character, found_field->identity,
+		                                                        centre.x + far_tiles, centre.y);
+		near_player.max_hp = pool_hp;
+		near_player.current_hp = pool_hp;
+		far_player.max_hp = pool_hp;
+		far_player.current_hp = pool_hp;
+		npc placed = self_test_creature(caster_guid, map_id, centre.x, centre.y);
+		placed.entity.set_faction(game::faction::enemy);
+		npc& caster = sim.add_npc(std::move(placed), start);
+
+		const bool cast_went =
+			sim.resolve_creature_cast(caster, blast_spell, centre.x, centre.y, cast_target_rule::faction, start);
+		check(cast_went && near_player.current_hp == pool_hp && far_player.current_hp == pool_hp,
+		      "dying caster: the blast is scheduled and has not reached either player yet");
+
+		// THE CASTER DIES before the first ring: the ring still lands.
+		sim.kill_creature(caster, start);
+		sim.advance_pending_casts(start + near_tiles * step_seconds + just_after);
+		check(pool_hp - near_player.current_hp == blast && far_player.current_hp == pool_hp,
+		      std::format("dying caster: the near ring lands after the caster's death (took {})",
+		                  pool_hp - near_player.current_hp));
+
+		// THE BODY IS GONE before the second: the cast judges by its snapshot and still lands.
+		sim.remove_npc(caster_guid);
+		sim.advance_pending_casts(start + far_tiles * step_seconds + just_after);
+		check(pool_hp - far_player.current_hp == blast && sim.m_pending_casts.empty(),
+		      std::format("dying caster: the far ring lands after the body is gone, and the cast retires whole (took {})",
+		                  pool_hp - far_player.current_hp));
 		return check.ok();
 	}
 #endif

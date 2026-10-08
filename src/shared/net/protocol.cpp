@@ -3,6 +3,7 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <format>
 
@@ -252,6 +253,25 @@ namespace hb::shared::net
 				piece.equip_position = reader.read_u8();
 				worn.push_back(piece);
 			}
+		}
+
+		// One script subtitle line, 6 bytes (HB-0395): shared by entity_appeared and entity_subtitle_changed.
+		void write_subtitle_line(payload_writer& writer, const subtitle_line& line)
+		{
+			writer.write_u16(line.subtitle_id);
+			writer.write_u8(line.has_colour);
+			writer.write_u8(line.r);
+			writer.write_u8(line.g);
+			writer.write_u8(line.b);
+		}
+
+		void read_subtitle_line(payload_reader& reader, subtitle_line& line)
+		{
+			line.subtitle_id = reader.read_u16();
+			line.has_colour = reader.read_u8();
+			line.r = reader.read_u8();
+			line.g = reader.read_u8();
+			line.b = reader.read_u8();
 		}
 
 		void write_character_list(payload_writer& writer, const std::vector<character_summary>& characters)
@@ -2281,6 +2301,39 @@ namespace hb::shared::net
 		return rows;
 	}
 
+	std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows)
+	{
+		payload_writer writer; // framing-free: these bytes are hashed + stored, not a message
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(rows[i].id);
+			writer.write_string(rows[i].text);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<script_string_row> parse_script_strings_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<script_string_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			script_string_row row;
+			row.id = reader.read_u16();
+			row.text = reader.read_string();
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // a corrupt blob draws no script line until the next fetch
+		}
+		return rows;
+	}
+
 	message cache_sync_request::serialize() const
 	{
 		payload_writer writer(id);
@@ -2441,10 +2494,16 @@ namespace hb::shared::net
 		writer.write_fixed_string(name, character_name_size);
 		writer.write_u8(faction);
 		writer.write_u8(engagement);
-		writer.write_u8(invulnerable);
+		writer.write_u8(protection);
 		writer.write_i32(criminal_count);
 		writer.write_u8(dead);
-		write_worn(writer, worn); // appended last: the worn overlay set (players; empty for creatures)
+		write_worn(writer, worn); // the worn overlay set (players; empty for creatures)
+		for (const subtitle_line& line : subtitles) // appended (HB-0395): the creature's script lines
+		{
+			write_subtitle_line(writer, line);
+		}
+		writer.write_u8(summon_flags); // appended last (HB-0401): its summoner
+		writer.write_u32(summoner_id);
 		return writer.take();
 	}
 
@@ -2464,10 +2523,52 @@ namespace hb::shared::net
 			value.name = reader.read_fixed_string(character_name_size);
 			value.faction = reader.read_u8();
 			value.engagement = reader.read_u8();
-			value.invulnerable = reader.read_u8();
+			value.protection = reader.read_u8();
 			value.criminal_count = reader.read_i32();
 			value.dead = reader.read_u8();
 			read_worn(reader, value.worn);
+			for (subtitle_line& line : value.subtitles)
+			{
+				read_subtitle_line(reader, line);
+			}
+			value.summon_flags = reader.read_u8();
+			value.summoner_id = reader.read_u32();
+		});
+	}
+
+	message entity_subtitle_changed::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u8(slot);
+		write_subtitle_line(writer, line);
+		return writer.take();
+	}
+
+	std::optional<entity_subtitle_changed> entity_subtitle_changed::deserialize(const message& received)
+	{
+		return read_message<entity_subtitle_changed>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.slot = reader.read_u8();
+			read_subtitle_line(reader, value.line);
+		});
+	}
+
+	message script_text::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(string_id);
+		writer.write_u8(audience);
+		return writer.take();
+	}
+
+	std::optional<script_text> script_text::deserialize(const message& received)
+	{
+		return read_message<script_text>(received, [](payload_reader& reader, auto& value)
+		{
+			value.string_id = reader.read_u16();
+			value.audience = reader.read_u8();
 		});
 	}
 
@@ -2539,6 +2640,93 @@ namespace hb::shared::net
 		{
 			value.object_id = reader.read_u32();
 		});
+	}
+
+	std::size_t motion_entry::encode(std::array<std::uint8_t, max_motion_entry_size>& out) const
+	{
+		std::uint8_t op = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kind) & motion_op_kind_mask);
+		if (kind == motion_kind::step && running)
+		{
+			op |= motion_op_running_bit;
+		}
+		if (kind != motion_kind::stop)
+		{
+			op |= static_cast<std::uint8_t>((direction & motion_op_direction_mask) << motion_op_direction_shift);
+		}
+		std::size_t at = 0;
+		out[at++] = op;
+		for (std::size_t i = 0; i < sizeof(object_id); ++i)
+		{
+			out[at++] = static_cast<std::uint8_t>(object_id >> (i * units::bits_per_byte));
+		}
+		if (kind == motion_kind::step)
+		{
+			for (const std::int16_t tile : {x, y})
+			{
+				const auto raw = static_cast<std::uint16_t>(tile);
+				out[at++] = static_cast<std::uint8_t>(raw);
+				out[at++] = static_cast<std::uint8_t>(raw >> units::bits_per_byte);
+			}
+		}
+		return at;
+	}
+
+	message entity_motion_bundle::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_motion_bundle_entries);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		std::array<std::uint8_t, max_motion_entry_size> bytes{};
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const std::size_t size = entries[i].encode(bytes);
+			for (std::size_t b = 0; b < size; ++b)
+			{
+				writer.write_u8(bytes[b]);
+			}
+		}
+		return writer.take();
+	}
+
+	std::optional<entity_motion_bundle> entity_motion_bundle::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u8();
+		if (!reader.is_valid() || count == 0 || count > max_motion_bundle_entries)
+		{
+			return std::nullopt;
+		}
+		entity_motion_bundle bundle;
+		bundle.entries.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const std::uint8_t op = reader.read_u8();
+			const std::uint8_t kind = op & motion_op_kind_mask;
+			if ((op & motion_op_reserved_mask) != 0 || kind == motion_kind_reserved)
+			{
+				return std::nullopt;
+			}
+			motion_entry entry;
+			entry.kind = static_cast<motion_kind>(kind);
+			entry.object_id = reader.read_u32();
+			entry.direction = static_cast<std::uint8_t>((op >> motion_op_direction_shift) & motion_op_direction_mask);
+			if (entry.kind == motion_kind::step)
+			{
+				entry.running = (op & motion_op_running_bit) != 0;
+				entry.x = static_cast<std::int16_t>(reader.read_u16());
+				entry.y = static_cast<std::int16_t>(reader.read_u16());
+			}
+			bundle.entries.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt; // short, or trailing bytes past the last entry
+		}
+		return bundle;
 	}
 
 	message attack_request::serialize() const

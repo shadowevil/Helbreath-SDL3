@@ -38,6 +38,13 @@ namespace hb::client::ui_colors
 	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
 	inline constexpr color dropdown_field_fill{18, 16, 14, 215};
 	inline constexpr color dropdown_popup_fill{18, 16, 14, 255};
+	// REMAKE: the form fields' 1px border (dropdown, segmented control), brighter while hot, and the warm wash under
+	// a hovered option or segment.
+	inline constexpr color form_field_border{96, 82, 60, 255};
+	inline constexpr color form_field_border_hot{150, 128, 92, 255};
+	inline constexpr color form_option_hover{70, 60, 44, 220};
+	// REMAKE: the segmented control's selected segment (HB-0396), a lit version of the hover wash.
+	inline constexpr color segment_selected_fill{112, 90, 56, 235};
 
 	// REMAKE: the big map panel's rim parchment, filled under the map where a narrow map leaves the open area bare.
 	inline constexpr color bigmap_backing{137, 112, 77, 255};
@@ -64,6 +71,10 @@ namespace hb::client::ui_colors
 	// pass of the same frame adds src * src_alpha * 64/255 (~0.25): white keeps the hue, and the sprite's own alpha
 	// shapes the add, so the outline and soft edges stay exactly the art's.
 	inline constexpr color object_hover_brighten{255, 255, 255, 64};
+
+	// REMAKE (HB-0400): the tap marker's ring on the ground at a walk click, drawn additively (user, 2026-10-07: white).
+	// Its alpha is the ring's fade, set per frame; the value here is only the hue.
+	inline constexpr color tap_marker_ring{255, 255, 255, 255};
 
 	// REMAKE: the red modulation a broken item's icon draws with (0 durability of a positive max).
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.
@@ -174,6 +185,10 @@ namespace hb::client::ui_colors
 	// REMAKE: the status row's countdown pie (content_box's fill_pie_sweep) - a darkening veil over time
 	// already spent, so the icon underneath stays readable for its whole life.
 	inline constexpr color status_pie_veil{8, 6, 4, 168};
+
+	// ORIGINAL: a creature's script subtitle line set without a colour (HB-0395) - the gold 1999 drew ability text in
+	// under an NPC's name (Game.cpp DrawNpcName, :29161).
+	inline constexpr color subtitle_default_gold{240, 240, 70, 255};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)

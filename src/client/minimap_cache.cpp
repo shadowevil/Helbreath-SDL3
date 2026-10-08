@@ -42,7 +42,8 @@ namespace hb::client
 			return false;
 		}
 		minimap_pyramid::level& level = pyramid.levels[index];
-		level.sheet = target.create_texture(pixels.data(), slot.width, slot.height);
+		// NEAREST, and UI anti-aliasing may ease its texel seams wherever the map is drawn larger than its pixels
+		level.sheet = target.create_texture(pixels.data(), slot.width, slot.height, false, ui_smoothing::allowed);
 		pyramid.resident_bytes += static_cast<std::size_t>(slot.width) * slot.height * rgba_bytes_per_pixel;
 		return true;
 	}

@@ -234,6 +234,8 @@ namespace hb::client
 		static constexpr int icon_atlas_padding = 1; // stbtt_PackBegin's inter-glyph padding
 		static constexpr int icon_pack_ranges = 1;   // the one explicit-codepoint range
 		static constexpr int emoji_glyph_gutter = 1; // transparent px so a NEAREST sample never picks a neighbour
+		// every glyph atlas samples NEAREST; the UI anti-aliasing (HB-0396) may still ease one drawn off its bake size
+		static constexpr bool atlas_sampled_linear = false;
 
 		// the three-pass drop shadow's reach, in logical pixels
 		static constexpr float shadow_offset_pixels = 1.0f;

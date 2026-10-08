@@ -55,9 +55,26 @@ namespace hb::server
 		session.max_sp = m_combat.max_sp.evaluate(session.stats);
 	}
 
-	void world_runtime::grant_experience(client_session& session, std::uint64_t amount)
+	void world_runtime::grant_experience(client_session& session, std::uint64_t amount, experience_source source)
 	{
-		const bool leveled = advance_experience(session, amount);
+		// player_experience_gaining (HB-0395): a stop grants nothing.
+		std::uint64_t granted = amount;
+		if (fire_player_hook<scripts::player_experience_gaining>(
+				session, m_now_seconds,
+				[&](const scripts::hook_context& context)
+				{
+					return scripts::player_experience_gaining{
+						.context = context,
+						.player_id = session.entity.id(),
+						.source = source == experience_source::creature_kill ? scripts::experience_from::creature_kill
+						                                                     : scripts::experience_from::other,
+						.base_amount = amount,
+						.amount = granted};
+				}) == scripts::hook_flow::stop)
+		{
+			return;
+		}
+		const bool leveled = advance_experience(session, granted);
 		// always push the result: the bar moves on every kill, and a level-up also carries the new vital pools.
 		send_experience(session);
 		// The unspent pool is not on the exp message, so a level-up also pushes the stats.
@@ -291,9 +308,39 @@ namespace hb::server
 		return std::clamp(fraction, 0.0, 1.0);
 	}
 
-	bool world_runtime::regen_pool(double now, int& current, int max, const regen_config& cfg, double& last,
-	                               double& next, const stat_block& stats)
+	world_runtime::regen_slot world_runtime::regen_slot_of(client_session& session, hb::shared::game::stat_pool pool)
 	{
+		namespace game = hb::shared::game;
+		switch (pool)
+		{
+		case game::stat_pool::hp:
+			return {&session.current_hp, session.max_hp, &m_combat.regen_hp, &session.last_hp_regen_seconds,
+			        &session.next_hp_regen_seconds};
+		case game::stat_pool::mp:
+			return {&session.current_mp, session.max_mp, &m_combat.regen_mp, &session.last_mp_regen_seconds,
+			        &session.next_mp_regen_seconds};
+		case game::stat_pool::sp:
+			return {&session.current_sp, session.max_sp, &m_combat.regen_sp, &session.last_sp_regen_seconds,
+			        &session.next_sp_regen_seconds};
+		case game::stat_pool::none:
+			break;
+		}
+		return {};
+	}
+
+	bool world_runtime::regen_pool(client_session& session, hb::shared::game::stat_pool pool, double now)
+	{
+		const regen_slot slot = regen_slot_of(session, pool);
+		if (slot.config == nullptr)
+		{
+			return false;
+		}
+		int& current = *slot.current;
+		const int max = slot.maximum;
+		const regen_config& cfg = *slot.config;
+		double& last = *slot.last;
+		double& next = *slot.next;
+		const stat_block& stats = session.stats;
 		if (cfg.interval_max_ms <= 0)
 		{
 			return false;
@@ -327,9 +374,25 @@ namespace hb::server
 			// Already full. An empty pool (0) still regenerates; HP's only-when-alive rule is at regen_players.
 			return false;
 		}
-		const int base_amount = m_roll.range(cfg.amount_min, cfg.amount_max);
-		const int amount =
-			std::max(1, static_cast<int>(std::lround(base_amount * (1.0 + cfg.amount_bonus_max * amount_frac))));
+		const int rolled = m_roll.range(cfg.amount_min, cfg.amount_max);
+		const int base_amount =
+			std::max(1, static_cast<int>(std::lround(rolled * (1.0 + cfg.amount_bonus_max * amount_frac))));
+		// player_regen (HB-0395), at the gain: a stop, or nothing left to gain, gains nothing this time.
+		int amount = base_amount;
+		if (fire_player_hook<scripts::player_regen>(
+				session, now,
+				[&](const scripts::hook_context& context)
+				{
+					return scripts::player_regen{.context = context,
+					                             .player_id = session.entity.id(),
+					                             .pool = pool_kind_of(pool),
+					                             .base_amount = base_amount,
+					                             .amount = amount};
+				}) == scripts::hook_flow::stop ||
+		    amount <= 0)
+		{
+			return false;
+		}
 		current = std::min(max, current + amount);
 		return true;
 	}
@@ -344,24 +407,20 @@ namespace hb::server
 			{
 				continue;
 			}
-			const stat_block& s = session.stats;
+			namespace game = hb::shared::game;
 			// Which stats drive each pool is config (combat.regen.<pool>). HP streams via entity_hp and skips the
 			// dead; restored_any records whether any pool gained this tick, for the hunger cost.
 			bool restored_any = false;
-			if (!session.dead &&
-			    regen_pool(now, session.current_hp, session.max_hp, m_combat.regen_hp, session.last_hp_regen_seconds,
-			               session.next_hp_regen_seconds, s))
+			if (!session.dead && regen_pool(session, game::stat_pool::hp, now))
 			{
 				broadcast_entity_hp(session);
 				restored_any = true;
 			}
 			// MP and SP stream via vitals_update; SP only while not running; both refill from 0.
-			bool vitals_changed = regen_pool(now, session.current_mp, session.max_mp, m_combat.regen_mp,
-			                                 session.last_mp_regen_seconds, session.next_mp_regen_seconds, s);
+			bool vitals_changed = regen_pool(session, game::stat_pool::mp, now);
 			if (now - session.last_run_seconds >= run_regen_pause_seconds)
 			{
-				vitals_changed |= regen_pool(now, session.current_sp, session.max_sp, m_combat.regen_sp,
-				                             session.last_sp_regen_seconds, session.next_sp_regen_seconds, s);
+				vitals_changed |= regen_pool(session, game::stat_pool::sp, now);
 			}
 			restored_any |= vitals_changed;
 			// Recovery costs hunger: regen_hunger_percent of max, once per tick that restored anything, never

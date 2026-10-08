@@ -34,7 +34,9 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   (granted 2026-09-03, widened 2026-09-11). Stage and
   commit locally whenever it is sensible - a coherent, verified change set, never a half-finished one
   and never while a sub-agent is still editing. **Never push or open a PR on your own initiative, and
-  NEVER pull, reset --hard, force, or rewrite history**, and never commit on `master`: branch first. **New branches are named `dev-##-<specific name>`**
+  NEVER pull, reset --hard, force, or rewrite history**, and never commit on `dev`: branch first. **`dev` is the default branch** - pull requests target it, and new
+  branches are cut from it; work happens on the current feature branch (user, 2026-10-07: "the project names should
+  point at dev by default, and the current feature branch"). A version bump happens only when a new branch is cut. **New branches are named `dev-##-<specific name>`**
   (user rule, 2026-09-11) - a two-digit sequence number, NOT a version, since each component versions itself
   (e.g. the next after the spells branch is `dev-05-<name>`). Existing branches keep their names. The commit message is assembled from
   `user-changelog.md`, which is **NOT cleared by the commit** - it keeps accumulating across the
@@ -170,7 +172,7 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   or `char` arrays; `std::array` / `std::vector` / maps, never raw `[]` arrays; `std::int32_t`-family
   fixed-width integers where a size is meant (no `short`/`long`, `DWORD`/`WORD`/`BYTE` only in Win32
   code); no anonymous C-style structs.
-- **Visual Studio filters** (user rule, 2026-09-28): every project is filtered into `helbreath`,
+- **Visual Studio filters** (user rules, 2026-09-28 and 2026-10-07): every sub-family gets its own sub-filter; every project is filtered into `helbreath`,
   `engine`, `window`, `application`; only the entry point stays unfiltered. Exact wording and detail
   for all of the above: `.claude/docs/coding_standards/` sects. 2-4, 7-10 and 16.
 - **Ownership is `std::unique_ptr` + `std::make_unique` only.** Never `new`/`delete`/`shared_ptr`.

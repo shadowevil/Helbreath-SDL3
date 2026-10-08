@@ -581,11 +581,25 @@ namespace hb::client
 		impact.flinch = false;
 	}
 
-	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source)
+	bool in_game_screen::is_local_side(std::uint32_t object_id) const
 	{
-		// The word is feedback about the TARGET, so it is not gated on the local player being involved.
-		constexpr bool shown_to_every_observer = true;
-		mark_spell_word(impact, evade_word_line, shown_to_every_observer);
+		if (object_id == m_player.id())
+		{
+			return true;
+		}
+		const remote_entity* remote = remote_of(object_id);
+		return remote != nullptr && remote->is_creature && remote->summoned && remote->summoner_id == m_player.id();
+	}
+
+	bool in_game_screen::readout_is_local(std::uint32_t source_id, std::uint32_t target_id) const
+	{
+		// Only our side's blows and the ones it takes read out; a fight between two others shows none (HB-0401).
+		return is_local_side(source_id) || is_local_side(target_id);
+	}
+
+	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source, bool local_is_involved)
+	{
+		mark_spell_word(impact, evade_word_line, local_is_involved);
 		impact.evade = source;
 	}
 
@@ -651,7 +665,7 @@ namespace hb::client
 			break;
 		}
 		// Only a blow the local player dealt or took reads out; the flinch is not gated.
-		const bool local_is_involved = hit.caster_id == m_player.id() || hit.target_id == m_player.id();
+		const bool local_is_involved = readout_is_local(hit.caster_id, hit.target_id);
 		// HB-0354: surviving damage staggers us on the server from now (a heal is a negative amount)
 		if (hit.target_id == m_player.id() && hit.amount > 0 && hit.killed == 0)
 		{
@@ -676,7 +690,7 @@ namespace hb::client
 			mark_spell_word(impact, "spell.hit.immune", local_is_involved);
 			break;
 		case hb::shared::game::spell_hit_result::evaded:
-			mark_evaded(impact, evade_source::spell);
+			mark_evaded(impact, evade_source::spell, local_is_involved);
 			break;
 		case hb::shared::game::spell_hit_result::landed:
 		default:

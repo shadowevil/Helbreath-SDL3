@@ -9,6 +9,7 @@ namespace hb::shared::game
 		id.team = subject.get_faction();
 		id.is_player = false;
 		id.invulnerable = subject.is_invulnerable();
+		id.player_proof = subject.is_player_proof();
 		return id;
 	}
 
@@ -110,6 +111,11 @@ namespace hb::shared::game
 	{
 		// an invulnerable keeper is never damaged by anyone - turning safe attack mode off does not open it
 		if (target.invulnerable)
+		{
+			return attack_permission::forbidden;
+		}
+		// a player-proof creature (the neutral guard) is never damaged by a player, Ctrl or not (HB-0401)
+		if (attacker.is_player && target.player_proof)
 		{
 			return attack_permission::forbidden;
 		}

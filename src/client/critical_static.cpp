@@ -3,6 +3,7 @@
 #include "asset_archives.h"
 #include "client_config.h"
 #include "light_controller.h"
+#include "light_source.h" // the ground pool taper, foreshortening and lifted-pool rule
 #include "tuning_json.h"
 
 #include "shared/game/tile_geometry.h" // tile_pixels - the unit every length here is authored in
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <random>
 
 namespace hb::client
@@ -104,11 +106,8 @@ namespace hb::client
 						}
 						read_rgb(*light, "color", m_tuning.light_color, origin);
 						read_ranged(*light, "strength", 0.0, max_light_strength, m_tuning.light_strength, origin);
-						read_ranged(*light, "radius", min_light_radius, max_light_radius, m_tuning.light_radius,
-						            origin);
-						read_ranged(*light, "radius_y", min_light_radius, max_light_radius, m_tuning.light_radius_y,
-						            origin);
-						read_ranged(*light, "position", 0.0, 1.0, m_tuning.light_position, origin);
+						read_ranged(*light, "half_width", min_light_radius, max_light_radius,
+						            m_tuning.light_half_width, origin);
 						read_ranged(*light, "flicker", 0.0, 1.0, m_tuning.light_flicker, origin);
 					}
 				}
@@ -120,14 +119,14 @@ namespace hb::client
 			}
 		}
 		log::info("critical static: tuning ({}; go {:.0f} flash {:.0f} fade {:.0f} ms, sparks {:.1f}/tile up to {} specks "
-		          "{:.1f}/tile up to {}, at {}/{} x{}/{} strikes, spread {:.2f}/{:.2f} drift {:.2f}, light {} {:.2f} r{:.0f})",
+		          "{:.1f}/tile up to {}, at {}/{} x{}/{} strikes, spread {:.2f}/{:.2f} drift {:.2f}, light {} {:.2f} w{:.0f})",
 		          m_tuning.enabled ? "on" : "off", m_tuning.travel_seconds * units::milliseconds_per_second,
 		          m_tuning.hold_seconds * units::milliseconds_per_second,
 		          m_tuning.fade_seconds * units::milliseconds_per_second, m_tuning.spark_density, m_tuning.arcs.arcs,
 		          m_tuning.speck_density, m_tuning.specks.arcs, m_tuning.arcs.intensity, m_tuning.specks.intensity,
 		          m_tuning.arcs.strikes, m_tuning.specks.strikes, m_tuning.arc_spread_tiles, m_tuning.speck_spread_tiles,
 		          m_tuning.drift_tiles, m_tuning.light_enabled ? "on" : "off", m_tuning.light_strength,
-		          m_tuning.light_radius);
+		          m_tuning.light_half_width);
 	}
 
 	void critical_static::start(std::uint32_t attacker_id, std::uint32_t target_id, const body& attacker,
@@ -203,10 +202,34 @@ namespace hb::client
 		return std::clamp(faded / m_tuning.fade_seconds, 0.0, 1.0);
 	}
 
-	double critical_static::envelope(const strike& subject) const
+	bool critical_static::field_line_of(const strike& subject, field_line& out) const
 	{
-		// rising with the front as it heads for the target, whole through FLASH, then out across FADE
-		return travel_progress(subject) * (1.0 - std::pow(fade_progress(subject), m_tuning.fade_curve));
+		constexpr double tile = static_cast<double>(hb::shared::game::tile_pixels);
+		// body point to body point, clear of the attacker's own body; a ride-along strike runs the arrow's own line
+		out.from_point = subject.rides_arrow ? subject.line_from : body_point(subject.attacker);
+		out.to_point = subject.rides_arrow ? subject.line_to : body_point(subject.target);
+		const double line_tiles =
+			std::hypot(out.to_point.x - out.from_point.x, out.to_point.y - out.from_point.y) / tile;
+		if (line_tiles <= 0.0)
+		{
+			return false; // stacked on the target: no line to burn along
+		}
+		out.start = subject.rides_arrow ? 0.0 : std::min(m_tuning.clear_tiles / line_tiles, 1.0);
+		out.field_tiles = line_tiles * (1.0 - out.start);
+		return out.field_tiles > 0.0;
+	}
+
+	critical_static::field_fronts critical_static::fronts_of(const strike& subject, double field_tiles) const
+	{
+		field_fronts fronts;
+		// GO: a front lights the field from the start and its whole edge is on the target as the travel ends
+		fronts.grow_width = m_tuning.front_width_tiles / field_tiles;
+		fronts.grow_front = (1.0 + fronts.grow_width) * travel_progress(subject);
+		// FADE: a front puts it out from the start, its edge a fixed band in tiles so it is seen to travel, and the
+		// last sparks to go are on the target
+		fronts.sweep_width = m_tuning.fade_width_tiles / field_tiles;
+		fronts.sweep_front = -fronts.sweep_width + (1.0 + fronts.sweep_width) * fade_progress(subject);
+		return fronts;
 	}
 
 	int critical_static::arcs_for(double density, double field_tiles, int cap)
@@ -238,35 +261,76 @@ namespace hb::client
 			{
 				continue;
 			}
-			const double strength = envelope(subject);
-			if (strength <= 0.0)
+			// brightness from the fade alone: GO shows as the lit stretch growing toward the target
+			const double strength =
+				m_tuning.light_strength * (1.0 - std::pow(fade_progress(subject), m_tuning.fade_curve));
+			field_line line;
+			if (strength <= 0.0 || !field_line_of(subject, line))
 			{
 				continue;
 			}
-			// on the ground under the line, toward the impact; soft, unshadowed and untouched by an overcast, like a
-			// treated body's light (gather_status_lights)
-			const world_point ground = foot_at(subject, m_tuning.light_position);
-			light_emitter emitter;
-			emitter.world_x = ground.x;
-			emitter.world_y = ground.y;
-			emitter.depth_tile_x = static_cast<int>(std::floor(ground.x / tile));
-			emitter.depth_tile_y = static_cast<int>(std::floor(ground.y / tile));
-			emitter.shape = light_shape::radial;
-			emitter.radius = m_tuning.light_radius;
-			emitter.radius_y = m_tuning.light_radius_y;
-			emitter.tint = m_tuning.light_color;
-			emitter.intensity = static_cast<float>(m_tuning.light_strength * strength);
-			// BRIGHTNESS ONLY, stepped with the arcs' own dwell so the pool crackles with them
+			// THE LIT STRETCH (HB-0397): from the fading front to the travelling one, clamped to the field
+			const field_fronts fronts = fronts_of(subject, line.field_tiles);
+			const double lit_from =
+				std::clamp(fronts.sweep_front + fronts.sweep_width * front_centre_share, 0.0, 1.0);
+			const double lit_to =
+				std::clamp(fronts.grow_front - fronts.grow_width * front_centre_share, lit_from, 1.0);
+			const double along_from = line.start + (1.0 - line.start) * lit_from;
+			const double along_to = line.start + (1.0 - line.start) * lit_to;
+			const world_point ground_from = foot_at(subject, along_from);
+			const world_point ground_to = foot_at(subject, along_to);
+			// the line's height over its ground at the stretch's middle grows the row like any lifted pool
+			const double along_mid = std::midpoint(along_from, along_to);
+			const double air_mid_y = std::lerp(line.from_point.y, line.to_point.y, along_mid);
+			const double lift = std::max(0.0, foot_at(subject, along_mid).y - air_mid_y);
+			const double half_width = m_tuning.light_half_width + lifted_pool_reach(lift);
+			const double half_depth = half_width * light_ground_iso_ratio;
+			const double brightness = strength * lifted_pool_share(lift) / lifted_pool_underlay_share;
+			// A ROW OF SOFT POOLS, each no further than half its own radius along the row from the next, so the
+			// strip is even and its ends are round; their light shares the stretch plus one pool's own length.
+			const double run_x = ground_to.x - ground_from.x;
+			const double run_y = ground_to.y - ground_from.y;
+			const double run = std::hypot(run_x, run_y);
+			double radius_along = half_width;
+			if (run > 0.0)
+			{
+				const double across_x = run_x / run / half_width;
+				const double across_y = run_y / run / half_depth;
+				radius_along = 1.0 / std::sqrt(across_x * across_x + across_y * across_y);
+			}
+			const double pool_length = radius_along * ground_pool_axis_length_radii;
+			const int gaps = std::clamp(static_cast<int>(std::ceil(run / pool_length)), 0, max_light_pools - 1);
+			const int count = gaps + 1;
+			const double each = brightness * (run + pool_length) / (count * pool_length);
+			// BRIGHTNESS ONLY, stepped with the arcs' own dwell so the strip crackles with them as one
 			const double dwell = std::max(m_tuning.arcs.flicker_seconds, min_light_dwell_seconds);
 			std::mt19937 dip(subject.seed ^ static_cast<std::uint32_t>(std::floor(subject.age_seconds / dwell)));
-			emitter.flicker_scale = static_cast<float>(
+			const auto flicker_scale = static_cast<float>(
 				1.0 - m_tuning.light_flicker * std::uniform_real_distribution<double>(0.0, 1.0)(dip));
-			emitter.produces_shadows = false;
-			emitter.occludable = true;
-			emitter.weather_dimmed = false;
-			emitter.hard_edged = false;
-			lights.push(emitter);
-			++m_lights_declared;
+			for (int pool = 0; pool < count; ++pool)
+			{
+				const double t = gaps > 0 ? static_cast<double>(pool) / gaps : 0.0;
+				const world_point ground{std::lerp(ground_from.x, ground_to.x, t),
+				                         std::lerp(ground_from.y, ground_to.y, t)};
+				// soft, unshadowed and untouched by an overcast, like a treated body's light (gather_status_lights)
+				light_emitter emitter;
+				emitter.world_x = ground.x;
+				emitter.world_y = ground.y;
+				emitter.depth_tile_x = static_cast<int>(std::floor(ground.x / tile));
+				emitter.depth_tile_y = static_cast<int>(std::floor(ground.y / tile));
+				emitter.shape = light_shape::radial;
+				emitter.radius = half_width;
+				emitter.radius_y = half_depth;
+				emitter.tint = m_tuning.light_color;
+				emitter.intensity = static_cast<float>(each);
+				emitter.flicker_scale = flicker_scale;
+				emitter.produces_shadows = false;
+				emitter.occludable = true;
+				emitter.weather_dimmed = false;
+				emitter.hard_edged = false;
+				lights.push(emitter);
+				++m_lights_declared;
+			}
 		}
 	}
 
@@ -278,23 +342,16 @@ namespace hb::client
 			return;
 		}
 		constexpr double tile = static_cast<double>(hb::shared::game::tile_pixels);
-		// body point to body point, clear of the attacker's own body: the field closes on the target where its
-		// lightning-hit static would sit
-		// a ride-along strike runs the arrow's own line, from its release point
-		const world_point attacker_point = subject.rides_arrow ? subject.line_from : body_point(subject.attacker);
-		const world_point to = subject.rides_arrow ? subject.line_to : body_point(subject.target);
-		const double line_tiles = std::hypot(to.x - attacker_point.x, to.y - attacker_point.y) / tile;
-		if (line_tiles <= 0.0)
-		{
-			return; // stacked on the target: no line to burn along
-		}
-		const double start = subject.rides_arrow ? 0.0 : std::min(m_tuning.clear_tiles / line_tiles, 1.0);
-		const double field_tiles = line_tiles * (1.0 - start);
-		if (field_tiles <= 0.0)
+		// the field closes on the target where its lightning-hit static would sit
+		field_line line;
+		if (!field_line_of(subject, line))
 		{
 			return;
 		}
-		const world_point from{std::lerp(attacker_point.x, to.x, start), std::lerp(attacker_point.y, to.y, start)};
+		const double start = line.start;
+		const double field_tiles = line.field_tiles;
+		const world_point& to = line.to_point;
+		const world_point from{std::lerp(line.from_point.x, to.x, start), std::lerp(line.from_point.y, to.y, start)};
 		// the stamp rows at the field's ends: rows run linearly with the ground y, so the feet's rows interpolate
 		static_depth trimmed{};
 		if (depth != nullptr)
@@ -313,17 +370,14 @@ namespace hb::client
 		const double life = std::clamp(subject.age_seconds / lifetime_seconds(subject), 0.0, 1.0);
 		field.lead = lead;
 		field.pull = lead * life;
-		// GO: a front lights the field from the start and its whole edge is on the target as the travel ends
-		const double front_width = m_tuning.front_width_tiles / field_tiles;
+		// GO lights the field from the start; FADE puts it out from the start, the target last
+		const field_fronts fronts = fronts_of(subject, field_tiles);
 		field.growing = true;
-		field.grow_width = front_width;
-		field.grow_front = (1.0 + front_width) * travel_progress(subject);
-		// FADE: a front puts it out from the start, its edge a fixed band in tiles so it is seen to travel, and the
-		// last sparks to go are on the target
-		const double fade_width = m_tuning.fade_width_tiles / field_tiles;
+		field.grow_width = fronts.grow_width;
+		field.grow_front = fronts.grow_front;
 		field.sweeping = true;
-		field.sweep_width = fade_width;
-		field.sweep_front = -fade_width + (1.0 + fade_width) * fade_progress(subject);
+		field.sweep_width = fronts.sweep_width;
+		field.sweep_front = fronts.sweep_front;
 		// as dense on a long strike as on a short one: a per-tile count, seeded over the lead too so the share the
 		// conveyor holds off the field is made up
 		const double seeded_share = 1.0 + lead;

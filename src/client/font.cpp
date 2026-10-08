@@ -222,7 +222,8 @@ namespace hb::client
 		}
 
 		const std::vector<std::uint8_t> rgba = white_rgba_from_alpha(alpha);
-		std::unique_ptr<texture> new_atlas = target.create_texture(rgba.data(), atlas_side, atlas_side);
+		std::unique_ptr<texture> new_atlas =
+			target.create_texture(rgba.data(), atlas_side, atlas_side, atlas_sampled_linear, ui_smoothing::allowed);
 
 		// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
 		m_atlas = std::move(new_atlas);
@@ -378,7 +379,8 @@ namespace hb::client
 				            atlas_rgba.begin() + static_cast<std::ptrdiff_t>(dest_row));
 			}
 		}
-		std::unique_ptr<texture> new_atlas = target.create_texture(atlas_rgba.data(), atlas_side, atlas_side);
+		std::unique_ptr<texture> new_atlas = target.create_texture(atlas_rgba.data(), atlas_side, atlas_side,
+		                                                            atlas_sampled_linear, ui_smoothing::allowed);
 
 		// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
 		m_atlas = std::move(new_atlas);
@@ -429,7 +431,8 @@ namespace hb::client
 		}
 
 		const std::vector<std::uint8_t> rgba = white_rgba_from_alpha(alpha);
-		std::unique_ptr<texture> new_atlas = target.create_texture(rgba.data(), atlas_w, atlas_h);
+		std::unique_ptr<texture> new_atlas =
+			target.create_texture(rgba.data(), atlas_w, atlas_h, atlas_sampled_linear, ui_smoothing::allowed);
 
 		// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
 		m_atlas = std::move(new_atlas);

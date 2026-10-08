@@ -381,8 +381,8 @@ namespace hb::client
 		{
 			return;
 		}
-		m_status_key_audit_generation = m_context.content.generation();
-		int unmatched = 0;
+		m_status_key_audit_generation =
+			m_context.content.generation_of({hb::shared::net::cache_resource::status_effects});
 		for (const std::string_view key : m_status_overlays.authored_keys())
 		{
 			if (!m_context.content.has_status_named(key))
@@ -390,7 +390,6 @@ namespace hb::client
 				// Named as inert, not as an error: the record parsed and simply never draws.
 				hb::log::warning("statuses: '{}' matches no status in the cache - its body treatment is inert",
 				                 key);
-				++unmatched;
 			}
 		}
 		for (const std::string_view key : status_icon_bar::bound_status_names())
@@ -399,14 +398,8 @@ namespace hb::client
 			{
 				hb::log::warning("status icons: '{}' matches no status in the cache - its binding is inert",
 				                 key);
-				++unmatched;
 			}
 		}
-		// The clean result is logged too, as proof the audit ran.
-		hb::log::info("status keys audited: {} authored treatment(s) + {} icon binding(s) against {} cached "
-		              "status(es), {} unmatched",
-		              m_status_overlays.authored_keys().size(), status_icon_bar::bound_status_names().size(),
-		              m_context.content.status_effect_count(), unmatched);
 	}
 
 #ifdef DEF_CLAUDE_TESTING

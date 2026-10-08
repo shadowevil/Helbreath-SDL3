@@ -138,6 +138,13 @@ namespace hb::client
 		}
 	}
 
+	// Fast start, gentle settle: 1 - (1 - t)^3 over [0, 1] (the damage numbers' climb, the tap marker's growth).
+	[[nodiscard]] inline double ease_out_cubic(double t)
+	{
+		const double u = 1.0 - t;
+		return 1.0 - u * u * u;
+	}
+
 	// The S-curve: t*t*(3-2t) over a clamped input. Zero slope at both ends, so whatever it eases has no
 	// visible shoulder where it starts or stops.
 	[[nodiscard]] inline double smoothstep01(double t)

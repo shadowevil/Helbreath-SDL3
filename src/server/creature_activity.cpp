@@ -16,7 +16,7 @@ namespace hb::server
 
 	bool creature_activity::may_sleep(const npc& subject, double now, double sleep_grace_seconds)
 	{
-		return subject.awake && !subject.is_summon() && is_settled(subject, now) &&
+		return subject.awake && !subject.is_summon() && !subject.boss_mode && is_settled(subject, now) &&
 		       now >= subject.active_until_seconds && now - subject.last_player_near_seconds >= sleep_grace_seconds;
 	}
 

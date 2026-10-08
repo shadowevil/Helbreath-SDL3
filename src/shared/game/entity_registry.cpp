@@ -1,6 +1,5 @@
 #include "shared/game/entity_registry.h"
 
-#include "shared/game/amphis.h"
 #include "shared/game/creature.h"
 #include "shared/util/config.h"
 #include "shared/util/log.h"
@@ -118,17 +117,9 @@ namespace hb::shared::game
 		return found->second;
 	}
 
-	std::unique_ptr<entity> make_entity(const entity_registry& registry, std::uint16_t display_id)
+	std::unique_ptr<entity> make_entity(const entity_registry&, std::uint16_t display_id)
 	{
-		const entity_entry* entry = registry.entry_of(display_id);
-		const std::string name = entry != nullptr ? entry->internal_name : std::string{};
-
-		// dedicated per-entity classes slot in here as they gain custom logic; everything else uses the
-		// default creature model (carrying its display_id so the renderer can resolve its art)
-		if (name == "amphis")
-		{
-			return std::make_unique<amphis>(display_id);
-		}
+		// every entity is the default creature model, carrying its display_id so the renderer can resolve its art
 		return std::make_unique<creature>(display_id);
 	}
 

@@ -27,10 +27,43 @@ namespace hb::server
 		                    [guid](const hb::shared::net::inventory_item& item) { return item.guid == guid; });
 	}
 
-	void world_runtime::erase_inventory_item(client_session& session, std::uint64_t guid)
+	void world_runtime::enlist_inventory_item(client_session& session, const hb::shared::net::inventory_item& item,
+	                                          item_origin origin)
 	{
-		std::erase_if(session.inventory,
-		              [guid](const hb::shared::net::inventory_item& item) { return item.guid == guid; });
+		session.inventory.push_back(item);
+		on_item_arrived(session, session.inventory.back(), origin);
+	}
+
+	void world_runtime::erase_inventory_item(client_session& session, std::uint64_t guid, item_departure cause)
+	{
+		const auto found = find_inventory_item(session, guid);
+		if (found == session.inventory.end())
+		{
+			return;
+		}
+		// Worn as it goes (a dropped or used-up piece): taken off first, so every unequip passes the funnel.
+		if (found->location == location_equipped)
+		{
+			unequip_item(session, *found, unequip_cause::removed);
+		}
+		on_item_departing(session, *found, cause);
+		session.inventory.erase(found);
+	}
+
+	void world_runtime::unload_inventory(client_session& session)
+	{
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			on_item_departing(session, item, item_departure::unloaded);
+		}
+		session.inventory.clear();
+	}
+
+	void world_runtime::unequip_item(client_session& session, hb::shared::net::inventory_item& item,
+	                                 unequip_cause cause)
+	{
+		item.location = location_inventory;
+		on_item_unequipped(session, item, cause);
 	}
 
 	void world_runtime::handle_inventory_move(client_session& session,
@@ -151,6 +184,20 @@ namespace hb::server
 			          request.guid);
 			return;
 		}
+		// item_equipping (HB-0395): a stop refuses it, and the bag is sent again so the client puts it back.
+		if (fire_item_hook<scripts::item_equipping>(session, found->guid,
+		                                            [&](const scripts::hook_context& context)
+		                                            {
+			                                            return scripts::item_equipping{
+				                                            .context = context,
+				                                            .player_id = session.entity.id(),
+				                                            .item_guid = found->guid,
+				                                            .item_id = static_cast<int>(found->item_id)};
+		                                            }) == scripts::hook_flow::stop)
+		{
+			send_inventory_snapshot(session);
+			return;
+		}
 
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		// The equip and whatever it displaced land together.
@@ -158,7 +205,7 @@ namespace hb::server
 		// A displaced piece flips location only, keeping its preserved bag coords (rewriting them dumped it top-left).
 		const auto return_to_bag = [&](hb::shared::net::inventory_item& item)
 		{
-			item.location = location_inventory;
+			unequip_item(session, item, unequip_cause::displaced);
 			unit.ops.push_back(item_row_update(
 				item.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
 		};
@@ -204,7 +251,7 @@ namespace hb::server
 			return;
 		}
 		// Flip location only: the bag coords survived the equip, so the item returns to the slot it left.
-		found->location = location_inventory;
+		unequip_item(session, *found, unequip_cause::requested);
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_equip);
 		unit.ops.push_back(item_row_update(
@@ -253,10 +300,31 @@ namespace hb::server
 			return;
 		}
 
+		// item_use (HB-0395): a stop skips the effect; whether it is spent and its cooldown stand as left.
+		bool consume = true;
+		int cooldown_ms = effect->cooldown_ms;
+		const scripts::hook_flow flow = fire_item_hook<scripts::item_use>(
+			session, found->guid,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::item_use{.context = context,
+				                         .player_id = session.entity.id(),
+				                         .item_guid = found->guid,
+				                         .item_id = static_cast<int>(found->item_id),
+				                         .consume = consume,
+				                         .cooldown_ms = cooldown_ms};
+			});
+
 		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		apply_item_effect(session, *effect, now);
-		ready_at = now_ms + std::chrono::milliseconds(effect->cooldown_ms);
-		consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
+		if (flow != scripts::hook_flow::stop)
+		{
+			apply_item_effect(session, *effect, now);
+		}
+		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		if (consume)
+		{
+			consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
+		}
 		send_inventory_snapshot(session);
 	}
 
@@ -336,7 +404,7 @@ namespace hb::server
 		{
 			session.item_usage_counts.erase(guid);
 			unit.ops.push_back(item_row_remove(guid));
-			erase_inventory_item(session, guid);
+			erase_inventory_item(session, guid, item_departure::consumed);
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 	}
@@ -565,7 +633,7 @@ namespace hb::server
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                              write_unit& unit)
+	                              write_unit& unit, item_origin origin)
 	{
 		namespace game = hb::shared::game;
 		if (quantity <= 0)
@@ -633,7 +701,7 @@ namespace hb::server
 			bag_item.current_durability =
 				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
 			bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
-			session.inventory.push_back(bag_item);
+			enlist_inventory_item(session, bag_item, origin);
 			remaining -= mint_quantity;
 		}
 		return quantity - remaining;
@@ -692,7 +760,24 @@ namespace hb::server
 		{
 			return; // indestructible, or already broken (a broken item is never worn, but stay safe)
 		}
-		const int worn_to = std::max(0, static_cast<int>(item.current_durability) - amount);
+		// item_durability_loss (HB-0395): a stop, or nothing left to wear, wears nothing.
+		int wear = amount;
+		const scripts::hook_flow flow = fire_item_hook<scripts::item_durability_loss>(
+			session, item.guid,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::item_durability_loss{.context = context,
+				                                     .player_id = session.entity.id(),
+				                                     .item_guid = item.guid,
+				                                     .item_id = static_cast<int>(item.item_id),
+				                                     .base_amount = amount,
+				                                     .amount = wear};
+			});
+		if (flow == scripts::hook_flow::stop || wear <= 0)
+		{
+			return;
+		}
+		const int worn_to = std::max(0, static_cast<int>(item.current_durability) - wear);
 		item.current_durability = static_cast<std::uint16_t>(worn_to);
 		if (worn_to > 0)
 		{
@@ -704,7 +789,16 @@ namespace hb::server
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
 		// Queued at once, both columns in one statement, so a crash never restores a broken piece as worn.
-		item.location = location_inventory;
+		static_cast<void>(fire_item_hook<scripts::item_broken>(
+			session, item.guid,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::item_broken{.context = context,
+				                            .player_id = session.entity.id(),
+				                            .item_guid = item.guid,
+				                            .item_id = static_cast<int>(item.item_id)};
+			}));
+		unequip_item(session, item, unequip_cause::broken);
 		session.worn_item_guids.erase(item.guid);
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_durability);

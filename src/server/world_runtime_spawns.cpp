@@ -23,6 +23,12 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
+	bool world_runtime::keeps_the_peace(const creature_template& tmpl)
+	{
+		return tmpl.is_aggressive && !tmpl.invulnerable &&
+		       tmpl.faction == static_cast<int>(hb::shared::game::faction::neutral);
+	}
+
 	void world_runtime::reap_dead_creatures(double now)
 	{
 		// A timed cleanup on its own clock, whoever is awake: finished corpses, and summons past their lifetime
@@ -71,7 +77,8 @@ namespace hb::server
 					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
 					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
-			remove_npc(id);
+			remove_npc(id, retiring->dead ? scripts::despawn_reason::corpse_reaped
+			                               : scripts::despawn_reason::summon_expired);
 		}
 	}
 
@@ -162,33 +169,9 @@ namespace hb::server
 		for (const creature_spawn_def& spawn : m_creatures.spawns())
 		{
 			const game::map_data* map = m_maps.map_of(spawn.map_id);
-			if (map == nullptr)
+			if (map != nullptr)
 			{
-				continue;
-			}
-			int alive = m_alive_per_spawn[spawn.id];
-			while (alive < spawn.spawn_limit)
-			{
-				const creature_template* tmpl = m_creatures.template_of(spawn.creature_id);
-				if (tmpl == nullptr)
-				{
-					break; // no usable creature (load validates ids, so this is a safety net)
-				}
-				// The pick searches the whole rectangle, the anchor and its rings before it gives up, so a miss
-				// means no usable tile is left anywhere and every further try would miss the same way (HB-0279).
-				const auto tile = pick_spawn_tile(spawn, *map);
-				if (!tile)
-				{
-					log::warning("world: spawn {} on '{}' has no usable tile left in its rectangle, at its anchor or "
-					             "around it - {} of its {} creature(s) wait for the respawn timer",
-					             spawn.id, m_maps.label_of(spawn.map_id), spawn.spawn_limit - alive, spawn.spawn_limit);
-					break;
-				}
-				npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
-				fresh_rows.ops.push_back(take_creature_insert(instance, now));
-				add_npc(std::move(instance), now);
-				++alive;
-				++fresh;
+				fresh += top_up_spawn(spawn, *map, fresh_rows, now);
 			}
 		}
 		if (!fresh_rows.ops.empty())
@@ -216,6 +199,37 @@ namespace hb::server
 		          "spawn(s), never stored) in {:.1f} ms",
 		          m_npcs.size(), resumed, fresh, random_fresh,
 		          (monotonic_seconds() - now) * units::milliseconds_per_second);
+	}
+
+	std::size_t world_runtime::top_up_spawn(const creature_spawn_def& spawn, const hb::shared::game::map_data& map,
+	                                        write_unit& rows, double now)
+	{
+		std::size_t fresh = 0;
+		int alive = m_alive_per_spawn[spawn.id];
+		while (alive < spawn.spawn_limit)
+		{
+			const creature_template* tmpl = m_creatures.template_of(spawn.creature_id);
+			if (tmpl == nullptr)
+			{
+				break; // no usable creature (load validates ids, so this is a safety net)
+			}
+			// The pick searches the whole rectangle, the anchor and its rings before it gives up, so a miss
+			// means no usable tile is left anywhere and every further try would miss the same way (HB-0279).
+			const auto tile = pick_spawn_tile(spawn, map);
+			if (!tile)
+			{
+				log::warning("world: spawn {} on '{}' has no usable tile left in its rectangle, at its anchor or "
+				             "around it - {} of its {} creature(s) wait for the respawn timer",
+				             spawn.id, m_maps.label_of(spawn.map_id), spawn.spawn_limit - alive, spawn.spawn_limit);
+				break;
+			}
+			npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y, spawn_kind::boot_fresh);
+			rows.ops.push_back(take_creature_insert(instance, now));
+			add_npc(std::move(instance), now, spawn_kind::boot_fresh);
+			++alive;
+			++fresh;
+		}
+		return fresh;
 	}
 
 	world_runtime::boot_tile world_runtime::pick_boot_tile(const creature_spawn_def& spawn,
@@ -284,7 +298,7 @@ namespace hb::server
 			instance.entity.set_direction(static_cast<std::uint8_t>(spawn.facing));
 		}
 		instance.entity.start_action(game::creature_action::stand);
-		npc& placed = add_npc(std::move(instance), now);
+		npc& placed = add_npc(std::move(instance), now, spawn_kind::resumed);
 		if (save_image_of(placed) != placed.saved)
 		{
 			m_activity.list_changed(placed);
@@ -345,6 +359,7 @@ namespace hb::server
 			instance.entity.set_faction(static_cast<game::faction>(tmpl.faction)); // a summon fights for its summoner
 		}
 		instance.entity.set_invulnerable(tmpl.invulnerable);
+		instance.entity.set_player_proof(!instance.is_summon() && keeps_the_peace(tmpl));
 		// The template's walk (walk_ms; 0 = the shared default, so a reload back to 0 reverts it).
 		instance.move_delay_ms = tmpl.move_delay_ms;
 		const double default_walk_seconds = game::action_duration_seconds(
@@ -395,6 +410,7 @@ namespace hb::server
 
 	void world_runtime::step_creature_regen(npc& subject, double now)
 	{
+		step_creature_mana_regen(subject, now);
 		const bool owed = m_creature_tuning.regen_enabled && !subject.dead && !subject.is_summon() &&
 		                  regen_authored(subject) && subject.current_hp < subject.max_hp;
 		subject.regen_pending = owed;
@@ -414,14 +430,78 @@ namespace hb::server
 			return;
 		}
 		subject.regenerating = true;
-		subject.current_hp =
-			std::min(subject.max_hp, subject.current_hp + regen_tick_amount(subject.max_hp, subject.regen_percent));
+		// The heal line (HB-0395): a script may change the amount, or stop it for this tick.
+		const int base_amount = regen_tick_amount(subject.max_hp, subject.regen_percent);
+		int amount = base_amount;
+		if (fire_creature_hook<scripts::creature_hp_regen>(
+				subject, now,
+				[&](const scripts::hook_context& context) {
+					return scripts::creature_hp_regen{.context = context, .base_amount = base_amount, .amount = amount};
+				}) == scripts::hook_flow::stop)
+		{
+			amount = 0;
+		}
+		subject.current_hp = std::min(subject.max_hp, subject.current_hp + std::max(0, amount));
 		subject.regen_ready_time = now + static_cast<double>(subject.regen_tick_ms) / units::milliseconds_per_second;
 		if (subject.current_hp >= subject.max_hp)
 		{
 			subject.regenerating = false;
 			subject.regen_pending = false;
 		}
+	}
+
+	void world_runtime::start_mana_regen_clock(npc& subject, double now)
+	{
+		subject.mana_regen_interval_seconds = m_mana_roll.range_real(m_creature_tuning.mana_regen_min_seconds,
+		                                                             m_creature_tuning.mana_regen_max_seconds);
+		subject.next_mana_regen_seconds = now + subject.mana_regen_interval_seconds;
+		subject.mana_regen_stepped_seconds = now;
+	}
+
+	void world_runtime::step_creature_mana_regen(npc& subject, double now)
+	{
+		if (subject.dead || subject.max_mp <= 0)
+		{
+			return;
+		}
+		const double gap = now - subject.mana_regen_stepped_seconds;
+		subject.mana_regen_stepped_seconds = now;
+		if (gap > mana_regen_asleep_gap_seconds)
+		{
+			subject.next_mana_regen_seconds += gap; // it slept: the timer resumes where it stopped
+		}
+		if (now < subject.next_mana_regen_seconds)
+		{
+			return;
+		}
+		// From now, not from the due time, so a late step never brings a burst.
+		subject.next_mana_regen_seconds = now + subject.mana_regen_interval_seconds;
+		if (subject.current_mp >= subject.max_mp)
+		{
+			return;
+		}
+		const int percent =
+			m_mana_roll.range(m_creature_tuning.mana_regen_min_percent, m_creature_tuning.mana_regen_max_percent);
+		const int base_amount = mana_regen_amount(subject.max_mp, percent);
+		int amount = base_amount;
+		if (fire_creature_hook<scripts::creature_mana_regen>(
+				subject, now,
+				[&](const scripts::hook_context& context) {
+					return scripts::creature_mana_regen{.context = context, .base_amount = base_amount, .amount = amount};
+				}) == scripts::hook_flow::stop)
+		{
+			return;
+		}
+		subject.current_mp = std::min(subject.max_mp, subject.current_mp + std::max(0, amount));
+	}
+
+	int world_runtime::mana_regen_amount(int max_mp, int percent)
+	{
+		if (percent <= 0 || max_mp <= 0)
+		{
+			return 0;
+		}
+		return std::max(1, max_mp * percent / percent_of_whole);
 	}
 
 	int world_runtime::scaled_creature_health(int rolled, double health_factor)
@@ -436,7 +516,7 @@ namespace hb::server
 	}
 
 	npc world_runtime::roll_creature(const creature_spawn_def& spawn, const creature_template& tmpl, int x,
-	                                 int y)
+	                                 int y, spawn_kind kind)
 	{
 		namespace game = hb::shared::game;
 
@@ -469,6 +549,8 @@ namespace hb::server
 				static_cast<std::uint8_t>(m_roll.range(0, static_cast<int>(game::direction_count) - 1)));
 		}
 		instance.entity.start_action(game::creature_action::stand);
+		// The one point every new creature passes before it is saved, listed or seen.
+		on_creature_rolled(instance, kind);
 		return instance;
 	}
 
@@ -484,10 +566,10 @@ namespace hb::server
 		{
 			return nullptr; // nowhere passable in the spawn's rectangle/ring
 		}
-		npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y);
+		npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y, spawn_kind::respawn);
 		m_persistence.enqueue(
 			single_statement_unit(unit_creature_respawn, take_creature_insert(instance, m_now_seconds)));
-		return &add_npc(std::move(instance), m_now_seconds);
+		return &add_npc(std::move(instance), m_now_seconds, spawn_kind::respawn);
 	}
 
 	std::unordered_set<std::int64_t> world_runtime::player_maps() const
@@ -643,9 +725,9 @@ namespace hb::server
 		creature_spawn_def no_spawner; // spawn_id 0 and a random facing: no creature_spawns row owns it
 		no_spawner.map_id = rule.map_id;
 		no_spawner.creature_id = tmpl.id;
-		npc instance = roll_creature(no_spawner, tmpl, tile.x, tile.y);
+		npc instance = roll_creature(no_spawner, tmpl, tile.x, tile.y, spawn_kind::random);
 		instance.random_spawn = true;
-		return add_npc(std::move(instance), now).entity.id();
+		return add_npc(std::move(instance), now, spawn_kind::random).entity.id();
 	}
 
 	bool world_runtime::random_spawn_tile_usable(const random_spawn_rule& rule, const hb::shared::game::map_data& map,
@@ -732,7 +814,7 @@ namespace hb::server
 	{
 		if (m_activity.activate(subject, until))
 		{
-			start_awake(subject, now);
+			start_awake(subject, now, scripts::wake_cause::fresh_spawn);
 		}
 	}
 
@@ -876,7 +958,7 @@ namespace hb::server
 		return std::nullopt; // unreachable: the tick changes nothing between the two passes
 	}
 
-	npc& world_runtime::add_npc(npc instance, double now)
+	npc& world_runtime::add_npc(npc instance, double now, spawn_kind kind)
 	{
 		if (!instance.dead)
 		{
@@ -887,10 +969,12 @@ namespace hb::server
 		npc& placed = m_npcs.back();
 		m_activity.enlist(placed, now);
 		sync_tile(placed);
+		start_mana_regen_clock(placed, now);
+		on_creature_spawned(placed, kind, now);
 		return placed;
 	}
 
-	void world_runtime::remove_npc(std::uint32_t object_id)
+	void world_runtime::remove_npc(std::uint32_t object_id, scripts::despawn_reason reason)
 	{
 		const auto found = m_npc_slots.find(object_id);
 		if (found == m_npc_slots.end())
@@ -898,6 +982,11 @@ namespace hb::server
 			return;
 		}
 		const std::size_t slot = found->second;
+		// Its scripts hear it go before their instances are torn down.
+		static_cast<void>(fire_creature_hook<scripts::creature_despawned>(
+			m_npcs[slot], m_now_seconds, [reason](const scripts::hook_context& context)
+			{ return scripts::creature_despawned{.context = context, .reason = reason}; }));
+		m_scripts.destroy_creature(m_npcs[slot]); // its script instances go with it (HB-0395)
 		m_tiles.sync(m_npcs[slot].tile_slot, false, tile_index::occupant{.id = object_id}, m_npcs[slot].map_id);
 		m_activity.retire(m_npcs[slot]);
 		m_npc_slots.erase(found);

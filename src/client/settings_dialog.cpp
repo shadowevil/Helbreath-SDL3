@@ -37,6 +37,10 @@ namespace hb::client
 		{
 			return row.sld->handle_event(incoming, changed);
 		}
+		if (row.seg != nullptr)
+		{
+			return row.seg->handle_event(incoming, changed);
+		}
 		return false;
 	}
 
@@ -270,7 +274,8 @@ namespace hb::client
 		return m_controls.rows_of(category_of(page));
 	}
 
-	void settings_dialog::layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows)
+	void settings_dialog::layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows,
+	                                  screen_context& ctx)
 	{
 		section_band_walk walk{dialog_sections, top_y + row_pad, row_h};
 		const int control_w = std::min(control_max_w, area.width - label_col);
@@ -292,6 +297,15 @@ namespace hb::client
 			else if (row.sld != nullptr)
 			{
 				row.sld->set_bounds(rect{control_x, at.row_y + (row_h - control_h) / 2, control_w, control_h});
+			}
+			else if (row.seg != nullptr)
+			{
+				font& body = ctx.dialog_font_regular;
+				const int label_end = area.x + at.indent + body.measure_text(lang::get(row.def->label)) +
+				                      hint_marker_width(ctx.dialog_font_icon);
+				// segments are buttons, so they measure and draw in the kit button label face
+				row.seg->set_bounds(place_segmented(*row.seg, ctx.dialog_font_label, label_end, area.x + area.width,
+				                                    control_w, at.row_y + (row_h - control_h) / 2, control_h));
 			}
 		}
 	}
@@ -335,6 +349,10 @@ namespace hb::client
 				if (row.drop != nullptr)
 				{
 					row.drop->render_closed(target, kit, body);
+				}
+				else if (row.seg != nullptr)
+				{
+					row.seg->render(target, ctx.dialog_font_label);
 				}
 				else
 				{
@@ -388,14 +406,13 @@ namespace hb::client
 
 	void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
 	{
-		static_cast<void>(ctx);
 		m_top_y = top_y;
 		if (category_of(page) == settings_catalog::category::sound)
 		{
 			layout_sound(area, top_y); // per-channel rows, generated rather than declared
 			return;
 		}
-		layout_rows(area, top_y, rows_for(page)); // System's read-outs have no controls, so this no-ops
+		layout_rows(area, top_y, rows_for(page), ctx); // System's read-outs have no controls, so this no-ops
 	}
 
 	void settings_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -851,9 +868,26 @@ namespace hb::client
 		{
 			report_dropdown(out, id, label, *row.drop, viewport);
 		}
+		else if (row.seg != nullptr)
+		{
+			report_segmented(out, id, *row.seg, viewport);
+		}
 		else
 		{
 			report_slider(out, id, label, *row.sld, viewport);
+		}
+	}
+
+	void settings_dialog::report_segmented(std::vector<agent_widget>& out, const std::string& id,
+	                                       const segmented_control& control, const rect& viewport)
+	{
+		// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
+		for (std::size_t i = 0; i < control.options().size(); ++i)
+		{
+			add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, control.options()[i],
+			                 control.segment_rect(i),
+			                 std::string(checkbox_value(static_cast<int>(i) == control.selected())));
+			clip_widget_to(out.back(), viewport);
 		}
 	}
 

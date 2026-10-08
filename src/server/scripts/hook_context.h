@@ -1,0 +1,139 @@
+#pragma once
+
+#include "server/scripts/hook_enums.h"
+#include "server/scripts/script_types.h"
+
+#include "server/active_status.h"
+#include "server/creature_service.h"
+#include "server/npc.h"
+
+#include "shared/game/pathfinding.h"
+
+#include <cstdint>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+// What every hook carries as `context` (HB-0395, plan creature_scripting sect. 2): the creature it is about (a
+// read-only view; creature hooks only), the world's queries, the clock, and the calling script's own text.
+
+namespace hb::server::scripts
+{
+
+	class script_entry;
+
+	// A creature as a script reads it. Never written through: a script changes a creature only through the
+	// reference fields its hooks hand it. Valid for the one fire it was made for.
+	class creature_view
+	{
+	public:
+		creature_view(const npc& creature, const creature_template* tmpl) : m_creature(creature), m_template(tmpl) {}
+
+		[[nodiscard]] std::uint32_t guid() const { return m_creature.entity.id(); }
+		[[nodiscard]] int creature_id() const { return m_creature.creature_id; }
+		[[nodiscard]] std::int64_t map_id() const { return m_creature.map_id; }
+		[[nodiscard]] hb::shared::game::tile_coord tile() const
+		{
+			return {m_creature.entity.tile_x(), m_creature.entity.tile_y()};
+		}
+		[[nodiscard]] int hp() const { return m_creature.current_hp; }
+		[[nodiscard]] int hp_max() const { return m_creature.max_hp; }
+		[[nodiscard]] int mp() const { return m_creature.current_mp; }
+		[[nodiscard]] int mp_max() const { return m_creature.max_mp; }
+		[[nodiscard]] bool awake() const { return m_creature.awake; }
+		[[nodiscard]] bool dead() const { return m_creature.dead; }
+		[[nodiscard]] bool summon() const { return m_creature.is_summon(); }
+		[[nodiscard]] bool persisted() const { return m_creature.is_persisted(); }
+		[[nodiscard]] std::uint32_t target_id() const { return m_creature.target_id; }
+		[[nodiscard]] const std::vector<active_status>& statuses() const { return m_creature.statuses; }
+		// Its template, or nullptr when the catalog no longer holds it.
+		[[nodiscard]] const creature_template* template_of() const { return m_template; }
+
+	private:
+		const npc& m_creature;
+		const creature_template* m_template = nullptr;
+	};
+
+	// THE WORLD AS A SCRIPT MAY ASK IT. Queries only, plus the calling script's own text; nothing here moves a
+	// creature or changes a value. The world runtime implements it; a self-test may fake it.
+	class script_world
+	{
+	public:
+		virtual ~script_world() = default;
+
+		// The world loop's monotonic clock: what a fire point with no `now` of its own stamps its context with.
+		[[nodiscard]] virtual double now_seconds() const = 0;
+		// Rolls on the script framework's own generator, apart from the creature rng (whose sequence seeds replay).
+		[[nodiscard]] virtual bool roll_percent(int percent) = 0;
+		[[nodiscard]] virtual int roll_range(int low, int high) = 0;
+		// Chebyshev tiles between two live entities (players or creatures) on one map; nullopt when either is gone
+		// or they stand on different maps.
+		[[nodiscard]] virtual std::optional<int> distance(std::uint32_t from_id, std::uint32_t to_id) const = 0;
+		// The lowest-HP player this creature may take as prey inside its aggro radius, by the targeting's own rules.
+		[[nodiscard]] virtual std::optional<std::uint32_t> weakest_prey_player(std::uint32_t creature_guid) = 0;
+		// The nearest prey of `scope` inside the creature's aggro radius, by the targeting's own rules (the ones the
+		// default search and creature_choose_target's check ask); nullopt when there is none.
+		[[nodiscard]] virtual std::optional<std::uint32_t> nearest_prey(std::uint32_t creature_guid,
+		                                                                prey_scope scope) = 0;
+		// Whether a live id is an entered player (false for a creature or an id that is gone).
+		[[nodiscard]] virtual bool is_player(std::uint32_t object_id) const = 0;
+		// Whether the creature's mana covers the spell's base cost (creature_spell_cost may still change it).
+		[[nodiscard]] virtual bool can_afford(std::uint32_t creature_guid, std::int32_t spell_id) const = 0;
+
+		// The calling script's text: a key in its settings' localization, or raw text (plan sect. 2b). One subtitle
+		// line per script per creature; a line set without a colour draws in the client's 1999 gold.
+		virtual void set_subtitle(std::uint32_t creature_guid, const script_entry& caller, std::string_view key,
+		                          std::optional<subtitle_colour> colour) = 0;
+		virtual void clear_subtitle(std::uint32_t creature_guid, const script_entry& caller) = 0;
+		// One player, or every entered player.
+		virtual void notify(std::uint32_t player_id, const script_entry& caller, std::string_view key) = 0;
+		virtual void announce(const script_entry& caller, std::string_view key) = 0;
+	};
+
+	// The `context` field of every hook: made by the game code at the fire point, alive for that one fire.
+	class hook_context
+	{
+	public:
+		hook_context(script_world& world, double now_seconds) : m_world(world), m_now_seconds(now_seconds) {}
+		hook_context(script_world& world, double now_seconds, const creature_view& creature)
+			: m_world(world), m_now_seconds(now_seconds), m_creature(&creature)
+		{
+		}
+		hook_context(const hook_context&) = delete;
+		hook_context& operator=(const hook_context&) = delete;
+		hook_context(hook_context&&) = delete;
+		hook_context& operator=(hook_context&&) = delete;
+		~hook_context() = default;
+
+		[[nodiscard]] script_world& world() const { return m_world; }
+		[[nodiscard]] bool has_creature() const { return m_creature != nullptr; }
+		// The creature a creature hook is about. Asked on a hook with none, it throws: a script fault, which
+		// disables the script with one message.
+		[[nodiscard]] const creature_view& view() const;
+		// The world loop's monotonic clock.
+		[[nodiscard]] double now_seconds() const { return m_now_seconds; }
+		[[nodiscard]] std::int64_t now_ms() const;
+
+		// The calling script's own text (script_world). The subtitle is this creature's; it throws outside a
+		// creature hook or a fire.
+		void set_subtitle(std::string_view key, std::optional<subtitle_colour> colour = std::nullopt) const;
+		void clear_subtitle() const;
+		void notify(std::uint32_t player_id, std::string_view key) const;
+		void announce(std::string_view key) const;
+
+		// The script whose subscriber is running, set by the framework around each call; nullptr outside one.
+		[[nodiscard]] const script_entry* caller() const { return m_caller; }
+
+	private:
+		friend class hook_table;
+
+		// The caller, or a throw when the text call came from outside a subscriber.
+		[[nodiscard]] const script_entry& require_caller() const;
+
+		script_world& m_world;
+		double m_now_seconds = 0.0;
+		const creature_view* m_creature = nullptr;
+		mutable const script_entry* m_caller = nullptr; // written by hook_table around each subscriber call
+	};
+
+} // namespace hb::server::scripts

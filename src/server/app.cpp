@@ -10,6 +10,10 @@
 #include "world_config.h"
 #include "world_runtime.h"
 
+#include "scripts/script_settings.h"
+
+#include "scripts/all_scripts.h"
+
 #include "schema/schema.h"
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
@@ -43,6 +47,23 @@ namespace hb::server
 	// run()'s helpers: free functions no other file calls, so app.h declares run() alone.
 	namespace
 	{
+
+		// --list-script-targets: the register lists linked against the loaded catalogs, one line each; false when a
+		// link fault was found.
+		bool print_script_targets(const creature_service& creatures, const item_service& items, const map_service& maps)
+		{
+			scripts::script_registry registry;
+			scripts::register_all(registry);
+			const std::vector<map_identity> loaded_maps = maps.loaded_maps();
+			registry.link_maps(loaded_maps);
+			registry.link_items(items);
+			registry.link_creatures(creatures);
+			for (const std::string& line : registry.target_report(creatures, items, loaded_maps))
+			{
+				log::info("script targets: {}", line);
+			}
+			return registry.link_faults().empty();
+		}
 
 #ifdef DEF_CLAUDE_TESTING
 		// An auto-increment catalog key starts at 1, so 0 is never a gameobjects row.
@@ -230,6 +251,13 @@ namespace hb::server
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(maps.self_test_footprints_applied(world),
 			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
+			// HB-0399: entity motion rides one bundle per send, in the order it happened.
+			check(world_runtime::self_test_motion_bundle_wire(),
+			      "motion bundle wire: layout, round trip and every strict refusal");
+			check(world_runtime::self_test_motion_batch_rules(),
+			      "motion batch: the 128 cap in one send, ordinary messages close it first, move answers overtake");
+			check(world_runtime::self_test_motion_ordering(world, maps),
+			      "motion order: appear, step, swing, vanish in order; a player's step waits for no tick");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
@@ -436,6 +464,68 @@ namespace hb::server
 			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
+			// HB-0395 groundwork (server-B): the fire points and creature mana.
+			check(world_runtime::self_test_item_fire_points(world, maps),
+			      "item fire points: every arrival, departure, unequip and gold gain passes its point with its cause");
+			check(world_runtime::self_test_spawn_kinds(world, maps),
+			      "spawn kinds: every spawn path rolls and spawns with its own kind");
+			check(world_runtime::self_test_creature_mana_regen(world, maps),
+			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
+			check(world_runtime::self_test_map_and_global_points(world, maps),
+			      "map points: login, warp, logout and shutdown once each; the global tick once a second");
+			// HB-0395 groundwork (server-A): the health, damage, attack, target, status, cost and creature-cast points.
+			check(world_runtime::self_test_health_funnel_outcome(world, maps),
+			      "health funnel: returns the damage applied; spell, arrow and field show it, grace showing 0");
+			check(world_runtime::self_test_creature_damage_point(world, maps),
+			      "creature damage: one outgoing point for a player victim and a creature victim");
+			check(world_runtime::self_test_attack_gate_reach(world, maps),
+			      "attack gate: one reach decision strikes either victim at reach and neither past it");
+			check(world_runtime::self_test_target_switch_keeps_leash(),
+			      "target switch: the leash anchor and the give-up clock stand");
+			check(world_runtime::self_test_status_end_funnel(world, maps),
+			      "status end: expiry, every break, death and both dispels pass the funnel; apply names its carrier");
+			check(world_runtime::self_test_arm_time_spell_cost(world, maps),
+			      "arm-time cost: worked out at the arm, charged from it at the resolve, forgotten on a cancel");
+			check(world_runtime::self_test_creature_cast_target_rule(world, maps),
+			      "creature cast: faction spares its own side, everyone does not, keepers never; paid from its mana");
+			check(world_runtime::self_test_creature_cast_outlives_caster(world, maps),
+			      "dying caster: the blast lands after the caster dies and after its body is gone");
+			// HB-0395 wave 2 (server-B2): the script settings, strings, text and state files.
+			check(scripts::self_test_script_files(std::filesystem::current_path()),
+			      "script files: settings written, partial, bad at boot and live; string ids; subtitle slots; state round "
+			      "trips, random spawns, a broken file and a resumed modifier");
+			// HB-0395 wave 2 (server-A2): the script framework on probe scripts.
+			check(world_runtime::self_test_script_hook_chain(world, maps),
+			      "script chain: order across a creature's slots and a player's tables, stop, edits, faults, teardown");
+			check(world_runtime::self_test_script_registry(world, maps),
+			      "script registry: unique ids and names, cardinality faults, named ids, settings, relink");
+			check(world_runtime::self_test_script_modifiers(world, maps),
+			      "script modifiers: the chance then the weights, never an ineligible one, summon_use, one instance");
+			check(world_runtime::self_test_script_flags(world, maps),
+			      "script flags: summon_use picks what a summon runs, boss_mode keeps a woken creature awake");
+			// HB-0395 wave 3: every catalogue hook at its fire point, on probe scripts.
+			check(world_runtime::self_test_script_hooks_creature_life(world, maps),
+			      "script hooks: spawned, woke, template reloaded, both regens and despawned, at their points");
+			check(world_runtime::self_test_script_hooks_creature_decisions(world, maps),
+			      "script hooks: decide, choose target, target lost, choose action, outgoing damage, cast cost, refusal");
+			check(world_runtime::self_test_script_hooks_combat(world, maps),
+			      "script hooks: damage incoming and taking, dealing first, hit, kill credit, death spell, player death");
+			check(world_runtime::self_test_script_hooks_player(world, maps),
+			      "script hooks: player chain order, gold, spell cost, regen, item, map and global hooks");
+			check(world_runtime::self_test_script_hooks_inert_and_gaps(world, maps),
+			      "script hooks: an inert subscriber changes nothing; subtitle, items reload and spell checks");
+			// HB-0401: a creature's critical and chosen reach, then the guards' scripts.
+			check(world_runtime::self_test_creature_critical_reach(world, maps),
+			      "critical reach: a script's critical lands from its chosen reach with the bonus; the chase holds there");
+			check(world_runtime::self_test_guard_scripts(world, maps),
+			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 5-6");
+			check(world_runtime::self_test_peace_rules(world, maps),
+			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
+			check(world_runtime::self_test_summon_owner_stream(world, maps),
+			      "summon owner: a summon streams its owner's current id, re-sent on the owner's logout and return");
+			check(world_runtime::self_test_faction_enforcer(world, maps),
+			      "faction enforcer: the nearest enemy of either kind, a same-faction player only once struck, neutral "
+			      "guards on creatures alone");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
 			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
@@ -473,6 +563,11 @@ namespace hb::server
 				allow_destructive_schema = true;
 			}
 		}
+
+		// "--list-script-targets": every script's filter step over the catalogs, printed per script and per creature
+		// type, then exit (plan creature_scripting 2c). An OPERATOR flag: a scripter checks a filter with no server.
+		const bool list_script_targets =
+			std::find(arguments.begin(), arguments.end(), "--list-script-targets") != arguments.end();
 
 		// "--write-default-config <file>": write the commented worldserver.json (every key at its default) and exit.
 		// An OPERATOR flag: it is how the tracked bin/server/worldserver.json is regenerated after a key is added.
@@ -555,7 +650,7 @@ namespace hb::server
 		schema_options.assets_dir = assets_dir;
 		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
 		                                                 : hb::shared::schema::destructive_policy::refuse;
-		schema_options.world_only = self_test;
+		schema_options.world_only = self_test || list_script_targets;
 		if (allow_destructive_schema)
 		{
 			log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
@@ -644,6 +739,11 @@ namespace hb::server
 		else
 		{
 			log::warning("starting map '{}' has no valid initial spawn", hb::shared::game::starting_map_name);
+		}
+
+		if (list_script_targets)
+		{
+			return print_script_targets(creatures, items, maps) ? 0 : 1;
 		}
 
 		// A self-test boot attached world alone (world_only), so it stops before anything needs player or gamedata.
@@ -748,6 +848,8 @@ namespace hb::server
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);
+		// The script files (HB-0395): settings in <assets>/scripts, state in <assets>/scripts/metadata, before run() spawns.
+		runtime.open_script_files(assets_dir / scripts::script_settings_files::directory_name);
 #ifdef DEF_CLAUDE_TESTING
 		runtime.set_resave_every_creature(resave_creatures);
 		if (npc_activation_radius > 0)

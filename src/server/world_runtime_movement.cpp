@@ -31,7 +31,8 @@ namespace hb::server
 			response.y = session.entity.tile_y();
 			response.direction = session.entity.facing();
 			response.reason = reason;
-			session.conn.queue_message(response.serialize());
+			// ahead of any open motion bundle (HB-0399): it names no other entity, and the client's next step waits on it
+			session.conn.queue_overtaking(response.serialize());
 			log::debug("move reject: object {} seq {} reason {} (claimed {},{} -> {},{})", session.entity.id(),
 			           request.sequence, static_cast<int>(reason), request.from_x, request.from_y, request.to_x,
 			           request.to_y);
@@ -147,7 +148,7 @@ namespace hb::server
 		session.settled_at_seconds = now + session.entity.action_duration(session.entity.action());
 		hb::shared::net::move_confirm response;
 		response.sequence = request.sequence;
-		session.conn.queue_message(response.serialize());
+		session.conn.queue_overtaking(response.serialize()); // as the reject: never behind a motion bundle
 		broadcast_move(session);
 		// walking away from a conversation partner ends the conversation once the step crosses the range
 		enforce_npc_interaction_range(session);
@@ -300,6 +301,11 @@ namespace hb::server
 		// (spells.md 4.35f).
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, m_now_seconds);
 
+		// The map points fire on a map change only: a same-map warp leaves nothing.
+		if (changes_map)
+		{
+			on_map_left(session, map_change_reason::warp);
+		}
 		// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
 		announce_leave(session);
 
@@ -352,6 +358,10 @@ namespace hb::server
 		// Stream the new map in and persist the position immediately.
 		announce_enter(session);
 		bring_summons(session, m_now_seconds);
+		if (changes_map)
+		{
+			on_map_entered(session, map_change_reason::warp);
+		}
 		save_player(session);
 		return true;
 	}

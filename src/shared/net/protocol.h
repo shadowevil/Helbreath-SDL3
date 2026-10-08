@@ -159,6 +159,10 @@ namespace hb::shared::net
 		// a bow shot's arrival (HB-0375): the damage lands as the arrow does, not on the click. Id MEASURED free on
 		// 2026-10-06.
 		ranged_impact = 0x00FD, // server: <attacker>'s arrow struck <target> for <damage> (the number + a kill)
+		// script text (HB-0395; layouts at the structs). Ids MEASURED free on 2026-10-07. 0x00FF is the last
+		// client-facing id below the inter-server block; client-facing ids resume at 0x0200 (entity_motion_bundle).
+		entity_subtitle_changed = 0x00FE, // server: one of a visible creature's script subtitle lines changed
+		script_text = 0x00FF,             // server: a script's notice (to you alone) or announcement (to everyone)
 		// internal login <-> world channel: the WHOLE 0x0100 block is inter-server, and both servers refuse it on
 		// a client-facing socket (is_interserver_message below).
 		preload_request = 0x0100,
@@ -171,6 +175,19 @@ namespace hb::shared::net
 		// the only ones in this block, and no raw 0x01xx id in client/, server/ or loginserver/.
 		interserver_hello = 0x0105,
 		interserver_hello_response = 0x0106,
+		// --- client-facing again from 0x0200, past the inter-server block ---
+		// HB-0399: entity motion, bundled (server -> client). Every remote step, stop and turn rides in it; the old
+		// entity_moved / entity_stopped / entity_facing_changed are no longer sent. Layout, all little-endian:
+		//   u16 id = 0x0200, u8 count (1..max_motion_bundle_entries = 128), then `count` entries in order:
+		//   u8 op, u32 object_id, and for a STEP only: i16 x, i16 y (the destination tile).
+		//   op bits 0-1 kind (0 step, 1 stop, 2 turn, 3 reserved), bit 2 running (steps), bits 3-5 direction 0-7
+		//   (steps and turns; 0 for a stop), bits 6-7 zero. Entry sizes: step 9, stop 5, turn 5.
+		// Apply the entries in order, each exactly as the old message it replaces. Deserialize refuses count 0, count
+		// over 128, a reserved kind, bits 6-7 set, and any short or trailing byte.
+		// Ordering contract: the server closes an open bundle before queuing ANY other message to that client, and
+		// at every send, so the stream order is exactly the order the server produced; only move_confirm,
+		// move_reject and server_time_response may overtake an open bundle (they name no other entity).
+		entity_motion_bundle = 0x0200,
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -277,6 +294,12 @@ namespace hb::shared::net
 		[[nodiscard]] bool is_valid() const
 		{
 			return m_valid;
+		}
+
+		// bytes not yet read (0 once a read ran past the end)
+		[[nodiscard]] std::size_t remaining() const
+		{
+			return m_position < m_payload.size() ? m_payload.size() - m_position : 0;
 		}
 
 	private:
@@ -1187,6 +1210,13 @@ namespace hb::shared::net
 		loc_dialogue = 15,     // strings: 'dialogue.*' bodies + labels - world-enter phase
 		loc_spell = 16,        // strings: 'spell.*' names + descriptions - world-enter phase
 		loc_status = 17,       // strings: 'status_effect.*' names + descriptions - world-enter phase
+		// strings: the script strings table (HB-0395) - world-enter phase. SUPPLIED by the world server from its own
+		// table, never read from hb_world; per locale like the loc_* slices. Rows {u16 id, text} by id
+		// (serialize_script_strings_blob). An id is assigned once per (script, key) and once per interned raw string
+		// for the server process's life and never reused, so an id on screen never changes meaning; ids are NOT
+		// stable across a server restart (the hash moves and the client refetches). A key without text in a locale
+		// carries the key itself (un-localized shows raw). Pushed as cache_update BEFORE any message naming a new id.
+		script_strings = 18,
 	};
 	// the first per-locale localization slice id; every structure resource sits below it
 	inline constexpr std::uint16_t first_localized_cache_resource = 10;
@@ -1419,6 +1449,16 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
 		std::span<const std::uint8_t> bytes);
 
+	// One script string as the script_strings cache carries it for one locale (HB-0395).
+	struct script_string_row
+	{
+		std::uint16_t id = 0; // what subtitle_line.subtitle_id and script_text.string_id name; never 0
+		std::string text;     // the locale's text, the key itself when the locale has none, or the raw text
+	};
+	// u16 row_count, then row_count x {u16 id, string text (u16 length + bytes)}, sorted by id ascending.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows);
+	[[nodiscard]] std::vector<script_string_row> parse_script_strings_blob(std::span<const std::uint8_t> bytes);
+
 	// Client -> server: the hashes held for a set of resources, plus the locale; sent once per loading phase
 	struct cache_sync_request
 	{
@@ -1479,6 +1519,35 @@ namespace hb::shared::net
 	};
 
 
+	// A creature's script subtitle lines (HB-0395): drawn under its name and above its faction, one line per script
+	// kind, top to bottom in slot order. Slot indices are part of the wire.
+	enum class subtitle_slot : std::uint8_t
+	{
+		entity = 0,          // the entity script's line
+		entity_modifier = 1, // the entity modifier's line (Explosive, Berserk, ...)
+		behavior = 2,        // the behavior script's line
+	};
+	inline constexpr std::size_t subtitle_slot_count = 3;
+
+	// One subtitle line, 6 bytes: u16 subtitle_id, u8 has_colour, u8 r, u8 g, u8 b. subtitle_id 0 = no line;
+	// has_colour 0 = the client's default 1999 gold (RGB 240, 240, 70), and r/g/b are then 0.
+	struct subtitle_line
+	{
+		std::uint16_t subtitle_id = 0; // a script_strings cache id
+		std::uint8_t has_colour = 0;
+		std::uint8_t r = 0;
+		std::uint8_t g = 0;
+		std::uint8_t b = 0;
+
+		[[nodiscard]] bool operator==(const subtitle_line&) const = default;
+	};
+
+	// entity_appeared.protection bits (HB-0401): who may not harm the entity.
+	inline constexpr std::uint8_t entity_protection_keeper = 0x01;       // invulnerable: never damaged by anyone
+	inline constexpr std::uint8_t entity_protection_player_proof = 0x02; // never damaged by a player; creatures may
+	// entity_appeared.summon_flags bits (HB-0401): the creature is a summon (its owner, if online, in summoner_id).
+	inline constexpr std::uint8_t entity_summon_summoned = 0x01;
+
 	// A nearby OTHER entity entering the interest area; `look` is meaningful only for players and `display_id`
 	// only for creatures.
 	struct entity_appeared
@@ -1499,10 +1568,10 @@ namespace hb::shared::net
 		                                      // for players (their swing speed rides world_rules).
 		std::string name; // players: the character name (<= character_name_size); empty for creatures
 		// identity for the client's relationship() (cursor frame + nameplate color). faction applies to every
-		// entity; engagement/criminal are meaningful only for player entities; invulnerable marks a keeper.
+		// entity; engagement/criminal are meaningful only for player entities; protection marks who may not harm it.
 		std::uint8_t faction = 0;       // hb::shared::game::faction
 		std::uint8_t engagement = 0;    // hb::shared::game::engagement (players)
-		std::uint8_t invulnerable = 0;  // 1 = keeper (never damaged; friendly cursor)
+		std::uint8_t protection = 0;    // entity_protection_* bits; the rest are reserved and 0
 		std::int32_t criminal_count = 0; // players: > 0 = flagged (red)
 		std::uint8_t dead = 0;           // 1 = a corpse (killed, awaiting revive, or a lingering creature body): the
 		                                 // client streams it straight into the held dying pose instead of standing,
@@ -1510,9 +1579,51 @@ namespace hb::shared::net
 		std::vector<worn_item> worn;     // players: the worn equipment overlays (seeds the client's per-entity
 		                                 // cache on first sighting; entity_equipment_updated overrides it). Empty
 		                                 // for creatures.
+		// APPENDED after `worn` (HB-0395): always 3 x 6 = 18 bytes, indexed by subtitle_slot; all zero for a player. An id
+		// the script_strings cache does not hold draws nothing.
+		std::array<subtitle_line, subtitle_slot_count> subtitles{};
+		// APPENDED after the subtitles (HB-0401), the same for every observer: entity_summon_* bits, then the owner's
+		// CURRENT player object id (0 when not a summon or the owner is offline). Re-sent on the owner's login/logout.
+		std::uint8_t summon_flags = 0;
+		std::uint32_t summoner_id = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
+	};
+
+	// Server -> every client that knows the creature: one subtitle slot changed (HB-0395). 11 bytes: u32 object_id,
+	// u8 slot (subtitle_slot), then the 6-byte subtitle_line (subtitle_id 0 = the line was cleared). One message per
+	// changed slot; a creature leaving view needs none (entity_vanished drops its lines with it).
+	struct entity_subtitle_changed
+	{
+		static constexpr message_id id = message_id::entity_subtitle_changed;
+
+		std::uint32_t object_id = 0;
+		std::uint8_t slot = 0; // subtitle_slot
+		subtitle_line line{};
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<entity_subtitle_changed> deserialize(const message& received);
+	};
+
+	// Who a script_text is addressed to.
+	enum class script_text_audience : std::uint8_t
+	{
+		notify = 0,   // to this player alone
+		announce = 1, // to every entered player
+	};
+
+	// Server -> one player (notify) or every entered player (announce): a script's text line (HB-0395). 3 bytes:
+	// u16 string_id (a script_strings cache id), u8 audience (script_text_audience). How it is drawn is the client's.
+	struct script_text
+	{
+		static constexpr message_id id = message_id::script_text;
+
+		std::uint16_t string_id = 0;
+		std::uint8_t audience = 0; // script_text_audience
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<script_text> deserialize(const message& received);
 	};
 
 	// A visible player's worn set changed: the COMPLETE new set, broadcast to the observers who know them (not the
@@ -1564,6 +1675,51 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_stopped> deserialize(const message& received);
+	};
+
+	// HB-0399: one entry of an entity_motion_bundle (the layout is at message_id::entity_motion_bundle).
+	enum class motion_kind : std::uint8_t
+	{
+		step = 0, // the old entity_moved: slide to x,y facing direction, running or not
+		stop = 1, // the old entity_stopped: leave the walk animation
+		turn = 2, // the old entity_facing_changed: face direction in place
+	};
+	inline constexpr std::size_t max_motion_bundle_entries = 128; // a full bundle of steps fits one 1460 B segment
+	inline constexpr std::size_t motion_entry_head_size = 5;     // u8 op + u32 object_id
+	inline constexpr std::size_t motion_step_tail_size = 4;      // i16 x + i16 y, steps only
+	inline constexpr std::size_t max_motion_entry_size = motion_entry_head_size + motion_step_tail_size;
+	inline constexpr std::size_t motion_bundle_count_size = sizeof(std::uint8_t);
+	// op bits
+	inline constexpr std::uint8_t motion_op_kind_mask = 0x03;
+	inline constexpr std::uint8_t motion_op_running_bit = 0x04;
+	inline constexpr int motion_op_direction_shift = 3;
+	inline constexpr std::uint8_t motion_op_direction_mask = 0x07; // after the shift
+	inline constexpr std::uint8_t motion_op_reserved_mask = 0xC0;
+	inline constexpr std::uint8_t motion_kind_reserved = 3;
+
+	struct motion_entry
+	{
+		motion_kind kind = motion_kind::step;
+		std::uint32_t object_id = 0;
+		std::int16_t x = 0;         // steps only
+		std::int16_t y = 0;         // steps only
+		std::uint8_t direction = 0; // steps and turns (0-7)
+		bool running = false;       // steps only
+
+		// Writes the entry's wire bytes into out; returns how many (9 for a step, 5 otherwise).
+		std::size_t encode(std::array<std::uint8_t, max_motion_entry_size>& out) const;
+
+		[[nodiscard]] bool operator==(const motion_entry&) const = default;
+	};
+
+	struct entity_motion_bundle
+	{
+		static constexpr message_id id = message_id::entity_motion_bundle;
+
+		std::vector<motion_entry> entries; // 1..max_motion_bundle_entries, in the order they happened
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<entity_motion_bundle> deserialize(const message& received);
 	};
 
 	// Client -> server: the player drew or sheathed their weapon. The server may refuse and broadcasts the change
@@ -1664,10 +1820,14 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t attack_hit_evaded = 2;
 
 	// attack_event.delivery: how the blow travels (HB-0375). An arrow is drawn in flight from attacker to target.
+	// A spell swing (HB-0401) is the motion of a creature's cast: attack_type 0, hit/killed/damage 0; the client plays
+	// the attack animation and the attacker's normal attack sound only, and the harm comes in the spell's own packets
+	// (spell_cast_resolved, then spell_hit), sent right after it with the attacker as caster_id.
 	enum class attack_delivery : std::uint8_t
 	{
 		melee = 0,
 		arrow = 1,
+		spell = 2,
 	};
 
 	// Server -> observers: <attacker> swung at <target> (the motion, the number, a kill). A bow shot (delivery

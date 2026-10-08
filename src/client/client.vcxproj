@@ -188,6 +188,7 @@
     <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="pixel_art_upscaler.cpp" />
     <ClCompile Include="sharp_resampler.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
@@ -197,6 +198,7 @@
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="teleport_smoke.cpp" />
+    <ClCompile Include="tap_marker.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
@@ -315,6 +317,7 @@
     <ClInclude Include="light_field.h" />
     <ClInclude Include="light_shaders.h" />
     <ClInclude Include="smoke_shader.h" />
+    <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
@@ -343,6 +346,7 @@
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
+    <ClInclude Include="pixel_art_upscaler.h" />
     <ClInclude Include="sharp_resampler.h" />
     <ClInclude Include="ui_frame_sizes.h" />
     <ClInclude Include="stb_config.h" />
@@ -351,6 +355,7 @@
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
     <ClInclude Include="teleport_smoke.h" />
+    <ClInclude Include="tap_marker.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />

@@ -6,6 +6,8 @@
 
 #include "renderer.h" // rect
 
+#include "shared/net/message.h" // inject_message's built server messages
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -166,6 +168,8 @@ namespace hb::client
 		tile_to_screen,  // a map tile's centre in the click spaces, and whether it is on screen
 		walk_to,         // the click-to-move path to a tile on this map
 		set_time_of_day, // freeze the client's sky and lighting time, or follow the server again
+		inject_message,  // dispatch bridge-built server messages as if the world socket read them (HB-0395)
+		path_bench,      // time the pathfinder candidates on the live map, optionally saving it as a fixture (HB-0398)
 	};
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
@@ -191,6 +195,12 @@ namespace hb::client
 		bool on_screen_only = false;
 		// set_time_of_day: the frozen t (0..1), or nullopt to follow the server again
 		std::optional<double> time01;
+		// inject_message: the serialized server messages, in dispatch order, and the type name they were built as
+		std::vector<hb::shared::net::message> messages;
+		std::string message_type;
+		// path_bench: where to save the fixture (empty = do not), and the timed runs per request
+		std::string fixture_path;
+		int bench_repeats = 0;
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

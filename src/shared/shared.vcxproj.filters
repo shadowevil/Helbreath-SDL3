@@ -4,240 +4,282 @@
     <Filter Include="engine">
       <UniqueIdentifier>{aff6fd34-0a4a-5a32-bb87-7b38e9be93bb}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\db">
+      <UniqueIdentifier>{dfb9ff31-f201-5ea6-86c4-3ded0f601058}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\net">
+      <UniqueIdentifier>{50e52c5c-2caa-5f0c-ab45-291e533f2eba}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\net\cache">
+      <UniqueIdentifier>{68bb0cf4-d483-5a52-ad71-bb7a90b262fc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\util">
+      <UniqueIdentifier>{70ff7e64-52f6-5d36-9f21-3d796e34bcd4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\util\config">
+      <UniqueIdentifier>{71bba13b-2179-57f4-bf03-206f7fd968f6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\util\testing">
+      <UniqueIdentifier>{ad0b8b48-3822-59bd-b1be-9862df990b34}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{5c187e1e-0e8f-55c6-bebf-9559aa783729}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game">
+      <UniqueIdentifier>{3654dc1f-d138-5b2c-9911-f45691b29a90}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\combat">
+      <UniqueIdentifier>{7b1ba2e7-7896-5006-8c3f-5ebc71e06dea}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\content">
+      <UniqueIdentifier>{8ccb370f-0b28-5241-8282-f2d4f2fc1b87}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\entities">
+      <UniqueIdentifier>{6a411627-ee40-5670-8146-fa9001393a59}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\maps">
+      <UniqueIdentifier>{6506522a-c67c-585b-a7b8-6ea8e8c38613}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\pathfinding">
+      <UniqueIdentifier>{66cd5495-36f0-5383-8aed-fe87122f49c3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\spells">
+      <UniqueIdentifier>{8ff4e02d-df77-5fbd-bfe9-2cb50e3279c6}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="db\connection.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClCompile>
     <ClCompile Include="db\database.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClCompile>
     <ClCompile Include="db\schemas.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClCompile>
     <ClCompile Include="game\entity.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClCompile>
     <ClCompile Include="game\entity_registry.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClCompile>
     <ClCompile Include="game\map_file.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClCompile>
     <ClCompile Include="game\map_repository.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClCompile>
     <ClCompile Include="game\object_footprint.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
+    </ClCompile>
+    <ClCompile Include="game\path_candidates.cpp">
+      <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
     <ClCompile Include="game\pathfinding.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
     <ClCompile Include="game\relationship.cpp">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\combat</Filter>
     </ClCompile>
     <ClCompile Include="util\compression.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClCompile>
     <ClCompile Include="net\cache_service.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\net\cache</Filter>
     </ClCompile>
     <ClCompile Include="net\connection.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClCompile>
     <ClCompile Include="net\protocol.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClCompile>
     <ClCompile Include="net\tcp_socket.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClCompile>
     <ClCompile Include="util\config.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util\config</Filter>
     </ClCompile>
     <ClCompile Include="util\database_config.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util\config</Filter>
     </ClCompile>
     <ClCompile Include="util\log.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClCompile>
     <ClCompile Include="util\precise_sleep.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClCompile>
     <ClCompile Include="util\version.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClCompile>
     <ClCompile Include="util\password.cpp">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="db\cell_readers.h">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClInclude>
     <ClInclude Include="db\connection.h">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClInclude>
     <ClInclude Include="db\database.h">
-      <Filter>engine</Filter>
+      <Filter>engine\db</Filter>
     </ClInclude>
     <ClInclude Include="db\schemas.h">
-      <Filter>engine</Filter>
-    </ClInclude>
-    <ClInclude Include="game\amphis.h">
-      <Filter>helbreath</Filter>
+      <Filter>engine\db</Filter>
     </ClInclude>
     <ClInclude Include="game\animation.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game</Filter>
     </ClInclude>
     <ClInclude Include="game\appearance.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\creature.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\damage.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\combat</Filter>
     </ClInclude>
     <ClInclude Include="game\day_cycle.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game</Filter>
     </ClInclude>
     <ClInclude Include="game\dialogue.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="game\direction.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\entity.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\entity_action.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\entity_registry.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\gameobject.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\holiday.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game</Filter>
     </ClInclude>
     <ClInclude Include="game\item.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="game\localization.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="game\map_file.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\object_footprint.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\map_repository.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\sprite_sheet.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game</Filter>
+    </ClInclude>
+    <ClInclude Include="game\path_candidates.h">
+      <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>
     <ClInclude Include="game\pathfinding.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>
     <ClInclude Include="game\player.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\caster_gear.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\spells</Filter>
     </ClInclude>
     <ClInclude Include="game\ranged_attack.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\combat</Filter>
     </ClInclude>
     <ClInclude Include="game\relationship.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\combat</Filter>
     </ClInclude>
     <ClInclude Include="game\spell.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\spells</Filter>
     </ClInclude>
     <ClInclude Include="game\spell_magnitude.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\spells</Filter>
     </ClInclude>
     <ClInclude Include="game\shop.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="game\tile_geometry.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\maps</Filter>
     </ClInclude>
     <ClInclude Include="game\spawn.h">
-      <Filter>helbreath</Filter>
+      <Filter>helbreath\game\content</Filter>
     </ClInclude>
     <ClInclude Include="net\cache_service.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net\cache</Filter>
     </ClInclude>
     <ClInclude Include="net\cache_catalog_columns.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net\cache</Filter>
     </ClInclude>
     <ClInclude Include="net\connection.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="net\message.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="net\ports.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="net\protocol.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="net\tcp_socket.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="net\timing.h">
-      <Filter>engine</Filter>
+      <Filter>engine\net</Filter>
     </ClInclude>
     <ClInclude Include="util\ascii.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\claude_testing.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util\testing</Filter>
     </ClInclude>
     <ClInclude Include="util\compression.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\config.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util\config</Filter>
     </ClInclude>
     <ClInclude Include="util\database_config.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util\config</Filter>
     </ClInclude>
     <ClInclude Include="util\hash.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\log.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\password.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\precise_sleep.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\rng.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\self_test.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util\testing</Filter>
     </ClInclude>
     <ClInclude Include="util\unix_time.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\units.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\version.h">
-      <Filter>engine</Filter>
+      <Filter>engine\util</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

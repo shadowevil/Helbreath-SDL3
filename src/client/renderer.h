@@ -142,6 +142,14 @@ namespace hb::client
 		whole, // drawn BEFORE that art, which the bubble fades over it: drawn unfaded, so it never fades twice
 	};
 
+	// How UI anti-aliasing (HB-0396) treats a texture drawn as UI. World art and smooth (LINEAR) textures never.
+	enum class ui_smoothing : std::uint8_t
+	{
+		never,
+		allowed, // texel seams eased where drawn magnified: glyph atlases, the dolls, the equip sheet, the minimap
+		paired,  // a pair texture: a UI frame's sharp resample (left half) and xBR (right half), blended by strength
+	};
+
 	// Opaque GPU texture handle owned by whoever created it (RAII).
 	class texture
 	{
@@ -223,8 +231,8 @@ namespace hb::client
 
 		// Creates a static texture from tightly-packed RGBA8 pixels; NEAREST sampled unless smooth.
 		[[nodiscard]] virtual std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
-		                                                              int width, int height,
-		                                                              bool smooth = false) = 0;
+		                                                              int width, int height, bool smooth = false,
+		                                                              ui_smoothing smoothing = ui_smoothing::never) = 0;
 
 		// Blits a source rectangle of the texture 1:1 at the destination.
 		virtual void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) = 0;
@@ -286,6 +294,10 @@ namespace hb::client
 		// Counts presented frames, so a cache can drop what no recent frame has drawn.
 		[[nodiscard]] virtual std::uint64_t frame_serial() const = 0;
 
+		// Whether UI anti-aliasing is on and can blend pair textures (ui_smoothing::paired): when false a UI frame
+		// draws its plain sharp resample, as with anti-aliasing at 0%.
+		[[nodiscard]] virtual bool ui_pairs_wanted() const = 0;
+
 		// Blits a source rectangle onto an arbitrary quad (corners TL, TR, BR, BL), tinted.
 		virtual void draw_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		                       const quad_corners& corner_ys, const color& tint) = 0;
@@ -336,6 +348,9 @@ namespace hb::client
 		// cannot. Must balance, and wraps light draws only.
 		[[nodiscard]] virtual bool begin_depth_lit(float light_row, float row_softness) = 0;
 		virtual void end_depth_lit() = 0;
+		// Builds every depth-lit state the current depth stamp needs, so the first lit light of the night does not
+		// pay for them mid-frame. A no-op once built, before the first stamp, or where depth-lit cannot run.
+		virtual void prewarm_depth_lit() = 0;
 
 		// --- walk-behind depth (HB-0341): large objects' per-column rows, characters tested against them ---
 		// Whether both walk-behind shaders can run here; false = whole objects sort on their anchor row, as before.

@@ -1,0 +1,22 @@
+{
+  "id": "HB-0402",
+  "summary": "Bundle high-rate network messages (audit + phased plan)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "performance",
+    "server",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-10-07T23:22:51Z",
+  "updated": "2026-10-07T23:32:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule (2026-10-07): \"make sure we're not creating network packets willy nilly - make sure we bundle where it is necessary and ensure we don't have thousands of a single packet doing one thing. Somethings can be bundled together since they serve the same purpose\" ... \"Or general purpose\".\n\nStep 1: read-only audit of every per-victim / per-entity / per-tick server->client message with measured or estimated rates, and a ranked bundling proposal (same-purpose bundles vs a general-purpose batch), latency-critical messages exempt. Step 2: phased server+client change sets, each with an agreed wire contract.\n\n**Done when:** the ranked plan is approved by the user and its phases ship with before/after load_measure numbers.\n\n**Audit 2026-10-07 (read-only Plan agent):**\n- The transport already makes one send per session per 2 ms flush, so sends/s only drop by sending fewer flush passes; a general-purpose container would save ~2 B/message only (~1-6%) -> not recommended over TCP.\n- Fan-out hotspots: ground_field_appeared/vanished per cell (64-cell field x 30 observers = 1920 msgs / 61 KB on placement, same on expiry); spell_hit + entity_hp + entity_status_effects per victim (guard Lightning on 9 players = 31 msgs / 801 B per observer).\n- Latent fault: connection::append_batch_entry caps by count only and frame() silently drops payloads over 48 KB.\n- Plan: Phase 0 (server only, no wire): byte ceiling on batch entries, traffic tally split per batch id + 00BD/00BF, frames-per-send histogram, guard-fight frame-count self-test. Phase 1: entity_outcome_bundle 0x0201 (hp/hit/status ops; Lightning V=9: 31 -> 3 msgs). Phase 2: ground_field_bundle 0x0202 (1920 -> 30 msgs per field placement). Phase 3 optional: attack/impact ops in 0x0201. Not recommended: coalescing other players' motion (conflicts with the user's player-motion-immediate rule).\n"
+}

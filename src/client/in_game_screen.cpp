@@ -250,6 +250,8 @@ namespace hb::client
 		// Warm the wind-up clip so its first cast does not pay the decode.
 		m_context.audio.preload(
 			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
+		// ...and the damage-number atlases, so the first number of a fight does not bake mid-frame (HB-0398)
+		prewarm_damage_number_fonts();
 		// our own identity, so relationship() against other entities (cursor + nameplate) reads correctly
 		m_player.set_faction(static_cast<game::faction>(spawn.faction));
 		m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
@@ -277,6 +279,7 @@ namespace hb::client
 		m_remote_entities.clear();
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
+		m_tap_marker.clear();      // ...and the tap rings on its ground (HB-0400)
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
@@ -355,6 +358,7 @@ namespace hb::client
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
 		m_ground_items.clear();
+		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
@@ -477,6 +481,7 @@ namespace hb::client
 			{
 				m_map = hb::shared::game::load_map(map_path);
 			}
+			build_path_regions();
 
 			// An active holiday re-skins building-interior ground; its overlay loads once and is reused across maps.
 			if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
@@ -1138,14 +1143,21 @@ namespace hb::client
 		}
 		std::erase_if(m_resolved_casts, [](const resolved_cast& cast)
 		{ return cast.age_seconds >= spell_cast_memory_seconds; });
-		// the book's source changed - a spell was learned, or the spells cache was delivered/refreshed
-		if (m_spell_book_dirty || m_context.content.generation() != m_spell_cache_generation)
+		// the book's source changed - a spell was learned, or a resource its rows read was delivered/refreshed
 		{
-			m_spell_cache_generation = m_context.content.generation();
-			refresh_spell_book();
+			using resource = hb::shared::net::cache_resource;
+			const std::uint64_t book_sources = m_context.content.generation_of(
+				{resource::spells, resource::items, resource::creatures, resource::status_effects, resource::loc_spell,
+				 resource::loc_item, resource::loc_creature, resource::loc_status, resource::loc_effect});
+			if (m_spell_book_dirty || book_sources != m_spell_cache_generation)
+			{
+				m_spell_cache_generation = book_sources;
+				refresh_spell_book();
+			}
 		}
 		// the footprint cache arrived or changed under the streamed objects: re-block them from the fresh rows
-		if (m_context.content.generation() != m_footprint_cache_generation)
+		if (m_context.content.generation_of({hb::shared::net::cache_resource::object_footprints}) !=
+		    m_footprint_cache_generation)
 		{
 			refresh_object_footprints();
 		}
@@ -1486,8 +1498,9 @@ namespace hb::client
 		}
 		update_damage_numbers(step_seconds); // age + retire the floating combat numbers
 		m_critical_static.advance(step_seconds); // HB-0365: strikes count down to their impact, crackle, retire
-		// The status key audit runs when the content cache generation moves, not at world entry.
-		if (m_status_key_audit_generation != m_context.content.generation())
+		// The status key audit runs when the status catalog arrives or changes, not at world entry.
+		if (m_status_key_audit_generation !=
+		    m_context.content.generation_of({hb::shared::net::cache_resource::status_effects}))
 		{
 			audit_status_key_bindings();
 		}
@@ -1604,6 +1617,12 @@ namespace hb::client
 					if (!m_has_move_goal || cursor.x != m_move_goal.x || cursor.y != m_move_goal.y)
 					{
 						issue_move_to(cursor.x, cursor.y);
+					}
+					// HB-0400: a gated press's ring shows with its first walk; later re-paths while held show none
+					if (m_tap_ring_owed && walk_ordered_to(cursor))
+					{
+						m_tap_ring_owed = false;
+						spawn_tap_ring(m_context.mouse_x, m_context.mouse_y);
 					}
 				}
 			}
@@ -1730,6 +1749,16 @@ namespace hb::client
 				// Rain splashes lie at tile level, under the sprites; streaks sort into the sprite pass.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
 				m_weather.draw_ground_splashes(target);
+				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
+				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
+				// HB-0400: the walk clicks' tap rings glow the same by day and night, so they draw after the lighting
+				// pass, masked by the depth stamp; with no depth compare they lie here, under every sprite, and dim
+				m_tap_marker.set_enabled(m_context.graphics.tap_marker);
+				m_tap_marker.update(frame_seconds);
+				if (m_map_ready && !depth_lit_wanted)
+				{
+					m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), false);
+				}
 				// One depth-sorted pass for objects, entities and effects, over a shadow field laid first.
 				// The light field is built here from values computed once and shared with the light layer.
 				const double sky_keep = 1.0 - m_weather.ambient_gloom();
@@ -1913,8 +1942,7 @@ namespace hb::client
 				lap.split(frame_section::render_bubble);
 				journal_walk_behind(extra_seconds);
 #endif
-				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
-				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
+				// (depth_lit_wanted is decided at the ground pass above, where the tap rings first need it)
 				// the depth OVERLAY draws the buffer itself, so it needs the pass run even on a backend where
 				// no light could ever consume it - that is the whole point of being able to look at it.
 				if (depth_lit_wanted || m_context.game.debug_depth_overlay)
@@ -1925,6 +1953,12 @@ namespace hb::client
 					{
 						draw_world_depth(target, extra_seconds);
 						target.end_depth_stamp();
+					}
+					// HB-0398: the light shader's states are built with the stamp they read (map entry, or a
+					// resize that recreated it), never by the first lit light of a fight
+					if (depth_lit_wanted)
+					{
+						target.prewarm_depth_lit();
 					}
 				}
 #ifdef DEF_CLAUDE_TESTING
@@ -2168,6 +2202,11 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_strike_static);
 #endif
+				// HB-0400: the tap rings over the lit ground, every sprite pixel covering them through the depth stamp
+				if (m_map_ready && depth_lit_wanted)
+				{
+					m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), true);
+				}
 				// The over-expose layer: anything exceeding a pixel's painted colour, added once at the end. Its toggle
 				// also removes the sun/moon shafts, the channel cores and the effect cores, not just the buffer.
 				const bool overexpose = m_context.game.debug_overexpose;

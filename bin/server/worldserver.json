@@ -309,7 +309,15 @@
     // How fast spawns refill; 1.0 = as authored, 2.0 = twice as fast (half the delay). Range: 0.01 to 1000. [applies to new only: respawn countdowns started after the change]
     "respawn_rate_factor": 1.0,
     // Whether a wounded creature regenerates HP by its template's regen_time, regen_percent and regen_tick. [live]
-    "regen_enabled": true
+    "regen_enabled": true,
+    // The shortest mana regen interval a creature rolls, once, as it spawns; at most mana_regen_max_seconds. Unit: seconds. Range: above 0, up to 3600. [applies to new only: creatures spawned after the change]
+    "mana_regen_min_seconds": 5.0,
+    // The longest mana regen interval a creature rolls, once, as it spawns. Unit: seconds. Range: above 0, up to 3600. [applies to new only: creatures spawned after the change]
+    "mana_regen_max_seconds": 10.0,
+    // The least share of its max MP one creature mana regen restores; at most mana_regen_max_percent. 0 and 0 = no creature mana regen. Unit: percent. Range: 0 to 100. [live]
+    "mana_regen_min_percent": 1,
+    // The most share of its max MP one creature mana regen restores, capped at the maximum. Unit: percent. Range: 0 to 100. [live]
+    "mana_regen_max_percent": 5
   },
   // Player rules that are not combat.
   "players": {
@@ -322,6 +330,11 @@
     "rate_period_seconds": 2.0,
     // Chat lines a player may send at once before the rate limit bites. Range: 1 to 1000. [live]
     "rate_burst": 3
+  },
+  // The script framework; each script's own tunables live in scripts/<script>.json.
+  "scripts": {
+    // How often every script's state is written to scripts/metadata; a clean shutdown writes it too. Unit: seconds. Range: 5 to 3600. [live]
+    "state_save_seconds": 60.0
   },
   // Shop prices the item rows do not carry; the client is sent the same numbers.
   "shop": {

@@ -130,6 +130,12 @@ namespace hb::shared::net
 		// or one `owned` reads from the tables, which would be two sources for one resource.
 		[[nodiscard]] std::optional<cache_update> supply_structure(cache_resource resource,
 		                                                           std::vector<std::uint8_t> bytes);
+		// The localized twin (HB-0395, script_strings): one blob per locale, each stored under its locale; the update
+		// carries push_locale's bytes when any locale's hash moved. Refused (logged) for a structure resource or one
+		// `owned` reads from the tables.
+		[[nodiscard]] std::optional<cache_update> supply_localized(
+			cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
+			const std::string& push_locale);
 
 		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded hb_world can say so
 		// (loginserver/app.cpp's cold-start check).

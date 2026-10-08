@@ -125,6 +125,7 @@ namespace hb::client
 			                           .tog = bound.tog,
 			                           .drop = bound.drop,
 			                           .sld = bound.sld,
+			                           .seg = bound.seg,
 			                           .has_preview = bound.def->has_preview,
 			                           .section = bound.def->section,
 			                           .hint = bound.def->hint});
@@ -292,6 +293,14 @@ namespace hb::client
 			{
 				row.sld->set_bounds(rect{control_x, control_y, row_control_w, control_h});
 			}
+			else if (row.seg != nullptr)
+			{
+				const int label_end =
+					row_x + m_context.font_general.measure_text(row.label) + hint_marker_width(m_context.font_icon);
+				// segments are buttons, so they measure and draw in the kit button label face
+				row.seg->set_bounds(place_segmented(*row.seg, m_context.font_general_label, label_end,
+				                                    area.x + area.width, control_w, control_y, control_h));
+			}
 			if (row.mute != nullptr)
 			{
 				// the tick takes the rightmost slot, so it and the slider never share a hit pixel
@@ -352,6 +361,13 @@ namespace hb::client
 			{
 				row.tog->render(target, box_font, body, row.label, ui_colors::gold_label);
 				badge_x = area.x + indent + body.measure_text(row.label);
+			}
+			else if (row.seg != nullptr)
+			{
+				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
+				                        ui_colors::text_shadow);
+				badge_x = area.x + indent + body.measure_text(row.label);
+				row.seg->render(target, m_context.font_general_label);
 			}
 			else if (row.drop != nullptr || row.sld != nullptr)
 			{
@@ -478,6 +494,12 @@ namespace hb::client
 				return true;
 			}
 			if (row.sld != nullptr && row.sld->handle_event(incoming, changed))
+			{
+				if (changed)
+					apply_change(row);
+				return true;
+			}
+			if (row.seg != nullptr && row.seg->handle_event(incoming, changed))
 			{
 				if (changed)
 					apply_change(row);
@@ -1053,6 +1075,16 @@ namespace hb::client
 			{
 				add_widget_value(out, id, widget_kind::slider, row.label, row.sld->bounds(),
 				                 std::format("{}", row.sld->value()));
+			}
+			else if (row.seg != nullptr && intersects(viewport, row.seg->bounds()))
+			{
+				// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
+				for (std::size_t i = 0; i < row.seg->options().size(); ++i)
+				{
+					add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, row.seg->options()[i],
+					                 row.seg->segment_rect(i),
+					                 std::string(checkbox_value(static_cast<int>(i) == row.seg->selected())));
+				}
 			}
 			// the sound rows' on/off tick, and the scale rows' inline Preview button
 			if (row.mute != nullptr && intersects(viewport, row.mute->bounds()))

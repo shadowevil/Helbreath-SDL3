@@ -42,7 +42,7 @@ HGServer/Game.cpp` line.
 | Hook | Fire point | Ref fields | stop | Tier |
 |---|---|---|---|---|
 | `creature_choose_target` | **new single point** after creature_ai.cpp:590 (today a chasing creature has no re-target point) | `target_id&` | skip nearest-first | MUST |
-| `creature_choose_action` (replaces choose_cast + choose_attack) | attack gate `tick_npcs` creature_ai.cpp:1008-1039; needs one point first (reach test written per victim kind, capped at melee reach) | `spell_id&` (0 = melee), `target_id&` | no action this beat | MUST |
+| `creature_choose_action` (replaces choose_cast + choose_attack) | attack gate `tick_npcs` creature_ai.cpp:1008-1039; needs one point first (reach test written per victim kind, capped at melee reach) | `spell_id&` (0 = melee), `target_id&`, `critical&`, `reach_tiles&` (1..max(sight, own reach); the chase holds there), `spell_as_swing&` (HB-0401: the cast rides a swing - an `attack_event` with `delivery = spell`, no blow, goes out before the spell's packets; a refused cast is no action that beat) | no action this beat | MUST |
 | `creature_decide` | `decide_npc` :453, after chase-drop and leash, before acquisition | - | skip acquisition and replan | SHOULD |
 | `creature_target_lost` | `decide_npc` :557-579 (reason, old target, leash pulled) | - | - | SHOULD |
 | `creature_target_taken` | `take_target` :46 (acquired / retaliated / summon engaged) | - | - | COULD |
@@ -59,7 +59,7 @@ HGServer/Game.cpp` line.
 | `creature_hit` | `apply_health_delta(npc&)` combat.cpp:324-348, after HP lands | `retaliate&` | - | MUST |
 | `creature_death` | `kill_creature` combat.cpp:1074, before `mark_dead` | `death_spell_id&` | - | MUST |
 | `creature_damage_incoming` | same funnel :290, after evade, before HP lands (needs finding 3) | `delta&` | - | SHOULD |
-| `creature_damage_outgoing` | **new single point** shared by `creature_attack` :1007 and `creature_attack_creature` :1029 | `damage&` | no blow | SHOULD (MUST if enrage changes damage) |
+| `creature_damage_outgoing` | **new single point** shared by `creature_attack` :1007 and `creature_attack_creature` :1029 | `damage&` (input `critical`, HB-0401) | no blow | SHOULD (MUST if enrage changes damage) |
 | `creature_kill_credited` | combat.cpp:364-374, before `grant_experience` | `experience&` | no award | SHOULD |
 | `creature_healed` | same funnel, restorative branch | - | - | COULD |
 | `creature_evaded` | `strike_evaded` creature_ai.cpp:155 when it returns true | - | - | COULD |

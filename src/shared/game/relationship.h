@@ -23,6 +23,7 @@ namespace hb::shared::game
 		faction team = faction::traveler;
 		bool is_player = false;          // false = creature (monster/npc/guard)
 		bool invulnerable = false;       // keeper: never damaged (forces friendly)
+		bool player_proof = false;       // creatures only: no player may damage it (attack_permission_of)
 		int criminal_count = 0;          // players only: > 0 = open target
 		engagement stance = engagement::civilian; // players only: the civilian PvP gate (attack_permission_of).
 		                                          // NOTE this is the ENGAGEMENT flag, not the peace/combat
@@ -77,7 +78,7 @@ namespace hb::shared::game
 		}
 	}
 
-	// Flatten a creature into an identity: faction + invulnerable from the base entity; the player-only fields
+	// Flatten a creature into an identity: faction, invulnerable and player_proof from the base entity; the player-only
 	// (criminal/engagement) stay at their defaults.
 	[[nodiscard]] combatant_identity identity_of_creature(const entity& subject);
 

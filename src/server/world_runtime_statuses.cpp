@@ -267,20 +267,38 @@ namespace hb::server
 		return false;
 	}
 
-	bool world_runtime::break_statuses_for(std::vector<active_status>& statuses, status_break_cause cause) const
+	bool world_runtime::break_statuses_for(status_carrier carrier, std::vector<active_status>& statuses,
+	                                       status_break_cause cause)
 	{
 		// A status whose catalog row went away is left alone; guessing would delete it on a content edit.
-		const std::size_t before = statuses.size();
-		std::erase_if(statuses,
-		              [this, cause](const active_status& live)
-		              {
-			              const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
-			              return def != nullptr && status_breaks_on(*def, cause);
-		              });
-		return statuses.size() != before;
+		const auto breaks = [this, cause](std::vector<active_status>& list)
+		{
+			return std::erase_if(list,
+			                     [this, cause](const active_status& live)
+			                     {
+				                     const status_effect_definition* def = m_spells.status_of(live.status_effect_id);
+				                     return def != nullptr && status_breaks_on(*def, cause);
+			                     }) > 0;
+		};
+		return end_statuses(carrier, statuses, end_reason_of(cause), breaks);
 	}
 
-	bool world_runtime::break_statuses_on_damage(std::vector<active_status>& statuses, int delta) const
+	world_runtime::status_end_reason world_runtime::end_reason_of(status_break_cause cause)
+	{
+		switch (cause)
+		{
+		case status_break_cause::damage:
+			return status_end_reason::broken_by_damage;
+		case status_break_cause::cast:
+			return status_end_reason::broken_by_cast;
+		case status_break_cause::attack:
+			return status_end_reason::broken_by_attack;
+		}
+		return status_end_reason::broken_by_damage;
+	}
+
+	bool world_runtime::break_statuses_on_damage(status_carrier carrier, std::vector<active_status>& statuses,
+	                                             int delta)
 	{
 		// Called from the damage funnel, like the cast cancel (spells.md 4.35a2); the delta goes through
 		// damage_breaks_status so production runs the rule the self-test drives.
@@ -288,19 +306,61 @@ namespace hb::server
 		{
 			return false; // a heal, or a zero blow: nothing was taken, so nothing is released
 		}
-		return break_statuses_for(statuses, status_break_cause::damage);
+		return break_statuses_for(carrier, statuses, status_break_cause::damage);
 	}
 
-	bool world_runtime::break_statuses_on_cast(std::vector<active_status>& statuses) const
+	bool world_runtime::break_statuses_on_cast(status_carrier carrier, std::vector<active_status>& statuses)
 	{
 		// No filter: starting the cast is the whole event.
-		return break_statuses_for(statuses, status_break_cause::cast);
+		return break_statuses_for(carrier, statuses, status_break_cause::cast);
 	}
 
-	bool world_runtime::break_statuses_on_attack(std::vector<active_status>& statuses) const
+	bool world_runtime::break_statuses_on_attack(status_carrier carrier, std::vector<active_status>& statuses)
 	{
 		// No filter, by decision: a mimed punch frees nobody from a hold but still costs a concealment.
-		return break_statuses_for(statuses, status_break_cause::attack);
+		return break_statuses_for(carrier, statuses, status_break_cause::attack);
+	}
+
+	world_runtime::status_carrier world_runtime::carrier_of(const client_session& session)
+	{
+		return status_carrier{session.entity.id(), false};
+	}
+
+	world_runtime::status_carrier world_runtime::carrier_of(const npc& subject)
+	{
+		return status_carrier{subject.entity.id(), true};
+	}
+
+	bool world_runtime::end_statuses([[maybe_unused]] status_carrier carrier, std::vector<active_status>& statuses,
+	                                 [[maybe_unused]] status_end_reason reason,
+	                                 const std::function<bool(std::vector<active_status>&)>& remove)
+	{
+		// Nothing carried, nothing to end: the common case costs one test. The status hooks fire here (HB-0395).
+		if (statuses.empty())
+		{
+			return false;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		const std::size_t before = statuses.size();
+#endif
+		const bool changed = remove(statuses);
+#ifdef DEF_CLAUDE_TESTING
+		m_funnel_record.statuses_ended[static_cast<std::size_t>(reason)] += before - statuses.size();
+#endif
+		return changed;
+	}
+
+	bool world_runtime::end_statuses_at_death(status_carrier carrier, std::vector<active_status>& statuses)
+	{
+		const auto status_of = [this](int status_effect_id)
+		{
+			return m_spells.status_of(status_effect_id);
+		};
+		const auto shed = [&status_of](std::vector<active_status>& list)
+		{
+			return shed_statuses_at_death(list, status_of);
+		};
+		return end_statuses(carrier, statuses, status_end_reason::death, shed);
 	}
 
 	bool world_runtime::status_survives_death(const status_effect_definition* definition)
@@ -346,11 +406,14 @@ namespace hb::server
 
 	// --- statuses (.claude/design/plans/spell_effects.md sect. 7) ---
 
-	bool world_runtime::apply_status(std::vector<active_status>& statuses,
+	bool world_runtime::apply_status([[maybe_unused]] status_carrier carrier, std::vector<active_status>& statuses,
 	                                 const status_effect_definition& status, int magnitude, int duration_ms,
 	                                 int tick_ms, const status_source& source, double now)
 	{
 		namespace game = hb::shared::game;
+#ifdef DEF_CLAUDE_TESTING
+		m_funnel_record.last_applied_to = carrier;
+#endif
 
 		// Zero is INDEFINITE (user, 2026-09-08: Invisibility "doesn't expire"); a negative duration is an
 		// authoring mistake and lands nothing.
@@ -619,7 +682,8 @@ namespace hb::server
 			}
 			tiles.clear();
 			sources.clear();
-			collect_outcome_tiles(caster, spell, outcome, aim_x, aim_y, tiles, sources);
+			collect_outcome_tiles({caster.entity.tile_x(), caster.entity.tile_y()}, spell, outcome, aim_x, aim_y, tiles,
+			                      sources);
 			if (tiles.size() != determinate_footprint_tiles)
 			{
 				// A multi-tile footprint is not gated: the caster picked no one target (the four wards are single-tile,
@@ -843,7 +907,7 @@ namespace hb::server
 
 		// takes_ticks is the carrier's own gate, and damage answers whether it killed (spells.md 4.79): a status
 		// can outlive its carrier's death.
-		const auto sweep = [&](std::vector<active_status>& statuses, std::uint32_t object_id, bool takes_ticks,
+		const auto sweep = [&](std::vector<active_status>& statuses, status_carrier carrier, bool takes_ticks,
 		                       auto&& damage)
 		{
 			if (statuses.empty())
@@ -892,14 +956,16 @@ namespace hb::server
 					return;
 				}
 			}
-			const std::size_t before = statuses.size();
 			// Through status_expired, never `expires_at <= now`, which is true for an indefinite status.
-			std::erase_if(statuses, [now](const active_status& live)
-			              { return status_expired(live.expires_at, now); });
-			if (statuses.size() != before)
+			const auto expire = [now](std::vector<active_status>& list)
+			{
+				return std::erase_if(list, [now](const active_status& live)
+				                     { return status_expired(live.expires_at, now); }) > 0;
+			};
+			if (end_statuses(carrier, statuses, status_end_reason::expired, expire))
 			{
 				// the complete set; an empty list announces the expiry
-				broadcast_status_effects(object_id, statuses, now);
+				broadcast_status_effects(carrier.id, statuses, now);
 			}
 		};
 
@@ -910,7 +976,7 @@ namespace hb::server
 				continue;
 			}
 			// A graced arrival takes no tick, as a corpse does not: the clocks run, so no backlog lands after.
-			sweep(session.statuses, session.entity.id(),
+			sweep(session.statuses, carrier_of(session),
 			      player_takes_status_ticks(session) && !arrival_protected(session, now),
 			      [&](const due_status_tick& tick, double magic_scale)
 			      {
@@ -919,21 +985,21 @@ namespace hb::server
 				      // Read before the health call: a kill retires the body (kill_player only marks dead).
 				      const std::uint32_t victim_id = session.entity.id();
 				      const int hp_before = session.current_hp;
-				      bool killed = false;
+				      health_outcome outcome;
 				      if (applied > 0)
 				      {
 					      // A tick kill of a player is judged like a spell kill (spells.md 4.74), through the source's
 					      // live session; a logged-out source or the victim's own fire judges nobody.
-					      killed = apply_health_delta(session, -applied,
-					                                  health_source{find_session(tick.source.caster_id),
-					                                                tick.source.caster_id},
-					                                  nullptr, now);
+					      outcome = apply_health_delta(session, -applied,
+					                                   health_source{find_session(tick.source.caster_id),
+					                                                 tick.source.caster_id},
+					                                   nullptr, now, damage_delivery::status_tick);
 				      }
-				      // After the health call: bar first, number second, as every damage site.
-				      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
-				      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
-				                session.current_hp, killed, tick.source);
-				      return killed;
+				      // After the health call: bar first, number second (the funnel's), as every damage site.
+				      announce_status_tick(victim_id, tick.source.caster_id, outcome.damage, outcome.killed);
+				      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, outcome.damage,
+				                hp_before, session.current_hp, outcome.killed, tick.source);
+				      return outcome.killed;
 			      });
 		}
 		// A status keeps its carrier awake, so the awake list and the corpses hold every creature that has one.
@@ -948,7 +1014,7 @@ namespace hb::server
 			}
 			npc& subject = *listed;
 			// creature_takes_status_ticks gates the ticks, not the walk (spells.md 4.79), and ignores movement.
-			sweep(subject.statuses, subject.entity.id(), creature_takes_status_ticks(subject),
+			sweep(subject.statuses, carrier_of(subject), creature_takes_status_ticks(subject),
 			      [&](const due_status_tick& tick, double magic_scale)
 			      {
 				      const int applied = status_tick_payable(tick.amount, tick.floor_hp, subject.current_hp);
@@ -962,18 +1028,18 @@ namespace hb::server
 					                 describe_status_source(tick.source));
 					      return false;
 				      }
-				      bool killed = false;
+				      health_outcome outcome;
 				      if (applied > 0)
 				      {
 					      // No session for a creature victim: a status kill grants no experience (the user's ruling);
 					      // the id still drives retaliation.
-					      killed = apply_health_delta(subject, -applied, health_source{nullptr, tick.source.caster_id},
-					                                  nullptr, now);
+					      outcome = apply_health_delta(subject, -applied, health_source{nullptr, tick.source.caster_id},
+					                                   nullptr, now, damage_delivery::status_tick);
 				      }
-				      announce_status_tick(victim_id, tick.source.caster_id, applied, killed);
-				      note_tick("npc", victim_id, tick.status_name, tick.rolled, magic_scale, applied, hp_before,
-				                subject.current_hp, killed, tick.source);
-				      return killed;
+				      announce_status_tick(victim_id, tick.source.caster_id, outcome.damage, outcome.killed);
+				      note_tick("npc", victim_id, tick.status_name, tick.rolled, magic_scale, outcome.damage, hp_before,
+				                subject.current_hp, outcome.killed, tick.source);
+				      return outcome.killed;
 			      });
 		}
 	}

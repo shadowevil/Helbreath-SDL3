@@ -29,6 +29,7 @@
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
+#include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
 #include "tile_atlas.h"
 #include "tile_variant.h"
@@ -41,6 +42,7 @@
 #include "shared/game/holiday.h"
 #include "shared/game/map_file.h"
 #include "shared/game/object_footprint.h" // footprint_offset - the tiles a streamed object blocks (HB-0321)
+#include "shared/game/path_candidates.h" // the Debug tab's pathfinder candidates (HB-0398); gated internally
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
 #include "shared/game/ranged_attack.h" // ranged_view_corner_tiles - the shot reach before world_rules arrives
@@ -136,6 +138,26 @@ namespace hb::client
 		std::uint32_t seeded_revision = 0; // which entity_status_effects the deadline was read from
 	};
 
+	// One script subtitle line as the nameplate draws it (HB-0395): the cached text, its colour and its width.
+	struct subtitle_plate_line
+	{
+		std::uint8_t slot = 0;          // hb::shared::net::subtitle_slot - which script set it
+		std::uint16_t subtitle_id = 0;  // the script_strings id it resolved from
+		std::string text;
+		color tint{};
+		int width = 0; // logical px, measured at subtitle_plate::measured_scale
+	};
+
+	// A creature's drawn subtitle lines in slot order, re-resolved only when a line or the content cache changes and
+	// re-measured only when the text or the plate scale does - never per frame.
+	struct subtitle_plate
+	{
+		std::vector<subtitle_plate_line> lines; // only the lines that draw: an id the cache lacks draws nothing
+		bool stale = true;                      // a line changed since the last resolve
+		std::uint64_t content_generation = 0;   // the script strings' cache stamp the text was resolved from
+		float measured_scale = 0.0f;            // the plate scale the widths were measured at (0 = not yet)
+	};
+
 	// A streamed remote player or creature; is_creature picks the renderer (display_id 0 is also a creature).
 	struct remote_entity
 	{
@@ -145,6 +167,10 @@ namespace hb::client
 		std::uint16_t creature_id = 0; // creatures: the hb_world template id (0 for players); keys the creatures
 		                               // cache to the correct localized name, disambiguating shared art (guards).
 		bool is_creature = false;
+		// creatures (HB-0401, from entity_appeared): a summon, and its owner's current object id (0 = owner offline).
+		// The readout gate shows a summon's blows to its owner; a re-sighting replaces both.
+		bool summoned = false;
+		std::uint32_t summoner_id = 0;
 		// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
 		// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
 		std::vector<panel_item> worn;
@@ -168,6 +194,11 @@ namespace hb::client
 		std::chrono::steady_clock::time_point statuses_received_at{};
 		// The last animation step the footstep watcher saw; on the entity, since object ids are recycled.
 		int last_animation_step = -1; // -1 = never observed, so the first frame seen is always a change
+		// The creature's script subtitle lines (HB-0395), indexed by subtitle_slot: seeded by entity_appeared,
+		// one slot replaced per entity_subtitle_changed, dropped with the entity. All zero for a player.
+		std::array<hb::shared::net::subtitle_line, hb::shared::net::subtitle_slot_count> subtitles{};
+		// Their drawn form - a cache over `subtitles`, refreshed by the const readers (the plate and the bridge).
+		mutable subtitle_plate subtitle_view;
 	};
 
 	// One cursor pick per simulation step (and per click), read by every site. IDENTIFY admits any streamed
@@ -373,7 +404,7 @@ namespace hb::client
 		static constexpr int readout_x = 8;            // the column's left edge, shared by both blocks
 		static constexpr int readout_line_height = 16; // one text line's step down the column
 		static constexpr int perf_readout_y = 24;      // the perf block's first line, one step under the FPS counter
-		static constexpr int perf_readout_lines = 3;   // draw cost / tile count / output size + view
+		static constexpr int perf_readout_lines = 4;   // draw cost / tile count / output size + view / last path
 		static constexpr int light_readout_y = perf_readout_y + readout_line_height * perf_readout_lines;
 #endif
 		// a tile with more than one item appends this hint to the top item's name (Diablo-style "...more here")
@@ -507,9 +538,8 @@ namespace hb::client
 		// over this it reads as a stumble.
 		static constexpr double move_correction_glide_seconds = 0.2;
 
-		// easing for the damage-number pop (slight overshoot) and the graceful slide (decelerating)
+		// easing for the damage-number pop (slight overshoot); the graceful slide is ui_effects.h's ease_out_cubic
 		[[nodiscard]] static double ease_out_back(double t);
-		[[nodiscard]] static double ease_out_cubic(double t);
 		// A damage readout's rise at `age`; shared by the draw and the slot search so the two cannot disagree.
 		[[nodiscard]] static double damage_number_rise_at(double age);
 
@@ -667,12 +697,21 @@ namespace hb::client
 		// The baked radial falloff's resolution.
 		static constexpr int night_glow_texture_size = 256;
 
+		// THE AIRBORNE SHADOW POOL (HB-0397): an unlit spell layer in the air darkens a soft round patch straight
+		// below it. Higher is wider and fainter - the same shade spread over more ground (area-conserving).
+		// Reach gained per world px of lift: the light pool's own slope, so both pools agree.
+		static constexpr double airborne_shadow_reach_per_lift = lifted_pool_reach_per_lift;
+		// Opacity at ground level, as a share of full shadow darkness: a contact shade, lighter than a body's.
+		static constexpr double airborne_shadow_peak = 0.6;
+		// Below this opacity a pool is invisible on any ground, so it is not drawn at all.
+		static constexpr double airborne_shadow_min_opacity = 0.04;
+
 		// The ground light is two tiers (user, 2026-07-29): a bounded bright BEAM inside a wide soft FIELD.
 		// The shares are independent multipliers on the ground intensity, free to sum past 1.
 		static constexpr double pool_beam_fraction = 0.43; // the beam's radius as a fraction of the authored field's
 		static constexpr double pool_beam_share = 0.72;    // the beam is the light you SEE - the bright bounded pool
 		static constexpr double pool_field_share = 0.473;  // the spill, across the whole authored radius
-		static constexpr double pool_field_power = 3.0;     // a long faint taper - the field should end in nothing much
+		static constexpr double pool_field_power = ground_pool_falloff_power; // a long faint taper (light_source.h)
 		static constexpr double pool_beam_power = 1.6;      // outside its plateau the beam falls firmly, and then stops
 
 		// The beam's plateau (its visible edge) is derived from intensity: a hard-burning lamp lays a lit disc.
@@ -954,6 +993,18 @@ namespace hb::client
 		// The AOI-streamed messages, buffered during a warp fade-out and replayed at the midpoint swap.
 		[[nodiscard]] static bool is_streamed_aoi(hb::shared::net::message_id id);
 
+		// HB-0399: an entity_motion_bundle, applied entry by entry in order, each as the old message it replaces.
+		void apply_motion_bundle(const hb::shared::net::message& incoming);
+		// The same bundle mid warp fade-out: steps and stops wait for the swap, turns apply live.
+		void buffer_motion_bundle(const hb::shared::net::message& incoming);
+		// Strict read; a malformed bundle is dropped, and the first one this screen sees is logged.
+		[[nodiscard]] std::optional<hb::shared::net::entity_motion_bundle> read_motion_bundle(
+			const hb::shared::net::message& incoming);
+		void apply_motion_entry(const hb::shared::net::motion_entry& entry);
+		void apply_motion_step(const hb::shared::net::motion_entry& entry);
+		void apply_motion_stop(const hb::shared::net::motion_entry& entry);
+		void apply_motion_turn(const hb::shared::net::motion_entry& entry);
+
 		// The aura ground line: half a tile below the render anchor, the near edge of the entity's tile.
 		static constexpr int aura_ground_line = tile_pixels / 2;
 
@@ -1228,6 +1279,9 @@ namespace hb::client
 		// The shadow field for `source` (celestial or one emitter), drawn into the light buffer:
 		// once for the sky before any pool, then per lamp right after its own pool.
 		void draw_world_shadows(renderer& target, double extra_seconds, int source);
+		// Every unlit airborne spell layer's soft pool, into the sky's shadow mask before any caster is stamped.
+		void draw_airborne_shadow_pools(renderer& target);
+		void draw_airborne_shadow_pool(renderer& target, const spell_player::airborne_body& body);
 		// One caster's band into the shadow mask with its footprint stamped over it, interleaved in depth order.
 		void draw_caster_shadow(renderer& target, const draw_item& item, double extra_seconds,
 		                        shadow_mode shadow);
@@ -1388,6 +1442,9 @@ namespace hb::client
 		[[nodiscard]] static readout_tier damage_number_tier(int amount, bool has_label);
 		// The face/size for one readout; `splash` shrinks it down to a floor (damage_number_splash_scale).
 		[[nodiscard]] readout_style damage_number_style(int amount, bool has_label, bool splash) const;
+		// Bakes every damage-number atlas (each tier, direct and splash) at the current world scale, so the first
+		// number of a fight does not bake mid-frame (HB-0398). Called at world entry.
+		void prewarm_damage_number_fonts();
 		// Ages the floating damage numbers (rise + fade) and drops expired ones.
 		void update_damage_numbers(double step_seconds);
 		// Spawns a direct (centre-column) number keyed on `anchor_id`; the caller picks the head or pool anchor.
@@ -1453,6 +1510,9 @@ namespace hb::client
 		void play_creature_sound(const remote_entity& remote, sound_bindings::creature_sound action);
 		// The weapon class an entity swings (local: equipped items, remote: `worn`); none is the hand attack.
 		[[nodiscard]] sound_bindings::weapon_class weapon_class_of(std::uint32_t object_id) const;
+		// The swing alone, on the attacker: a creature's attack voice, else the weapon swing (+ a critical's voice).
+		void play_swing_sound(const hb::shared::net::attack_event& event, const hb::shared::game::entity* attacker,
+		                      const remote_entity* attacker_remote);
 		// Fires the swing (on the attacker) and, when the blow lands, the impact (on the target) plus the
 		// target's pain voice. Both weapon lookups read the ATTACKER's gear - the original's rule.
 		void play_attack_sounds(const hb::shared::net::attack_event& event,
@@ -1479,19 +1539,41 @@ namespace hb::client
 		[[nodiscard]] bool tile_walkable(int tile_x, int tile_y) const;
 		// Whether another streamed entity stands on the tile, so the pathfinder routes around it.
 		[[nodiscard]] bool tile_entity_occupied(int tile_x, int tile_y) const;
+		// The world pixel under a screen point, at that pixel's centre, via the camera transform.
+		[[nodiscard]] world_point world_at_screen(int screen_x, int screen_y) const;
 		// Tile under a screen point, via the camera transform (for click-to-move and hover).
 		[[nodiscard]] hb::shared::game::tile_coord tile_at_screen(int screen_x, int screen_y) const;
+		// HB-0400: a walk click's tap ring at the ground point under the screen point (journalled for the bridge).
+		void spawn_tap_ring(int screen_x, int screen_y);
 		// Turn the player to face the tile under a screen point (shared by the right-click and right-hold
 		// facing paths); a no-op when the cursor is over the player's own tile.
 		void face_cursor(int screen_x, int screen_y);
 		// Pathfind to the tile and adopt the result. Illusion's mirror is applied at the intent call sites only.
 		// Teleports are routed around unless the goal is one (HB-0348); a goal only a teleport leads to is refused.
 		void issue_move_to(int tile_x, int tile_y);
+		// HB-0400: whether the last issue_move_to toward `goal` ordered a walk (a path adopted, nothing locking the
+		// player) - read straight after it, never for an older order.
+		[[nodiscard]] bool walk_ordered_to(hb::shared::game::tile_coord goal) const;
 		// The teleport tiles 8-connected to `tile` (itself included), or empty when it is not a teleport: one
 		// cluster has one destination, so any of its tiles is the same warp.
 		[[nodiscard]] std::unordered_set<std::uint32_t> teleport_cluster_at(hb::shared::game::tile_coord tile) const;
 		// Drops the move intent of a refused click: nothing new is walked, and a step in flight settles at its tile.
 		void refuse_move(hb::shared::game::tile_coord goal);
+		// HB-0398: the pathfinder pre-check's regions follow the map's walkable shape - built whole when a map loads,
+		// then a tile an object footprint or a teleport changed is taken in locally. Release builds carry no pre-check,
+		// so these do nothing there.
+		void build_path_regions();
+		void note_path_tile_changed(int x, int y);
+		void note_path_footprint_changed(const map_object& object);
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0398: plans the order with the Debug tab's pathfinder and pre-check, records what it cost, then adopts the
+		// path or refuses the click as the shipped planning does.
+		void plan_move_with_candidates(const hb::shared::game::passability& map, hb::shared::game::tile_coord start);
+		// Takes the tiles changed since the last request into the pre-check's regions (chunk-local; no whole flood).
+		void refresh_path_regions();
+		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned.
+		void record_path_plan(hb::shared::game::tile_coord start, const hb::shared::game::path_plan& plan);
+#endif
 
 		// --- ILLUSION (spells.md 4.50 items 25-28): both halves read the local player's own statuses ---
 		// Is a status carrying `flag` live on the local player? An unresolved status contributes nothing.
@@ -1531,6 +1613,13 @@ namespace hb::client
 		// Line 2: the allegiance, or 1999's "(Unknown)" under `disguises_factions`; the caller picks the colour.
 		[[nodiscard]] std::string plate_allegiance_of(const hb::shared::game::entity& subject,
 		                                              bool is_player) const;
+		// The script subtitle lines drawn between them (HB-0395), resolved from the script_strings cache; re-resolved
+		// only after a line or the cache changed. Widths are filled by measure_subtitle_plate.
+		subtitle_plate& subtitle_plate_of(const remote_entity& remote) const;
+		// A line's colour: its own when the script set one, else the 1999 gold (ui_colors::subtitle_default_gold).
+		[[nodiscard]] static color subtitle_tint_of(const hb::shared::net::subtitle_line& line);
+		// Measures the plate's lines with the plate font, once per text or scale change.
+		static void measure_subtitle_plate(subtitle_plate& plate, const font& plate_font, float plate_scale);
 		// When the current step's slide completes, start the next step of the planned path (re-pathing if
 		// the next tile became unwalkable). Idles when the path is exhausted.
 		void advance_along_path();
@@ -1649,6 +1738,7 @@ namespace hb::client
 		// The new map's AOI streamed during the fade-out, replayed after the midpoint swap.
 		std::vector<hb::shared::net::message> m_warp_aoi_buffer;
 		bool m_warp_replay_ready = false; // apply_warp finished the swap: drain m_warp_aoi_buffer on the next pump
+		bool m_bad_motion_bundle_logged = false; // a malformed entity_motion_bundle logs once, not at tick rate
 
 		hb::shared::game::player m_player;
 		std::string m_map_name;
@@ -1739,7 +1829,7 @@ namespace hb::client
 		void clear_map_objects();
 		// The footprint cache changed under the streamed objects: re-block every one from the fresh rows.
 		void refresh_object_footprints();
-		// the content generation the streamed objects' footprints were last blocked against
+		// the footprint resource's cache stamp the streamed objects were last blocked against
 		std::uint64_t m_footprint_cache_generation = 0;
 		// HB-0340: art rects by display id, measured on first sight (agent_pivots_reloaded re-measures)
 		std::vector<object_art_extent> m_object_art_extents;
@@ -1806,6 +1896,8 @@ namespace hb::client
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
 		// The smoke drawn over them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
+		// HB-0400: the ring on the ground where a walk click landed.
+		tap_marker m_tap_marker;
 
 		// Ground items keyed by ground instance id; only the top of a tile's stack is drawn and picked.
 		std::unordered_map<std::uint32_t, ground_item> m_ground_items;
@@ -1859,7 +1951,27 @@ namespace hb::client
 		std::size_t m_path_index = 0;
 		hb::shared::game::tile_coord m_move_goal{};
 		bool m_has_move_goal = false;
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0398: one click-to-move request as the readout and the bridge report it
+		struct path_request_record
+		{
+			hb::shared::game::tile_coord start;
+			hb::shared::game::tile_coord goal;
+			hb::shared::game::path_plan_stats stats;
+			bool refused = false;
+		};
+		static constexpr std::size_t path_history_size = 16; // the requests hb_get_state reports, newest last
+		hb::shared::game::path_planner m_path_planner;
+		hb::shared::game::chunk_regions m_path_open_regions; // the static map's regions: terrain and object footprints
+		hb::shared::game::chunk_regions m_path_safe_regions; // the same with every teleport tile walled
+		double m_path_regions_ms = 0.0;       // what building both cost at map load
+		double m_path_region_update_ms = 0.0; // what the last refresh with changes to take in cost
+		std::deque<path_request_record> m_path_history;
+#endif
 		bool m_mouse_held = false;
+		// HB-0400: a ground press the move gate held back still owes its tap ring, shown when the held follow's
+		// first walk is ordered; cleared by that walk or by the release.
+		bool m_tap_ring_owed = false;
 		bool m_right_held = false;
 		int m_hud_pressed_action = -1; // action-grid cell held down by the left button (drawn pressed), or -1
 		// a slow brightness breathe for the action-bar Character button while stat points are unspent (mirrors the
@@ -1906,7 +2018,7 @@ namespace hb::client
 		void send_use_item(std::uint64_t guid);
 		// Ask the server for a stance; the pose moves only on its entity_status_changed; refusals are silent.
 		void request_stance_change(bool combat);
-		// Tell the server we turned in place; adopted locally first, corrected by entity_facing_changed.
+		// Tell the server we turned in place; adopted locally, and the server echoes it to observers only.
 		void send_facing_change(std::uint8_t direction);
 		// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
 		void send_revive_request();
@@ -2092,6 +2204,10 @@ namespace hb::client
 		// Replace an entity's status set from the wire. The message is the COMPLETE current list, so this
 		// assigns and never merges; an empty list means nothing is on them.
 		void handle_status_effects(const hb::shared::net::entity_status_effects& statuses);
+		// One of a visible creature's script subtitle slots changed (HB-0395); id 0 clears that line.
+		void handle_entity_subtitle_changed(const hb::shared::net::entity_subtitle_changed& changed);
+		// A script's notice or announcement (HB-0395): the cached text on the server-notice line, both audiences alike.
+		void handle_script_text(const hb::shared::net::script_text& line);
 		// End a remote caster's wind-up: stop the rune circle and settle the pose. Called when the cast
 		// resolves, when the caster dies or vanishes, and on a warp - so a circle never outlives its caster.
 		void end_remote_charge(remote_entity& caster);
@@ -2221,7 +2337,7 @@ namespace hb::client
 		std::string m_cast_spell_id; // the armed spell display_id (empty = no spell armed)
 		// data/statuses.json: per-status colour and aura anchor, keyed on internal_name.
 		status_overlays& m_status_overlays; // the session's, parsed once
-		// The key audit's watermark: the cache generation the last audit ran against (0 = never).
+		// The key audit's watermark: the status catalog's cache stamp the last audit ran against (0 = never).
 		std::uint64_t m_status_key_audit_generation = 0;
 		// the weather's ground probe: maps a view pixel to "is there walkable ground here?" - rain
 		// streaks, splashes, and lightning patches show over walkable tiles only
@@ -2518,6 +2634,8 @@ namespace hb::client
 		std::deque<predicted_shot> m_predicted_shots;
 		// the arrow's art, sharp-enabled; loaded on the first draw, null when the sheet is missing
 		std::unique_ptr<sprite> m_arrow_sprite;
+		// The same sheet as a plain texture, for the shadow's turned quad (a sprite keeps its sheet private)
+		std::unique_ptr<texture> m_arrow_shadow_sheet;
 		bool m_arrow_sprite_tried = false;
 		int m_arrow_drawn_height = 1; // the art's height at arrow_drawn_length_pixels, measured at load
 		// An attack_event delivered by arrow: the shooter draws (started by the caller) and the arrow is queued.
@@ -2538,6 +2656,11 @@ namespace hb::client
 		                    bool killed);
 		// One arrow in the air at its depth slot: resampled sharp to its drawn length, turned to its path.
 		void draw_arrow_shot(renderer& target, const arrow_shot& shot);
+		// The arrow's shadow: its silhouette lying on the ground, displaced by its height along the claiming
+		// light's projection like any raised caster, and turned to the shadow's own track (HB-0397).
+		void draw_arrow_shadow(renderer& target, const arrow_shot& shot, const shadow_projection& projection);
+		// Loads the arrow art on first use; false when the sheet is missing.
+		bool ensure_arrow_sprite();
 		void load_arrow_sprite();
 		// Seconds until a shot reaches its release point: the local player's from its predicted shot (0 if none),
 		// a remote shooter's from its own animation; 0 once past it or when not shooting.
@@ -2589,7 +2712,7 @@ namespace hb::client
 			std::string label;
 			// The cast this impact came from (0 = melee), so a resolve in the same pump can place it on its beat.
 			std::uint32_t cast_id = 0;
-			// Set when the target evaded the blow: the label is the evade word and every observer sees it.
+			// Set when the target evaded the blow: the label is the evade word (gated like a number).
 			evade_source evade = evade_source::none;
 			// An arrow's strike already sounded: the target's voice follows its flinch by one recoil frame, so the
 			// two never land together and bury the strike (1999 spaced them a frame apart).
@@ -2598,8 +2721,13 @@ namespace hb::client
 		std::vector<pending_impact> m_pending_impacts;
 		// A resist or an immunity reads out as a word and does not stagger (spells.md 4.75).
 		static void mark_spell_word(pending_impact& impact, std::string_view line_id, bool local_is_involved);
-		// An evaded blow: the evade word for EVERY observer (user, 2026-10-01), no flinch, no hit sounds.
-		static void mark_evaded(pending_impact& impact, evade_source source);
+		// Whether a blow's readout (number or word) is ours to see: the local player, or a creature the local player
+		// summoned, dealt or took it (HB-0401).
+		[[nodiscard]] bool readout_is_local(std::uint32_t source_id, std::uint32_t target_id) const;
+		// Whether this object is the local player or one of the local player's summons.
+		[[nodiscard]] bool is_local_side(std::uint32_t object_id) const;
+		// An evaded blow: the evade word, shown only when readout_is_local (HB-0401); no flinch, no hit sounds.
+		static void mark_evaded(pending_impact& impact, evade_source source, bool local_is_involved);
 		// Draws the evade word over the target unless one is already live there (a status tick evades per tick).
 		void spawn_evade_word(const pending_impact& impact, double foot_world_x, double readout_world_y);
 		// A landed payload: damage or healing, and whether it staggers and sounds its recoil.
@@ -2624,7 +2752,7 @@ namespace hb::client
 		// The book is minted by a factory when it opens, so it has to be told when its source changed: a
 		// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
 		bool m_spell_book_dirty = true;
-		std::uint64_t m_spell_cache_generation = 0; // content_cache::generation last built from
+		std::uint64_t m_spell_cache_generation = 0; // the cache stamp of the book's sources last built from
 		// This refresh is because of a learn, so a studying book may auto-advance (magic-shop.md 5c.1).
 		bool m_spell_study_advance_pending = false;
 
@@ -2699,6 +2827,17 @@ namespace hb::client
 		[[nodiscard]] std::string agent_tile_to_screen(int tile_x, int tile_y);
 		[[nodiscard]] bool agent_walk_to(int tile_x, int tile_y, std::string& reply_json, std::string& error);
 		[[nodiscard]] std::string agent_set_time_of_day(std::optional<double> time01);
+		// inject_message: queues the bridge-built server messages for the next pump, which dispatches them exactly
+		// as if the world socket had read them (HB-0395 - nothing in play sends a script's lines yet).
+		[[nodiscard]] std::string agent_inject_messages(const agent_world_request& request);
+		// path_bench (HB-0398): the live map as a fixture, timed under every pathfinder candidate; saved when asked.
+		[[nodiscard]] bool agent_path_bench(const agent_world_request& request, std::string& reply_json,
+		                                    std::string& error);
+		// The map, its teleports and its occupants as the planner sees them now, with the bench's requests from here.
+		[[nodiscard]] hb::shared::game::path_fixture agent_path_fixture();
+		// hb_get_state's path: the Debug tab's picks and the last requests.
+		[[nodiscard]] std::string agent_path_json() const;
+		std::vector<hb::shared::net::message> m_agent_injected; // drained by poll_network, after the socket's own
 
 		// WALK TRACKING (HB-0103): every move order journals walk_started, then exactly one walk_arrived or
 		// walk_stopped on state.player. A re-path to the same goal is the same walk.

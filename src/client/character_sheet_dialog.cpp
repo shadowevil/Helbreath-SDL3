@@ -264,8 +264,10 @@ namespace hb::client
 			return;
 		}
 		m_doll.clear();
+		// UI anti-aliasing may smooth the doll, as it does the equip sheet it wears
 		static_cast<void>(m_doll.load_group(
-			ctx.target, ctx.archives, std::format("sprites/equip_doll_{}", sex == sex_female ? "female" : "male")));
+			ctx.target, ctx.archives, std::format("sprites/equip_doll_{}", sex == sex_female ? "female" : "male"),
+			doll_first_slot, false, sprite_collection::native_render_density, ui_smoothing::allowed));
 		m_doll_sex = sex;
 	}
 

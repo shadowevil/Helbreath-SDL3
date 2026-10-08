@@ -234,7 +234,8 @@ namespace hb::server
 
 	void world_runtime::keep_or_remove_owned_stack(client_session& session,
 	                                               std::vector<hb::shared::net::inventory_item>::iterator found,
-	                                               int remaining, unix_time::unix_seconds now, write_unit& unit)
+	                                               int remaining, unix_time::unix_seconds now, write_unit& unit,
+	                                               item_departure cause)
 	{
 		const std::uint64_t guid = found->guid;
 		if (remaining <= 0)
@@ -242,7 +243,7 @@ namespace hb::server
 			unit.ops.push_back(item_row_remove(guid));
 			session.item_usage_counts.erase(guid);
 			session.worn_item_guids.erase(guid);
-			session.inventory.erase(found);
+			erase_inventory_item(session, guid, cause);
 		}
 		else
 		{
@@ -386,7 +387,7 @@ namespace hb::server
 		}
 		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
 		keep_or_remove_owned_stack(session, found, drop_all ? 0 : quantity_local - drop_qty,
-		                           unix_time::now_unix_seconds(), unit);
+		                           unix_time::now_unix_seconds(), unit, item_departure::dropped);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session); // the bag (and, if it was worn, the equipped set) lost the item
 		if (was_equipped)
@@ -480,8 +481,12 @@ namespace hb::server
 		// The bag's rows and the ground row's removal (or its smaller quantity) are one unit: a crash either
 		// moved the units into the bag or left them on the ground.
 		write_unit unit = atomic_unit(unit_pickup);
-		const int taken = grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
-		                             std::chrono::floor<std::chrono::seconds>(now_ms), unit);
+		// Gold is gained through the one gold path; anything else arrives as a picked-up row.
+		const int taken =
+			def->id == game::gold_item_id
+				? static_cast<int>(grant_gold(session, intake.accepted, gold_source::pickup, unit))
+				: grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
+				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up);
 		const int left = ground_quantity - taken;
 		const std::uint32_t ground_id = top->instance_id;
 		if (left > 0)
