@@ -30,7 +30,7 @@ namespace hb::server::scripts
 				instance = entry.create();
 			}
 			hook_subscriptions hooks(*this, entry, *instance);
-			instance->subscribe(hooks);
+			instance->initialize(hooks);
 			m_instances.push_back(script_instance{.entry = &entry, .instance = std::move(instance), .key = key});
 			return true;
 		}

@@ -48,8 +48,8 @@ namespace hb::server::scripts
 		instance_key key;
 	};
 
-	// WHAT AN INSTANCE'S subscribe() WRITES INTO: its own entity's table, under its own entry. One subscription per
-	// hook; an instance subscribes only itself.
+	// WHAT AN INSTANCE'S initialize() SUBSCRIBES INTO: its own entity's table, under its own entry. One subscription
+	// per hook; an instance subscribes only itself.
 	class hook_subscriptions
 	{
 	public:
@@ -95,7 +95,7 @@ namespace hb::server::scripts
 		~hook_table() = default;
 
 		// Builds one instance of `entry` after those already here: constructed, handed `saved_state` (nullptr: none),
-		// then subscribed. A disabled script is built all the same (it falls through until enabled again). False
+		// then initialized. A disabled script is built all the same (it falls through until enabled again). False
 		// when the script is faulted, or the build threw - it is then faulted with one message and nothing of the
 		// instance stays.
 		bool add_instance(script_entry& entry, instance_key key, const nlohmann::json* saved_state);

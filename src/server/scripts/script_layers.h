@@ -35,7 +35,7 @@ namespace hb::server::scripts
 		virtual ~script_state_source() = default;
 
 		// What `entry`'s state file saved for this entity, or nullptr: the instance starts fresh. The host hands it
-		// to script::load_state right after the instance is constructed, before it subscribes.
+		// to script::load_state right after the instance is constructed, before its initialize.
 		[[nodiscard]] virtual const nlohmann::json* saved_state(const script_entry& entry,
 		                                                        std::uint64_t durable_id) const = 0;
 		// The modifier a persisted creature carried before the reboot (plan sect. 2c), or nullopt: a resumed

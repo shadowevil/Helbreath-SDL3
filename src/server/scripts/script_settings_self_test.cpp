@@ -2,11 +2,14 @@
 
 #ifdef DEF_CLAUDE_TESTING
 
+#include "server/scripts/behavior_scripts.h"
 #include "server/scripts/entity_modifiers.h"
+#include "server/scripts/entity_scripts.h"
 #include "server/scripts/probe_scripts.h"
 #include "server/scripts/script_entry.h"
 #include "server/scripts/script_host.h"
 #include "server/scripts/script_registry.h"
+#include "server/scripts/script_setting_fields.h"
 #include "server/scripts/script_state.h"
 #include "server/scripts/script_strings.h"
 #include "server/scripts/script_text.h"
@@ -36,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -134,7 +138,7 @@ namespace hb::server::scripts
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
 				check(written.starts_with("// entity_modifier_probe_tunable") &&
 				          nlohmann::json::parse(written, nullptr, true, true) == entry->default_settings() &&
-				          modifier.weight() == probe_tunable_modifier::default_weight && entry->enabled(),
+				          modifier.weight() == probe_tunable_settings::default_weight && entry->enabled(),
 				      "script settings: a missing file is written from the code defaults with a header naming the script, "
 				      "and reads back as them");
 			}
@@ -148,7 +152,7 @@ namespace hb::server::scripts
 				                "// only one key\n{ \"creature_id\": 7 }\n");
 				files.open(folder / "partial", entries);
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
-				check(modifier.weight() == probe_tunable_modifier::default_weight &&
+				check(modifier.weight() == probe_tunable_settings::default_weight &&
 				          modifier.targets(template_with_id(partial_creature_id)) &&
 				          !modifier.targets(template_with_id(0)),
 				      "script settings: a partial file overrides only its own keys, the rest keep the code defaults");
@@ -171,7 +175,7 @@ namespace hb::server::scripts
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
 				check(read_text(bad) == broken &&
 				          nlohmann::json::parse(read_text(file), nullptr, true, true) == entry->default_settings() &&
-				          modifier.weight() == probe_tunable_modifier::default_weight && entry->enabled() &&
+				          modifier.weight() == probe_tunable_settings::default_weight && entry->enabled() &&
 				          captured.count("set aside as entity_modifier_probe_tunable.json.bad") == 1,
 				      "script settings: a bad file at boot becomes the one .bad (overwritten), with one warning, the code "
 				      "defaults and a fresh default file");
@@ -181,7 +185,7 @@ namespace hb::server::scripts
 				const script_settings_files::poll_result refused = settle(files);
 				const bool disabled_once = !entry->enabled() && refused.applied == 0 &&
 				                           captured.count("script entity_modifier_probe_tunable DISABLED") == 1 &&
-				                           modifier.weight() == probe_tunable_modifier::default_weight &&
+				                           modifier.weight() == probe_tunable_settings::default_weight &&
 				                           std::filesystem::exists(file);
 				write_test_file(file, "{ \"weight\": 30 }\n");
 				const script_settings_files::poll_result applied = settle(files);
@@ -190,6 +194,71 @@ namespace hb::server::scripts
 				      "script settings: a bad save while running disables the script with one line and leaves the file; "
 				      "the next good save applies and re-enables it, and asks for a relink");
 			}
+		}
+
+		// THE FIELD TABLE (HB-0403): a struct's defaults, its bounds and its check, read and written by the framework.
+		void check_setting_fields(hb::shared::util::self_test_checks& check)
+		{
+			using guard_settings = guard_combat_settings;
+			using enforcer_settings = faction_enforcer_settings;
+			constexpr int read_pause_ms = 500;
+			constexpr int far_reach_tiles = 8; // past the default cast_max_tiles
+			constexpr int no_such_faction = enforcer_settings::highest_faction + 1;
+			constexpr std::size_t guard_keys = std::tuple_size_v<decltype(guard_settings::fields)>;
+
+			guard_settings partial{};
+			std::string fault;
+			const bool partial_read =
+				read_setting_fields(nlohmann::json{{"cast_pause_ms", read_pause_ms}}, partial, fault);
+			const nlohmann::json written = write_setting_fields(guard_settings{});
+			check(partial_read && partial.cast_pause_ms == read_pause_ms &&
+			          partial.critical_reach_tiles == guard_settings::default_critical_reach_tiles &&
+			          partial.ranged_spell_id == guard_settings::lightning.id &&
+			          partial.cast_max_tiles == guard_settings::default_cast_max_tiles && written.size() == guard_keys &&
+			          written.at("ranged_spell_id") == guard_settings::lightning.id,
+			      "setting fields: a missing key keeps its struct default, and a write emits every field");
+
+			std::unique_ptr<script_entry> guard = bind_script<entity_guard_aresden>(entity_script_id::guard_aresden);
+			fault.clear();
+			const bool out_of_bounds = !guard->read_settings(
+				{{"critical_reach_tiles", guard_settings::max_critical_reach_tiles + 1}}, fault);
+			check(out_of_bounds && fault == std::format("'critical_reach_tiles' must be a whole number from {} to {}",
+			                                            guard_settings::min_reach_tiles,
+			                                            guard_settings::max_critical_reach_tiles),
+			      std::format("setting fields: a key out of bounds faults the file naming its bounds ({})", fault));
+			fault.clear();
+			const bool wrong_type = !guard->read_settings({{"cast_pause_ms", "soon"}}, fault);
+			check(wrong_type && fault.starts_with("'cast_pause_ms' must be a whole number from"),
+			      std::format("setting fields: a key of the wrong type faults the file ({})", fault));
+
+			fault.clear();
+			const bool crossed = !guard->read_settings({{"critical_reach_tiles", far_reach_tiles}}, fault);
+			check(crossed && fault == "'cast_max_tiles' must be greater than 'critical_reach_tiles'" &&
+			          guard->read_settings({{"critical_reach_tiles", far_reach_tiles},
+			                                {"cast_max_tiles", far_reach_tiles + 1}},
+			                               fault),
+			      std::format("setting fields: the guard's check faults a cast reach inside its critical reach ({}), "
+			                  "and passes one beyond it",
+			                  fault));
+
+			std::unique_ptr<script_entry> enforcer =
+				bind_script<behavior_faction_enforcer>(behavior_script_id::faction_enforcer);
+			const nlohmann::json enforcer_defaults = enforcer->default_settings();
+			fault.clear();
+			const bool element_out = !enforcer->read_settings(
+				{{"ignores_players_factions", {enforcer_settings::neutral_faction, no_such_faction}}}, fault);
+			const std::string element_fault = fault;
+			fault.clear();
+			const bool not_a_list =
+				!enforcer->read_settings({{"ignores_players_factions", enforcer_settings::neutral_faction}}, fault);
+			const std::string list_fault = std::format("'ignores_players_factions' holds whole numbers from {} to {}",
+			                                           enforcer_settings::lowest_faction,
+			                                           enforcer_settings::highest_faction);
+			check(element_out && element_fault == list_fault && not_a_list && fault == element_fault &&
+			          enforcer_defaults.at("ignores_players_factions") ==
+			              nlohmann::json::array({enforcer_settings::neutral_faction}),
+			      std::format("setting fields: a list element out of bounds, or no list, faults the file ({})",
+			                  element_fault));
 		}
 
 		// THE STRINGS TABLE: ids stable through a reload that adds and edits text, raw interning and its cap.
@@ -495,6 +564,7 @@ namespace hb::server::scripts
 		static log_capture captured;
 		hb::log::set_observer(&log_capture::on_line, &captured);
 		check_settings(check, folder, captured);
+		check_setting_fields(check);
 		check_strings(check, folder, captured);
 		check_text(check);
 		check_state(check, folder, captured);

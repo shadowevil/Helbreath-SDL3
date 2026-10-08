@@ -16,8 +16,8 @@ entity, which subscribes into that entity's own hook table.
 | `script_name` | framework | names the settings and state files: `<script_type>_<script_name>.json` |
 | `targets(...)` (static) | registry | once at boot and after a content reload; builds the lookup by id |
 | `accepts(...)` (modifiers) | framework | per spawn, before the weighted pick |
-| `read_settings` / `default_settings` (static) | framework | at boot, on a changed file (2-4 s poll), and to write a missing file |
-| `subscribe(...)` | factory | once, when the instance is built for an entity |
+| `settings_type` (a struct with `fields`) | framework | read at boot and on a changed file (2-4 s poll); written from `settings_type{}` when missing |
+| `initialize(...)` | factory | once, after the constructor, when the instance is built for an entity |
 | `on_<hook>(...)` | game code firing the hook | per entity, per action |
 | `save_state` / `load_state` | framework | periodically, at shutdown, and at boot for a saved entity |
 
@@ -38,11 +38,17 @@ the weakest player in reach every few seconds. It keeps "enraged" through a rebo
 
 namespace hb::server::scripts
 {
+	// The initializers are the defaults; `fields` is every key the framework reads and writes.
 	struct abaddon_settings
 	{
-		int enrage_below_percent = 0;
-		int enraged_damage_percent = 0;
-		int retarget_seconds = 0;
+		int enrage_below_percent = default_enrage_below_percent;
+		int enraged_damage_percent = default_enraged_damage_percent;
+		int retarget_seconds = default_retarget_seconds;
+
+		static constexpr auto fields = std::tuple{
+			whole_number("enrage_below_percent", &abaddon_settings::enrage_below_percent, 1, 99),
+			whole_number("enraged_damage_percent", &abaddon_settings::enraged_damage_percent, 100, 500),
+			whole_number("retarget_seconds", &abaddon_settings::retarget_seconds, 1, 60)};
 	};
 
 	class entity_abaddon final : public entity_script
@@ -52,21 +58,15 @@ namespace hb::server::scripts
 		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
 
 		// Shared side: which creature, and the tunables.
+		using settings_type = abaddon_settings;
 		static bool targets(const creature_template& creature)
 		{
 			return creature.id == abaddon.id;
 		}
-		static abaddon_settings default_settings()
-		{
-			return {.enrage_below_percent = default_enrage_below_percent,
-				.enraged_damage_percent = default_enraged_damage_percent,
-				.retarget_seconds = default_retarget_seconds};
-		}
-		static bool read_settings(const nlohmann::json& document, abaddon_settings& settings, std::string& fault);
 
 		// Instance side: this Abaddon.
 		explicit entity_abaddon(const abaddon_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			hooks.subscribe<creature_spawned>(this, &entity_abaddon::on_spawned);
 			hooks.subscribe<creature_hit>(this, &entity_abaddon::on_hit);
@@ -207,10 +207,10 @@ namespace hb::server::scripts
 		{
 			return std::ranges::any_of(caster.creatures, [&](const creature_ref& listed) { return listed.id == creature.id; });
 		}
-		static bool read_settings(const nlohmann::json& document, caster_settings& settings, std::string& fault);
+		using settings_type = caster_settings;
 
 		explicit behavior_caster(const caster_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			hooks.subscribe<creature_choose_action>(this, &behavior_caster::on_choose_action);
 		}
@@ -298,10 +298,10 @@ namespace hb::server::scripts
 		{
 			return creature.map_id != aresden.id && creature.map_id != elvine.id;
 		}
-		static bool read_settings(const nlohmann::json& document, explosive_settings& settings, std::string& fault);
+		using settings_type = explosive_settings;
 
 		explicit modifier_explosive(const explosive_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			hooks.subscribe<creature_spawned>(this, &modifier_explosive::on_spawned);
 			hooks.subscribe<creature_death>(this, &modifier_explosive::on_death);
@@ -376,10 +376,10 @@ namespace hb::server::scripts
 		{
 			return item.id == soul_blade.id;
 		}
-		static bool read_settings(const nlohmann::json& document, soul_blade_settings& settings, std::string& fault);
+		using settings_type = soul_blade_settings;
 
 		explicit item_soul_blade(const soul_blade_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			// Player hooks reach the item tables of the items the player has equipped.
 			hooks.subscribe<player_killed_creature>(this, &item_soul_blade::on_kill);
@@ -451,7 +451,7 @@ namespace hb::server::scripts
 			return map.id == training_grounds.id;
 		}
 
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			hooks.subscribe<map_player_entered>(this, &map_training_grounds::on_entered);
 			hooks.subscribe<player_damage_taking>(this, &map_training_grounds::on_damage_taking);
@@ -511,10 +511,10 @@ namespace hb::server::scripts
 	{
 	public:
 		static constexpr std::string_view script_name = "double_experience";
-		static bool read_settings(const nlohmann::json& document, double_experience_settings& settings, std::string& fault);
+		using settings_type = double_experience_settings;
 
 		explicit global_double_experience(const double_experience_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			hooks.subscribe<global_tick>(this, &global_double_experience::on_tick);
 			hooks.subscribe<player_experience_gaining>(this, &global_double_experience::on_experience);

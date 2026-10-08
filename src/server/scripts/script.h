@@ -5,9 +5,9 @@
 #include <nlohmann/json.hpp>
 
 // THE SCRIPT CLASSES (HB-0395, plan creature_scripting sect. 2). A script's class is its logic; each spawned entity
-// gets its own INSTANCE, which subscribes into that entity's own hook table, and whose members are that entity's
-// state. A concrete script derives from one of the six kinds below, never from `script` directly. The shared side
-// (name, filter step, settings) is the registry entry's (script_entry.h).
+// gets its own INSTANCE, whose initialize() subscribes into that entity's own hook table, and whose members are that
+// entity's state. A concrete script derives from one of the six kinds below, never from `script` directly. The shared
+// side (name, filter step, settings) is the registry entry's (script_entry.h).
 
 namespace hb::server::scripts
 {
@@ -23,9 +23,9 @@ namespace hb::server::scripts
 		script(script&&) = delete;
 		script& operator=(script&&) = delete;
 
-		// Called once, as the instance is built for its entity: subscribe the handlers this instance answers, at
-		// most one per hook. A throw here (or in the constructor) disables the script with one message.
-		virtual void subscribe(hook_subscriptions& hooks) = 0;
+		// Runs once as the instance is built for its entity, after the constructor: where it subscribes its hook
+		// handlers, at most one per hook. A throw here (or in the constructor) disables the script with one message.
+		virtual void initialize(hook_subscriptions& hooks) = 0;
 
 		// State through reboots (plan sect. 5a), opt-in. save_state's null saves nothing (the default); load_state is
 		// handed what an earlier save_state returned for this entity and answers false to refuse it (the instance

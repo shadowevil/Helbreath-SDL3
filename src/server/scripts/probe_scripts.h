@@ -13,11 +13,13 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -406,7 +408,7 @@ namespace hb::server::scripts
 			++m_config.journal->destroyed;
 		}
 
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			subscribe_each<creature_spawned, creature_woke, creature_despawned, creature_template_reloaded,
 			               creature_choose_target, creature_choose_action, creature_decide, creature_target_lost,
@@ -614,8 +616,18 @@ namespace hb::server::scripts
 	// the one creature type its filter step reads from its settings.
 	struct probe_tunable_settings
 	{
-		int weight = 0;
-		int creature_id = 0;
+		int weight = default_weight;
+		int creature_id = no_creature; // the one creature type its filter step takes
+
+		static constexpr int default_weight = 10;
+		static constexpr int no_creature = 0; // catalog ids start at 1, so it takes none
+		static constexpr int no_weight = 0;
+		static constexpr int max_weight = std::numeric_limits<int>::max();
+		static constexpr int max_creature_id = std::numeric_limits<std::int32_t>::max();
+
+		static constexpr auto fields = std::tuple{
+			whole_number("weight", &probe_tunable_settings::weight, no_weight, max_weight),
+			whole_number("creature_id", &probe_tunable_settings::creature_id, no_creature, max_creature_id)};
 	};
 
 	class probe_tunable_modifier final : public entity_modifier_script
@@ -623,43 +635,15 @@ namespace hb::server::scripts
 	public:
 		static constexpr std::string_view script_name = "probe_tunable";
 		using settings_type = probe_tunable_settings;
-		static constexpr int default_weight = 10;
 
 		explicit probe_tunable_modifier([[maybe_unused]] const settings_type& settings) {}
 
-		[[nodiscard]] static settings_type default_settings()
-		{
-			return {.weight = default_weight, .creature_id = 0};
-		}
-		[[nodiscard]] static bool read_settings(const nlohmann::json& document, settings_type& settings,
-		                                        std::string& fault)
-		{
-			for (const auto& [key, field] : {std::pair{"weight", &settings.weight},
-			                                 std::pair{"creature_id", &settings.creature_id}})
-			{
-				if (!document.contains(key))
-				{
-					continue;
-				}
-				if (!document.at(key).is_number_integer() || document.at(key).get<int>() < 0)
-				{
-					fault = std::string(key) + " must be a whole number, 0 or more";
-					return false;
-				}
-				*field = document.at(key).get<int>();
-			}
-			return true;
-		}
-		[[nodiscard]] static nlohmann::json write_settings(const settings_type& settings)
-		{
-			return {{"weight", settings.weight}, {"creature_id", settings.creature_id}};
-		}
 		[[nodiscard]] static bool targets(const creature_template& creature, const settings_type& settings)
 		{
 			return creature.id == settings.creature_id;
 		}
 
-		void subscribe([[maybe_unused]] hook_subscriptions& hooks) override {}
+		void initialize([[maybe_unused]] hook_subscriptions& hooks) override {}
 	};
 
 } // namespace hb::server::scripts

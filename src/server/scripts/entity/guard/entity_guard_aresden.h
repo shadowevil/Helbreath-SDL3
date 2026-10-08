@@ -1,6 +1,6 @@
 #pragma once
 
-#include "server/scripts/entity/guard_combat.h"
+#include "server/scripts/entity/guard/guard_combat.h"
 
 #include <string_view>
 

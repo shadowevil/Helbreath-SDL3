@@ -349,7 +349,7 @@ namespace hb::server
 		sc::script_entry& tunable =
 			*bound.find(sc::entity_modifier_id::probe_tunable);
 		const auto& tunable_modifier = dynamic_cast<const sc::entity_modifier_entry&>(tunable);
-		const nlohmann::json defaults = {{"weight", sc::probe_tunable_modifier::default_weight}, {"creature_id", 0}};
+		const nlohmann::json defaults = {{"weight", sc::probe_tunable_settings::default_weight}, {"creature_id", 0}};
 		bound.link_creatures(rig.creatures);
 		const bool unlinked_first = bound.modifiers_for(slime_id).empty();
 		std::string fault;
@@ -359,7 +359,7 @@ namespace hb::server
 		const bool refused_read = !tunable.read_settings({{"creature_id", ant_id}, {"weight", bad_weight}}, fault);
 		bound.link_creatures(rig.creatures);
 		const bool unchanged = bound.modifiers_for(slime_id).size() == 1 && bound.modifiers_for(ant_id).empty() &&
-		                       tunable_modifier.weight() == sc::probe_tunable_modifier::default_weight;
+		                       tunable_modifier.weight() == sc::probe_tunable_settings::default_weight;
 		tunable.reset_settings();
 		bound.link_creatures(rig.creatures);
 		check(tunable.file_stem() == "entity_modifier_probe_tunable" && tunable.default_settings() == defaults,

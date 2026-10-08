@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 // THE GUARDS' COMBAT STYLE (HB-0401, user 2026-10-07): "The guards, they need to always critical strike (no sound other
 // than their normal attack sound). And they cast the Lightning spell for longer than their range of critical attacks.
@@ -19,12 +20,46 @@
 namespace hb::server::scripts
 {
 
+	// Every guard's settings file: each member's initializer is its default, `fields` its key and bounds.
 	struct guard_combat_settings
 	{
-		int critical_reach_tiles = 0;   // a target this near or nearer takes a critical swing
-		std::int32_t ranged_spell_id = 0; // cast at a target past the reach; 0 = never casts
-		int cast_max_tiles = 0;         // the farthest gap the spell swing reaches; past it the guard closes in
-		int cast_pause_ms = 0;          // the least time from one of its casts to the next; 0 = every ranged swing
+		int critical_reach_tiles = default_critical_reach_tiles; // a target this near or nearer takes a critical swing
+		std::int32_t ranged_spell_id = lightning.id; // cast at a target past the reach; 0 = never casts
+		int cast_max_tiles = default_cast_max_tiles; // the farthest gap the spell swing reaches; past it it closes in
+		int cast_pause_ms = default_cast_pause_ms;   // the least time from one cast to the next; 0 = every ranged swing
+
+		// The spell every guard casts by default, checked against the spell catalog at link.
+		static constexpr spell_ref lightning = {.id = 18, .internal_name = "lightning"};
+		static constexpr int default_critical_reach_tiles = 4; // the user's "4 tiles"
+		static constexpr int default_cast_max_tiles = 6;       // user 2026-10-07: "farther than 4 tiles away up to 6"
+		static constexpr int default_cast_pause_ms = 0;        // user 2026-10-07: the cadence is the attack delay
+		static constexpr int min_reach_tiles = 1;              // adjacent
+		static constexpr int max_critical_reach_tiles = 12;    // past a guard's sight the framework clamps it anyway
+		static constexpr int no_spell = 0;
+		static constexpr int max_spell_id = 65'535;            // spells.id fits the wire's u16
+		static constexpr int min_cast_max_tiles = 5;
+		static constexpr int max_cast_max_tiles = 13;          // Lightning's own cast range
+		static constexpr int no_pause = 0;
+		static constexpr int max_cast_pause_ms = 60'000;
+
+		static constexpr auto fields = std::tuple{
+			whole_number("critical_reach_tiles", &guard_combat_settings::critical_reach_tiles, min_reach_tiles,
+			             max_critical_reach_tiles),
+			whole_number("ranged_spell_id", &guard_combat_settings::ranged_spell_id, no_spell, max_spell_id),
+			whole_number("cast_max_tiles", &guard_combat_settings::cast_max_tiles, min_cast_max_tiles,
+			             max_cast_max_tiles),
+			whole_number("cast_pause_ms", &guard_combat_settings::cast_pause_ms, no_pause, max_cast_pause_ms)};
+
+		// The spell swing always starts past the critical reach.
+		[[nodiscard]] bool check(std::string& fault) const
+		{
+			if (cast_max_tiles > critical_reach_tiles)
+			{
+				return true;
+			}
+			fault = "'cast_max_tiles' must be greater than 'critical_reach_tiles'";
+			return false;
+		}
 	};
 
 	class guard_combat : public entity_script
@@ -33,35 +68,10 @@ namespace hb::server::scripts
 		using settings_type = guard_combat_settings;
 		static constexpr script_flags flags = {.boss_mode = false, .summon_use = false};
 
-		[[nodiscard]] static settings_type default_settings();
-		[[nodiscard]] static bool read_settings(const nlohmann::json& document, settings_type& settings,
-		                                        std::string& fault);
-		[[nodiscard]] static nlohmann::json write_settings(const settings_type& settings);
-
 		explicit guard_combat(const settings_type& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override;
-
-	protected:
-		// The spell every guard casts by default, checked against the spell catalog at link.
-		static constexpr spell_ref lightning = {.id = 18, .internal_name = "lightning"};
+		void initialize(hook_subscriptions& hooks) override;
 
 	private:
-		static constexpr int default_critical_reach_tiles = 4; // the user's "4 tiles"
-		static constexpr int default_cast_max_tiles = 6;       // user 2026-10-07: "farther than 4 tiles away up to 6"
-		static constexpr int min_cast_max_tiles = 5;
-		static constexpr int max_cast_max_tiles = 13;          // Lightning's own cast range
-		static constexpr int default_cast_pause_ms = 0;        // user 2026-10-07: the cadence is the attack delay
-		static constexpr int min_reach_tiles = 1;              // adjacent
-		static constexpr int max_critical_reach_tiles = 12;    // past a guard's sight the framework clamps it anyway
-		static constexpr int no_spell = 0;
-		static constexpr int max_spell_id = 65'535;            // spells.id fits the wire's u16
-		static constexpr int no_pause = 0;
-		static constexpr int max_cast_pause_ms = 60'000;
-
-		// One whole-number key of a settings document read into `field` when present, inside [low, high].
-		[[nodiscard]] static bool read_bounded(const nlohmann::json& document, std::string_view key, int low, int high,
-		                                       int& field, std::string& fault);
-
 		hook_flow on_choose_action(creature_choose_action& hook);
 		hook_flow on_cast_refused(creature_cast_refused& hook);
 
@@ -87,7 +97,7 @@ namespace hb::server::scripts
 		}
 		[[nodiscard]] static std::array<named_reference, 2> references()
 		{
-			return {named_reference(guard_type::guard), named_reference(lightning)};
+			return {named_reference(guard_type::guard), named_reference(settings_type::lightning)};
 		}
 	};
 

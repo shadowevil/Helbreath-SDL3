@@ -1,0 +1,22 @@
+{
+  "id": "HB-0404",
+  "summary": "Creature casting: generic framework can-cast helper with a framework-held cast cooldown (retire guard may_cast bookkeeping)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T01:41:06Z",
+  "updated": "2026-10-08T01:42:18Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/scripts/entity/guard/guard_combat.cpp:67"
+    ],
+    "tickets": [
+      "HB-0403"
+    ]
+  },
+  "body": "User 2026-10-07: \"`may_cast` might be best served as a framework shared function, am I wrong?\" / \"Yes we would pass the necessary entity config information, but a generic helper function would be best\" / \"The script shouldn't pass it's config, it should pass the variables needed by the helper function. So that other scripts can run it\".\n\nPlan (after HB-0403 builds):\n- **One generic framework helper that takes plain values, never a script's settings struct.** For example, `can_cast(creature guid, spell id, cooldown ms)` answers whether a spell is set, whether there is the mana, and whether the cooldown is over. Any script kind can call it with whatever values it holds.\n- **The framework holds one cast cooldown per creature and spell.** It starts the cooldown only when a cast actually goes out. An out_of_range refusal keeps the cooldown, so a chase does not re-ask every tick.\n- **guard_combat drops** may_cast, m_next_cast_ms, m_pause_before_ms and on_cast_refused. It calls the helper with its settings' values.\n- **Self-tests:**\n  - a refused cast does not start the cooldown;\n  - an out_of_range refusal keeps the cooldown;\n  - the cooldown gates the next cast.\n"
+}

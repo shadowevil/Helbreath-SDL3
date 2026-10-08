@@ -3,6 +3,7 @@
 #include "server/scripts/hook_context.h"
 #include "server/scripts/script.h"
 #include "server/scripts/script_entry.h"
+#include "server/scripts/script_setting_fields.h"
 #include "server/scripts/script_types.h"
 
 #include <nlohmann/json.hpp>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -21,10 +23,10 @@
 // What a script class declares (static members are the shared side, plan script_examples.md):
 //   static constexpr std::string_view script_name;           required, unique within its kind
 //   static constexpr script_flags flags;                     optional, default {}
-//   using settings_type = <struct>;                          optional; with it, all three of:
-//     static settings_type default_settings();
-//     static bool read_settings(const nlohmann::json&, settings_type&, std::string& fault);
-//     static nlohmann::json write_settings(const settings_type&);
+//   using settings_type = <struct>;                          optional; the struct is the whole settings contract
+//     (script_setting_fields.h): its member initializers are the defaults, its static `fields` table names each
+//     key and its bounds, an optional check(fault) judges the fields together. The framework reads, writes and
+//     defaults from that table; the script writes no settings code.
 //   a constructor taking const settings_type& (or none, with no settings_type)
 //   static bool targets(const creature_template&)            entity, behavior, modifier (or (target, settings))
 //   static bool targets(const item_definition&)              item
@@ -40,6 +42,7 @@ namespace hb::server::scripts
 	// The settings of a script with nothing to tune: an empty document either way.
 	struct no_settings
 	{
+		static constexpr std::tuple<> fields{};
 	};
 
 	// The kind each id enum names, specialised beside each enum (entity_scripts.h, behavior_scripts.h, ...).
@@ -50,6 +53,8 @@ namespace hb::server::scripts
 
 	template <typename script_class>
 	concept declares_settings = requires { typename script_class::settings_type; };
+	template <typename settings_type>
+	concept declares_setting_fields = requires { settings_type::fields; };
 	template <typename script_class>
 	concept declares_flags = requires {
 		{ script_class::flags } -> std::convertible_to<script_flags>;
@@ -78,41 +83,34 @@ namespace hb::server::scripts
 	{
 	public:
 		using settings_type = typename settings_of<script_class>::type;
+		static_assert(declares_setting_fields<settings_type>,
+		              "a settings struct declares its fields table (script_setting_fields.h)");
 
 		explicit bound_entry(std::uint16_t id)
-			: base_entry(script_class::kind, id, script_class::script_name, flags_of()), m_settings(defaults())
+			: base_entry(script_class::kind, id, script_class::script_name, flags_of())
 		{
 		}
 
+		// All or nothing: a fresh default struct takes the file's keys, and only a clean read replaces the live one.
 		[[nodiscard]] bool read_settings(const nlohmann::json& document, std::string& fault) override
 		{
-			if constexpr (declares_settings<script_class>)
+			settings_type parsed{};
+			if (!read_setting_fields(document, parsed, fault))
 			{
-				settings_type parsed = script_class::default_settings();
-				if (!script_class::read_settings(document, parsed, fault))
-				{
-					return false;
-				}
-				m_settings = std::move(parsed);
+				return false;
 			}
+			m_settings = std::move(parsed);
 			return true;
 		}
 
 		[[nodiscard]] nlohmann::json default_settings() const override
 		{
-			if constexpr (declares_settings<script_class>)
-			{
-				return script_class::write_settings(script_class::default_settings());
-			}
-			else
-			{
-				return nlohmann::json::object();
-			}
+			return write_setting_fields(settings_type{});
 		}
 
 		void reset_settings() override
 		{
-			m_settings = defaults();
+			m_settings = settings_type{};
 		}
 
 		[[nodiscard]] std::vector<named_reference> references() const override
@@ -158,18 +156,6 @@ namespace hb::server::scripts
 		}
 
 	private:
-		[[nodiscard]] static settings_type defaults()
-		{
-			if constexpr (declares_settings<script_class>)
-			{
-				return script_class::default_settings();
-			}
-			else
-			{
-				return settings_type{};
-			}
-		}
-
 		[[nodiscard]] static script_flags flags_of()
 		{
 			if constexpr (declares_flags<script_class>)
@@ -182,7 +168,7 @@ namespace hb::server::scripts
 			}
 		}
 
-		settings_type m_settings;
+		settings_type m_settings{};
 	};
 
 	template <typename script_class>

@@ -3,24 +3,36 @@
 #include "server/scripts/script_api.h"
 
 #include <cstdint>
-#include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 // A FACTION ENFORCER (HB-0401, user 2026-10-07: "aggressive toward enemies, players and NPC's alike"): an aggressive
 // creature that is no monster hunts the NEAREST enemy, player or creature alike, re-taking the nearest at every
 // decision beat; who is an enemy is the shared faction rules' answer (relationship.h), so it never hunts its own side
 // or a keeper, and a player of its own faction is fought only once that player strikes it (the default
-// retaliation). A creature of a "creatures only" faction (the neutral guard's) hunts creatures alone and never
+// retaliation). A creature of an "ignores players" faction (the neutral guard's) hunts creatures alone and never
 // turns on a player, struck or not. Nothing here names a creature: the filter step and the factions decide.
 
 namespace hb::server::scripts
 {
 
+	// The enforcer's settings file: the initializer is the default, `fields` the key and bounds.
 	struct faction_enforcer_settings
 	{
-		std::vector<int> creatures_only_factions; // creatures.faction codes that hunt creatures and never players
-		bool creatures_only_answer_players = false; // whether those still turn on a player who strikes them
+		// creatures.faction codes that never target a player, struck or not. The default is the neutral guard's:
+		// "attack only NPCs" (user, 2026-10-07), taken literally - not even a player who strikes it.
+		std::vector<int> ignores_players_factions = {neutral_faction};
+
+		// creatures.faction codes (shared/game/entity.h faction): 1 neutral, 2 enemy (monsters), 3 Aresden, 4 Elvine.
+		static constexpr int neutral_faction = 1;
+		static constexpr int monster_faction = 2;
+		static constexpr int lowest_faction = 0;
+		static constexpr int highest_faction = 4;
+
+		static constexpr auto fields = std::tuple{
+			whole_number_list("ignores_players_factions", &faction_enforcer_settings::ignores_players_factions,
+			                  lowest_faction, highest_faction)};
 	};
 
 	class behavior_faction_enforcer final : public behavior_script
@@ -31,25 +43,15 @@ namespace hb::server::scripts
 
 		// Every aggressive creature that is no monster and no keeper: today the three town guards.
 		[[nodiscard]] static bool targets(const creature_template& creature);
-		[[nodiscard]] static settings_type default_settings();
-		[[nodiscard]] static bool read_settings(const nlohmann::json& document, settings_type& settings,
-		                                        std::string& fault);
-		[[nodiscard]] static nlohmann::json write_settings(const settings_type& settings);
 
 		explicit behavior_faction_enforcer(const settings_type& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override;
+		void initialize(hook_subscriptions& hooks) override;
 
 	private:
-		// creatures.faction codes (shared/game/entity.h faction): 1 neutral, 2 enemy (monsters), 3 Aresden, 4 Elvine.
-		static constexpr int neutral_faction = 1;
-		static constexpr int monster_faction = 2;
-		static constexpr int lowest_faction = 0;
-		static constexpr int highest_faction = 4;
-
 		hook_flow on_choose_target(creature_choose_target& hook);
 		hook_flow on_hit(creature_hit& hook);
-		// Whether this creature's faction hunts creatures alone.
-		[[nodiscard]] bool creatures_only(const creature_view& self) const;
+		// Whether this creature's faction never targets a player.
+		[[nodiscard]] bool ignores_players(const creature_view& self) const;
 
 		const settings_type& m_settings;
 	};

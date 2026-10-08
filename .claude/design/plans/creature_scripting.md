@@ -139,7 +139,7 @@ damage reduction stats.
 **Class hierarchy (user, 2026-10-07).** In house snake_case:
 
 ```cpp
-class script                              // base: subscribe(), settings and state contracts, name and id
+class script                              // base: initialize(), settings and state contracts, name and id
 class entity_script : public script       // its filter matches exactly one creature type
 class behavior_script : public script     // its filter matches many; one registered entry per config
 class entity_modifier_script : public script // Explosive, Berserk...; picked per spawn by weight (section 2c)
@@ -151,13 +151,13 @@ class global_event_script : public script // events tied to no entity, e.g. a ti
 
 A concrete script derives from one of the derived classes, never from `script` directly. The registry holds one
 **factory** per id; when a creature spawns, the factory builds that creature's instance and the instance subscribes
-into the creature's hook table:
+into the creature's hook table from `initialize` (user, 2026-10-07: renamed from `subscribe`, which read like the constructor):
 
 ```cpp
 class behavior_caster final : public behavior_script
 {
 public:
-	void subscribe(hook_subscriptions& hooks) override
+	void initialize(hook_subscriptions& hooks) override
 	{
 		hooks.subscribe<creature_choose_action>(this, &behavior_caster::on_choose_action);
 		hooks.subscribe<creature_spell_cost>(this, &behavior_caster::on_spell_cost);
@@ -367,6 +367,11 @@ framework's job, not a subscriber chain: the modifiers never see each other.
 - One aggregate header per type (`scripts/entity_scripts.h`, `scripts/behavior_scripts.h`,
   `scripts/entity_modifiers.h`, ...), each declaring one `register_all(...)` written as a plain list (no
   self-registration, no static-init-order trap). Ripping a script out is deleting its files and its line there.
+- **Script files are scoped by type** (user, 2026-10-07: "I would also like to scope scripts by type i.e. behavior,
+  and entity/<entityname>/*(cpp/h)"): `scripts/behavior/<script>.*`, `scripts/entity/<entityname>/*` (one folder
+  per creature family sharing a script base - the three guards live in `scripts/entity/guard/`), and later
+  `scripts/modifier/`, `scripts/item/`, `scripts/map/`, `scripts/global_event/`. The VS filters mirror the folders,
+  one sub-filter per type and per entity even when it holds a single unit.
 - `script_registry` is owned by `world_runtime` and filled once at boot. It owns one entry per id: the shared logic's
   config, its settings, its filter step and a factory. A duplicate id or name throws at boot.
 - **Linking is the filter steps**: at boot and after a `creatures` reload the registry runs every filter step and
@@ -414,12 +419,14 @@ caster's spell would vanish).
   framework prepends its type (`entity`, `behavior`, later `item`, `map`, `global_event`), so `entity_abaddon.json`,
   `behavior_caster_orc_mage.json`. Names are unique within a type.
 - Settings belong to the script, not the instance: every creature running it reads the same settings.
-- **Each script owns its JSON shape** and parses and validates it itself through `load_settings(const nlohmann::json&)
-  -> bool`, building its runtime settings from the code defaults plus the keys the file holds. A missing key means the
-  code default.
-- **Each script writes its own file**: when its file is missing at boot, the script serializes its defaults through
-  `write_default_settings() -> nlohmann::json` (with a `//` comment per value, as `worldserver.json` has) and the
-  framework writes it. An existing file is never rewritten.
+- **A script declares a settings struct; the framework populates it or fails** (HB-0403, user 2026-10-07: "Some
+  auto-magic such as defining a struct which gets populated by the framework or fails"). The struct's member
+  initializers are the defaults, its `fields` table names each key, member and bounds (`script_setting_fields.h`:
+  `whole_number`, `whole_number_list`), and an optional `check(fault)` holds a rule across fields. The framework reads
+  onto a fresh `settings_type{}` (a missing key keeps its default), writes and resets from the same table, and no
+  script writes a reader, a writer or a defaults function.
+- **A missing file** is written by the framework from `settings_type{}`, with a header comment naming the script. An
+  existing file is never rewritten.
 - The framework finds and reads the files (comments allowed, the server config's reader), polls them on the config's
   cycle (2-4 s), and applies all-or-nothing. A change takes effect on the creature's next hook.
 - **A bad file** (user, 2026-10-07): the framework renames it to `<script_type>_<name>.json.bad`, overwriting any

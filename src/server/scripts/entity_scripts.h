@@ -1,8 +1,8 @@
 #pragma once
 
-#include "server/scripts/entity/entity_guard_aresden.h"
-#include "server/scripts/entity/entity_guard_elvine.h"
-#include "server/scripts/entity/entity_guard_neutral.h"
+#include "server/scripts/entity/guard/entity_guard_aresden.h"
+#include "server/scripts/entity/guard/entity_guard_elvine.h"
+#include "server/scripts/entity/guard/entity_guard_neutral.h"
 #include "server/scripts/script_binding.h"
 #include "server/scripts/script_registry.h"
 #include "server/scripts/script_types.h"

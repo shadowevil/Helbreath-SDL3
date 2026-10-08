@@ -40,8 +40,15 @@
     <Filter Include="helbreath\scripts">
       <UniqueIdentifier>{d16b3c5e-1322-5087-9fd4-9b68cb681bb3}</UniqueIdentifier>
     </Filter>
-    <Filter Include="helbreath\scripts\creature_scripts">
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\behavior">
       <UniqueIdentifier>{ff93268a-77bc-5293-98f6-ba324e786517}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\entity">
+      <UniqueIdentifier>{7c1e5d0a-3b92-5f4e-a6d8-2e9b0c4f1a73}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\scripts\entity\guard">
+      <UniqueIdentifier>{b4a8e6d2-91c3-5e07-8f5a-6d3c2b1e0f94}</UniqueIdentifier>
     </Filter>
     <Filter Include="helbreath\scripts\framework">
       <UniqueIdentifier>{240f4b64-43c7-577b-811d-77faaa83ed04}</UniqueIdentifier>
@@ -255,10 +262,10 @@
       <Filter>helbreath\scripts\hooks</Filter>
     </ClCompile>
     <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+      <Filter>helbreath\scripts\behavior</Filter>
     </ClCompile>
-    <ClCompile Include="scripts\entity\guard_combat.cpp">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+    <ClCompile Include="scripts\entity\guard\guard_combat.cpp">
+      <Filter>helbreath\scripts\entity\guard</Filter>
     </ClCompile>
     <ClCompile Include="scripts\hook_table.cpp">
       <Filter>helbreath\scripts\hooks</Filter>
@@ -372,19 +379,19 @@
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>
     <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+      <Filter>helbreath\scripts\behavior</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\entity_guard_aresden.h">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+    <ClInclude Include="scripts\entity\guard\entity_guard_aresden.h">
+      <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\entity_guard_elvine.h">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+    <ClInclude Include="scripts\entity\guard\entity_guard_elvine.h">
+      <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\entity_guard_neutral.h">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+    <ClInclude Include="scripts\entity\guard\entity_guard_neutral.h">
+      <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\guard_combat.h">
-      <Filter>helbreath\scripts\creature_scripts</Filter>
+    <ClInclude Include="scripts\entity\guard\guard_combat.h">
+      <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
     <ClInclude Include="scripts\creature_hooks.h">
       <Filter>helbreath\scripts\hooks</Filter>
@@ -453,6 +460,9 @@
       <Filter>helbreath\scripts\framework</Filter>
     </ClInclude>
     <ClInclude Include="scripts\script_registry.h">
+      <Filter>helbreath\scripts\framework</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\script_setting_fields.h">
       <Filter>helbreath\scripts\framework</Filter>
     </ClInclude>
     <ClInclude Include="scripts\script_types.h">

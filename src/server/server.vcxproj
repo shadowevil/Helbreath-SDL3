@@ -105,7 +105,7 @@
     <ClCompile Include="world_runtime_self_test_guards.cpp" />
     <ClCompile Include="scripts\hook_context.cpp" />
     <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp" />
-    <ClCompile Include="scripts\entity\guard_combat.cpp" />
+    <ClCompile Include="scripts\entity\guard\guard_combat.cpp" />
     <ClCompile Include="scripts\hook_table.cpp" />
     <ClCompile Include="scripts\script_entry.cpp" />
     <ClCompile Include="scripts\script_host.cpp" />
@@ -151,10 +151,10 @@
     <ClInclude Include="scripts\all_scripts.h" />
     <ClInclude Include="scripts\behavior_scripts.h" />
     <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h" />
-    <ClInclude Include="scripts\entity\entity_guard_aresden.h" />
-    <ClInclude Include="scripts\entity\entity_guard_elvine.h" />
-    <ClInclude Include="scripts\entity\entity_guard_neutral.h" />
-    <ClInclude Include="scripts\entity\guard_combat.h" />
+    <ClInclude Include="scripts\entity\guard\entity_guard_aresden.h" />
+    <ClInclude Include="scripts\entity\guard\entity_guard_elvine.h" />
+    <ClInclude Include="scripts\entity\guard\entity_guard_neutral.h" />
+    <ClInclude Include="scripts\entity\guard\guard_combat.h" />
     <ClInclude Include="scripts\creature_hooks.h" />
     <ClInclude Include="scripts\entity_modifiers.h" />
     <ClInclude Include="scripts\entity_scripts.h" />
@@ -175,6 +175,7 @@
     <ClInclude Include="scripts\script_api.h" />
     <ClInclude Include="scripts\script_binding.h" />
     <ClInclude Include="scripts\script_entry.h" />
+    <ClInclude Include="scripts\script_setting_fields.h" />
     <ClInclude Include="scripts\script_host.h" />
     <ClInclude Include="scripts\script_layers.h" />
     <ClInclude Include="scripts\script_registry.h" />
