@@ -103,8 +103,8 @@ namespace hb::server::scripts
 
 	// --- attacking (its own side) ---
 
-	// Its attack beat, both sides settled, and an attack it can use holds the gap: `attack` starts as the first such
-	// one it declared. A script may pick another (a swing whose reach does not hold the gap, or one clamped past its
+	// Its attack beat, both sides settled, and an attack it can use holds the gap: `attack` starts as the framework's
+	// cast-first pick among such ones (attack_options.h). A script may pick another (a swing whose reach does not hold the gap, or one clamped past its
 	// sight, is counted and does nothing) or cancel. A spell must be in range and affordable, else it is refused
 	// (creature_cast_refused): carried by a swing it is no action this beat, otherwise its first usable swing goes.
 	struct hook_creature_before_attack

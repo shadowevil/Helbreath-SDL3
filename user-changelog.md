@@ -10,10 +10,13 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- Monsters fight with their own styles: many strike critical blows from a few tiles away, and casters mix spells into their attacks about half the time - Orc Mages hurl Fire Balls, Frosts and Nizies cast Ice Strike, Liches Lightning Bolt, Dragons and Master Mage-Orcs Mass Fire Strike, Giant Lizards Paralyze and Energy Strike, the Demon lands Bloody Shock Wave behind its target and the Wyvern drops Blizzard and Mass Chill Wind; Cyclopes, Hellhounds and the town guards strike critically up close and cast Lightning about half the time.
+- Bosses (Liche, Demon, Hellclaw, Tiger Worm, Wyvern and Fire Wyvern) stay alert once roused, and Hellclaw, Tiger Worm and the Wyverns hit extra hard with their critical blows.
+- Unicorns leave everyone alone until attacked, then fight back.
+- Once a monster has spotted you it keeps after you and attacks from its full reach, even beyond the distance it first noticed you at.
 - Summoned creatures last 10 minutes, and fall dead when their time is up, when you wander far from them or when you log out.
 - New spell, Teleport (circle 3, 100 Int, 100 mana, 5 second cooldown, sold at the Wizard Tower): once it is readied, a soft mist follows your cursor tile to tile, turning red where you cannot land, and a click carries you to that tile - walls in between do not stop it - and the view glides after you.
 - A spell on cooldown has its name shaded in your spell book, the shade sweeping off it from right to left until it is ready again.
-- Cyclopes and Hellhounds now fight like the town guards: a critical strike up close (3 tiles for a Cyclops, 2 for a Hellhound) and Lightning out to 6 tiles while their mana lasts.
 - Poisonous monsters leave a trail of green puffs that drift where they walked and slowly fade.
 - Your health bar turns green and reads "Poisoned" while you are poisoned, or orange and reads "Burning" while you burn.
 - Monsters can spawn Berserk, Warded, Armored, Poisonous, Venomous or Explosive - about half of them carry one, named under their name: Berserk glows like the Berserk spell and hits twice as hard, Warded and Armored shrug off part of magic or physical damage, striking a Poisonous monster poisons you, a Venomous one poisons whoever it strikes, and an Explosive one bursts into Fire Strike where it dies. Townsfolk, guards, cats and rabbits never do.
@@ -24,6 +27,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- The Barlog is now called the Dragon.
 - Anti-aliasing is now two strength settings, World and UI, from 0% to 100%: the UI setting smooths the stepped outlines of items, panels and buttons while leaving the art inside untouched.
 - Item pictures in the inventory, shops and character sheet are crisper at large screen sizes, keeping hard edges without a blurry interior.
 - A spell's mana cost is set when you ready it, so taking off a mana-saving item mid-cast no longer changes what you pay.

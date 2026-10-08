@@ -39,25 +39,38 @@ the most widely used version"), `creature_after_<action>` (react; it carries the
 - **Stacking.** Every edited number carries its read-only base beside it (`base_damage`, `base_experience`, ...), so a
   multiplier applies to the base and stacking stays predictable.
 
-## Declared attacks (HB-0405)
+## Declared attacks (HB-0405, reworked HB-0413 2026-10-08)
 
 A creature's attacks are data, not a hook answer. An entity or behavior script may declare them:
 
 ```cpp
-scripts::attack_list attacks() const; // up to attack_list::capacity (4) attack_option entries
+scripts::attack_list attacks() const; // up to attack_list::capacity (6) attack_option entries
 ```
 
-An `attack_option` is `{kind (swing | spell), spell_id, reach {min_tiles, max_tiles}, critical, cast_with_swing,
-cooldown_ms}`. The active entity script's declaration wins, else the first active behavior script's; modifiers never
-declare. With none, the creature has one swing out to its template's attack reach. The framework then:
+An `attack_option` is `{kind (swing | spell), spell_id, reach {min_tiles, max_tiles}, critical, critical_bonus,
+cast_with_swing, cooldown_ms, chance_percent, aim (at_target | exactly | up_to), aim_past_tiles}`. The active entity
+script's declaration wins, else the first active behavior script's; modifiers never declare. With none, the creature has
+one swing out to its template's attack reach. Reaches are soft limits the script chooses: the framework keeps a swing's
+band to 1..`spell_view_range_tiles` (13) and a spell's band to that spell's `cast_range_tiles`, the rule a player's cast
+uses. A creature's `sight_range` governs only acquiring a target (the nearest-prey search); once it has a target, sight
+limits nothing (user, 2026-10-08: "Aggro range is specifically for looking for enemies"). The framework then:
 
-- **picks** the first declared attack it can use now (a swing always; a spell when `script_world::can_cast` says so -
-  mana and its cooldown) whose reach, clamped to 1..its sight, holds the gap;
-- **chases** until it stands at the farthest reach among the attacks it can use now (no mana: the swing's reach);
-- **asks** `creature_before_attack`, handing it the picked attack to edit or cancel;
-- **acts**: a swing (`critical` lands as attack_type 2 with the flat bonus), a plain cast, or a cast carried by a swing
-  (`cast_with_swing`: the swing's motion with no blow, then the spell). `cooldown_ms` is the framework-held cast
-  cooldown per creature and spell.
+- **picks** by the cast-first rule among the attacks it can use now (a swing always; a spell when
+  `script_world::can_cast` says so - mana and cooldown) whose band holds the gap. One roll over 0..99 walks the usable
+  spells in order, each taking `chance_percent` of all attacks (default 100). A roll past them picks one of the swings
+  holding the gap, evenly. If a spell held the gap but the roll missed and no swing holds it, the creature spends the
+  beat and **closes in**: its chase targets its farthest swing reach until an attack is picked;
+- **chases** until it stands at the farthest reach among the attacks it can use now (swings only while closing in), and
+  never drops its target for being past its sight - only past the leash, which is at least that reach;
+- **asks** `creature_before_attack`, handing it the pick to edit or cancel;
+- **acts**: a swing (`critical` lands as attack_type 2, adding the flat critical bonus only when `critical_bonus` is
+  true), a plain cast, or a cast carried by a swing (`cast_with_swing`: the swing's motion with no blow, then the spell).
+  A spell's aim is the target's tile, or `aim_past_tiles` past it on the line caster -> target (`exactly`) or a random
+  0..N past (`up_to`), kept to the map and the cast range. `cooldown_ms` is the framework-held cast cooldown per creature
+  and spell.
+
+Entity scripts compose the physical-attack and spellcasting modules (`scripts/entity/attack_modules/`,
+`combat_script.h`); the physical module's `critical_adds_bonus_damage` flag defaults to false.
 
 ## 1. Creature (21). Heard by the creature's own scripts.
 

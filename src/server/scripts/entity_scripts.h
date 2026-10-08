@@ -5,6 +5,29 @@
 #include "server/scripts/entity/guard/entity_guard_elvine.h"
 #include "server/scripts/entity/guard/entity_guard_neutral.h"
 #include "server/scripts/entity/hellhound/entity_hellhound.h"
+#include "server/scripts/entity/roster/entity_beholder.h"
+#include "server/scripts/entity/roster/entity_centaurus.h"
+#include "server/scripts/entity/roster/entity_demon.h"
+#include "server/scripts/entity/roster/entity_dragon.h"
+#include "server/scripts/entity/roster/entity_ettin.h"
+#include "server/scripts/entity/roster/entity_fire_wyvern.h"
+#include "server/scripts/entity/roster/entity_frost.h"
+#include "server/scripts/entity/roster/entity_gargoyle.h"
+#include "server/scripts/entity/roster/entity_giant_frog.h"
+#include "server/scripts/entity/roster/entity_giant_lizard.h"
+#include "server/scripts/entity/roster/entity_hellclaw.h"
+#include "server/scripts/entity/roster/entity_liche.h"
+#include "server/scripts/entity/roster/entity_master_mage_orc.h"
+#include "server/scripts/entity/roster/entity_minotaur.h"
+#include "server/scripts/entity/roster/entity_nizie.h"
+#include "server/scripts/entity/roster/entity_ogre.h"
+#include "server/scripts/entity/roster/entity_orc_mage.h"
+#include "server/scripts/entity/roster/entity_skeleton.h"
+#include "server/scripts/entity/roster/entity_stalker.h"
+#include "server/scripts/entity/roster/entity_tentocle.h"
+#include "server/scripts/entity/roster/entity_tigerworm.h"
+#include "server/scripts/entity/roster/entity_unicorn.h"
+#include "server/scripts/entity/roster/entity_wyvern.h"
 #include "server/scripts/script_binding.h"
 #include "server/scripts/script_registry.h"
 #include "server/scripts/script_types.h"
@@ -23,11 +46,34 @@ namespace hb::server::scripts
 	enum class entity_script_id : std::uint16_t
 	{
 		none = 0,
-		guard_aresden = 1, // HB-0401: always critical within its reach, Lightning beyond
+		guard_aresden = 1, // HB-0401: a critical within its reach, Lightning at 50%
 		guard_elvine = 2,
 		guard_neutral = 3,
-		cyclops = 4,   // HB-0410: a critical within 3 tiles, Lightning out to 6
+		cyclops = 4,   // HB-0410: a critical within 3 tiles, Lightning out to 6 at 50%
 		hellhound = 5, // HB-0410: a critical within 2 tiles, Lightning out to 6
+		skeleton = 6, // HB-0413: creature 11
+		orc_mage = 7, // HB-0413: creature 12
+		giant_frog = 8, // HB-0413: creature 16
+		beholder = 9, // HB-0413: creature 21
+		tentocle = 10, // HB-0413: creature 26
+		ogre = 11, // HB-0413: creature 23
+		stalker = 12, // HB-0413: creature 30
+		ettin = 13, // HB-0413: creature 36
+		gargoyle = 14, // HB-0413: creature 39
+		centaurus = 15, // HB-0413: creature 40
+		minotaur = 16, // HB-0413: creature 43
+		frost = 17, // HB-0413: creature 33
+		liche = 18, // HB-0413: creature 29
+		unicorn = 19, // HB-0413: creature 38
+		master_mage_orc = 20, // HB-0413: creature 42
+		demon = 21, // HB-0413: creature 37
+		nizie = 22, // HB-0413: creature 44
+		dragon = 23, // HB-0413: creature 35
+		giant_lizard = 24, // HB-0413: creature 41
+		hellclaw = 25, // HB-0413: creature 45
+		tigerworm = 26, // HB-0413: creature 46
+		wyvern = 27, // HB-0413: creature 47
+		fire_wyvern = 28, // HB-0413: creature 100
 #ifdef DEF_CLAUDE_TESTING
 		// The self-test's probe scripts (probe_scripts.h), registered by the self-tests alone.
 		probe_first = probe_script_id_first,
@@ -49,6 +95,29 @@ namespace hb::server::scripts
 		registry.add<entity_guard_neutral>(entity_script_id::guard_neutral);
 		registry.add<entity_cyclops>(entity_script_id::cyclops);
 		registry.add<entity_hellhound>(entity_script_id::hellhound);
+		registry.add<entity_skeleton>(entity_script_id::skeleton);
+		registry.add<entity_orc_mage>(entity_script_id::orc_mage);
+		registry.add<entity_giant_frog>(entity_script_id::giant_frog);
+		registry.add<entity_beholder>(entity_script_id::beholder);
+		registry.add<entity_tentocle>(entity_script_id::tentocle);
+		registry.add<entity_ogre>(entity_script_id::ogre);
+		registry.add<entity_stalker>(entity_script_id::stalker);
+		registry.add<entity_ettin>(entity_script_id::ettin);
+		registry.add<entity_gargoyle>(entity_script_id::gargoyle);
+		registry.add<entity_centaurus>(entity_script_id::centaurus);
+		registry.add<entity_minotaur>(entity_script_id::minotaur);
+		registry.add<entity_frost>(entity_script_id::frost);
+		registry.add<entity_liche>(entity_script_id::liche);
+		registry.add<entity_unicorn>(entity_script_id::unicorn);
+		registry.add<entity_master_mage_orc>(entity_script_id::master_mage_orc);
+		registry.add<entity_demon>(entity_script_id::demon);
+		registry.add<entity_nizie>(entity_script_id::nizie);
+		registry.add<entity_dragon>(entity_script_id::dragon);
+		registry.add<entity_giant_lizard>(entity_script_id::giant_lizard);
+		registry.add<entity_hellclaw>(entity_script_id::hellclaw);
+		registry.add<entity_tigerworm>(entity_script_id::tigerworm);
+		registry.add<entity_wyvern>(entity_script_id::wyvern);
+		registry.add<entity_fire_wyvern>(entity_script_id::fire_wyvern);
 	}
 
 } // namespace hb::server::scripts

@@ -595,6 +595,8 @@ namespace hb::server
 		m_roll.seed((high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 		const std::uint64_t mana_high_word = entropy();
 		m_mana_roll.seed((mana_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t attack_high_word = entropy();
+		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
 		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).

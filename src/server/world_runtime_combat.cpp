@@ -1053,16 +1053,21 @@ namespace hb::server
 		return action_beat_seconds(attack_delay_ms, variance_ms, min_rest_seconds, tick_ms) * speed_scale;
 	}
 
-	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
+	void world_runtime::charge_attack_cadence(npc& subject, double now)
 	{
-		namespace game = hb::shared::game;
-
 		// Cadence: a slowing status stretches it exactly as it stretches a player's floors.
 		const int variance_ms = m_roll.range(0, m_creature_tuning.attack_variance_ms);
 		subject.next_attack_time =
 			now + creature_swing_rest_seconds(subject.attack_delay_ms + subject.action_jitter_ms, variance_ms,
 			                                  m_creature_tuning.attack_min_seconds, action_tick_ms_of(subject),
 			                                  gates_of(subject.statuses).speed_scale);
+	}
+
+	void world_runtime::begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now)
+	{
+		namespace game = hb::shared::game;
+
+		charge_attack_cadence(subject, now);
 		// One action per beat (HB-0394): the swing's beat holds the next step back too.
 		if (subject.move_delay_ms > 0)
 		{
@@ -1086,12 +1091,14 @@ namespace hb::server
 		                              m_creature_tuning.damage_factor);
 	}
 
-	int world_runtime::creature_outgoing_damage(const npc& subject, int target_defense, std::uint8_t attack_type)
+	int world_runtime::creature_outgoing_damage(const npc& subject, int target_defense, std::uint8_t attack_type,
+	                                            bool adds_critical_bonus)
 	{
 		namespace game = hb::shared::game;
 		// The template roll plus a critical's flat bonus (added unscaled, as a player's critical adds it), scaled like
 		// every melee site ({melee, physical}), then the victim's armour.
-		const int critical_bonus = attack_type == attack_type_critical ? m_combat.critical_flat_bonus : 0;
+		const int critical_bonus =
+			attack_type == attack_type_critical && adds_critical_bonus ? m_combat.critical_flat_bonus : 0;
 		return mitigated_damage(
 			scale_damage_output(roll_creature_damage(subject) + critical_bonus,
 			                    catalog_damage_output_scale(m_spells, subject.statuses, game::melee_pass_aspects())),
@@ -1286,7 +1293,8 @@ namespace hb::server
 		return event;
 	}
 
-	void world_runtime::creature_attack(npc& subject, client_session& target, double now, std::uint8_t attack_type)
+	void world_runtime::creature_attack(npc& subject, client_session& target, double now, std::uint8_t attack_type,
+	                                    bool adds_critical_bonus)
 	{
 		// A target still loading the map is not swung at (HB-0151): no blow, no armour wear; the next decision
 		// drops it.
@@ -1297,7 +1305,7 @@ namespace hb::server
 		// charge the cadence and turn to face: identical whether the victim is a player or another creature
 		begin_creature_swing(subject, target.entity, now);
 
-		const int damage = creature_outgoing_damage(subject, player_defense(target), attack_type);
+		const int damage = creature_outgoing_damage(subject, player_defense(target), attack_type, adds_critical_bonus);
 		apply_armor_wear(target); // outside the health path, as in handle_attack
 
 		// creature_on_attack runs in the funnel (HB-0405), as for every other delivery
@@ -1305,27 +1313,28 @@ namespace hb::server
 		apply_health_delta(target, -damage, struck_by(subject), &event, now, damage_delivery::melee);
 	}
 
-	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now, std::uint8_t attack_type)
+	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now, std::uint8_t attack_type,
+	                                             bool adds_critical_bonus)
 	{
 		// same attack cadence and facing as a strike against a player (begin_creature_swing)
 		begin_creature_swing(subject, victim.entity, now);
 
-		const int damage = creature_outgoing_damage(subject, creature_defense(victim), attack_type);
+		const int damage = creature_outgoing_damage(subject, creature_defense(victim), attack_type, adds_critical_bonus);
 		const hb::shared::net::attack_event event = creature_swing_event(subject, victim.entity.id(), attack_type);
 		// the victim retaliates in there
 		apply_health_delta(victim, -damage, struck_by(subject), &event, now, damage_delivery::melee);
 	}
 
 	void world_runtime::creature_strike(npc& subject, const creature_victim& victim, double now,
-	                                    std::uint8_t attack_type)
+	                                    std::uint8_t attack_type, bool adds_critical_bonus)
 	{
 		if (victim.player != nullptr)
 		{
-			creature_attack(subject, *victim.player, now, attack_type);
+			creature_attack(subject, *victim.player, now, attack_type, adds_critical_bonus);
 		}
 		else if (victim.creature != nullptr)
 		{
-			creature_attack_creature(subject, *victim.creature, now, attack_type);
+			creature_attack_creature(subject, *victim.creature, now, attack_type, adds_critical_bonus);
 		}
 	}
 

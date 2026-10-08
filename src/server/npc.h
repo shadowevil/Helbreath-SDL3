@@ -227,6 +227,9 @@ namespace hb::server
 			double ready_at_seconds = 0.0;
 		};
 		std::vector<cast_cooldown> cast_cooldowns; // empty unless a chosen cast carried a cooldown
+		// HB-0413: its last cast roll missed with no swing holding the gap, so its chase closes to its swings' reach
+		// until an attack is picked. Memory only.
+		bool closing_in = false;
 
 		// Timed states (a freeze, a poison). Server-only, never persisted - a respawned creature comes back
 		// clean, and empty in the common case keeps the status sweep free.

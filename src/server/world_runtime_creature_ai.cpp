@@ -5,9 +5,11 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <initializer_list>
 #include <optional>
@@ -58,6 +60,7 @@ namespace hb::server
 		subject.chase_best_gap = npc::chase_gap_unmeasured; // the give-up clock starts at its first decision
 		subject.chase_progress_time = 0.0;
 		subject.chase_path_reaches = true; // no search has said otherwise yet
+		subject.closing_in = false;
 	}
 
 	void world_runtime::switch_target(npc& subject, std::uint32_t target_id)
@@ -554,7 +557,13 @@ namespace hb::server
 		// (HB-0272, HB-0273) - or, for a pet, the pet and its target from the summoner.
 		const chase_leash chase = leash_of(subject, owner);
 		const bool leashed_to_owner = chase.to_owner;
-		const int leash = chase.tiles;
+		// Sight only governs acquiring a target (HB-0413): a target within its farthest declared reach is never beyond
+		// the leash, whatever the leash says.
+		int leash = chase.tiles;
+		if (subject.state == npc::ai_state::chase && !leashed_to_owner && leash != creature_template::chase_unlimited)
+		{
+			leash = std::max(leash, reach_of(subject));
+		}
 		const game::tile_coord chase_anchor = chase.anchor;
 
 		// While chasing, drop a target that is gone or concealed from us, and break off when we strayed too far.
@@ -681,7 +690,7 @@ namespace hb::server
 		if (subject.state == npc::ai_state::chase && target_valid)
 		{
 			range = game::chebyshev_distance(here.x, here.y, target_x, target_y);
-			stop_at_tiles = reach_of(subject);
+			stop_at_tiles = reach_of(subject, subject.closing_in);
 			stop_at_tiles = scripted_stop_at(subject, range, stop_at_tiles, chase_cancelled, now);
 		}
 		if (subject.state == npc::ai_state::chase && target_valid && !chase_cancelled)
@@ -1092,7 +1101,7 @@ namespace hb::server
 				                                           .stop_at_tiles = stop_at,
 				                                           .cancel = cancel};
 			}));
-		const scripts::reach_band clamped = clamped_reach(subject, {.max_tiles = stop_at});
+		const scripts::reach_band clamped = clamped_reach({.max_tiles = stop_at});
 		if (clamped.max_tiles != stop_at)
 		{
 			m_scripts.count_refused_answer(scripts::hook_id::creature_before_chase);
@@ -1139,36 +1148,117 @@ namespace hb::server
 		return attack.kind == scripts::attack_kind::swing || m_script_bridge.can_cast(subject.entity.id(), attack.spell_id);
 	}
 
-	scripts::reach_band world_runtime::clamped_reach(const npc& subject, scripts::reach_band reach)
+	scripts::reach_band world_runtime::clamped_reach(scripts::reach_band reach)
 	{
-		const int floor = scripts::reach_band::adjacent_tiles;
-		const int ceiling = std::max({floor, subject.aggro_radius, subject.attack_radius});
+		constexpr int floor = scripts::reach_band::adjacent_tiles;
+		constexpr int ceiling = hb::shared::game::spell_view_range_tiles;
 		const int max_tiles = std::clamp(reach.max_tiles, floor, ceiling);
 		return {.min_tiles = std::clamp(reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
 	}
 
-	const scripts::attack_option* world_runtime::pick_attack(const npc& subject, const scripts::attack_list& attacks,
-	                                                         int gap) const
+	scripts::reach_band world_runtime::attack_band(const scripts::attack_option& attack) const
 	{
-		for (const scripts::attack_option& attack : attacks.options())
+		if (attack.kind == scripts::attack_kind::swing)
 		{
-			if (clamped_reach(subject, attack.reach).holds(gap) && attack_usable(subject, attack))
-			{
-				return &attack;
-			}
+			return clamped_reach(attack.reach);
 		}
-		return nullptr;
+		const spell_definition* spell = m_spells.definition_of(attack.spell_id);
+		const int floor = scripts::reach_band::adjacent_tiles;
+		const int ceiling = spell != nullptr ? spell->cast_range_tiles : hb::shared::game::spell_view_range_tiles;
+		const int max_tiles = std::clamp(attack.reach.max_tiles, floor, std::max(floor, ceiling));
+		return {.min_tiles = std::clamp(attack.reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
 	}
 
-	int world_runtime::reach_of(const npc& subject)
+	world_runtime::attack_pick world_runtime::pick_attack(const npc& subject, const scripts::attack_list& attacks,
+	                                                      int gap)
+	{
+		constexpr int roll_low = 0;
+		constexpr int roll_high = scripts::attack_option::certain_percent - 1;
+		std::array<const scripts::attack_option*, scripts::attack_list::capacity> spells{};
+		std::array<const scripts::attack_option*, scripts::attack_list::capacity> swings{};
+		std::size_t spell_count = 0;
+		std::size_t swing_count = 0;
+		for (const scripts::attack_option& attack : attacks.options())
+		{
+			if (!attack_band(attack).holds(gap) || !attack_usable(subject, attack))
+			{
+				continue;
+			}
+			if (attack.kind == scripts::attack_kind::spell)
+			{
+				spells[spell_count++] = &attack;
+			}
+			else
+			{
+				swings[swing_count++] = &attack;
+			}
+		}
+		int roll = m_attack_roll.range(roll_low, roll_high);
+#ifdef DEF_CLAUDE_TESTING
+		roll = m_forced_attack_roll.value_or(roll);
+#endif
+		int share_end = 0;
+		for (std::size_t index = 0; index < spell_count; ++index)
+		{
+			share_end += spells[index]->chance_percent;
+			if (roll < share_end)
+			{
+				return {.attack = spells[index]};
+			}
+		}
+		if (swing_count == 0)
+		{
+			return {.cast_missed = spell_count > 0};
+		}
+		return {.attack = swings[static_cast<std::size_t>(m_attack_roll.range(0, static_cast<int>(swing_count) - 1))]};
+	}
+
+	hb::shared::game::tile_coord world_runtime::tile_past(hb::shared::game::tile_coord caster,
+	                                                      hb::shared::game::tile_coord target, int tiles_past)
+	{
+		const int dx = target.x - caster.x;
+		const int dy = target.y - caster.y;
+		const int major = std::max(std::abs(dx), std::abs(dy));
+		if (major == 0 || tiles_past <= 0)
+		{
+			return target;
+		}
+		const double scale = static_cast<double>(tiles_past) / static_cast<double>(major);
+		return {target.x + static_cast<int>(std::lround(dx * scale)), target.y + static_cast<int>(std::lround(dy * scale))};
+	}
+
+	hb::shared::game::tile_coord world_runtime::spell_aim_tile(const npc& subject, const spell_definition& spell,
+	                                                           const scripts::attack_option& attack,
+	                                                           hb::shared::game::tile_coord victim_tile)
+	{
+		int tiles_past = 0;
+		if (attack.aim == scripts::aim_past_mode::exactly)
+		{
+			tiles_past = attack.aim_past_tiles;
+		}
+		else if (attack.aim == scripts::aim_past_mode::up_to)
+		{
+			tiles_past = m_attack_roll.range(0, attack.aim_past_tiles);
+		}
+		const hb::shared::game::tile_coord caster{subject.entity.tile_x(), subject.entity.tile_y()};
+		const hb::shared::game::tile_coord aim = tile_past(caster, victim_tile, tiles_past);
+		const auto map = m_map_data_by_id.find(subject.map_id);
+		const bool on_map = map == m_map_data_by_id.end() || map->second->in_bounds(aim.x, aim.y);
+		const bool in_range = hb::shared::game::chebyshev_distance(caster.x, caster.y, aim.x, aim.y) <=
+		                      spell.cast_range_tiles;
+		return on_map && in_range ? aim : victim_tile;
+	}
+
+	int world_runtime::reach_of(const npc& subject, bool swings_only)
 	{
 		int farthest = 0;
 		const scripts::attack_list attacks = attacks_of(subject); // held: its options() view dies with a temporary
 		for (const scripts::attack_option& attack : attacks.options())
 		{
-			if (attack_usable(subject, attack))
+			const bool counted = !swings_only || attack.kind == scripts::attack_kind::swing;
+			if (counted && attack_usable(subject, attack))
 			{
-				farthest = std::max(farthest, clamped_reach(subject, attack.reach).max_tiles);
+				farthest = std::max(farthest, attack_band(attack).max_tiles);
 			}
 		}
 		return std::max(farthest, scripts::reach_band::adjacent_tiles);
@@ -1186,12 +1276,17 @@ namespace hb::server
 		const int gap = hb::shared::game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(),
 		                                                     victim.tile.x, victim.tile.y);
 		const scripts::attack_list attacks = attacks_of(subject);
-		const scripts::attack_option* picked = pick_attack(subject, attacks, gap);
-		if (picked == nullptr)
+		const attack_pick picked = pick_attack(subject, attacks, gap);
+		subject.closing_in = picked.cast_missed;
+		if (picked.attack == nullptr)
 		{
+			if (picked.cast_missed)
+			{
+				charge_attack_cadence(subject, now); // the beat is spent; the chase now closes to its swings
+			}
 			return;
 		}
-		scripts::attack_option attack = *picked;
+		scripts::attack_option attack = *picked.attack;
 		bool cancel = false;
 		static_cast<void>(fire_hook<scripts::hook_creature_before_attack>(
 			subject, now,
@@ -1216,7 +1311,7 @@ namespace hb::server
 		if (attack.kind == scripts::attack_kind::spell)
 		{
 			const std::optional<scripts::cast_refusal> refused =
-				cast_chosen_spell(subject, attack.spell_id, victim, attack.cast_with_swing, now);
+				cast_chosen_spell(subject, attack, victim, now);
 			settle_cast_cooldown(subject, attack.spell_id, refused, attack.cooldown_ms, now);
 			if (!refused.has_value())
 			{
@@ -1233,7 +1328,7 @@ namespace hb::server
 			                                   [&](const scripts::attack_option& option)
 			                                   {
 				                                   return option.kind == scripts::attack_kind::swing &&
-				                                          clamped_reach(subject, option.reach).holds(gap);
+				                                          attack_band(option).holds(gap);
 			                                   });
 			if (fallback == options.end())
 			{
@@ -1241,7 +1336,7 @@ namespace hb::server
 			}
 			swing = &*fallback;
 		}
-		const scripts::reach_band reach = clamped_reach(subject, swing->reach);
+		const scripts::reach_band reach = attack_band(*swing);
 		const bool clamped = reach.max_tiles != swing->reach.max_tiles || reach.min_tiles != swing->reach.min_tiles;
 		if (clamped || !reach.holds(gap))
 		{
@@ -1249,15 +1344,16 @@ namespace hb::server
 		}
 		if (reach.holds(gap))
 		{
-			creature_strike(subject, victim, now, swing->critical ? attack_type_critical : attack_type_basic);
+			creature_strike(subject, victim, now, swing->critical ? attack_type_critical : attack_type_basic,
+			                swing->critical_bonus);
 		}
 	}
 
-	std::optional<scripts::cast_refusal> world_runtime::cast_chosen_spell(npc& subject, std::int32_t spell_id,
-	                                                                      const creature_victim& victim,
-	                                                                      bool as_swing, double now)
+	std::optional<scripts::cast_refusal> world_runtime::cast_chosen_spell(npc& subject,
+	                                                                      const scripts::attack_option& attack,
+	                                                                      const creature_victim& victim, double now)
 	{
-		const spell_definition* spell = m_spells.definition_of(spell_id);
+		const spell_definition* spell = m_spells.definition_of(attack.spell_id);
 		if (spell == nullptr)
 		{
 			return scripts::cast_refusal::unknown_spell;
@@ -1266,8 +1362,9 @@ namespace hb::server
 		const hb::shared::game::entity& mark = victim.player != nullptr
 		                                           ? static_cast<const hb::shared::game::entity&>(victim.player->entity)
 		                                           : victim.creature->entity;
-		return try_creature_cast(subject, *spell, victim.tile.x, victim.tile.y, cast_target_rule::faction, now,
-		                         creature_cast_swing{.mark = &mark, .shown = as_swing});
+		const hb::shared::game::tile_coord aim = spell_aim_tile(subject, *spell, attack, victim.tile);
+		return try_creature_cast(subject, *spell, aim.x, aim.y, cast_target_rule::faction, now,
+		                         creature_cast_swing{.mark = &mark, .shown = attack.cast_with_swing});
 	}
 
 	void world_runtime::refuse_creature_cast(npc& subject, std::int32_t spell_id, scripts::cast_refusal reason,

@@ -1899,13 +1899,35 @@ namespace hb::server
 		[[nodiscard]] scripts::attack_list attacks_of(const npc& subject);
 		// A swing always; a spell when script_world::can_cast says so (mana and its cooldown).
 		[[nodiscard]] bool attack_usable(const npc& subject, const scripts::attack_option& attack) const;
-		// A reach clamped to 1..its sight (or its template's attack reach, if farther). Pure.
-		[[nodiscard]] static scripts::reach_band clamped_reach(const npc& subject, scripts::reach_band reach);
-		// The first attack it can use now whose reach holds `gap`, or nullptr.
-		[[nodiscard]] const scripts::attack_option* pick_attack(const npc& subject, const scripts::attack_list& attacks,
-		                                                        int gap) const;
-		// How near its chase closes: the farthest reach of the attacks it can use now.
-		[[nodiscard]] int reach_of(const npc& subject);
+		// A reach kept to 1..spell_view_range_tiles, the framework's one ceiling (HB-0413): sight only governs
+		// acquiring a target, so a declared reach is never cut to it. Pure.
+		[[nodiscard]] static scripts::reach_band clamped_reach(scripts::reach_band reach);
+		// An attack's band as the framework uses it: a swing's reach clamped as above; a spell's band is a soft limit
+		// kept to the spell's own cast range, the rule a player's cast is held to (spell_definition::cast_range_tiles,
+		// floored at spell_view_range_tiles at load).
+		[[nodiscard]] scripts::reach_band attack_band(const scripts::attack_option& attack) const;
+		// THE CAST-FIRST PICK (HB-0413): among the attacks it can use now whose band holds `gap`, one roll over 0..99
+		// walks the spells in order by their chance_percent (each its share of all attacks); a roll past them picks one
+		// of the swings holding the gap evenly. No attack when the roll misses the spells and no swing holds the gap;
+		// `cast_missed` then says a spell did hold it (the creature closes in), as opposed to nothing in reach.
+		struct attack_pick
+		{
+			const scripts::attack_option* attack = nullptr;
+			bool cast_missed = false;
+		};
+		[[nodiscard]] attack_pick pick_attack(const npc& subject, const scripts::attack_list& attacks, int gap);
+		// The tile a spell lands on: `tiles_past` tiles beyond `target` on the line caster -> target (the major axis
+		// steps one tile at a time), or `target` itself when they share a tile or tiles_past is 0. Pure.
+		[[nodiscard]] static hb::shared::game::tile_coord tile_past(hb::shared::game::tile_coord caster,
+		                                                            hb::shared::game::tile_coord target, int tiles_past);
+		// Where this attack's spell is aimed at `victim_tile`: the aim_past rule applied, then kept to the map and the
+		// spell's cast range (else the victim's own tile).
+		[[nodiscard]] hb::shared::game::tile_coord spell_aim_tile(const npc& subject, const spell_definition& spell,
+		                                                          const scripts::attack_option& attack,
+		                                                          hb::shared::game::tile_coord victim_tile);
+		// How near its chase closes: the farthest reach of the attacks it can use now (`swings_only`: of its swings,
+		// for a creature whose cast roll just missed with no swing in reach).
+		[[nodiscard]] int reach_of(const npc& subject, bool swings_only = false);
 		// The gate itself, when the cadence allows: both settled, an attack it can use holds the gap, then
 		// creature_before_attack, then the act.
 		void run_attack_gate(npc& subject, double now);
@@ -1919,9 +1941,9 @@ namespace hb::server
 		[[nodiscard]] static bool keeps_the_peace(const creature_template& tmpl);
 		// A spell a script chose, at the victim's tile under the faction rule: nullopt when it was cast (the cadence
 		// charged and the creature turned to face it), else why not. as_swing: the cast rides a shown swing.
-		[[nodiscard]] std::optional<scripts::cast_refusal> cast_chosen_spell(npc& subject, std::int32_t spell_id,
-		                                                                     const creature_victim& victim, bool as_swing,
-		                                                                     double now);
+		[[nodiscard]] std::optional<scripts::cast_refusal> cast_chosen_spell(npc& subject,
+		                                                                     const scripts::attack_option& attack,
+		                                                                     const creature_victim& victim, double now);
 		// creature_cast_refused, counted as a refused answer of the hook that chose the spell.
 		void refuse_creature_cast(npc& subject, std::int32_t spell_id, scripts::cast_refusal reason,
 		                          scripts::hook_id chosen_by, double now);
@@ -2095,6 +2117,9 @@ namespace hb::server
 		// The opening of every creature swing: charge the (status-stretched) ATime cadence and face the victim.
 		// Takes the shared entity, so both strikes share one attack rate.
 		void begin_creature_swing(npc& subject, const hb::shared::game::entity& victim, double now);
+		// The cadence alone (HB-0413): the next attack is a status-stretched ATime away. A swing charges it through
+		// begin_creature_swing; a cast roll that missed with nothing to swing charges it here and then walks.
+		void charge_attack_cadence(npc& subject, double now);
 		// The rest before a creature's next strike: attack_delay_ms less the variance rolled (0 to
 		// creatures.attack_variance_ms), floored at min_rest_seconds, then stretched by a slowing status. 1999's
 		// NpcProcess timing.
@@ -2148,8 +2173,10 @@ namespace hb::server
 		[[nodiscard]] int roll_creature_damage(const npc& subject);
 		// THE one blow a creature deals, whoever takes it (HB-0395): its roll plus a critical's flat bonus (HB-0401, as
 		// a player's critical adds it), its output scale on {melee, physical}, then the victim's `target_defense`.
+		// `adds_critical_bonus` false: a critical's look and reach, with a normal blow (HB-0413).
 		[[nodiscard]] int creature_outgoing_damage(const npc& subject, int target_defense,
-		                                           std::uint8_t attack_type = attack_type_basic);
+		                                           std::uint8_t attack_type = attack_type_basic,
+		                                           bool adds_critical_bonus = true);
 		// A creature's defense as a blow meets it: its rolled defense plus any status bonus, never below 0.
 		[[nodiscard]] int creature_defense(const npc& subject) const;
 		// The motion of a creature's swing at `target_id`, before the funnel stamps its number.
@@ -2161,14 +2188,14 @@ namespace hb::server
 		// A creature strikes its player target in reach: cadence, facing, damage, wear, then apply_health_delta. The
 		// attack type is basic, or critical when a script asked for one (HB-0401).
 		void creature_attack(npc& subject, client_session& target, double now,
-		                     std::uint8_t attack_type = attack_type_basic);
+		                     std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
 		// A creature strikes another creature (a guard on a monster): cadence, facing, damage minus defense, then
 		// apply_health_delta, which also lets the victim retaliate.
 		void creature_attack_creature(npc& subject, npc& victim, double now,
-		                              std::uint8_t attack_type = attack_type_basic);
+		                              std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
 		// A creature strikes whichever kind its gate resolved.
 		void creature_strike(npc& subject, const creature_victim& victim, double now,
-		                     std::uint8_t attack_type = attack_type_basic);
+		                     std::uint8_t attack_type = attack_type_basic, bool adds_critical_bonus = true);
 		// Sends an attack_event to everyone who knows the attacker or the target, plus those two: a union of
 		// streamed sets, not geometry, which could name an entity the observer never saw.
 		void broadcast_attack(const hb::shared::net::attack_event& event);
@@ -3111,13 +3138,13 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_script_hooks_inert_and_gaps(hb::shared::db::database& world,
 		                                                                map_service& maps);
 		// --- HB-0401 / HB-0405: declared attacks and the guards (world_runtime_self_test_guards.cpp) ---
-		// Declared attacks pick by the gap (first usable whose reach holds it), the chase stops at the farthest usable
-		// reach, a critical lands as attack_type 2 with the flat bonus, a reach past the sight is clamped and counted,
+		// Declared attacks pick by the gap (the cast-first rule over those whose reach holds it), the chase stops at the
+		// farthest usable reach, a critical lands as attack_type 2 with the flat bonus, a reach past the sight is clamped and counted,
 		// and with no declaration the template's one swing stands.
 		[[nodiscard]] static bool self_test_declared_attacks(hb::shared::db::database& world, map_service& maps);
-		// The three guard types each linked to their entity script and the faction enforcer and nothing else; a
-		// critical at every gap 1-4; at 5-6 a spell swing (no blow) carrying Lightning; at 7, or without mana at 5, it
-		// closes in; a same-faction player who struck it takes its Lightning, a same-faction bystander's splash none.
+		// The three guard types each linked to their entity script and the faction enforcer and nothing else; with the
+		// cast roll forced a critical at every gap 1-4 and a spell swing (no blow) carrying Lightning at 1-6; at 7, or
+		// without mana at 5, it closes in; a same-faction player who struck it takes its Lightning, a same-faction bystander's splash none.
 		[[nodiscard]] static bool self_test_guard_scripts(hb::shared::db::database& world, map_service& maps);
 		// HB-0410: the cyclops (critical to 3 tiles) and the hellhound (to 2) each linked to their own entity script;
 		// their world data gives mana for Lightning; a critical within the reach, a spell swing carrying Lightning out
@@ -3127,6 +3154,14 @@ namespace hb::server
 		// gates can_cast until it ends; an out_of_range refusal starts or keeps it, any other refusal starts nothing;
 		// the cooldowns die with the creature.
 		[[nodiscard]] static bool self_test_creature_cast_cooldown(hb::shared::db::database& world, map_service& maps);
+		// --- HB-0413: the combat modules and the roster (world_runtime_self_test_roster.cpp) ---
+		// The cast-first pick (certain, forced and seeded rolls: ~50% and the 25/50 split), the physical module's
+		// bands and bonus flag, the spell module's aim past the target, the wyvern's adjacent basic swing.
+		[[nodiscard]] static bool self_test_combat_modules(hb::shared::db::database& world, map_service& maps);
+		// Every roster entity script bound to its creature with no fault, its boss flag and its declared attacks.
+		[[nodiscard]] static bool self_test_roster_scripts(hb::shared::db::database& world, map_service& maps);
+		// The unicorn: neutral until struck by a player or a creature, fights back, neutral again when that ends.
+		[[nodiscard]] static bool self_test_unicorn(hb::shared::db::database& world, map_service& maps);
 		// The neutral guard is player-proof by rule (verdict forbidden, a swing refused, the wire bit), and a traveler
 		// is never branded a criminal.
 		[[nodiscard]] static bool self_test_peace_rules(hb::shared::db::database& world, map_service& maps);
@@ -3933,6 +3968,12 @@ namespace hb::server
 		hb::shared::util::rng m_roll; // the one creature rng: stat rolls, spawn tiles, wander goals + stays
 		// Creature mana regen's own rolls (HB-0395), apart so they never move the sequence m_roll's seeds replay.
 		hb::shared::util::rng m_mana_roll;
+		// The attack pick's own rolls (HB-0413: the cast roll, the swing pick, a random aim), apart so they never move
+		// the sequence m_roll's seeds replay.
+		hb::shared::util::rng m_attack_roll;
+#ifdef DEF_CLAUDE_TESTING
+		std::optional<int> m_forced_attack_roll; // the self-tests' cast roll (0..99) in place of m_attack_roll's
+#endif
 
 		// --- network listeners + live entity populations ---
 		hb::shared::net::tcp_listener m_interserver_listener;

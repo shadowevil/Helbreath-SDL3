@@ -13245,7 +13245,7 @@ namespace hb::server
 		// THE REACH, pure: a creature's own swing holds its attack reach and nothing past it.
 		npc reach_probe;
 		reach_probe.attack_radius = melee_reach;
-		const scripts::reach_band own_swing = clamped_reach(reach_probe, {.max_tiles = reach_probe.attack_radius});
+		const scripts::reach_band own_swing = clamped_reach({.max_tiles = reach_probe.attack_radius});
 		check(own_swing.holds(melee_reach) && !own_swing.holds(beyond_reach),
 		      "attack gate: the swing holds within attack_radius and not past it");
 

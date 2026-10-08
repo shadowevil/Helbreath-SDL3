@@ -4,6 +4,7 @@
 
 #include "server/scripts/behavior_scripts.h"
 #include "server/scripts/entity_modifiers.h"
+#include "server/scripts/entity/attack_modules/roster_spells.h"
 #include "server/scripts/entity_scripts.h"
 #include "server/scripts/probe_scripts.h"
 #include "server/scripts/script_entry.h"
@@ -202,45 +203,71 @@ namespace hb::server::scripts
 		{
 			using guard_settings = guard_combat_settings;
 			using enforcer_settings = faction_enforcer_settings;
-			constexpr int read_pause_ms = 500;
-			constexpr int far_reach_tiles = 8; // past the default cast_max_tiles
+			constexpr int read_reach_tiles = 3;
+			constexpr int from_past_reach_tiles = 5; // past the guard's default critical reach
 			constexpr int no_such_faction = enforcer_settings::highest_faction + 1;
+			constexpr int aimed_past_tiles = 2;
 			constexpr std::size_t guard_keys = std::tuple_size_v<decltype(guard_settings::fields)>;
 
 			guard_settings partial{};
 			std::string fault;
 			const bool partial_read =
-				read_setting_fields(nlohmann::json{{"cast_pause_ms", read_pause_ms}}, partial, fault);
+				read_setting_fields(nlohmann::json{{"critical_reach_tiles", read_reach_tiles}}, partial, fault);
 			const nlohmann::ordered_json written = write_setting_fields(guard_settings{});
-			check(partial_read && partial.cast_pause_ms == read_pause_ms &&
-			          partial.critical_reach_tiles == guard_settings::defaults.critical_reach_tiles &&
-			          partial.ranged_spell_id == guard_settings::lightning.id &&
-			          partial.cast_max_tiles == guard_settings::defaults.cast_max_tiles && written.size() == guard_keys &&
-			          written.at("ranged_spell_id") == guard_settings::lightning.id,
+			check(partial_read && partial.critical_reach_tiles == read_reach_tiles &&
+			          !partial.critical_adds_bonus_damage && partial.spells.size() == 1 &&
+			          partial.spells.front().spell_id == roster_spells::lightning.id && written.size() == guard_keys &&
+			          written.at("critical_adds_bonus_damage") == false &&
+			          written.at("spells").front().at("chance_percent") == default_cast_chance_percent,
 			      "setting fields: a missing key keeps its struct default, and a write emits every field");
 
 			std::unique_ptr<script_entry> guard = bind_script<entity_guard_aresden>(entity_script_id::guard_aresden);
 			fault.clear();
 			const bool out_of_bounds = !guard->read_settings(
-				{{"critical_reach_tiles", guard_settings::max_critical_reach_tiles + 1}}, fault);
+				{{"critical_reach_tiles", physical_attack_settings::max_reach_tiles + 1}}, fault);
 			check(out_of_bounds && fault == std::format("'critical_reach_tiles' must be a whole number from {} to {}",
-			                                            guard_settings::min_reach_tiles,
-			                                            guard_settings::max_critical_reach_tiles),
+			                                            physical_attack_settings::no_swing,
+			                                            physical_attack_settings::max_reach_tiles),
 			      std::format("setting fields: a key out of bounds faults the file naming its bounds ({})", fault));
 			fault.clear();
-			const bool wrong_type = !guard->read_settings({{"cast_pause_ms", "soon"}}, fault);
-			check(wrong_type && fault.starts_with("'cast_pause_ms' must be a whole number from"),
-			      std::format("setting fields: a key of the wrong type faults the file ({})", fault));
+			const bool wrong_type = !guard->read_settings({{"critical_adds_bonus_damage", "yes"}}, fault);
+			check(wrong_type && fault == "'critical_adds_bonus_damage' must be true or false",
+			      std::format("setting fields: a flag that is no boolean faults the file ({})", fault));
 
 			fault.clear();
-			const bool crossed = !guard->read_settings({{"critical_reach_tiles", far_reach_tiles}}, fault);
-			check(crossed && fault == "'cast_max_tiles' must be greater than 'critical_reach_tiles'" &&
-			          guard->read_settings({{"critical_reach_tiles", far_reach_tiles},
-			                                {"cast_max_tiles", far_reach_tiles + 1}},
+			const bool crossed = !guard->read_settings({{"critical_from_tiles", from_past_reach_tiles}}, fault);
+			check(crossed && fault == "'critical_from_tiles' must not be greater than 'critical_reach_tiles'" &&
+			          guard->read_settings({{"critical_from_tiles", from_past_reach_tiles},
+			                                {"critical_reach_tiles", from_past_reach_tiles}},
 			                               fault),
-			      std::format("setting fields: the guard's check faults a cast reach inside its critical reach ({}), "
-			                  "and passes one beyond it",
+			      std::format("setting fields: the physical module's check faults a band that starts past its end ({}), "
+			                  "and passes one that does not",
 			                  fault));
+
+			// THE SPELL LIST: an entry reads key by key, an unknown key or an out-of-bounds one faults the file.
+			fault.clear();
+			const bool unknown_key = !guard->read_settings(
+				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::lightning.id}, {"power", 1}}})}}, fault);
+			const std::string unknown_fault = fault;
+			fault.clear();
+			const bool zero_chance = !guard->read_settings(
+				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::lightning.id}, {"chance_percent", 0}}})}},
+				fault);
+			const std::string chance_fault = fault;
+			fault.clear();
+			const bool aimed = guard->read_settings(
+				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::blizzard.id},
+			                                        {"to_tiles", 6},
+			                                        {"chance_percent", 25},
+			                                        {"aim_behind_tiles", aimed_past_tiles},
+			                                        {"aim_behind_random", true}}})}},
+				fault);
+			check(unknown_key && unknown_fault == "'spells' entry has an unknown key 'power'" && zero_chance &&
+			          chance_fault.starts_with("'spells' entry key 'chance_percent' must be a whole number from") && aimed,
+			      std::format("setting fields: the spell list faults an unknown key or a chance out of bounds, and reads "
+			                  "an aimed spell ({} / {})",
+			                  unknown_fault, chance_fault));
+			guard->reset_settings();
 
 			std::unique_ptr<script_entry> enforcer =
 				bind_script<behavior_faction_enforcer>(behavior_script_id::faction_enforcer);

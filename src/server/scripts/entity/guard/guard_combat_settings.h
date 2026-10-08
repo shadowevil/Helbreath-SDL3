@@ -1,19 +1,24 @@
 #pragma once
 
-#include "server/scripts/entity/critical_and_spell/critical_and_spell_combat.h"
+#include "server/scripts/entity/attack_modules/combat_script.h"
+#include "server/scripts/entity/attack_modules/roster_spells.h"
 
-// The three guards' shared settings file (HB-0401, user 2026-10-07): a critical swing within 4 tiles, Lightning "farther
-// than 4 tiles away up to 6", the cadence the attack delay (no cast pause).
+#include <array>
+
+// The three guards' shared settings file (HB-0401, user 2026-10-07; HB-0413): a critical swing within 4 tiles with no
+// bonus damage, and Lightning over the whole reach out to 6 at a 50% chance (user 2026-10-08: spell casts for all mobs
+// are a 50% chance at any point), the cadence the attack delay (no cast pause).
 
 namespace hb::server::scripts
 {
 
-	struct guard_combat_settings : critical_and_spell_settings
+	struct guard_combat_settings : combat_settings<physical_attack_settings, spellcasting_settings>
 	{
-		static constexpr critical_and_spell_defaults defaults = {
-			.critical_reach_tiles = 4, .ranged_spell_id = lightning.id, .cast_max_tiles = 6, .cast_pause_ms = 0};
+		static constexpr physical_attack_defaults physical = {.critical_reach_tiles = 4};
+		static constexpr std::array<spell_default, 1> spell_table = {
+			{{.spell = roster_spells::lightning, .to_tiles = 6, .chance_percent = default_cast_chance_percent}}};
 
-		guard_combat_settings() : critical_and_spell_settings(defaults) {}
+		guard_combat_settings() : combat_settings(physical, spell_table) {}
 	};
 
 } // namespace hb::server::scripts

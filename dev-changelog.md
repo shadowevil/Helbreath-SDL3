@@ -9,6 +9,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- World data migration `0026_creature_barlog_to_dragon` (release 0.2.0-alpha) renames creature 35 `barlog` to `dragon`, its enUS name moving from `creature.barlog.name` to `creature.dragon.name` = "Dragon" (HB-0413).
 - 56 templates stay at 0: town animals, dummies, crops, fixed NPCs, guards and crusade units, which 1999 never rolled for.
 - World data migration `0023_guard_neutral_name` (release 0.2.0-alpha) renames creature 58 from "Neutral Guard" to "Guard" (`localization` `creature.guard_neutral.name` / `enUS`), so the town guards read "Aresden Guard", "Elvine Guard" and "Guard" (HB-0401).
 
@@ -24,6 +25,9 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Physical-attack and spellcasting entity-script modules (`scripts/entity/attack_modules/`, `combat_script.h`), composable per creature (HB-0413): the physical one has critical and basic bands and a `critical_adds_bonus_damage` flag (default false: a critical's reach and look with a normal blow); the spell one a `spells` list with band, chance, aim-past-target (exactly / up to N tiles) and cooldown; a `flag` settings field type.
+- Cast-first attack pick: each usable spell takes its `chance_percent` of all attacks, a miss picks evenly among the swings holding the gap, and a miss with no swing in reach closes in to the swings' reach; `attack_option` gains `critical_bonus`, `chance_percent`, `aim`, `aim_past_tiles`, capacity 4 -> 6.
+- 23 roster entity scripts (ids 6-28: skeleton, orc_mage, giant_frog, beholder, tentocle, ogre, stalker, ettin, gargoyle, centaurus, minotaur, frost, liche, unicorn, master_mage_orc, demon, nizie, dragon, giant_lizard, hellclaw, tigerworm, wyvern, fire_wyvern), `boss_mode` on liche, demon, hellclaw, tigerworm, wyvern, fire_wyvern; the unicorn is neutral (never hunts, fights back against any attacker, neutral again after); self-tests `self_test_combat_modules`, `self_test_roster_scripts`, `self_test_unicorn`.
 - `summons.lifetime_minutes` (default 10, 1..1440, new summons only) sets how long every summon lasts, replacing the outcome row's `duration_ms` (HB-0412).
 - A summon is dismissed when its online summoner is on another map or past `summon_abandon_radius_tiles` (2 x `aoi_radius_tiles` = 40), swept once a second; `despawn_reason::summon_abandoned` (2) for `creature_before_despawn`; `seconds_per_minute` in `shared/util/units.h`; self-test `self_test_summon_lifecycle`.
 - `outcome_kind::teleport_to_aim` (16) and `spell_target::destination` (4) (HB-0411): a spell moves its caster to the aimed tile on the same map, in range, with no line of sight; the release gate refuses the own tile, an impassable tile or one held by a living body with `no_valid_target` (arm held), and re-asks at the resolve before the mana is paid.
@@ -73,6 +77,8 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- Guards, cyclops and hellhound use the modules: critical with no bonus damage and a 50% Lightning cast across 1..6.
+- A creature's sight governs only target acquisition: swing reaches are kept to 1..13, spell bands to the spell's own cast range (the player's rule), and a chase never drops a target within its farthest usable reach.
 - A summon that expires, is left behind, or whose summoner logs out or disconnects dies where it stands (`dismiss_summon` / `dismiss_summons_of`: laid dead, corpse lingers, reaped as `summon_expired` / `summon_abandoned` / `summon_owner_left` (3)) - not a kill: no death spell, experience, loot or kill hooks; `kill_creature` is now `creature_before_death` + `lay_creature_dead`.
 - `move_confirm`, `move_reject` and `server_time_response` overtake an open motion bundle.
 - Player spell mana cost is worked out once at arm and charged from that figure at resolve.
@@ -83,6 +89,7 @@
 - The status clear at world enter goes through `end_statuses` with a new `logout` reason.
 
 **Removed**
+- The combined `critical_and_spell_combat` base and its keys (`critical_reach_tiles`, `ranged_spell_id`, `cast_max_tiles`, `cast_pause_ms`).
 - `resend_summons_of`: a relog no longer keeps the summoner's pets.
 - `combat.spells.summon_default_lifetime_ms`, superseded by `summons.lifetime_minutes`.
 - `entity_moved` (0x0084), `entity_stopped` (0x008B) and `entity_facing_changed` (0x00B9) are no longer sent; the motion bundle carries them.

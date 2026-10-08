@@ -28,7 +28,8 @@
 // The framework reads a file onto a fresh my_settings{} (an absent key keeps its default, a present key out of
 // bounds faults the whole file, a key the table does not name is warned about and ignored), writes every field in
 // table order (an ordered_json document), and writes the default file from my_settings{}.
-// A new kind of field (a flag) is one more struct here with read() and write().
+// A new kind of field is one more struct with read() and write(): here a whole number, a list, a text and a flag; a
+// script may also declare its own (the spell list of spellcasting_module.h).
 
 namespace hb::server::scripts
 {
@@ -122,13 +123,41 @@ namespace hb::server::scripts
 		}
 	};
 
-	// The table's spellings: whole_number("key", &my_settings::member, low, high), the same for a list, and
-	// text("key", &my_settings::member, max_length).
+	// One flag: JSON true or false.
+	template <typename owner_type>
+	struct flag_field
+	{
+		std::string_view key;
+		bool owner_type::*member = nullptr;
+
+		[[nodiscard]] bool read(const nlohmann::json& value, owner_type& settings, std::string& fault) const
+		{
+			if (!value.is_boolean())
+			{
+				fault = std::format("'{}' must be true or false", key);
+				return false;
+			}
+			settings.*member = value.get<bool>();
+			return true;
+		}
+		void write(nlohmann::ordered_json& document, const owner_type& settings) const
+		{
+			document[std::string(key)] = settings.*member;
+		}
+	};
+
+	// The table's spellings: whole_number("key", &my_settings::member, low, high), the same for a list,
+	// text("key", &my_settings::member, max_length) and flag("key", &my_settings::member).
 	template <typename owner_type>
 	[[nodiscard]] constexpr text_field<owner_type> text(std::string_view key, std::string owner_type::*member,
 	                                                    std::size_t max_length)
 	{
 		return {.key = key, .member = member, .max_length = max_length};
+	}
+	template <typename owner_type>
+	[[nodiscard]] constexpr flag_field<owner_type> flag(std::string_view key, bool owner_type::*member)
+	{
+		return {.key = key, .member = member};
 	}
 	template <typename owner_type, std::integral value_type>
 	[[nodiscard]] constexpr whole_number_field<owner_type, value_type> whole_number(std::string_view key,
