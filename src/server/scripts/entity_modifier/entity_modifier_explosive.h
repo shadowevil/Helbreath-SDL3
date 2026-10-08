@@ -16,7 +16,7 @@
 namespace hb::server::scripts
 {
 
-	struct explosive_settings
+	struct explosive_settings : aura_setting
 	{
 		int weight = modifier_limits::default_weight;
 		std::int32_t death_spell_id = fire_strike.id; // 0 = no blast
@@ -36,7 +36,8 @@ namespace hb::server::scripts
 			whole_number("death_spell_id", &explosive_settings::death_spell_id, no_spell, max_spell_id),
 			whole_number("hits_everyone", &explosive_settings::hits_everyone, 0, max_flag),
 			whole_number("experience_bonus_percent", &explosive_settings::experience_bonus_percent, 0,
-		                 modifier_limits::max_experience_bonus_percent)};
+		                 modifier_limits::max_experience_bonus_percent),
+			aura_setting::field};
 
 		[[nodiscard]] static localization_block default_localization()
 		{
@@ -57,7 +58,7 @@ namespace hb::server::scripts
 		}
 
 		explicit entity_modifier_explosive(const settings_type& settings)
-			: labelled_modifier(subtitle_orange), m_settings(settings)
+			: labelled_modifier(subtitle_orange, settings), m_settings(settings)
 		{
 		}
 

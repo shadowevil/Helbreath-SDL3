@@ -85,6 +85,18 @@ namespace hb::client
 		// agent_bridge kill_player: the entered world sends net::debug_kill_request; false anywhere else
 		[[nodiscard]] virtual bool agent_debug_kill() { return false; }
 
+		// agent_bridge set_status: asks the server to put a status on the player or a creature in view
+		// (net::debug_status_request); `detail` names what went out, or why it did not
+		[[nodiscard]] virtual bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                              std::uint32_t target_object_id, std::string& detail)
+		{
+			static_cast<void>(status);
+			static_cast<void>(duration_ms);
+			static_cast<void>(target_object_id);
+			detail = "no world to ask";
+			return false;
+		}
+
 		// agent_bridge preview_status: paints a status's body treatment on the local player only, nothing
 		// sent (spells.md 4.50); an empty name releases it
 		[[nodiscard]] virtual bool agent_preview_status(std::string_view internal_name)

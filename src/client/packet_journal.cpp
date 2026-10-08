@@ -97,6 +97,7 @@ namespace hb::client::packet_journal
 		{message_id::chat_message, "chat_message"},
 		{message_id::chat_rejected, "chat_rejected"},
 		{message_id::debug_kill_request, "debug_kill_request"},
+		{message_id::debug_status_request, "debug_status_request"},
 		{message_id::preload_request, "preload_request"},
 		{message_id::preload_response, "preload_response"},
 		{message_id::preload_cancel, "preload_cancel"},

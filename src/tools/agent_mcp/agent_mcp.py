@@ -1601,6 +1601,26 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_set_status",
+		"description": "TESTING STATUS (debug builds only, both sides): ask the SERVER to put a status on the played "
+		               "character, or on a creature in its view with target_id. `status` is an internal name (as in "
+		               "the status cache, e.g. poisonous_aura) or a numeric id; an unknown one is refused by the "
+		               "client before anything is sent. `seconds` is the duration (0 or omitted = until cleared, "
+		               "or death). The client sets NOTHING locally - the status arrives on the server's ordinary "
+		               "status messages and is drawn by the shipping path, so this is how a visual aura (a puff "
+		               "trail) is put on screen on demand. Returns as soon as the request is SENT; observe with "
+		               "hb_screenshot after a short hb_wait, or the journal's puff_spawned (visual.effect).",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"status": {"type": ["string", "integer"], "description": "status internal name, or its id"},
+				"seconds": {"type": "number", "description": "duration in seconds; 0 / omitted = until cleared"},
+				"target_id": {"type": "integer", "description": "object_id of a creature in view; omitted = yourself"},
+			},
+			"required": ["status"],
+		},
+	},
+	{
 		"name": "hb_flow",
 		"description": "Run one whole hb_driver FLOW (src/tools/agent_mcp/hb_driver) on this client in ONE call - "
 		               "each walks the UI by widget id, waits on the game (never a blind sleep) and proves where "
@@ -2651,6 +2671,7 @@ WORLD_TOOL_KEYS = {
 	"hb_walk_to": ("client", "x", "y", "wait", "timeout_ms"),
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
+	"hb_set_status": ("client", "status", "seconds", "target_id"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
 	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
 	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
@@ -3445,6 +3466,23 @@ def run_world_tool(name, arguments, target):
 		if error:
 			return tool_error(error)
 		return {"content": text_content(label(target) + ("audio now: " if args else "audio: ") + format_audio(result))}
+
+	if name == "hb_set_status":
+		if arguments.get("status") in (None, ""):
+			return tool_error("hb_set_status requires 'status' (an internal name or an id)")
+		args = {"status": arguments["status"]}
+		for key in ("seconds", "target_id"):
+			if arguments.get(key) is not None:
+				args[key] = arguments[key]
+		result, error = require_bridge(target, "set_status", args)
+		if error:
+			return tool_error(error)
+		return {"content": text_content(label(target) +
+			"status request sent to the server: {} for {} on {} - it arrives on the ordinary status "
+			"messages, so allow a round-trip before reading the state".format(
+				result.get("status"),
+				"until cleared" if not result.get("duration_ms") else "{:g}s".format(result["duration_ms"] / 1000.0),
+				"object {}".format(result["target_id"]) if result.get("target_id") else "yourself"))}
 
 	if name == "hb_path_bench":
 		args = {}

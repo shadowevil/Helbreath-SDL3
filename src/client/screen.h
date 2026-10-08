@@ -258,6 +258,18 @@ namespace hb::client
 			return {};
 		}
 
+		// Agent-bridge status request: ASKS THE SERVER to apply a status (a cache internal name, or a numeric id) to
+		// the player or a creature in view, and sets nothing locally. `detail` names what went out, or why not.
+		[[nodiscard]] virtual bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                              std::uint32_t target_object_id, std::string& detail)
+		{
+			static_cast<void>(status);
+			static_cast<void>(duration_ms);
+			static_cast<void>(target_object_id);
+			detail = "this screen has no world to ask";
+			return false;
+		}
+
 		// Agent-bridge status preview: paints `internal_name`'s body treatment on the local player until an
 		// empty name - a render preview only, sending nothing. Debug/testing only.
 		[[nodiscard]] virtual bool agent_preview_status(std::string_view internal_name)

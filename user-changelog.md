@@ -9,6 +9,7 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- Poisonous monsters leave a trail of green puffs that drift where they walked and slowly fade.
 - Your health bar turns green and reads "Poisoned" while you are poisoned, or orange and reads "Burning" while you burn.
 - Monsters can spawn Berserk, Warded, Armored, Poisonous, Venomous or Explosive - about half of them carry one, named under their name: Berserk hits twice as hard, Warded and Armored shrug off part of magic or physical damage, striking a Poisonous monster poisons you, a Venomous one poisons whoever it strikes, and an Explosive one bursts into Fire Strike where it dies. Townsfolk, guards, cats and rabbits never do.
 - Creatures now regain mana over time, each at its own pace.

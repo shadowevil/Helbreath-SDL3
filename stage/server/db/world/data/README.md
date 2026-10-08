@@ -37,6 +37,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0021_creature_walk_speed.sql` | Every creature template's 1999 walk speed: the new `creatures.walk_ms`, one tile in ms (HB-0394, 2026-10-07), below. |
 | `0022_creature_modifier_chance.sql` | Every creature template's 1999 special-ability chance: the new `creatures.modifier_chance_percent` (HB-0395, 2026-10-07), below. |
 | `0023_guard_neutral_name.sql` | The neutral town guard (creature 58) is named "Guard" instead of "Neutral Guard": one `localization` UPDATE (HB-0401, 2026-10-07), below. |
+| `0024_poisonous_aura_status.sql` | The first visual-only status effect: `status_effects` 19 `poisonous_aura`, neutral in every gameplay column, display `poison_puffs` (HB-0409, 2026-10-08), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -250,6 +251,8 @@ which gave the file's hash lines.
 **What 0023 changed** (HB-0401): the neutral town guard's name. The three guards read "Aresden Guard", "Elvine Guard" and "Guard"; the neutral one was seeded as "Neutral Guard", naming a side it does not take. One UPDATE of `localization`
 `creature.guard_neutral.name` / `enUS` (the only locale the world holds); no other row, key or column changes, and no coded value is added. Proved on a restored copy of `hb_world` (its hash matched 0022's header
 before the file ran), and `world_boot_verify.ps1 -NoBuild` checked a fresh schema (baseline 0020 + 0021 to 0023) against the file's hash lines.
+
+**What 0024 added** (HB-0409): a visual aura is a status effect with no gameplay effect, so it travels through the existing status messages and the client draws its display. One `status_effects` row, id 19 (ids run 1 to 18 with no reserved range) `poisonous_aura`: not positive, no exclusive group, one stack, no ticks (`default_tick_ms` 0), nothing blocked, speed 100%, no damage floor, no defense, magic damage 100%, speed factor 1.0, nothing breaks it, `reapply_policy` 1 (refresh), `persists_through_death` 0, `display_id` `poison_puffs`. No localization rows: nothing shows it as a named icon. A plain data migration (the table exists); proved on a restored copy of `hb_world` (its hash matched 0023's header before the file ran), a second run left the hash unchanged, which gave the file's hash lines.
 
 A seed is **generated, not hand-written**, from the live database:
 

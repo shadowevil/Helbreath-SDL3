@@ -37,6 +37,18 @@ namespace hb::client
 		// A safe default when the art is unavailable.
 		[[nodiscard]] int silhouette_top(const hb::shared::game::entity& subject, bool is_player);
 
+		// The current frame's solid-pixel box relative to the foot anchor (right / bottom exclusive). `valid` is
+		// false when the art is unavailable, and the caller picks its own default.
+		struct silhouette_box
+		{
+			int left = 0;
+			int top = 0;
+			int right = 0;
+			int bottom = 0;
+			bool valid = false;
+		};
+		[[nodiscard]] silhouette_box silhouette_bounds(const hb::shared::game::entity& subject, bool is_player);
+
 #ifdef DEF_CLAUDE_TESTING
 		// One solid pixel of the current frame, relative to the foot anchor (hit_test's rel_x / rel_y).
 		struct solid_point
@@ -60,6 +72,9 @@ namespace hb::client
 			int pivot_x = 0;
 			int pivot_y = 0;
 			int top_row = 0;                 // first solid row within the frame (for label anchoring)
+			int bottom_row = 0;              // last solid row, and the first / last solid column
+			int left_col = 0;
+			int right_col = 0;
 			std::vector<std::uint8_t> solid; // width*height, 1 = solid (alpha over threshold)
 		};
 		struct kind_masks

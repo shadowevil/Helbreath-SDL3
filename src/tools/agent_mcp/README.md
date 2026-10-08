@@ -59,6 +59,7 @@ batch/injection harnesses; any new testing capability hangs off the bridge rathe
 | `hb_subscribe` `{enabled,channels?,filter?,exclude?}` | choose what reaches you while streaming |
 | `hb_stream` `{enabled}` | live event notifications on/off |
 | `hb_kill_player` | ask the SERVER to kill the character being played (the only way to reach a death-gated behaviour) |
+| `hb_set_status` | ask the SERVER to put a status (name or id, `seconds`, optional `target_id`) on the character or a creature in view; debug builds only |
 | `hb_reload_pivots` `{archive?,entry?,dir?}` | re-read sprite-sheet pivots from the watched `.hba` tree and apply them to the running client in place (debug builds); reports exactly which pivots moved |
 | `hb_entities` `{kinds?,radius?,max?,on_screen?,raw?}` | what is around the player, NEAREST FIRST, one line each: `object_id`, kind, raw name, tile, distance, hp, `attackable` / `interactable`, and either `-> <click_action> at window (x,y)` or `NOT CLICKABLE: <blocked_by>`. `max` defaults to 25 |
 | `hb_click_entity` `{object_id,right?,shift?,ctrl?}` | click an entity BY id: its point is resolved through `hb_entities`, refused (naming `blocked_by`) when it is not clickable, clicked with `space:"window"`; replies with the expected `click_action` and `consumed by`. A ground item is not clickable by entity - walk onto it and click yourself |

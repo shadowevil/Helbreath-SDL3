@@ -3,6 +3,7 @@
 ### SQL
 
 **Added**
+- World data migration `0024_poisonous_aura_status` (release 0.2.0-alpha) adds status effect 19 `poisonous_aura`: visual only (every gameplay column neutral, no ticks), `display_id` `poison_puffs` (HB-0409).
 - `creatures.modifier_chance_percent` (INTEGER NOT NULL DEFAULT 0, CHECK 0..100): the per-type chance a spawn rolls for an entity modifier (HB-0395).
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
@@ -13,6 +14,7 @@
 ### Server (login/world)
 
 **Fixed**
+- A creature carrying only an indefinite, non-ticking status (an aura) can sleep again: `creature_activity::is_settled` counts only statuses with work left.
 - The pending-cast queue is a `std::deque` and a nested `advance_pending_casts` leaves the work to the running pass (HB-0407): a spell beat that killed an Explosive creature pushed its death blast and reallocated the queue under the beat, crashing the world with `bad allocation`; `reach_of` no longer iterates a span into a temporary attack list.
 - Spell, field and arrow numbers on a player in arrival grace now show 0 (the damage applied), not the roll.
 - `script_api.h` includes `hook_table.h`, so a script can subscribe with the author's header alone.
@@ -20,6 +22,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Visual auras (HB-0409): `script_world::set_aura` / `clear_aura` put a permanent, gameplay-neutral status (`status_effect_definition::is_visual_only()`) on a creature; every entity modifier has an `aura` setting (Poisonous: `poisonous_aura`), applied at spawn and on placing a saved creature; `set_status_effect` (was `apply_status`, duration 0 = until cleared) and `clear_status_effect` set working statuses; settings gain a `text()` field kind.
+- DEF_CLAUDE_TESTING only: `debug_status_request` (0x0201) puts a status or aura on the requester or a creature it knows; Release builds carry none of it (checked in the Release binaries).
 - Script framework core in `src/server/scripts/`: six script kinds (entity, behavior, entity_modifier, item, map, world), 39 hooks named `hook_<family>_<before|on|after>_<action>` (HB-0405), each with its own id, per-entity hook tables with a bitmask fast path, ordered chains where `end_chain` only skips later scripts and every game effect is a named field, per-subscriber exception isolation and a 2 ms time budget; a script subscribes `handle_<moment>` handlers in `initialize(hook_subscriptions&)`, run once after its constructor; `hook.context.self()` is the creature the hook fires for; game code fires through one `fire_hook<T>` per family and `has_listener<T>`.
 - Script registry with never-reused id enums per kind; boot throws on a duplicate id/name, and filter steps, cardinality and reference checks fault named scripts at boot.
 - Script host builds creature instances at spawn (summon_use honoured), item instances on inventory arrival, map and global instances at boot, and destroys them on remove; a creatures reload rebuilds only changed script sets and carries their state.
@@ -86,6 +90,8 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- `puff_trail` display kind in effects.json (HB-0409): staggered, tile-anchored puffs sized to the host's silhouette, with spawn jitter, fade in / hold / fade out, alpha, tint and layer, drawn for a status on any entity; `poison_puffs` uses the poison cloud art.
+- DEF_CLAUDE_TESTING only: agent-bridge `set_status` command and `hb_set_status` MCP tool send `debug_status_request`; `content_cache::status_effect_named`.
 - The local player's HP bar turns green with a "Poisoned" label while poison runs and orange with "Burning" while a burn runs (burn wins; HB-0408): `hud_health_poisoned` fill, an additive overlay for orange, `world.hp_poisoned` / `world.hp_burning` in lang.json.
 - Script subtitles (HB-0395): `script_strings` (cache resource 18) is fetched and refreshed as an id -> text table; creature nameplates draw up to three subtitle lines between name and faction in each line's colour or the 1999 gold (`ui_colors::subtitle_default_gold`), updated by `entity_subtitle_changed`; `script_text` shows on the server-notice line; bridge `inject_message` and subtitle fields for tests (DEF_CLAUDE_TESTING).
 - Sharp + unsharp item-icon resample (coverage sharp bilinear, then a Gaussian unsharp mask: sigma 2 px, amount 80%, threshold 2 levels), baked once per icon and size (HB-0396).

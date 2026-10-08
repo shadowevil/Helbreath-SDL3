@@ -1309,6 +1309,27 @@ namespace hb::shared::net
 		return read_message<debug_kill_request>(received, [](payload_reader&, auto&) {});
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	message debug_status_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(status_effect_id);
+		writer.write_u32(duration_ms);
+		writer.write_u32(target_object_id);
+		return writer.take();
+	}
+
+	std::optional<debug_status_request> debug_status_request::deserialize(const message& received)
+	{
+		return read_message<debug_status_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.status_effect_id = reader.read_u16();
+			request.duration_ms = reader.read_u32();
+			request.target_object_id = reader.read_u32();
+		});
+	}
+#endif // DEF_CLAUDE_TESTING
+
 	//----------------------------------------------------------------------------
 	// spells (.claude/design/plans/spells.md 4.32)
 	//----------------------------------------------------------------------------

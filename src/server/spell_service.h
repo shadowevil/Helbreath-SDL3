@@ -365,6 +365,25 @@ namespace hb::server
 			double damage_modifier_factor = hb::shared::game::damage_modifier_factor_normal;
 		};
 		std::vector<damage_modifier> damage_modifiers;
+
+		// A status that only DRAWS (an aura): no gate, no tick, no break, no stat, no group and no damage change.
+		// Polarity (`positive`) and the stack and reapply columns are display and bookkeeping, so they do not count.
+		[[nodiscard]] bool is_visual_only() const
+		{
+			const bool neutral_modifiers = std::ranges::all_of(
+				damage_modifiers, [](const damage_modifier& modifier)
+				{
+					return modifier.protection_pct == hb::shared::game::magic_protection_pct_none &&
+					       modifier.damage_modifier_factor == hb::shared::game::damage_modifier_factor_normal;
+				});
+			const bool gates_nothing = !blocks_move && !blocks_attack && !blocks_cast && !blocks_pickup &&
+			                           !jumbles_chat && !hides_from_enemies && !inverts_movement;
+			const bool breaks_nothing = !breaks_on_damage && !breaks_on_cast && !breaks_on_attack;
+			const bool changes_nothing = default_tick_ms == 0 && defense_bonus == 0 && damage_floor_hp == 0 &&
+			                             exclusive_group == 0 && !persists_through_death &&
+			                             speed_modifier_factor == hb::shared::game::speed_modifier_factor_normal;
+			return neutral_modifiers && gates_nothing && breaks_nothing && changes_nothing;
+		}
 	};
 
 	// Loads the spell and status catalogs from hb_world and answers lookups, read-only after load. Its boot

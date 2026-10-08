@@ -53,4 +53,9 @@ namespace hb::server::scripts
 		m_world.tell_everyone(require_caller(), key);
 	}
 
+	const std::string& hook_context::caller_name() const
+	{
+		return require_caller().file_stem();
+	}
+
 } // namespace hb::server::scripts

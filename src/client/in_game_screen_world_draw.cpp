@@ -246,6 +246,7 @@ namespace hb::client
 		// Status auras get their own renderable and tie: ground under the feet, overhead in the air.
 		m_status_auras.clear();
 		m_status_statics.clear();
+		m_puffs.begin_frame();
 		for (const auto& remote : m_remote_entities)
 		{
 			if (remote.second.sim == nullptr)
@@ -263,6 +264,18 @@ namespace hb::client
 		}
 		push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
 		                  status_body_alpha_of(m_player_status_veil_fade), items);
+		m_puffs.end_frame();
+		// Every puff left behind, by the tile it was left on - after its host has gone, too.
+		for (std::size_t p = 0; p < m_puffs.size(); ++p)
+		{
+			const puff& left = m_puffs.at(p);
+			draw_item d;
+			d.tile_y = left.tile_y;
+			d.tile_x = left.tile_x;
+			d.tie = left.spec.over_entities ? air_draw_tie : ground_draw_tie;
+			d.puff_index = static_cast<int>(p);
+			items.push_back(d);
+		}
 		// ground items: only the TOP (highest z) item per tile is drawn; the rest are buried under it. tie 0
 		// (like a ground decal) so an entity (tie 1) on the same tile stands in front of it.
 		std::unordered_map<std::uint32_t, const ground_item*> ground_tops; // packed (x<<16|y) -> top item
@@ -448,6 +461,10 @@ namespace hb::client
 			{
 				// a status aura at the ground layer, under the entity that owns it (see draw_status_aura)
 				draw_status_aura(target, item, extra_seconds);
+			}
+			else if (item.puff_index >= 0)
+			{
+				draw_status_puff(target, item, extra_seconds);
 			}
 			else if (item.effect_index >= 0)
 			{

@@ -2,6 +2,7 @@
 
 #include "server/scripts/script_api.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -32,6 +33,20 @@ namespace hb::server::scripts
 		static constexpr int no_chance = 0;
 	};
 
+	// The `aura` setting every modifier's settings share (user 2026-10-08: "make sure it's configured to be setting
+	// status effects/visual auras"): the internal name of a visual-only status (hb_world status_effects) the creature
+	// carries from spawn until it dies, drawn by the client; empty = none. A settings struct derives from this and
+	// adds `aura_setting::field` to its table.
+	struct aura_setting
+	{
+		std::string aura;
+		// Whether set_aura's refusal was already warned of: one warning per script, not one per creature.
+		mutable bool refusal_logged = false;
+
+		static constexpr std::size_t max_aura_length = 64;
+		static constexpr auto field = text("aura", &aura_setting::aura, max_aura_length);
+	};
+
 	// The subtitle key every modifier's `localization` block names, and the text a default file ships with.
 	inline constexpr std::string_view modifier_subtitle_key = "subtitle";
 	[[nodiscard]] localization_block modifier_subtitle_text(std::string_view text);
@@ -46,7 +61,7 @@ namespace hb::server::scripts
 	// Experience raised by a bonus percent (0 = no change).
 	[[nodiscard]] std::uint64_t raise_experience(std::uint64_t experience, int bonus_percent);
 
-	// The base of the six: one subtitle line, set as the creature appears. A derived modifier overrides `spawned` for
+	// The base of the six: one subtitle line and the settings' aura, set as the creature appears. A derived modifier overrides `spawned` for
 	// anything else it does at that moment and `subscribe_more` for the hooks it adds.
 	class labelled_modifier : public entity_modifier_script
 	{
@@ -54,21 +69,24 @@ namespace hb::server::scripts
 		void initialize(hook_subscriptions& hooks) override;
 
 	protected:
-		explicit labelled_modifier(subtitle_colour colour) : m_colour(colour) {}
+		labelled_modifier(subtitle_colour colour, const aura_setting& aura) : m_colour(colour), m_aura(aura) {}
 		virtual void spawned([[maybe_unused]] hook_creature_after_spawn& hook) {}
 		virtual void subscribe_more([[maybe_unused]] hook_subscriptions& hooks) {}
 
 	private:
 		hook_flow handle_after_spawn(hook_creature_after_spawn& hook);
+		// Puts the settings' aura on the creature; a refusal is warned of once per script.
+		void set_aura(const hook_context& context) const;
 
 		subtitle_colour m_colour;
+		const aura_setting& m_aura;
 	};
 
 	// WARDED AND ARMORED (1999 special abilities 4 and 3, Game.cpp:16945-16982): a creature that takes a share off
 	// one kind of damage. The share is rolled once per creature in [absorb_min_percent, absorb_max_percent] (1999:
 	// 20 + dice(1,60), capped at 90) and kept through a reboot; the experience bonus is the share itself (1999
 	// added exp * share).
-	struct absorbing_settings
+	struct absorbing_settings : aura_setting
 	{
 		int weight = modifier_limits::default_weight;
 		int absorb_min_percent = default_absorb_min_percent;
@@ -88,7 +106,8 @@ namespace hb::server::scripts
 			whole_number("absorb_max_percent", &absorbing_settings::absorb_max_percent, min_absorb_percent,
 		                 modifier_limits::max_absorb_percent),
 			whole_number("experience_follows_absorption", &absorbing_settings::experience_follows_absorption, 0,
-		                 max_flag)};
+		                 max_flag),
+			aura_setting::field};
 
 		// The roll's range must hold at least one share.
 		[[nodiscard]] bool check(std::string& fault) const;
@@ -105,7 +124,7 @@ namespace hb::server::scripts
 	protected:
 		using absorbs_delivery = bool (*)(delivery_kind);
 		absorbing_modifier(subtitle_colour colour, const absorbing_settings& settings, absorbs_delivery absorbs)
-			: labelled_modifier(colour), m_settings(settings), m_absorbs(absorbs)
+			: labelled_modifier(colour, settings), m_settings(settings), m_absorbs(absorbs)
 		{
 		}
 		void spawned(hook_creature_after_spawn& hook) override;
@@ -127,7 +146,7 @@ namespace hb::server::scripts
 	// points. This game has 4.5 times those hit points and a poison ticks every second, so the magnitudes default to
 	// the 1999 mean per twelve seconds, scaled and rounded: 15 -> 3, 40 -> 8. The experience bonus is the 1999 one
 	// (+15% for 5, +20% for 6).
-	struct poisoning_settings
+	struct poisoning_settings : aura_setting
 	{
 		int weight = modifier_limits::default_weight;
 		int poison_max_damage_per_tick = 0; // rolled each tick from 1 to this value; every 1000ms
@@ -147,7 +166,8 @@ namespace hb::server::scripts
 			whole_number("chance_percent", &poisoning_settings::chance_percent, modifier_limits::no_chance,
 		                 modifier_limits::percent_whole),
 			whole_number("experience_bonus_percent", &poisoning_settings::experience_bonus_percent, 0,
-		                 modifier_limits::max_experience_bonus_percent)};
+		                 modifier_limits::max_experience_bonus_percent),
+			aura_setting::field};
 
 		poisoning_settings(int magnitude, int bonus_percent)
 			: poison_max_damage_per_tick(magnitude), experience_bonus_percent(bonus_percent)
@@ -159,7 +179,7 @@ namespace hb::server::scripts
 	{
 	protected:
 		poisoning_modifier(subtitle_colour colour, const poisoning_settings& settings)
-			: labelled_modifier(colour), m_settings(settings)
+			: labelled_modifier(colour, settings), m_settings(settings)
 		{
 		}
 		void subscribe_more(hook_subscriptions& hooks) override;

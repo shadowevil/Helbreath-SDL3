@@ -1,5 +1,6 @@
 #include "in_game_screen.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
 #include "renderer.h"
 #include "sprite.h"
@@ -61,6 +62,7 @@ namespace hb::client
 		art.frame_count = frame_count;
 		art.frame_ms = std::max(1.0, m_effects.frame_ms(display_id));
 		art.blend = m_effects.default_blend(display_id);
+		art.puff = m_effects.puff_trail_of(display_id);
 		// Load the sheet once; draw_frame is a silent no-op for art never loaded.
 		m_effects.preload(display_id, m_context.target, m_context.archives);
 		// The ground line is a FLOOR: only a sheet whose ink floats entirely above it is pulled down.
@@ -120,6 +122,16 @@ namespace hb::client
 			{
 				continue;
 			}
+			if (art->puff != nullptr)
+			{
+				// A puff-trail display (HB-0409): the host leaves puffs behind, and no ring is drawn. A corpse
+				// leaves none; the puffs already left finish their own fade.
+				if (band != corpse_draw_band)
+				{
+					emit_status_puffs(subject, is_player, key, *art->puff);
+				}
+				continue;
+			}
 			// Ground, overhead or body; no record means ground. Ground and body differ only in the tie.
 			const status_aura_anchor anchor = authored != nullptr ? authored->aura_anchor
 			                                                     : status_aura_anchor::ground;
@@ -168,6 +180,74 @@ namespace hb::client
 		// and faded with the body (spells.md 4.79).
 		m_effects.draw_frame(target, m_camera, aura.effect_id, frame, center.x + aura.art->center_offset_x,
 		                     center.y + aura.offset_y, aura.art->blend, aura.tint, aura.alpha);
+	}
+
+	//=============================================================================
+	// Status puffs (HB-0409): a puff-trail display leaves staggered, fading puffs of its art on the tiles its host
+	// walked, each fixed where it was left. The emitter lives while the host carries the status; the puffs outlive it.
+	//=============================================================================
+
+	void in_game_screen::emit_status_puffs(const hb::shared::game::entity& subject, bool is_player,
+	                                       std::string_view effect_id, const puff_trail_spec& spec)
+	{
+		const double now = m_status_aura_seconds;
+		if (!m_puffs.due(subject.id(), effect_id, spec, now))
+		{
+			return;
+		}
+		const std::string id(effect_id);
+		int frame_start = 0;
+		int frame_count = 1;
+		m_effects.window_of(id, frame_start, frame_count);
+		// The art's own widest frame is the yardstick: the cloud is scaled so that size becomes the host's.
+		const double reference = std::max(1.0, 2.0 * m_effects.sprite_radius(id));
+		double fit = reference; // the cloud's edge in world px: native for `art`, the host's art bounds for `host`
+		if (spec.size == puff_trail_spec::size_mode::host)
+		{
+			const entity_hitmask::silhouette_box box = m_hitmask.silhouette_bounds(subject, is_player);
+			const int host_pixels = box.valid ? std::max(box.right - box.left, box.bottom - box.top) : tile_pixels;
+			fit = static_cast<double>(std::max(1, host_pixels));
+		}
+		fit *= spec.size_scale;
+		// Left where the host stands right now (a sliding host's live foot point), the cloud resting on that ground.
+		const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
+		puff_request request;
+		request.host_id = subject.id();
+		request.effect_id = effect_id;
+		request.spec = &spec;
+		request.tile_x = static_cast<int>(std::floor(foot.x / tile_pixels));
+		request.tile_y = static_cast<int>(std::floor(foot.y / tile_pixels));
+		request.world_x = foot.x;
+		request.world_y = foot.y - fit / 2.0;
+		request.scale = fit / reference;
+		request.frame_start = frame_start;
+		request.frame_count = frame_count;
+		request.frame_ms = std::max(1.0, m_effects.frame_ms(id));
+		request.now_seconds = now;
+		m_puffs.spawn(request);
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::visual_effect, "puff_spawned", [&](journal_fields& fields)
+		{
+			fields.add("host", subject.id()).add("display", id).add("tile_x", request.tile_x)
+			      .add("tile_y", request.tile_y).add("size_px", static_cast<int>(std::lround(fit)));
+		});
+#endif
+	}
+
+	void in_game_screen::draw_status_puff(renderer& target, const draw_item& item, double extra_seconds)
+	{
+		const puff& left = m_puffs.at(static_cast<std::size_t>(item.puff_index));
+		const double age_ms = (m_status_aura_seconds + extra_seconds - left.born_seconds) * units::milliseconds_per_second;
+		const std::uint8_t alpha = left.spec.alpha_at(age_ms);
+		if (alpha == 0)
+		{
+			return;
+		}
+		// The art plays through its window over the puff's life, like any looping effect.
+		const auto step = static_cast<std::int64_t>(age_ms / left.frame_ms);
+		const int frame = left.frame_start + static_cast<int>(step % static_cast<std::int64_t>(left.frame_count));
+		m_effects.draw_frame_scaled(target, m_camera, left.effect_id, frame, left.world_x, left.world_y, left.scale,
+		                            m_effects.default_blend(left.effect_id), left.spec.tint, alpha);
 	}
 
 	//=============================================================================

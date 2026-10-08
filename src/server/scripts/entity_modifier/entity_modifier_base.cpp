@@ -1,6 +1,7 @@
 #include "server/scripts/entity_modifier/entity_modifier_base.h"
 
 #include "shared/game/entity.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
 
@@ -45,8 +46,20 @@ namespace hb::server::scripts
 	hook_flow labelled_modifier::handle_after_spawn(hook_creature_after_spawn& hook)
 	{
 		hook.context.set_subtitle(modifier_subtitle_key, m_colour);
+		set_aura(hook.context);
 		spawned(hook);
 		return hook_flow::continue_chain;
+	}
+
+	void labelled_modifier::set_aura(const hook_context& context) const
+	{
+		if (m_aura.aura.empty() || context.world().set_aura(context.self().id(), m_aura.aura) || m_aura.refusal_logged)
+		{
+			return;
+		}
+		m_aura.refusal_logged = true;
+		log::warning("scripts: '{}' could not put its aura '{}' on a creature - its creatures spawn without it",
+		             context.caller_name(), m_aura.aura);
 	}
 
 	// --- absorbing_modifier ---
@@ -124,7 +137,7 @@ namespace hb::server::scripts
 		{
 			return;
 		}
-		static_cast<void>(world.apply_status(target_id, poison_status_name, m_settings.poison_max_damage_per_tick,
+		static_cast<void>(world.set_status_effect(target_id, poison_status_name, m_settings.poison_max_damage_per_tick,
 		                                     m_settings.poison_duration_ms, context.self().id()));
 	}
 

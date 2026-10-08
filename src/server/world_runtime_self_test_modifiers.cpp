@@ -41,6 +41,11 @@ namespace hb::server
 			int duration_ms = 0;
 			std::uint32_t source_id = 0;
 		};
+		struct aura_call
+		{
+			std::uint32_t target_id = 0;
+			std::string name;
+		};
 		struct subtitle_call
 		{
 			std::string key;
@@ -49,6 +54,7 @@ namespace hb::server
 
 		void set_between(int value) { m_between = value; }
 		[[nodiscard]] const std::vector<status_call>& statuses() const { return m_statuses; }
+		[[nodiscard]] const std::vector<aura_call>& auras() const { return m_auras; }
 		[[nodiscard]] const std::vector<subtitle_call>& subtitles() const { return m_subtitles; }
 		[[nodiscard]] int last_percent() const { return m_last_percent; }
 		[[nodiscard]] int last_low() const { return m_last_low; }
@@ -76,12 +82,19 @@ namespace hb::server
 		}
 		[[nodiscard]] bool is_player(std::uint32_t) const override { return false; }
 		[[nodiscard]] bool can_cast(std::uint32_t, std::int32_t) const override { return false; }
-		[[nodiscard]] bool apply_status(std::uint32_t target_id, std::string_view status_name, int magnitude,
-		                                int duration_ms, std::uint32_t source_id) override
+		[[nodiscard]] bool set_status_effect(std::uint32_t target_id, std::string_view status_name, int magnitude,
+		                                     int duration_ms, std::uint32_t source_id) override
 		{
 			m_statuses.push_back({target_id, std::string(status_name), magnitude, duration_ms, source_id});
 			return true;
 		}
+		[[nodiscard]] bool set_aura(std::uint32_t target_id, std::string_view aura_name) override
+		{
+			m_auras.push_back({target_id, std::string(aura_name)});
+			return true;
+		}
+		bool clear_aura(std::uint32_t, std::string_view) override { return false; }
+		bool clear_status_effect(std::uint32_t, std::string_view) override { return false; }
 
 	private:
 		[[nodiscard]] double now_seconds() const override { return 0.0; }
@@ -99,6 +112,7 @@ namespace hb::server
 		int m_last_low = -1;
 		int m_last_high = -1;
 		std::vector<status_call> m_statuses;
+		std::vector<aura_call> m_auras;
 		std::vector<subtitle_call> m_subtitles;
 	};
 
@@ -173,11 +187,15 @@ namespace hb::server
 				nlohmann::json::parse(sc::script_settings_files::default_file_text(*entry), nullptr, true, true);
 			std::string fault;
 			const bool reads = entry->read_settings(shipped, fault);
-			texts_ship = texts_ship && reads && shipped.contains("weight") &&
+			const std::string expected_aura = id == sc::entity_modifier_id::poisonous
+			                                      ? std::string(sc::poisonous_settings::default_aura)
+			                                      : std::string();
+			texts_ship = texts_ship && reads && shipped.contains("weight") && shipped.contains("aura") &&
+			             shipped["aura"] == expected_aura &&
 			             shipped["localization"]["enUS"][std::string(sc::modifier_subtitle_key)] == std::string(label);
 		}
-		check(texts_ship, "entity modifiers: six registered, each default file holds its weight and its subtitle text, "
-		                  "and reads back clean");
+		check(texts_ship, "entity modifiers: six registered, each default file holds its weight, its aura (only "
+		                  "poisonous names one) and its subtitle text, and reads back clean");
 
 		// --- each modifier's hooks, fired on a fake world ---
 		sc::script_cost cost;
@@ -299,6 +317,20 @@ namespace hb::server
 		      "entity modifiers: poisonous poisons whoever strikes it in melee (not an arrow, not the killing blow), "
 		      "credited to it, and the experience grows by 15%");
 
+		// The aura: only poisonous names one by default, set as the creature appears and again as a saved one is placed.
+		const std::size_t auras_before = fake.auras().size();
+		spawn_it(berserk);
+		const std::size_t after_berserk = fake.auras().size();
+		spawn_it(poisonous);
+		const std::size_t after_spawn = fake.auras().size();
+		sc::hook_creature_after_spawn restored_spawn{.context = context, .cause = sc::spawn_cause::restored_after_reboot};
+		static_cast<void>(poisonous.fire(restored_spawn));
+		const bool named_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_guid &&
+		                        fake.auras().back().name == sc::poisonous_settings::default_aura;
+		check(after_berserk == auras_before && after_spawn == auras_before + 1 && named_aura,
+		      "entity modifiers: poisonous puts poisonous_aura on its creature at spawn and again when a saved one is "
+		      "placed; berserk, with no aura set, puts none");
+
 		sc::hook_table venomous = table_of(sc::entity_modifier_id::venomous);
 		const std::size_t venom_before = fake.statuses().size();
 		const auto bitten = [&](sc::delivery_kind delivery, int damage)
@@ -413,18 +445,18 @@ namespace hb::server
 		npc* target = sim.find_npc(fresh_guid);
 		const status_effect_definition* poison = rig.spells.status_of_name("poison");
 		const bool landed = target != nullptr && poison != nullptr &&
-		                    sim.m_script_bridge.apply_status(fresh_guid, "poison", poisonous_magnitude, poison_duration, 0);
+		                    sim.m_script_bridge.set_status_effect(fresh_guid, "poison", poisonous_magnitude, poison_duration, 0);
 		const bool carries = landed && std::ranges::any_of(target->statuses, [poison](const active_status& live)
 		                                                   { return live.status_effect_id == poison->id; });
-		const bool unknown_refused = !sim.m_script_bridge.apply_status(fresh_guid, "no_such_status", 1, poison_duration, 0);
-		const bool gone_refused = !sim.m_script_bridge.apply_status(creature_guid_base + 40'699, "poison", 1, poison_duration, 0);
+		const bool unknown_refused = !sim.m_script_bridge.set_status_effect(fresh_guid, "no_such_status", 1, poison_duration, 0);
+		const bool gone_refused = !sim.m_script_bridge.set_status_effect(creature_guid_base + 40'699, "poison", 1, poison_duration, 0);
 		if (target != nullptr)
 		{
 			target->dead = true;
 		}
-		const bool corpse_refused = !sim.m_script_bridge.apply_status(fresh_guid, "poison", 1, poison_duration, 0);
+		const bool corpse_refused = !sim.m_script_bridge.set_status_effect(fresh_guid, "poison", 1, poison_duration, 0);
 		check(carries && unknown_refused && gone_refused && corpse_refused,
-		      "entity modifiers: script_world::apply_status puts a status on a live creature, and refuses an unknown "
+		      "entity modifiers: script_world::set_status_effect puts a status on a live creature, and refuses an unknown "
 		      "status, a missing target and a corpse");
 
 		npc blaster = sim.roll_creature(spawn, *orc, field->centre.x + 1, field->centre.y, spawn_kind::respawn);
@@ -448,6 +480,61 @@ namespace hb::server
 		                     bomb->current_mp == 0;
 		check(blasted, "entity modifiers: an explosive creature with no mana casts Fire Strike on its own tile at its "
 		               "death, hitting everyone");
+
+		// --- HB-0409: the aura on the real world ---
+		const status_effect_definition* aura_row = rig.spells.status_of_name(sc::poisonous_settings::default_aura);
+		check(aura_row != nullptr && aura_row->is_visual_only(),
+		      aura_row == nullptr
+		          ? "entity modifiers: hb_world status_effects has no 'poisonous_aura' row - the world data migration "
+		            "(HB-0409, SQL) has not been applied to this schema, so the aura checks below cannot pass"
+		          : "entity modifiers: the 'poisonous_aura' row is visual-only (no gate, tick, break, stat, group or damage change)");
+		if (aura_row != nullptr)
+		{
+			constexpr int aura_offset = 2;
+			const auto place_with = [&](sc::entity_modifier_id modifier, int x)
+			{
+				npc row = sim.roll_creature(spawn, *orc, x, field->centre.y, spawn_kind::respawn);
+				row.modifier = modifier;
+				const std::uint32_t guid = row.entity.id();
+				sim.add_npc(std::move(row), now, spawn_kind::respawn);
+				return guid;
+			};
+			const std::uint32_t venom_guid = place_with(sc::entity_modifier_id::poisonous, field->centre.x + aura_offset);
+			const std::uint32_t plain_guid = place_with(sc::entity_modifier_id{}, field->centre.x - aura_offset);
+			const auto aura_of = [&](std::uint32_t guid) -> const active_status*
+			{
+				const npc* found = sim.find_npc(guid);
+				if (found == nullptr)
+				{
+					return nullptr;
+				}
+				const auto live = std::ranges::find_if(found->statuses, [aura_row](const active_status& status)
+				                                       { return status.status_effect_id == aura_row->id; });
+				return live != found->statuses.end() ? &*live : nullptr;
+			};
+			const active_status* carried = aura_of(venom_guid);
+			check(carried != nullptr && carried->expires_at <= status_indefinite_expiry &&
+			          carried->tick_interval == 0.0 && aura_of(plain_guid) == nullptr,
+			      "entity modifiers: a Poisonous creature carries poisonous_aura with no expiry; a plain one does not");
+
+			const bool set_again = sim.m_script_bridge.set_aura(venom_guid, sc::poisonous_settings::default_aura);
+			const bool unknown_aura_refused = !sim.m_script_bridge.set_aura(venom_guid, "no_such_aura");
+			const bool working_status_refused = !sim.m_script_bridge.set_aura(venom_guid, "poison");
+			check(set_again && unknown_aura_refused && working_status_refused && aura_of(venom_guid) != nullptr,
+			      "entity modifiers: set_aura accepts a carried aura again and refuses an unknown status and one that "
+			      "does something (poison)");
+
+			const bool cleared = sim.m_script_bridge.clear_aura(venom_guid, sc::poisonous_settings::default_aura);
+			const bool cleared_twice = sim.m_script_bridge.clear_aura(venom_guid, sc::poisonous_settings::default_aura);
+			check(cleared && !cleared_twice && aura_of(venom_guid) == nullptr,
+			      "entity modifiers: clear_aura takes the aura off a creature, and says so only the once");
+
+			const bool effect_landed = sim.m_script_bridge.set_status_effect(plain_guid, "poison", poisonous_magnitude, 0, 0);
+			const bool effect_cleared = sim.m_script_bridge.clear_status_effect(plain_guid, "poison");
+			const npc* plain_row = sim.find_npc(plain_guid);
+			check(effect_landed && effect_cleared && plain_row != nullptr && plain_row->statuses.empty(),
+			      "entity modifiers: set_status_effect with duration 0 lasts until clear_status_effect takes it off");
+		}
 
 		// --- HB-0407: a beat that kills an explosive creature pushes its death blast while the beat is applied ---
 		namespace game = hb::shared::game;

@@ -536,6 +536,12 @@ namespace hb::client
 		return m_screen_manager.current_screen_debug_kill();
 	}
 
+	bool helbreath_game::agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+	                                        std::uint32_t target_object_id, std::string& detail)
+	{
+		return m_screen_manager.current_screen_debug_status(status, duration_ms, target_object_id, detail);
+	}
+
 	bool helbreath_game::agent_preview_status(std::string_view internal_name)
 	{
 		return m_screen_manager.current_screen_preview_status(internal_name);

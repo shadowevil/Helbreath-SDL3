@@ -2,6 +2,7 @@
 
 #include "server/scripts/entity_modifier/entity_modifier_base.h"
 
+#include <string>
 #include <string_view>
 
 // POISONOUS (HB-0406; 1999 special ability 5, level 15, Game.cpp:54256-54269): a creature that poisons whoever strikes it in melee (user: "if you touch it you get poisoned"). The settings, the chance
@@ -14,8 +15,12 @@ namespace hb::server::scripts
 	{
 		static constexpr int default_magnitude = 2;      // 2 damage per second for 10 seconds
 		static constexpr int default_bonus_percent = 15;
+		static constexpr std::string_view default_aura = "poisonous_aura"; // hb_world status_effects.internal_name
 
-		poisonous_settings() : poisoning_settings(default_magnitude, default_bonus_percent) {}
+		poisonous_settings() : poisoning_settings(default_magnitude, default_bonus_percent)
+		{
+			aura = std::string(default_aura);
+		}
 
 		[[nodiscard]] static localization_block default_localization()
 		{

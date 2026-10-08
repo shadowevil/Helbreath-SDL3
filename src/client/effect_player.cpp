@@ -26,6 +26,70 @@ namespace hb::client
 {
 	namespace units = hb::shared::units;
 
+	// One effects.json `puff_trail` block, every value type-guarded and clamped: a bad number degrades the
+	// puff and says which effect, it never escapes load().
+	static puff_trail_spec parse_puff_trail(const std::string& id, const nlohmann::json& block)
+	{
+		puff_trail_spec spec;
+		const auto number = [&](const char* key, double& out)
+		{
+			if (const auto found = block.find(key); found != block.end() && found->is_number())
+			{
+				out = found->get<double>();
+			}
+		};
+		if (const auto found = block.find("size"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "art")
+			{
+				spec.size = puff_trail_spec::size_mode::art;
+			}
+			else if (mode != "host")
+			{
+				log::warning("effect '{}' puff_trail size '{}' is not host or art - host used", id, mode);
+			}
+		}
+		number("size_scale", spec.size_scale);
+		number("fade_in_ms", spec.fade_in_ms);
+		number("hold_ms", spec.hold_ms);
+		number("fade_out_ms", spec.fade_out_ms);
+		if (const auto found = block.find("spawn_ms"); found != block.end() && found->is_array() &&
+		                                                found->size() >= 2 && (*found)[0].is_number() &&
+		                                                (*found)[1].is_number())
+		{
+			spec.spawn_min_ms = (*found)[0].get<double>();
+			spec.spawn_max_ms = (*found)[1].get<double>();
+		}
+		else if (found != block.end() && found->is_number())
+		{
+			spec.spawn_min_ms = found->get<double>();
+			spec.spawn_max_ms = spec.spawn_min_ms;
+		}
+		if (const auto found = block.find("alpha"); found != block.end() && found->is_number())
+		{
+			spec.alpha = static_cast<std::uint8_t>(std::clamp(found->get<int>(), 0, static_cast<int>(puff_trail_spec::opaque)));
+		}
+		if (const auto found = block.find("tint");
+		    found != block.end() && found->is_array() && found->size() >= effect_player::rgb_channel_count)
+		{
+			spec.tint = color{(*found)[0].get<std::uint8_t>(), (*found)[1].get<std::uint8_t>(),
+			                  (*found)[2].get<std::uint8_t>(), effect_player::opaque_alpha};
+		}
+		if (const auto found = block.find("layer"); found != block.end() && found->is_string())
+		{
+			spec.over_entities = found->get<std::string>() != "ground";
+		}
+		const double scale = std::clamp(spec.size_scale, 0.0, puff_trail_spec::max_size_scale);
+		if (scale != spec.size_scale || scale <= 0.0)
+		{
+			log::warning("effect '{}' puff_trail size_scale {} is outside (0, {}] - clamped", id, spec.size_scale,
+			             puff_trail_spec::max_size_scale);
+			spec.size_scale = scale > 0.0 ? scale : puff_trail_spec{}.size_scale; // zero would draw nothing
+		}
+		return spec;
+	}
+
 	bool effect_player::load(asset_archives& archives)
 	{
 		const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
@@ -69,6 +133,11 @@ namespace hb::client
 			if (const auto opt = record.find("one_per_tile"); opt != record.end() && opt->is_boolean())
 			{
 				def.one_per_tile = opt->get<bool>();
+			}
+			// THE PUFF TRAIL: a display kind - a status naming this effect leaves fading puffs of its art.
+			if (const auto trail = record.find("puff_trail"); trail != record.end() && trail->is_object())
+			{
+				def.puff_trail = parse_puff_trail(id, *trail);
 			}
 			// THE LIGHT BLOCK (.claude/design/effects/effect-light.md): a bare threshold, an object, or false.
 			if (const auto light = record.find("light"); light != record.end())
@@ -934,6 +1003,47 @@ namespace hb::client
 		out_left = left;
 		out_right = right;
 		return true;
+	}
+
+	const puff_trail_spec* effect_player::puff_trail_of(std::string_view id) const
+	{
+		const auto found = m_defs.find(std::string(id));
+		if (found == m_defs.end() || !found->second.puff_trail.has_value())
+		{
+			return nullptr;
+		}
+		return &*found->second.puff_trail;
+	}
+
+	void effect_player::draw_frame_scaled(renderer& target, const camera& view, std::string_view id,
+	                                      int frame_index, double world_x, double world_y, double scale,
+	                                      blend_mode blend, const std::optional<color>& tint_override,
+	                                      std::uint8_t alpha) const
+	{
+		const auto it = m_art.find(std::string(id));
+		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
+		{
+			return; // not preloaded
+		}
+		const loaded_effect& art = it->second;
+		const color base = tint_override.value_or(art.tint);
+		const color full{base.r, base.g, base.b, alpha};
+		const int total = static_cast<int>(art.frames.size());
+		const hb::shared::sprite_sheet::sprite_frame& f =
+			art.frames[static_cast<std::size_t>(std::clamp(frame_index, 0, total - 1))];
+		const rect source{f.x, f.y, f.width, f.height};
+		const float dest_w = static_cast<float>(f.width * scale);
+		const float dest_h = static_cast<float>(f.height * scale);
+		const float dest_x = static_cast<float>(view.to_screen_x(world_x)) - dest_w / 2.0f;
+		const float dest_y = static_cast<float>(view.to_screen_y(world_y)) - dest_h / 2.0f;
+		if (blend == blend_mode::additive)
+		{
+			target.draw_tinted_scaled_additive(*art.tex, source, dest_x, dest_y, dest_w, dest_h, full);
+		}
+		else
+		{
+			target.draw_tinted_scaled(*art.tex, source, dest_x, dest_y, dest_w, dest_h, full);
+		}
 	}
 
 	void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,

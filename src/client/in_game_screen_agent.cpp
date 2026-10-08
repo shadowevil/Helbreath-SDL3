@@ -20,7 +20,9 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <charconv>
 #include <cstdint>
+#include <system_error>
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
@@ -637,6 +639,47 @@ namespace hb::client
 		const hb::shared::net::debug_kill_request request;
 		m_connection.queue(request.serialize());
 		hb::log::info("testing kill requested - asking the server to kill the local player");
+		return true;
+	}
+
+	bool in_game_screen::agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+	                                        std::uint32_t target_object_id, std::string& detail)
+	{
+		if (!m_networked || m_phase != phase::entered)
+		{
+			detail = "needs an entered world with a live server connection";
+			return false;
+		}
+		// A numeric argument is an id, anything else an internal name; either must be in the status cache, so a typo
+		// is refused here and never reaches the server as a guess.
+		const hb::shared::net::status_effect_cache_row* row = nullptr;
+		std::uint16_t numeric_id = 0;
+		const auto digits_end = status.data() + status.size();
+		const auto parsed = std::from_chars(status.data(), digits_end, numeric_id);
+		if (!status.empty() && parsed.ec == std::errc{} && parsed.ptr == digits_end)
+		{
+			row = m_context.content.status_effect_of(numeric_id);
+		}
+		else
+		{
+			row = m_context.content.status_effect_named(status);
+		}
+		if (row == nullptr)
+		{
+			detail = std::format("unknown status '{}' - not in the status cache", status);
+			return false;
+		}
+		hb::shared::net::debug_status_request request;
+		request.status_effect_id = row->id;
+		request.duration_ms = duration_ms;
+		request.target_object_id = target_object_id;
+		m_connection.queue(request.serialize());
+		detail = std::format("{} (id {})", row->internal_name, row->id);
+		hb::log::info("testing status requested - '{}' id {} for {} ms on {}", row->internal_name, row->id,
+		              duration_ms,
+		              target_object_id == hb::shared::net::debug_status_request::target_self
+		                  ? std::string("self")
+		                  : std::to_string(target_object_id));
 		return true;
 	}
 

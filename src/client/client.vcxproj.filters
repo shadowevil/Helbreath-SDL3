@@ -437,6 +437,9 @@
     <ClCompile Include="status_icon_bar.cpp">
       <Filter>helbreath\hud\status</Filter>
     </ClCompile>
+    <ClCompile Include="puff_trail.cpp">
+      <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
     <ClCompile Include="status_overlays.cpp">
       <Filter>helbreath\hud\status</Filter>
     </ClCompile>
@@ -891,6 +894,9 @@
       <Filter>helbreath\entities\shadows</Filter>
     </ClInclude>
     <ClInclude Include="status_icon_bar.h">
+      <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="puff_trail.h">
       <Filter>helbreath\hud\status</Filter>
     </ClInclude>
     <ClInclude Include="status_overlays.h">

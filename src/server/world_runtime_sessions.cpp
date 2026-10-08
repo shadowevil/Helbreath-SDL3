@@ -610,6 +610,9 @@ namespace hb::server
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
 			break;
+		case message_id::debug_status_request:
+			route_timed_request<debug_status_request, &world_runtime::handle_debug_status>(session, incoming, now);
+			break;
 #endif
 		default:
 			break; // no in-world meaning (world_enter_request included): ignored, never answered

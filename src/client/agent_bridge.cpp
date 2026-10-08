@@ -691,6 +691,9 @@ namespace hb::client
 		case command::kill_player:
 			run_kill_player(active_game, result, error);
 			break;
+		case command::set_status:
+			run_set_status(args, active_game, result, error);
+			break;
 		case command::preview_status:
 			run_preview_status(args, active_game, result, error);
 			break;
@@ -1012,6 +1015,61 @@ namespace hb::client
 		else
 		{
 			error = "kill_player needs an entered world with a live server connection";
+		}
+	}
+
+	void agent_bridge::run_set_status(const json& args, game& active_game, json& result, std::string& error)
+	{
+		// `status` is a name or an id, so it is read raw: a JSON number is an id, a string a name (or digits, an id).
+		std::string status;
+		if (const auto found = args.find("status"); found != args.end() && found->is_number_integer())
+		{
+			status = std::to_string(found->get<long long>());
+		}
+		else if (!read_arg(args, "status", std::string{}, status, error))
+		{
+			return;
+		}
+		if (status.empty())
+		{
+			error = "set_status requires 'status' (an internal name or an id)";
+			return;
+		}
+		double seconds = 0.0; // 0 = until cleared
+		if (const auto found = args.find("seconds"); found != args.end() && !found->is_null())
+		{
+			if (!found->is_number() || found->get<double>() < 0.0)
+			{
+				error = "seconds must be a number >= 0 (0 = until cleared)";
+				return;
+			}
+			seconds = found->get<double>();
+		}
+		std::optional<int> target_id;
+		if (!read_optional_int(args, "target_id", target_id, error))
+		{
+			return;
+		}
+		if (target_id.has_value() && *target_id < 0)
+		{
+			error = "target_id must be a non-negative object id (omit it for the played character)";
+			return;
+		}
+		constexpr double milliseconds_per_second = 1000.0;
+		const auto duration_ms = static_cast<std::uint32_t>(std::lround(seconds * milliseconds_per_second));
+		const auto target = static_cast<std::uint32_t>(target_id.value_or(0));
+		std::string detail;
+		if (active_game.agent_debug_status(status, duration_ms, target, detail))
+		{
+			// only the request left; the status reaches the screen on the server's ordinary messages
+			result["sent"] = true;
+			result["status"] = detail;
+			result["duration_ms"] = duration_ms;
+			result["target_id"] = target;
+		}
+		else
+		{
+			error = "set_status: " + detail;
 		}
 	}
 

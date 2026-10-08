@@ -171,6 +171,7 @@
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
     <ClCompile Include="status_icon_bar.cpp" />
+    <ClCompile Include="puff_trail.cpp" />
     <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
@@ -336,6 +337,7 @@
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />
     <ClInclude Include="status_icon_bar.h" />
+    <ClInclude Include="puff_trail.h" />
     <ClInclude Include="status_overlays.h" />
     <ClInclude Include="settings_catalog.h" />
     <ClInclude Include="settings_controls.h" />

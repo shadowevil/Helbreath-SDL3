@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -27,7 +28,7 @@
 // The framework reads a file onto a fresh my_settings{} (an absent key keeps its default, a present key out of
 // bounds faults the whole file, a key the table does not name is warned about and ignored), writes every field in
 // table order (an ordered_json document), and writes the default file from my_settings{}.
-// A new kind of field (a flag, a text) is one more struct here with read() and write().
+// A new kind of field (a flag) is one more struct here with read() and write().
 
 namespace hb::server::scripts
 {
@@ -97,7 +98,38 @@ namespace hb::server::scripts
 		}
 	};
 
-	// The table's spellings: whole_number("key", &my_settings::member, low, high), and the same for a list.
+	// One text, at most `max_length` bytes long (empty is allowed).
+	template <typename owner_type>
+	struct text_field
+	{
+		std::string_view key;
+		std::string owner_type::*member = nullptr;
+		std::size_t max_length = 0;
+
+		[[nodiscard]] bool read(const nlohmann::json& value, owner_type& settings, std::string& fault) const
+		{
+			if (!value.is_string() || value.get_ref<const std::string&>().size() > max_length)
+			{
+				fault = std::format("'{}' must be a text of at most {} characters", key, max_length);
+				return false;
+			}
+			settings.*member = value.get<std::string>();
+			return true;
+		}
+		void write(nlohmann::ordered_json& document, const owner_type& settings) const
+		{
+			document[std::string(key)] = settings.*member;
+		}
+	};
+
+	// The table's spellings: whole_number("key", &my_settings::member, low, high), the same for a list, and
+	// text("key", &my_settings::member, max_length).
+	template <typename owner_type>
+	[[nodiscard]] constexpr text_field<owner_type> text(std::string_view key, std::string owner_type::*member,
+	                                                    std::size_t max_length)
+	{
+		return {.key = key, .member = member, .max_length = max_length};
+	}
 	template <typename owner_type, std::integral value_type>
 	[[nodiscard]] constexpr whole_number_field<owner_type, value_type> whole_number(std::string_view key,
 	                                                                               value_type owner_type::*member,

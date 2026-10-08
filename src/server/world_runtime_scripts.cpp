@@ -1,9 +1,12 @@
 #include "world_runtime.h"
 
 #include "shared/game/pathfinding.h"
+#include "shared/util/log.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -151,36 +154,112 @@ namespace hb::server
 		return affords && !cast_cooling_down(*caster, spell_id, m_world.m_now_seconds);
 	}
 
-	bool world_runtime::script_bridge::apply_status(std::uint32_t target_id, std::string_view status_name,
-	                                                int magnitude, int duration_ms, std::uint32_t source_id)
+	world_runtime::script_bridge::status_target world_runtime::script_bridge::status_target_of(
+		std::uint32_t target_id) const
+	{
+		status_target target;
+		target.player = m_world.find_session(target_id);
+		target.creature = target.player == nullptr ? m_world.find_npc(target_id) : nullptr;
+		target.alive = target.player != nullptr ? target.player->entered && !target.player->dead
+		                                        : target.creature != nullptr && !target.creature->dead;
+		return target;
+	}
+
+	void world_runtime::script_bridge::refuse_aura(std::string_view aura_name, std::string_view why)
+	{
+		if (m_refused_auras.insert(std::string(aura_name)).second)
+		{
+			log::warning("scripts: aura '{}' refused - {}", aura_name, why);
+		}
+	}
+
+	bool world_runtime::script_bridge::set_status_effect(std::uint32_t target_id, std::string_view status_name,
+	                                                     int magnitude, int duration_ms, std::uint32_t source_id)
 	{
 		const status_effect_definition* status = m_world.m_spells.status_of_name(status_name);
-		client_session* player = m_world.find_session(target_id);
-		npc* creature = player == nullptr ? m_world.find_npc(target_id) : nullptr;
-		const bool alive = player != nullptr ? player->entered && !player->dead : creature != nullptr && !creature->dead;
-		if (status == nullptr || !alive)
+		const status_target target = status_target_of(target_id);
+		if (status == nullptr || !target.alive)
 		{
 			return false; // an unknown status, or a target that is gone or a corpse
 		}
 		const double now = m_world.m_now_seconds;
-		if (!status->positive && player != nullptr && arrival_protected(*player, now))
+		if (!status->positive && target.player != nullptr && arrival_protected(*target.player, now))
 		{
 			return false; // a harmful status waits out a player's arrival grace (HB-0151)
 		}
-		std::vector<active_status>& list = player != nullptr ? player->statuses : creature->statuses;
-		const status_carrier carrier = player != nullptr ? carrier_of(*player) : carrier_of(*creature);
+		std::vector<active_status>& list = target.player != nullptr ? target.player->statuses : target.creature->statuses;
+		const status_carrier carrier = target.player != nullptr ? carrier_of(*target.player) : carrier_of(*target.creature);
 		const status_source source{.caster_id = source_id};
 		const bool applied = m_world.apply_status(carrier, list, *status, magnitude, duration_ms,
 		                                          status->default_tick_ms, source, now);
-		if (creature != nullptr)
+		if (target.creature != nullptr)
 		{
-			m_world.wake_creature(*creature, now, scripts::wake_cause::status_landed);
+			m_world.wake_creature(*target.creature, now, scripts::wake_cause::status_landed);
 		}
 		if (applied)
 		{
 			m_world.broadcast_status_effects(target_id, list, now);
 		}
 		return applied;
+	}
+
+	bool world_runtime::script_bridge::set_aura(std::uint32_t target_id, std::string_view aura_name)
+	{
+		const status_effect_definition* aura = m_world.m_spells.status_of_name(aura_name);
+		if (aura == nullptr)
+		{
+			refuse_aura(aura_name, "no such status in hb_world status_effects");
+			return false;
+		}
+		if (!aura->is_visual_only())
+		{
+			refuse_aura(aura_name, "the status has a gameplay effect, so it is not a visual aura");
+			return false;
+		}
+		const status_target target = status_target_of(target_id);
+		if (!target.alive)
+		{
+			return false; // gone or a corpse
+		}
+		std::vector<active_status>& list = target.player != nullptr ? target.player->statuses : target.creature->statuses;
+		const status_carrier carrier = target.player != nullptr ? carrier_of(*target.player) : carrier_of(*target.creature);
+		// Indefinite (duration 0), no magnitude, no source. A drawn aura wakes nobody: a sleeping creature keeps it.
+		const double now = m_world.m_now_seconds;
+		const bool applied = m_world.apply_status(carrier, list, *aura, 0, 0, aura->default_tick_ms, status_source{}, now);
+		if (applied)
+		{
+			m_world.broadcast_status_effects(target_id, list, now);
+		}
+		return applied || std::ranges::any_of(list, [&aura](const active_status& live)
+		                                      { return live.status_effect_id == aura->id; });
+	}
+
+	bool world_runtime::script_bridge::clear_status_effect(std::uint32_t target_id, std::string_view status_name)
+	{
+		const status_effect_definition* status = m_world.m_spells.status_of_name(status_name);
+		const status_target target = status_target_of(target_id);
+		if (status == nullptr || (target.player == nullptr && target.creature == nullptr))
+		{
+			return false;
+		}
+		std::vector<active_status>& list = target.player != nullptr ? target.player->statuses : target.creature->statuses;
+		const status_carrier carrier = target.player != nullptr ? carrier_of(*target.player) : carrier_of(*target.creature);
+		const int status_effect_id = status->id;
+		const auto drop = [status_effect_id](std::vector<active_status>& carried)
+		{
+			return erase_status(carried, status_effect_id);
+		};
+		const bool removed = m_world.end_statuses(carrier, list, status_end_reason::expired, drop);
+		if (removed)
+		{
+			m_world.broadcast_status_effects(target_id, list, m_world.m_now_seconds);
+		}
+		return removed;
+	}
+
+	bool world_runtime::script_bridge::clear_aura(std::uint32_t target_id, std::string_view aura_name)
+	{
+		return clear_status_effect(target_id, aura_name);
 	}
 
 	void world_runtime::script_bridge::set_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller,

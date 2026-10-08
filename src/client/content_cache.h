@@ -118,6 +118,11 @@ namespace hb::client
 		// is otherwise silently inert
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
 		[[nodiscard]] bool has_status_named(std::string_view internal_name) const;
+#ifdef DEF_CLAUDE_TESTING
+		// the cached status with this internal name, or nullptr (the agent bridge's name -> id resolution)
+		[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_named(
+			std::string_view internal_name) const;
+#endif
 		// NPC dialogue views (decisions/npc-dialogue.md): a creature's ordered offerings (empty = not
 		// interactable), a greeting or node by id (nullptr on a miss), a node's ordered choices
 		[[nodiscard]] const std::vector<hb::shared::net::npc_offering_row>& offerings_of(

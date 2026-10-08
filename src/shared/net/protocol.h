@@ -5,6 +5,7 @@
 #include "shared/game/object_footprint.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/message.h"
+#include "shared/util/claude_testing.h" // DEF_CLAUDE_TESTING: the debug_status_request harness
 
 #include <array>
 #include <cstdint>
@@ -188,6 +189,11 @@ namespace hb::shared::net
 		// at every send, so the stream order is exactly the order the server produced; only move_confirm,
 		// move_reject and server_time_response may overtake an open bundle (they name no other entity).
 		entity_motion_bundle = 0x0200,
+		// DEBUG aid (HB-0409 test harness): put a status on me or a creature in view. Client -> server, past the
+		// inter-server block. DEF_CLAUDE_TESTING only, id and struct both: a release build carries none of it.
+#ifdef DEF_CLAUDE_TESTING
+		debug_status_request = 0x0201,
+#endif
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1154,6 +1160,24 @@ namespace hb::shared::net
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<debug_kill_request> deserialize(const message& received);
 	};
+
+#ifdef DEF_CLAUDE_TESTING
+	// DEBUG aid (HB-0409): apply a status to the requester, or to a creature in the requester's view. Only the
+	// agent bridge's set_status sends it. The server applies it through its ordinary status path, so the status
+	// reaches every observer by the real messages.
+	struct debug_status_request
+	{
+		static constexpr message_id id = message_id::debug_status_request;
+		static constexpr std::uint32_t target_self = 0; // target_object_id: the requester's own character
+
+		std::uint16_t status_effect_id = 0; // a hb_world status_effects id
+		std::uint32_t duration_ms = 0;      // 0 = until cleared (or death)
+		std::uint32_t target_object_id = target_self;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<debug_status_request> deserialize(const message& received);
+	};
+#endif // DEF_CLAUDE_TESTING
 
 	// Server -> client: someone said this, to everyone entitled to hear it, the speaker included. speaker_id may
 	// be unknown to the receiver (no bubble then); speaker_side tags a traveler's two faction channels.

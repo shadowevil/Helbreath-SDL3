@@ -869,10 +869,24 @@ namespace hb::server
 			                                                        scripts::prey_scope scope) override;
 			[[nodiscard]] bool is_player(std::uint32_t object_id) const override;
 			[[nodiscard]] bool can_cast(std::uint32_t creature_id, std::int32_t spell_id) const override;
-			[[nodiscard]] bool apply_status(std::uint32_t target_id, std::string_view status_name, int magnitude,
-			                                int duration_ms, std::uint32_t source_id) override;
+			[[nodiscard]] bool set_status_effect(std::uint32_t target_id, std::string_view status_name, int magnitude,
+			                                     int duration_ms, std::uint32_t source_id) override;
+			[[nodiscard]] bool set_aura(std::uint32_t target_id, std::string_view aura_name) override;
+			bool clear_aura(std::uint32_t target_id, std::string_view aura_name) override;
+			bool clear_status_effect(std::uint32_t target_id, std::string_view status_name) override;
 
 		private:
+			// The one carrier lookup the status calls share: the player or the creature an id names (neither when it is
+			// gone), and whether it is alive.
+			struct status_target
+			{
+				client_session* player = nullptr;
+				npc* creature = nullptr;
+				bool alive = false;
+			};
+			[[nodiscard]] status_target status_target_of(std::uint32_t target_id) const;
+			// Warns once per aura name that set_aura refused it, so a spawn of a thousand creatures logs one line.
+			void refuse_aura(std::string_view aura_name, std::string_view why);
 			[[nodiscard]] double now_seconds() const override;
 			void set_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller, std::string_view key,
 			                  std::optional<scripts::subtitle_colour> colour) override;
@@ -882,6 +896,7 @@ namespace hb::server
 			void tell_everyone(const scripts::script_entry& caller, std::string_view key) override;
 
 			world_runtime& m_world;
+			std::unordered_set<std::string> m_refused_auras;
 		};
 		// The tile an entity with this object id stands on and its map, a player or a live creature; nullopt for
 		// neither.
@@ -2223,6 +2238,11 @@ namespace hb::server
 		// attacker, so a corpse is reachable by the real death route. Entered sessions only.
 		void handle_debug_kill(client_session& session, const hb::shared::net::debug_kill_request& request,
 		                       double now);
+		// DEBUG (debug_status_request, HB-0409): a status on the requester or on a creature in its view - a visual-only
+		// one through set_aura, any other through set_status_effect with the requester as source. Anything else is
+		// refused with one debug line.
+		void handle_debug_status(client_session& session, const hb::shared::net::debug_status_request& request,
+		                         double now);
 #endif
 		// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 		// erase them from the live population. (Respawn on the spawn timer is a later slice.)

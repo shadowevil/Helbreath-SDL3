@@ -60,6 +60,8 @@ namespace hb::client
 		[[nodiscard]] std::string agent_reload_pivots(std::string_view archive, std::string_view entry,
 		                                              std::string_view dir) override;
 		[[nodiscard]] bool agent_debug_kill() override;
+		[[nodiscard]] bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                      std::uint32_t target_object_id, std::string& detail) override;
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		[[nodiscard]] std::vector<agent_widget> agent_widgets() override;
 		void agent_frame_presented() override;

@@ -68,6 +68,7 @@ namespace hb::client
 			text,
 			set_text,
 			kill_player,
+			set_status,
 			preview_status,
 			widgets,
 			widget_click,
@@ -100,6 +101,7 @@ namespace hb::client
 			{"text", command::text},
 			{"set_text", command::set_text},
 			{"kill_player", command::kill_player},
+			{"set_status", command::set_status},
 			{"preview_status", command::preview_status},
 			{"widgets", command::widgets},
 			{"widget_click", command::widget_click},
@@ -311,6 +313,9 @@ namespace hb::client
 		// Asks the SERVER to kill the played character (net::debug_kill_request); nothing is set locally.
 		static void run_kill_player(game& active_game, json& result, std::string& error);
 		// A local RENDER preview of a status's body treatment (statuses.json), held until "" - not a status.
+		// Asks the SERVER to put a status on the player or a creature in view (net::debug_status_request); the name
+		// resolves through the client's status cache and an unknown one is refused.
+		static void run_set_status(const json& args, game& active_game, json& result, std::string& error);
 		static void run_preview_status(const json& args, game& active_game, json& result, std::string& error);
 		// The active screen's controls (dialogs first), in the logical click space, with the view size.
 		static void run_widgets(game& active_game, renderer& target, json& result);

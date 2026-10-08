@@ -90,6 +90,9 @@ namespace hb::client
 				mask.solid.assign(static_cast<std::size_t>(frame.width) * frame.height, 0);
 
 				int first_solid_row = frame.height; // sentinel: no solid pixel yet
+				int last_solid_row = -1;
+				int first_solid_col = frame.width;
+				int last_solid_col = -1;
 				if (pixels != nullptr)
 				{
 					for (int row = 0; row < frame.height; ++row)
@@ -111,11 +114,17 @@ namespace hb::client
 								{
 									first_solid_row = row;
 								}
+								last_solid_row = std::max(last_solid_row, row);
+								first_solid_col = std::min(first_solid_col, col);
+								last_solid_col = std::max(last_solid_col, col);
 							}
 						}
 					}
 				}
 				mask.top_row = first_solid_row < frame.height ? first_solid_row : 0;
+				mask.bottom_row = last_solid_row >= 0 ? last_solid_row : 0;
+				mask.left_col = first_solid_col < frame.width ? first_solid_col : 0;
+				mask.right_col = last_solid_col >= 0 ? last_solid_col : 0;
 				frames.push_back(std::move(mask));
 			}
 			kind.sheets.push_back(std::move(frames));
@@ -187,6 +196,23 @@ namespace hb::client
 			return default_top_offset;
 		}
 		return mask->pivot_y + mask->top_row;
+	}
+
+	entity_hitmask::silhouette_box entity_hitmask::silhouette_bounds(const hb::shared::game::entity& subject,
+	                                                                  bool is_player)
+	{
+		silhouette_box box;
+		const frame_mask* mask = frame_for(subject, is_player);
+		if (mask == nullptr)
+		{
+			return box;
+		}
+		box.left = mask->pivot_x + mask->left_col;
+		box.top = mask->pivot_y + mask->top_row;
+		box.right = mask->pivot_x + mask->right_col + 1;
+		box.bottom = mask->pivot_y + mask->bottom_row + 1;
+		box.valid = true;
+		return box;
 	}
 
 #ifdef DEF_CLAUDE_TESTING

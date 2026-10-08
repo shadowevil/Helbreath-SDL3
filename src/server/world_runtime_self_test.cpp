@@ -5947,11 +5947,19 @@ namespace hb::server
 		// 4. A TIMED STATUS runs its whole cycle: awake until it is gone.
 		active_status poison;
 		poison.status_effect_id = poison_status_id;
+		poison.expires_at = later + fight_seconds;
 		wolf.statuses.push_back(poison);
 		const bool afflicted_stays = !creature_activity::may_sleep(wolf, later, sleep_grace_seconds);
 		wolf.statuses.clear();
-		check(afflicted_stays && creature_activity::is_settled(wolf, later),
-		      "creature activity: a status keeps its carrier awake until it expires, then it is settled");
+		// An indefinite status that never ticks (an aura) has no work, so it keeps nobody awake.
+		active_status aura;
+		aura.status_effect_id = poison_status_id;
+		wolf.statuses.push_back(aura);
+		const bool aura_settled = creature_activity::is_settled(wolf, later);
+		wolf.statuses.clear();
+		check(afflicted_stays && aura_settled && creature_activity::is_settled(wolf, later),
+		      "creature activity: a timed status keeps its carrier awake until it expires; an indefinite quiet one "
+		      "(an aura) does not");
 
 		// 5. THE GRACE: settled is not enough - no player in range for the whole 60 s, counted from the last one.
 		check(!creature_activity::may_sleep(wolf, woke_at + short_of_grace, sleep_grace_seconds) &&

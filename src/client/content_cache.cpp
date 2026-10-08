@@ -539,6 +539,17 @@ namespace hb::client
 		                   { return entry.second.internal_name == internal_name; });
 	}
 
+#ifdef DEF_CLAUDE_TESTING
+	const hb::shared::net::status_effect_cache_row* content_cache::status_effect_named(
+		std::string_view internal_name) const
+	{
+		const auto found = std::find_if(m_status_effects.begin(), m_status_effects.end(),
+		                                [internal_name](const auto& entry)
+		                                { return entry.second.internal_name == internal_name; });
+		return found != m_status_effects.end() ? &found->second : nullptr;
+	}
+#endif
+
 	const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(
 		std::uint16_t creature_id) const
 	{

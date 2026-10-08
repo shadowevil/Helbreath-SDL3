@@ -192,3 +192,25 @@ Related: `.claude/design/plans/spell_rendering.md` (what the renderer must be TO
 contract), `.claude/design/plans/spells.md` sect. 3 (the settled vocabulary: **effect** = visual,
 **outcome** = what a cast does, **status** = a timed state on an entity; this pointer used to name a
 `spell_decisions.md` that is not in the repo).
+
+### 6x. `puff_trail` - a status's visual aura (HB-0409, 2026-10-08)
+
+An effect record with a `puff_trail` block is drawn as a trail of puffs for any entity carrying a status whose
+`status_effects.display_id` names the record. That entity can be a creature, another player or the local player. A
+new aura is therefore an `effects.json` record plus a status row, with no code (user, 2026-10-08: "we might have a
+lot of those"). Each puff stays on the tile where it spawned, plays the record's frame window over its life and
+fades out. The emitter stops when its host loses the status, leaves view or dies.
+
+| key | value |
+|---|---|
+| `size` | `"host"` (default: the host's silhouette bounds) or `"art"` (the art's native size) |
+| `size_scale` | a multiplier, 0..8 |
+| `spawn_ms` | `[min, max]` jittered gap between puffs, or one number for a fixed gap; the first puff starts at a random share of one gap |
+| `fade_in_ms`, `hold_ms`, `fade_out_ms` | the life of one puff |
+| `alpha` | the peak alpha, 0..255 |
+| `tint` | optional `[r,g,b]`, overriding the record's tint |
+| `layer` | `"air"` (default, over bodies) or `"ground"` (a decal under them) |
+
+Scaling is nearest-neighbour. Live puffs are capped at 512 and cleared on a map change. `poison_puffs` (in
+effects.hba) uses `poison_cloud_small` with a spawn gap of 600-1000 ms, 500/300/700 ms for fade in, hold and fade out,
+alpha 200 and tint [150,255,130].

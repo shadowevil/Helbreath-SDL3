@@ -1043,4 +1043,31 @@ namespace hb::server
 			      });
 		}
 	}
+#ifdef DEF_CLAUDE_TESTING
+	void world_runtime::handle_debug_status(client_session& session, const hb::shared::net::debug_status_request& request,
+	                                        double)
+	{
+		using hb::shared::net::debug_status_request;
+
+		const std::uint32_t requester_id = session.entity.id();
+		const std::uint32_t target_id =
+			request.target_object_id == debug_status_request::target_self ? requester_id : request.target_object_id;
+		const status_effect_definition* status = m_spells.status_of(request.status_effect_id);
+		// Itself, or a creature this player's client knows (the view the client can point at); nothing else.
+		const bool in_view = target_id == requester_id || (find_npc(target_id) != nullptr && known_contains(session.known_ids, target_id));
+		if (status == nullptr || session.dead || !in_view)
+		{
+			log::debug("testing status {} on {} refused for player {} - {}", request.status_effect_id, target_id,
+			           requester_id, status == nullptr ? "no such status" : (session.dead ? "the requester is dead" : "not itself or a creature in view"));
+			return;
+		}
+		const bool landed = status->is_visual_only()
+		                        ? m_script_bridge.set_aura(target_id, status->internal_name)
+		                        : m_script_bridge.set_status_effect(target_id, status->internal_name, 0,
+		                                                            static_cast<int>(request.duration_ms), requester_id);
+		log::debug("testing status '{}' on {} for player {} {}", status->internal_name, target_id, requester_id,
+		           landed ? "honoured" : "did not land");
+	}
+#endif
+
 } // namespace hb::server

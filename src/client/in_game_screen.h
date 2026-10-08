@@ -21,6 +21,7 @@
 #include "minimap.h"
 #include "npc_dialogue_bar.h"
 #include "portrait.h"
+#include "puff_trail.h" // the staggered fading puffs a status display leaves behind (HB-0409)
 #include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
 #include "screen.h"
 #include "shadow.h"
@@ -251,6 +252,9 @@ namespace hb::client
 		[[nodiscard]] agent_identity agent_local_identity() const override;
 		// Agent-bridge kill: queues debug_kill_request only; the server's ordinary death messages do the rest.
 		[[nodiscard]] bool agent_debug_kill() override;
+		// Agent-bridge status request: queues debug_status_request only; the server's ordinary status messages do the rest.
+		[[nodiscard]] bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                      std::uint32_t target_object_id, std::string& detail) override;
 		// Agent-bridge status preview: latch one statuses.json record on the local body through the shipping path.
 		[[nodiscard]] bool agent_preview_status(std::string_view internal_name) override;
 		// Agent-bridge widgets: in handle_event's click order, HUD rects mapped through hud_scale_rect.
@@ -1122,6 +1126,8 @@ namespace hb::client
 			int arrow_index = -1;  // >= 0 = an arrow in flight (m_arrow_shots), in the air (HB-0375)
 			// >= 0: one status aura, as an index into m_status_auras (a separate renderable so it can take tie 0).
 			int aura_index = -1;
+			// >= 0: one status puff (HB-0409), as an index into m_puffs; it outlives the host, so it sorts by its own tile.
+			int puff_index = -1;
 			// Co-located spell layers keep their authored order; sort stability alone cannot guarantee it.
 			int layer_order = 0;
 			// The player's resolved worn gear, as an index into m_worn_pool (-1 = none), for three passes.
@@ -1191,6 +1197,9 @@ namespace hb::client
 			int center_offset_x = 0;
 			// The sheet's lowest ink in anchor space; an overhead aura pins it to the entity's silhouette.
 			int ink_bottom = 0;
+			// Set when the display is a puff trail (effects.json `puff_trail`): the status then emits puffs and
+			// draws no ring. Points into effect_player's defs, which load once and are never rewritten.
+			const puff_trail_spec* puff = nullptr;
 		};
 		// One aura to draw this frame: whose feet it sits at, which sheet, and where that sheet's name lives.
 		struct status_aura_draw
@@ -1248,6 +1257,11 @@ namespace hb::client
 		                                                 std::string_view& out_key);
 		// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 		void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
+		// A puff-trail display (HB-0409) on one host: spawns a puff on the host's current tile when one is due.
+		void emit_status_puffs(const hb::shared::game::entity& subject, bool is_player, std::string_view effect_id,
+		                       const puff_trail_spec& spec);
+		// One live puff at its depth slot: the art scaled to its size, faded by its own age.
+		void draw_status_puff(renderer& target, const draw_item& item, double extra_seconds);
 		// One effect layer's per-pixel lights (effect_player or spell_player): each lit sprite's lightmap at `tier`,
 		// depth-compared on the sprite's own row. The spill tier then draws the sprite additively over its lightmap
 		// so night cannot dim it; the core tier is the lightmap alone.
@@ -2379,6 +2393,9 @@ namespace hb::client
 		// This frame's status auras (draw_item::aura_index points in here). Rebuilt with m_draw_items and
 		// never read across frames - it holds a raw pointer to an entity the streams own.
 		std::vector<status_aura_draw> m_status_auras;
+		// The puffs status displays have left behind and the emitters that make them (HB-0409). Unlike the auras
+		// this IS read across frames: a puff stays on its tile after its host leaves or the status ends.
+		puff_trail_field m_puffs;
 		// This frame's static electricity (push_status_auras gathers it, draw_status_statics draws it). Rebuilt
 		// with m_draw_items and never read across frames, for the same reason m_status_auras is not.
 		std::vector<status_static_draw> m_status_statics;

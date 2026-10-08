@@ -385,6 +385,7 @@ namespace hb::client
 		// Live spells and effects sit at absolute pixels on the map being left.
 		m_spells.clear();
 		m_effects.clear();
+		m_puffs.clear(); // status puffs sit on tiles of the map being left (HB-0409)
 		// The wind-up is interrupted by the warp; its circle handle is stale, and the voice is stopped.
 		m_server_cast_seconds = 0.0;
 		m_charge_effect = invalid_effect_handle;
@@ -956,6 +957,7 @@ namespace hb::client
 		m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
 		advance_bubble(step_seconds);            // HB-0342: the see-through bubble's fade and box
 		m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from
+		m_puffs.update(m_status_aura_seconds);   // on the same clock, so puffs retire and draw by one reading
 		if (m_map_light == map_environment::map_light::indoor)
 		{
 			m_light.set_time_of_day(light_default_time, 0.0);

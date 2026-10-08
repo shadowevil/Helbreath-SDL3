@@ -12,7 +12,7 @@
 namespace hb::server::scripts
 {
 
-	struct berserk_settings
+	struct berserk_settings : aura_setting
 	{
 		int weight = modifier_limits::default_weight;
 		int melee_damage_percent = default_melee_damage_percent; // 1999: iAP_SM * 2 and iAP_L * 2
@@ -24,7 +24,8 @@ namespace hb::server::scripts
 		static constexpr auto fields = std::tuple{
 			whole_number("weight", &berserk_settings::weight, modifier_limits::min_weight, modifier_limits::max_weight),
 			whole_number("melee_damage_percent", &berserk_settings::melee_damage_percent, min_melee_damage_percent,
-		                 max_melee_damage_percent)};
+		                 max_melee_damage_percent),
+			aura_setting::field};
 
 		[[nodiscard]] static localization_block default_localization()
 		{
@@ -41,7 +42,7 @@ namespace hb::server::scripts
 		[[nodiscard]] static bool applies_to(const creature_template& creature) { return modifier_may_target(creature); }
 
 		explicit entity_modifier_berserk(const settings_type& settings)
-			: labelled_modifier(subtitle_red), m_settings(settings)
+			: labelled_modifier(subtitle_red, settings), m_settings(settings)
 		{
 		}
 
