@@ -1066,6 +1066,8 @@ namespace hb::client
 		void apply_warp(const hb::shared::net::world_warp& warp, bool reload_map = true);
 		// Start the teleport fade; the map switches at the fade-out midpoint, behind black.
 		void begin_warp(const hb::shared::net::world_warp& warp);
+		// A warp is our own Teleport when it stays on this map and lands on the tile we just aimed a destination spell at.
+		[[nodiscard]] bool is_own_teleport(const hb::shared::net::world_warp& warp) const;
 		void load_world_map();
 		// Draws ground tiles radially out from the player to the render margin; returns the tile count.
 		std::size_t draw_map(renderer& target);
@@ -1931,6 +1933,12 @@ namespace hb::client
 		teleport_smoke m_teleport_smoke;
 		// The Teleport aim patch (HB-0411): a one-tile smoke of its own, drawn beside the one above.
 		destination_aim m_destination_aim;
+		// The tile our own destination cast was released at, kept until its warp lands or the cast ends: the
+		// aim patch's fade is shorter than the cast, so this is what tells a Teleport from a Recall.
+		std::optional<hb::shared::game::tile_coord> m_released_destination;
+		double m_released_destination_seconds = 0.0; // how long that memory may still claim a warp
+		// How long a released destination may wait for its warp (the wind-up's beats plus network slack).
+		static constexpr double released_destination_window_seconds = 10.0;
 		// HB-0400: the ring on the ground where a walk click landed.
 		tap_marker m_tap_marker;
 
@@ -2799,6 +2807,15 @@ namespace hb::client
 		//=========================================================================
 		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;
+		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
+		struct spell_cooldown
+		{
+			std::chrono::steady_clock::time_point ready_at{};
+			double total_seconds = 0.0;
+		};
+		std::unordered_map<std::uint16_t, spell_cooldown> m_spell_cooldowns;
+		// What is left of a spell's cooldown, 1 just cast down to 0 ready (0 for a spell with none): the book's shroud.
+		[[nodiscard]] double spell_cooldown_fraction(std::uint16_t spell_id) const;
 		// The book is minted by a factory when it opens, so it has to be told when its source changed: a
 		// spell_learned arriving, or the spells cache being delivered. Set by either, consumed in update().
 		bool m_spell_book_dirty = true;

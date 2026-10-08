@@ -278,6 +278,9 @@ namespace hb::client
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
 		m_destination_aim.reset();
+		m_released_destination.reset();
+		m_camera.end_slide();
+		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
@@ -414,6 +417,15 @@ namespace hb::client
 		m_player.set_direction(warp.direction);
 		// The stance-aware stand pose, so a warp keeps a held combat stance.
 		m_player.start_rest();
+		// A Teleport glides the view from where it stood; every other warp is behind black and snaps.
+		if (reload_map)
+		{
+			m_camera.end_slide();
+		}
+		else
+		{
+			m_camera.begin_slide();
+		}
 		// a warp is the resurrection for a dead player: clear the dead state and close the "You have died" window
 		// (the revive server-warps us home). A normal (non-death) teleport clears an already-false flag - harmless.
 		if (m_player_dead)
@@ -443,12 +455,19 @@ namespace hb::client
 		hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
 	}
 
+	bool in_game_screen::is_own_teleport(const hb::shared::net::world_warp& warp) const
+	{
+		return warp.map_name == m_map_name && m_released_destination.has_value()
+		       && m_released_destination->x == warp.x && m_released_destination->y == warp.y;
+	}
+
 	void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	{
 		// Teleport transition: fade out, swap maps at full black (apply_warp), fade in; input locked throughout.
-		// A live player warped within the map they stand on (Teleport, a same-map Recall) snaps with no fade and no
-		// reload; a revive and a warp that finds a fade already running keep the full transition.
-		const bool in_place = warp.map_name == m_map_name && !m_player_dead && m_warp_fade == warp_fade::none;
+		// Only our own Teleport (to a tile we just aimed at, on this map) skips the fade and the reload and slides the
+		// camera; a Recall, a revive and a warp that finds a fade already running keep the full transition.
+		const bool in_place = is_own_teleport(warp) && !m_player_dead && m_warp_fade == warp_fade::none;
+		m_released_destination.reset(); // any warp ends the claim, so a later Recall to that tile cannot borrow it
 		m_pending_warp = warp;
 		if (!in_place)
 		{
@@ -1562,6 +1581,14 @@ namespace hb::client
 		if (m_shadow_label_seconds > 0.0)
 		{
 			m_shadow_label_seconds = std::max(0.0, m_shadow_label_seconds - step_seconds);
+		}
+		if (m_released_destination.has_value())
+		{
+			m_released_destination_seconds -= step_seconds;
+			if (m_released_destination_seconds <= 0.0)
+			{
+				m_released_destination.reset(); // its warp never came: the cast was lost to a refusal or a drop
+			}
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// Apply the dev view-state (zoom, free cam, minimap LOD) from game_settings, once per change.

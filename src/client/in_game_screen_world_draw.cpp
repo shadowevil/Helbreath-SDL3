@@ -87,8 +87,14 @@ namespace hb::client
 
 	std::size_t in_game_screen::draw_map(renderer& target)
 	{
-		const int player_x = m_player.tile_x();
-		const int player_y = m_player.tile_y();
+		// The ground disc is centred on the player; during a teleport glide the view is elsewhere, so it follows the camera.
+		int player_x = m_player.tile_x();
+		int player_y = m_player.tile_y();
+		if (m_camera.is_sliding())
+		{
+			player_x = static_cast<int>(std::floor(m_camera.center_x() / tile_pixels));
+			player_y = static_cast<int>(std::floor(m_camera.center_y() / tile_pixels));
+		}
 		// A tile's screen position comes from the camera's single integer shift, so scrolling stays seamless.
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();

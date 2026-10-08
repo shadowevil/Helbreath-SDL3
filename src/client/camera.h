@@ -31,6 +31,19 @@ namespace hb::client
 		// Detach and hold a fixed world position (free-cam / observer); update() eases to / holds it.
 		void set_free_position(double world_x, double world_y);
 		[[nodiscard]] bool is_following() const { return m_target != nullptr; }
+		// A same-map teleport: instead of snapping, glide (eased) from the view as it stands to the live target. Only
+		// while following; a jump too short to snap is left alone. The duration scales with the distance, capped.
+		void begin_slide();
+		// Drop a glide at once, snapping back to the hard lock (a cross-map warp, a revive).
+		void end_slide()
+		{
+			m_slide_total_seconds = 0.0;
+			m_slide_elapsed_seconds = 0.0;
+		}
+		[[nodiscard]] bool is_sliding() const { return m_slide_total_seconds > 0.0; }
+		// How far through the glide the clock is, 0..1 (0 when none runs), and how long the glide was set to take.
+		[[nodiscard]] double slide_progress() const;
+		[[nodiscard]] double slide_total_seconds() const { return m_slide_total_seconds; }
 		// Nudge the free position (free-cam pan); ignored while following an entity.
 		void pan_free(double dx, double dy);
 
@@ -72,6 +85,11 @@ namespace hb::client
 		// A jump farther than this (warp / teleport / snap-back) is snapped to; bigger than any walk/run step.
 		static constexpr double snap_threshold_tiles = 1.5;
 
+		// The teleport glide: a deliberate-but-quick base, a little more per tile crossed, never past the cap.
+		static constexpr double slide_base_seconds = 0.35;
+		static constexpr double slide_seconds_per_tile = 0.01;
+		static constexpr double slide_max_seconds = 0.6;
+
 		[[nodiscard]] world_point desired_center(double extra_seconds) const;
 
 		// The viewport.
@@ -88,6 +106,12 @@ namespace hb::client
 		const hb::shared::game::entity* m_target = nullptr; // null = free position (m_free_x/y)
 		double m_free_x = 0.0;
 		double m_free_y = 0.0;
+
+		// The teleport glide: the view it left, how long it takes (0 = none running) and how far it has run.
+		double m_slide_from_x = 0.0;
+		double m_slide_from_y = 0.0;
+		double m_slide_total_seconds = 0.0;
+		double m_slide_elapsed_seconds = 0.0;
 	};
 
 } // namespace hb::client

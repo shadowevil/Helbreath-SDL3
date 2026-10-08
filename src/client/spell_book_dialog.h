@@ -96,6 +96,8 @@ namespace hb::client
 		// STUDY MODE: the auto-advance toggle was clicked; the screen persists the choice into game_settings
 		// (magic-shop.md 5c.1, PM amendment 2026-09-15).
 		std::function<void(bool on)> on_set_study_auto_advance;
+		// What is left of a spell's cooldown, 1 just cast down to 0 ready; asked per drawn row (null = no cooldowns).
+		std::function<double(std::uint16_t spell_id)> cooldown_fraction_of;
 	};
 
 	// THE PLAYER'S SPELL BOOK (spells.md 4.25 - 4.29): pages by CIRCLE, eight rows of name, element and mana a page.
@@ -247,6 +249,10 @@ namespace hb::client
 		// amendment 2026-09-15) - the footer beside the circle strip it toggles the behaviour of.
 		void layout_study_toggle(const rect& footer);
 		void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
+		// A spell's name; while it cools down (`cooldown` 1 -> 0) the shroud ink covers the letters, receding from the
+		// top down so the normal ink shows over a growing slice of them.
+		void draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x, int row_y,
+		                           int name_y, const color& ink, double cooldown) const;
 
 		// STUDY MODE: the dimmed state word ("Known" / "Not for sale") the row tail and its tooltip share; empty
 		// for the priced states, which draw the gold price instead.

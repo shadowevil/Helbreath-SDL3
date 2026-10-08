@@ -185,6 +185,9 @@ namespace hb::client::ui_colors
 
 	// REMAKE: a known spell whose INT has since been lost (spells.md 4.17): grey, its element hue kept faint.
 	inline constexpr color spell_disabled{124, 117, 105, 255};
+	// REMAKE: the shroud over a spell's name in the book while it cools down; it recedes top to bottom until the
+	// name is back in its normal ink.
+	inline constexpr color spell_cooldown_shroud{66, 60, 52, 255};
 	// How far a disabled row's element color is pulled toward spell_disabled (0 = full hue, 1 = flat grey).
 	// 0.55 was picked against Lightning, the palest element (see decisions/ui-palette.md).
 	inline constexpr double spell_disabled_element_mix = 0.55;

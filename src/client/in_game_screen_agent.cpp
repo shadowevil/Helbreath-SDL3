@@ -335,6 +335,27 @@ namespace hb::client
 		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
 		                           {"depth_tested", m_teleport_smoke_tested},
 		                           {"repaints", m_teleport_smoke.repaints()}};
+		// HB-0411: the teleport glide (progress 0..1 of its eased clock, 0 when none) and the camera it moves
+		probe["camera_slide"] = {{"active", m_camera.is_sliding()},
+		                         {"progress", m_camera.slide_progress()},
+		                         {"total_ms", static_cast<std::int64_t>(
+		                              m_camera.slide_total_seconds() * units::milliseconds_per_second + 0.5)},
+		                         {"center", {m_camera.center_x(), m_camera.center_y()}},
+		                         {"released_destination", m_released_destination.has_value()}};
+		// HB-0411: every spell cooldown still running - what is left of it, in ms and as the book's shroud fraction
+		nlohmann::json cooldowns = nlohmann::json::array();
+		const auto cooldown_now = std::chrono::steady_clock::now();
+		for (const auto& [spell_id, cooldown] : m_spell_cooldowns)
+		{
+			const double left = std::chrono::duration<double>(cooldown.ready_at - cooldown_now).count();
+			if (left > 0.0)
+			{
+				cooldowns.push_back({{"spell", spell_id},
+				                     {"remaining_ms", static_cast<std::int64_t>(left * units::milliseconds_per_second + 0.5)},
+				                     {"fraction", spell_cooldown_fraction(spell_id)}});
+			}
+		}
+		probe["spell_cooldowns"] = std::move(cooldowns);
 		// HB-0411: the destination spell's aim patch - where it is, whether it reads red, and the click-lock fade
 		probe["aim_patch"] = {{"shown", m_destination_aim.shown()},
 		                      {"tile", {m_destination_aim.tile().x, m_destination_aim.tile().y}},

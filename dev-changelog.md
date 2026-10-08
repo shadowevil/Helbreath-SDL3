@@ -94,6 +94,8 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- Teleport camera slide: after our own Teleport (a same-map warp landing on the tile our destination cast was released at) the camera eases to the new spot (`camera::begin_slide`, cubic ease-out, 0.35 s + 0.01 s per tile, capped 0.6 s) with no fade or map reload; every other warp, a same-map Recall included, keeps the full fade; `draw_map` centres its ground disc on the camera tile while sliding.
+- Spell book cooldown shroud: a spell on cooldown has its name shrouded (`ui_colors::spell_cooldown_shroud`), receding top to bottom as it elapses; the clock starts at our own `spell_cast_resolved` from the cache row's `cooldown_ms` and clears on a fresh entry, as the server's does; bridge probe `camera_slide` and `spell_cooldowns`.
 - Teleport aim patch (HB-0411, `destination_aim`): once a destination spell's wind-up ends, a one-tile `teleport_smoke` patch tracks the tile under the mouse, red (`aim_patch.invalid_color`) on an out-of-range, blocked, occupied or own tile, where a click sends nothing; a valid click sends that tile with `target_id` 0, locks the patch and fades it over `aim_patch.fade_seconds` (1.5 s); a refusal unlocks it. `teleport_smoke` gains `set_tint`, `set_opacity`, named tuning sections and a slide-not-bake single-tile snap; bridge `aim_patch` probe and journal events.
 - `puff_trail` display kind in effects.json (HB-0409): staggered, tile-anchored puffs sized to the host's silhouette, with spawn jitter, fade in / hold / fade out, alpha, tint and layer, drawn for a status on any entity; each puff is fixed at the host's interpolated world position (`anchor_to`), grows and rises ease-out from the host's feet (`anchor`, `rise_*`, `scale_*`), and `poison_puffs` lives 3 s with a 350-550 ms gap so a walking monster lays a trail.
 - DEF_CLAUDE_TESTING only: agent-bridge `set_status` command and `hb_set_status` MCP tool send `debug_status_request`; `content_cache::status_effect_named`.
@@ -120,7 +122,7 @@
 - Jump Point Search stops at a scanned-tile budget (8 tiles per node of the A* budget).
 
 **Changed**
-- A world warp to the map the player already stands on snaps the player with no fade or map reload, keeping live spell effects (same-map Recall too); clicks during a destination spell's wind-up are swallowed.
+- Clicks during a destination spell's wind-up are swallowed.
 - Dialog item icons (inventory, shop, character sheet, drag, portrait) enlarge with Sharp + unsharp instead of Catmull-Rom; reductions keep Lanczos.
 - `sprite_collection::load_pixel_art_group` takes the enlarge filter and the slots that use the sharp path.
 - Arrows in flight cast a projected silhouette shadow at their ground point, offset by height along the sun, moon or a lamp and turned along the shadow's track, like players and trees; an unlit airborne spell layer gets a soft round contact shadow that widens and fades with height (no current spell triggers it).

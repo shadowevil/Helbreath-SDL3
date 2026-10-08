@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -341,8 +342,11 @@ namespace hb::client
 			const std::string display_name =
 				strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 			const int name_y = row_y + row_pad_top;
-			name_font.draw_text(target, display_name, area.x + row_pad_x, name_y,
-			                    dimmed ? ui_colors::spell_disabled : ui_colors::panel_body);
+			const double cooldown = (!studying && entry.spell_id != 0 && m_callbacks.cooldown_fraction_of)
+			                            ? m_callbacks.cooldown_fraction_of(entry.spell_id)
+			                            : 0.0;
+			draw_name_with_shroud(target, name_font, display_name, area.x + row_pad_x, row_y, name_y,
+			                      dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, cooldown);
 
 			// the mana cost, right-aligned on the name's line in the numeral face (a studying book draws its state here)
 			if (!studying && entry.mana > 0)
@@ -382,6 +386,26 @@ namespace hb::client
 				render_study_tail(target, ctx, entry, mana_right, name_y, sub_y);
 			}
 		}
+	}
+
+	void spell_book_dialog::draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x,
+	                                              int row_y, int name_y, const color& ink, double cooldown) const
+	{
+		if (cooldown <= 0.0)
+		{
+			name_font.draw_text(target, text, x, name_y, ink);
+			return;
+		}
+		// the shrouded name whole, then the true ink over the slice the shroud has already slid off (the top)
+		name_font.draw_text(target, text, x, name_y, ui_colors::spell_cooldown_shroud);
+		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * m_name_line));
+		if (revealed <= 0)
+		{
+			return;
+		}
+		target.push_clip(rect{x, row_y, name_column_width, (name_y - row_y) + revealed});
+		name_font.draw_text(target, text, x, name_y, ink);
+		target.pop_clip();
 	}
 
 	std::string_view spell_book_dialog::study_state_label(const spell_book_entry& entry)

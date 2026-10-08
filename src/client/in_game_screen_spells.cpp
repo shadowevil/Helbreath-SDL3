@@ -196,6 +196,8 @@ namespace hb::client
 		journal_cast_aim(0, tile, tile, false);
 #endif
 		m_destination_aim.lock(m_context.target, tile);
+		m_released_destination = tile; // the warp that lands here is our Teleport (begin_warp)
+		m_released_destination_seconds = released_destination_window_seconds;
 #ifdef DEF_CLAUDE_TESTING
 		journal_aim_patch("lock", destination_aim::verdict_name(verdict));
 #endif
@@ -282,6 +284,7 @@ namespace hb::client
 		if (m_cast_arm == spell_arm_state::released)
 		{
 			m_cast_arm = spell_arm_state::armed;
+			m_released_destination.reset(); // refused: no warp is coming for that tile
 			// a destination spell's patch was locked at the click: the refusal sets it tracking again (HB-0411)
 			if (m_destination_aim.locked())
 			{
@@ -296,6 +299,7 @@ namespace hb::client
 	void in_game_screen::abandon_local_cast()
 	{
 		m_cast_lock_seconds = 0.0; // the LOCAL-only cast hold, if this was a dev-page cast
+		m_released_destination.reset(); // the cast is over without a warp
 		// the wind-up's own output goes with the wind-up: pose, rune circle, charge voice, overhead name
 		end_local_wind_up();
 		m_say.clear_cast(m_player.id());
@@ -513,6 +517,7 @@ namespace hb::client
 			return;
 		}
 		m_cast_lock_seconds = 0.0;
+		m_released_destination.reset(); // a cancelled cast sends no warp
 		end_local_wind_up();
 		// Whose cancel was this? Only the re-arm's echo must not disarm; every other cancel does.
 		// The flag fails safe: a lost one costs a re-pick, and it is reset on every route that ends a cast.
@@ -555,6 +560,15 @@ namespace hb::client
 			end_remote_charge(found->second);
 		}
 		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(resolved.spell_id);
+		// The server starts the cooldown at this release (and only here); a spell_on_cooldown refusal never restarts it.
+		if (resolved.caster_id == m_player.id() && row != nullptr && row->cooldown_ms > 0)
+		{
+			spell_cooldown& cooldown = m_spell_cooldowns[resolved.spell_id];
+			cooldown.total_seconds = row->cooldown_ms / units::milliseconds_per_second;
+			cooldown.ready_at = std::chrono::steady_clock::now()
+			                    + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+			                        std::chrono::duration<double>(cooldown.total_seconds));
+		}
 		if (row == nullptr || row->display_id.empty())
 		{
 			// the cache does not hold this spell: draw NOTHING rather than guess at a look. The hits and the
