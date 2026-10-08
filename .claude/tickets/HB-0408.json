@@ -1,0 +1,18 @@
+{
+  "id": "HB-0408",
+  "summary": "HUD health bar turns green 'Poisoned' / orange 'Burning' while the status runs",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T10:22:38Z",
+  "updated": "2026-10-08T10:28:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-08: \"when poisoned or burned the health bar should reflect turning the health bar a green color and saying poisoned. Or turning it more orange and saying burning\".\n\nThe local player's HUD health bar:\n- Poisoned: the bar turns green and its label reads \"Poisoned\".\n- Burning: the bar turns orange and its label reads \"Burning\".\n- Both at once: PM decision, Burning wins, since a burn can kill and poison stops at 1 HP.\n- The colours are named in ui_colors.h, and the texts live in lang.json (general.hba).\n- Client only: the status_started and status_ended packets already reach the client.\n\nThe user also confirmed: slimes look fine, and swarms are intended (\"Somewhat Intelligent gameplay is required\").\n"
+}

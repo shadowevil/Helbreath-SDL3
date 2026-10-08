@@ -86,6 +86,7 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- The local player's HP bar turns green with a "Poisoned" label while poison runs and orange with "Burning" while a burn runs (burn wins; HB-0408): `hud_health_poisoned` fill, an additive overlay for orange, `world.hp_poisoned` / `world.hp_burning` in lang.json.
 - Script subtitles (HB-0395): `script_strings` (cache resource 18) is fetched and refreshed as an id -> text table; creature nameplates draw up to three subtitle lines between name and faction in each line's colour or the 1999 gold (`ui_colors::subtitle_default_gold`), updated by `entity_subtitle_changed`; `script_text` shows on the server-notice line; bridge `inject_message` and subtitle fields for tests (DEF_CLAUDE_TESTING).
 - Sharp + unsharp item-icon resample (coverage sharp bilinear, then a Gaussian unsharp mask: sigma 2 px, amount 80%, threshold 2 levels), baked once per icon and size (HB-0396).
 - `segmented_control` UI-kit component (`ui_controls.h`): one bordered field of adjacent option buttons, wired into both Settings surfaces through `kind::segmented` and reported to the bridge per segment.

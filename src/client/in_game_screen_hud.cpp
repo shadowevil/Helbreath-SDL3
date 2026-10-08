@@ -1,5 +1,6 @@
 #include "in_game_screen.h"
 
+#include "content_cache.h" // status_effect_of - the HP bar reads the live status names
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
 #include "game_settings.h"
 #include "lang.h"
@@ -171,6 +172,9 @@ namespace hb::client
 		int local_y = anchor.y + (anchor.height - text_h) / 2;
 		switch (align)
 		{
+		case hud_number_align::left:
+			local_x = anchor.x; // hug the left end (vertical stays span-centred)
+			break;
 		case hud_number_align::right:
 			local_x = anchor.x + anchor.width - text_w; // hug the right end (vertical stays span-centred)
 			break;
@@ -199,6 +203,28 @@ namespace hb::client
 		                          hud_number_shadow_color);
 		num_font.draw_text_scaled(target, text, static_cast<float>(on.x), static_cast<float>(on.y), draw_scale,
 		                          tint);
+	}
+
+	in_game_screen::hp_bar_status in_game_screen::current_hp_bar_status() const
+	{
+		hp_bar_status found = hp_bar_status::none;
+		for (const hb::shared::net::active_status_entry& live : m_player_statuses)
+		{
+			const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(live.status_effect_id);
+			if (row == nullptr)
+			{
+				continue; // the cache row has not arrived yet
+			}
+			if (row->internal_name == burn_status_name)
+			{
+				return hp_bar_status::burning;
+			}
+			if (row->internal_name == poison_status_name)
+			{
+				found = hp_bar_status::poisoned;
+			}
+		}
+		return found;
 	}
 
 	void in_game_screen::hud_local_point(int screen_x, int screen_y, int& local_x, int& local_y) const

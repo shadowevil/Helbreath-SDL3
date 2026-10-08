@@ -631,6 +631,18 @@ namespace hb::client
 		static constexpr float bar_number_px = 12.0f;
 		static constexpr color bar_number_color{205, 220, 235, 255}; // a cool near-white glow under ADD blend
 		static constexpr int bar_number_right_margin = 4;            // gap from the HP/MP value to the bar's right end
+		// the HP bar's status label (HB-0408) sits at the bar's left end, opposite the value
+		static constexpr int bar_label_left_margin = 4;
+		// hb_world status_effects.internal_name of the two statuses that recolour the HP bar
+		static constexpr std::string_view poison_status_name = "poison";
+		static constexpr std::string_view burn_status_name = "burn";
+		// what the HP bar shows; a burn outranks poison (it can kill, poison stops at 1 HP)
+		enum class hp_bar_status
+		{
+			none,
+			poisoned,
+			burning
+		};
 		// the map-name band is the one non-additive HUD label: a flat draw under a 1px drop shadow
 		static constexpr color hud_number_shadow_color{0, 0, 0, 200};
 		static constexpr float hud_number_shadow_offset = 1.0f;
@@ -2440,6 +2452,7 @@ namespace hb::client
 		// How a HUD number sits in its anchor: right, centred, or badge-centred (differs by up to 1px).
 		enum class hud_number_align
 		{
+			left,
 			right,
 			centred,
 			badge_centred
@@ -2449,6 +2462,8 @@ namespace hb::client
 		void draw_hud_number(renderer& target, const hud_transform& t, const rect& anchor, hud_number_align align,
 		                     std::string_view text, font_face face, float px, const color& tint,
 		                     bool additive) const;
+		// The local player's running poison / burn, read off the live status list (HB-0408).
+		[[nodiscard]] hp_bar_status current_hp_bar_status() const;
 
 		minimap m_minimap;
 

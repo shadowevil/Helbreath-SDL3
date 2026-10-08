@@ -80,6 +80,13 @@ namespace hb::client::ui_colors
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.
 	inline constexpr color item_broken_tint{255, 96, 84, 255};
 
+	// REMAKE (HB-0408): the HP bar while a poison or burn runs. Poison swaps in the green fill frame; a burn lays that
+	// green frame ADDITIVELY over the red fill (the alpha scales the add) so red + green reads orange. The labels are
+	// additive glows in a lighter shade of each state.
+	inline constexpr color hp_burn_overlay{255, 255, 255, 180};
+	inline constexpr color hp_label_poisoned{190, 255, 170, 255};
+	inline constexpr color hp_label_burning{255, 214, 150, 255};
+
 	// REMAKE: the one red for "a requirement the player fails" - a restriction violated, a broken item, a
 	// stat too low, can't afford, zero durability. Shared by the item tooltip, the spell book and the shop.
 	inline constexpr color requirement_unmet{224, 96, 84, 255};

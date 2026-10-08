@@ -1,0 +1,20 @@
+{
+  "id": "HB-0409",
+  "summary": "Poisonous creatures leave staggered fading green cloud puffs (aura_id on entity_appeared)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T10:26:34Z",
+  "updated": "2026-10-08T10:26:34Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0406"
+    ]
+  },
+  "body": "User 2026-10-08: \"for mobs that are poisonous, can we add a staggered puff of clouds emitting from them? Using the art size as the size of the cloud. The cloud slowly fades in and fades out. Staying on the tile it was spawned on, repeating, so it looks like they left a puff of green cloud behind.\" Then: \"Do it now.\"\n\nPACKET CONTRACT (the PM's, agreed before either side is written):\n- **entity_appeared** (shared/net/protocol.h) gains `std::uint16_t aura_id`, appended after summoner_id.\n  - 0 = no aura.\n  - The ids come from a new shared enum, `hb::shared::game::aura_id : std::uint16_t { none = 0, poison_puffs = 1 }`, in src/shared/game/aura.h. New values are appended and never reused.\n- **Server:**\n  - A generic `script_world::set_aura(creature_guid, aura_id)` that takes plain values.\n  - The npc stores the aura.\n  - Setting it on a creature already seen re-sends entity_appeared to its observers, as summons do.\n  - The Poisonous modifier sets poison_puffs at after_spawn, and on load_state for persisted creatures.\n- **Client:** it reads aura_id, and for poison_puffs draws staggered green cloud puffs:\n  - the art is the existing poison cloud;\n  - each puff is sized to the creature's art bounds, using sharp scaling;\n  - a puff spawns roughly every 0.6-1 s with jitter;\n  - each puff fades in, holds, then fades out over about 1.5 s;\n  - each puff stays anchored to the tile it spawned on, so a moving creature leaves a trail.\n"
+}
