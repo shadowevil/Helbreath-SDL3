@@ -125,6 +125,7 @@ namespace hb::server
 		constexpr std::uint32_t pet_guid = creature_guid_base + 39'902;
 		constexpr std::uint32_t corpse_guid = creature_guid_base + 39'903;
 		constexpr std::uint32_t regen_guid = creature_guid_base + 39'904;
+		constexpr std::uint32_t dismissed_guid = creature_guid_base + 39'905;
 		constexpr std::int64_t summoner_character = 39'901;
 		constexpr int spot_offset = 2;
 		constexpr int regen_edit = 4;
@@ -275,7 +276,9 @@ namespace hb::server
 		npc& corpse = sim.add_npc(std::move(corpse_row), now);
 		sim.kill_creature(corpse, now);
 		journal.calls.clear();
-		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + past_due);
+		const double reaped_at = now + sim.m_combat.corpse_linger_seconds + past_due;
+		sim.reap_dead_creatures(reaped_at); // the corpse goes; the expired summon is laid dead
+		sim.reap_dead_creatures(reaped_at + sim.m_combat.corpse_linger_seconds + past_due); // and its corpse goes
 		const std::vector<sc::probe_call> reaped = calls_of(journal, sc::hook_id::creature_before_despawn);
 		const auto reason_of = [&reaped](std::uint64_t guid)
 		{
@@ -286,6 +289,31 @@ namespace hb::server
 		check(reason_of(pet_guid) == static_cast<std::int64_t>(sc::despawn_reason::summon_expired) &&
 		          reason_of(corpse_guid) == static_cast<std::int64_t>(sc::despawn_reason::corpse_reaped),
 		      "hooks (creature life): the reaping despawns an expired summon and a lingering corpse with their reasons");
+
+		// A dismissed summon dies without a kill: no creature_before_death (so no death spell), no creature_on_death;
+		// its despawn names why. It holds the mana a death spell would need, and the probe names a spell to cast.
+		const spell_definition* death_spell = reaching_damage_spell(rig.spells);
+		sc::probe_config dismissal = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_death) |
+		                                                   sc::hook_bit(sc::hook_id::creature_on_death) |
+		                                                   sc::hook_bit(sc::hook_id::creature_before_despawn));
+		dismissal.spell_to = death_spell != nullptr ? death_spell->id : 0;
+		dismissal.rule_to = sc::spell_hits::everyone;
+		install(dismissal);
+		npc dismissed_row = self_test_creature(dismissed_guid, map_id, centre.x + spot_offset, centre.y + spot_offset);
+		dismissed_row.summoner_character_id = summoner_character;
+		dismissed_row.max_mp = pool;
+		dismissed_row.current_mp = pool;
+		npc& dismissed = sim.add_npc(std::move(dismissed_row), now);
+		const std::size_t casts_before = sim.m_pending_casts.size();
+		sim.dismiss_summon(dismissed, sc::despawn_reason::summon_owner_left, now);
+		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + past_due);
+		const std::optional<sc::probe_call> left = last(sc::hook_id::creature_before_despawn);
+		check(death_spell != nullptr && calls_of(journal, sc::hook_id::creature_before_death).empty() &&
+		          calls_of(journal, sc::hook_id::creature_on_death).empty() &&
+		          sim.m_pending_casts.size() == casts_before && left.has_value() && left->subject == dismissed_guid &&
+		          left->cause == static_cast<std::int64_t>(sc::despawn_reason::summon_owner_left),
+		      "hooks (creature life): a dismissed summon fires no death hook and casts no death spell; its despawn "
+		      "names summon_owner_left");
 		return check.ok();
 	}
 

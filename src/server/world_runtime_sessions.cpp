@@ -468,7 +468,8 @@ namespace hb::server
 				sync_tile(*client);
 				if (was_entered)
 				{
-					resend_summons_of(client->character_id); // their summons now name no owner (HB-0401)
+					// Their summons die on the spot, as a killed creature does (user, 2026-10-08, HB-0412).
+					dismiss_summons_of(client->character_id, scripts::despawn_reason::summon_owner_left, tick_now);
 				}
 				client->conn.close();
 				client = m_clients.erase(client);
@@ -650,8 +651,6 @@ namespace hb::server
 			return false;
 		}
 		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
-		// Before its own stream: those already watching its summons learn the new id; it learns them fresh (HB-0401).
-		resend_summons_of(session.character_id);
 		announce_enter(session); // exchange appearances with everyone already in range
 		send_entry_snapshot(session);
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world

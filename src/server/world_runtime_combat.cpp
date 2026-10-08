@@ -1363,11 +1363,19 @@ namespace hb::server
 
 	void world_runtime::kill_creature(npc& subject, double now, std::uint32_t killer_id)
 	{
+		if (!subject.dead)
+		{
+			cast_death_spell(subject, killer_id, now); // creature_before_death, before it is marked dead (HB-0395)
+		}
+		lay_creature_dead(subject, now);
+	}
+
+	void world_runtime::lay_creature_dead(npc& subject, double now)
+	{
 		// Stop the AI and pose it dying; the corpse stays streamed until reap_dead_creatures retires it.
 		// Off the awake list and onto the corpses'; its spawn is one short from now, not from the reaping.
 		if (!subject.dead)
 		{
-			cast_death_spell(subject, killer_id, now); // creature_before_death, before it is marked dead (HB-0395)
 			m_activity.mark_dead(subject);
 			count_alive(subject, -1);
 		}

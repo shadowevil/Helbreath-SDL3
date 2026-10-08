@@ -3,11 +3,14 @@
 #include "active_status.h"
 #include "tile_index.h"
 
+#include "scripts/hook_enums.h"
+
 #include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -68,14 +71,16 @@ namespace hb::server
 		int creature_id = 0; // -> hb_world creatures template
 		int spawn_id = 0;    // -> hb_world creature_spawns that owns this instance
 
-		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id so a relog
-		// keeps the pet (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
+		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id, the
+		// durable identity (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
 		std::int64_t summoner_character_id = 0;
 		// Earliest time this summon may adopt a new inherited target (combat.spells.summon_retarget_delay_ms);
 		// gates inheritance only, not the summon's own aggro or retaliation.
 		double next_inherit_time = 0.0;
-		double expires_at_seconds = 0.0; // monotonic retire time (0 = never); reap_dead_creatures vanishes it
-		                                 // with no death, so no loot and no experience
+		double expires_at_seconds = 0.0; // monotonic dismissal time (0 = never); reap_dead_creatures lays it dead
+		// Set when a summon was dismissed (dismiss_summon) rather than killed: it lies as a corpse, with no loot and no
+		// experience, and the reaping despawns it with this reason instead of corpse_reaped.
+		std::optional<scripts::despawn_reason> dismissed_as;
 
 		// Is this instance a conjured summon? ONE test, so the "was it persisted", "does it follow", "does it
 		// count against the cap" and "may it inherit" questions can never answer differently from each other.

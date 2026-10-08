@@ -191,40 +191,6 @@ namespace hb::server
 		restream_subject(object_id);
 	}
 
-	void world_runtime::resend_summons_of(std::int64_t owner_character_id)
-	{
-		if (owner_character_id == 0)
-		{
-			return;
-		}
-		for (const std::uint32_t id : m_activity.summons())
-		{
-			const npc* summon = find_npc(id);
-			if (summon == nullptr || summon->summoner_character_id != owner_character_id)
-			{
-				continue;
-			}
-			for (client_session& observer : m_clients)
-			{
-				if (!observer.entered || !known_contains(observer.known_ids, id))
-				{
-					continue;
-				}
-				// Forgotten and streamed again: a fresh appearance the client takes whole. One no longer in range
-				// is told it vanished instead, as stream_to would have.
-				std::erase(observer.known_ids, id);
-				static_cast<void>(stream_to(observer, id, summon->map_id, summon->entity, summon->internal_name,
-				                            hb::shared::net::entity_kind::creature, summon->attack_delay_ms));
-				if (!known_contains(observer.known_ids, id))
-				{
-					hb::shared::net::entity_vanished gone;
-					gone.object_id = id;
-					observer.conn.queue_message(gone.serialize());
-				}
-			}
-		}
-	}
-
 	void world_runtime::restream_subject(std::uint32_t subject_id)
 	{
 		// Reconcile every observer against the subject, player or creature (a concealed guard is legal data).
@@ -575,6 +541,15 @@ namespace hb::server
 		status.dead = subject.dead ? 1 : 0;
 		// The subject receives it too, or its own relationship verdicts go stale from world entry onward.
 		broadcast_to_observers_of(subject.entity.id(), status.serialize(), true);
+	}
+
+	void world_runtime::broadcast_status(const npc& subject)
+	{
+		hb::shared::net::entity_status_changed status;
+		status.object_id = subject.entity.id();
+		status.faction = static_cast<std::uint8_t>(subject.entity.get_faction());
+		status.dead = subject.dead ? 1 : 0; // the client lays a remote creature down on this flag, as for a kill
+		broadcast_to_observers_of(subject.entity.id(), status.serialize(), false);
 	}
 
 	void world_runtime::broadcast_facing(const client_session& subject)

@@ -532,7 +532,9 @@ namespace hb::server
 			check(world_runtime::self_test_peace_rules(world, maps),
 			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
 			check(world_runtime::self_test_summon_owner_stream(world, maps),
-			      "summon owner: a summon streams its owner's current id, re-sent on the owner's logout and return");
+			      "summon owner: a summon streams its owner's current id; the two wire fields round-trip");
+			check(world_runtime::self_test_summon_logout(world, maps),
+			      "summon logout: the owner leaving lays their summons down dead; no experience, no drop, count released");
 			check(world_runtime::self_test_summon_lifecycle(world, maps),
 			      "summon lifecycle: appears on the conjuring tick; lasts the setting; dismissed past 2x the radius "
 			      "or on another map");

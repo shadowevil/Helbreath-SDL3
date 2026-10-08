@@ -31,8 +31,9 @@ namespace hb::server
 
 	void world_runtime::reap_dead_creatures(double now)
 	{
-		// A timed cleanup on its own clock, whoever is awake: finished corpses, and summons past their lifetime
-		// (an expiry is not a kill - no experience, no loot - so it shares only the retirement).
+		// A timed cleanup on its own clock, whoever is awake: finished corpses, and summons past their lifetime or
+		// abandoned by their summoner, who are laid dead (dismiss_summon: the death look, none of a kill's pay) and
+		// reaped as corpses once the linger runs out.
 		m_reap_ids.clear();
 		for (const std::uint32_t id : m_activity.corpses())
 		{
@@ -48,12 +49,21 @@ namespace hb::server
 		{
 			m_last_summon_abandon_seconds = now;
 		}
+		m_dismiss_ids.clear();
 		for (const std::uint32_t id : m_activity.summons())
 		{
 			const npc* summon = find_npc(id);
 			if (summon != nullptr && !summon->dead && summon_dismissal(*summon, now, check_abandoned).has_value())
 			{
-				m_reap_ids.push_back(id);
+				m_dismiss_ids.push_back(id); // after the walk: laying one dead edits the rosters it reads
+			}
+		}
+		for (const std::uint32_t id : m_dismiss_ids)
+		{
+			npc* summon = find_npc(id);
+			if (summon != nullptr)
+			{
+				dismiss_summon(*summon, summon_dismissal(*summon, now, check_abandoned).value(), now);
 			}
 		}
 		for (const std::uint32_t id : m_reap_ids)
@@ -82,9 +92,7 @@ namespace hb::server
 					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
 					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
-			remove_npc(id, retiring->dead ? scripts::despawn_reason::corpse_reaped
-			                               : summon_dismissal(*retiring, now, true).value_or(
-			                                     scripts::despawn_reason::summon_expired));
+			remove_npc(id, retiring->dismissed_as.value_or(scripts::despawn_reason::corpse_reaped));
 		}
 	}
 

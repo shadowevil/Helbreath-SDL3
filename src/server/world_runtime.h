@@ -1212,9 +1212,8 @@ namespace hb::server
 		bool stream_to(client_session& observer, std::uint32_t subject_id, std::int64_t subject_map_id,
 		               const hb::shared::game::entity& subject, const std::string& subject_name,
 		               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
-		// The owner's object id changed (a login) or went (a logout): every observer of one of that character's live
-		// summons is sent its appearance again, so entity_appeared.summoner_id stays the owner's current id (HB-0401).
-		void resend_summons_of(std::int64_t owner_character_id);
+		// A creature's status changed (its death, for a dismissed summon): everyone who knows it is told.
+		void broadcast_status(const npc& subject);
 
 		// Invisibility (#32; spells.md 4.50 item 20): hidden from an observer who reads the carrier as an ENEMY.
 		// Enforced by never sending the entity, so a modified client has nothing to draw; footsteps are the client's.
@@ -1826,6 +1825,11 @@ namespace hb::server
 		void wake_creatures_near(const client_session& session, double now);
 		// Puts the tick's sleep candidates to sleep: each is saved once through the gate, then stops simulating.
 		void sleep_settled_creatures(double now);
+		// Lays a live summon down dead on the spot (HB-0412): observers see it die, it counts for nothing, and the
+		// reaping despawns it with `reason`. Not a kill: no death spell, no experience, no loot, no kill credit.
+		void dismiss_summon(npc& summon, scripts::despawn_reason reason, double now);
+		// Every live summon of a character dismissed so, as its summoner leaves the world.
+		void dismiss_summons_of(std::int64_t owner_character_id, scripts::despawn_reason reason, double now);
 		// A summon goes where its owner goes: each one left on another map lands beside them.
 		void bring_summons(const client_session& owner, double now);
 		// Whether a live summon of this character stands on another map than its owner now does.
@@ -2176,6 +2180,9 @@ namespace hb::server
 		// Marks a creature dead at `now` for reap_dead_creatures (the event's killed flag drives the animation),
 		// shedding the statuses that do not persist through death and announcing the set if it changed.
 		void kill_creature(npc& subject, double now, std::uint32_t killer_id = 0);
+		// The body of a death with no cause attached: off the live rosters and counts, the AI stopped, the dying pose,
+		// non-persistent statuses shed. kill_creature = creature_before_death + this; dismiss_summon = this alone.
+		void lay_creature_dead(npc& subject, double now);
 		// creature_before_death (HB-0395), before it is marked dead: a death spell a script names casts on its own tile.
 		void cast_death_spell(npc& subject, std::uint32_t killer_id, double now);
 		// A kill's credit (HB-0395): creature_on_death on the creature's table (the experience as it leaves it, 0
@@ -2265,8 +2272,8 @@ namespace hb::server
 		// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 		void reap_dead_creatures(double now);
 		// Whether a summon has lost its summoner: the summoner is in this world and either on another map or past
-		// summon_abandon_radius_tiles. nullptr or an offline summoner is never abandoned (a relog keeps the pet;
-		// its lifetime still runs).
+		// summon_abandon_radius_tiles. nullptr (no summoner online) is never abandoned: logout dismisses a
+		// summoner's summons already.
 		[[nodiscard]] static bool summon_abandoned(const npc& summon, const client_session* summoner);
 		// Whether a live summon is due to be dismissed at `now`, and why; nullopt when it stays.
 		[[nodiscard]] std::optional<scripts::despawn_reason> summon_dismissal(const npc& summon, double now,
@@ -2477,8 +2484,8 @@ namespace hb::server
 		// it, refused before the mana rather than spending it on nothing.
 		[[nodiscard]] bool summon_placement_blocked(const client_session& caster,
 		                                            const spell_definition& spell) const;
-		// This character's live summons, counted from m_npcs (never persisted); keyed on the character, since a
-		// relog mints a new object id and would reset an id-keyed cap.
+		// This character's live summons, counted from m_npcs (never persisted); keyed on the character, the durable
+		// identity, since a login mints a new object id.
 		[[nodiscard]] int live_summon_count(std::int64_t caster_character_id) const;
 		// The live session of a character id, or nullptr; a summon re-resolves its owner this way every decision
 		// tick, since the owner may relog under a new object id.
@@ -3123,9 +3130,11 @@ namespace hb::server
 		// The neutral guard is player-proof by rule (verdict forbidden, a swing refused, the wire bit), and a traveler
 		// is never branded a criminal.
 		[[nodiscard]] static bool self_test_peace_rules(hb::shared::db::database& world, map_service& maps);
-		// A summon's entity_appeared names its owner's object id, a wild creature none; the owner's logout re-sends it
-		// naming nobody and a return under a new id re-sends the new one; the two fields round-trip.
+		// A summon's entity_appeared names its owner's object id, a wild creature none; the two fields round-trip.
 		[[nodiscard]] static bool self_test_summon_owner_stream(hb::shared::db::database& world, map_service& maps);
+		// HB-0412: the owner's leaving lays every summon of theirs down dead with the kill's look and none of its pay
+		// (no experience, no drop), releases their count, and the reaping despawns each as summon_owner_left.
+		[[nodiscard]] static bool self_test_summon_logout(hb::shared::db::database& world, map_service& maps);
 		// HB-0412: the appearance on the conjuring tick; the lifetime from summons.lifetime_minutes; the dismissal of
 		// a summon whose summoner is past twice the streaming radius or on another map, swept once a second.
 		[[nodiscard]] static bool self_test_summon_lifecycle(hb::shared::db::database& world, map_service& maps);
@@ -3955,6 +3964,7 @@ namespace hb::server
 		std::vector<std::uint32_t> m_status_ids;
 		std::vector<std::uint32_t> m_sleep_ids;
 		std::vector<std::uint32_t> m_reap_ids;
+		std::vector<std::uint32_t> m_dismiss_ids; // summons due to be dismissed this reaping pass
 
 		// --- ground items + ground fields (gamedata.ground_items; fields are in-memory only) ---
 		std::vector<ground_item> m_ground_items; // live items lying on the world's tiles (gamedata.ground_items)

@@ -50,7 +50,7 @@ namespace hb::server
 	                                                                     bool defensive, bool defends_enabled,
 	                                                                     double now, double next_inherit_time)
 	{
-		// Whose summon, by character (survives a relog); 0 on either side matches nobody.
+		// Whose summon, by character; 0 on either side matches nobody.
 		if (summon_owner_character == 0 || engager_character == 0 ||
 		    summon_owner_character != engager_character)
 		{
@@ -356,7 +356,7 @@ namespace hb::server
 		npc instance = roll_creature(conjured, *tmpl, x, y, spawn_kind::summon);
 		// The caster's faction (1999, Game.cpp:19271), or it would attack its summoner; ownership is separate.
 		instance.entity.set_faction(caster.entity.get_faction());
-		// Owned by character id, never object id, so a relog keeps the pet and its cap (user, 2026-09-08).
+		// Owned by character id, never object id: the durable identity the cap counts by (user, 2026-09-08).
 		instance.summoner_character_id = caster.character_id;
 		// It heels from arrival; decide_npc re-derives the state every tick.
 		instance.state = npc::ai_state::follow;
@@ -372,6 +372,38 @@ namespace hb::server
 		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
 		return placed;
+	}
+
+	void world_runtime::dismiss_summon(npc& summon, scripts::despawn_reason reason, double now)
+	{
+		if (summon.dead)
+		{
+			return;
+		}
+		// Not a kill: no creature_before_death (so no death spell), and the callers that pay for a kill (experience,
+		// creature_on_death, player_after_kill) are never reached. It lies as a corpse, and the reaping despawns it.
+		summon.dismissed_as = reason;
+		lay_creature_dead(summon, now);
+		broadcast_status(summon); // observers see it die, as for a killed creature
+	}
+
+	void world_runtime::dismiss_summons_of(std::int64_t owner_character_id, scripts::despawn_reason reason,
+	                                       double now)
+	{
+		if (owner_character_id == 0)
+		{
+			return;
+		}
+		// Copied first: laying one dead edits the rosters this walks.
+		const std::vector<std::uint32_t> candidates = m_activity.summons();
+		for (const std::uint32_t id : candidates)
+		{
+			npc* summon = find_npc(id);
+			if (summon != nullptr && summon->summoner_character_id == owner_character_id)
+			{
+				dismiss_summon(*summon, reason, now);
+			}
+		}
 	}
 
 	void world_runtime::bring_summons(const client_session& owner, double now)

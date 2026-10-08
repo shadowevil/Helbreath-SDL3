@@ -8,6 +8,13 @@ canonical combat plan is `.claude/design/combat_design.md`; the TUNABLE dials th
 `summon_defends_summoner`) and their rulings are in `server-tuning.md`; the assertion that a summon
 never spawns on its own summoner's tile is `world-self-test.md`._
 
+**Superseded 2026-10-08 (HB-0412, user: "logging out should clear summons. They should look like they died"):** a
+summoner's logout or disconnect now lays every summon dead on the spot (`dismiss_summons_of`, despawn reason
+`summon_owner_left`; not a kill - no death spell, experience, loot or kill hooks). Nothing survives a relog, so the
+relog re-adoption and "holds across a relog" text below (lines on the relog exploit, re-adoption and a relogged caster
+commanding pets) describes retired behaviour; ownership stays keyed on the character id for the per-caster cap.
+Summons also last `summons.lifetime_minutes` and are dismissed past twice the streaming radius or on another map.
+
 _Moved verbatim (condensed) from `world_runtime.cpp` comments by the 2026-09-28 short-comments sweep; the
 code keeps a one-line summary. This file is the implementation-level "why" behind Summon Creature (#31,
 spells.md 4.50 item 7) that the tuning-value and self-test docs above do not carry._

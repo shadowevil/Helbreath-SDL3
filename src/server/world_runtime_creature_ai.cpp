@@ -285,7 +285,7 @@ namespace hb::server
 
 	world_runtime::client_session* world_runtime::present_owner_of(const npc& subject)
 	{
-		// By character id, so a relog still finds them; an owner on another map counts as absent.
+		// By character id; an owner on another map counts as absent.
 		client_session* owner = subject.is_summon() ? find_session_by_character(subject.summoner_character_id)
 		                                            : nullptr;
 		return owner != nullptr && owner->map_id == subject.map_id ? owner : nullptr;

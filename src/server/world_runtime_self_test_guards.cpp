@@ -1167,7 +1167,6 @@ namespace hb::server
 		constexpr std::uint32_t summon_guid = creature_guid_base + 40'501;
 		constexpr std::uint32_t wild_guid = creature_guid_base + 40'502;
 		constexpr std::uint32_t owner_id = 4051;
-		constexpr std::uint32_t owner_new_id = 4053; // the id a relog would give the same character
 		constexpr std::int64_t owner_character = 40'511;
 		constexpr std::uint32_t watcher_id = 4052;
 		constexpr std::int64_t watcher_character = 40'512;
@@ -1187,8 +1186,8 @@ namespace hb::server
 		sim.m_now_seconds = now;
 		sim.m_npcs.reserve(2);
 		sim.m_clients.reserve(2); // held by reference below
-		client_session& owner =
-			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x - 1, centre.y);
+		static_cast<void>(
+			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x - 1, centre.y));
 		client_session& watcher =
 			sim.self_test_enter_player(watcher_id, watcher_character, field->identity, centre.x + 1, centre.y);
 
@@ -1211,7 +1210,7 @@ namespace hb::server
 		npc summon_row = self_test_creature(summon_guid, map_id, centre.x, centre.y + 1);
 		summon_row.summoner_character_id = owner_character;
 		npc wild_row = self_test_creature(wild_guid, map_id, centre.x, centre.y - 1);
-		std::size_t mark = watcher.conn.queued_bytes().size();
+		const std::size_t mark = watcher.conn.queued_bytes().size();
 		sim.add_npc(std::move(summon_row), now, spawn_kind::summon);
 		sim.add_npc(std::move(wild_row), now);
 		sim.restream_subject(summon_guid);
@@ -1223,27 +1222,6 @@ namespace hb::server
 		          wild->summoner_id == 0,
 		      std::format("summon owner: a summon appears flagged with its owner's id ({}), a wild creature with none",
 		                  first.has_value() ? first->summoner_id : 0));
-
-		// THE OWNER LOGS OUT: everyone watching the summon is sent it again, flagged still, naming nobody.
-		owner.entered = false;
-		mark = watcher.conn.queued_bytes().size();
-		sim.resend_summons_of(owner_character);
-		const std::optional<net::entity_appeared> orphaned = appeared_since(mark, summon_guid);
-		const std::optional<net::entity_appeared> wild_again = appeared_since(mark, wild_guid);
-		check(orphaned.has_value() && orphaned->summon_flags == net::entity_summon_summoned &&
-		          orphaned->summoner_id == 0 && !wild_again.has_value(),
-		      "summon owner: on the owner's logout a watcher is re-sent the summon naming no owner, and nothing else");
-
-		// THE OWNER LOGS BACK IN under a new object id: the watcher learns the new one.
-		owner.entity.set_id(owner_new_id);
-		owner.entered = true;
-		mark = watcher.conn.queued_bytes().size();
-		sim.resend_summons_of(owner_character);
-		const std::optional<net::entity_appeared> returned = appeared_since(mark, summon_guid);
-		check(returned.has_value() && returned->summoner_id == owner_new_id &&
-		          known_contains(watcher.known_ids, summon_guid),
-		      std::format("summon owner: on the owner's return a watcher is re-sent the summon with the new id {} (got {})",
-		                  owner_new_id, returned.has_value() ? returned->summoner_id : 0));
 
 		// ON THE WIRE: both fields survive the round trip, appended after the subtitles.
 		net::entity_appeared appeared;
@@ -1312,18 +1290,24 @@ namespace hb::server
 			}
 			return false;
 		};
-		// Whether a session was sent a vanish of `id` since `mark`.
-		const auto vanished_for = [](client_session& session, std::size_t mark, std::uint32_t id)
+		// Whether a session was told `id` died (the status message a kill's observers get) since `mark`.
+		const auto laid_down_for = [](client_session& session, std::size_t mark, std::uint32_t id)
 		{
 			for (const net::message& sent : self_test_queued_messages(session, mark))
 			{
-				const std::optional<net::entity_vanished> gone = net::entity_vanished::deserialize(sent);
-				if (gone.has_value() && gone->object_id == id)
+				const std::optional<net::entity_status_changed> status = net::entity_status_changed::deserialize(sent);
+				if (status.has_value() && status->object_id == id && status->dead == 1)
 				{
 					return true;
 				}
 			}
 			return false;
+		};
+		// Whether `id` lies dead as a dismissed summon, with that reason.
+		const auto dismissed_as = [&sim](std::uint32_t id, scripts::despawn_reason reason)
+		{
+			const npc* body = sim.find_npc(id);
+			return body != nullptr && body->dead && body->dismissed_as == reason;
 		};
 
 		// 1. THE CONJURING TICK: the owner and a bystander are sent the appearance by summon_creature itself.
@@ -1346,9 +1330,13 @@ namespace hb::server
 		const bool kept = sim.find_npc(first_id) != nullptr && sim.live_summon_count(owner_character) == 1;
 		watcher_mark = watcher.conn.queued_bytes().size();
 		sim.reap_dead_creatures(now + lifetime);
-		check(kept && sim.find_npc(first_id) == nullptr && sim.live_summon_count(owner_character) == 0 &&
-		          vanished_for(watcher, watcher_mark, first_id) && !known_contains(watcher.known_ids, first_id),
-		      "summon lifecycle: it stays until its lifetime, then goes: observers told, the owner's count released");
+		check(kept && dismissed_as(first_id, scripts::despawn_reason::summon_expired) &&
+		          sim.live_summon_count(owner_character) == 0 && laid_down_for(watcher, watcher_mark, first_id),
+		      "summon lifecycle: it stays until its lifetime, then dies where it stands: observers told, the owner's "
+		      "count released");
+		sim.reap_dead_creatures(now + lifetime + sim.m_combat.corpse_linger_seconds + just_before);
+		check(sim.find_npc(first_id) == nullptr && !known_contains(watcher.known_ids, first_id),
+		      "summon lifecycle: the expired summon's corpse is reaped after the linger");
 
 		// 3. LEFT BEHIND: past twice the streaming radius, on another map; never at the radius, never offline.
 		const npc* second = sim.summon_creature(owner, outcome, map_id, now, note);
@@ -1387,13 +1375,107 @@ namespace hb::server
 		      "summon lifecycle: an abandoned summon is dismissed as summon_abandoned, only on a sweep tick");
 		sim.m_last_summon_abandon_seconds = now;
 		sim.reap_dead_creatures(now + half_second);
-		const bool waited = sim.find_npc(second_id) != nullptr;
+		const bool waited = sim.find_npc(second_id) != nullptr && !sim.find_npc(second_id)->dead;
 		watcher_mark = watcher.conn.queued_bytes().size();
 		sim.reap_dead_creatures(now + summon_abandon_check_interval_seconds);
-		check(waited && sim.find_npc(second_id) == nullptr && sim.live_summon_count(owner_character) == 0 &&
-		          vanished_for(watcher, watcher_mark, second_id),
-		      "summon lifecycle: the abandonment sweep runs once a second; the summon goes, observers told, count "
-		      "released");
+		check(waited && dismissed_as(second_id, scripts::despawn_reason::summon_abandoned) &&
+		          sim.live_summon_count(owner_character) == 0 && laid_down_for(watcher, watcher_mark, second_id),
+		      "summon lifecycle: the abandonment sweep runs once a second; the summon dies where it stands, observers "
+		      "told, count released");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_summon_logout(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int slime_id = 1;
+		constexpr std::uint32_t owner_id = 4071;
+		constexpr std::int64_t owner_character = 40'711;
+		constexpr std::uint32_t watcher_id = 4072;
+		constexpr std::int64_t watcher_character = 40'712;
+		constexpr std::uint32_t wild_guid = creature_guid_base + 40'713;
+		constexpr std::size_t summons_conjured = 2;
+		constexpr double now = 300.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "summon logout: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		const std::int64_t map_id = field->identity.id;
+		sim.m_now_seconds = now;
+		sim.m_npcs.reserve(4);
+		sim.m_clients.reserve(2); // held by reference below
+		client_session& owner =
+			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x - 1, centre.y);
+		client_session& watcher =
+			sim.self_test_enter_player(watcher_id, watcher_character, field->identity, centre.x + 1, centre.y);
+		spell_outcome_def outcome;
+		outcome.kind = static_cast<int>(game::outcome_kind::summon);
+		outcome.creature_id = slime_id;
+		std::string note;
+		std::vector<std::uint32_t> ids;
+		for (std::size_t index = 0; index < summons_conjured; ++index)
+		{
+			const npc* conjured = sim.summon_creature(owner, outcome, map_id, now, note);
+			if (conjured != nullptr)
+			{
+				ids.push_back(conjured->entity.id());
+			}
+		}
+		sim.add_npc(self_test_creature(wild_guid, map_id, centre.x, centre.y - 1), now);
+		check(ids.size() == summons_conjured && sim.live_summon_count(owner_character) == 2,
+		      "summon logout: two summons are conjured for the owner");
+		if (ids.size() != summons_conjured)
+		{
+			return check.ok();
+		}
+
+		// THE OWNER LEAVES: every summon of theirs dies where it stands; a wild creature is untouched.
+		const std::uint64_t experience_before = owner.experience;
+		const std::size_t ground_before = sim.m_ground_items.size();
+		const std::size_t mark = watcher.conn.queued_bytes().size();
+		sim.dismiss_summons_of(owner_character, scripts::despawn_reason::summon_owner_left, now);
+		std::vector<std::uint32_t> laid_down;
+		for (const net::message& sent : self_test_queued_messages(watcher, mark))
+		{
+			const std::optional<net::entity_status_changed> status = net::entity_status_changed::deserialize(sent);
+			if (status.has_value() && status->dead == 1)
+			{
+				laid_down.push_back(status->object_id);
+			}
+		}
+		const auto died = [&sim, &laid_down, now](std::uint32_t id)
+		{
+			const npc* body = sim.find_npc(id);
+			return body != nullptr && body->dead && body->dead_since == now &&
+			       body->entity.action() == static_cast<std::uint8_t>(game::creature_action::dying) &&
+			       std::find(laid_down.begin(), laid_down.end(), id) != laid_down.end();
+		};
+		check(died(ids[0]) && died(ids[1]) && sim.find_npc(wild_guid) != nullptr && !sim.find_npc(wild_guid)->dead &&
+		          laid_down.size() == summons_conjured,
+		      "summon logout: each summon is laid down dead and every observer is told, as for a kill; a wild creature "
+		      "is untouched");
+		check(owner.experience == experience_before && sim.m_ground_items.size() == ground_before,
+		      "summon logout: no experience and no drop");
+		check(sim.live_summon_count(owner_character) == 0,
+		      "summon logout: the owner's summon count is released");
+
+		// THE REAPING: after the linger it is despawned, with the dismissal's reason.
+		const npc* corpse = sim.find_npc(ids[0]);
+		check(corpse != nullptr && corpse->dismissed_as == scripts::despawn_reason::summon_owner_left,
+		      "summon logout: the corpse carries the summon_owner_left reason for its despawn");
+		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + 1.0);
+		check(sim.find_npc(ids[0]) == nullptr && sim.find_npc(ids[1]) == nullptr && sim.find_npc(wild_guid) != nullptr,
+		      "summon logout: after the linger the dismissed summons are reaped and nothing else is");
 		return check.ok();
 	}
 

@@ -73,6 +73,7 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- A summon that expires, is left behind, or whose summoner logs out or disconnects dies where it stands (`dismiss_summon` / `dismiss_summons_of`: laid dead, corpse lingers, reaped as `summon_expired` / `summon_abandoned` / `summon_owner_left` (3)) - not a kill: no death spell, experience, loot or kill hooks; `kill_creature` is now `creature_before_death` + `lay_creature_dead`.
 - `move_confirm`, `move_reject` and `server_time_response` overtake an open motion bundle.
 - Player spell mana cost is worked out once at arm and charged from that figure at resolve.
 - `resolve_spell_cast` is a player wrapper over a caster-snapshot core (`schedule_spell_cast`); `grant_experience` takes an `experience_source`; `regen_pool` takes the session and a `stat_pool`.
@@ -82,6 +83,7 @@
 - The status clear at world enter goes through `end_statuses` with a new `logout` reason.
 
 **Removed**
+- `resend_summons_of`: a relog no longer keeps the summoner's pets.
 - `combat.spells.summon_default_lifetime_ms`, superseded by `summons.lifetime_minutes`.
 - `entity_moved` (0x0084), `entity_stopped` (0x008B) and `entity_facing_changed` (0x00B9) are no longer sent; the motion bundle carries them.
 

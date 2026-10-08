@@ -36,6 +36,7 @@ namespace hb::server::scripts
 		corpse_reaped,
 		summon_expired,
 		summon_abandoned, // its summoner is beyond twice the streaming radius, or on another map
+		summon_owner_left, // its summoner logged out or lost the connection; it died on the spot (HB-0412)
 	};
 
 	// How a creature came to its new target.

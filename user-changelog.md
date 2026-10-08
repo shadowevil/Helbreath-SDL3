@@ -10,7 +10,7 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
-- Summoned creatures last 10 minutes, and leave if you wander far from them or change maps without them.
+- Summoned creatures last 10 minutes, and fall dead when their time is up, when you wander far from them or when you log out.
 - New spell, Teleport (circle 3, 100 Int, 100 mana, 5 second cooldown, sold at the Wizard Tower): once it is readied, a soft mist follows your cursor tile to tile, turning red where you cannot land, and a click carries you to that tile - walls in between do not stop it - and the view glides after you.
 - A spell on cooldown has its name shaded in your spell book, the shade sweeping off it from right to left until it is ready again.
 - Cyclopes and Hellhounds now fight like the town guards: a critical strike up close (3 tiles for a Cyclops, 2 for a Hellhound) and Lightning out to 6 tiles while their mana lasts.
