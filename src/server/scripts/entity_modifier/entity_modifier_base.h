@@ -25,8 +25,8 @@ namespace hb::server::scripts
 		static constexpr int max_absorb_percent = 90; // 1999 capped an absorb at 90 (Game.cpp:16973)
 		static constexpr int max_experience_bonus_percent = 500;
 		static constexpr int min_damage = 1; // a blow that landed is never worn down to a zero blow
-		static constexpr int min_poison_magnitude = 1;
-		static constexpr int max_poison_magnitude = 1000;
+		static constexpr int min_poison_max_damage_per_tick = 1;
+		static constexpr int max_poison_max_damage_per_tick = 1000;
 		static constexpr int min_poison_duration_ms = 1000;
 		static constexpr int max_poison_duration_ms = 600'000;
 		static constexpr int no_chance = 0;
@@ -130,18 +130,18 @@ namespace hb::server::scripts
 	struct poisoning_settings
 	{
 		int weight = modifier_limits::default_weight;
-		int poison_magnitude = 0;
+		int poison_max_damage_per_tick = 0; // rolled each tick from 1 to this value; every 1000ms
 		int poison_duration_ms = default_poison_duration_ms;
 		int chance_percent = modifier_limits::percent_whole; // 1999 poisoned every time (unless resisted)
 		int experience_bonus_percent = 0;
 
-		static constexpr int default_poison_duration_ms = 30'000;
+		static constexpr int default_poison_duration_ms = 10'000;
 
 		static constexpr auto fields = std::tuple{
 			whole_number("weight", &poisoning_settings::weight, modifier_limits::min_weight,
 		                 modifier_limits::max_weight),
-			whole_number("poison_magnitude", &poisoning_settings::poison_magnitude,
-		                 modifier_limits::min_poison_magnitude, modifier_limits::max_poison_magnitude),
+			whole_number("poison_max_damage_per_tick", &poisoning_settings::poison_max_damage_per_tick,
+		                 modifier_limits::min_poison_max_damage_per_tick, modifier_limits::max_poison_max_damage_per_tick),
 			whole_number("poison_duration_ms", &poisoning_settings::poison_duration_ms,
 		                 modifier_limits::min_poison_duration_ms, modifier_limits::max_poison_duration_ms),
 			whole_number("chance_percent", &poisoning_settings::chance_percent, modifier_limits::no_chance,
@@ -150,7 +150,7 @@ namespace hb::server::scripts
 		                 modifier_limits::max_experience_bonus_percent)};
 
 		poisoning_settings(int magnitude, int bonus_percent)
-			: poison_magnitude(magnitude), experience_bonus_percent(bonus_percent)
+			: poison_max_damage_per_tick(magnitude), experience_bonus_percent(bonus_percent)
 		{
 		}
 	};

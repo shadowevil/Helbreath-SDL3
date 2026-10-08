@@ -133,9 +133,9 @@ namespace hb::server
 		constexpr std::uint64_t seed = 406;
 		constexpr std::size_t min_eligible_types = 40;
 		constexpr double now = 50.0;
-		constexpr int poison_duration = 30'000;
-		constexpr int venomous_magnitude = 8;
-		constexpr int poisonous_magnitude = 3;
+		constexpr int poison_duration = 10'000;
+		constexpr int venomous_magnitude = 2;
+		constexpr int poisonous_magnitude = 2;
 		constexpr int percent_hundred = 100;
 
 		self_test_rig rig(world, maps);

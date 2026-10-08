@@ -124,7 +124,7 @@ namespace hb::server::scripts
 		{
 			return;
 		}
-		static_cast<void>(world.apply_status(target_id, poison_status_name, m_settings.poison_magnitude,
+		static_cast<void>(world.apply_status(target_id, poison_status_name, m_settings.poison_max_damage_per_tick,
 		                                     m_settings.poison_duration_ms, context.self().id()));
 	}
 

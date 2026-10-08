@@ -12,7 +12,7 @@ namespace hb::server::scripts
 
 	struct poisonous_settings : poisoning_settings
 	{
-		static constexpr int default_magnitude = 3;      // see poisoning_settings for the 1999 mapping
+		static constexpr int default_magnitude = 2;      // 2 damage per second for 10 seconds
 		static constexpr int default_bonus_percent = 15;
 
 		poisonous_settings() : poisoning_settings(default_magnitude, default_bonus_percent) {}
