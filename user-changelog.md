@@ -9,6 +9,7 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- Cyclopes and Hellhounds now fight like the town guards: a critical strike up close (3 tiles for a Cyclops, 2 for a Hellhound) and Lightning out to 6 tiles while their mana lasts.
 - Poisonous monsters leave a trail of green puffs that drift where they walked and slowly fade.
 - Your health bar turns green and reads "Poisoned" while you are poisoned, or orange and reads "Burning" while you burn.
 - Monsters can spawn Berserk, Warded, Armored, Poisonous, Venomous or Explosive - about half of them carry one, named under their name: Berserk glows like the Berserk spell and hits twice as hard, Warded and Armored shrug off part of magic or physical damage, striking a Poisonous monster poisons you, a Venomous one poisons whoever it strikes, and an Explosive one bursts into Fire Strike where it dies. Townsfolk, guards, cats and rabbits never do.

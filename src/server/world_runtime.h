@@ -3081,6 +3081,10 @@ namespace hb::server
 		// critical at every gap 1-4; at 5-6 a spell swing (no blow) carrying Lightning; at 7, or without mana at 5, it
 		// closes in; a same-faction player who struck it takes its Lightning, a same-faction bystander's splash none.
 		[[nodiscard]] static bool self_test_guard_scripts(hb::shared::db::database& world, map_service& maps);
+		// HB-0410: the cyclops (critical to 3 tiles) and the hellhound (to 2) each linked to their own entity script;
+		// their world data gives mana for Lightning; a critical within the reach, a spell swing carrying Lightning out
+		// to 6, nothing one past it, and no cast without mana (both close in).
+		[[nodiscard]] static bool self_test_beast_scripts(hb::shared::db::database& world, map_service& maps);
 		// HB-0404: can_cast is false for spell 0 and without the mana; a cast that went out starts its cooldown and
 		// gates can_cast until it ends; an out_of_range refusal starts or keeps it, any other refusal starts nothing;
 		// the cooldowns die with the creature.

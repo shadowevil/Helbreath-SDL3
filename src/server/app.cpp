@@ -522,6 +522,8 @@ namespace hb::server
 			      "declared attacks: picked by the gap, the chase stops at the farthest usable, a critical's bonus lands");
 			check(world_runtime::self_test_guard_scripts(world, maps),
 			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 5-6");
+			check(world_runtime::self_test_beast_scripts(world, maps),
+			      "beast scripts: cyclops critical to 3 and Lightning to 6, hellhound critical to 2 and Lightning to 6");
 			check(world_runtime::self_test_creature_cast_cooldown(world, maps),
 			      "cast cooldown: can_cast asks spell, mana and cooldown; a cast out or out of range starts it");
 			check(world_runtime::self_test_peace_rules(world, maps),

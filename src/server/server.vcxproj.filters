@@ -47,8 +47,20 @@
     <Filter Include="helbreath\scripts\entity">
       <UniqueIdentifier>{7c1e5d0a-3b92-5f4e-a6d8-2e9b0c4f1a73}</UniqueIdentifier>
     </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\critical_and_spell">
+      <UniqueIdentifier>{cd5ee4c8-a87f-49da-bdf2-d8c991a91fd2}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\cyclops">
+      <UniqueIdentifier>{0ef3eef1-c3d1-4ae3-a1a4-8a199a4cf787}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\scripts\entity\guard">
       <UniqueIdentifier>{b4a8e6d2-91c3-5e07-8f5a-6d3c2b1e0f94}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\hellhound">
+      <UniqueIdentifier>{ce8a7d29-efe2-480e-8988-1054dfdc983a}</UniqueIdentifier>
     </Filter>
     <Filter Include="helbreath\scripts\entity_modifier">
       <UniqueIdentifier>{c58e2f17-6a3d-5b94-9e01-4d7a8b3c6f20}</UniqueIdentifier>
@@ -270,8 +282,8 @@
     <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp">
       <Filter>helbreath\scripts\behavior</Filter>
     </ClCompile>
-    <ClCompile Include="scripts\entity\guard\guard_combat.cpp">
-      <Filter>helbreath\scripts\entity\guard</Filter>
+    <ClCompile Include="scripts\entity\critical_and_spell\critical_and_spell_combat.cpp">
+      <Filter>helbreath\scripts\entity\critical_and_spell</Filter>
     </ClCompile>
     <ClCompile Include="scripts\entity_modifier\entity_modifier_base.cpp">
       <Filter>helbreath\scripts\entity_modifier</Filter>
@@ -411,6 +423,12 @@
     <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h">
       <Filter>helbreath\scripts\behavior</Filter>
     </ClInclude>
+    <ClInclude Include="scripts\entity\critical_and_spell\critical_and_spell_combat.h">
+      <Filter>helbreath\scripts\entity\critical_and_spell</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\cyclops\entity_cyclops.h">
+      <Filter>helbreath\scripts\entity\cyclops</Filter>
+    </ClInclude>
     <ClInclude Include="scripts\entity\guard\entity_guard_aresden.h">
       <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
@@ -420,8 +438,11 @@
     <ClInclude Include="scripts\entity\guard\entity_guard_neutral.h">
       <Filter>helbreath\scripts\entity\guard</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\guard\guard_combat.h">
+    <ClInclude Include="scripts\entity\guard\guard_combat_settings.h">
       <Filter>helbreath\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\hellhound\entity_hellhound.h">
+      <Filter>helbreath\scripts\entity\hellhound</Filter>
     </ClInclude>
     <ClInclude Include="scripts\entity_modifier\entity_modifier_base.h">
       <Filter>helbreath\scripts\entity_modifier</Filter>

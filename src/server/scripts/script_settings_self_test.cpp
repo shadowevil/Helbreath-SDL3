@@ -213,9 +213,9 @@ namespace hb::server::scripts
 				read_setting_fields(nlohmann::json{{"cast_pause_ms", read_pause_ms}}, partial, fault);
 			const nlohmann::ordered_json written = write_setting_fields(guard_settings{});
 			check(partial_read && partial.cast_pause_ms == read_pause_ms &&
-			          partial.critical_reach_tiles == guard_settings::default_critical_reach_tiles &&
+			          partial.critical_reach_tiles == guard_settings::defaults.critical_reach_tiles &&
 			          partial.ranged_spell_id == guard_settings::lightning.id &&
-			          partial.cast_max_tiles == guard_settings::default_cast_max_tiles && written.size() == guard_keys &&
+			          partial.cast_max_tiles == guard_settings::defaults.cast_max_tiles && written.size() == guard_keys &&
 			          written.at("ranged_spell_id") == guard_settings::lightning.id,
 			      "setting fields: a missing key keeps its struct default, and a write emits every field");
 

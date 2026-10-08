@@ -5,11 +5,13 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -241,9 +243,11 @@ namespace hb::server
 		constexpr int aresden_guard_id = 56;
 		constexpr int elvine_guard_id = 57;
 		constexpr int neutral_guard_id = 58;
+		constexpr int cyclops_id = 19;
+		constexpr int hellhound_id = 15;
 		constexpr std::int32_t lightning_id = 18;
 		constexpr int critical_reach = 4;
-		constexpr int cast_max = 6;            // the spell swing's farthest gap (guard_combat's default)
+		constexpr int cast_max = 6;            // the spell swing's farthest gap (the guards' default)
 		constexpr int first_cast_gap = critical_reach + 1;
 		constexpr int past_cast_max = cast_max + 1;
 		constexpr double casts_landed_seconds = 5.0; // past every beat of a Lightning cast
@@ -297,7 +301,8 @@ namespace hb::server
 		for (const auto& [id, tmpl] : rig.creatures.templates())
 		{
 			const sc::creature_links* links = shipped.links_of(id);
-			const bool guard = id == aresden_guard_id || id == elvine_guard_id || id == neutral_guard_id;
+			const bool guard = id == aresden_guard_id || id == elvine_guard_id || id == neutral_guard_id ||
+			                   id == cyclops_id || id == hellhound_id; // the beasts (HB-0410) are tested apart
 			if (!guard && links != nullptr && (links->entity != nullptr || links->behavior != nullptr))
 			{
 				++others_linked;
@@ -571,6 +576,215 @@ namespace hb::server
 		check(monster.current_hp == pool_hp - monster_critical && monster_critical > monster_basic,
 		      std::format("guard scripts: a monster within 4 takes the guard's critical too ({} against a basic {})",
 		                  monster_critical, monster_basic));
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_beast_scripts(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		// The two creatures that strike the guards' way (HB-0410) and the reaches they were given.
+		struct beast
+		{
+			int creature_id = 0;
+			sc::entity_script_id script = sc::entity_script_id::none;
+			int critical_reach = 0;
+			int cast_max = 0;
+			std::uint32_t guid = 0;
+			std::string_view name;
+		};
+		constexpr int cyclops_id = 19;
+		constexpr int hellhound_id = 15;
+		const std::array<beast, 2> beasts = {
+			beast{.creature_id = cyclops_id, .script = sc::entity_script_id::cyclops, .critical_reach = 3,
+		          .cast_max = 6, .guid = creature_guid_base + 40'501, .name = "cyclops"},
+			beast{.creature_id = hellhound_id, .script = sc::entity_script_id::hellhound, .critical_reach = 2,
+		          .cast_max = 6, .guid = creature_guid_base + 40'502, .name = "hellhound"}};
+		constexpr std::int32_t lightning_id = 18;
+		constexpr double casts_landed_seconds = 5.0; // past every beat of a Lightning cast
+		constexpr int field_half = 8;
+		constexpr std::uint32_t player_id = 4051;
+		constexpr std::int64_t player_character = 40'511;
+		constexpr int pool_hp = 1000;
+		constexpr int beast_mana = 1000;
+		constexpr int fixed_roll = 20;
+		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves every swing carries it
+		constexpr int near_gap = 2;
+		constexpr double never = 1.0e12;
+		constexpr double now = 100.0;
+
+		for (const beast& animal : beasts)
+		{
+			const std::string label = std::format("{} scripts", animal.name);
+			const int first_cast_gap = animal.critical_reach + 1;
+			const int past_cast_max = animal.cast_max + 1;
+			self_test_rig rig(world, maps);
+			const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+			const game::map_data* map = field.has_value() ? maps.map_of(field->identity.id) : nullptr;
+			const creature_template* animal_template =
+				rig.loaded ? rig.creatures.template_of(animal.creature_id) : nullptr;
+			const spell_definition* lightning = rig.loaded ? rig.spells.definition_of(lightning_id) : nullptr;
+			// The world data gives the creature the mana for Lightning: a pool that could never cast would be silent.
+			const bool ready = rig.loaded && map != nullptr && animal_template != nullptr && lightning != nullptr &&
+			                   animal_template->mp_min >= lightning->mana_cost && maps.damage_allowed(field->identity.id);
+			check(ready, std::format("{}: the catalogs load, the creature has mana for Lightning, a map has clear ground",
+			                         label));
+			if (!ready)
+			{
+				continue;
+			}
+
+			// LINKED: this creature runs its own entity script, with no fault.
+			sc::script_registry shipped;
+			sc::register_all(shipped);
+			shipped.link_spells(rig.spells);
+			shipped.link_creatures(rig.creatures);
+			const sc::creature_links* links = shipped.links_of(animal.creature_id);
+			check(shipped.link_faults().empty() && links != nullptr && links->entity == shipped.find(animal.script) &&
+			          !links->entity->faulted() && links->behavior == nullptr,
+			      std::format("{}: the creature runs its own entity script, with no fault", label));
+
+			world_runtime& sim = *rig.sim;
+			const game::tile_coord centre = field->centre;
+			sim.m_now_seconds = now;
+			sim.m_npcs.reserve(1);
+			sim.m_clients.reserve(1); // held by reference below
+			npc row = self_test_creature(animal.guid, field->identity.id, centre.x, centre.y);
+			row.creature_id = animal.creature_id;
+			row.spawn_x = centre.x;
+			row.spawn_y = centre.y;
+			row.entity.set_faction(game::faction::enemy);
+			row.next_attack_time = never;
+			row.is_aggressive = true;
+			row.aggro_radius = animal_template->sight_range;
+			row.attack_radius = animal_template->attack_range;
+			row.damage_min = fixed_roll;
+			row.damage_max = fixed_roll;
+			row.max_mp = beast_mana;
+			row.current_mp = beast_mana;
+			npc& hunter = sim.add_npc(std::move(row), now);
+			client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity,
+			                                                    centre.x + near_gap, centre.y);
+			player.entity.set_faction(game::faction::elvine);
+			player.max_hp = pool_hp;
+			player.known_ids.push_back(animal.guid);
+			check(hunter.scripted, std::format("{}: a placed creature is built with its script", label));
+
+			// One gate with the player standing `gap` tiles east, and the swing it was shown.
+			std::size_t gate_mark = 0;
+			const auto gate = [&](int gap)
+			{
+				sim.self_test_place(player, centre.x + gap, centre.y);
+				player.current_hp = pool_hp;
+				take_target(hunter, player_id);
+				hunter.next_step_time = 0.0;
+				gate_mark = player.conn.queued_bytes().size();
+				sim.m_now_seconds = now;
+				sim.run_attack_gate(hunter, now);
+				std::optional<hb::shared::net::attack_event> swing;
+				for (const hb::shared::net::message& sent : self_test_queued_messages(player, gate_mark))
+				{
+					if (const std::optional<hb::shared::net::attack_event> event =
+					        hb::shared::net::attack_event::deserialize(sent))
+					{
+						swing = event;
+					}
+				}
+				return swing;
+			};
+			// Whether the last gate told the creature's Lightning after its swing.
+			const auto cast_after_swing = [&]()
+			{
+				std::optional<std::size_t> swing_at;
+				std::optional<std::size_t> cast_at;
+				const std::vector<hb::shared::net::message> sent = self_test_queued_messages(player, gate_mark);
+				for (std::size_t index = 0; index < sent.size(); ++index)
+				{
+					const std::optional<hb::shared::net::spell_cast_resolved> resolved =
+						hb::shared::net::spell_cast_resolved::deserialize(sent[index]);
+					if (!swing_at.has_value() && hb::shared::net::attack_event::deserialize(sent[index]).has_value())
+					{
+						swing_at = index;
+					}
+					if (!cast_at.has_value() && resolved.has_value() && resolved->caster_id == animal.guid &&
+					    resolved->spell_id == lightning_id)
+					{
+						cast_at = index;
+					}
+				}
+				return swing_at.has_value() && cast_at.has_value() && *swing_at < *cast_at;
+			};
+			const auto spell_swing = [](const std::optional<hb::shared::net::attack_event>& swing)
+			{
+				constexpr auto spell_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::spell);
+				return swing.has_value() && swing->delivery == spell_delivery && swing->attack_type == attack_type_basic &&
+				       swing->hit == hb::shared::net::attack_hit_missed && swing->damage == 0 && swing->killed == 0;
+			};
+			const auto close_in = [&]()
+			{
+				hunter.state = npc::ai_state::chase;
+				hunter.path.clear();
+				hunter.path_index = 0;
+				sim.decide_npc(hunter, *map, now);
+				return !hunter.path.empty();
+			};
+
+			// A CRITICAL WITHIN ITS REACH: each blow the basic roll plus the bonus, and never a cast there.
+			const int seeded_bonus = sim.m_combat.critical_flat_bonus;
+			sim.m_combat.critical_flat_bonus = test_critical_bonus;
+			const int basic_blow = sim.creature_outgoing_damage(hunter, sim.player_defense(player), attack_type_basic);
+			constexpr auto melee_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::melee);
+			bool every_critical = true;
+			for (int gap = 1; gap <= animal.critical_reach; ++gap)
+			{
+				const std::optional<hb::shared::net::attack_event> swing = gate(gap);
+				every_critical = every_critical && swing.has_value() && swing->attack_type == attack_type_critical &&
+				                 swing->delivery == melee_delivery &&
+				                 pool_hp - player.current_hp == basic_blow + test_critical_bonus &&
+				                 hunter.current_mp == beast_mana && !cast_after_swing();
+			}
+			sim.m_combat.critical_flat_bonus = seeded_bonus;
+			check(every_critical, std::format("{}: a critical (a basic {} + the bonus {}) at every gap from 1 to {}, "
+			                                  "and never a cast there",
+			                                  label, basic_blow, test_critical_bonus, animal.critical_reach));
+
+			// PAST IT, OUT TO ITS CAST REACH: a spell swing (motion, no blow) carrying Lightning from its own mana.
+			bool every_spell_swing = true;
+			int lightning_blow = 0;
+			for (int gap = first_cast_gap; gap <= animal.cast_max; ++gap)
+			{
+				const int mana_before = hunter.current_mp;
+				const std::optional<hb::shared::net::attack_event> swing = gate(gap);
+				const bool motion_only = spell_swing(swing) && player.current_hp == pool_hp && cast_after_swing();
+				sim.advance_pending_casts(now + casts_landed_seconds);
+				lightning_blow = pool_hp - player.current_hp;
+				every_spell_swing = every_spell_swing && motion_only && lightning_blow > 0 &&
+				                    hunter.current_mp == mana_before - lightning->mana_cost &&
+				                    sim.reach_of(hunter) == animal.cast_max;
+			}
+			check(every_spell_swing,
+			      std::format("{}: at {} to {} tiles a spell swing (motion, no blow) carries Lightning for {} MP (the "
+			                  "last dealt {})",
+			                  label, first_cast_gap, animal.cast_max, lightning->mana_cost, lightning_blow));
+
+			// ONE PAST THE CAST REACH: no swing and no cast, and the chase closes in.
+			const int mana_past = hunter.current_mp;
+			const std::optional<hb::shared::net::attack_event> past_swing = gate(past_cast_max);
+			const bool past_quiet = !past_swing.has_value() && !cast_after_swing() && hunter.current_mp == mana_past &&
+			                        sim.reach_of(hunter) == animal.cast_max;
+			check(past_quiet && close_in(),
+			      std::format("{}: at {} tiles it neither swings nor casts, and closes in", label, past_cast_max));
+
+			// NO MANA: no swing and no cast at the first spell gap; its reach drops to the critical and the chase closes.
+			hunter.current_mp = 0;
+			const std::optional<hb::shared::net::attack_event> broke_swing = gate(first_cast_gap);
+			const bool broke_quiet = !broke_swing.has_value() && player.current_hp == pool_hp && !cast_after_swing() &&
+			                         sim.reach_of(hunter) == animal.critical_reach;
+			check(broke_quiet && close_in(),
+			      std::format("{}: with no mana at {} tiles it neither swings nor casts, and closes to {}", label,
+			                  first_cast_gap, animal.critical_reach));
+		}
 		return check.ok();
 	}
 

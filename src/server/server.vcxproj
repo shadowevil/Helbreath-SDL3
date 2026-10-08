@@ -106,7 +106,7 @@
     <ClCompile Include="world_runtime_self_test_guards.cpp" />
     <ClCompile Include="scripts\hook_context.cpp" />
     <ClCompile Include="scripts\behavior\behavior_faction_enforcer.cpp" />
-    <ClCompile Include="scripts\entity\guard\guard_combat.cpp" />
+    <ClCompile Include="scripts\entity\critical_and_spell\critical_and_spell_combat.cpp" />
     <ClCompile Include="scripts\entity_modifier\entity_modifier_base.cpp" />
     <ClCompile Include="scripts\entity_modifier\entity_modifier_berserk.cpp" />
     <ClCompile Include="scripts\entity_modifier\entity_modifier_warded.cpp" />
@@ -160,10 +160,13 @@
     <ClInclude Include="scripts\attack_options.h" />
     <ClInclude Include="scripts\behavior_scripts.h" />
     <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h" />
+    <ClInclude Include="scripts\entity\critical_and_spell\critical_and_spell_combat.h" />
+    <ClInclude Include="scripts\entity\cyclops\entity_cyclops.h" />
     <ClInclude Include="scripts\entity\guard\entity_guard_aresden.h" />
     <ClInclude Include="scripts\entity\guard\entity_guard_elvine.h" />
     <ClInclude Include="scripts\entity\guard\entity_guard_neutral.h" />
-    <ClInclude Include="scripts\entity\guard\guard_combat.h" />
+    <ClInclude Include="scripts\entity\guard\guard_combat_settings.h" />
+    <ClInclude Include="scripts\entity\hellhound\entity_hellhound.h" />
     <ClInclude Include="scripts\entity_modifier\entity_modifier_base.h" />
     <ClInclude Include="scripts\entity_modifier\entity_modifier_berserk.h" />
     <ClInclude Include="scripts\entity_modifier\entity_modifier_warded.h" />

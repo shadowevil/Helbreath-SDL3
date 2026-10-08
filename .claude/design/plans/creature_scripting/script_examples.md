@@ -3,7 +3,7 @@
 Illustrative scripts against the built framework: the framework names (`hook_flow`, `script_flags`, `creature_ref`,
 `attack_list`, the `hook_` structs, `hook_context`, `script_world`) are the real ones (`src/server/scripts/`, hook list
 `hook_catalogue.md`), while these scripts, and every id, spell number and value in them, are made up. The shipped
-scripts to read beside them are the guards' declared attacks (`scripts/entity/guard/guard_combat.*`) and the faction
+scripts to read beside them are the guards' declared attacks (`scripts/entity/critical_and_spell/critical_and_spell_combat.*`) and the faction
 enforcer (`scripts/behavior/behavior_faction_enforcer.*`).
 
 ## The shape every script shares

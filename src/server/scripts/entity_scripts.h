@@ -1,8 +1,10 @@
 #pragma once
 
+#include "server/scripts/entity/cyclops/entity_cyclops.h"
 #include "server/scripts/entity/guard/entity_guard_aresden.h"
 #include "server/scripts/entity/guard/entity_guard_elvine.h"
 #include "server/scripts/entity/guard/entity_guard_neutral.h"
+#include "server/scripts/entity/hellhound/entity_hellhound.h"
 #include "server/scripts/script_binding.h"
 #include "server/scripts/script_registry.h"
 #include "server/scripts/script_types.h"
@@ -24,6 +26,8 @@ namespace hb::server::scripts
 		guard_aresden = 1, // HB-0401: always critical within its reach, Lightning beyond
 		guard_elvine = 2,
 		guard_neutral = 3,
+		cyclops = 4,   // HB-0410: a critical within 3 tiles, Lightning out to 6
+		hellhound = 5, // HB-0410: a critical within 2 tiles, Lightning out to 6
 #ifdef DEF_CLAUDE_TESTING
 		// The self-test's probe scripts (probe_scripts.h), registered by the self-tests alone.
 		probe_first = probe_script_id_first,
@@ -43,6 +47,8 @@ namespace hb::server::scripts
 		registry.add<entity_guard_aresden>(entity_script_id::guard_aresden);
 		registry.add<entity_guard_elvine>(entity_script_id::guard_elvine);
 		registry.add<entity_guard_neutral>(entity_script_id::guard_neutral);
+		registry.add<entity_cyclops>(entity_script_id::cyclops);
+		registry.add<entity_hellhound>(entity_script_id::hellhound);
 	}
 
 } // namespace hb::server::scripts
