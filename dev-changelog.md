@@ -3,6 +3,8 @@
 ### SQL
 
 **Added**
+- World data migration `0031_middleland_population` (release 0.2.0-alpha) gives middleland its first random rule (cap 53: zombie, skeleton, orc_mage 50 each, cyclops, werewolf 25 each, members 131-135) and raises its seven thinnest fixed kinds by 10 (mountain_giant, werewolf, amphis, ettin, scorpion, demon, gargoyle; fixed 377 -> 447), so it sits at 50% of its 1000 ceiling; `default` stays the documented exception (51 fixed, no random rule).
+- World data migration `0030_map_creature_limits_curve_c` (release 0.2.0-alpha) states a ceiling for all 79 maps from walkable area (density curve C: 70 tiles per creature at 15k-40k walkable, 55-70 below, up to 130 above; floor 100, cap 1000) and brings each map into the 50-75% band: random caps raised to 50% (2ndmiddle, arefarm, aresden, elvfarm, elvine, icebound, maze, toh2, toh3) or cut to 75% (btfield, dglv2, huntzone1/3/4), inferniaa/inferniab/procella fixed spawners scaled 380/380/660 -> 137/140/524, and druncncity's 1999 level-18 random rule restored (cap 91, members 125-130).
 - `map_creature_limits` (`map_id` key, cascade on `maps`; `creature_limit` >= 1): a per-map hard ceiling over every non-player creature (HB-0416); world data migration `0029_map_creature_limits` (release 0.2.0-alpha) states 61 ceilings from the 1999 `maximum-object` (capped at 1000, interiors 1000), re-derives the 23 random caps (non-town `round(0.75 * limit) - fixed`, towns and farms `round(fixed / 3)`) and adds arefarm's random rule (limit 50, elvfarm's level 1 members); `extract_world_seed.py` hashes the new table.
 - World data migration `0025_teleport_spell` (release 0.2.0-alpha) adds spell 65 `teleport` (HB-0411): outcome set 71, outcome 242 (kind 16 `teleport_to_aim`), `target_kind` 4 `destination`, circle 3, mana 100, `required_int` 100, learn cost 1000, `cooldown_ms` 5000, the shared 1280 ms wind-up, 13-tile range, Recall's `display_id`; sold at the wizard tower, enUS name and description rows.
 - World data migration `0024_poisonous_aura_status` (release 0.2.0-alpha) adds status effect 19 `poisonous_aura`: visual only (every gameplay column neutral, no ticks), `display_id` `poison_puffs` (HB-0409).
@@ -80,6 +82,7 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- Script state prunes itself (HB-0417): `script_state_store::open` deletes any `*.state.json` no script owns (`remove_orphans`, replacing the "belongs to no script" warning), its first write drops boot-read entity/behavior/modifier entries whose creature is not live (`prune_unmatched`), and a file left with nothing to keep is deleted instead of rewritten empty - all silent, one warning only on an I/O failure.
 - `creatures.boot_spawn_window_seconds` defaults to 180 (was 60), and a creature born on an empty map inside the boot window stays awake until the window closes (`activate_fresh_spawn` took the earlier of the two ends, so it slept after 60 s).
 - Guards, cyclops and hellhound use the modules: critical with no bonus damage and a 50% Lightning cast across 1..6.
 - A creature's sight governs only target acquisition: swing reaches are kept to 1..13, spell bands to the spell's own cast range (the player's rule), and a chase never drops a target within its farthest usable reach.

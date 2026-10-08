@@ -14,6 +14,7 @@
 #include <iterator>
 #include <limits>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace hb::server::scripts
@@ -37,6 +38,13 @@ namespace hb::server::scripts
 		[[nodiscard]] bool is_shared_instance(const script_entry& entry, const instance_key& key)
 		{
 			return entry.type() == script_type::world && key.durable_id == 0;
+		}
+
+		// The kinds whose instances are keyed by a creature's durable id; map, item and world state is left as it is.
+		[[nodiscard]] bool is_creature_keyed(const script_entry& entry)
+		{
+			return entry.type() == script_type::entity || entry.type() == script_type::behavior ||
+			       entry.type() == script_type::entity_modifier;
 		}
 
 	} // namespace
@@ -79,7 +87,7 @@ namespace hb::server::scripts
 				read_file(*entry, file);
 			}
 		}
-		warn_orphans(entries);
+		remove_orphans(entries);
 		m_open = true;
 	}
 
@@ -156,9 +164,10 @@ namespace hb::server::scripts
 		m_saved[entry.file_stem()] = std::move(saved);
 	}
 
-	void script_state_store::warn_orphans(std::span<script_entry* const> entries) const
+	void script_state_store::remove_orphans(std::span<script_entry* const> entries) const
 	{
 		std::error_code code;
+		std::vector<std::filesystem::path> orphans;
 		for (const std::filesystem::directory_entry& item : std::filesystem::directory_iterator(m_directory, code))
 		{
 			const std::string name = item.path().filename().string();
@@ -171,11 +180,54 @@ namespace hb::server::scripts
 			                               { return entry->file_stem() == stem; });
 			if (!owned)
 			{
-				log::warning("scripts: {} belongs to no script in this build - left as it is; anything it held starts "
-				             "fresh or plain",
-				             name);
+				orphans.push_back(item.path());
 			}
 		}
+		for (const std::filesystem::path& orphan : orphans)
+		{
+			std::filesystem::remove(orphan, code);
+			if (code)
+			{
+				log::warning("scripts: could not delete the stale state file {} ({})", orphan.string(), code.message());
+			}
+		}
+	}
+
+	void script_state_store::prune_unmatched(const std::unordered_map<const script_entry*, stem_document>& documents)
+	{
+		std::unordered_set<std::uint64_t> live_modifier_ids;
+		for (const script_entry* entry : m_entries)
+		{
+			if (!is_creature_keyed(*entry))
+			{
+				continue;
+			}
+			const auto document = documents.find(entry);
+			if (entry->type() == script_type::entity_modifier && document != documents.end())
+			{
+				for (const auto& item : document->second.instances.items())
+				{
+					const std::optional<std::uint64_t> id = durable_id_of(item.key());
+					if (id.has_value())
+					{
+						live_modifier_ids.insert(*id);
+					}
+				}
+			}
+			const auto saved = m_saved.find(entry->file_stem());
+			if (saved == m_saved.end())
+			{
+				continue;
+			}
+			std::erase_if(saved->second,
+			              [&document, &documents](const auto& item)
+			              {
+				              return document == documents.end() ||
+				                     !document->second.instances.contains(std::to_string(item.first));
+			              });
+		}
+		std::erase_if(m_saved_modifiers, [&live_modifier_ids](const auto& item)
+		              { return !live_modifier_ids.contains(item.first); });
 	}
 
 	const nlohmann::json* script_state_store::saved_state(const script_entry& entry, std::uint64_t durable_id) const
@@ -284,6 +336,12 @@ namespace hb::server::scripts
 			});
 		}
 
+		if (!m_pruned)
+		{
+			m_pruned = true;
+			prune_unmatched(documents);
+		}
+
 		std::vector<pending_write> writes;
 		for (const script_entry* entry : m_entries)
 		{
@@ -294,6 +352,13 @@ namespace hb::server::scripts
 			if (!keeps && written == m_written.end())
 			{
 				continue; // never had a file and nothing to keep: none is made
+			}
+			if (!keeps)
+			{
+				// It had a file and keeps nothing now: the file goes, rather than an empty one staying.
+				m_written.erase(entry->file_stem());
+				writes.push_back({.file = file_of(*entry), .content = {}, .remove = true});
+				continue;
 			}
 			nlohmann::json out = nlohmann::json::object();
 			if (keeps && !document->second.shared.is_null())
@@ -366,6 +431,17 @@ namespace hb::server::scripts
 
 	void script_state_store::write_one(const pending_write& write)
 	{
+		if (write.remove)
+		{
+			std::error_code removed;
+			std::filesystem::remove(write.file, removed);
+			if (removed)
+			{
+				log::warning("scripts: could not delete the empty state file {} ({})", write.file.string(),
+				             removed.message());
+			}
+			return;
+		}
 		std::filesystem::path temporary = write.file;
 		temporary += temporary_extension;
 		{

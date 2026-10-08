@@ -65,7 +65,7 @@ namespace hb::server::scripts
 		script_state_store& operator=(script_state_store&&) = delete;
 
 		// The boot read of `directory` (created when missing) for every registered entry; a file naming no
-		// registered script is warned about once and left alone.
+		// registered script is deleted, silently. The store prunes the rest by itself: see prune_unmatched.
 		void open(const std::filesystem::path& directory, std::span<script_entry* const> entries);
 		[[nodiscard]] bool is_open() const { return m_open; }
 		// What every write walks; set once by the owner (the world: its script host).
@@ -92,6 +92,7 @@ namespace hb::server::scripts
 		{
 			std::filesystem::path file;
 			std::string content;
+			bool remove = false; // delete `file` instead of writing it (a file with nothing left to keep)
 		};
 
 		// One script's file as a document; empty when it has nothing to keep.
@@ -102,7 +103,10 @@ namespace hb::server::scripts
 		};
 
 		void read_file(const script_entry& entry, const std::filesystem::path& file);
-		void warn_orphans(std::span<script_entry* const> entries) const;
+		void remove_orphans(std::span<script_entry* const> entries) const;
+		// The first write after boot knows which creatures exist (the walks): what was read for any other
+		// creature-keyed id is dropped from memory, and the write leaves it out of the file.
+		void prune_unmatched(const std::unordered_map<const script_entry*, stem_document>& documents);
 		[[nodiscard]] std::filesystem::path file_of(const script_entry& entry) const;
 		void writer_loop(std::stop_token stop);
 		static void write_one(const pending_write& write);
@@ -120,6 +124,7 @@ namespace hb::server::scripts
 		bool m_modifier_pending = false;
 		double m_modifier_due_seconds = 0.0;
 		bool m_open = false;
+		bool m_pruned = false; // the boot prune is done: it runs once, on the first write
 
 		std::mutex m_mutex;
 		std::condition_variable_any m_wake;

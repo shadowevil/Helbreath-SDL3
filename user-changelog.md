@@ -27,7 +27,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
-- Maps are as crowded as the original game: dungeons, hunting zones, the battlefield and the towns fill with monsters up to the original limits.
+- Every map is filled to between half and three quarters of its creature limit, which grows with the map's open ground: quiet maps such as the towns, farms, Tower of Hell and Middleland gain wandering monsters, Middleland adds Orc Mages and more of its rarer monsters, the Druncn City gets its roaming monsters back, and the most crowded maps (the Inferno levels, Procella, the battlefield and some dungeons and hunting zones) thin out.
 - Every map has a creature limit; once it is full no monster spawns there and summoning fails until room frees up.
 - After a server start, every map keeps filling with monsters for 3 minutes, so the world is populated before you arrive.
 - The Barlog is now called the Dragon.

@@ -596,6 +596,8 @@ namespace hb::server::scripts
 				captured.clear();
 				script_state_store store;
 				store.open(modifier_folder, modifier_entries);
+				const bool orphan_gone_quietly = !std::filesystem::exists(modifier_folder / "entity_modifier_ripped_out.state.json") &&
+				                                 captured.count("") == 0;
 				host.set_state_source(&store);
 				npc resumed;
 				resumed.entity.set_id(fixed_guid);
@@ -607,9 +609,9 @@ namespace hb::server::scripts
 				host.build_creature(plain, true);
 				check(resumed.modifier == entity_modifier_id::probe_first && host.creature_table(resumed) != nullptr &&
 				          plain.modifier == entity_modifier_id{} && store.saved_modifier(random_guid) == std::nullopt &&
-				          captured.count("entity_modifier_ripped_out.state.json belongs to no script") == 1,
-				      "script state: a resumed creature gets its saved modifier back, another comes back plain, and an "
-				      "orphan state file is one warning");
+				          orphan_gone_quietly,
+				      "script state: a resumed creature gets its saved modifier back, another comes back plain, and a "
+				      "state file owned by no script is deleted without a message");
 
 				// modifier_assigned: written about a second later, not at once and not only at the period.
 				fake_world world;
@@ -632,7 +634,34 @@ namespace hb::server::scripts
 				          landed.find(std::to_string(fixed_guid)) == std::string::npos,
 				      "script state: a modifier assignment is written about a second later, and a creature no longer in "
 				      "the world is dropped from the file");
+				check(store.saved_modifier(fixed_guid) == std::nullopt,
+				      "script state: the first write also drops what was read for a creature that no longer exists");
 				host.set_state_source(nullptr);
+			}
+
+			// A modifier file left with no live creature is deleted at the first write, silently; none is made for a
+			// stem that never had one.
+			{
+				std::unique_ptr<script_entry> kept = std::make_unique<probe_modifier_entry>(
+					static_cast<std::uint16_t>(entity_modifier_id::probe_first), "empty_modifier", probe_config{});
+				std::vector<script_entry*> only = {kept.get()};
+				const std::filesystem::path empty_folder = folder / "empty_modifier_state";
+				std::filesystem::create_directories(empty_folder);
+				const std::filesystem::path emptied = empty_folder / "entity_modifier_empty_modifier.state.json";
+				write_test_file(emptied, std::format("{{ \"instances\": {{ \"{}\": {{}} }} }}", fixed_guid));
+				captured.clear();
+				script_state_store store;
+				store.open(empty_folder, only);
+				const bool read_back = store.saved_modifier(fixed_guid).has_value();
+				fake_world nobody;
+				store.set_walks(nobody.walks());
+				store.save_and_drain();
+				const bool deleted = !std::filesystem::exists(emptied);
+				const bool silent = captured.count("") == 0;
+				const bool again_writes_nothing = store.serialize() == 0 && !std::filesystem::exists(emptied);
+				check(read_back && deleted && silent && again_writes_nothing && store.saved_modifier(fixed_guid) == std::nullopt,
+				      "script state: a modifier file with no live creature left is deleted at the first write, with no "
+				      "message, and the stem is not written again");
 			}
 		}
 
