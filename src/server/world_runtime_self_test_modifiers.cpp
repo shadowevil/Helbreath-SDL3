@@ -189,7 +189,9 @@ namespace hb::server
 			const bool reads = entry->read_settings(shipped, fault);
 			const std::string expected_aura = id == sc::entity_modifier_id::poisonous
 			                                      ? std::string(sc::poisonous_settings::default_aura)
-			                                      : std::string();
+			                                      : (id == sc::entity_modifier_id::berserk
+			                                             ? std::string(sc::berserk_settings::default_aura)
+			                                             : std::string());
 			texts_ship = texts_ship && reads && shipped.contains("weight") && shipped.contains("aura") &&
 			             shipped["aura"] == expected_aura &&
 			             shipped["localization"]["enUS"][std::string(sc::modifier_subtitle_key)] == std::string(label);
@@ -317,7 +319,7 @@ namespace hb::server
 		      "entity modifiers: poisonous poisons whoever strikes it in melee (not an arrow, not the killing blow), "
 		      "credited to it, and the experience grows by 15%");
 
-		// The aura: only poisonous names one by default, set as the creature appears and again as a saved one is placed.
+		// The aura: berserk and poisonous each name one by default, set as the creature appears and again as a saved one is placed.
 		const std::size_t auras_before = fake.auras().size();
 		spawn_it(berserk);
 		const std::size_t after_berserk = fake.auras().size();
@@ -325,11 +327,13 @@ namespace hb::server
 		const std::size_t after_spawn = fake.auras().size();
 		sc::hook_creature_after_spawn restored_spawn{.context = context, .cause = sc::spawn_cause::restored_after_reboot};
 		static_cast<void>(poisonous.fire(restored_spawn));
-		const bool named_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_guid &&
-		                        fake.auras().back().name == sc::poisonous_settings::default_aura;
-		check(after_berserk == auras_before && after_spawn == auras_before + 1 && named_aura,
-		      "entity modifiers: poisonous puts poisonous_aura on its creature at spawn and again when a saved one is "
-		      "placed; berserk, with no aura set, puts none");
+		const bool berserk_aura = after_berserk == auras_before + 1 && fake.auras().at(auras_before).target_id == self_guid &&
+		                          fake.auras().at(auras_before).name == sc::berserk_settings::default_aura;
+		const bool poisonous_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_guid &&
+		                            fake.auras().back().name == sc::poisonous_settings::default_aura;
+		check(berserk_aura && after_spawn == auras_before + 2 && poisonous_aura,
+		      "entity modifiers: berserk puts berserk aura on its creature at spawn; poisonous puts poisonous_aura on its "
+		      "creature at spawn and again when a saved one is placed");
 
 		sc::hook_table venomous = table_of(sc::entity_modifier_id::venomous);
 		const std::size_t venom_before = fake.statuses().size();

@@ -20,6 +20,12 @@ namespace hb::server::scripts
 		static constexpr int default_melee_damage_percent = 200;
 		static constexpr int min_melee_damage_percent = 100;
 		static constexpr int max_melee_damage_percent = 1000;
+		static constexpr std::string_view default_aura = "berserk"; // hb_world status_effects.internal_name
+
+		berserk_settings() : aura_setting()
+		{
+			aura = std::string(default_aura);
+		}
 
 		static constexpr auto fields = std::tuple{
 			whole_number("weight", &berserk_settings::weight, modifier_limits::min_weight, modifier_limits::max_weight),
