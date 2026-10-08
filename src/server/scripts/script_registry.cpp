@@ -66,10 +66,10 @@ namespace hb::server::scripts
 				typed = true;
 			}
 			break;
-		case script_type::global_event:
-			if (auto* global = dynamic_cast<global_event_entry*>(added))
+		case script_type::world:
+			if (auto* world = dynamic_cast<world_script_entry*>(added))
 			{
-				m_globals.push_back(global);
+				m_world_scripts.push_back(world);
 				typed = true;
 			}
 			break;
@@ -94,11 +94,11 @@ namespace hb::server::scripts
 	}
 
 	template <typename entry_type, typename target_type>
-	bool script_registry::ask_targets(entry_type& entry, const target_type& target)
+	bool script_registry::ask_applies_to(entry_type& entry, const target_type& target)
 	{
 		try
 		{
-			return entry.targets(target);
+			return entry.applies_to(target);
 		}
 		catch (const std::exception& error)
 		{
@@ -189,7 +189,7 @@ namespace hb::server::scripts
 			std::vector<int> matched;
 			for (const int id : ids)
 			{
-				if (ask_targets(*entry, *creatures.template_of(id)))
+				if (ask_applies_to(*entry, *creatures.template_of(id)))
 				{
 					matched.push_back(id);
 				}
@@ -302,7 +302,7 @@ namespace hb::server::scripts
 			std::vector<int> matched;
 			for (const int id : ids)
 			{
-				if (ask_targets(*entry, definitions.at(id)))
+				if (ask_applies_to(*entry, definitions.at(id)))
 				{
 					matched.push_back(id);
 				}
@@ -354,7 +354,7 @@ namespace hb::server::scripts
 			std::vector<std::int64_t> matched;
 			for (const map_identity& map : maps)
 			{
-				if (ask_targets(*entry, map))
+				if (ask_applies_to(*entry, map))
 				{
 					matched.push_back(map.id);
 				}
@@ -464,7 +464,7 @@ namespace hb::server::scripts
 			}
 		}
 		std::sort(targets.begin(), targets.end());
-		if (entry.type() == script_type::global_event)
+		if (entry.type() == script_type::world)
 		{
 			targets.push_back("the world");
 		}

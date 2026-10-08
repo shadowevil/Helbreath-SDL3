@@ -375,6 +375,9 @@
     <ClInclude Include="scripts\all_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>
+    <ClInclude Include="scripts\attack_options.h">
+      <Filter>helbreath\scripts\hooks</Filter>
+    </ClInclude>
     <ClInclude Include="scripts\behavior_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>
@@ -402,10 +405,10 @@
     <ClInclude Include="scripts\entity_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\global_event_scripts.h">
+    <ClInclude Include="scripts\world_scripts.h">
       <Filter>helbreath\scripts\registers</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\global_hooks.h">
+    <ClInclude Include="scripts\world_hooks.h">
       <Filter>helbreath\scripts\hooks</Filter>
     </ClInclude>
     <ClInclude Include="scripts\hook_context.h">

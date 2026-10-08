@@ -6,66 +6,73 @@
 
 #include <cstdint>
 
-// THE ITEM HOOKS (HB-0395, hook_catalogue.md sect. 5, every SHOULD). Fired into one item instance's own table,
-// keyed by its guid; the player is the one holding it.
+// THE ITEM HOOKS (HB-0395, named by HB-0405; hook_catalogue.md sect. 5). Fired into one item instance's own table,
+// keyed by its guid; the player is the one holding it. end_chain only skips the later scripts.
 
 namespace hb::server::scripts
 {
 
-	// handle_use_item, before the default effect. stop: the default effect is skipped; consume and cooldown_ms
-	// still apply as they stand.
-	struct item_use
+	// handle_equip, after the broken check, before it is worn. cancel: the equip is refused (the bag is sent again).
+	struct hook_item_before_equip
 	{
-		static constexpr hook_id id = hook_id::item_use;
+		static constexpr hook_id id = hook_id::item_before_equip;
+		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
 		const std::uint64_t item_guid = 0;
-		const int item_id = 0;
-		bool& consume;
+		const int item_type_id = 0;
+		bool& cancel;
+	};
+
+	// handle_use_item, after the cooldown gate, before the effect. apply_effect false skips the effect; use_up and
+	// cooldown_ms apply as they stand either way.
+	struct hook_item_before_use
+	{
+		static constexpr hook_id id = hook_id::item_before_use;
+		static constexpr hook_family family = hook_family::item;
+		const hook_context& context;
+		const std::uint32_t player_id = 0;
+		const std::uint64_t item_guid = 0;
+		const int item_type_id = 0;
+		bool& apply_effect;
+		bool& use_up;
 		int& cooldown_ms;
 	};
 
-	// handle_equip, before it is worn. stop: the equip is refused.
-	struct item_equipping
+	// wear_item, before its durability drops: the wear as it stands (0 wears nothing).
+	struct hook_item_on_lose_durability
 	{
-		static constexpr hook_id id = hook_id::item_equipping;
+		static constexpr hook_id id = hook_id::item_on_lose_durability;
+		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
 		const std::uint64_t item_guid = 0;
-		const int item_id = 0;
+		const int item_type_id = 0;
+		const int base_wear = 0;
+		int& wear;
+	};
+
+	// wear_item, as its durability reaches 0, before it is taken off as broken.
+	struct hook_item_after_break
+	{
+		static constexpr hook_id id = hook_id::item_after_break;
+		static constexpr hook_family family = hook_family::item;
+		const hook_context& context;
+		const std::uint32_t player_id = 0;
+		const std::uint64_t item_guid = 0;
+		const int item_type_id = 0;
 	};
 
 	// The one unequip path.
-	struct item_unequipped
+	struct hook_item_after_unequip
 	{
-		static constexpr hook_id id = hook_id::item_unequipped;
+		static constexpr hook_id id = hook_id::item_after_unequip;
+		static constexpr hook_family family = hook_family::item;
 		const hook_context& context;
 		const std::uint32_t player_id = 0;
 		const std::uint64_t item_guid = 0;
-		const int item_id = 0;
-		const unequip_reason reason = unequip_reason::requested;
-	};
-
-	// wear_item. stop: no wear.
-	struct item_durability_loss
-	{
-		static constexpr hook_id id = hook_id::item_durability_loss;
-		const hook_context& context;
-		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
-		const int item_id = 0;
-		const int base_amount = 0;
-		int& amount;
-	};
-
-	// wear_item, as its durability reaches 0.
-	struct item_broken
-	{
-		static constexpr hook_id id = hook_id::item_broken;
-		const hook_context& context;
-		const std::uint32_t player_id = 0;
-		const std::uint64_t item_guid = 0;
-		const int item_id = 0;
+		const int item_type_id = 0;
+		const unequip_reason reason = unequip_reason::taken_off;
 	};
 
 } // namespace hb::server::scripts

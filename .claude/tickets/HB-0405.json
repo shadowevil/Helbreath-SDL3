@@ -1,0 +1,22 @@
+{
+  "id": "HB-0405",
+  "summary": "Hook naming audit: every hook and the hook API named plainly, one hook per moment (proposal first)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T02:37:43Z",
+  "updated": "2026-10-08T04:07:03Z",
+  "links": {
+    "commits": [],
+    "files": [
+      ".claude/design/plans/creature_scripting/hook_catalogue.md",
+      "src/server/scripts/creature_hooks.h",
+      "working/.claude-working/server/hook_naming_audit.md"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-07: \"how do we name it better, maybe create better decisive hooks? The hooks and general usability of the hooks need to be very plainly put.\" / \"It's descriptive enough to tell a story without the user having to maybe guess what it means. If you could do an audit of all of the hooks and the entire hook system to make sure things are named plainly that even a less intelligent person could possibly understand without having to ask too many questions.\" / \"A hook should do one specific thing, and should either pass a struct or plainly named reference/const values as variables.\" The example names given were illustrations only, not a spec.\n\nThe trigger: `creature_choose_action` fires at the attack gate and only ever shapes an attack, which may not happen (target out of reach, refused spell).\n\nPhase 1 (this ticket) is a read-only audit producing a proposal for the user: a current -> proposed name for every hook, its field names, the system API names, and splits or merges where a hook does more than one thing. Nothing is renamed until the user picks.\n"
+}

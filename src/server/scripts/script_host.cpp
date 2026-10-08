@@ -44,11 +44,11 @@ namespace hb::server::scripts
 	{
 		m_maps.clear();
 		m_map_hooks = 0;
-		m_global = hook_table(m_cost);
-		for (global_event_entry* entry : m_registry.global_scripts())
+		m_world_table = hook_table(m_cost);
+		for (world_script_entry* entry : m_registry.world_scripts())
 		{
 			const instance_key key{.durable_id = 0, .persisted = true};
-			static_cast<void>(m_global.add_instance(*entry, key, saved_state_of(*entry, key)));
+			static_cast<void>(m_world_table.add_instance(*entry, key, saved_state_of(*entry, key)));
 		}
 		for (const map_identity& map : m_maps_catalog.loaded_maps())
 		{
@@ -93,15 +93,15 @@ namespace hb::server::scripts
 		try
 		{
 			const int weight = modifier.weight();
-			return weight > 0 && modifier.accepts(rolled) ? weight : 0;
+			return weight > 0 && modifier.accepts_spawn(rolled) ? weight : 0;
 		}
 		catch (const std::exception& error)
 		{
-			modifier.record_fault(std::format("its accepts or weight threw: {}", error.what()));
+			modifier.record_fault(std::format("its accepts_spawn or weight threw: {}", error.what()));
 		}
 		catch (...)
 		{
-			modifier.record_fault("its accepts or weight threw a non-standard exception");
+			modifier.record_fault("its accepts_spawn or weight threw a non-standard exception");
 		}
 		return 0;
 	}
@@ -247,6 +247,43 @@ namespace hb::server::scripts
 		}
 		hook_table* table = item_table(guid);
 		return table != nullptr && (table->subscribed() & hook_bit(id)) != 0 ? table : nullptr;
+	}
+
+	std::optional<attack_list> script_host::declared_attacks(const npc& creature)
+	{
+		hook_table* table = creature_table(creature);
+		if (table == nullptr)
+		{
+			return std::nullopt;
+		}
+		// Build order is entity, modifier, behavior: the first active entity or behavior script that declares wins.
+		for (const script_instance& built : table->instances())
+		{
+			const script_type type = built.entry->type();
+			const bool may_declare = type == script_type::entity || type == script_type::behavior;
+			if (!may_declare || !built.entry->active())
+			{
+				continue;
+			}
+			const auto& declarer = static_cast<const creature_script_entry&>(*built.entry);
+			if (!declarer.declares_attacks())
+			{
+				continue;
+			}
+			try
+			{
+				return declarer.attacks_of(*built.instance);
+			}
+			catch (const std::exception& error)
+			{
+				built.entry->record_fault(std::format("its attacks() threw: {}", error.what()));
+			}
+			catch (...)
+			{
+				built.entry->record_fault("its attacks() threw a non-standard exception");
+			}
+		}
+		return std::nullopt;
 	}
 
 	hook_table* script_host::creature_table(const npc& creature)
@@ -407,7 +444,7 @@ namespace hb::server::scripts
 	template <typename visitor_type>
 	void script_host::for_each_table(const visitor_type& visit) const
 	{
-		visit(m_global);
+		visit(m_world_table);
 		for (const auto& [map_id, table] : m_maps)
 		{
 			visit(table);
@@ -461,8 +498,8 @@ namespace hb::server::scripts
 		m_items.clear();
 		m_item_hooks = 0;
 		m_maps.clear();
-		m_global = hook_table(m_cost);
-		m_refusals = {};
+		m_world_table = hook_table(m_cost);
+		m_refused_answers = {};
 		m_registry = std::move(registry);
 		link_all();
 		build_world_tables();

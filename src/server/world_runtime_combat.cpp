@@ -215,6 +215,8 @@ namespace hb::server
 	{
 		namespace game = hb::shared::game;
 
+		const bool attacked = delta < 0;
+		const bool critical = swing != nullptr && swing->attack_type == attack_type_critical;
 		// Arrival grace (HB-0151): a blow on a player still loading the map lands as zero, exactly like a
 		// no-damage-zone swing - announced, but with no harm, stagger, aggression or kill.
 		if (delta < 0 && arrival_protected(victim, now))
@@ -225,7 +227,7 @@ namespace hb::server
 		// The damage hooks (HB-0395), after armour, before HP lands: a blow cut to 0 lands as a zero one.
 		if (delta < 0)
 		{
-			delta = -scripted_damage(victim, source, -delta, delivery, now);
+			delta = -scripted_damage(victim, source, -delta, delivery, critical, now);
 		}
 		// Zero is neither harmful nor restorative: a peace-stance or no-damage-zone swing still announces itself.
 		const bool harmful = delta < 0;
@@ -293,6 +295,11 @@ namespace hb::server
 			broadcast_attack(event);
 		}
 		broadcast_entity_hp(victim); // every call, blow or not
+		if (attacked)
+		{
+			note_creature_attack_landed(source, scripts::victim_kind::player, victim.entity.id(), delivery,
+			                            outcome.damage, killed, now);
+		}
 
 		if (killed)
 		{
@@ -302,15 +309,15 @@ namespace hb::server
 				judge_player_kill(*source.player, victim, now);
 			}
 			// Every player death passes here (HB-0395).
-			static_cast<void>(fire_player_hook<scripts::player_died>(
+			static_cast<void>(fire_hook<scripts::hook_player_before_death>(
 				victim, now,
 				[&](const scripts::hook_context& context)
 				{
-					return scripts::player_died{.context = context,
-					                            .player_id = victim.entity.id(),
-					                            .killer_id = source.id,
-					                            .killer_is_player = source.player != nullptr ||
-					                                                (source.id != 0 && find_session(source.id) != nullptr)};
+					return scripts::hook_player_before_death{
+						.context = context,
+						.player_id = victim.entity.id(),
+						.killer_id = source.id,
+						.killer_is_player = source.player != nullptr || (source.id != 0 && find_session(source.id) != nullptr)};
 				}));
 			kill_player(victim, now);
 		}
@@ -325,7 +332,9 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		bool harmful = delta < 0;
+		const bool attacked = harmful;
 		const bool restorative = delta > 0;
+		const bool critical = swing != nullptr && swing->attack_type == attack_type_critical;
 
 		// Struck or healed from out of every player's range (a guard's blow, a field): it wakes to answer.
 		wake_creature(victim, now, scripts::wake_cause::struck);
@@ -342,6 +351,13 @@ namespace hb::server
 				event.killed = 0;
 				broadcast_attack(event);
 			}
+			if (const npc* attacker = find_npc(source.id); attacker != nullptr && source.player == nullptr)
+			{
+				const std::uint32_t victim_id = victim.entity.id();
+				static_cast<void>(fire_hook<scripts::hook_creature_attack_dodged>(
+					*attacker, now, [victim_id](const scripts::hook_context& context)
+					{ return scripts::hook_creature_attack_dodged{.context = context, .victim_id = victim_id}; }));
+			}
 #ifdef DEF_CLAUDE_TESTING
 			m_funnel_record.last_delivery = delivery;
 			m_funnel_record.last_outcome = health_outcome{};
@@ -351,7 +367,7 @@ namespace hb::server
 		// The damage hooks (HB-0395), after the evade, before HP lands: a blow cut to 0 lands as a zero one.
 		if (harmful)
 		{
-			delta = -scripted_damage(victim, source, -delta, delivery, now);
+			delta = -scripted_damage(victim, source, -delta, delivery, critical, now);
 			harmful = delta < 0;
 		}
 
@@ -378,19 +394,30 @@ namespace hb::server
 		const bool may_turn = harmful && !killed && source.id != 0 && !struck_by_own_summoner;
 		bool retaliate = may_turn && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
 		                 (victim.wander_radius > 0 || victim.is_aggressive);
-		// creature_hit (HB-0395), the blow landed: a script may turn it on its attacker, or hold it back.
+		// creature_after_hit (HB-0395), the blow landed; then, survived, creature_before_retaliate may turn it on its
+		// attacker or hold it back.
 		if (harmful)
 		{
-			static_cast<void>(fire_creature_hook<scripts::creature_hit>(
+			static_cast<void>(fire_hook<scripts::hook_creature_after_hit>(
 				victim, now,
 				[&](const scripts::hook_context& context)
 				{
-					return scripts::creature_hit{.context = context,
-					                             .attacker_id = source.id,
-					                             .delivery = damage_kind_of(delivery),
-					                             .damage = -delta,
-					                             .hp_after = victim.current_hp,
-					                             .retaliate = retaliate};
+					return scripts::hook_creature_after_hit{.context = context,
+					                                        .attacker_id = source.id,
+					                                        .delivery = delivery_kind_of(delivery),
+					                                        .damage = -delta,
+					                                        .hp_left = victim.current_hp,
+					                                        .killed = killed};
+				}));
+		}
+		if (may_turn)
+		{
+			static_cast<void>(fire_hook<scripts::hook_creature_before_retaliate>(
+				victim, now,
+				[&](const scripts::hook_context& context)
+				{
+					return scripts::hook_creature_before_retaliate{
+						.context = context, .attacker_id = source.id, .retaliate = retaliate};
 				}));
 		}
 		if (harmful && !killed)
@@ -424,6 +451,11 @@ namespace hb::server
 			broadcast_attack(event);
 		}
 		// No entity_hp for a creature: its hp has never been streamed.
+		if (attacked)
+		{
+			note_creature_attack_landed(source, scripts::victim_kind::creature, victim.entity.id(), delivery,
+			                            outcome.damage, killed, now);
+		}
 
 		if (killed)
 		{
@@ -1066,97 +1098,119 @@ namespace hb::server
 			target_defense);
 	}
 
-	std::optional<int> world_runtime::creature_blow(const npc& subject, int target_defense, scripts::victim_kind victim,
-	                                                std::uint32_t victim_id, std::uint8_t attack_type, double now)
+	int world_runtime::attacker_damage_buff(const health_source& source, scripts::victim_kind victim,
+	                                        std::uint32_t victim_id, int damage, damage_delivery delivery,
+	                                        bool critical, double now)
 	{
-		const int base_damage = creature_outgoing_damage(subject, target_defense, attack_type);
-		int damage = base_damage;
-		if (fire_creature_hook<scripts::creature_damage_outgoing>(
-				subject, now,
+		// Looked up by id, so a field or a status tick of a caster still online (or a creature still alive) is
+		// counted too. Self-harm is no attack.
+		if (source.id == 0 || source.id == victim_id)
+		{
+			return damage;
+		}
+		const int base_damage = damage;
+		if (source.player != nullptr || m_scripts.has_listener<scripts::hook_player_on_attack>())
+		{
+			client_session* attacker = source.player != nullptr ? source.player : find_session(source.id);
+			if (attacker != nullptr)
+			{
+				static_cast<void>(fire_hook<scripts::hook_player_on_attack>(
+					*attacker, now,
+					[&](const scripts::hook_context& context)
+					{
+						return scripts::hook_player_on_attack{.context = context,
+						                                      .player_id = attacker->entity.id(),
+						                                      .victim = victim,
+						                                      .victim_id = victim_id,
+						                                      .delivery = delivery_kind_of(delivery),
+						                                      .base_damage = base_damage,
+						                                      .damage = damage};
+					}));
+				return std::max(0, damage);
+			}
+		}
+		// A creature's harm, every delivery (Q4, HB-0405), as a player's: user 2026-10-07 via the PM.
+		if (const npc* attacker = source.player == nullptr ? find_npc(source.id) : nullptr; attacker != nullptr)
+		{
+			static_cast<void>(fire_hook<scripts::hook_creature_on_attack>(
+				*attacker, now,
 				[&](const scripts::hook_context& context)
 				{
-					return scripts::creature_damage_outgoing{.context = context,
-					                                         .victim = victim,
-					                                         .victim_id = victim_id,
-					                                         .critical = attack_type == attack_type_critical,
-					                                         .base_damage = base_damage,
-					                                         .damage = damage};
-				}) == scripts::hook_flow::stop)
-		{
-			return std::nullopt;
+					return scripts::hook_creature_on_attack{.context = context,
+					                                        .victim = victim,
+					                                        .victim_id = victim_id,
+					                                        .delivery = delivery_kind_of(delivery),
+					                                        .critical = critical,
+					                                        .base_damage = base_damage,
+					                                        .damage = damage};
+				}));
 		}
 		return std::max(0, damage);
 	}
 
-	int world_runtime::attacker_damage_buff(const health_source& source, scripts::victim_kind victim,
-	                                        std::uint32_t victim_id, int damage, damage_delivery delivery, double now)
+	void world_runtime::note_creature_attack_landed(const health_source& source, scripts::victim_kind victim,
+	                                                std::uint32_t victim_id, damage_delivery delivery, int damage,
+	                                                bool killed, double now)
 	{
-		// A player's buff (user, 2026-10-07: "After armor"); looked up by id, so a field or a status tick of a caster
-		// still online is buffed too. Self-harm is no attack.
-		if (source.id == 0 || source.id == victim_id || !m_scripts.heard_by_players(scripts::hook_id::player_damage_dealing))
+		if (source.player != nullptr || source.id == 0 || source.id == victim_id)
 		{
-			return damage;
+			return;
 		}
-		client_session* attacker = source.player != nullptr ? source.player : find_session(source.id);
+		const npc* attacker = find_npc(source.id);
 		if (attacker == nullptr)
 		{
-			return damage;
+			return;
 		}
-		const int base_amount = damage;
-		static_cast<void>(fire_player_hook<scripts::player_damage_dealing>(
+		static_cast<void>(fire_hook<scripts::hook_creature_after_attack>(
 			*attacker, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::player_damage_dealing{.context = context,
-				                                      .player_id = attacker->entity.id(),
-				                                      .victim = victim,
-				                                      .victim_id = victim_id,
-				                                      .delivery = damage_kind_of(delivery),
-				                                      .base_amount = base_amount,
-				                                      .amount = damage};
+				return scripts::hook_creature_after_attack{.context = context,
+				                                           .victim = victim,
+				                                           .victim_id = victim_id,
+				                                           .delivery = delivery_kind_of(delivery),
+				                                           .damage = damage,
+				                                           .killed = killed};
 			}));
-		return std::max(0, damage);
 	}
 
 	int world_runtime::scripted_damage(client_session& victim, const health_source& source, int damage,
-	                                   damage_delivery delivery, double now)
+	                                   damage_delivery delivery, bool critical, double now)
 	{
-		int amount = attacker_damage_buff(source, scripts::victim_kind::player, victim.entity.id(), damage, delivery, now);
-		const int base_amount = amount;
-		static_cast<void>(fire_player_hook<scripts::player_damage_taking>(
+		int amount = attacker_damage_buff(source, scripts::victim_kind::player, victim.entity.id(), damage, delivery,
+		                                  critical, now);
+		const int base_damage = amount;
+		static_cast<void>(fire_hook<scripts::hook_player_on_hit>(
 			victim, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::player_damage_taking{.context = context,
-				                                     .victim = scripts::victim_kind::player,
-				                                     .victim_id = victim.entity.id(),
-				                                     .attacker_id = source.id,
-				                                     .delivery = damage_kind_of(delivery),
-				                                     .victim_hp = victim.current_hp,
-				                                     .base_amount = base_amount,
-				                                     .amount = amount};
+				return scripts::hook_player_on_hit{.context = context,
+				                                   .player_id = victim.entity.id(),
+				                                   .attacker_id = source.id,
+				                                   .delivery = delivery_kind_of(delivery),
+				                                   .hp_before = victim.current_hp,
+				                                   .base_damage = base_damage,
+				                                   .damage = amount};
 			}));
 		return std::max(0, amount);
 	}
 
 	int world_runtime::scripted_damage(const npc& victim, const health_source& source, int damage,
-	                                   damage_delivery delivery, double now)
+	                                   damage_delivery delivery, bool critical, double now)
 	{
-		int amount =
-			attacker_damage_buff(source, scripts::victim_kind::creature, victim.entity.id(), damage, delivery, now);
-		const int base_amount = amount;
-		static_cast<void>(fire_creature_hook<scripts::creature_damage_incoming>(
+		int amount = attacker_damage_buff(source, scripts::victim_kind::creature, victim.entity.id(), damage, delivery,
+		                                  critical, now);
+		const int base_damage = amount;
+		static_cast<void>(fire_hook<scripts::hook_creature_on_hit>(
 			victim, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::creature_damage_incoming{.context = context,
-				                                         .victim = scripts::victim_kind::creature,
-				                                         .victim_id = victim.entity.id(),
-				                                         .attacker_id = source.id,
-				                                         .delivery = damage_kind_of(delivery),
-				                                         .victim_hp = victim.current_hp,
-				                                         .base_amount = base_amount,
-				                                         .amount = amount};
+				return scripts::hook_creature_on_hit{.context = context,
+				                                     .attacker_id = source.id,
+				                                     .delivery = delivery_kind_of(delivery),
+				                                     .hp_before = victim.current_hp,
+				                                     .base_damage = base_damage,
+				                                     .damage = amount};
 			}));
 		return std::max(0, amount);
 	}
@@ -1164,39 +1218,42 @@ namespace hb::server
 	void world_runtime::credit_creature_kill(client_session& killer, const npc& victim, std::uint64_t award,
 	                                         double now)
 	{
+		const std::uint32_t killer_id = killer.entity.id();
 		std::uint64_t experience = award;
-		const auto build = [&](const scripts::hook_context& context)
+		static_cast<void>(fire_hook<scripts::hook_creature_on_death>(
+			victim, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_on_death{
+					.context = context, .killer_id = killer_id, .base_experience = award, .experience = experience};
+			}));
+		if (experience > 0)
 		{
-			return scripts::player_killed_creature{.context = context,
-			                                       .player_id = killer.entity.id(),
-			                                       .creature_guid = victim.entity.id(),
-			                                       .creature_id = victim.creature_id,
-			                                       .base_experience = award,
-			                                       .experience = experience};
-		};
-		// The creature's own table first (creature_kill_credited), then the killer's.
-		scripts::hook_flow flow = fire_creature_hook<scripts::creature_kill_credited>(victim, now, build);
-		if (flow != scripts::hook_flow::stop)
-		{
-			flow = fire_player_hook<scripts::player_killed_creature>(killer, now, build);
+			grant_experience(killer, experience, experience_source::creature_kill);
 		}
-		if (flow == scripts::hook_flow::stop || experience == 0)
-		{
-			return;
-		}
-		grant_experience(killer, experience, experience_source::creature_kill);
+		const std::uint32_t killed_id = victim.entity.id();
+		const int killed_type_id = victim.creature_id;
+		static_cast<void>(fire_hook<scripts::hook_player_after_kill>(
+			killer, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_player_after_kill{.context = context,
+				                                       .player_id = killer_id,
+				                                       .killed_creature_id = killed_id,
+				                                       .killed_creature_type_id = killed_type_id};
+			}));
 	}
 
 	void world_runtime::cast_death_spell(npc& subject, std::uint32_t killer_id, double now)
 	{
 		std::int32_t spell_id = 0;
-		scripts::cast_target_rule rule = scripts::cast_target_rule::faction;
-		static_cast<void>(fire_creature_hook<scripts::creature_death>(
+		scripts::spell_hits hits = scripts::spell_hits::enemies_only;
+		static_cast<void>(fire_hook<scripts::hook_creature_before_death>(
 			subject, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::creature_death{
-					.context = context, .killer_id = killer_id, .death_spell_id = spell_id, .target_rule = rule};
+				return scripts::hook_creature_before_death{
+					.context = context, .killer_id = killer_id, .death_spell_id = spell_id, .death_spell_hits = hits};
 			}));
 		if (spell_id == 0)
 		{
@@ -1205,11 +1262,11 @@ namespace hb::server
 		const spell_definition* spell = m_spells.definition_of(spell_id);
 		const std::optional<scripts::cast_refusal> refused =
 			spell != nullptr ? try_creature_cast(subject, *spell, subject.entity.tile_x(), subject.entity.tile_y(),
-			                                     cast_rule_of(rule), now, creature_cast_swing{})
+			                                     cast_rule_of(hits), now, creature_cast_swing{})
 			                 : std::optional<scripts::cast_refusal>(scripts::cast_refusal::unknown_spell);
 		if (refused.has_value())
 		{
-			refuse_creature_cast(subject, spell_id, *refused, scripts::hook_id::creature_death, now);
+			refuse_creature_cast(subject, spell_id, *refused, scripts::hook_id::creature_before_death, now);
 		}
 	}
 
@@ -1240,16 +1297,12 @@ namespace hb::server
 		// charge the cadence and turn to face: identical whether the victim is a player or another creature
 		begin_creature_swing(subject, target.entity, now);
 
-		const std::optional<int> damage = creature_blow(subject, player_defense(target), scripts::victim_kind::player,
-		                                                target.entity.id(), attack_type, now);
-		if (!damage.has_value())
-		{
-			return; // a script held the blow back
-		}
+		const int damage = creature_outgoing_damage(subject, player_defense(target), attack_type);
 		apply_armor_wear(target); // outside the health path, as in handle_attack
 
+		// creature_on_attack runs in the funnel (HB-0405), as for every other delivery
 		const hb::shared::net::attack_event event = creature_swing_event(subject, target.entity.id(), attack_type);
-		apply_health_delta(target, -*damage, struck_by(subject), &event, now, damage_delivery::melee);
+		apply_health_delta(target, -damage, struck_by(subject), &event, now, damage_delivery::melee);
 	}
 
 	void world_runtime::creature_attack_creature(npc& subject, npc& victim, double now, std::uint8_t attack_type)
@@ -1257,15 +1310,10 @@ namespace hb::server
 		// same attack cadence and facing as a strike against a player (begin_creature_swing)
 		begin_creature_swing(subject, victim.entity, now);
 
-		const std::optional<int> damage = creature_blow(subject, creature_defense(victim), scripts::victim_kind::creature,
-		                                                victim.entity.id(), attack_type, now);
-		if (!damage.has_value())
-		{
-			return; // a script held the blow back
-		}
+		const int damage = creature_outgoing_damage(subject, creature_defense(victim), attack_type);
 		const hb::shared::net::attack_event event = creature_swing_event(subject, victim.entity.id(), attack_type);
 		// the victim retaliates in there
-		apply_health_delta(victim, -*damage, struck_by(subject), &event, now, damage_delivery::melee);
+		apply_health_delta(victim, -damage, struck_by(subject), &event, now, damage_delivery::melee);
 	}
 
 	void world_runtime::creature_strike(npc& subject, const creature_victim& victim, double now,
@@ -1319,7 +1367,7 @@ namespace hb::server
 		// Off the awake list and onto the corpses'; its spawn is one short from now, not from the reaping.
 		if (!subject.dead)
 		{
-			cast_death_spell(subject, killer_id, now); // creature_death, before it is marked dead (HB-0395)
+			cast_death_spell(subject, killer_id, now); // creature_before_death, before it is marked dead (HB-0395)
 			m_activity.mark_dead(subject);
 			count_alive(subject, -1);
 		}

@@ -13,9 +13,9 @@
 #include <utility>
 #include <vector>
 
-// HB-0401: a creature's critical swing and its chosen reach (creature_choose_action's critical and reach_tiles, on
-// probe scripts), then the first shipped scripts - the guards' combat style and the faction enforcer - on the
-// self-test's real catalogs. Debug builds only. Members declared in world_runtime.h.
+// HB-0401 / HB-0405: declared attacks (picked by the gap, the chase stopping at the farthest usable one, a critical,
+// a clamped reach; on probe scripts), then the first shipped scripts - the guards' declared attacks and the faction
+// enforcer - on the self-test's real catalogs. Debug builds only. Members declared in world_runtime.h.
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -24,23 +24,54 @@ namespace hb::server
 
 	namespace sc = scripts;
 
-	bool world_runtime::self_test_creature_critical_reach(hb::shared::db::database& world, map_service& maps)
+	namespace
+	{
+
+		// The last call of one hook in a journal, if any.
+		std::optional<sc::probe_call> last_call(const sc::probe_journal& journal, sc::hook_id hook)
+		{
+			std::optional<sc::probe_call> found;
+			for (const sc::probe_call& call : journal.calls)
+			{
+				if (call.hook == hook)
+				{
+					found = call;
+				}
+			}
+			return found;
+		}
+
+		// How many calls of one hook a journal holds.
+		std::size_t calls_of_hook(const sc::probe_journal& journal, sc::hook_id hook)
+		{
+			return static_cast<std::size_t>(std::count_if(journal.calls.begin(), journal.calls.end(),
+			                                               [hook](const sc::probe_call& call) { return call.hook == hook; }));
+		}
+
+	} // namespace
+
+	bool world_runtime::self_test_declared_attacks(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
 
 		constexpr int field_half = 6;
 		constexpr int slime_id = 1;
+		constexpr std::int32_t lightning_id = 18;
 		constexpr std::uint32_t hunter_guid = creature_guid_base + 40'101;
 		constexpr std::uint32_t player_id = 4011;
 		constexpr std::int64_t player_character = 40'111;
 		constexpr int sight = 6;
 		constexpr int chase = 12;
 		constexpr int melee_reach = 1;
-		constexpr int long_reach = 3;
-		constexpr int short_of_target = long_reach - 1;
+		constexpr int swing_reach = 2;          // the declared critical swing: 1-2
+		constexpr int spell_from = 3;           // the declared spell swing: 3-5
+		constexpr int spell_reach = 5;
+		constexpr int spell_gap = 4;            // inside the spell's band, past the swing's
 		constexpr int past_sight = 99;
+		constexpr int mid_gap = 3;
 		constexpr int pool_hp = 1000;
+		constexpr int ample_mana = 1000;
 		constexpr int fixed_roll = 20;
 		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves it is added
 		constexpr double never = 1.0e12;
@@ -50,9 +81,11 @@ namespace hb::server
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
 		const game::map_data* map = field.has_value() ? maps.map_of(field->identity.id) : nullptr;
+		const spell_definition* lightning = rig.loaded ? rig.spells.definition_of(lightning_id) : nullptr;
 		const bool ready = rig.loaded && map != nullptr && rig.creatures.template_of(slime_id) != nullptr &&
+		                   lightning != nullptr && lightning->cast_range_tiles >= spell_reach &&
 		                   maps.damage_allowed(field->identity.id);
-		check(ready, "critical reach: the catalogs load and a map has clear ground");
+		check(ready, "declared attacks: the catalogs load, Lightning reaches and a map has clear ground");
 		if (!ready)
 		{
 			return check.ok();
@@ -75,20 +108,34 @@ namespace hb::server
 		hunter.damage_min = fixed_roll;
 		hunter.damage_max = fixed_roll;
 		client_session& player =
-			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + long_reach, centre.y);
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + swing_reach, centre.y);
 		player.max_hp = pool_hp;
-		const auto install = [&sim, &journal](sc::probe_config config)
+		player.known_ids.push_back(hunter_guid); // a spell's packets reach its observers
+		// A critical swing at 1-2 and a spell swing at 3-5, declared by an entity probe that also hears `hooks`.
+		const sc::attack_option critical_swing{.kind = sc::attack_kind::swing,
+		                                       .reach = {.min_tiles = melee_reach, .max_tiles = swing_reach},
+		                                       .critical = true};
+		const sc::attack_option spell_swing{.kind = sc::attack_kind::spell,
+		                                    .spell_id = lightning_id,
+		                                    .reach = {.min_tiles = spell_from, .max_tiles = spell_reach},
+		                                    .cast_with_swing = true};
+		const auto install = [&sim, &journal](std::optional<sc::attack_list> attacks, sc::hook_mask hooks)
 		{
+			sc::probe_config config;
 			config.creature_ids = {slime_id};
+			config.attacks = attacks;
+			config.hooks = hooks;
+			config.journal = &journal;
 			sc::script_registry registry;
-			registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_reach", std::move(config)));
+			registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_attacks", std::move(config)));
 			sim.m_scripts.self_test_replace_registry(std::move(registry));
 			static_cast<void>(sim.m_scripts.relink_creatures(sim.m_npcs));
 			journal.calls.clear();
 		};
-		// One swing at the player, with what it was told about it.
-		const auto gate = [&]()
+		// One gate with the player `gap` tiles east, and the swing it was shown.
+		const auto gate = [&](int gap)
 		{
+			sim.self_test_place(player, centre.x + gap, centre.y);
 			player.current_hp = pool_hp;
 			take_target(hunter, player_id);
 			hunter.next_step_time = 0.0;
@@ -105,90 +152,83 @@ namespace hb::server
 			}
 			return swing;
 		};
-		const auto last = [&journal](sc::hook_id hook)
+		// Whether a chaser `gap` tiles from its target plans a path (it does when the gap is past where it stops).
+		const auto closes_in = [&](int gap)
 		{
-			std::optional<sc::probe_call> found;
-			for (const sc::probe_call& call : journal.calls)
-			{
-				if (call.hook == hook)
-				{
-					found = call;
-				}
-			}
-			return found;
+			sim.self_test_place(player, centre.x + gap, centre.y);
+			take_target(hunter, player_id);
+			hunter.path.clear();
+			hunter.path_index = 0;
+			sim.decide_npc(hunter, *map, now);
+			return !hunter.path.empty();
 		};
-		const auto probe_on_hooks = [](sc::probe_journal& heard, sc::hook_mask hooks)
-		{
-			sc::probe_config made;
-			made.hooks = hooks;
-			made.journal = &heard;
-			return made;
-		};
-		const sc::hook_mask action_and_blow =
-			sc::hook_bit(sc::hook_id::creature_choose_action) | sc::hook_bit(sc::hook_id::creature_damage_outgoing);
+		const sc::hook_mask attack_hooks =
+			sc::hook_bit(sc::hook_id::creature_before_attack) | sc::hook_bit(sc::hook_id::creature_on_attack);
 
-		// Untouched: the fields arrive as basic and the template's reach, and a swing past it is no swing.
-		install(probe_on_hooks(journal, action_and_blow));
-		const std::optional<hb::shared::net::attack_event> held = gate();
-		const std::optional<sc::probe_call> arrived = last(sc::hook_id::creature_choose_action);
-		check(!held.has_value() && player.current_hp == pool_hp && arrived.has_value() && !arrived->critical &&
-		          arrived->reach == melee_reach && reach_of(hunter) == melee_reach,
-		      "critical reach: choose_action's critical arrives false and its reach as the creature's own; past it "
-		      "nothing swings");
-
-		// A critical in a longer reach: it lands from there, goes out as a critical, and carries the flat bonus.
-		sc::probe_config critical = probe_on_hooks(journal, action_and_blow);
-		critical.critical_to = true;
-		critical.reach_to = long_reach;
-		install(critical);
+		// BY THE GAP: at 2 the first declared attack (the critical swing) is the one before_attack is handed, and it
+		// lands as attack_type 2 with the flat bonus, creature_on_attack told it is a critical.
+		install(sc::attack_list{critical_swing, spell_swing}, attack_hooks);
+		hunter.max_mp = ample_mana;
+		hunter.current_mp = ample_mana;
 		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
 		sim.m_combat.critical_flat_bonus = test_critical_bonus;
-		const std::optional<hb::shared::net::attack_event> struck = gate();
-		const std::optional<sc::probe_call> blow = last(sc::hook_id::creature_damage_outgoing);
-		// An unarmoured player and no output status: the bonus lands whole on top of the basic roll.
+		const std::optional<hb::shared::net::attack_event> struck = gate(swing_reach);
+		const std::optional<sc::probe_call> handed = last_call(journal, sc::hook_id::creature_before_attack);
+		const std::optional<sc::probe_call> blow = last_call(journal, sc::hook_id::creature_on_attack);
 		const int basic_damage = sim.creature_outgoing_damage(hunter, sim.player_defense(player), attack_type_basic);
 		const int landed = pool_hp - player.current_hp;
 		sim.m_combat.critical_flat_bonus = seeded_bonus;
 		check(struck.has_value() && struck->attack_type == attack_type_critical &&
-		          landed == basic_damage + test_critical_bonus && blow.has_value() && blow->critical &&
+		          landed == basic_damage + test_critical_bonus && handed.has_value() && handed->critical &&
+		          handed->reach == swing_reach && handed->gap == swing_reach && blow.has_value() && blow->critical &&
 		          blow->base == landed,
-		      std::format("critical reach: a critical lands from {} tiles as attack_type 2 with the flat bonus ({} = a "
-		                  "basic {} + {}), and creature_damage_outgoing is told so",
-		                  long_reach, landed, basic_damage, test_critical_bonus));
+		      std::format("declared attacks: at {} tiles the critical swing is picked and lands as attack_type 2 with the "
+		                  "flat bonus ({} = a basic {} + {})",
+		                  swing_reach, landed, basic_damage, test_critical_bonus));
 
-		// The chase closes to the reach last chosen: in reach it holds; with the template's 1 it plans a path.
-		hunter.state = npc::ai_state::chase;
-		hunter.path.clear();
-		sim.decide_npc(hunter, *map, now);
-		const bool held_at_reach = hunter.path.empty() && reach_of(hunter) == long_reach;
-		hunter.scripted_reach_tiles = 0;
-		take_target(hunter, player_id);
-		hunter.state = npc::ai_state::chase;
-		sim.decide_npc(hunter, *map, now);
-		check(held_at_reach && !hunter.path.empty(),
-		      "critical reach: a chaser holds at the reach it chose and closes in at its template's");
+		// At 4, with the mana, the spell swing: its motion with no blow, and the cast it carries.
+		const std::size_t casts_before = sim.m_pending_casts.size();
+		const std::optional<hb::shared::net::attack_event> carried = gate(spell_gap);
+		const std::optional<sc::probe_call> spell_pick = last_call(journal, sc::hook_id::creature_before_attack);
+		constexpr auto spell_delivery = static_cast<std::uint8_t>(hb::shared::net::attack_delivery::spell);
+		check(carried.has_value() && carried->delivery == spell_delivery && carried->damage == 0 &&
+		          player.current_hp == pool_hp && sim.m_pending_casts.size() == casts_before + 1 &&
+		          hunter.current_mp == ample_mana - lightning->mana_cost && spell_pick.has_value() &&
+		          spell_pick->spell == lightning_id && !spell_pick->critical,
+		      "declared attacks: past the swing's reach the spell swing is picked and casts from its own mana");
 
-		// A reach short of the target: no swing. One past its sight: clamped to the sight, and counted refused.
-		sc::probe_config shorter = probe_on_hooks(journal, action_and_blow);
-		shorter.reach_to = short_of_target;
-		install(shorter);
-		check(!gate().has_value() && player.current_hp == pool_hp && reach_of(hunter) == short_of_target,
-		      "critical reach: a target past the chosen reach is not struck");
-		sc::probe_config too_far = probe_on_hooks(journal, action_and_blow);
-		too_far.reach_to = past_sight;
-		install(too_far);
-		const std::size_t refused_before = sim.m_scripts.refusals(sc::hook_id::creature_choose_action);
-		static_cast<void>(gate());
-		check(reach_of(hunter) == sight &&
-		          sim.m_scripts.refusals(sc::hook_id::creature_choose_action) == refused_before + 1,
-		      "critical reach: a reach past its sight is clamped to the sight and counted as refused");
+		// THE CHASE stops at the farthest attack it can use now: 5 with the mana (it holds at 4), 2 without (it closes
+		// in from 4, and at 4 nothing is attacked).
+		hunter.current_mp = ample_mana;
+		const int reach_with_mana = sim.reach_of(hunter);
+		const bool holds_with_mana = !closes_in(spell_gap);
+		hunter.current_mp = 0;
+		const int reach_without = sim.reach_of(hunter);
+		const bool closes_without = closes_in(spell_gap);
+		journal.calls.clear();
+		const std::optional<hb::shared::net::attack_event> broke = gate(spell_gap);
+		check(reach_with_mana == spell_reach && holds_with_mana && reach_without == swing_reach && closes_without &&
+		          !broke.has_value() && player.current_hp == pool_hp &&
+		          calls_of_hook(journal, sc::hook_id::creature_before_attack) == 0,
+		      std::format("declared attacks: the chase stops at the farthest usable reach ({} with mana, {} without), and "
+		                  "with nothing usable at the gap before_attack is not asked",
+		                  reach_with_mana, reach_without));
 
-		// No script choosing any more: the template's reach again, a basic swing.
-		sim.m_scripts.self_test_replace_registry(sc::script_registry{});
-		static_cast<void>(sim.m_scripts.relink_creatures(sim.m_npcs));
-		const std::optional<hb::shared::net::attack_event> unscripted = gate();
-		check(!unscripted.has_value() && reach_of(hunter) == melee_reach,
-		      "critical reach: with no script the creature's own reach stands again");
+		// A reach past its sight is clamped to the sight, and the swing that used it counted as refused.
+		const sc::attack_option long_swing{.kind = sc::attack_kind::swing,
+		                                   .reach = {.min_tiles = melee_reach, .max_tiles = past_sight}};
+		install(sc::attack_list{long_swing}, attack_hooks);
+		const std::optional<hb::shared::net::attack_event> far_swing = gate(mid_gap);
+		check(sim.reach_of(hunter) == sight && far_swing.has_value() &&
+		          sim.m_scripts.refused_answers(sc::hook_id::creature_before_attack) == 1,
+		      "declared attacks: a reach past the sight is clamped to it and counted as refused");
+
+		// No declaration: the template's one swing, out to its attack reach.
+		install(std::nullopt, attack_hooks);
+		const std::optional<hb::shared::net::attack_event> unscripted = gate(swing_reach);
+		check(!unscripted.has_value() && sim.reach_of(hunter) == melee_reach &&
+		          calls_of_hook(journal, sc::hook_id::creature_before_attack) == 0,
+		      "declared attacks: with no declaration the creature's own swing and reach stand");
 		return check.ok();
 	}
 
@@ -391,7 +431,7 @@ namespace hb::server
 			const bool motion_only = spell_swing(swing) && player.current_hp == pool_hp && cast_after_swing();
 			lightning_blow = pool_hp - after_beats();
 			every_spell_swing = every_spell_swing && motion_only && lightning_blow > 0 &&
-			                    guard.current_mp == mana_before - lightning->mana_cost && reach_of(guard) == cast_max;
+			                    guard.current_mp == mana_before - lightning->mana_cost && sim.reach_of(guard) == cast_max;
 		}
 		check(every_spell_swing,
 		      std::format("guard scripts: at 5 and 6 tiles an enemy player takes a spell swing (motion, no blow) and the "
@@ -402,7 +442,7 @@ namespace hb::server
 		const int mana_at_seven = guard.current_mp;
 		const std::optional<hb::shared::net::attack_event> seven_swing = gate(past_cast_max);
 		const bool seven_quiet = !seven_swing.has_value() && !cast_after_swing() && guard.current_mp == mana_at_seven &&
-		                         reach_of(guard) == cast_max;
+		                         sim.reach_of(guard) == cast_max;
 		guard.state = npc::ai_state::chase;
 		guard.path.clear();
 		guard.path_index = 0;
@@ -414,7 +454,7 @@ namespace hb::server
 		guard.current_mp = 0;
 		const std::optional<hb::shared::net::attack_event> broke_swing = gate(first_cast_gap);
 		const bool broke_quiet = !broke_swing.has_value() && player.current_hp == pool_hp && !cast_after_swing() &&
-		                         reach_of(guard) == critical_reach;
+		                         sim.reach_of(guard) == critical_reach;
 		guard.state = npc::ai_state::chase;
 		guard.path.clear();
 		guard.path_index = 0;
@@ -433,7 +473,7 @@ namespace hb::server
 		const int mana_in_pause = guard.current_mp;
 		const std::optional<hb::shared::net::attack_event> pause_swing = gate(first_cast_gap);
 		const bool pause_held = !pause_swing.has_value() && !cast_after_swing() && guard.current_mp == mana_in_pause &&
-		                        reach_of(guard) == critical_reach;
+		                        sim.reach_of(guard) == critical_reach;
 		const bool pause_over_cast =
 			spell_swing(gate_at(first_cast_gap, now + past_pause_seconds)) && cast_after_swing();
 		sim.advance_pending_casts(now + past_pause_seconds + casts_landed_seconds);
@@ -581,10 +621,14 @@ namespace hb::server
 		static_cast<void>(
 			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + target_gap, centre.y));
 
-		// A probe choosing Lightning with the cooldown at every gate, never asking can_cast: the framework rule alone.
+		// A probe declaring Lightning alone (no swing reaches the gap, so nothing but the cast can act) and setting
+		// its cooldown at before_attack, never asking can_cast: the framework rule alone.
 		sc::probe_config chooser;
 		chooser.creature_ids = {slime_id};
-		chooser.hooks = sc::hook_bit(sc::hook_id::creature_choose_action);
+		chooser.attacks = sc::attack_list{{.kind = sc::attack_kind::spell,
+		                                   .spell_id = lightning_id,
+		                                   .reach = {.max_tiles = target_gap}}};
+		chooser.hooks = sc::hook_bit(sc::hook_id::creature_before_attack);
 		chooser.journal = &journal;
 		chooser.spell_to = lightning_id;
 		chooser.cast_cooldown_to = cooldown_ms;
@@ -616,11 +660,11 @@ namespace hb::server
 		          bridge.can_cast(caster_guid, lightning_id),
 		      "cast cooldown: can_cast is false for spell 0 and without the mana, true with the mana and no cooldown");
 
-		// A REFUSED CAST starts nothing: refused as unaffordable, it never went out.
+		// WITHOUT THE MANA the spell is not usable: nothing goes out and nothing starts.
 		caster.current_mp = 0;
 		const bool broke_cast = gate(now);
 		check(!broke_cast && caster.cast_cooldowns.empty() && !cooling(now),
-		      "cast cooldown: a cast refused as unaffordable starts no cooldown");
+		      "cast cooldown: a spell without the mana is not cast and starts no cooldown");
 
 		// A CAST THAT WENT OUT starts it: can_cast is false until it ends, with the mana there, and true after.
 		caster.current_mp = lightning->mana_cost;
@@ -645,11 +689,10 @@ namespace hb::server
 
 		// EVERY OTHER REFUSAL starts nothing.
 		caster.cast_cooldowns.clear();
-		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::invalid_target, cooldown_ms, now);
 		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::unknown_spell, cooldown_ms, now);
-		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::unaffordable, cooldown_ms, now);
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::not_enough_mana, cooldown_ms, now);
 		check(caster.cast_cooldowns.empty(),
-		      "cast cooldown: an invalid target, an unknown spell or no mana starts no cooldown");
+		      "cast cooldown: an unknown spell or no mana starts no cooldown");
 
 		// It dies with the creature.
 		start_cast_cooldown(caster, lightning_id, cooldown_ms, now);

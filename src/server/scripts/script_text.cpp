@@ -122,7 +122,7 @@ namespace hb::server::scripts
 			return net::subtitle_slot::behavior;
 		case script_type::item:
 		case script_type::map:
-		case script_type::global_event:
+		case script_type::world:
 			break;
 		}
 		return std::nullopt;

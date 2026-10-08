@@ -114,9 +114,7 @@ namespace hb::server
 		int spawn_y = 0;
 		int wander_radius = 6;
 		int aggro_radius = 6; // the template's sight_range, floored for an aggressive creature
-		int attack_radius = 1; // tiles within which it can hit its target; the chase closes only to here
-		// The reach creature_choose_action last chose (HB-0401), standing in for attack_radius; 0 = none chosen.
-		int scripted_reach_tiles = 0;
+		int attack_radius = 1; // its swing's reach in tiles, unless a script declares its attacks (HB-0405)
 		int leash_radius = 12;
 		bool is_aggressive = true; // passive creatures (rabbit, cat) never acquire a target on their own
 		// team (faction) and the keeper flag live on `entity` (entity.get_faction()/is_invulnerable()) - the
@@ -216,7 +214,7 @@ namespace hb::server
 		scripts::entity_modifier_id modifier{};
 		bool scripted = false;
 		bool boss_mode = false;
-		// HB-0404: when it may next cast a spell a script chose (creature_choose_action's cast_cooldown_ms), one per
+		// HB-0404: when it may next cast a spell an attack carried (attack_option::cooldown_ms), one per
 		// spell. Memory only, dropped at death: a cooldown dies with the creature.
 		struct cast_cooldown
 		{

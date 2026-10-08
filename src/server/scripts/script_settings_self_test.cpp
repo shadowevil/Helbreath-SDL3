@@ -153,8 +153,8 @@ namespace hb::server::scripts
 				files.open(folder / "partial", entries);
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
 				check(modifier.weight() == probe_tunable_settings::default_weight &&
-				          modifier.targets(template_with_id(partial_creature_id)) &&
-				          !modifier.targets(template_with_id(0)),
+				          modifier.applies_to(template_with_id(partial_creature_id)) &&
+				          !modifier.applies_to(template_with_id(0)),
 				      "script settings: a partial file overrides only its own keys, the rest keep the code defaults");
 			}
 			{
@@ -378,14 +378,14 @@ namespace hb::server::scripts
 			probe_creature_entry<entity_script> entity_entry(1, "text_entity", config);
 			probe_modifier_entry modifier_entry(1, "text_modifier", config);
 			probe_creature_entry<behavior_script> behavior_entry(1, "text_behavior", config);
-			probe_global_entry global_entry(1, "text_global", config);
+			probe_world_entry world_entry(1, "text_world", config);
 			script_strings strings;
 			script_text_layer text(strings);
 			constexpr subtitle_colour red = {.r = enraged_red, .g = enraged_green, .b = enraged_blue};
 			text.set_subtitle(fixed_guid, behavior_entry, "Hunter", std::nullopt);
 			text.set_subtitle(fixed_guid, entity_entry, "Enraged", red);
 			text.set_subtitle(fixed_guid, modifier_entry, "Explosive", std::nullopt);
-			text.set_subtitle(fixed_guid, global_entry, "Nowhere", std::nullopt);
+			text.set_subtitle(fixed_guid, world_entry, "Nowhere", std::nullopt);
 			const script_text_layer::subtitle_lines before_push = text.appear_lines(fixed_guid);
 			strings.mark_published();
 			const script_text_layer::subtitle_lines lines = text.appear_lines(fixed_guid);
@@ -396,7 +396,7 @@ namespace hb::server::scripts
 			          lines[1].subtitle_id == id_of("Explosive") && lines[1].has_colour == 0 &&
 			          lines[2].subtitle_id == id_of("Hunter") && changes.size() == 3,
 			      "script text: one line per script kind, stacked entity, modifier, behavior; a line waits for its id's "
-			      "push before an appear carries it; a global script has no creature line");
+			      "push before an appear carries it; a world script has no creature line");
 
 			text.clear_subtitle(fixed_guid, entity_entry);
 			const std::vector<script_text_layer::line_change> cleared = text.take_line_changes();
@@ -491,8 +491,8 @@ namespace hb::server::scripts
 			config.journal = &journal;
 			probe_creature_entry<entity_script> entity_entry(1, "state_entity", config);
 			probe_creature_entry<behavior_script> random_entry(2, "state_random", config);
-			probe_global_entry global_entry(1, "state_global", config);
-			std::vector<script_entry*> entries = {&entity_entry, &random_entry, &global_entry};
+			probe_world_entry world_entry(1, "state_world", config);
+			std::vector<script_entry*> entries = {&entity_entry, &random_entry, &world_entry};
 			const std::filesystem::path state_folder = folder / "state";
 			const std::string calls_state = std::format("{{\"calls\": {}}}", saved_calls);
 
@@ -501,7 +501,7 @@ namespace hb::server::scripts
 				store.open(state_folder, entries);
 				fake_world world;
 				std::unique_ptr<script> fixed = entity_entry.create();
-				std::unique_ptr<script> shared = global_entry.create();
+				std::unique_ptr<script> shared = world_entry.create();
 				const nlohmann::json loaded = nlohmann::json::parse(calls_state);
 				const bool primed = fixed->load_state(loaded) && shared->load_state(loaded);
 				world.instances.push_back({.entry = &entity_entry,
@@ -511,22 +511,22 @@ namespace hb::server::scripts
 				                           .key = {.durable_id = random_guid, .persisted = false},
 				                           .instance = random_entry.create()});
 				world.instances.push_back(
-					{.entry = &global_entry, .key = {.durable_id = 0, .persisted = true}, .instance = std::move(shared)});
+					{.entry = &world_entry, .key = {.durable_id = 0, .persisted = true}, .instance = std::move(shared)});
 				store.set_walks(world.walks());
 				store.save_and_drain();
 				const bool unchanged_writes_nothing = store.serialize() == 0;
 				check(primed && unchanged_writes_nothing &&
 				          std::filesystem::exists(state_folder / "entity_state_entity.state.json") &&
-				          std::filesystem::exists(state_folder / "global_event_state_global.state.json") &&
+				          std::filesystem::exists(state_folder / "world_state_world.state.json") &&
 				          !std::filesystem::exists(state_folder / "behavior_state_random.state.json"),
-				      "script state: a persisted instance and a global script's shared state are written, a random "
+				      "script state: a persisted instance and a world script's shared state are written, a random "
 				      "spawn's never, and an unchanged state is not written again");
 			}
 			{
 				script_state_store store;
 				store.open(state_folder, entries);
 				const nlohmann::json* fixed_saved = store.saved_state(entity_entry, fixed_guid);
-				const nlohmann::json* shared_saved = store.saved_state(global_entry, 0);
+				const nlohmann::json* shared_saved = store.saved_state(world_entry, 0);
 				std::unique_ptr<script> reborn = entity_entry.create();
 				const bool loads = fixed_saved != nullptr && reborn->load_state(*fixed_saved);
 				check(loads && reborn->save_state() == nlohmann::json::parse(calls_state) && shared_saved != nullptr &&

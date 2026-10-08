@@ -20,7 +20,7 @@
 // ONE ENTITY'S HOOK TABLE (HB-0395, plan creature_scripting sect. 2): the script instances built for one creature,
 // item, map or the world, and the hooks they subscribed. Per entity, per action: a hook fired here reaches only
 // this entity's instances. Fire order is build order; for a creature the host builds entity script, then
-// modifier, then behavior script. `stop` ends the chain; the hook's reference fields as they stand are final.
+// modifier, then behavior script. end_chain skips the later subscribers; the reference fields as they stand are final.
 //
 // Cost: a hook nobody here subscribed is one bit test; firing allocates nothing. Each subscriber runs inside a
 // try/catch - a throw disables its script (every instance falls through) with one message - and is timed, a call
@@ -59,7 +59,7 @@ namespace hb::server::scripts
 		hook_subscriptions& operator=(hook_subscriptions&&) = delete;
 		~hook_subscriptions() = default;
 
-		// hooks.subscribe<creature_hit>(this, &my_script::on_hit). Throws std::logic_error on a second subscription
+		// hooks.subscribe<hook_creature_after_hit>(this, &my_script::handle_after_hit). Throws std::logic_error on a second subscription
 		// to one hook, or for an owner that is not the instance being built.
 		template <typename hook_type, typename owner_type>
 		void subscribe(owner_type* owner, hook_flow (owner_type::*handler)(hook_type&));
@@ -106,7 +106,7 @@ namespace hb::server::scripts
 		// The instance built from `entry`, or nullptr.
 		[[nodiscard]] script* instance_of(const script_entry& entry) const;
 
-		// Runs this table's active subscribers of the hook in build order; stop when one stopped.
+		// Runs this table's active subscribers of the hook in build order, until one answers end_chain.
 		template <typename hook_type>
 		hook_flow fire(hook_type& hook);
 		template <typename hook_type>
@@ -120,13 +120,13 @@ namespace hb::server::scripts
 
 		struct subscriber
 		{
-			hook_id hook = hook_id::creature_spawned;
+			hook_id hook = hook_id::creature_after_spawn;
 			script_entry* entry = nullptr;
 			std::function<hook_flow(void*)> handler; // casts the void* back to its hook type
 		};
 
 		void add_subscriber(hook_id hook, script_entry& entry, std::function<hook_flow(void*)> handler);
-		// One guarded, timed call: a throw disables the script and answers proceed.
+		// One guarded, timed call: a throw disables the script and answers continue_chain.
 		hook_flow call(const subscriber& target, const hook_context& context, void* hook);
 
 		std::vector<script_instance> m_instances;
@@ -159,7 +159,7 @@ namespace hb::server::scripts
 		constexpr hook_id id = std::remove_cvref_t<hook_type>::id;
 		if ((m_subscribed & hook_bit(id)) == 0)
 		{
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
 		for (const subscriber& target : m_subscribers)
 		{
@@ -167,27 +167,27 @@ namespace hb::server::scripts
 			{
 				continue;
 			}
-			if (call(target, hook.context, &hook) == hook_flow::stop)
+			if (call(target, hook.context, &hook) == hook_flow::end_chain)
 			{
-				return hook_flow::stop;
+				return hook_flow::end_chain;
 			}
 		}
-		return hook_flow::proceed;
+		return hook_flow::continue_chain;
 	}
 
-	// A hook fired across several tables in turn (a player hook: global, then map, then equipped items): a null
-	// table is skipped, and a stop in one ends the whole chain.
+	// A hook fired across several tables in turn (a player hook: world, then map, then worn items): a null
+	// table is skipped, and an end_chain in one ends the whole chain.
 	template <typename hook_type>
 	hook_flow fire_across(hook_type& hook, std::initializer_list<hook_table*> tables)
 	{
 		for (hook_table* table : tables)
 		{
-			if (table != nullptr && table->fire(hook) == hook_flow::stop)
+			if (table != nullptr && table->fire(hook) == hook_flow::end_chain)
 			{
-				return hook_flow::stop;
+				return hook_flow::end_chain;
 			}
 		}
-		return hook_flow::proceed;
+		return hook_flow::continue_chain;
 	}
 
 } // namespace hb::server::scripts

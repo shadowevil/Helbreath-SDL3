@@ -277,7 +277,6 @@ namespace hb::server
 		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
 		static constexpr std::uint8_t attack_type_dash = 1;
 		static constexpr std::uint8_t attack_type_critical = 2;
-		static constexpr int min_scripted_reach_tiles = 1; // a creature_choose_action reach is at least adjacent
 		static constexpr std::uint8_t stance_peace = 0; // attack_request.stance: a peace-stance swing is animation-only
 		static constexpr double stance_change_min_interval_seconds = 0.25; // floor between stance changes (ours)
 		static constexpr double facing_change_min_interval_seconds = 0.05; // floor between accepted turns (ours)
@@ -719,8 +718,8 @@ namespace hb::server
 			warp,     // every perform_warp to another map: a teleport tile, a revive, a recall
 			shutdown, // the world stopped with the player in it
 		};
-		// The global cadence (global_tick): once a second, beside the respawn check, never at the 20 Hz tick.
-		static constexpr double global_tick_interval_seconds = 1.0;
+		// The world cadence (world_every_second): once a second, beside the respawn check, never at the 20 Hz tick.
+		static constexpr double world_second_interval_seconds = 1.0;
 		// A creature unstepped this long slept (one clamped sim step): its mana timer resumes, nothing caught up.
 		static constexpr double mana_regen_asleep_gap_seconds = max_advance_step_seconds;
 
@@ -733,7 +732,7 @@ namespace hb::server
 		                              item_departure cause);
 		static void on_item_unequipped(client_session& session, const hb::shared::net::inventory_item& item,
 		                               unequip_cause cause);
-		// player_gold_gaining: what is granted - 0 when a script refused it, the asked amount when a raise would not
+		// player_on_gain_gold: what is granted - 0 when a script refused it, the asked amount when a raise would not
 		// fit the purse.
 		[[nodiscard]] std::int64_t on_gold_gaining(client_session& session, std::int64_t amount, gold_source source);
 		void on_creature_rolled(npc& instance, spawn_kind kind);
@@ -742,31 +741,34 @@ namespace hb::server
 		void on_map_left(client_session& session, map_change_reason reason);
 		void on_boot_done(double now);
 		void on_shutdown();
-		void on_global_tick(double now);
-		// The global cadence's gate, called every sim tick.
-		void step_global_tick(double now);
+		void on_world_second(double now);
+		// The world cadence's gate, called every sim tick.
+		void step_world_second(double now);
 		// The clean shutdown's points, before the world save: on_shutdown, then every entered player leaves.
 		void announce_shutdown();
 
-		// --- firing the script hooks (HB-0395 wave 3, world_runtime_hook_points.cpp) ---
-		// THE FAST PATH: each fire asks the host for a table first and builds nothing without one, so a creature or
+		// --- firing the script hooks (HB-0395 wave 3, named by HB-0405; world_runtime_hook_points.cpp) ---
+		// ONE VERB, fire_hook<hook>(subject, ...): the subject's type must match the hook's family (a creature, a
+		// player's session, a map id, nothing for the world, a held item), so a hook cannot reach another family's
+		// tables. THE FAST PATH: each fire asks the host first and builds nothing without a listener, so a creature or
 		// a player with no subscriber pays a bit test. build(context) returns the hook struct, its reference fields
 		// bound to the caller's locals; it runs only when a subscriber will hear it.
 		// A creature hook: that creature's own table (entity script, modifier, behavior script).
 		template <typename hook_type, typename build_type>
-		scripts::hook_flow fire_creature_hook(const npc& subject, double now, const build_type& build)
+		scripts::hook_flow fire_hook(const npc& subject, double now, const build_type& build)
 		{
+			static_assert(hook_type::family == scripts::hook_family::creature, "a creature hook fires at a creature");
 			scripts::hook_table* hooks = m_scripts.creature_hooks(subject, hook_type::id);
 			if (hooks == nullptr)
 			{
-				return scripts::hook_flow::proceed;
+				return scripts::hook_flow::continue_chain;
 			}
 			const scripts::creature_view view(subject, m_creatures.template_of(subject.creature_id));
 			const scripts::hook_context context(m_script_bridge, now, view);
 			hook_type hook = build(context);
 			return hooks->fire(hook);
 		}
-		// The pieces a player wears, by guid: what a player hook reaches after the global and map tables.
+		// The pieces a player wears, by guid: what a player hook reaches after the world and map tables.
 		static constexpr std::size_t worn_piece_capacity =
 			static_cast<std::size_t>(hb::shared::game::equip_position::back);
 		struct worn_guid_list
@@ -777,64 +779,73 @@ namespace hb::server
 			[[nodiscard]] std::span<const std::uint64_t> guids() const { return {held.data(), count}; }
 		};
 		[[nodiscard]] static worn_guid_list worn_guids_of(const client_session& player);
-		// A player hook: the global table, the player's map's, then the item tables of what the player wears.
+		// A player hook: the world table, the player's map's, then the item tables of what the player wears.
 		template <typename hook_type, typename build_type>
-		scripts::hook_flow fire_player_hook(const client_session& player, double now, const build_type& build)
+		scripts::hook_flow fire_hook(const client_session& player, double now, const build_type& build)
 		{
-			if (!m_scripts.heard_by_players(hook_type::id))
+			static_assert(hook_type::family == scripts::hook_family::player, "a player hook fires at a player");
+			if (!m_scripts.has_listener<hook_type>())
 			{
-				return scripts::hook_flow::proceed;
+				return scripts::hook_flow::continue_chain;
 			}
 			const scripts::hook_context context(m_script_bridge, now);
 			hook_type hook = build(context);
 			const worn_guid_list worn = worn_guids_of(player);
 			return m_scripts.fire_player(hook, player.map_id, worn.guids());
 		}
-		// A map hook: the global table, then the map's.
+		// A map hook: the world table, then the map's.
 		template <typename hook_type, typename build_type>
-		scripts::hook_flow fire_map_hook(std::int64_t map_id, double now, const build_type& build)
+		scripts::hook_flow fire_hook(std::int64_t map_id, double now, const build_type& build)
 		{
-			if (!m_scripts.heard_by_world(hook_type::id))
+			static_assert(hook_type::family == scripts::hook_family::map, "a map hook fires at a map id");
+			if (!m_scripts.has_listener<hook_type>())
 			{
-				return scripts::hook_flow::proceed;
+				return scripts::hook_flow::continue_chain;
 			}
 			const scripts::hook_context context(m_script_bridge, now);
 			hook_type hook = build(context);
 			return m_scripts.fire_map(hook, map_id);
 		}
-		// A global hook: the global table alone.
+		// A world hook: the world table alone.
 		template <typename hook_type, typename build_type>
-		scripts::hook_flow fire_global_hook(double now, const build_type& build)
+		scripts::hook_flow fire_hook(double now, const build_type& build)
 		{
-			if ((m_scripts.global_table().subscribed() & scripts::hook_bit(hook_type::id)) == 0)
+			static_assert(hook_type::family == scripts::hook_family::world, "a world hook fires with no subject");
+			if (!m_scripts.has_listener<hook_type>())
 			{
-				return scripts::hook_flow::proceed;
+				return scripts::hook_flow::continue_chain;
 			}
 			const scripts::hook_context context(m_script_bridge, now);
 			hook_type hook = build(context);
-			return m_scripts.global_table().fire(hook);
+			return m_scripts.world_table().fire(hook);
 		}
+		// An item hook's subject: the instance and the session holding it.
+		struct held_item
+		{
+			const client_session& holder;
+			std::uint64_t guid = 0;
+		};
 		// An item hook: the instance's own table, reached through the holder's session (static, as the item points
 		// are), stamped with the world's clock.
 		template <typename hook_type, typename build_type>
-		static scripts::hook_flow fire_item_hook(const client_session& holder, std::uint64_t guid,
-		                                         const build_type& build)
+		static scripts::hook_flow fire_hook(const held_item& item, const build_type& build)
 		{
-			scripts::script_host* host = holder.item_scripts;
-			scripts::hook_table* hooks = host != nullptr ? host->item_hooks(guid, hook_type::id) : nullptr;
+			static_assert(hook_type::family == scripts::hook_family::item, "an item hook fires at a held item");
+			scripts::script_host* host = item.holder.item_scripts;
+			scripts::hook_table* hooks = host != nullptr ? host->item_hooks(item.guid, hook_type::id) : nullptr;
 			if (hooks == nullptr || host->world() == nullptr)
 			{
-				return scripts::hook_flow::proceed;
+				return scripts::hook_flow::continue_chain;
 			}
-			const scripts::hook_context context(*host->world(), host->world()->now_seconds());
+			const scripts::hook_context context(*host->world(), host->clock_seconds());
 			hook_type hook = build(context);
 			return hooks->fire(hook);
 		}
 		// The game's enums as the hook structs carry them (scripts/hook_enums.h).
 		[[nodiscard]] static scripts::spawn_cause spawn_cause_of(spawn_kind kind);
-		[[nodiscard]] static scripts::damage_kind damage_kind_of(damage_delivery delivery);
+		[[nodiscard]] static scripts::delivery_kind delivery_kind_of(damage_delivery delivery);
 		[[nodiscard]] static scripts::unequip_reason unequip_reason_of(unequip_cause cause);
-		[[nodiscard]] static scripts::map_change map_change_of(map_change_reason reason);
+		[[nodiscard]] static scripts::map_change_reason map_change_reason_of(map_change_reason reason);
 		[[nodiscard]] static scripts::gold_from gold_from_of(gold_source source);
 		[[nodiscard]] static scripts::pool_kind pool_kind_of(hb::shared::game::stat_pool pool);
 		// An items reload: every held instance's item script linked again (HB-0395).
@@ -848,22 +859,25 @@ namespace hb::server
 		public:
 			explicit script_bridge(world_runtime& world) : m_world(world) {}
 
-			[[nodiscard]] double now_seconds() const override;
 			[[nodiscard]] bool roll_percent(int percent) override;
-			[[nodiscard]] int roll_range(int low, int high) override;
-			[[nodiscard]] std::optional<int> distance(std::uint32_t from_id, std::uint32_t to_id) const override;
-			[[nodiscard]] std::optional<std::uint32_t> weakest_prey_player(std::uint32_t creature_guid) override;
-			[[nodiscard]] std::optional<std::uint32_t> nearest_prey(std::uint32_t creature_guid,
+			[[nodiscard]] int roll_between(int low, int high) override;
+			[[nodiscard]] std::optional<int> distance_tiles(std::uint32_t from_id, std::uint32_t to_id) const override;
+			[[nodiscard]] std::optional<std::uint32_t> weakest_prey(std::uint32_t creature_id,
+			                                                        scripts::prey_scope scope) override;
+			[[nodiscard]] std::optional<std::uint32_t> nearest_prey(std::uint32_t creature_id,
 			                                                        scripts::prey_scope scope) override;
 			[[nodiscard]] bool is_player(std::uint32_t object_id) const override;
-			[[nodiscard]] bool can_cast(std::uint32_t creature_guid, std::int32_t spell_id) const override;
-			void set_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller, std::string_view key,
-			                  std::optional<scripts::subtitle_colour> colour) override;
-			void clear_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller) override;
-			void notify(std::uint32_t player_id, const scripts::script_entry& caller, std::string_view key) override;
-			void announce(const scripts::script_entry& caller, std::string_view key) override;
+			[[nodiscard]] bool can_cast(std::uint32_t creature_id, std::int32_t spell_id) const override;
 
 		private:
+			[[nodiscard]] double now_seconds() const override;
+			void set_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller, std::string_view key,
+			                  std::optional<scripts::subtitle_colour> colour) override;
+			void clear_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller) override;
+			void tell_player(std::uint32_t player_id, const scripts::script_entry& caller,
+			                 std::string_view key) override;
+			void tell_everyone(const scripts::script_entry& caller, std::string_view key) override;
+
 			world_runtime& m_world;
 		};
 		// The tile an entity with this object id stands on and its map, a player or a live creature; nullopt for
@@ -1839,27 +1853,28 @@ namespace hb::server
 			hb::shared::game::tile_coord tile;
 			bool ready = false; // alive, on the attacker's map and settled on its tile
 		};
-		// What a creature does at its attack gate: a swing within melee reach; the action choice adds a spell.
-		enum class attack_choice : std::uint8_t
-		{
-			none,
-			melee,
-		};
 		// Resolves the creature's target: a player first, else a live creature, else nothing.
 		[[nodiscard]] creature_victim creature_victim_of(const npc& subject, double now);
-		// The same for any id: a script's pick.
-		[[nodiscard]] creature_victim creature_victim_of(const npc& subject, std::uint32_t target_id, double now);
-		// THE reach decision, the same for a player or a creature at `gap` tiles: within its reach. Pure.
-		[[nodiscard]] static attack_choice choose_attack(const npc& subject, int gap);
-		// How far it swings and how near its chase closes: the reach creature_choose_action last chose (HB-0401),
-		// else its template's attack reach. Pure.
-		[[nodiscard]] static int reach_of(const npc& subject);
-		// The gate itself, when the cadence allows: both settled, then the choice, then the act.
+		// THE ATTACKS (HB-0405, scripts/attack_options.h): what its scripts declare, else one swing out to its
+		// template's attack reach.
+		[[nodiscard]] scripts::attack_list attacks_of(const npc& subject);
+		// A swing always; a spell when script_world::can_cast says so (mana and its cooldown).
+		[[nodiscard]] bool attack_usable(const npc& subject, const scripts::attack_option& attack) const;
+		// A reach clamped to 1..its sight (or its template's attack reach, if farther). Pure.
+		[[nodiscard]] static scripts::reach_band clamped_reach(const npc& subject, scripts::reach_band reach);
+		// The first attack it can use now whose reach holds `gap`, or nullptr.
+		[[nodiscard]] const scripts::attack_option* pick_attack(const npc& subject, const scripts::attack_list& attacks,
+		                                                        int gap) const;
+		// How near its chase closes: the farthest reach of the attacks it can use now.
+		[[nodiscard]] int reach_of(const npc& subject);
+		// The gate itself, when the cadence allows: both settled, an attack it can use holds the gap, then
+		// creature_before_attack, then the act.
 		void run_attack_gate(npc& subject, double now);
-		// The gate with creature_choose_action subscribed (HB-0395): the script's spell and target as they stand - a
-		// cast in range and affordable at a target that is prey, or a swing in the reach it chose (a critical when it
-		// asked for one, HB-0401). A refused cast fires creature_cast_refused and the swing runs on its own target.
-		void run_scripted_attack_gate(npc& subject, const creature_victim& victim, int gap, double now);
+		// The attack as creature_before_attack left it: a spell cast at the victim (refused: carried by a swing it is no
+		// action, else its first swing holding the gap goes), or a swing within its clamped reach (a critical when it
+		// says so, HB-0401). A reach the game had to clamp, or a swing out of reach, is counted.
+		void use_attack(npc& subject, const creature_victim& victim, int gap, const scripts::attack_option& attack,
+		                const scripts::attack_list& attacks, double now);
 		// A creature no player may harm (HB-0401, user 2026-10-07: the neutral guard "should also not be attackable by
 		// players"): an aggressive one of the neutral faction that is no keeper. A rule, not a data flag. Pure.
 		[[nodiscard]] static bool keeps_the_peace(const creature_template& tmpl);
@@ -1868,7 +1883,7 @@ namespace hb::server
 		[[nodiscard]] std::optional<scripts::cast_refusal> cast_chosen_spell(npc& subject, std::int32_t spell_id,
 		                                                                     const creature_victim& victim, bool as_swing,
 		                                                                     double now);
-		// creature_cast_refused, counted as a refused value of the hook that chose the spell.
+		// creature_cast_refused, counted as a refused answer of the hook that chose the spell.
 		void refuse_creature_cast(npc& subject, std::int32_t spell_id, scripts::cast_refusal reason,
 		                          scripts::hook_id chosen_by, double now);
 		// THE CAST COOLDOWN (HB-0404): one per creature and spell, its length the script's. Running while `now` is
@@ -1880,14 +1895,20 @@ namespace hb::server
 		// is running, so a chase past the spell's reach is not asked every tick; any other refusal starts nothing.
 		static void settle_cast_cooldown(npc& caster, std::int32_t spell_id,
 		                                 std::optional<scripts::cast_refusal> refused, int cooldown_ms, double now);
-		// What creature_choose_target did at a decision (HB-0395): whether the nearest-first search is skipped, and
-		// the tile of a target the script switched to (the switch keeps the leash anchor).
+		// What creature_before_engage did at a decision (HB-0395): whether the nearest-first search is skipped (a
+		// cancel, or a pick taken), and the tile of a target the script switched to (the switch keeps the leash anchor).
 		struct scripted_target
 		{
 			bool skip_search = false;
 			std::optional<hb::shared::game::tile_coord> switched_to;
 		};
 		[[nodiscard]] scripted_target choose_scripted_target(npc& subject, const client_session* owner, double now);
+		// creature_after_engage (HB-0405), after a take_target or switch_target: fired when its target changed from
+		// `before` to someone.
+		void note_engaged(const npc& subject, std::uint32_t before, scripts::engage_cause cause, double now);
+		// creature_before_chase (HB-0405): where the chase stops, from `stop_at_tiles` (its farthest usable reach) as
+		// the scripts leave it, clamped to 1..its sight (a clamp is counted); `cancel` set when a script skips the plan.
+		[[nodiscard]] int scripted_stop_at(const npc& subject, int range, int stop_at_tiles, bool& cancel, double now);
 		// The map's regions, or nullptr for a map that is not loaded.
 		[[nodiscard]] const hb::shared::game::region_map* regions_of(std::int64_t map_id) const;
 		// Re-evaluate one npc's behaviour state and (re)plan its path. now is the loop time in seconds.
@@ -2090,10 +2111,6 @@ namespace hb::server
 		// a player's critical adds it), its output scale on {melee, physical}, then the victim's `target_defense`.
 		[[nodiscard]] int creature_outgoing_damage(const npc& subject, int target_defense,
 		                                           std::uint8_t attack_type = attack_type_basic);
-		// That blow past creature_damage_outgoing (HB-0395): nullopt when a script held it back, else never below 0.
-		[[nodiscard]] std::optional<int> creature_blow(const npc& subject, int target_defense,
-		                                               scripts::victim_kind victim, std::uint32_t victim_id,
-		                                               std::uint8_t attack_type, double now);
 		// A creature's defense as a blow meets it: its rolled defense plus any status bonus, never below 0.
 		[[nodiscard]] int creature_defense(const npc& subject) const;
 		// The motion of a creature's swing at `target_id`, before the funnel stamps its number.
@@ -2124,20 +2141,26 @@ namespace hb::server
 		// Marks a creature dead at `now` for reap_dead_creatures (the event's killed flag drives the animation),
 		// shedding the statuses that do not persist through death and announcing the set if it changed.
 		void kill_creature(npc& subject, double now, std::uint32_t killer_id = 0);
-		// creature_death (HB-0395), before it is marked dead: a death spell the script names casts on its own tile.
+		// creature_before_death (HB-0395), before it is marked dead: a death spell a script names casts on its own tile.
 		void cast_death_spell(npc& subject, std::uint32_t killer_id, double now);
-		// A kill's credit (HB-0395): player_killed_creature to the creature's table, then the killer's; experience as
-		// it stands after them, nothing on a stop.
+		// A kill's credit (HB-0395): creature_on_death on the creature's table (the experience as it leaves it, 0
+		// grants nothing), then player_after_kill for the killer.
 		void credit_creature_kill(client_session& killer, const npc& victim, std::uint64_t award, double now);
-		// The damage hooks inside the health funnel (HB-0395), after armour, before HP lands: the attacker's buff
-		// (player_damage_dealing) then the victim's damage_taking. Returns the damage to land, never below 0.
+		// The damage hooks inside the health funnel (HB-0395), after armour, before HP lands: the attacker's
+		// (player_on_attack or creature_on_attack) then the victim's on_hit. Returns the damage to land, never below 0.
 		[[nodiscard]] int scripted_damage(client_session& victim, const health_source& source, int damage,
-		                                  damage_delivery delivery, double now);
+		                                  damage_delivery delivery, bool critical, double now);
 		[[nodiscard]] int scripted_damage(const npc& victim, const health_source& source, int damage,
-		                                  damage_delivery delivery, double now);
+		                                  damage_delivery delivery, bool critical, double now);
+		// The attacker's on_attack, whichever kind it is (Q4, HB-0405: a creature's every delivery, as a player's).
+		// Self-harm is no attack.
 		[[nodiscard]] int attacker_damage_buff(const health_source& source, scripts::victim_kind victim,
 		                                       std::uint32_t victim_id, int damage, damage_delivery delivery,
-		                                       double now);
+		                                       bool critical, double now);
+		// creature_after_attack for a creature's harm that reached the funnel past every hook (HB-0405).
+		void note_creature_attack_landed(const health_source& source, scripts::victim_kind victim,
+		                                 std::uint32_t victim_id, damage_delivery delivery, int damage, bool killed,
+		                                 double now);
 		// A kill's experience: the instance's rolled difficulty mapped into the template's experience band, then
 		// gained_factor. Always >= 1.
 		[[nodiscard]] std::uint64_t creature_experience_award(const npc& subject,
@@ -2508,8 +2531,8 @@ namespace hb::server
 		                                                          bool target_leashed, bool we_strayed,
 		                                                          bool stalled);
 		// The drop and a death spell's rule as the hook structs carry them (HB-0395).
-		[[nodiscard]] static scripts::target_lost_reason target_lost_of(chase_drop_reason drop);
-		[[nodiscard]] static cast_target_rule cast_rule_of(scripts::cast_target_rule rule);
+		[[nodiscard]] static scripts::disengage_reason disengage_reason_of(chase_drop_reason drop);
+		[[nodiscard]] static cast_target_rule cast_rule_of(scripts::spell_hits hits);
 
 		// --- the give-up (HB-0278; user, 2026-10-01) ---
 
@@ -2524,8 +2547,8 @@ namespace hb::server
 		// decision is progress and the window starts over. Without one, progress is standing nearer the target
 		// than this chase has stood before, or within reach of it; a step of the chase (tick_npcs) and an
 		// attempted strike (begin_creature_swing) are the other two kinds. While a status roots the creature
-		// the clock is paused: the stretch since the last decision is not counted.
-		static void judge_chase_progress(npc& subject, int gap, bool rooted, double now);
+		// the clock is paused: the stretch since the last decision is not counted. `reach` is reach_of's answer.
+		static void judge_chase_progress(npc& subject, int gap, int reach, bool rooted, double now);
 		// Has this chase gone the whole give-up window with no progress?
 		[[nodiscard]] static bool chase_stalled(const npc& subject, double now, double give_up_seconds);
 		// Is this the target it gave up on, still inside its ignore time? Asked by acquisition only: a blow from
@@ -2949,7 +2972,7 @@ namespace hb::server
 			map_left,
 			boot_done,
 			shutdown,
-			global_tick,
+			world_second,
 		};
 		// One point passed: which, its cause as the enum's value, whose (a guid or an object id), how much, where.
 		struct fire_point_note
@@ -2991,12 +3014,12 @@ namespace hb::server
 		// capped, max MP 0 untouched, nothing while asleep and nothing caught up after.
 		[[nodiscard]] static bool self_test_creature_mana_regen(hb::shared::db::database& world, map_service& maps);
 		// The map points once per enter and leave with their reason (login, warp, logout, shutdown), none on a
-		// same-map warp; the global cadence once a second.
-		[[nodiscard]] static bool self_test_map_and_global_points(hb::shared::db::database& world, map_service& maps);
+		// same-map warp; the world cadence once a second.
+		[[nodiscard]] static bool self_test_map_and_world_points(hb::shared::db::database& world, map_service& maps);
 
 		// --- HB-0395 wave 2: the script framework's self-tests (world_runtime_self_test_scripts.cpp) ---
-		// Fire order across a creature's three slots and across global, map and item for a player hook; proceed
-		// against stop; a reference edit seen by the next subscriber and the caller; the fast path; a throwing
+		// Fire order across a creature's three slots and across world, map and item for a player hook; continue_chain
+		// against end_chain; a reference edit seen by the next subscriber and the caller; the fast path; a throwing
 		// subscriber disabling its script alone; separate instance state; teardown at remove_npc.
 		[[nodiscard]] static bool self_test_script_hook_chain(hb::shared::db::database& world, map_service& maps);
 		// Duplicate ids and names refused, the cardinality faults, the named-id check, a bound script's settings
@@ -3008,22 +3031,26 @@ namespace hb::server
 		// summon_use decides what a summon runs; a boss_mode creature stays awake where a plain one sleeps.
 		[[nodiscard]] static bool self_test_script_flags(hb::shared::db::database& world, map_service& maps);
 		// --- HB-0395 wave 3: every catalogue hook at its fire point (world_runtime_self_test_script_hooks.cpp) ---
-		// Spawned, woke, template reloaded, both regens and despawned (each reason), with their inputs, edits, stops.
+		// After spawn, wake and reload, on_regen (both pools) and before_despawn (each reason), with inputs and edits.
 		[[nodiscard]] static bool self_test_script_hooks_creature_life(hb::shared::db::database& world, map_service& maps);
-		// Decide, choose target, target lost, choose action, outgoing damage, spell cost and a refused cast.
+		// before_engage (cancel, a pick, a refused pick), after_engage, after_disengage, before_chase, before_attack,
+		// on_attack (a swing and a spell, Q4), after_attack, attack_dodged, on_cast, after_cast and a refused cast.
 		[[nodiscard]] static bool self_test_script_hooks_creature_decisions(hb::shared::db::database& world,
 		                                                                    map_service& maps);
-		// Damage incoming and taking, dealing before taking, hit, kill credit order, death spell, player death.
+		// on_hit for each kind (the split ids), on_attack before on_hit, after_hit then before_retaliate, on_death then
+		// after_kill, the death spell, player death, and end_chain skipping only the later scripts.
 		[[nodiscard]] static bool self_test_script_hooks_combat(hb::shared::db::database& world, map_service& maps);
-		// The player chain (global, map, worn item), gold, spell cost, regen, the item, map and global hooks.
+		// The player chain (world, map, worn item), gold, cast cost, regen, the item (each cancel field), map and world
+		// hooks.
 		[[nodiscard]] static bool self_test_script_hooks_player(hb::shared::db::database& world, map_service& maps);
 		// An inert subscriber on every hook leaves the outcome unscripted; the subtitle, items and spell gaps.
 		[[nodiscard]] static bool self_test_script_hooks_inert_and_gaps(hb::shared::db::database& world,
 		                                                                map_service& maps);
-		// --- HB-0401: critical reach and the guards (world_runtime_self_test_guards.cpp) ---
-		// choose_action's critical and reach_tiles: arrive basic at the creature's reach, a critical lands from the
-		// chosen reach as attack_type 2 with the flat bonus, the chase holds there, a reach is clamped to the sight.
-		[[nodiscard]] static bool self_test_creature_critical_reach(hb::shared::db::database& world, map_service& maps);
+		// --- HB-0401 / HB-0405: declared attacks and the guards (world_runtime_self_test_guards.cpp) ---
+		// Declared attacks pick by the gap (first usable whose reach holds it), the chase stops at the farthest usable
+		// reach, a critical lands as attack_type 2 with the flat bonus, a reach past the sight is clamped and counted,
+		// and with no declaration the template's one swing stands.
+		[[nodiscard]] static bool self_test_declared_attacks(hb::shared::db::database& world, map_service& maps);
 		// The three guard types each linked to their entity script and the faction enforcer and nothing else; a
 		// critical at every gap 1-4; at 5-6 a spell swing (no blow) carrying Lightning; at 7, or without mana at 5, it
 		// closes in; a same-faction player who struck it takes its Lightning, a same-faction bystander's splash none.
@@ -3041,13 +3068,13 @@ namespace hb::server
 		// The nearest enemy, player or creature; a chaser re-takes a nearer one; a same-faction player only once it
 		// strikes; a neutral guard hunts creatures alone and does not turn on a player who strikes it.
 		[[nodiscard]] static bool self_test_faction_enforcer(hb::shared::db::database& world, map_service& maps);
-		// Fires creature_choose_target for a creature starting from `start`: the chain's answer and the final target.
+		// Fires creature_before_engage for a creature starting from `start`: the chain's answer and the final target.
 		struct self_test_target_fire
 		{
-			scripts::hook_flow flow = scripts::hook_flow::proceed;
+			scripts::hook_flow flow = scripts::hook_flow::continue_chain;
 			std::uint32_t target_id = 0;
 		};
-		[[nodiscard]] self_test_target_fire self_test_fire_choose_target(const npc& creature, std::uint32_t start);
+		[[nodiscard]] self_test_target_fire self_test_fire_before_engage(const npc& creature, std::uint32_t start);
 		// HB-0326: the object messages and the gameobject_interactions blob - ids, sizes, round trips.
 		[[nodiscard]] static bool self_test_object_interaction_wire();
 		// HB-0326: the use gate's checks and their order, the cooldown, and "none" for faction and item.
@@ -3761,7 +3788,7 @@ namespace hb::server
 		double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 		double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass
-		double m_last_global_tick_seconds = 0.0; // monotonic time of the last global_tick point (HB-0395)
+		double m_last_world_second_seconds = 0.0; // monotonic time of the last world_every_second point (HB-0395)
 		// HB-0390: until this every map respawns, a player on it or not (creatures.boot_spawn_window_seconds).
 		double m_boot_spawn_window_end_seconds = 0.0;
 		// How long after the boot window its cost line waits, so the line carries the window's close as well.

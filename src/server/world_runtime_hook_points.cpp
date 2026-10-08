@@ -19,9 +19,9 @@ namespace hb::server
 		switch (kind)
 		{
 		case spawn_kind::resumed:
-			return scripts::spawn_cause::resumed;
+			return scripts::spawn_cause::restored_after_reboot;
 		case spawn_kind::boot_fresh:
-			return scripts::spawn_cause::boot_fresh;
+			return scripts::spawn_cause::new_at_boot;
 		case spawn_kind::respawn:
 			return scripts::spawn_cause::respawn;
 		case spawn_kind::random:
@@ -31,27 +31,27 @@ namespace hb::server
 		case spawn_kind::placed:
 			break;
 		}
-		return scripts::spawn_cause::placed;
+		return scripts::spawn_cause::placed_by_test;
 	}
 
-	scripts::damage_kind world_runtime::damage_kind_of(damage_delivery delivery)
+	scripts::delivery_kind world_runtime::delivery_kind_of(damage_delivery delivery)
 	{
 		switch (delivery)
 		{
 		case damage_delivery::melee:
-			return scripts::damage_kind::melee;
+			return scripts::delivery_kind::melee;
 		case damage_delivery::arrow:
-			return scripts::damage_kind::arrow;
+			return scripts::delivery_kind::arrow;
 		case damage_delivery::spell:
-			return scripts::damage_kind::spell;
+			return scripts::delivery_kind::spell;
 		case damage_delivery::field:
-			return scripts::damage_kind::field;
+			return scripts::delivery_kind::field;
 		case damage_delivery::status_tick:
-			return scripts::damage_kind::status_tick;
+			return scripts::delivery_kind::status_tick;
 		case damage_delivery::other:
 			break;
 		}
-		return scripts::damage_kind::other;
+		return scripts::delivery_kind::other;
 	}
 
 	scripts::unequip_reason world_runtime::unequip_reason_of(unequip_cause cause)
@@ -59,33 +59,33 @@ namespace hb::server
 		switch (cause)
 		{
 		case unequip_cause::requested:
-			return scripts::unequip_reason::requested;
+			return scripts::unequip_reason::taken_off;
 		case unequip_cause::displaced:
-			return scripts::unequip_reason::displaced;
+			return scripts::unequip_reason::replaced;
 		case unequip_cause::broken:
 			return scripts::unequip_reason::broken;
 		case unequip_cause::load_fixup:
-			return scripts::unequip_reason::load_fixup;
+			return scripts::unequip_reason::broken_at_login;
 		case unequip_cause::removed:
 			break;
 		}
-		return scripts::unequip_reason::removed;
+		return scripts::unequip_reason::left_bag;
 	}
 
-	scripts::map_change world_runtime::map_change_of(map_change_reason reason)
+	scripts::map_change_reason world_runtime::map_change_reason_of(map_change_reason reason)
 	{
 		switch (reason)
 		{
 		case map_change_reason::login:
-			return scripts::map_change::login;
+			return scripts::map_change_reason::login;
 		case map_change_reason::logout:
-			return scripts::map_change::logout;
+			return scripts::map_change_reason::logout;
 		case map_change_reason::warp:
-			return scripts::map_change::warp;
+			return scripts::map_change_reason::warp;
 		case map_change_reason::shutdown:
 			break;
 		}
-		return scripts::map_change::shutdown;
+		return scripts::map_change_reason::shutdown;
 	}
 
 	scripts::gold_from world_runtime::gold_from_of(gold_source source)
@@ -108,28 +108,28 @@ namespace hb::server
 		return scripts::pool_kind::hp;
 	}
 
-	scripts::target_lost_reason world_runtime::target_lost_of(chase_drop_reason drop)
+	scripts::disengage_reason world_runtime::disengage_reason_of(chase_drop_reason drop)
 	{
 		switch (drop)
 		{
 		case chase_drop_reason::concealed:
-			return scripts::target_lost_reason::concealed;
+			return scripts::disengage_reason::hidden;
 		case chase_drop_reason::leashed:
-			return scripts::target_lost_reason::leashed;
+			return scripts::disengage_reason::beyond_owner_leash;
 		case chase_drop_reason::strayed:
-			return scripts::target_lost_reason::strayed;
+			return scripts::disengage_reason::beyond_own_leash;
 		case chase_drop_reason::gave_up:
-			return scripts::target_lost_reason::gave_up;
+			return scripts::disengage_reason::no_path;
 		case chase_drop_reason::keep:
 		case chase_drop_reason::target_lost:
 			break;
 		}
-		return scripts::target_lost_reason::target_lost;
+		return scripts::disengage_reason::gone;
 	}
 
-	world_runtime::cast_target_rule world_runtime::cast_rule_of(scripts::cast_target_rule rule)
+	world_runtime::cast_target_rule world_runtime::cast_rule_of(scripts::spell_hits hits)
 	{
-		return rule == scripts::cast_target_rule::everyone ? cast_target_rule::everyone : cast_target_rule::faction;
+		return hits == scripts::spell_hits::everyone ? cast_target_rule::everyone : cast_target_rule::faction;
 	}
 
 	world_runtime::worn_guid_list world_runtime::worn_guids_of(const client_session& player)
@@ -183,15 +183,15 @@ namespace hb::server
 	void world_runtime::on_item_unequipped(client_session& session, const hb::shared::net::inventory_item& item,
 	                                       unequip_cause cause)
 	{
-		static_cast<void>(fire_item_hook<scripts::item_unequipped>(
-			session, item.guid,
+		static_cast<void>(fire_hook<scripts::hook_item_after_unequip>(
+			held_item{.holder = session, .guid = item.guid},
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::item_unequipped{.context = context,
-				                                .player_id = session.entity.id(),
-				                                .item_guid = item.guid,
-				                                .item_id = static_cast<int>(item.item_id),
-				                                .reason = unequip_reason_of(cause)};
+				return scripts::hook_item_after_unequip{.context = context,
+				                                        .player_id = session.entity.id(),
+				                                        .item_guid = item.guid,
+				                                        .item_type_id = static_cast<int>(item.item_id),
+				                                        .reason = unequip_reason_of(cause)};
 			}));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::item_unequipped,
@@ -205,16 +205,16 @@ namespace hb::server
 	std::int64_t world_runtime::on_gold_gaining(client_session& session, std::int64_t amount, gold_source source)
 	{
 		std::int64_t gained = amount;
-		const scripts::hook_flow flow = fire_player_hook<scripts::player_gold_gaining>(
+		static_cast<void>(fire_hook<scripts::hook_player_on_gain_gold>(
 			session, m_now_seconds,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::player_gold_gaining{.context = context,
-				                                    .player_id = session.entity.id(),
-				                                    .source = gold_from_of(source),
-				                                    .base_amount = amount,
-				                                    .amount = gained};
-			});
+				return scripts::hook_player_on_gain_gold{.context = context,
+				                                         .player_id = session.entity.id(),
+				                                         .source = gold_from_of(source),
+				                                         .base_gold = amount,
+				                                         .gold = gained};
+			}));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::gold_gaining,
 		                 .cause = static_cast<int>(source),
@@ -222,14 +222,14 @@ namespace hb::server
 		                 .amount = amount,
 		                 .map_id = session.map_id});
 #endif
-		if (flow == scripts::hook_flow::stop || gained <= 0)
+		if (gained <= 0)
 		{
 			return 0;
 		}
 		// The caller asked the purse for `amount`; a raise past what it holds is refused, the asked amount stands.
 		if (gained > amount && !gold_fits(session, gained))
 		{
-			m_scripts.count_refusal(scripts::hook_id::player_gold_gaining);
+			m_scripts.count_refused_answer(scripts::hook_id::player_on_gain_gold);
 			return amount;
 		}
 		return gained;
@@ -254,9 +254,9 @@ namespace hb::server
 	{
 		m_scripts.build_creature(placed, kind == spawn_kind::resumed);
 		// Before the first appear packet, so a subtitle set here rides in it.
-		static_cast<void>(fire_creature_hook<scripts::creature_spawned>(
+		static_cast<void>(fire_hook<scripts::hook_creature_after_spawn>(
 			placed, now, [kind](const scripts::hook_context& context)
-			{ return scripts::creature_spawned{.context = context, .cause = spawn_cause_of(kind)}; }));
+			{ return scripts::hook_creature_after_spawn{.context = context, .cause = spawn_cause_of(kind)}; }));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::creature_spawned,
 		                 .cause = static_cast<int>(kind),
@@ -276,14 +276,14 @@ namespace hb::server
 				m_scripts.build_item(item.guid, static_cast<int>(item.item_id));
 			}
 		}
-		static_cast<void>(fire_map_hook<scripts::map_player_entered>(
+		static_cast<void>(fire_hook<scripts::hook_map_after_player_enter>(
 			session.map_id, m_now_seconds,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::map_player_entered{.context = context,
-				                                   .player_id = session.entity.id(),
-				                                   .map_id = session.map_id,
-				                                   .reason = map_change_of(reason)};
+				return scripts::hook_map_after_player_enter{.context = context,
+				                                            .player_id = session.entity.id(),
+				                                            .map_id = session.map_id,
+				                                            .reason = map_change_reason_of(reason)};
 			}));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::map_entered,
@@ -296,14 +296,14 @@ namespace hb::server
 	void world_runtime::on_map_left(client_session& session, map_change_reason reason)
 	{
 		// The session still names the map it is leaving.
-		static_cast<void>(fire_map_hook<scripts::map_player_left>(
+		static_cast<void>(fire_hook<scripts::hook_map_after_player_leave>(
 			session.map_id, m_now_seconds,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::map_player_left{.context = context,
-				                                .player_id = session.entity.id(),
-				                                .map_id = session.map_id,
-				                                .reason = map_change_of(reason)};
+				return scripts::hook_map_after_player_leave{.context = context,
+				                                            .player_id = session.entity.id(),
+				                                            .map_id = session.map_id,
+				                                            .reason = map_change_reason_of(reason)};
 			}));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::map_left,
@@ -315,8 +315,8 @@ namespace hb::server
 
 	void world_runtime::on_boot_done(double now)
 	{
-		static_cast<void>(fire_global_hook<scripts::global_boot_done>(
-			now, [](const scripts::hook_context& context) { return scripts::global_boot_done{.context = context}; }));
+		static_cast<void>(fire_hook<scripts::hook_world_after_boot>(
+			now, [](const scripts::hook_context& context) { return scripts::hook_world_after_boot{.context = context}; }));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::boot_done});
 #endif
@@ -324,37 +324,37 @@ namespace hb::server
 
 	void world_runtime::on_shutdown()
 	{
-		static_cast<void>(fire_global_hook<scripts::global_shutdown>(
+		static_cast<void>(fire_hook<scripts::hook_world_before_shutdown>(
 			m_now_seconds,
-			[](const scripts::hook_context& context) { return scripts::global_shutdown{.context = context}; }));
+			[](const scripts::hook_context& context) { return scripts::hook_world_before_shutdown{.context = context}; }));
 #ifdef DEF_CLAUDE_TESTING
 		note_fire_point({.point = fire_point::shutdown});
 #endif
 	}
 
-	void world_runtime::on_global_tick(double now)
+	void world_runtime::on_world_second(double now)
 	{
-		static_cast<void>(fire_global_hook<scripts::global_tick>(
+		static_cast<void>(fire_hook<scripts::hook_world_every_second>(
 			now,
 			[](const scripts::hook_context& context)
 			{
-				return scripts::global_tick{
+				return scripts::hook_world_every_second{
 					.context = context,
-					.server_time = hb::shared::util::to_db(hb::shared::util::now_unix_seconds())};
+					.unix_seconds = hb::shared::util::to_db(hb::shared::util::now_unix_seconds())};
 			}));
 #ifdef DEF_CLAUDE_TESTING
-		note_fire_point({.point = fire_point::global_tick});
+		note_fire_point({.point = fire_point::world_second});
 #endif
 	}
 
-	void world_runtime::step_global_tick(double now)
+	void world_runtime::step_world_second(double now)
 	{
-		if (now - m_last_global_tick_seconds < global_tick_interval_seconds)
+		if (now - m_last_world_second_seconds < world_second_interval_seconds)
 		{
 			return;
 		}
-		on_global_tick(now);
-		m_last_global_tick_seconds = now;
+		on_world_second(now);
+		m_last_world_second_seconds = now;
 	}
 
 	void world_runtime::announce_shutdown()

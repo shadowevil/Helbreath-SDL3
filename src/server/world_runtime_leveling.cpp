@@ -57,20 +57,21 @@ namespace hb::server
 
 	void world_runtime::grant_experience(client_session& session, std::uint64_t amount, experience_source source)
 	{
-		// player_experience_gaining (HB-0395): a stop grants nothing.
+		// player_on_gain_experience (HB-0395): a script cutting it to 0 grants nothing (and sends nothing).
 		std::uint64_t granted = amount;
-		if (fire_player_hook<scripts::player_experience_gaining>(
-				session, m_now_seconds,
-				[&](const scripts::hook_context& context)
-				{
-					return scripts::player_experience_gaining{
-						.context = context,
-						.player_id = session.entity.id(),
-						.source = source == experience_source::creature_kill ? scripts::experience_from::creature_kill
-						                                                     : scripts::experience_from::other,
-						.base_amount = amount,
-						.amount = granted};
-				}) == scripts::hook_flow::stop)
+		static_cast<void>(fire_hook<scripts::hook_player_on_gain_experience>(
+			session, m_now_seconds,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_player_on_gain_experience{
+					.context = context,
+					.player_id = session.entity.id(),
+					.source = source == experience_source::creature_kill ? scripts::experience_from::creature_kill
+					                                                     : scripts::experience_from::other,
+					.base_experience = amount,
+					.experience = granted};
+			}));
+		if (granted == 0 && amount > 0)
 		{
 			return;
 		}
@@ -377,19 +378,19 @@ namespace hb::server
 		const int rolled = m_roll.range(cfg.amount_min, cfg.amount_max);
 		const int base_amount =
 			std::max(1, static_cast<int>(std::lround(rolled * (1.0 + cfg.amount_bonus_max * amount_frac))));
-		// player_regen (HB-0395), at the gain: a stop, or nothing left to gain, gains nothing this time.
+		// player_on_regen (HB-0395), at the gain: nothing left to gain gains nothing this time.
 		int amount = base_amount;
-		if (fire_player_hook<scripts::player_regen>(
-				session, now,
-				[&](const scripts::hook_context& context)
-				{
-					return scripts::player_regen{.context = context,
-					                             .player_id = session.entity.id(),
-					                             .pool = pool_kind_of(pool),
-					                             .base_amount = base_amount,
-					                             .amount = amount};
-				}) == scripts::hook_flow::stop ||
-		    amount <= 0)
+		static_cast<void>(fire_hook<scripts::hook_player_on_regen>(
+			session, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_player_on_regen{.context = context,
+				                                     .player_id = session.entity.id(),
+				                                     .pool = pool_kind_of(pool),
+				                                     .base_amount = base_amount,
+				                                     .amount = amount};
+			}));
+		if (amount <= 0)
 		{
 			return false;
 		}

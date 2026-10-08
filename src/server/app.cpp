@@ -471,8 +471,8 @@ namespace hb::server
 			      "spawn kinds: every spawn path rolls and spawns with its own kind");
 			check(world_runtime::self_test_creature_mana_regen(world, maps),
 			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
-			check(world_runtime::self_test_map_and_global_points(world, maps),
-			      "map points: login, warp, logout and shutdown once each; the global tick once a second");
+			check(world_runtime::self_test_map_and_world_points(world, maps),
+			      "map points: login, warp, logout and shutdown once each; world_every_second once a second");
 			// HB-0395 groundwork (server-A): the health, damage, attack, target, status, cost and creature-cast points.
 			check(world_runtime::self_test_health_funnel_outcome(world, maps),
 			      "health funnel: returns the damage applied; spell, arrow and field show it, grace showing 0");
@@ -496,7 +496,7 @@ namespace hb::server
 			      "trips, random spawns, a broken file and a resumed modifier");
 			// HB-0395 wave 2 (server-A2): the script framework on probe scripts.
 			check(world_runtime::self_test_script_hook_chain(world, maps),
-			      "script chain: order across a creature's slots and a player's tables, stop, edits, faults, teardown");
+			      "script chain: order across a creature's slots and a player's tables, end_chain, edits, faults, teardown");
 			check(world_runtime::self_test_script_registry(world, maps),
 			      "script registry: unique ids and names, cardinality faults, named ids, settings, relink");
 			check(world_runtime::self_test_script_modifiers(world, maps),
@@ -505,18 +505,18 @@ namespace hb::server
 			      "script flags: summon_use picks what a summon runs, boss_mode keeps a woken creature awake");
 			// HB-0395 wave 3: every catalogue hook at its fire point, on probe scripts.
 			check(world_runtime::self_test_script_hooks_creature_life(world, maps),
-			      "script hooks: spawned, woke, template reloaded, both regens and despawned, at their points");
+			      "script hooks: after spawn, wake and reload, on_regen for both pools, before_despawn, at their points");
 			check(world_runtime::self_test_script_hooks_creature_decisions(world, maps),
-			      "script hooks: decide, choose target, target lost, choose action, outgoing damage, cast cost, refusal");
+			      "script hooks: engage, chase, disengage, before_attack, on_attack for a swing and a spell, cast, refusal");
 			check(world_runtime::self_test_script_hooks_combat(world, maps),
-			      "script hooks: damage incoming and taking, dealing first, hit, kill credit, death spell, player death");
+			      "script hooks: on_hit per kind, attacker first, after_hit, retaliate, kill credit, death spell, end_chain");
 			check(world_runtime::self_test_script_hooks_player(world, maps),
-			      "script hooks: player chain order, gold, spell cost, regen, item, map and global hooks");
+			      "script hooks: player chain order, gold, cast cost, regen, item cancels, map and world hooks");
 			check(world_runtime::self_test_script_hooks_inert_and_gaps(world, maps),
 			      "script hooks: an inert subscriber changes nothing; subtitle, items reload and spell checks");
-			// HB-0401: a creature's critical and chosen reach, then the guards' scripts.
-			check(world_runtime::self_test_creature_critical_reach(world, maps),
-			      "critical reach: a script's critical lands from its chosen reach with the bonus; the chase holds there");
+			// HB-0401 / HB-0405: declared attacks, then the guards' scripts.
+			check(world_runtime::self_test_declared_attacks(world, maps),
+			      "declared attacks: picked by the gap, the chase stops at the farthest usable, a critical's bonus lands");
 			check(world_runtime::self_test_guard_scripts(world, maps),
 			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 5-6");
 			check(world_runtime::self_test_creature_cast_cooldown(world, maps),

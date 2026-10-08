@@ -200,7 +200,7 @@ namespace hb::server
 		}
 		m_script_settings.open(scripts_dir, entries);
 		m_script_state.open(scripts_dir / scripts::script_state_store::directory_name, entries);
-		// Again, now the files are read: the map and global instances are rebuilt with their saved state, and a filter
+		// Again, now the files are read: the map and world instances are rebuilt with their saved state, and a filter
 		// that reads its settings sees the file's values (no creature exists yet).
 		m_scripts.set_state_source(&m_script_state);
 		static_cast<void>(m_scripts.relink_creatures(m_npcs));
@@ -650,7 +650,7 @@ namespace hb::server
 					respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
 					m_last_respawn_seconds = now;
 				}
-				step_global_tick(now);
+				step_world_second(now);
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);
@@ -781,7 +781,7 @@ namespace hb::server
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
 		announce_shutdown();
-		// Every script's state, after global_shutdown's subscribers ran, landed before the process ends.
+		// Every script's state, after world_before_shutdown's subscribers ran, landed before the process ends.
 		m_script_state.save_and_drain();
 		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
 		enqueue_sky_checkpoint(); // and the clock + per-map weather, so the sky resumes

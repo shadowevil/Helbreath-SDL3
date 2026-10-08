@@ -18,13 +18,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
 
 // THE SCRIPT HOST (HB-0395, plan creature_scripting sect. 2-3): owned by the world runtime, it holds the registry
 // and every entity's hook table - one per creature (by guid, built at add_npc and gone at remove_npc), per item
-// instance (by guid), per map (by id) and the one global table - and picks each new creature's modifier.
+// instance (by guid), per map (by id) and the one world table - and picks each new creature's modifier.
 //
 // A creature with no scripts has no table: firing for it is one test of npc::scripted. Tables sit beside the npc,
 // never in it, since self-tests copy an npc by value.
@@ -36,7 +37,7 @@ namespace hb::server::scripts
 	{
 	public:
 		// Registers every script (all_scripts.h; a duplicate id or name throws), links them against the catalogs
-		// (the spells a script names first) and builds the map and global instances. The catalogs outlive the
+		// (the spells a script names first) and builds the map and world instances. The catalogs outlive the
 		// host; a reload swaps their contents in place, so the references stay good.
 		script_host(const creature_service& creatures, const item_service& items, const map_service& maps,
 		            const spell_service& spells);
@@ -49,7 +50,7 @@ namespace hb::server::scripts
 		// --- the registry, and the layers the settings / state / text side installs (script_layers.h) ---
 		[[nodiscard]] script_registry& registry() { return m_registry; }
 		[[nodiscard]] const script_registry& registry() const { return m_registry; }
-		// Installing the state source rebuilds the map and global instances, so they too are handed their saved
+		// Installing the state source rebuilds the map and world instances, so they too are handed their saved
 		// state; creatures and items are built later (spawn, login) and ask it as they are.
 		void set_state_source(script_state_source* source);
 		void set_text_sink(script_text_sink* sink) { m_text = sink; }
@@ -57,14 +58,16 @@ namespace hb::server::scripts
 		// The world a context is made over, for the fire points that hold only the host (the static item points).
 		void set_world(script_world* world) { m_world = world; }
 		[[nodiscard]] script_world* world() const { return m_world; }
+		// The world loop's clock, as the installed world tells it (0 with none).
+		[[nodiscard]] double clock_seconds() const { return m_world != nullptr ? m_world->now_seconds() : 0.0; }
 		// What every subscriber call has cost so far.
 		[[nodiscard]] const script_cost& cost() const { return m_cost; }
-		// The framework's own rolls (modifier picks, script_world's roll_percent / roll_range).
+		// The framework's own rolls (modifier picks, script_world's roll_percent / roll_between).
 		[[nodiscard]] hb::shared::util::rng& roll() { return m_roll; }
 
 		// --- creatures ---
 		// Modifier selection as a creature is rolled (plan sect. 2c): its type's modifier_chance_percent, then the
-		// modifiers whose filter matched it and whose accepts() takes this spawn, one by relative weight; a summon
+		// modifiers whose filter matched it and whose accepts_spawn() takes this spawn, one by relative weight; a summon
 		// considers only summon_use modifiers. none when it spawns plain.
 		[[nodiscard]] entity_modifier_id pick_modifier(const npc& rolled, const creature_template& tmpl, bool summon);
 		// Builds a creature's instances as it enters the world: entity script, then its modifier (npc::modifier;
@@ -98,63 +101,91 @@ namespace hb::server::scripts
 		// rebuilt (a new one built, a dropped one torn down). Returns how many changed.
 		std::size_t relink_items(std::span<const live_item> held);
 		[[nodiscard]] hook_table* map_table(std::int64_t map_id);
-		[[nodiscard]] hook_table& global_table() { return m_global; }
+		[[nodiscard]] hook_table& world_table() { return m_world_table; }
 
 		// --- firing (the game code's side) ---
-		// THE FAST PATH: the table a hook would fire into, or nullptr - for a creature one test of npc::scripted and
-		// one bit test; a fire point builds no hook struct unless it got a table.
+		// Whether any script would hear this hook: a creature's own table, an item instance's, or (map, world and
+		// player hooks) any table the hook reaches. The game asks before it works out anything only a hook needs.
+		template <typename hook_type>
+		[[nodiscard]] bool has_listener(const npc& creature)
+		{
+			static_assert(hook_type::family == hook_family::creature, "a creature hook is asked of a creature");
+			return creature_hooks(creature, hook_type::id) != nullptr;
+		}
+		template <typename hook_type>
+		[[nodiscard]] bool has_listener(std::uint64_t item_guid)
+		{
+			static_assert(hook_type::family == hook_family::item, "an item hook is asked of an item instance");
+			return item_hooks(item_guid, hook_type::id) != nullptr;
+		}
+		template <typename hook_type>
+		[[nodiscard]] bool has_listener() const
+		{
+			static_assert(hook_type::family == hook_family::map || hook_type::family == hook_family::world ||
+			                  hook_type::family == hook_family::player,
+			              "a creature or item hook is asked of its subject");
+			constexpr hook_mask bit = hook_bit(hook_type::id);
+			hook_mask heard = m_world_table.subscribed();
+			if constexpr (hook_type::family != hook_family::world)
+			{
+				heard |= m_map_hooks;
+			}
+			if constexpr (hook_type::family == hook_family::player)
+			{
+				heard |= m_item_hooks;
+			}
+			return (heard & bit) != 0;
+		}
+		// THE FAST PATH behind fire_hook: the table a hook would fire into, or nullptr - for a creature one test of
+		// npc::scripted and one bit test; a fire point builds no hook struct unless it got a table.
 		[[nodiscard]] hook_table* creature_hooks(const npc& creature, hook_id id);
 		[[nodiscard]] hook_table* item_hooks(std::uint64_t guid, hook_id id);
-		// Whether any table a map hook reaches (global, every map) subscribed it.
-		[[nodiscard]] bool heard_by_world(hook_id id) const
-		{
-			return ((m_global.subscribed() | m_map_hooks) & hook_bit(id)) != 0;
-		}
-		// Whether any table a player hook reaches (global, every map, every item instance) subscribed it.
-		[[nodiscard]] bool heard_by_players(hook_id id) const
-		{
-			return heard_by_world(id) || (m_item_hooks & hook_bit(id)) != 0;
-		}
-		// A value a subscriber handed back that the game refused (a target that is not prey, a cast out of reach,
+		// A value a subscriber handed back that the game refused (a target that is not prey, a reach past the sight,
 		// a gain the purse cannot hold): counted per hook, never logged per tick.
-		void count_refusal(hook_id id) { ++m_refusals[static_cast<std::size_t>(id)]; }
-		[[nodiscard]] std::size_t refusals(hook_id id) const { return m_refusals[static_cast<std::size_t>(id)]; }
+		void count_refused_answer(hook_id id) { ++m_refused_answers[static_cast<std::size_t>(id)]; }
+		[[nodiscard]] std::size_t refused_answers(hook_id id) const
+		{
+			return m_refused_answers[static_cast<std::size_t>(id)];
+		}
+		// The attacks a creature declares (attack_options.h): its entity script's, else its behavior script's, an
+		// active one either way; nullopt when neither declares. A throw faults that script and asks the next.
+		[[nodiscard]] std::optional<attack_list> declared_attacks(const npc& creature);
 
 		// A creature hook: that creature's own table.
 		template <typename hook_type>
 		hook_flow fire_creature(const npc& creature, hook_type& hook)
 		{
 			hook_table* table = creature_table(creature);
-			return table != nullptr ? table->fire(hook) : hook_flow::proceed;
+			return table != nullptr ? table->fire(hook) : hook_flow::continue_chain;
 		}
-		// A map hook: the global table, then the map's.
+		// A map hook: the world table, then the map's.
 		template <typename hook_type>
 		hook_flow fire_map(hook_type& hook, std::int64_t map_id)
 		{
-			return fire_across(hook, {&m_global, map_table(map_id)});
+			return fire_across(hook, {&m_world_table, map_table(map_id)});
 		}
-		// A player hook (hook_catalogue sect. 8): the global table, then the player's map, then the item tables of
+		// A player hook (hook_catalogue sect. 8): the world table, then the player's map, then the item tables of
 		// what the player has equipped (skipped whole while no item instance has a table).
 		template <typename hook_type>
 		hook_flow fire_player(hook_type& hook, std::int64_t map_id, std::span<const std::uint64_t> equipped_guids)
 		{
-			if (fire_map(hook, map_id) == hook_flow::stop)
+			if (fire_map(hook, map_id) == hook_flow::end_chain)
 			{
-				return hook_flow::stop;
+				return hook_flow::end_chain;
 			}
 			if (m_items.empty())
 			{
-				return hook_flow::proceed;
+				return hook_flow::continue_chain;
 			}
 			for (const std::uint64_t guid : equipped_guids)
 			{
 				hook_table* table = item_table(guid);
-				if (table != nullptr && table->fire(hook) == hook_flow::stop)
+				if (table != nullptr && table->fire(hook) == hook_flow::end_chain)
 				{
-					return hook_flow::stop;
+					return hook_flow::end_chain;
 				}
 			}
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
 
 		// --- state: every built instance, for the state layer's periodic and shutdown writes ---
@@ -167,7 +198,7 @@ namespace hb::server::scripts
 
 #ifdef DEF_CLAUDE_TESTING
 		// Self-test seams: a registry of probe scripts in place of the real one (every table torn down first, the
-		// map and global tables rebuilt from it), and a fixed seed for the framework's rolls.
+		// map and world tables rebuilt from it), and a fixed seed for the framework's rolls.
 		void self_test_replace_registry(script_registry registry);
 		void self_test_seed(std::uint64_t seed) { m_roll.seed(seed); }
 		[[nodiscard]] std::size_t self_test_creature_tables() const { return m_creatures.size(); }
@@ -183,7 +214,7 @@ namespace hb::server::scripts
 			entity_modifier_entry* entry = nullptr;
 			int weight = 0;
 		};
-		// Its weight when this spawn may take it, else 0; a throw from its accepts() or weight() faults it.
+		// Its weight when this spawn may take it, else 0; a throw from its accepts_spawn() or weight() faults it.
 		[[nodiscard]] static int eligible_weight(entity_modifier_entry& modifier, const creature_view& rolled,
 		                                         bool summon);
 		// A script's save_state inside the guard: null when it throws (the script is then faulted).
@@ -208,7 +239,7 @@ namespace hb::server::scripts
 		                          const std::unordered_map<const script_entry*, nlohmann::json>& carried);
 		// The state the state layer saved for this entity, when it is persisted and a layer is installed.
 		[[nodiscard]] const nlohmann::json* saved_state_of(const script_entry& entry, const instance_key& key) const;
-		// The map and global tables, from the registry as linked.
+		// The map and world tables, from the registry as linked.
 		void build_world_tables();
 		// The registry linked against every catalog.
 		void link_all();
@@ -222,17 +253,17 @@ namespace hb::server::scripts
 		script_state_source* m_state = nullptr;
 		script_text_sink* m_text = nullptr;
 		script_world* m_world = nullptr;
-		// Every hook some map table / some item table subscribed: what heard_by_world and heard_by_players test.
+		// Every hook some map table / some item table subscribed: what has_listener tests.
 		// The item union only grows while instances come and go (a stale bit costs one walk of a player's gear).
 		hook_mask m_map_hooks = 0;
 		hook_mask m_item_hooks = 0;
-		std::array<std::size_t, hook_count> m_refusals{};
+		std::array<std::size_t, hook_count> m_refused_answers{};
 		hb::shared::util::rng m_roll;
 		// Declared after the registry, so every instance dies before the entry whose settings it reads.
 		std::unordered_map<std::uint32_t, hook_table> m_creatures;
 		std::unordered_map<std::uint64_t, hook_table> m_items;
 		std::unordered_map<std::int64_t, hook_table> m_maps;
-		hook_table m_global{m_cost};
+		hook_table m_world_table{m_cost};
 		// The modifier picks' working list, kept so a spawn allocates nothing once warm.
 		std::vector<weighted_modifier> m_pick_scratch;
 	};

@@ -4,7 +4,6 @@
 
 #include <array>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -12,12 +11,12 @@
 // THE GUARDS' COMBAT STYLE (HB-0401, user 2026-10-07): "The guards, they need to always critical strike (no sound other
 // than their normal attack sound). And they cast the Lightning spell for longer than their range of critical attacks.
 // Which is 4 tiles." One shared base for the three guard entity scripts (entity_guard_aresden / _elvine / _neutral).
-// The guard attacks out to cast_max_tiles and the attack decides by the gap (user, 2026-10-07: "IF we cast the
-// lightning spell, the damage for the attack becomes 0, and the spell damage is taken instead"): within
-// critical_reach_tiles a critical swing; past it, a swing that carries the ranged spell from its own mana (no blow,
-// the spell's damage lands). Without the mana, or inside its cast pause (the framework's cast cooldown, HB-0404), it
-// closes to its critical reach. Who a guard hunts is its behavior script's (behavior_faction_enforcer); this decides
-// only how it strikes.
+// Two declared attacks (HB-0405), so the framework picks by the gap (user, 2026-10-07: "IF we cast the lightning
+// spell, the damage for the attack becomes 0, and the spell damage is taken instead"): within critical_reach_tiles a
+// critical swing; past it, out to cast_max_tiles, a swing that carries the ranged spell from its own mana (no blow,
+// the spell's damage lands). Without the mana, or inside its cast pause (the cast cooldown, HB-0404), the spell is
+// not usable, so it closes to its critical reach. Who a guard hunts is its behavior script's
+// (behavior_faction_enforcer); this declares only how it strikes, and subscribes no hook.
 
 namespace hb::server::scripts
 {
@@ -36,6 +35,7 @@ namespace hb::server::scripts
 		static constexpr int default_cast_max_tiles = 6;       // user 2026-10-07: "farther than 4 tiles away up to 6"
 		static constexpr int default_cast_pause_ms = 0;        // user 2026-10-07: the cadence is the attack delay
 		static constexpr int min_reach_tiles = 1;              // adjacent
+		static constexpr int spell_past_critical_tiles = 1;    // the spell swing starts one tile past the critical
 		static constexpr int max_critical_reach_tiles = 12;    // past a guard's sight the framework clamps it anyway
 		static constexpr int no_spell = 0;
 		static constexpr int max_spell_id = 65'535;            // spells.id fits the wire's u16
@@ -71,14 +71,12 @@ namespace hb::server::scripts
 		static constexpr script_flags flags = {.boss_mode = false, .summon_use = false};
 
 		explicit guard_combat(const settings_type& settings) : m_settings(settings) {}
-		void initialize(hook_subscriptions& hooks) override;
+		void initialize([[maybe_unused]] hook_subscriptions& hooks) override {}
+
+		// A critical swing within the critical reach; the spell swing past it, out to cast_max_tiles.
+		[[nodiscard]] attack_list attacks() const;
 
 	private:
-		hook_flow on_choose_action(creature_choose_action& hook);
-
-		// Past the critical reach and within the spell swing's reach; an unknown distance is not.
-		[[nodiscard]] bool in_spell_swing_range(std::optional<int> tiles_to_target) const;
-
 		const settings_type& m_settings;
 	};
 
@@ -90,7 +88,7 @@ namespace hb::server::scripts
 	public:
 		using guard_combat::guard_combat;
 
-		[[nodiscard]] static bool targets(const creature_template& creature)
+		[[nodiscard]] static bool applies_to(const creature_template& creature)
 		{
 			return creature.id == guard_type::guard.id;
 		}

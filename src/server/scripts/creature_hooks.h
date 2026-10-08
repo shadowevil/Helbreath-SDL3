@@ -1,16 +1,17 @@
 #pragma once
 
+#include "server/scripts/attack_options.h"
 #include "server/scripts/hook_context.h"
 #include "server/scripts/hook_enums.h"
 #include "server/scripts/hook_id.h"
 
 #include <cstdint>
 
-// THE CREATURE HOOKS (HB-0395, hook_catalogue.md sect. 1-4, every MUST and SHOULD). Fired into one creature's own
-// table: entity script, then modifier, then behavior script, then the default code. `const` fields are inputs; a
-// reference field is the value the game uses as it stands after the last subscriber. A `base_` field is the value
-// before any subscriber touched it, so stacking buffs can multiply from it. "stop:" says what a stop skips beyond
-// the later subscribers. Decision and combat hooks never fire while the creature sleeps; lifecycle hooks do.
+// THE CREATURE HOOKS (HB-0395, named by HB-0405; hook_catalogue.md). Fired into one creature's own table: entity
+// script, then modifier, then behavior script. `const` fields are read only; a reference field is what the game
+// uses as it stands after the last subscriber. A `base_` field is the value before any subscriber touched it, so
+// stacking buffs can multiply from it. end_chain only skips the later scripts: every effect is a named field.
+// Hunting and combat hooks never fire while the creature sleeps; lifecycle hooks do.
 
 namespace hb::server::scripts
 {
@@ -18,176 +19,247 @@ namespace hb::server::scripts
 	// --- lifecycle ---
 
 	// add_npc, before the first appear packet (a subtitle set here is in it); fires for a whole boot, asleep.
-	struct creature_spawned
+	struct hook_creature_after_spawn
 	{
-		static constexpr hook_id id = hook_id::creature_spawned;
+		static constexpr hook_id id = hook_id::creature_after_spawn;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		const spawn_cause cause = spawn_cause::placed;
+		const spawn_cause cause = spawn_cause::placed_by_test;
 	};
 
-	struct creature_woke
+	struct hook_creature_after_wake
 	{
-		static constexpr hook_id id = hook_id::creature_woke;
+		static constexpr hook_id id = hook_id::creature_after_wake;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
 		const wake_cause cause = wake_cause::player_near;
 	};
 
-	// remove_npc, before its instances are torn down.
-	struct creature_despawned
+	// A creatures reload re-applied its row to this live creature.
+	struct hook_creature_after_reload
 	{
-		static constexpr hook_id id = hook_id::creature_despawned;
+		static constexpr hook_id id = hook_id::creature_after_reload;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+	};
+
+	// remove_npc, before its scripts are torn down.
+	struct hook_creature_before_despawn
+	{
+		static constexpr hook_id id = hook_id::creature_before_despawn;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
 		const despawn_reason reason = despawn_reason::corpse_reaped;
 	};
 
-	// A creatures reload re-applied the template to this live creature.
-	struct creature_template_reloaded
-	{
-		static constexpr hook_id id = hook_id::creature_template_reloaded;
-		const hook_context& context;
-	};
+	// --- hunting ---
 
-	// --- decisions ---
-
-	// Who to hunt, every decision beat of a wanderer, a heeling summon or a chaser. stop: the nearest-first search is
-	// skipped. A new target is kept only if it passes the prey rules (else counted, and the current one stands); a
-	// switch keeps the leash anchor. 0 or the current target changes nothing: the drop rules alone end a chase.
-	struct creature_choose_target
+	// Every decision beat of a wanderer, a heeling summon or a chaser, before the nearest-first search. A target_id
+	// that passes the prey rules replaces the search (a chaser's switch keeps its leash anchor); one that does not is
+	// counted and the search runs. 0 or the current target changes nothing. cancel: no new target this beat.
+	struct hook_creature_before_engage
 	{
-		static constexpr hook_id id = hook_id::creature_choose_target;
+		static constexpr hook_id id = hook_id::creature_before_engage;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
 		const std::uint32_t current_target_id = 0;
 		std::uint32_t& target_id;
+		bool& cancel;
 	};
 
-	// What to do at the attack gate: spell 0 is melee. stop: the default choice is skipped and the fields act as
-	// they stand (spell 0 after a stop with nothing in reach: no action this beat). A cast must be in range and
-	// affordable, or it is refused (creature_cast_refused) and the default applies. A swing lands only within
-	// reach_tiles (it starts at the creature's attack reach; clamped to 1..its sight), and the chase closes to the
-	// reach last chosen; a critical swing goes out as one and adds the critical's flat bonus, as a player's does.
-	// spell_as_swing: the spell rides a swing (HB-0401) - the attack motion goes out with no blow (attack_delivery
-	// spell) and the spell's damage is what lands; a refused one is no action this beat, never a fallback swing.
-	// cast_cooldown_ms (HB-0404): how long before this creature may cast that spell again (script_world::can_cast). It
-	// starts when the cast goes out, or at an out_of_range refusal when none is running; other refusals start nothing.
-	struct creature_choose_action
+	// It took a new target, however it came to it.
+	struct hook_creature_after_engage
 	{
-		static constexpr hook_id id = hook_id::creature_choose_action;
+		static constexpr hook_id id = hook_id::creature_after_engage;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		std::int32_t& spell_id;
-		std::uint32_t& target_id;
-		bool& critical;
-		int& reach_tiles;
-		bool& spell_as_swing;
-		int& cast_cooldown_ms;
+		const std::uint32_t target_id = 0;
+		const engage_cause cause = engage_cause::found_by_search;
 	};
 
-	// A decision beat, after the chase-drop and leash checks. stop: acquisition and the replan are skipped.
-	struct creature_decide
+	// Every decision beat while it chases, before the path is planned. stop_at_tiles starts at the farthest reach of
+	// the attacks it can use now; it is clamped to 1..its sight. cancel: no plan this beat (it walks the path it has).
+	struct hook_creature_before_chase
 	{
-		static constexpr hook_id id = hook_id::creature_decide;
+		static constexpr hook_id id = hook_id::creature_before_chase;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
+		const std::uint32_t target_id = 0;
+		const int distance_tiles = 0;
+		int& stop_at_tiles;
+		bool& cancel;
 	};
 
-	struct creature_target_lost
+	// The chase drop: it let its target go.
+	struct hook_creature_after_disengage
 	{
-		static constexpr hook_id id = hook_id::creature_target_lost;
+		static constexpr hook_id id = hook_id::creature_after_disengage;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		const target_lost_reason reason = target_lost_reason::target_lost;
-		const std::uint32_t lost_target_id = 0;
-		const bool leash_pulled = false;
+		const disengage_reason reason = disengage_reason::gone;
+		const std::uint32_t target_id = 0;
+		const bool heading_home = false; // a leash pull: it ignores every target until it is back in its range
 	};
 
-	// --- combat ---
+	// --- attacking (its own side) ---
 
-	// After the health funnel landed a blow on it.
-	struct creature_hit
+	// Its attack beat, both sides settled, and an attack it can use holds the gap: `attack` starts as the first such
+	// one it declared. A script may pick another (a swing whose reach does not hold the gap, or one clamped past its
+	// sight, is counted and does nothing) or cancel. A spell must be in range and affordable, else it is refused
+	// (creature_cast_refused): carried by a swing it is no action this beat, otherwise its first usable swing goes.
+	struct hook_creature_before_attack
 	{
-		static constexpr hook_id id = hook_id::creature_hit;
+		static constexpr hook_id id = hook_id::creature_before_attack;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		const std::uint32_t attacker_id = 0;
-		const damage_kind delivery = damage_kind::other;
-		const int damage = 0;
-		const int hp_after = 0;
-		bool& retaliate;
+		const std::uint32_t target_id = 0;
+		const int distance_tiles = 0;
+		attack_option& attack;
+		bool& cancel;
 	};
 
-	// Before it is marked dead. A death spell casts on its own tile under target_rule, paid like any creature cast
-	// (creature_spell_cost); one that cannot go fires creature_cast_refused.
-	struct creature_death
+	// A cast it makes (an attack or a death spell), after the range check: the mana it costs, never below 0.
+	struct hook_creature_on_cast
 	{
-		static constexpr hook_id id = hook_id::creature_death;
+		static constexpr hook_id id = hook_id::creature_on_cast;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		const std::uint32_t killer_id = 0;
-		std::int32_t& death_spell_id;
-		cast_target_rule& target_rule;
+		const std::int32_t spell_id = 0;
+		const int base_mana_cost = 0;
+		int& mana_cost;
 	};
 
-	// The health funnel, after evade or arrival grace, before HP lands: creature_damage_incoming for a creature
-	// victim (its own table), player_damage_taking for a player (global, map, equipped items). The attacker's buff
-	// (player_damage_dealing, creature_damage_outgoing) has already run, so base_amount is the blow after it. An
-	// amount cut to 0 lands as a zero blow: announced, with no harm, stagger, retaliation or kill.
-	struct damage_taking
+	// The cast went out: mana paid, the spell launched at aim_tile.
+	struct hook_creature_after_cast
 	{
-		static constexpr hook_id id = hook_id::damage_taking;
+		static constexpr hook_id id = hook_id::creature_after_cast;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
-		const victim_kind victim = victim_kind::creature;
-		const std::uint32_t victim_id = 0;
-		const std::uint32_t attacker_id = 0;
-		const damage_kind delivery = damage_kind::other;
-		const int victim_hp = 0;
-		const int base_amount = 0;
-		int& amount;
+		const std::int32_t spell_id = 0;
+		const hb::shared::game::tile_coord aim_tile{};
 	};
-	using creature_damage_incoming = damage_taking;
 
-	// One creature strike, either victim kind, after the victim's armour. stop: no blow (no wear, no damage).
-	struct creature_damage_outgoing
+	// The game refused a cast a script asked for (an attack or a death spell).
+	struct hook_creature_cast_refused
 	{
-		static constexpr hook_id id = hook_id::creature_damage_outgoing;
+		static constexpr hook_id id = hook_id::creature_cast_refused;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::int32_t spell_id = 0;
+		const cast_refusal reason = cast_refusal::unknown_spell;
+	};
+
+	// Its harm is landing on a victim (a swing, its spell, its field), inside the victim's health funnel after
+	// armour, before the victim's on_hit. Once per victim. A critical's flat bonus is already in base_damage.
+	struct hook_creature_on_attack
+	{
+		static constexpr hook_id id = hook_id::creature_on_attack;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
 		const victim_kind victim = victim_kind::player;
 		const std::uint32_t victim_id = 0;
-		const bool critical = false; // the swing is a critical (its flat bonus is already in base_damage)
+		const delivery_kind delivery = delivery_kind::melee;
+		const bool critical = false;
 		const int base_damage = 0;
 		int& damage;
 	};
 
-	// --- resources ---
-
-	// Its own 5-10 s timer. stop: no regen this time.
-	struct creature_mana_regen
+	// It landed: the damage after every hook (0 when cut to nothing), once per victim.
+	struct hook_creature_after_attack
 	{
-		static constexpr hook_id id = hook_id::creature_mana_regen;
+		static constexpr hook_id id = hook_id::creature_after_attack;
+		static constexpr hook_family family = hook_family::creature;
 		const hook_context& context;
+		const victim_kind victim = victim_kind::player;
+		const std::uint32_t victim_id = 0;
+		const delivery_kind delivery = delivery_kind::melee;
+		const int damage = 0;
+		const bool killed = false;
+	};
+
+	// The victim evaded its swing (a creature heading home after a leash pull).
+	struct hook_creature_attack_dodged
+	{
+		static constexpr hook_id id = hook_id::creature_attack_dodged;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t victim_id = 0;
+	};
+
+	// --- being attacked ---
+
+	// The health funnel, after evade, after the attacker's on_attack, before HP lands. A damage cut to 0 lands as a
+	// zero blow: announced, with no harm, stagger, retaliation or kill.
+	struct hook_creature_on_hit
+	{
+		static constexpr hook_id id = hook_id::creature_on_hit;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t attacker_id = 0;
+		const delivery_kind delivery = delivery_kind::other;
+		const int hp_before = 0;
+		const int base_damage = 0;
+		int& damage;
+	};
+
+	// HP landed (damage above 0), the killing blow included.
+	struct hook_creature_after_hit
+	{
+		static constexpr hook_id id = hook_id::creature_after_hit;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t attacker_id = 0;
+		const delivery_kind delivery = delivery_kind::other;
+		const int damage = 0;
+		const int hp_left = 0;
+		const bool killed = false;
+	};
+
+	// It survived a blow from an attacker that is not its own summoner. retaliate starts at the game's verdict (true
+	// when it is untargeted and wanders or is aggressive); true turns even a chaser, which keeps its leash anchor.
+	struct hook_creature_before_retaliate
+	{
+		static constexpr hook_id id = hook_id::creature_before_retaliate;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t attacker_id = 0;
+		bool& retaliate;
+	};
+
+	// --- dying and resources ---
+
+	// Its HP reached 0, before it is marked dead; any killer (0 = none). Death cannot be cancelled. A death spell
+	// casts on its own tile, paid like any creature cast (creature_on_cast); one that cannot go is refused.
+	struct hook_creature_before_death
+	{
+		static constexpr hook_id id = hook_id::creature_before_death;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t killer_id = 0;
+		std::int32_t& death_spell_id;
+		spell_hits& death_spell_hits;
+	};
+
+	// A player killed it: the experience it awards, granted as it stands (0 grants nothing).
+	struct hook_creature_on_death
+	{
+		static constexpr hook_id id = hook_id::creature_on_death;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const std::uint32_t killer_id = 0;
+		const std::uint64_t base_experience = 0;
+		std::uint64_t& experience;
+	};
+
+	// A regeneration gain: the HP heal line (the clock still advances at 0) or its own 5-10 s mana timer.
+	struct hook_creature_on_regen
+	{
+		static constexpr hook_id id = hook_id::creature_on_regen;
+		static constexpr hook_family family = hook_family::creature;
+		const hook_context& context;
+		const pool_kind pool = pool_kind::hp;
 		const int base_amount = 0;
 		int& amount;
-	};
-
-	// resolve_creature_cast; the cost charged is mana_cost as it stands, never below 0.
-	struct creature_spell_cost
-	{
-		static constexpr hook_id id = hook_id::creature_spell_cost;
-		const hook_context& context;
-		const std::int32_t spell_id = 0;
-		const int base_cost = 0;
-		int& mana_cost;
-	};
-
-	// The heal line of its HP regen. stop: no heal this tick.
-	struct creature_hp_regen
-	{
-		static constexpr hook_id id = hook_id::creature_hp_regen;
-		const hook_context& context;
-		const int base_amount = 0;
-		int& amount;
-	};
-
-	struct creature_cast_refused
-	{
-		static constexpr hook_id id = hook_id::creature_cast_refused;
-		const hook_context& context;
-		const std::int32_t spell_id = 0;
-		const cast_refusal reason = cast_refusal::unknown_spell;
 	};
 
 } // namespace hb::server::scripts

@@ -10,16 +10,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-// HB-0395 wave 3: every catalogue hook fired at its own point, on probe scripts (scripts/probe_scripts.h) in a rig's
-// own host - its inputs, a reference edit changing the outcome, stop where the catalogue allows it, the fire order,
-// and an inert subscriber leaving every outcome as it is with none. Debug builds only. Members declared in
-// world_runtime.h.
+// HB-0395 wave 3, named by HB-0405: every hook fired at its own point, on probe scripts (scripts/probe_scripts.h) in a
+// rig's own host - its inputs, a reference edit changing the outcome, each cancel field, end_chain changing nothing
+// but the later scripts, the split ids, the fire order, and an inert subscriber leaving every outcome as it is with
+// none. Debug builds only. Members declared in world_runtime.h.
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -43,6 +44,21 @@ namespace hb::server
 				}
 			}
 			return found;
+		}
+
+		// The last call of one hook, if any.
+		std::optional<sc::probe_call> last_of(const sc::probe_journal& journal, sc::hook_id hook)
+		{
+			const std::vector<sc::probe_call> heard = calls_of(journal, hook);
+			return heard.empty() ? std::optional<sc::probe_call>() : std::optional<sc::probe_call>(heard.back());
+		}
+
+		// Where a hook was first heard in a journal, or the journal's size.
+		std::size_t first_index(const sc::probe_journal& journal, sc::hook_id hook)
+		{
+			const auto found = std::find_if(journal.calls.begin(), journal.calls.end(),
+			                                [hook](const sc::probe_call& call) { return call.hook == hook; });
+			return static_cast<std::size_t>(found - journal.calls.begin());
 		}
 
 		// A probe hearing `hooks`, recording into `journal`.
@@ -113,6 +129,7 @@ namespace hb::server
 		constexpr int spot_offset = 2;
 		constexpr int regen_edit = 4;
 		constexpr int mana_edit = 7;
+		constexpr int nothing = 0;
 		constexpr int pool = 100;
 		constexpr int wounded_hp = 10;
 		constexpr double regen_percent = 5.0;
@@ -147,98 +164,106 @@ namespace hb::server
 			static_cast<void>(sim.m_scripts.relink_creatures(sim.m_npcs));
 			journal.calls.clear();
 		};
-		const auto last = [&journal](sc::hook_id hook)
-		{
-			const std::vector<sc::probe_call> heard = calls_of(journal, hook);
-			return heard.empty() ? std::optional<sc::probe_call>() : std::optional<sc::probe_call>(heard.back());
-		};
+		const auto last = [&journal](sc::hook_id hook) { return last_of(journal, hook); };
 
-		// creature_spawned: add_npc, with the spawn kind.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_spawned)));
+		// creature_after_spawn: add_npc, with the spawn kind.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn)));
 		npc& life = sim.add_npc(self_test_creature(life_guid, map_id, centre.x, centre.y), now, spawn_kind::respawn);
-		const std::optional<sc::probe_call> spawned = last(sc::hook_id::creature_spawned);
+		const std::optional<sc::probe_call> spawned = last(sc::hook_id::creature_after_spawn);
 		check(spawned.has_value() && spawned->subject == life_guid &&
 		          spawned->cause == static_cast<std::int64_t>(sc::spawn_cause::respawn),
-		      "hooks (creature life): creature_spawned fires in add_npc with its spawn kind");
+		      "hooks (creature life): creature_after_spawn fires in add_npc with its spawn kind");
 
-		// creature_woke: start_awake, with the cause its waker passed.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_woke)));
+		// creature_after_wake: start_awake, with the cause its waker passed.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_wake)));
 		if (life.awake)
 		{
 			sim.m_activity.put_to_sleep(life);
 		}
 		sim.wake_creature(life, now, sc::wake_cause::struck);
-		const std::optional<sc::probe_call> woke = last(sc::hook_id::creature_woke);
+		const std::optional<sc::probe_call> woke = last(sc::hook_id::creature_after_wake);
 		check(woke.has_value() && woke->subject == life_guid &&
 		          woke->cause == static_cast<std::int64_t>(sc::wake_cause::struck),
-		      "hooks (creature life): creature_woke fires as it starts to simulate, with its cause");
+		      "hooks (creature life): creature_after_wake fires as it starts to simulate, with its cause");
 
-		// creature_template_reloaded: a creatures reload, once per live scripted creature.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_template_reloaded)));
+		// creature_after_reload: a creatures reload, once per live scripted creature.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_reload)));
 		sim.on_content_reloaded(content_group::creatures);
-		check(calls_of(journal, sc::hook_id::creature_template_reloaded).size() == one_creature &&
-		          last(sc::hook_id::creature_template_reloaded)->subject == life_guid,
-		      "hooks (creature life): creature_template_reloaded fires for the live creature after a creatures reload");
+		check(calls_of(journal, sc::hook_id::creature_after_reload).size() == one_creature &&
+		          last(sc::hook_id::creature_after_reload)->subject == life_guid,
+		      "hooks (creature life): creature_after_reload fires for the live creature after a creatures reload");
 
-		// creature_hp_regen at the heal line: the amount a script sets is what heals; a stop heals nothing.
+		// creature_on_regen, the HP heal line: the amount a script sets is what heals; 0 heals nothing; an end_chain
+		// with no edit heals the base amount up to its max HP (end_chain changes nothing in the game).
 		npc regen_row = self_test_creature(regen_guid, map_id, centre.x + spot_offset, centre.y);
 		regen_row.regen_percent = regen_percent;
 		regen_row.regen_tick_ms = regen_tick_ms;
 		npc& healing = sim.add_npc(std::move(regen_row), now);
-		sc::probe_config heal_edit = probe_on(journal, sc::hook_bit(sc::hook_id::creature_hp_regen));
+		const auto heal_tick = [&]()
+		{
+			healing.current_hp = wounded_hp;
+			healing.regen_ready_time = now - past_due;
+			sim.step_creature_regen(healing, now);
+			return healing.current_hp - wounded_hp;
+		};
+		sc::probe_config heal_edit = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_regen));
 		heal_edit.amount_to = regen_edit;
 		install(heal_edit);
-		healing.current_hp = wounded_hp;
-		healing.regen_ready_time = now - past_due;
-		sim.step_creature_regen(healing, now);
-		const std::optional<sc::probe_call> healed = last(sc::hook_id::creature_hp_regen);
+		const int healed_by = heal_tick();
+		const std::optional<sc::probe_call> healed = last(sc::hook_id::creature_on_regen);
+		sc::probe_config heal_none = heal_edit;
+		heal_none.amount_to = nothing;
+		install(heal_none);
+		const int healed_none = heal_tick();
+		sc::probe_config heal_ended = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_regen));
+		heal_ended.flow = sc::hook_flow::end_chain;
+		install(heal_ended);
+		const int healed_ended = heal_tick();
+		const std::optional<sc::probe_call> ended = last(sc::hook_id::creature_on_regen);
 		check(!sim.m_creature_tuning.regen_enabled ||
-		          (healed.has_value() && healed->base > 0 && healing.current_hp == wounded_hp + regen_edit),
-		      std::format("hooks (creature life): creature_hp_regen's amount is what heals (hp {} from {})",
-		                  healing.current_hp, wounded_hp));
-		sc::probe_config heal_stop = probe_on(journal, sc::hook_bit(sc::hook_id::creature_hp_regen));
-		heal_stop.flow = sc::hook_flow::stop;
-		install(heal_stop);
-		healing.current_hp = wounded_hp;
-		healing.regen_ready_time = now - past_due;
-		sim.step_creature_regen(healing, now);
-		check(!sim.m_creature_tuning.regen_enabled || healing.current_hp == wounded_hp,
-		      "hooks (creature life): a stop on creature_hp_regen heals nothing that tick");
+		          (healed.has_value() && healed->base > 0 &&
+		           healed->cause == static_cast<std::int64_t>(sc::pool_kind::hp) && healed_by == regen_edit &&
+		           healed_none == nothing && ended.has_value() &&
+		           healed_ended == std::min<std::int64_t>(ended->base, healing.max_hp - wounded_hp)),
+		      std::format("hooks (creature life): creature_on_regen (hp) heals what it leaves ({}), 0 heals nothing ({}), "
+		                  "and an end_chain heals the base ({})",
+		                  healed_by, healed_none, healed_ended));
 
-		// creature_mana_regen on its own timer: the amount set is what it gains; a stop gains nothing.
-		const auto due_mana = [&healing, now]()
+		// creature_on_regen on its own mana timer: the amount set is what it gains; 0 gains nothing.
+		const auto mana_tick = [&healing, &sim, now]()
 		{
 			healing.max_mp = pool;
 			healing.current_mp = 0;
 			healing.mana_regen_interval_seconds = mana_interval;
 			healing.mana_regen_stepped_seconds = now;
 			healing.next_mana_regen_seconds = now - past_due;
+			sim.step_creature_mana_regen(healing, now);
+			return healing.current_mp;
 		};
-		sc::probe_config mana_edit_config = probe_on(journal, sc::hook_bit(sc::hook_id::creature_mana_regen));
+		sc::probe_config mana_edit_config = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_regen));
 		mana_edit_config.amount_to = mana_edit;
 		install(mana_edit_config);
-		due_mana();
-		sim.step_creature_mana_regen(healing, now);
-		const std::optional<sc::probe_call> mana = last(sc::hook_id::creature_mana_regen);
-		check(mana.has_value() && mana->base > 0 && healing.current_mp == mana_edit,
-		      std::format("hooks (creature life): creature_mana_regen's amount is what it gains (mp {})",
-		                  healing.current_mp));
-		sc::probe_config mana_stop = probe_on(journal, sc::hook_bit(sc::hook_id::creature_mana_regen));
-		mana_stop.flow = sc::hook_flow::stop;
-		install(mana_stop);
-		due_mana();
-		sim.step_creature_mana_regen(healing, now);
-		check(healing.current_mp == 0, "hooks (creature life): a stop on creature_mana_regen gains nothing");
+		const int gained = mana_tick();
+		const std::optional<sc::probe_call> mana = last(sc::hook_id::creature_on_regen);
+		sc::probe_config mana_none = mana_edit_config;
+		mana_none.amount_to = nothing;
+		install(mana_none);
+		const int gained_none = mana_tick();
+		check(mana.has_value() && mana->base > 0 && mana->cause == static_cast<std::int64_t>(sc::pool_kind::mp) &&
+		          gained == mana_edit && gained_none == nothing,
+		      std::format("hooks (creature life): creature_on_regen (mp) gains what it leaves ({}), 0 gains nothing ({})",
+		                  gained, gained_none));
 
-		// creature_despawned: remove_npc with its reason, before the instances go.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_despawned)));
+		// creature_before_despawn: remove_npc with its reason, before the instances go.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_despawn)));
 		const std::size_t destroyed_before = journal.destroyed;
 		sim.remove_npc(life_guid, sc::despawn_reason::summon_expired);
-		const std::optional<sc::probe_call> gone = last(sc::hook_id::creature_despawned);
+		const std::optional<sc::probe_call> gone = last(sc::hook_id::creature_before_despawn);
 		check(gone.has_value() && gone->subject == life_guid &&
 		          gone->cause == static_cast<std::int64_t>(sc::despawn_reason::summon_expired) &&
 		          journal.destroyed == destroyed_before + 1,
-		      "hooks (creature life): creature_despawned fires in remove_npc with its reason, then the instance goes");
+		      "hooks (creature life): creature_before_despawn fires in remove_npc with its reason, then the instance "
+		      "goes");
 
 		// The reaping passes both reasons: a summon past its lifetime, and a corpse past its linger.
 		npc pet = self_test_creature(pet_guid, map_id, centre.x - spot_offset, centre.y);
@@ -251,7 +276,7 @@ namespace hb::server
 		sim.kill_creature(corpse, now);
 		journal.calls.clear();
 		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + past_due);
-		const std::vector<sc::probe_call> reaped = calls_of(journal, sc::hook_id::creature_despawned);
+		const std::vector<sc::probe_call> reaped = calls_of(journal, sc::hook_id::creature_before_despawn);
 		const auto reason_of = [&reaped](std::uint64_t guid)
 		{
 			const auto found = std::find_if(reaped.begin(), reaped.end(),
@@ -280,11 +305,13 @@ namespace hb::server
 		constexpr int sight = 4;
 		constexpr int chase = 8;
 		constexpr int near_gap = 1;
+		constexpr int too_near = 0; // a stop_at_tiles under adjacent: clamped to 1
 		constexpr int pool_hp = 1000;
 		constexpr int blow_edit = 2;
 		constexpr int swing_damage = 10;
 		constexpr int ample_mana = 1000;
 		constexpr int cost_edit = 1;
+		constexpr double casts_landed_seconds = 5.0; // past every beat of a cast
 		constexpr double never = 1.0e12;
 		constexpr double now = 80.0;
 
@@ -343,61 +370,91 @@ namespace hb::server
 			sim.decide_npc(hunter, *map, now);
 			return hunter.target_id;
 		};
-		const auto last = [&journal](sc::hook_id hook)
+		const auto last = [&journal](sc::hook_id hook) { return last_of(journal, hook); };
+		const auto mask = [](std::initializer_list<sc::hook_id> hooks)
 		{
-			const std::vector<sc::probe_call> heard = calls_of(journal, hook);
-			return heard.empty() ? std::optional<sc::probe_call>() : std::optional<sc::probe_call>(heard.back());
+			sc::hook_mask bits = 0;
+			for (const sc::hook_id hook : hooks)
+			{
+				bits |= sc::hook_bit(hook);
+			}
+			return bits;
 		};
 
-		// creature_decide: a stop skips the acquisition.
-		sc::probe_config decide_stop = probe_on(journal, sc::hook_bit(sc::hook_id::creature_decide));
-		decide_stop.flow = sc::hook_flow::stop;
-		install(decide_stop);
-		const std::uint32_t stopped_choice = choice();
-		check(stopped_choice == 0 && last(sc::hook_id::creature_decide).has_value(),
-		      "hooks (creature decisions): creature_decide fires each decision and a stop skips the acquisition");
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_decide)));
-		check(choice() == near_id, "hooks (creature decisions): creature_decide proceeding leaves the acquisition as it was");
+		// creature_before_engage: cancel takes no target this beat; untouched, the search takes the near player.
+		sc::probe_config hold_off = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_engage));
+		hold_off.cancel_to = true;
+		install(hold_off);
+		const std::uint32_t cancelled_choice = choice();
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_engage)));
+		const std::uint32_t searched = choice();
+		check(cancelled_choice == 0 && searched == near_id && last(sc::hook_id::creature_before_engage).has_value(),
+		      "hooks (creature decisions): creature_before_engage's cancel takes no target; untouched the search runs");
 
-		// creature_choose_target: a chaser switched to another prey keeps its leash anchor; a stop skips the search;
-		// a pick that is no prey is refused and counted.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_target)));
-		const std::uint32_t searched = choice(); // the nearest-first search takes the near player
+		// A chaser switched to another prey keeps its leash anchor, and creature_after_engage names both takings.
 		const game::tile_coord contact = hunter.chase_contact;
-		sc::probe_config retarget = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_target));
+		sc::probe_config retarget =
+			probe_on(journal, mask({sc::hook_id::creature_before_engage, sc::hook_id::creature_after_engage}));
 		retarget.retarget_to = far_id;
 		install(retarget);
 		sim.decide_npc(hunter, *map, now);
-		const std::optional<sc::probe_call> picked = last(sc::hook_id::creature_choose_target);
-		check(searched == near_id && hunter.target_id == far_id && hunter.state == npc::ai_state::chase &&
-		          hunter.chase_contact == contact && picked.has_value() && picked->other == near_id &&
-		          picked->seen == near_id,
-		      std::format("hooks (creature decisions): creature_choose_target switches a chaser to its pick, keeping the "
-		                  "anchor (searched {}, now {}, current seen {})",
-		                  searched, hunter.target_id, picked.has_value() ? picked->other : sc::probe_absent));
-		sc::probe_config pick_stop = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_target));
-		pick_stop.flow = sc::hook_flow::stop;
-		install(pick_stop);
-		check(choice() == 0, "hooks (creature decisions): a stop on creature_choose_target skips the nearest-first search");
-		sc::probe_config bad_pick = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_target));
+		const std::optional<sc::probe_call> picked = last(sc::hook_id::creature_before_engage);
+		const std::optional<sc::probe_call> switched = last(sc::hook_id::creature_after_engage);
+		check(hunter.target_id == far_id && hunter.state == npc::ai_state::chase && hunter.chase_contact == contact &&
+		          picked.has_value() && picked->other == near_id && picked->seen == near_id && switched.has_value() &&
+		          switched->other == far_id &&
+		          switched->cause == static_cast<std::int64_t>(sc::engage_cause::picked_by_script),
+		      std::format("hooks (creature decisions): a pick switches a chaser keeping its anchor, and "
+		                  "creature_after_engage says a script picked it (now {})",
+		                  hunter.target_id));
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_engage)));
+		static_cast<void>(choice());
+		const std::optional<sc::probe_call> found = last(sc::hook_id::creature_after_engage);
+		check(found.has_value() && found->other == near_id &&
+		          found->cause == static_cast<std::int64_t>(sc::engage_cause::found_by_search),
+		      "hooks (creature decisions): creature_after_engage fires as the search takes a target");
+		sc::probe_config bad_pick = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_engage));
 		bad_pick.retarget_to = no_such_id;
 		install(bad_pick);
-		check(choice() == near_id &&
-		          sim.m_scripts.refusals(sc::hook_id::creature_choose_target) == 1,
+		check(choice() == near_id && sim.m_scripts.refused_answers(sc::hook_id::creature_before_engage) == 1,
 		      "hooks (creature decisions): a pick that is no prey is refused, counted, and the search runs");
 
-		// creature_target_lost: the chase drop's reason and the target it lost.
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_target_lost)));
+		// creature_after_disengage: the chase drop's reason and the target it let go.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_disengage)));
 		static_cast<void>(choice());
 		near_player.dead = true;
 		sim.sync_tile(near_player);
 		sim.decide_npc(hunter, *map, now);
 		near_player.dead = false;
 		sim.sync_tile(near_player);
-		const std::optional<sc::probe_call> lost = last(sc::hook_id::creature_target_lost);
+		const std::optional<sc::probe_call> lost = last(sc::hook_id::creature_after_disengage);
 		check(lost.has_value() && lost->other == near_id &&
-		          lost->cause == static_cast<std::int64_t>(sc::target_lost_reason::target_lost),
-		      "hooks (creature decisions): creature_target_lost fires at the chase drop with its reason and lost target");
+		          lost->cause == static_cast<std::int64_t>(sc::disengage_reason::gone),
+		      "hooks (creature decisions): creature_after_disengage fires at the chase drop with its reason and target");
+
+		// creature_before_chase: told the target and the gap, stop_at_tiles starting at its reach; cancel keeps the
+		// path it has; a stop under adjacent is clamped and counted.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_chase)));
+		static_cast<void>(choice());
+		const std::optional<sc::probe_call> chased = last(sc::hook_id::creature_before_chase);
+		const game::tile_coord stale_step{centre.x, centre.y + near_gap};
+		hunter.path = {stale_step};
+		sim.decide_npc(hunter, *map, now);
+		const bool held = hunter.path.empty();
+		sc::probe_config no_plan = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_chase));
+		no_plan.cancel_to = true;
+		install(no_plan);
+		hunter.path = {stale_step};
+		sim.decide_npc(hunter, *map, now);
+		const bool kept = hunter.path.size() == 1;
+		sc::probe_config hugging = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_chase));
+		hugging.stop_at_to = too_near;
+		install(hugging);
+		sim.decide_npc(hunter, *map, now);
+		check(chased.has_value() && chased->other == near_id && chased->gap == near_gap && chased->reach == near_gap &&
+		          held && kept && sim.m_scripts.refused_answers(sc::hook_id::creature_before_chase) == 1,
+		      "hooks (creature decisions): creature_before_chase is told the gap and its reach, cancel keeps the path, "
+		      "a stop under adjacent is clamped and counted");
 
 		// The attack gate: both players adjacent, the hunter's own target the near one.
 		hunter.next_step_time = 0.0;
@@ -409,35 +466,42 @@ namespace hb::server
 			sim.run_attack_gate(hunter, now);
 		};
 
-		// creature_choose_action: a swing at the script's target.
-		sc::probe_config other_mark = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_action));
-		other_mark.retarget_to = far_id;
-		install(other_mark);
+		// creature_before_attack: told the target, the gap and the attack it would use; cancel is no action.
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_attack)));
 		gate();
-		const std::optional<sc::probe_call> action = last(sc::hook_id::creature_choose_action);
-		check(far_player.current_hp < pool_hp && near_player.current_hp == pool_hp && action.has_value() &&
-		          action->seen == near_id,
-		      "hooks (creature decisions): creature_choose_action's target is the one struck");
+		const std::optional<sc::probe_call> planned = last(sc::hook_id::creature_before_attack);
+		const bool swung = near_player.current_hp < pool_hp && far_player.current_hp == pool_hp;
+		sc::probe_config called_off = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_attack));
+		called_off.cancel_to = true;
+		install(called_off);
+		gate();
+		check(swung && planned.has_value() && planned->other == near_id && planned->gap == near_gap &&
+		          planned->reach == near_gap && !planned->critical && near_player.current_hp == pool_hp,
+		      "hooks (creature decisions): creature_before_attack is told its target, the gap and its swing, and "
+		      "cancel holds the swing back");
 
-		// creature_damage_outgoing: the damage set is what lands; a stop is no blow.
-		sc::probe_config blow = probe_on(journal, sc::hook_bit(sc::hook_id::creature_damage_outgoing));
+		// creature_on_attack (a swing): the damage set is what lands; creature_after_attack reports it.
+		sc::probe_config blow =
+			probe_on(journal, mask({sc::hook_id::creature_on_attack, sc::hook_id::creature_after_attack}));
 		blow.amount_to = blow_edit;
 		install(blow);
 		gate();
-		const std::optional<sc::probe_call> outgoing = last(sc::hook_id::creature_damage_outgoing);
+		const std::optional<sc::probe_call> outgoing = last(sc::hook_id::creature_on_attack);
+		const std::optional<sc::probe_call> landed = last(sc::hook_id::creature_after_attack);
 		check(near_player.current_hp == pool_hp - blow_edit && outgoing.has_value() && outgoing->base > 0 &&
-		          outgoing->other == near_id && outgoing->victim == static_cast<std::int64_t>(sc::victim_kind::player),
-		      std::format("hooks (creature decisions): creature_damage_outgoing's damage is the blow (took {})",
+		          outgoing->other == near_id && outgoing->victim == static_cast<std::int64_t>(sc::victim_kind::player) &&
+		          outgoing->cause == static_cast<std::int64_t>(sc::delivery_kind::melee) && landed.has_value() &&
+		          landed->other == near_id && landed->landed == blow_edit && !landed->killed &&
+		          first_index(journal, sc::hook_id::creature_on_attack) <
+		              first_index(journal, sc::hook_id::creature_after_attack),
+		      std::format("hooks (creature decisions): creature_on_attack's damage is the blow (took {}), and "
+		                  "creature_after_attack reports it",
 		                  pool_hp - near_player.current_hp));
-		sc::probe_config no_blow = probe_on(journal, sc::hook_bit(sc::hook_id::creature_damage_outgoing));
-		no_blow.flow = sc::hook_flow::stop;
-		install(no_blow);
-		gate();
-		check(near_player.current_hp == pool_hp, "hooks (creature decisions): a stop on creature_damage_outgoing lands no blow");
 
-		// A cast the script chose, charged what creature_spell_cost leaves it.
-		sc::probe_config caster = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_action) |
-		                                                sc::hook_bit(sc::hook_id::creature_spell_cost));
+		// A spell attack, charged what creature_on_cast leaves it, then creature_after_cast.
+		sc::probe_config caster = probe_on(journal, mask({sc::hook_id::creature_before_attack,
+		                                                  sc::hook_id::creature_on_cast,
+		                                                  sc::hook_id::creature_after_cast}));
 		caster.spell_to = spell->id;
 		caster.amount_to = cost_edit;
 		install(caster);
@@ -445,35 +509,60 @@ namespace hb::server
 		hunter.current_mp = ample_mana;
 		const std::size_t casts_before = sim.m_pending_casts.size();
 		gate();
-		const std::optional<sc::probe_call> cost = last(sc::hook_id::creature_spell_cost);
+		const std::optional<sc::probe_call> cost = last(sc::hook_id::creature_on_cast);
+		const std::optional<sc::probe_call> cast_out = last(sc::hook_id::creature_after_cast);
 		check(hunter.current_mp == ample_mana - cost_edit && cost.has_value() && cost->spell == spell->id &&
 		          cost->base == spell->mana_cost && sim.m_pending_casts.size() == casts_before + 1 &&
-		          near_player.current_hp == pool_hp,
-		      std::format("hooks (creature decisions): a chosen spell is cast instead of a swing, charged the cost "
-		                  "creature_spell_cost left ({} of {})",
+		          near_player.current_hp == pool_hp && cast_out.has_value() && cast_out->spell == spell->id,
+		      std::format("hooks (creature decisions): a spell attack is cast instead of a swing, charged the cost "
+		                  "creature_on_cast left ({} of {}), and creature_after_cast fires",
 		                  ample_mana - hunter.current_mp, spell->mana_cost));
 
-		// creature_cast_refused: an unknown spell, and one it cannot pay; the default swing runs instead.
-		sc::probe_config unknown = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_action) |
-		                                                 sc::hook_bit(sc::hook_id::creature_cast_refused));
+		// Q4: creature_on_attack covers the creature's spell damage too, in the victim's funnel.
+		sc::probe_config spell_blow =
+			probe_on(journal, mask({sc::hook_id::creature_before_attack, sc::hook_id::creature_on_attack}));
+		spell_blow.spell_to = spell->id;
+		spell_blow.amount_to = blow_edit;
+		install(spell_blow);
+		hunter.current_mp = ample_mana;
+		gate();
+		sim.advance_pending_casts(now + casts_landed_seconds);
+		std::size_t spell_hits_on_near = 0;
+		for (const sc::probe_call& call : calls_of(journal, sc::hook_id::creature_on_attack))
+		{
+			const bool by_spell = call.cause == static_cast<std::int64_t>(sc::delivery_kind::spell);
+			if (by_spell && call.other == near_id)
+			{
+				++spell_hits_on_near;
+			}
+		}
+		check(spell_hits_on_near > 0 &&
+		          near_player.current_hp == pool_hp - blow_edit * static_cast<int>(spell_hits_on_near),
+		      std::format("hooks (creature decisions): creature_on_attack fires for the creature's spell damage ({} "
+		                  "hit(s)) and its damage is what lands (took {})",
+		                  spell_hits_on_near, pool_hp - near_player.current_hp));
+
+		// creature_cast_refused: an unknown spell, and one it cannot pay; the first swing runs instead.
+		sc::probe_config unknown =
+			probe_on(journal, mask({sc::hook_id::creature_before_attack, sc::hook_id::creature_cast_refused}));
 		unknown.spell_to = unknown_spell_id(rig.spells);
 		install(unknown);
 		gate();
 		const std::optional<sc::probe_call> refused = last(sc::hook_id::creature_cast_refused);
 		check(refused.has_value() && refused->cause == static_cast<std::int64_t>(sc::cast_refusal::unknown_spell) &&
 		          near_player.current_hp < pool_hp &&
-		          sim.m_scripts.refusals(sc::hook_id::creature_choose_action) == 1,
-		      "hooks (creature decisions): an unknown spell fires creature_cast_refused and the default swing lands");
-		sc::probe_config broke = probe_on(journal, sc::hook_bit(sc::hook_id::creature_choose_action) |
-		                                               sc::hook_bit(sc::hook_id::creature_cast_refused));
+		          sim.m_scripts.refused_answers(sc::hook_id::creature_before_attack) == 1,
+		      "hooks (creature decisions): an unknown spell fires creature_cast_refused and the first swing lands");
+		sc::probe_config broke =
+			probe_on(journal, mask({sc::hook_id::creature_before_attack, sc::hook_id::creature_cast_refused}));
 		broke.spell_to = spell->id;
 		install(broke);
 		hunter.current_mp = 0;
 		gate();
 		const std::optional<sc::probe_call> unpaid = last(sc::hook_id::creature_cast_refused);
-		check(unpaid.has_value() && unpaid->cause == static_cast<std::int64_t>(sc::cast_refusal::unaffordable) &&
+		check(unpaid.has_value() && unpaid->cause == static_cast<std::int64_t>(sc::cast_refusal::not_enough_mana) &&
 		          unpaid->spell == spell->id,
-		      "hooks (creature decisions): a spell it cannot pay is refused as unaffordable");
+		      "hooks (creature decisions): a spell it cannot pay is refused as not_enough_mana");
 		return check.ok();
 	}
 
@@ -487,7 +576,9 @@ namespace hb::server
 		constexpr std::uint32_t victim_guid = creature_guid_base + 39'921;
 		constexpr std::uint32_t second_guid = creature_guid_base + 39'922;
 		constexpr std::uint32_t third_guid = creature_guid_base + 39'923;
-		constexpr std::size_t victim_count = 3; // one creature per kill
+		constexpr std::uint32_t fourth_guid = creature_guid_base + 39'924;
+		constexpr std::uint32_t striker_guid = creature_guid_base + 39'925;
+		constexpr std::size_t creature_count = 5; // one victim per kill, and a striker
 		constexpr std::uint32_t player_id = 3993;
 		constexpr std::int64_t player_character = 39'921;
 		constexpr int pool_hp = 1000;
@@ -497,8 +588,11 @@ namespace hb::server
 		constexpr int small_blow = 10;
 		constexpr int taking_edit = 1;
 		constexpr std::uint64_t credit_edit = 10;
-		constexpr std::int64_t credit_add = 1;
+		constexpr std::uint64_t no_credit = 0;
 		constexpr int ample_mana = 1000;
+		constexpr int far_spawn = 100; // a spawn this far: every striker stands outside its leash
+		constexpr int no_leash = 0;
+		constexpr int striker_gap = 2;
 		constexpr double now = 90.0;
 
 		sc::probe_journal journal;
@@ -515,7 +609,7 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		const game::tile_coord centre = field->centre;
 		sim.m_now_seconds = now;
-		sim.m_npcs.reserve(victim_count); // held by pointer below
+		sim.m_npcs.reserve(creature_count); // held by pointer below
 		sim.m_clients.reserve(1);
 		// A fresh victim on the centre tile (the last one's corpse holds none), hearing whatever is installed.
 		npc* victim = nullptr;
@@ -531,7 +625,7 @@ namespace hb::server
 		player.current_hp = pool_hp;
 		player.stats.level = roomy_level(sim.m_levels);
 		player.experience = 0;
-		// An entity probe on the slime and a global probe, as a scene names them.
+		// An entity probe on the slime and a world probe, as a scene names them.
 		const auto install = [&sim, &journal](std::optional<sc::probe_config> on_creature,
 		                                      std::optional<sc::probe_config> on_world)
 		{
@@ -543,7 +637,7 @@ namespace hb::server
 			}
 			if (on_world.has_value())
 			{
-				registry.add(sc::make_probe(sc::global_event_script_id::probe_first, "probe_world", std::move(*on_world)));
+				registry.add(sc::make_probe(sc::world_script_id::probe_first, "probe_world", std::move(*on_world)));
 			}
 			sim.m_scripts.self_test_replace_registry(std::move(registry));
 			static_cast<void>(sim.m_scripts.relink_creatures(sim.m_npcs));
@@ -561,125 +655,199 @@ namespace hb::server
 		{
 			return sim.apply_health_delta(*victim, -amount, struck_by(player), nullptr, now, damage_delivery::melee);
 		};
+		const auto by_script = [&journal](const std::string& script)
+		{
+			return std::count_if(journal.calls.begin(), journal.calls.end(),
+			                     [&script](const sc::probe_call& call) { return call.script == script; });
+		};
+		const sc::hook_mask both_hits =
+			sc::hook_bit(sc::hook_id::creature_on_hit) | sc::hook_bit(sc::hook_id::player_on_hit);
 
-		// damage_taking on a creature (creature_damage_incoming): the amount set is what lands, and what is shown.
-		sc::probe_config cut = probe_on(journal, sc::hook_bit(sc::hook_id::damage_taking));
+		// creature_on_hit: the damage set is what lands, and what is shown.
+		sc::probe_config cut = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_hit));
 		cut.amount_to = incoming_edit;
 		install(cut, std::nullopt);
 		refresh();
 		const health_outcome cut_blow = strike(blow);
-		const std::vector<sc::probe_call> incoming = calls_of(journal, sc::hook_id::damage_taking);
+		const std::vector<sc::probe_call> incoming = calls_of(journal, sc::hook_id::creature_on_hit);
 		check(cut_blow.damage == incoming_edit && victim->current_hp == pool_hp - incoming_edit && incoming.size() == 1 &&
 		          incoming.front().base == blow && incoming.front().other == player_id &&
 		          incoming.front().subject == victim_guid &&
-		          incoming.front().cause == static_cast<std::int64_t>(sc::damage_kind::melee) &&
-		          incoming.front().victim == static_cast<std::int64_t>(sc::victim_kind::creature),
-		      "hooks (combat): creature_damage_incoming's amount is the damage landed and shown, with its inputs");
+		          incoming.front().cause == static_cast<std::int64_t>(sc::delivery_kind::melee),
+		      "hooks (combat): creature_on_hit's damage is the damage landed and shown, with its inputs");
 
-		// player_damage_dealing before the victim's: the attacker's buff, then the victim sees it as its base.
-		sc::probe_config buff = probe_on(journal, sc::hook_bit(sc::hook_id::player_damage_dealing));
+		// THE SPLIT IDS: creature_on_hit and player_on_hit are two hooks. A creature's script and a world script each
+		// subscribing both hear only their own family's blow, and neither is faulted for subscribing both.
+		install(probe_on(journal, both_hits), probe_on(journal, both_hits));
+		refresh();
+		static_cast<void>(strike(small_blow));
+		const bool creature_heard_own = journal.calls.size() == 1 && journal.calls[0].script == "probe_creature" &&
+		                                journal.calls[0].hook == sc::hook_id::creature_on_hit;
+		journal.calls.clear();
+		player.current_hp = pool_hp;
+		static_cast<void>(
+			sim.apply_health_delta(player, -small_blow, struck_by(*victim), nullptr, now, damage_delivery::melee));
+		const bool world_heard_player = journal.calls.size() == 1 && journal.calls[0].script == "probe_world" &&
+		                                journal.calls[0].hook == sc::hook_id::player_on_hit;
+		const bool none_faulted = !sim.m_scripts.registry().find(sc::entity_script_id::probe_first)->faulted() &&
+		                          !sim.m_scripts.registry().find(sc::world_script_id::probe_first)->faulted();
+		check(creature_heard_own && world_heard_player && none_faulted,
+		      "hooks (combat): creature_on_hit and player_on_hit no longer alias - each script hears its own family's "
+		      "blow, and subscribing both is no fault");
+
+		// player_on_attack before the victim's: the attacker's buff, then the victim sees it as its base.
+		sc::probe_config buff = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_attack));
 		buff.amount_add = dealing_add;
-		install(probe_on(journal, sc::hook_bit(sc::hook_id::damage_taking)), buff);
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_hit)), buff);
 		refresh();
 		const health_outcome buffed = strike(blow);
-		const bool order = journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::player_damage_dealing &&
-		                   journal.calls[1].hook == sc::hook_id::damage_taking &&
+		const bool order = journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::player_on_attack &&
+		                   journal.calls[1].hook == sc::hook_id::creature_on_hit &&
 		                   journal.calls[0].subject == player_id && journal.calls[0].other == victim_guid &&
 		                   journal.calls[1].base == blow + dealing_add;
 		check(buffed.damage == blow + dealing_add && order,
-		      "hooks (combat): player_damage_dealing buffs the blow, and the victim's damage_taking runs after it");
+		      "hooks (combat): player_on_attack buffs the blow, and the victim's creature_on_hit runs after it");
 
-		// creature_hit: retaliate as the script leaves it.
-		sc::probe_config calm = probe_on(journal, sc::hook_bit(sc::hook_id::creature_hit));
+		// creature_after_hit, then creature_before_retaliate: retaliate as the script leaves it.
+		const sc::hook_mask hit_then_turn =
+			sc::hook_bit(sc::hook_id::creature_after_hit) | sc::hook_bit(sc::hook_id::creature_before_retaliate);
+		sc::probe_config calm = probe_on(journal, hit_then_turn);
 		calm.flag_to = false;
 		install(calm, std::nullopt);
 		refresh();
 		victim->is_aggressive = true;
 		static_cast<void>(strike(small_blow));
-		const std::optional<sc::probe_call> hit = calls_of(journal, sc::hook_id::creature_hit).empty()
-		                                              ? std::nullopt
-		                                              : std::optional<sc::probe_call>(journal.calls.back());
-		check(victim->target_id == 0 && hit.has_value() && hit->flag && hit->other == player_id &&
-		          hit->cause == static_cast<std::int64_t>(sc::damage_kind::melee),
-		      "hooks (creature combat): creature_hit fires after the blow lands, and retaliate false holds it back");
-		sc::probe_config provoked = probe_on(journal, sc::hook_bit(sc::hook_id::creature_hit));
+		const std::optional<sc::probe_call> hit = last_of(journal, sc::hook_id::creature_after_hit);
+		const std::optional<sc::probe_call> turn = last_of(journal, sc::hook_id::creature_before_retaliate);
+		check(victim->target_id == 0 && hit.has_value() && turn.has_value() && turn->flag && hit->other == player_id &&
+		          hit->landed == small_blow && !hit->killed && turn->other == player_id &&
+		          first_index(journal, sc::hook_id::creature_after_hit) <
+		              first_index(journal, sc::hook_id::creature_before_retaliate) &&
+		          hit->cause == static_cast<std::int64_t>(sc::delivery_kind::melee),
+		      "hooks (combat): creature_after_hit reports the blow, then creature_before_retaliate's false holds it back");
+		sc::probe_config provoked = probe_on(journal, hit_then_turn);
 		provoked.flag_to = true;
 		install(provoked, std::nullopt);
 		refresh();
 		victim->is_aggressive = false;
 		victim->wander_radius = 0;
 		static_cast<void>(strike(small_blow));
-		check(victim->target_id == player_id, "hooks (combat): retaliate true turns a creature that would not on its attacker");
+		check(victim->target_id == player_id,
+		      "hooks (combat): creature_before_retaliate's true turns a creature that would not on its attacker");
 
-		// The kill: player_killed_creature on the creature's table, then the killer's; experience as they leave it.
-		sc::probe_config credited = probe_on(journal, sc::hook_bit(sc::hook_id::player_killed_creature));
+		// creature_attack_dodged: a creature heading home evades a striker outside its spawn leash.
+		npc striker_row = self_test_creature(striker_guid, field->identity.id, centre.x - striker_gap, centre.y);
+		striker_row.entity.set_faction(game::faction::enemy);
+		npc& striker = sim.add_npc(std::move(striker_row), now);
+		install(probe_on(journal, sc::hook_bit(sc::hook_id::creature_attack_dodged)), std::nullopt);
+		refresh();
+		const int victim_spawn_x = victim->spawn_x;
+		const int victim_leash = victim->leash_radius;
+		victim->leash_pulled = true;
+		victim->spawn_x = centre.x + far_spawn;
+		victim->leash_radius = no_leash;
+		const health_outcome evaded =
+			sim.apply_health_delta(*victim, -small_blow, struck_by(striker), nullptr, now, damage_delivery::melee);
+		victim->leash_pulled = false;
+		victim->spawn_x = victim_spawn_x;
+		victim->leash_radius = victim_leash;
+		victim->evade_logged_ids.clear();
+		const std::optional<sc::probe_call> dodged = last_of(journal, sc::hook_id::creature_attack_dodged);
+		check(evaded.damage == 0 && victim->current_hp == pool_hp && dodged.has_value() &&
+		          dodged->subject == striker_guid && dodged->other == victim_guid,
+		      "hooks (combat): creature_attack_dodged tells the striker its victim evaded");
+
+		// THE KILL: creature_on_death on the creature's table (its experience as it leaves it), then player_after_kill
+		// for the killer, after the grant. The creature's script, subscribing player_after_kill too, never hears it.
+		sc::probe_config credited = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_death) |
+		                                                  sc::hook_bit(sc::hook_id::player_after_kill));
 		credited.amount_to = static_cast<std::int64_t>(credit_edit);
-		sc::probe_config extra = probe_on(journal, sc::hook_bit(sc::hook_id::player_killed_creature));
-		extra.amount_add = credit_add;
-		install(credited, extra);
+		install(credited, probe_on(journal, sc::hook_bit(sc::hook_id::player_after_kill)));
 		refresh();
 		const std::uint64_t experience_before = player.experience;
 		const std::uint64_t award = sim.creature_experience_award(*victim, *rig.creatures.template_of(slime_id));
 		static_cast<void>(strike(pool_hp));
-		const std::vector<sc::probe_call> credits = calls_of(journal, sc::hook_id::player_killed_creature);
-		check(victim->dead && credits.size() == 2 && credits[0].script == "probe_creature" &&
-		          credits[1].script == "probe_world" && credits[1].seen == credit_edit &&
-		          credits[0].base == static_cast<std::int64_t>(award) && credits[0].subject == player_id &&
-		          credits[0].other == victim_guid && credits[0].kind == slime_id &&
-		          player.experience == experience_before + credit_edit + static_cast<std::uint64_t>(credit_add),
-		      std::format("hooks (combat): the kill credit runs the creature's table, then the killer's, and grants "
-		                  "what they leave (gained {})",
+		const std::vector<sc::probe_call> deaths_on = calls_of(journal, sc::hook_id::creature_on_death);
+		const std::vector<sc::probe_call> kills = calls_of(journal, sc::hook_id::player_after_kill);
+		check(victim->dead && deaths_on.size() == 1 && kills.size() == 1 && kills.front().script == "probe_world" &&
+		          deaths_on.front().base == static_cast<std::int64_t>(award) &&
+		          deaths_on.front().other == player_id && deaths_on.front().subject == victim_guid &&
+		          kills.front().subject == player_id && kills.front().other == victim_guid &&
+		          kills.front().kind == slime_id &&
+		          first_index(journal, sc::hook_id::creature_on_death) <
+		              first_index(journal, sc::hook_id::player_after_kill) &&
+		          player.experience == experience_before + credit_edit,
+		      std::format("hooks (combat): creature_on_death sets the kill's experience (gained {}), then the killer's "
+		                  "player_after_kill; the creature's own script never hears a player hook",
 		                  player.experience - experience_before));
-		sc::probe_config no_credit = probe_on(journal, sc::hook_bit(sc::hook_id::player_killed_creature));
-		no_credit.flow = sc::hook_flow::stop;
+		sc::probe_config none_credited = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_death));
+		none_credited.amount_to = static_cast<std::int64_t>(no_credit);
 		fresh(second_guid);
-		install(no_credit, extra);
+		install(none_credited, probe_on(journal, sc::hook_bit(sc::hook_id::player_after_kill)));
 		refresh();
 		const std::uint64_t experience_held = player.experience;
 		static_cast<void>(strike(pool_hp));
-		check(player.experience == experience_held && calls_of(journal, sc::hook_id::player_killed_creature).size() == 1,
-		      "hooks (combat): a stop at the creature's table grants nothing and the killer's never hears it");
+		check(player.experience == experience_held && calls_of(journal, sc::hook_id::player_after_kill).size() == 1,
+		      "hooks (combat): creature_on_death at 0 grants nothing, and player_after_kill is still heard");
 
-		// creature_death: a death spell casts on its own tile, under the rule it names.
-		sc::probe_config blast = probe_on(journal, sc::hook_bit(sc::hook_id::creature_death));
-		blast.spell_to = spell->id;
-		blast.rule_to = sc::cast_target_rule::everyone;
+		// END_CHAIN changes nothing in the game: an end_chain on creature_on_death with no edit grants the whole award,
+		// and the world's player_after_kill (another table) is still heard.
+		sc::probe_config ended = probe_on(journal, sc::hook_bit(sc::hook_id::creature_on_death));
+		ended.flow = sc::hook_flow::end_chain;
 		fresh(third_guid);
+		install(ended, probe_on(journal, sc::hook_bit(sc::hook_id::player_after_kill)));
+		refresh();
+		const std::uint64_t experience_ended = player.experience;
+		const std::uint64_t ended_award = sim.creature_experience_award(*victim, *rig.creatures.template_of(slime_id));
+		static_cast<void>(strike(pool_hp));
+		check(player.experience == experience_ended + ended_award &&
+		          calls_of(journal, sc::hook_id::player_after_kill).size() == 1,
+		      std::format("hooks (combat): an end_chain on creature_on_death leaves the award whole ({} of {}) and the "
+		                  "killer's hook still runs",
+		                  player.experience - experience_ended, ended_award));
+
+		// creature_before_death: a death spell casts on its own tile, hitting everyone; after_hit on the killing blow
+		// says killed, and before_retaliate is not asked.
+		sc::probe_config blast = probe_on(journal, sc::hook_bit(sc::hook_id::creature_before_death) | hit_then_turn);
+		blast.spell_to = spell->id;
+		blast.rule_to = sc::spell_hits::everyone;
+		fresh(fourth_guid);
 		install(blast, std::nullopt);
 		refresh();
 		victim->max_mp = ample_mana;
 		victim->current_mp = ample_mana;
 		const std::size_t casts_before = sim.m_pending_casts.size();
 		static_cast<void>(strike(pool_hp));
-		const std::optional<sc::probe_call> died = calls_of(journal, sc::hook_id::creature_death).empty()
-		                                               ? std::nullopt
-		                                               : std::optional<sc::probe_call>(journal.calls.back());
+		const std::optional<sc::probe_call> died = last_of(journal, sc::hook_id::creature_before_death);
+		const std::optional<sc::probe_call> last_hit = last_of(journal, sc::hook_id::creature_after_hit);
 		const bool blasted = sim.m_pending_casts.size() == casts_before + 1 &&
-		                     sim.m_pending_casts.back().caster_id == third_guid &&
+		                     sim.m_pending_casts.back().caster_id == fourth_guid &&
 		                     sim.m_pending_casts.back().target_rule == cast_target_rule::everyone;
 		check(died.has_value() && died->other == player_id && blasted && victim->dead &&
-		          victim->current_mp == ample_mana - spell->mana_cost,
-		      "hooks (combat): creature_death fires before it is marked dead and its death spell casts as everyone");
+		          victim->current_mp == ample_mana - spell->mana_cost && last_hit.has_value() && last_hit->killed &&
+		          calls_of(journal, sc::hook_id::creature_before_retaliate).empty(),
+		      "hooks (combat): creature_before_death's spell casts as everyone; the killing blow's after_hit says killed "
+		      "and nothing asks it to retaliate");
 
-		// player_damage_taking on the player, then player_died before kill_player.
-		sc::probe_config shield = probe_on(journal, sc::hook_bit(sc::hook_id::damage_taking));
+		// player_on_hit on the player, then player_before_death before kill_player.
+		sc::probe_config shield = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_hit));
 		shield.amount_to = taking_edit;
 		install(std::nullopt, shield);
 		player.current_hp = pool_hp;
 		const health_outcome shielded =
 			sim.apply_health_delta(player, -small_blow, struck_by(*victim), nullptr, now, damage_delivery::melee);
-		const std::vector<sc::probe_call> taken = calls_of(journal, sc::hook_id::damage_taking);
+		const std::vector<sc::probe_call> taken = calls_of(journal, sc::hook_id::player_on_hit);
 		check(shielded.damage == taking_edit && player.current_hp == pool_hp - taking_edit && taken.size() == 1 &&
-		          taken.front().subject == player_id && taken.front().other == third_guid &&
-		          taken.front().victim == static_cast<std::int64_t>(sc::victim_kind::player),
-		      "hooks (combat): player_damage_taking's amount is what the player loses");
-		install(std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::player_died)));
+		          taken.front().subject == player_id && taken.front().other == fourth_guid &&
+		          by_script("probe_world") == 1,
+		      "hooks (combat): player_on_hit's damage is what the player loses");
+		install(std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::player_before_death)));
 		static_cast<void>(
 			sim.apply_health_delta(player, -pool_hp, struck_by(*victim), nullptr, now, damage_delivery::melee));
-		const std::vector<sc::probe_call> deaths = calls_of(journal, sc::hook_id::player_died);
+		const std::vector<sc::probe_call> deaths = calls_of(journal, sc::hook_id::player_before_death);
 		check(player.dead && deaths.size() == 1 && deaths.front().subject == player_id &&
-		          deaths.front().other == third_guid,
-		      "hooks (combat): player_died fires once before kill_player with its killer");
+		          deaths.front().other == fourth_guid,
+		      "hooks (combat): player_before_death fires once before kill_player with its killer");
 		return check.ok();
 	}
 
@@ -705,7 +873,7 @@ namespace hb::server
 		constexpr int pool = 1000;
 		constexpr int wounded = 500;
 		constexpr std::uint64_t small_grant = 2;
-		constexpr std::int64_t global_add = 1;
+		constexpr std::int64_t world_add = 1;
 		constexpr std::int64_t map_add = 10;
 		constexpr std::int64_t item_add = 100;
 		constexpr std::int64_t gold_paid = 100;
@@ -788,14 +956,14 @@ namespace hb::server
 			item.current_durability = item.max_durability;
 			player.inventory.push_back(item);
 		};
-		// A global, a map and an item probe as a scene names them; every held item's instance built again.
+		// A world, a map and an item probe as a scene names them; every held item's instance built again.
 		const auto install = [&](std::optional<sc::probe_config> on_world, std::optional<sc::probe_config> on_map,
 		                         std::optional<sc::probe_config> on_item, int item_id)
 		{
 			sc::script_registry registry;
 			if (on_world.has_value())
 			{
-				registry.add(sc::make_probe(sc::global_event_script_id::probe_first, "probe_world", std::move(*on_world)));
+				registry.add(sc::make_probe(sc::world_script_id::probe_first, "probe_world", std::move(*on_world)));
 			}
 			if (on_map.has_value())
 			{
@@ -821,56 +989,64 @@ namespace hb::server
 			return made;
 		};
 
-		// player_experience_gaining through grant_experience: global, then map, then worn item, each edit carried.
+		// player_on_gain_experience through grant_experience: world, then map, then worn item, each edit carried.
 		hold(armor_guid, armor_id, 1, true);
-		const sc::hook_id gaining = sc::hook_id::player_experience_gaining;
-		install(with_add(gaining, global_add), with_add(gaining, map_add), with_add(gaining, item_add), armor_id);
+		const sc::hook_id gaining = sc::hook_id::player_on_gain_experience;
+		install(with_add(gaining, world_add), with_add(gaining, map_add), with_add(gaining, item_add), armor_id);
 		const std::uint64_t before = player.experience;
 		const int level_before = player.stats.level;
 		sim.grant_experience(player, small_grant, experience_source::other);
 		const std::vector<sc::probe_call> gains = calls_of(journal, gaining);
 		check(gains.size() == 3 && gains[0].script == "probe_world" && gains[1].script == "probe_map" &&
 		          gains[2].script == "probe_item" && gains[0].seen == small_grant &&
-		          gains[2].seen == small_grant + global_add + map_add && gains[0].subject == player_id &&
+		          gains[2].seen == small_grant + world_add + map_add && gains[0].subject == player_id &&
 		          gains[0].cause == static_cast<std::int64_t>(sc::experience_from::other) &&
-		          player.experience == before + small_grant + global_add + map_add + item_add &&
+		          player.experience == before + small_grant + world_add + map_add + item_add &&
 		          player.stats.level == level_before,
-		      std::format("hooks (player): player_experience_gaining runs global, map, worn item and grants their sum "
+		      std::format("hooks (player): player_on_gain_experience runs world, map, worn item and grants their sum "
 		                  "(gained {} at level {})",
 		                  player.experience - before, player.stats.level));
-		sc::probe_config halt = with_add(gaining, 0);
-		halt.flow = sc::hook_flow::stop;
+		// end_chain at the map skips only the worn item: the grant stands as the map left it.
+		sc::probe_config halt = with_add(gaining, map_add);
+		halt.flow = sc::hook_flow::end_chain;
 		install(std::nullopt, halt, with_add(gaining, item_add), armor_id);
 		const std::uint64_t held = player.experience;
 		sim.grant_experience(player, small_grant, experience_source::other);
-		check(player.experience == held && calls_of(journal, gaining).size() == 1,
-		      "hooks (player): a stop at the map grants nothing and the worn item never hears it");
+		check(player.experience == held + small_grant + map_add && calls_of(journal, gaining).size() == 1,
+		      "hooks (player): an end_chain at the map skips the worn item and grants what the map left");
+		// Cut to 0, nothing is granted.
+		sc::probe_config nothing_granted = with_add(gaining, 0);
+		nothing_granted.amount_to = 0;
+		install(nothing_granted, std::nullopt, std::nullopt, 0);
+		const std::uint64_t unchanged = player.experience;
+		sim.grant_experience(player, small_grant, experience_source::other);
+		check(player.experience == unchanged, "hooks (player): player_on_gain_experience cut to 0 grants nothing");
 
-		// player_gold_gaining through grant_gold: raised, and refused.
-		install(with_add(sc::hook_id::player_gold_gaining, gold_add), std::nullopt, std::nullopt, 0);
+		// player_on_gain_gold through grant_gold: raised, and refused.
+		install(with_add(sc::hook_id::player_on_gain_gold, gold_add), std::nullopt, std::nullopt, 0);
 		write_unit gold_unit = atomic_unit(unit_shop_sell);
 		const std::int64_t raised = sim.grant_gold(player, gold_paid, gold_source::sale, gold_unit);
-		const std::vector<sc::probe_call> golds = calls_of(journal, sc::hook_id::player_gold_gaining);
+		const std::vector<sc::probe_call> golds = calls_of(journal, sc::hook_id::player_on_gain_gold);
 		check(raised == gold_paid + gold_add && golds.size() == 1 && golds.front().base == gold_paid &&
 		          golds.front().cause == static_cast<std::int64_t>(sc::gold_from::sale),
-		      "hooks (player): player_gold_gaining's amount is what grant_gold grants");
-		sc::probe_config no_gold = probe_on(journal, sc::hook_bit(sc::hook_id::player_gold_gaining));
-		no_gold.flow = sc::hook_flow::stop;
+		      "hooks (player): player_on_gain_gold's gold is what grant_gold grants");
+		sc::probe_config no_gold = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_gain_gold));
+		no_gold.amount_to = 0;
 		install(no_gold, std::nullopt, std::nullopt, 0);
 		write_unit refused_unit = atomic_unit(unit_shop_sell);
 		check(sim.grant_gold(player, gold_paid, gold_source::pickup, refused_unit) == 0,
-		      "hooks (player): a stop on player_gold_gaining refuses the gold");
+		      "hooks (player): player_on_gain_gold cut to 0 refuses the gold");
 		// A raise past what the purse holds is refused and counted: the asked amount stands.
-		sc::probe_config greedy = probe_on(journal, sc::hook_bit(sc::hook_id::player_gold_gaining));
+		sc::probe_config greedy = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_gain_gold));
 		greedy.amount_to = static_cast<std::int64_t>(unlimited_stack_cap) + 1;
 		install(greedy, std::nullopt, std::nullopt, 0);
 		write_unit capped_unit = atomic_unit(unit_shop_sell);
 		const std::int64_t capped = sim.grant_gold(player, gold_paid, gold_source::sale, capped_unit);
-		check(capped == gold_paid && sim.m_scripts.refusals(sc::hook_id::player_gold_gaining) == 1,
+		check(capped == gold_paid && sim.m_scripts.refused_answers(sc::hook_id::player_on_gain_gold) == 1,
 		      std::format("hooks (player): a gold raise past the purse is refused and counted (granted {})", capped));
 
-		// player_spell_cost at the arm: the cost it leaves is what the cast will charge.
-		sc::probe_config free_cast = probe_on(journal, sc::hook_bit(sc::hook_id::player_spell_cost));
+		// player_on_cast at the arm: the cost it leaves is what the cast will charge.
+		sc::probe_config free_cast = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_cast));
 		free_cast.amount_to = cost_edit;
 		install(free_cast, std::nullopt, std::nullopt, 0);
 		player.inventory.clear(); // free hands
@@ -883,127 +1059,136 @@ namespace hb::server
 		net::spell_arm_request arm;
 		arm.spell_id = static_cast<std::uint16_t>(spell->id);
 		sim.handle_spell_arm(player, arm, now);
-		const std::vector<sc::probe_call> costs = calls_of(journal, sc::hook_id::player_spell_cost);
+		const std::vector<sc::probe_call> costs = calls_of(journal, sc::hook_id::player_on_cast);
 		check(player.cast_armed && player.cast_mana_cost == cost_edit && costs.size() == 1 &&
 		          costs.front().spell == spell->id && costs.front().base == sim.cast_mana_cost(player, *spell),
-		      "hooks (player): player_spell_cost fires once at the arm and its cost is the one stored");
+		      "hooks (player): player_on_cast fires once at the arm and its cost is the one stored");
 		sim.handle_spell_cancel(player, net::spell_cancel_request{}, now);
 
-		// player_regen at the gain.
-		sc::probe_config trickle = probe_on(journal, sc::hook_bit(sc::hook_id::player_regen));
+		// player_on_regen at the gain.
+		sc::probe_config trickle = probe_on(journal, sc::hook_bit(sc::hook_id::player_on_regen));
 		trickle.amount_to = regen_edit;
 		install(trickle, std::nullopt, std::nullopt, 0);
 		player.current_mp = 0;
 		player.last_mp_regen_seconds = 0.0;
 		static_cast<void>(sim.regen_pool(player, game::stat_pool::mp, now)); // seeds the clock
 		const bool gained = sim.regen_pool(player, game::stat_pool::mp, now + regen_wait);
-		const std::vector<sc::probe_call> regens = calls_of(journal, sc::hook_id::player_regen);
+		const std::vector<sc::probe_call> regens = calls_of(journal, sc::hook_id::player_on_regen);
 		check(sim.m_combat.regen_mp.interval_max_ms <= 0 ||
 		          (gained && player.current_mp == regen_edit && regens.size() == 1 &&
 		           regens.front().cause == static_cast<std::int64_t>(sc::pool_kind::mp) && regens.front().base > 0),
-		      std::format("hooks (player): player_regen's amount is the gain (mp {})", player.current_mp));
+		      std::format("hooks (player): player_on_regen's amount is the gain (mp {})", player.current_mp));
 
 		// THE ITEM HOOKS, on the instance's own table.
 		player.inventory.clear();
 		hold(armor_guid, armor_id, 1, false);
 		hold(potion_guid, potion_id, 1, false);
-		// item_equipping: a stop refuses the equip.
-		sc::probe_config refuse = probe_on(journal, sc::hook_bit(sc::hook_id::item_equipping));
-		refuse.flow = sc::hook_flow::stop;
+		// item_before_equip: cancel refuses the equip.
+		sc::probe_config refuse = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_equip));
+		refuse.cancel_to = true;
 		install(std::nullopt, std::nullopt, refuse, armor_id);
 		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
-		const std::vector<sc::probe_call> equips = calls_of(journal, sc::hook_id::item_equipping);
+		const std::vector<sc::probe_call> equips = calls_of(journal, sc::hook_id::item_before_equip);
 		check(sim.find_inventory_item(player, armor_guid)->location == location_inventory && equips.size() == 1 &&
 		          equips.front().subject == armor_guid && equips.front().kind == armor_id,
-		      "hooks (items): item_equipping fires on the item and a stop refuses the equip");
-		// item_unequipped through the funnel, with its reason.
-		install(std::nullopt, std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::item_unequipped)), armor_id);
+		      "hooks (items): item_before_equip fires on the item and its cancel refuses the equip");
+		// An end_chain with no cancel refuses nothing: the equip goes.
+		sc::probe_config ended = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_equip));
+		ended.flow = sc::hook_flow::end_chain;
+		install(std::nullopt, std::nullopt, ended, armor_id);
+		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
+		check(sim.find_inventory_item(player, armor_guid)->location == location_equipped,
+		      "hooks (items): an end_chain on item_before_equip changes nothing: the equip goes");
+		sim.handle_unequip(player, net::unequip_request{.guid = armor_guid});
+		// item_after_unequip through the funnel, with its reason.
+		install(std::nullopt, std::nullopt, probe_on(journal, sc::hook_bit(sc::hook_id::item_after_unequip)), armor_id);
 		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
 		sim.handle_unequip(player, net::unequip_request{.guid = armor_guid});
-		const std::vector<sc::probe_call> offs = calls_of(journal, sc::hook_id::item_unequipped);
-		check(offs.size() == 1 && offs.front().cause == static_cast<std::int64_t>(sc::unequip_reason::requested),
-		      "hooks (items): item_unequipped fires through the one unequip funnel with its reason");
-		// item_durability_loss: the wear set is what wears; a stop wears nothing.
-		sc::probe_config light = probe_on(journal, sc::hook_bit(sc::hook_id::item_durability_loss));
+		const std::vector<sc::probe_call> offs = calls_of(journal, sc::hook_id::item_after_unequip);
+		check(offs.size() == 1 && offs.front().cause == static_cast<std::int64_t>(sc::unequip_reason::taken_off),
+		      "hooks (items): item_after_unequip fires through the one unequip funnel with its reason");
+		// item_on_lose_durability: the wear set is what wears; 0 wears nothing.
+		sc::probe_config light = probe_on(journal, sc::hook_bit(sc::hook_id::item_on_lose_durability));
 		light.amount_to = wear_edit;
 		install(std::nullopt, std::nullopt, light, armor_id);
 		sim.handle_equip(player, net::equip_request{.guid = armor_guid});
 		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), wear);
-		const std::vector<sc::probe_call> wears = calls_of(journal, sc::hook_id::item_durability_loss);
+		const std::vector<sc::probe_call> wears = calls_of(journal, sc::hook_id::item_on_lose_durability);
 		check(sim.find_inventory_item(player, armor_guid)->current_durability == armor_durability - wear_edit &&
 		          wears.size() == 1 && wears.front().base == wear,
-		      "hooks (items): item_durability_loss's amount is the wear");
-		sc::probe_config tough = probe_on(journal, sc::hook_bit(sc::hook_id::item_durability_loss));
-		tough.flow = sc::hook_flow::stop;
+		      "hooks (items): item_on_lose_durability's wear is what wears");
+		sc::probe_config tough = probe_on(journal, sc::hook_bit(sc::hook_id::item_on_lose_durability));
+		tough.amount_to = 0;
 		install(std::nullopt, std::nullopt, tough, armor_id);
 		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), wear);
 		check(sim.find_inventory_item(player, armor_guid)->current_durability == armor_durability - wear_edit,
-		      "hooks (items): a stop on item_durability_loss wears nothing");
+		      "hooks (items): item_on_lose_durability at 0 wears nothing");
 		// item_broken as it reaches 0, before it is taken off as broken.
 		install(std::nullopt, std::nullopt,
-		        probe_on(journal, sc::hook_bit(sc::hook_id::item_broken) | sc::hook_bit(sc::hook_id::item_unequipped)),
+		        probe_on(journal, sc::hook_bit(sc::hook_id::item_after_break) | sc::hook_bit(sc::hook_id::item_after_unequip)),
 		        armor_id);
 		sim.wear_item(player, *sim.find_inventory_item(player, armor_guid), armor_durability);
-		check(journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::item_broken &&
-		          journal.calls[1].hook == sc::hook_id::item_unequipped &&
+		check(journal.calls.size() == 2 && journal.calls[0].hook == sc::hook_id::item_after_break &&
+		          journal.calls[1].hook == sc::hook_id::item_after_unequip &&
 		          journal.calls[1].cause == static_cast<std::int64_t>(sc::unequip_reason::broken),
-		      "hooks (items): item_broken fires as it reaches 0, then it is unequipped as broken");
-		// item_use: consume false keeps the potion; a stop skips the heal but it is still spent.
-		sc::probe_config keep = probe_on(journal, sc::hook_bit(sc::hook_id::item_use));
+		      "hooks (items): item_after_break fires as it reaches 0, then it is unequipped as broken");
+		// item_before_use: use_up false keeps the potion; apply_effect false skips the heal but it is still spent.
+		sc::probe_config keep = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_use));
 		keep.flag_to = false;
 		keep.amount_to = 0; // no cooldown
 		install(std::nullopt, std::nullopt, keep, potion_id);
 		player.max_hp = pool;
 		player.current_hp = wounded;
 		sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
-		const std::vector<sc::probe_call> uses = calls_of(journal, sc::hook_id::item_use);
+		const std::vector<sc::probe_call> uses = calls_of(journal, sc::hook_id::item_before_use);
 		const bool kept = sim.find_inventory_item(player, potion_guid) != player.inventory.end();
 		check(player.current_hp == wounded + heal_points && kept && uses.size() == 1 && uses.front().flag &&
 		          uses.front().subject == potion_guid && uses.front().kind == potion_id,
-		      std::format("hooks (items): item_use fires before the effect, and consume false keeps the potion (hp {} "
+		      std::format("hooks (items): item_before_use fires before the effect, and use_up false keeps the potion (hp {} "
 		                  "from {}, kept {}, {} calls)",
 		                  player.current_hp, wounded, kept, uses.size()));
-		sc::probe_config skip = probe_on(journal, sc::hook_bit(sc::hook_id::item_use));
-		skip.flow = sc::hook_flow::stop;
+		sc::probe_config skip = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_use));
+		skip.apply_effect_to = false;
 		skip.amount_to = 0;
 		install(std::nullopt, std::nullopt, skip, potion_id);
 		player.current_hp = wounded;
 		sim.handle_use_item(player, net::use_item_request{.guid = potion_guid}, now);
-		check(kept && calls_of(journal, sc::hook_id::item_use).size() == 1 && player.current_hp == wounded &&
+		check(kept && calls_of(journal, sc::hook_id::item_before_use).size() == 1 && player.current_hp == wounded &&
 		          sim.find_inventory_item(player, potion_guid) == player.inventory.end(),
-		      "hooks (items): a stop on item_use skips the effect, and the potion is spent as consume stood");
+		      "hooks (items): apply_effect false skips the effect, and the potion is spent as use_up stood");
 
-		// THE MAP HOOKS: global, then the map's, with the player, the map and the reason.
+		// THE MAP HOOKS: world, then the map's, with the player, the map and the reason.
 		const sc::hook_mask map_hooks =
-			sc::hook_bit(sc::hook_id::map_player_entered) | sc::hook_bit(sc::hook_id::map_player_left);
+			sc::hook_bit(sc::hook_id::map_after_player_enter) | sc::hook_bit(sc::hook_id::map_after_player_leave);
 		install(probe_on(journal, map_hooks), probe_on(journal, map_hooks), std::nullopt, 0);
 		sim.on_map_entered(player, map_change_reason::warp);
 		sim.on_map_left(player, map_change_reason::logout);
 		const bool entered = journal.calls.size() == 4 && journal.calls[0].script == "probe_world" &&
 		                     journal.calls[1].script == "probe_map" &&
-		                     journal.calls[0].hook == sc::hook_id::map_player_entered &&
+		                     journal.calls[0].hook == sc::hook_id::map_after_player_enter &&
 		                     journal.calls[0].other == map_id && journal.calls[0].subject == player_id &&
-		                     journal.calls[0].cause == static_cast<std::int64_t>(sc::map_change::warp);
-		const bool left = journal.calls.size() == 4 && journal.calls[2].hook == sc::hook_id::map_player_left &&
+		                     journal.calls[0].cause == static_cast<std::int64_t>(sc::map_change_reason::warp);
+		const bool left = journal.calls.size() == 4 && journal.calls[2].hook == sc::hook_id::map_after_player_leave &&
 		                  journal.calls[3].script == "probe_map" &&
-		                  journal.calls[2].cause == static_cast<std::int64_t>(sc::map_change::logout);
+		                  journal.calls[2].cause == static_cast<std::int64_t>(sc::map_change_reason::logout);
 		check(entered && left,
-		      "hooks (maps): map_player_entered and map_player_left run global then the map's, with the reason");
+		      "hooks (maps): map_after_player_enter and map_after_player_leave run world then the map's, with the "
+		      "reason");
 
 		// THE GLOBAL HOOKS: boot done, shutdown, and the tick once a second.
-		const sc::hook_mask global_hooks = sc::hook_bit(sc::hook_id::global_boot_done) |
-		                                   sc::hook_bit(sc::hook_id::global_shutdown) |
-		                                   sc::hook_bit(sc::hook_id::global_tick);
-		install(probe_on(journal, global_hooks), std::nullopt, std::nullopt, 0);
+		const sc::hook_mask world_hooks = sc::hook_bit(sc::hook_id::world_after_boot) |
+		                                   sc::hook_bit(sc::hook_id::world_before_shutdown) |
+		                                   sc::hook_bit(sc::hook_id::world_every_second);
+		install(probe_on(journal, world_hooks), std::nullopt, std::nullopt, 0);
 		sim.on_boot_done(now);
-		sim.m_last_global_tick_seconds = now;
-		sim.step_global_tick(now + global_tick_interval_seconds);
-		sim.step_global_tick(now + global_tick_interval_seconds); // not a second later: no tick
+		sim.m_last_world_second_seconds = now;
+		sim.step_world_second(now + world_second_interval_seconds);
+		sim.step_world_second(now + world_second_interval_seconds); // not a second later: no tick
 		sim.on_shutdown();
-		check(calls_of(journal, sc::hook_id::global_boot_done).size() == 1 &&
-		          calls_of(journal, sc::hook_id::global_tick).size() == 1 &&
-		          calls_of(journal, sc::hook_id::global_shutdown).size() == 1,
-		      "hooks (global): global_boot_done, global_shutdown and global_tick (once a second) fire");
+		check(calls_of(journal, sc::hook_id::world_after_boot).size() == 1 &&
+		          calls_of(journal, sc::hook_id::world_every_second).size() == 1 &&
+		          calls_of(journal, sc::hook_id::world_before_shutdown).size() == 1,
+		      "hooks (world): world_after_boot, world_before_shutdown and world_every_second (once a second) fire");
 		return check.ok();
 	}
 
@@ -1064,14 +1249,14 @@ namespace hb::server
 			item_id = std::min(item_id, id);
 		}
 
-		// 1. AN INERT SUBSCRIBER CHANGES NOTHING: a probe on every hook, editing nothing and proceeding, against a
+		// 1. AN INERT SUBSCRIBER CHANGES NOTHING: a probe on every hook, editing nothing and continuing, against a
 		// creature and a player with no script, on the same seeds.
 		sc::probe_config inert = probe_on(journal, sc::every_hook);
 		inert.creature_ids = {slime_id};
 		inert.map_ids = {map_id};
 		sc::script_registry registry;
 		registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_inert_creature", inert));
-		registry.add(sc::make_probe(sc::global_event_script_id::probe_first, "probe_inert_world", inert));
+		registry.add(sc::make_probe(sc::world_script_id::probe_first, "probe_inert_world", inert));
 		registry.add(sc::make_probe(sc::map_script_id::probe_first, "probe_inert_map", inert));
 		sim.m_scripts.self_test_replace_registry(std::move(registry));
 		npc& inert_creature =
@@ -1146,7 +1331,7 @@ namespace hb::server
 		                  unheard.gold));
 
 		// 2. A RELINK THAT DROPS A SCRIPT CLEARS ITS SUBTITLE LINE.
-		sc::probe_config lined = probe_on(journal, sc::hook_bit(sc::hook_id::creature_spawned));
+		sc::probe_config lined = probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn));
 		lined.creature_ids = {slime_id};
 		lined.subtitle_key = std::string(subtitle);
 		sc::script_registry titled;
@@ -1164,7 +1349,7 @@ namespace hb::server
 		      "hooks (gaps): a relink that drops a creature's script clears that script's subtitle line");
 
 		// 3. AN ITEMS RELOAD RELINKS ITEM SCRIPTS: a held item gains its table, and loses it with its script.
-		sc::probe_config item_probe = probe_on(journal, sc::hook_bit(sc::hook_id::item_use));
+		sc::probe_config item_probe = probe_on(journal, sc::hook_bit(sc::hook_id::item_before_use));
 		item_probe.item_ids = {item_id};
 		sc::script_registry items_registry;
 		items_registry.add(sc::make_probe(sc::item_script_id::probe_first, "probe_held", std::move(item_probe)));
@@ -1185,20 +1370,20 @@ namespace hb::server
 
 		// 4. A SPELL A SCRIPT NAMES IS CHECKED AT BOOT: a wrong name or a missing id faults that script alone.
 		sc::script_registry spells_registry;
-		sc::probe_config named_right = probe_on(journal, sc::hook_bit(sc::hook_id::creature_spawned));
+		sc::probe_config named_right = probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn));
 		named_right.references = {sc::spell_ref{.id = any_spell->id, .internal_name = any_spell->spell_name}};
-		spells_registry.add(sc::make_probe(sc::global_event_script_id::probe_first, "probe_spell_right", named_right));
-		sc::probe_config misnamed = probe_on(journal, sc::hook_bit(sc::hook_id::creature_spawned));
+		spells_registry.add(sc::make_probe(sc::world_script_id::probe_first, "probe_spell_right", named_right));
+		sc::probe_config misnamed = probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn));
 		misnamed.references = {sc::spell_ref{.id = any_spell->id, .internal_name = "not_this_spell"}};
-		spells_registry.add(sc::make_probe(sc::global_event_script_id::probe_second, "probe_spell_misnamed", misnamed));
-		sc::probe_config missing = probe_on(journal, sc::hook_bit(sc::hook_id::creature_spawned));
+		spells_registry.add(sc::make_probe(sc::world_script_id::probe_second, "probe_spell_misnamed", misnamed));
+		sc::probe_config missing = probe_on(journal, sc::hook_bit(sc::hook_id::creature_after_spawn));
 		missing.creature_ids = {slime_id};
 		missing.references = {sc::spell_ref{.id = unknown_spell_id(rig.spells), .internal_name = "gone"}};
 		spells_registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_spell_missing", missing));
 		sim.m_scripts.self_test_replace_registry(std::move(spells_registry));
 		const sc::script_registry& linked = sim.m_scripts.registry();
-		check(!linked.find(sc::global_event_script_id::probe_first)->faulted() &&
-		          linked.find(sc::global_event_script_id::probe_second)->faulted() &&
+		check(!linked.find(sc::world_script_id::probe_first)->faulted() &&
+		          linked.find(sc::world_script_id::probe_second)->faulted() &&
 		          linked.find(sc::entity_script_id::probe_first)->faulted(),
 		      "hooks (gaps): a spell a script names is checked at link - a wrong name or a missing id faults it");
 		return check.ok();

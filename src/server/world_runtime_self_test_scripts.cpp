@@ -27,13 +27,15 @@
 namespace hb::server
 {
 
-	world_runtime::self_test_target_fire world_runtime::self_test_fire_choose_target(const npc& creature,
+	world_runtime::self_test_target_fire world_runtime::self_test_fire_before_engage(const npc& creature,
 	                                                                                 std::uint32_t start)
 	{
 		const scripts::creature_view view(creature, m_creatures.template_of(creature.creature_id));
 		const scripts::hook_context context(m_script_bridge, m_now_seconds, view);
 		std::uint32_t target_id = start;
-		scripts::creature_choose_target hook{.context = context, .current_target_id = start, .target_id = target_id};
+		bool cancel = false;
+		scripts::hook_creature_before_engage hook{
+			.context = context, .current_target_id = start, .target_id = target_id, .cancel = cancel};
 		const scripts::hook_flow flow = m_scripts.fire_creature(creature, hook);
 		return {.flow = flow, .target_id = target_id};
 	}
@@ -57,7 +59,7 @@ namespace hb::server
 		constexpr std::uint32_t behavior_target = 33;
 		constexpr std::uint32_t stop_target = 44;
 		constexpr std::uint32_t after_throw_target = 55;
-		constexpr std::uint64_t global_bonus = 1;
+		constexpr std::uint64_t world_bonus = 1;
 		constexpr std::uint64_t map_bonus = 10;
 		constexpr std::uint64_t item_bonus = 100;
 		constexpr std::uint64_t probe_item_guid = 398'001;
@@ -106,9 +108,9 @@ namespace hb::server
 		sc::probe_config behavior = probe({slime_id, ant_id});
 		behavior.retarget_to = behavior_target;
 		registry.add(sc::make_probe(sc::behavior_script_id::probe_first, "probe_behavior", behavior));
-		sc::probe_config global = probe({});
-		global.amount_add = static_cast<std::int64_t>(global_bonus);
-		registry.add(sc::make_probe(sc::global_event_script_id::probe_first, "probe_global", global));
+		sc::probe_config world_probe = probe({});
+		world_probe.amount_add = static_cast<std::int64_t>(world_bonus);
+		registry.add(sc::make_probe(sc::world_script_id::probe_first, "probe_world", world_probe));
 		sc::probe_config map = probe({});
 		map.map_ids = {map_id};
 		map.amount_add = static_cast<std::int64_t>(map_bonus);
@@ -137,50 +139,53 @@ namespace hb::server
 
 		// Order, and each edit seen by the next subscriber and by the caller.
 		journal.calls.clear();
-		const self_test_target_fire fired = sim.self_test_fire_choose_target(chain, 0);
+		const self_test_target_fire fired = sim.self_test_fire_before_engage(chain, 0);
 		const std::vector<sc::probe_call>& calls = journal.calls;
 		check(calls.size() == three_slots && calls[0].script == "probe_entity" && calls[1].script == "probe_modifier" &&
 		          calls[2].script == "probe_behavior",
 		      "script chain: a creature hook runs the entity script, then the modifier, then the behavior script");
 		check(calls.size() == three_slots && calls[0].seen == 0 && calls[1].seen == entity_target &&
 		          calls[2].seen == modifier_target && fired.target_id == behavior_target &&
-		          fired.flow == sc::hook_flow::proceed,
+		          fired.flow == sc::hook_flow::continue_chain,
 		      "script chain: each subscriber sees the edit before it, and the caller sees the last one");
 
 		// The fast path: no table, and a table with no subscriber for the hook.
 		const std::size_t cost_before = sim.m_scripts.cost().calls;
-		const self_test_target_fire plain_fired = sim.self_test_fire_choose_target(plain, 0);
+		const self_test_target_fire plain_fired = sim.self_test_fire_before_engage(plain, 0);
 		const sc::creature_view view(chain, rig.creatures.template_of(slime_id));
 		const sc::hook_context context(sim.m_script_bridge, now, view);
-		sc::creature_spawned spawned{.context = context, .cause = sc::spawn_cause::placed};
+		sc::hook_creature_after_spawn spawned{.context = context, .cause = sc::spawn_cause::placed_by_test};
 		const sc::hook_flow unheard = sim.m_scripts.fire_creature(chain, spawned);
 		check(sim.m_scripts.creature_table(plain) == nullptr && plain_fired.target_id == 0 &&
-		          unheard == sc::hook_flow::proceed && sim.m_scripts.cost().calls == cost_before,
+		          unheard == sc::hook_flow::continue_chain && sim.m_scripts.cost().calls == cost_before,
 		      "script chain: no table and an unsubscribed hook call nothing");
 
-		// A player hook: global, then the player's map, then the equipped items.
+		// A player hook: world, then the player's map, then the equipped items.
 		sim.m_scripts.build_item(probe_item_guid, item_id);
 		const std::array equipped = {probe_item_guid};
 		const sc::hook_context world_context(sim.m_script_bridge, now);
 		journal.calls.clear();
 		std::uint64_t amount = 0;
-		sc::player_experience_gaining gaining{.context = world_context, .player_id = player_id,
-		                                      .source = sc::experience_from::other, .base_amount = 0, .amount = amount};
+		sc::hook_player_on_gain_experience gaining{.context = world_context,
+		                                           .player_id = player_id,
+		                                           .source = sc::experience_from::other,
+		                                           .base_experience = 0,
+		                                           .experience = amount};
 		static_cast<void>(sim.m_scripts.fire_player(gaining, map_id, equipped));
-		check(calls.size() == three_slots && calls[0].script == "probe_global" && calls[1].script == "probe_map" &&
-		          calls[2].script == "probe_item" && calls[1].seen == global_bonus &&
-		          calls[2].seen == global_bonus + map_bonus && amount == global_bonus + map_bonus + item_bonus,
-		      "script chain: a player hook runs global, then map, then equipped item, each edit carried on");
+		check(calls.size() == three_slots && calls[0].script == "probe_world" && calls[1].script == "probe_map" &&
+		          calls[2].script == "probe_item" && calls[1].seen == world_bonus &&
+		          calls[2].seen == world_bonus + map_bonus && amount == world_bonus + map_bonus + item_bonus,
+		      "script chain: a player hook runs world, then map, then equipped item, each edit carried on");
 		journal.calls.clear();
 		amount = 0;
 		static_cast<void>(sim.m_scripts.fire_player(gaining, no_such_map, equipped));
-		check(calls.size() == 2 && amount == global_bonus + item_bonus,
+		check(calls.size() == 2 && amount == world_bonus + item_bonus,
 		      "script chain: a map with no script is skipped by a player hook");
 
 		// Separate instances: the twin's entity instance has heard nothing, the chain's one call.
 		journal.calls.clear();
-		static_cast<void>(sim.self_test_fire_choose_target(twin, 0));
-		static_cast<void>(sim.self_test_fire_choose_target(chain, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(twin, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(chain, 0));
 		check(calls.size() == 2 + three_slots && calls[0].instance_calls == 0 && calls[2].instance_calls == 1,
 		      "script chain: two creatures on one script keep their own instance state");
 
@@ -194,11 +199,11 @@ namespace hb::server
 		          sim.m_scripts.item_table(probe_item_guid) == nullptr,
 		      "script chain: remove_npc and an item's departure destroy their instances");
 
-		// stop ends the chain; a throw disables its script alone.
+		// end_chain ends the chain; a throw disables its script alone.
 		sc::script_registry faulting;
 		sc::probe_config stopper = probe({slime_id});
 		stopper.retarget_to = stop_target;
-		stopper.flow = sc::hook_flow::stop;
+		stopper.flow = sc::hook_flow::end_chain;
 		faulting.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_stopper", stopper));
 		sc::probe_config thrower = probe({ant_id});
 		thrower.throws = true;
@@ -215,21 +220,21 @@ namespace hb::server
 		const npc& thrown = *sim.find_npc(thrower_guid);
 
 		journal.calls.clear();
-		const self_test_target_fire stop_fired = sim.self_test_fire_choose_target(stopped, 0);
-		check(stop_fired.flow == sc::hook_flow::stop && stop_fired.target_id == stop_target && calls.size() == 1,
-		      "script chain: stop ends the chain, its edit final and the behavior script unheard");
+		const self_test_target_fire stop_fired = sim.self_test_fire_before_engage(stopped, 0);
+		check(stop_fired.flow == sc::hook_flow::end_chain && stop_fired.target_id == stop_target && calls.size() == 1,
+		      "script chain: end_chain ends the chain, its edit final and the behavior script unheard");
 
 		journal.calls.clear();
-		const self_test_target_fire throw_fired = sim.self_test_fire_choose_target(thrown, 0);
+		const self_test_target_fire throw_fired = sim.self_test_fire_before_engage(thrown, 0);
 		const sc::script_entry* thrower_entry =
 			sim.m_scripts.registry().find(sc::entity_script_id::probe_second);
 		check(thrower_entry != nullptr && thrower_entry->faulted() && !thrower_entry->fault().empty() &&
-		          throw_fired.flow == sc::hook_flow::proceed && throw_fired.target_id == after_throw_target &&
+		          throw_fired.flow == sc::hook_flow::continue_chain && throw_fired.target_id == after_throw_target &&
 		          calls.size() == 2,
 		      "script chain: a throwing subscriber is disabled with its fault, and the next script still runs");
 		journal.calls.clear();
-		static_cast<void>(sim.self_test_fire_choose_target(thrown, 0));
-		static_cast<void>(sim.self_test_fire_choose_target(stopped, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(thrown, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(stopped, 0));
 		check(calls.size() == 2 && calls[0].script == "probe_after" && calls[1].script == "probe_stopper",
 		      "script chain: the disabled script falls through everywhere; every other script runs on");
 		return check.ok();
@@ -382,13 +387,13 @@ namespace hb::server
 		sim.add_npc(std::move(carried), now);
 		const npc& held = *sim.find_npc(carried_guid);
 		const std::size_t built_with = sim.m_scripts.creature_table(held)->instances().size();
-		static_cast<void>(sim.self_test_fire_choose_target(held, 0));
-		static_cast<void>(sim.self_test_fire_choose_target(held, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(held, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(held, 0));
 		const std::size_t unchanged_relink = sim.m_scripts.relink_creatures(sim.m_npcs);
 		dropped.reset_settings();
 		const std::size_t rebuilt = sim.m_scripts.relink_creatures(sim.m_npcs);
 		journal.calls.clear();
-		static_cast<void>(sim.self_test_fire_choose_target(held, 0));
+		static_cast<void>(sim.self_test_fire_before_engage(held, 0));
 		check(built_with == 2 && unchanged_relink == 0 && rebuilt == 1 &&
 		          held.modifier == sc::entity_modifier_id{} &&
 		          sim.m_scripts.creature_table(held)->instances().size() == 1 && journal.calls.size() == 1 &&

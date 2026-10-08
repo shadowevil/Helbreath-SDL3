@@ -1,0 +1,22 @@
+{
+  "id": "HB-0406",
+  "summary": "Creature modifiers from the original game: berserk, warded, armored, poisonous, venomous, explosive",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T03:05:05Z",
+  "updated": "2026-10-08T03:07:07Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/server/scripts/entity_modifiers.h"
+    ],
+    "tickets": [
+      "HB-0405"
+    ]
+  },
+  "body": "User 2026-10-07 (going to bed): \"IF you finish and still have room to spare, I would challenge you to write up the creature modifiers that the original game had/has. Berserk; Magic Resisted (can be named something better if you choose) (reduced magic damage); Poisonous - which is weird because poisonous means if you touch it you get poisoned. So the original game had some naming logic weirded out. I propose both, Venomous and Poisonous; Venomous; Explosive (uses fire-strike spell for the explosion, cast at death tile); Physically Resisted (can be named something better if you choose) (reduced physical damage)\".\n\nSix entity_modifier scripts on the HB-0395 framework, picked per spawn by weight:\n- berserk\n- warded (reduced magic damage)\n- armored (reduced physical damage)\n- poisonous (striking it poisons the attacker)\n- venomous (its attacks poison the victim)\n- explosive (Fire Strike cast at the death tile)\n\nNumbers start from the 1999 source (Game.cpp m_cSpecialAbility and related), and every number is a settings key. The PM chose the names Warded and Armored; the user may rename them. Hook names follow today's API; the HB-0405 rename pass will cover these scripts too.\n\nSpawn rule (user, 2026-10-07): \"All creatures, should be able to be spawned with a modifier of 50% normal and rest divided up between the modifiers\" / \"The only creatures exempt are the town people, guards, cats and bunnies\". So 50% of spawns are normal and the other 50% is split evenly across the six modifiers. Exempt: townspeople (shop and quest NPCs), the three guards, cats and rabbits. Prefer a trait-based filter over creature ids; check the creatures table for what marks cats and rabbits.\n"
+}

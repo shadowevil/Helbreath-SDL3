@@ -651,7 +651,7 @@ namespace hb::server
 		return check.ok();
 	}
 
-	bool world_runtime::self_test_map_and_global_points(hb::shared::db::database& world, map_service& maps)
+	bool world_runtime::self_test_map_and_world_points(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;
 		hb::shared::util::self_test_checks check;
@@ -724,7 +724,7 @@ namespace hb::server
 			traveller, map_teleport{.dest_map_id = away_map, .dest_x = initial_point, .dest_y = initial_point});
 		check(nudged && notes.size() == from, "map points: a warp on the same map passes no map point");
 
-		// SHUTDOWN: the global point, then every entered player leaves as shutdown.
+		// SHUTDOWN: the world point, then every entered player leaves as shutdown.
 		static_cast<void>(sim.self_test_enter_player(bystander_id, bystander_character, field->identity,
 		                                             field->centre.x + bystander_offset, field->centre.y));
 		from = notes.size();
@@ -745,10 +745,10 @@ namespace hb::server
 		from = notes.size();
 		for (int index = 0; index < steps; ++index)
 		{
-			sim.step_global_tick(start + index * step);
+			sim.step_world_second(start + index * step);
 		}
-		check(recording.count(fire_point::global_tick, fire_point_recording::any_cause, from) == ticks_expected,
-		      "map points: the global tick passes once a second over five seconds of 16 Hz steps");
+		check(recording.count(fire_point::world_second, fire_point_recording::any_cause, from) == ticks_expected,
+		      "map points: world_every_second fires once a second over five seconds of 16 Hz steps");
 		return check.ok();
 	}
 

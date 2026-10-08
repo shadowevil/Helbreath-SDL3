@@ -150,7 +150,9 @@ namespace hb::server
 			{
 				continue;
 			}
+			const std::uint32_t before = summon.target_id;
 			take_target(summon, target_id);
+			note_engaged(summon, before, scripts::engage_cause::summoner_order, now);
 			summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
 			summon.next_inherit_time = now + floor_seconds;
 		}

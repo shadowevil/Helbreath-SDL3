@@ -430,17 +430,16 @@ namespace hb::server
 			return;
 		}
 		subject.regenerating = true;
-		// The heal line (HB-0395): a script may change the amount, or stop it for this tick.
+		// The heal line (HB-0395): a script may change the amount (0 heals nothing this tick; the clock still runs).
 		const int base_amount = regen_tick_amount(subject.max_hp, subject.regen_percent);
 		int amount = base_amount;
-		if (fire_creature_hook<scripts::creature_hp_regen>(
-				subject, now,
-				[&](const scripts::hook_context& context) {
-					return scripts::creature_hp_regen{.context = context, .base_amount = base_amount, .amount = amount};
-				}) == scripts::hook_flow::stop)
-		{
-			amount = 0;
-		}
+		static_cast<void>(fire_hook<scripts::hook_creature_on_regen>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_on_regen{
+					.context = context, .pool = scripts::pool_kind::hp, .base_amount = base_amount, .amount = amount};
+			}));
 		subject.current_hp = std::min(subject.max_hp, subject.current_hp + std::max(0, amount));
 		subject.regen_ready_time = now + static_cast<double>(subject.regen_tick_ms) / units::milliseconds_per_second;
 		if (subject.current_hp >= subject.max_hp)
@@ -484,14 +483,13 @@ namespace hb::server
 			m_mana_roll.range(m_creature_tuning.mana_regen_min_percent, m_creature_tuning.mana_regen_max_percent);
 		const int base_amount = mana_regen_amount(subject.max_mp, percent);
 		int amount = base_amount;
-		if (fire_creature_hook<scripts::creature_mana_regen>(
-				subject, now,
-				[&](const scripts::hook_context& context) {
-					return scripts::creature_mana_regen{.context = context, .base_amount = base_amount, .amount = amount};
-				}) == scripts::hook_flow::stop)
-		{
-			return;
-		}
+		static_cast<void>(fire_hook<scripts::hook_creature_on_regen>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_on_regen{
+					.context = context, .pool = scripts::pool_kind::mp, .base_amount = base_amount, .amount = amount};
+			}));
 		subject.current_mp = std::min(subject.max_mp, subject.current_mp + std::max(0, amount));
 	}
 
@@ -983,9 +981,9 @@ namespace hb::server
 		}
 		const std::size_t slot = found->second;
 		// Its scripts hear it go before their instances are torn down.
-		static_cast<void>(fire_creature_hook<scripts::creature_despawned>(
+		static_cast<void>(fire_hook<scripts::hook_creature_before_despawn>(
 			m_npcs[slot], m_now_seconds, [reason](const scripts::hook_context& context)
-			{ return scripts::creature_despawned{.context = context, .reason = reason}; }));
+			{ return scripts::hook_creature_before_despawn{.context = context, .reason = reason}; }));
 		m_scripts.destroy_creature(m_npcs[slot]); // its script instances go with it (HB-0395)
 		m_tiles.sync(m_npcs[slot].tile_slot, false, tile_index::occupant{.id = object_id}, m_npcs[slot].map_id);
 		m_activity.retire(m_npcs[slot]);

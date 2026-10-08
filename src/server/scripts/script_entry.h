@@ -1,5 +1,6 @@
 #pragma once
 
+#include "server/scripts/attack_options.h"
 #include "server/scripts/script.h"
 #include "server/scripts/script_types.h"
 
@@ -102,17 +103,21 @@ namespace hb::server::scripts
 	class creature_script_entry : public script_entry
 	{
 	public:
-		[[nodiscard]] virtual bool targets(const creature_template& creature) const = 0;
+		[[nodiscard]] virtual bool applies_to(const creature_template& creature) const = 0;
+		// Declared attacks (attack_options.h; entity and behavior scripts): whether the script declares them, and the
+		// list one of its instances declares now. A throw is a script fault, which the host catches.
+		[[nodiscard]] virtual bool declares_attacks() const { return false; }
+		[[nodiscard]] virtual attack_list attacks_of([[maybe_unused]] const script& instance) const { return {}; }
 
 	protected:
 		using script_entry::script_entry;
 	};
 
-	// A modifier also answers per spawn (accepts: this map, this spawn) and carries its weight in the pick.
+	// A modifier also answers per spawn (accepts_spawn: this map, this spawn) and carries its weight in the pick.
 	class entity_modifier_entry : public creature_script_entry
 	{
 	public:
-		[[nodiscard]] virtual bool accepts(const creature_view& creature) const = 0;
+		[[nodiscard]] virtual bool accepts_spawn(const creature_view& creature) const = 0;
 		// Its relative share of the modifiers a creature can take, from its settings as they stand.
 		[[nodiscard]] virtual int weight() const = 0;
 
@@ -123,7 +128,7 @@ namespace hb::server::scripts
 	class item_script_entry : public script_entry
 	{
 	public:
-		[[nodiscard]] virtual bool targets(const item_definition& item) const = 0;
+		[[nodiscard]] virtual bool applies_to(const item_definition& item) const = 0;
 
 	protected:
 		using script_entry::script_entry;
@@ -132,14 +137,14 @@ namespace hb::server::scripts
 	class map_script_entry : public script_entry
 	{
 	public:
-		[[nodiscard]] virtual bool targets(const map_identity& map) const = 0;
+		[[nodiscard]] virtual bool applies_to(const map_identity& map) const = 0;
 
 	protected:
 		using script_entry::script_entry;
 	};
 
-	// No filter: one instance for the world, in the global table.
-	class global_event_entry : public script_entry
+	// No filter: one instance for the world, in the world table.
+	class world_script_entry : public script_entry
 	{
 	protected:
 		using script_entry::script_entry;

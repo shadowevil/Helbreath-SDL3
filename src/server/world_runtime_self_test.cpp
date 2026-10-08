@@ -3449,6 +3449,8 @@ namespace hb::server
 		chaser.spawn_y = home;
 		chaser.wander_radius = first_gap;
 		take_target(chaser, quarry_id);
+		// An unscripted creature's reach: its own swing (reach_of).
+		const auto own_reach = [&chaser] { return std::max(1, chaser.attack_radius); };
 		check(chaser.chase_best_gap == npc::chase_gap_unmeasured && !chase_stalled(chaser, taken_at + 2.0 * window, window),
 		      "give-up: a chase is not stalled before its first decision has measured it");
 		constexpr bool free_to_move = false;
@@ -3461,38 +3463,38 @@ namespace hb::server
 		          !path_reaches({short_of_it}, quarry_tile) && !path_reaches({}, quarry_tile),
 		      "give-up: the terrain offers a path when the chase search ends on the target's tile, and not when it "
 		      "stops short or finds no step");
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + 6.0 * window);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at + 6.0 * window);
 		check(!chase_stalled(chaser, taken_at + 6.0 * window, window),
 		      "give-up: with a path the terrain offers, a chase that gets no nearer is never stalled");
 		// No path: the clock runs from the last decision that still had one.
 		take_target(chaser, quarry_id);
 		chaser.chase_path_reaches = false;
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at);
 		check(!chase_stalled(chaser, taken_at + window - moment, window) && chase_stalled(chaser, taken_at + window, window),
 		      "give-up: a chase stalls when the whole window passes with no progress");
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + later);
-		judge_chase_progress(chaser, first_gap + 1, free_to_move, taken_at + later);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at + later);
+		judge_chase_progress(chaser, first_gap + 1, own_reach(), free_to_move, taken_at + later);
 		check(chase_stalled(chaser, taken_at + window, window),
 		      "give-up: standing as near as before, or farther, is not progress");
-		judge_chase_progress(chaser, first_gap - 1, free_to_move, taken_at + nearer_at);
+		judge_chase_progress(chaser, first_gap - 1, own_reach(), free_to_move, taken_at + nearer_at);
 		check(!chase_stalled(chaser, taken_at + window, window) &&
 		          !chase_stalled(chaser, taken_at + nearer_at + window - moment, window) &&
 		          chase_stalled(chaser, taken_at + nearer_at + window, window),
 		      "give-up: standing nearer than ever in this chase is progress, and the window starts over");
 		// Rooted from nearer_at + 2 to nearer_at + 2 + window: that stretch is not counted.
 		constexpr double root_starts = 2.0;
-		judge_chase_progress(chaser, first_gap - 1, free_to_move, taken_at + nearer_at + root_starts);
-		judge_chase_progress(chaser, first_gap - 1, rooted, taken_at + nearer_at + root_starts + window);
+		judge_chase_progress(chaser, first_gap - 1, own_reach(), free_to_move, taken_at + nearer_at + root_starts);
+		judge_chase_progress(chaser, first_gap - 1, own_reach(), rooted, taken_at + nearer_at + root_starts + window);
 		check(!chase_stalled(chaser, taken_at + nearer_at + 2.0 * window - moment, window) &&
 		          chase_stalled(chaser, taken_at + nearer_at + 2.0 * window, window),
 		      "give-up: a rooted stretch pauses the clock - the window resumes where it stood, it does not start over");
 		// A path reappears (the target moved into reach of the ground): the window starts over, it does not resume.
 		constexpr double path_back_at = 25.0; // seconds into the chase, well after the clock above ran out
 		chaser.chase_path_reaches = true;
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at + path_back_at);
 		chaser.chase_path_reaches = false;
-		judge_chase_progress(chaser, first_gap, free_to_move, taken_at + path_back_at + later);
+		judge_chase_progress(chaser, first_gap, own_reach(), free_to_move, taken_at + path_back_at + later);
 		check(!chase_stalled(chaser, taken_at + path_back_at + window - moment, window) &&
 		          chase_stalled(chaser, taken_at + path_back_at + window, window),
 		      "give-up: a path that reappears resets the clock - a whole window runs from the last decision with one");
@@ -3502,8 +3504,8 @@ namespace hb::server
 		      "give-up: taking a target starts the clock over");
 		chaser.chase_path_reaches = false;
 		chaser.attack_radius = 1;
-		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at);
-		judge_chase_progress(chaser, chaser.attack_radius, free_to_move, taken_at + 2.0 * window);
+		judge_chase_progress(chaser, chaser.attack_radius, own_reach(), free_to_move, taken_at);
+		judge_chase_progress(chaser, chaser.attack_radius, own_reach(), free_to_move, taken_at + 2.0 * window);
 		check(!chase_stalled(chaser, taken_at + 2.0 * window, window),
 		      "give-up: a creature standing in reach of its target is making progress at every decision");
 		// The target it gave up on.
@@ -12911,7 +12913,7 @@ namespace hb::server
 		const double poison_tick = status_tick_seconds_of(poison->default_tick_ms);
 		creature.statuses.push_back(fresh_active_status(poison->id, poison_magnitude, at + poison_seconds, poison_tick,
 		                                                status_source{}, at));
-		sim.wake_creature(creature, at, scripts::wake_cause::afflicted);
+		sim.wake_creature(creature, at, scripts::wake_cause::status_landed);
 		const int creature_before = creature.current_hp;
 		at += poison_tick + just_after;
 		sim.tick_status_effects(at);
@@ -13025,12 +13027,12 @@ namespace hb::server
 		constexpr int beyond_reach = melee_reach + 1;
 		constexpr double start = 1000.0;
 
-		// THE CHOICE, pure: within reach a swing, past it nothing - the place a spell choice will join.
+		// THE REACH, pure: a creature's own swing holds its attack reach and nothing past it.
 		npc reach_probe;
 		reach_probe.attack_radius = melee_reach;
-		check(choose_attack(reach_probe, melee_reach) == attack_choice::melee &&
-		          choose_attack(reach_probe, beyond_reach) == attack_choice::none,
-		      "attack gate: the choice swings within attack_radius and holds past it");
+		const scripts::reach_band own_swing = clamped_reach(reach_probe, {.max_tiles = reach_probe.attack_radius});
+		check(own_swing.holds(melee_reach) && !own_swing.holds(beyond_reach),
+		      "attack gate: the swing holds within attack_radius and not past it");
 
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);

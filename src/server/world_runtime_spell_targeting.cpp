@@ -531,19 +531,19 @@ namespace hb::server
 		{
 			return scripts::cast_refusal::out_of_range;
 		}
-		// Its own pool pays (plan sect. 6): the spell's cost as creature_spell_cost leaves it, never below 0.
+		// Its own pool pays (plan sect. 6): the spell's cost as creature_on_cast leaves it, never below 0.
 		int mana_cost = spell.mana_cost;
-		static_cast<void>(fire_creature_hook<scripts::creature_spell_cost>(
+		static_cast<void>(fire_hook<scripts::hook_creature_on_cast>(
 			caster, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::creature_spell_cost{
-					.context = context, .spell_id = spell.id, .base_cost = spell.mana_cost, .mana_cost = mana_cost};
+				return scripts::hook_creature_on_cast{
+					.context = context, .spell_id = spell.id, .base_mana_cost = spell.mana_cost, .mana_cost = mana_cost};
 			}));
 		mana_cost = std::max(0, mana_cost);
 		if (caster.current_mp < mana_cost)
 		{
-			return scripts::cast_refusal::unaffordable;
+			return scripts::cast_refusal::not_enough_mana;
 		}
 		apply_pool_delta(caster, game::stat_pool::mp, -mana_cost);
 		// A cast at a mark takes the swing's cadence and faces it first, so the spell launches the way it looks; a
@@ -571,6 +571,10 @@ namespace hb::server
 		snapshot.kind = caster_kind::creature;
 		snapshot.target_rule = rule;
 		schedule_spell_cast(snapshot, nullptr, spell, aim_x, aim_y, m_next_cast_id++, std::string_view(), now);
+		const hb::shared::game::tile_coord aim{aim_x, aim_y};
+		static_cast<void>(fire_hook<scripts::hook_creature_after_cast>(
+			caster, now, [&spell, aim](const scripts::hook_context& context)
+			{ return scripts::hook_creature_after_cast{.context = context, .spell_id = spell.id, .aim_tile = aim}; }));
 		return std::nullopt;
 	}
 

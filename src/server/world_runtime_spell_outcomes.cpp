@@ -636,7 +636,7 @@ namespace hb::server
 		// A status runs its whole cycle on a creature, so it is awake from the landing to the expiry.
 		if (victim_npc != nullptr)
 		{
-			wake_creature(*victim_npc, now, scripts::wake_cause::afflicted);
+			wake_creature(*victim_npc, now, scripts::wake_cause::status_landed);
 		}
 		// A harmful status is an attack (spells.md 4.77): marks the caster like damage does. Not for creatures.
 		if (victim_player != nullptr)

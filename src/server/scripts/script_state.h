@@ -22,7 +22,7 @@
 
 // THE SCRIPT STATE FILES (HB-0395, plan creature_scripting sect. 5a and 2c): bin/server/scripts/metadata/
 // <stem>.state.json, one per script with something to keep through a reboot - its instances' saved state keyed by
-// durable id (a global event script's one instance under "shared"), and for an entity modifier every persisted
+// durable id (a world script's one instance under "shared"), and for an entity modifier every persisted
 // creature it is on. Read once at boot into the saved_state / saved_modifier lookups the host asks; written
 // periodically, soon after a modifier lands on a persisted creature, and at a clean shutdown. The sim thread only
 // serializes; a writer thread writes each file to a temporary file renamed over the old one, so a crash mid-write

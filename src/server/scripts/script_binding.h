@@ -29,11 +29,12 @@
 //     key and its bounds, an optional check(fault) judges the fields together. The framework reads, writes and
 //     defaults from that table; the script writes no settings code.
 //   a constructor taking const settings_type& (or none, with no settings_type)
-//   static bool targets(const creature_template&)            entity, behavior, modifier (or (target, settings))
-//   static bool targets(const item_definition&)              item
-//   static bool targets(const map_identity&)                 map
-//   static bool accepts(const creature_view&)                modifier, optional (default: every spawn)
+//   static bool applies_to(const creature_template&)         entity, behavior, modifier (or (target, settings))
+//   static bool applies_to(const item_definition&)           item
+//   static bool applies_to(const map_identity&)              map
+//   static bool accepts_spawn(const creature_view&)          modifier, optional (default: every spawn)
 //   settings_type::weight (an int)                           modifier, required
+//   attack_list attacks() const                              entity, behavior, optional (attack_options.h)
 //   static <range of creature_ref / item_ref / map_ref / spell_ref> references()   optional, checked at link
 // A script whose entries differ only in data (one class, many configs) writes its own entry class instead.
 
@@ -63,8 +64,12 @@ namespace hb::server::scripts
 	template <typename script_class>
 	concept declares_references = requires { script_class::references(); };
 	template <typename script_class>
-	concept declares_accepts = requires(const creature_view& creature) {
-		{ script_class::accepts(creature) } -> std::convertible_to<bool>;
+	concept declares_accepts_spawn = requires(const creature_view& creature) {
+		{ script_class::accepts_spawn(creature) } -> std::convertible_to<bool>;
+	};
+	template <typename script_class>
+	concept declares_attacks = requires(const script_class& instance) {
+		{ instance.attacks() } -> std::convertible_to<attack_list>;
 	};
 
 	template <typename script_class>
@@ -149,15 +154,15 @@ namespace hb::server::scripts
 
 		// The filter step, with the settings when the script's filter reads them.
 		template <typename target_type>
-		[[nodiscard]] bool ask_targets(const target_type& target) const
+		[[nodiscard]] bool ask_applies_to(const target_type& target) const
 		{
-			if constexpr (requires { script_class::targets(target, m_settings); })
+			if constexpr (requires { script_class::applies_to(target, m_settings); })
 			{
-				return script_class::targets(target, m_settings);
+				return script_class::applies_to(target, m_settings);
 			}
 			else
 			{
-				return script_class::targets(target);
+				return script_class::applies_to(target);
 			}
 		}
 
@@ -183,9 +188,26 @@ namespace hb::server::scripts
 	public:
 		using bound_entry<script_class, creature_script_entry>::bound_entry;
 
-		[[nodiscard]] bool targets(const creature_template& creature) const override
+		[[nodiscard]] bool applies_to(const creature_template& creature) const override
 		{
-			return this->ask_targets(creature);
+			return this->ask_applies_to(creature);
+		}
+
+		[[nodiscard]] bool declares_attacks() const override
+		{
+			return scripts::declares_attacks<script_class>;
+		}
+
+		[[nodiscard]] attack_list attacks_of(const script& instance) const override
+		{
+			if constexpr (scripts::declares_attacks<script_class>)
+			{
+				return static_cast<const script_class&>(instance).attacks();
+			}
+			else
+			{
+				return {};
+			}
 		}
 	};
 
@@ -194,17 +216,19 @@ namespace hb::server::scripts
 	{
 	public:
 		using bound_entry<script_class, entity_modifier_entry>::bound_entry;
+		static_assert(!scripts::declares_attacks<script_class>,
+		              "a modifier declares no attacks: it changes the pick in creature_before_attack");
 
-		[[nodiscard]] bool targets(const creature_template& creature) const override
+		[[nodiscard]] bool applies_to(const creature_template& creature) const override
 		{
-			return this->ask_targets(creature);
+			return this->ask_applies_to(creature);
 		}
 
-		[[nodiscard]] bool accepts(const creature_view& creature) const override
+		[[nodiscard]] bool accepts_spawn(const creature_view& creature) const override
 		{
-			if constexpr (declares_accepts<script_class>)
+			if constexpr (declares_accepts_spawn<script_class>)
 			{
-				return script_class::accepts(creature);
+				return script_class::accepts_spawn(creature);
 			}
 			else
 			{
@@ -224,9 +248,9 @@ namespace hb::server::scripts
 	public:
 		using bound_entry<script_class, item_script_entry>::bound_entry;
 
-		[[nodiscard]] bool targets(const item_definition& item) const override
+		[[nodiscard]] bool applies_to(const item_definition& item) const override
 		{
-			return this->ask_targets(item);
+			return this->ask_applies_to(item);
 		}
 	};
 
@@ -236,17 +260,17 @@ namespace hb::server::scripts
 	public:
 		using bound_entry<script_class, map_script_entry>::bound_entry;
 
-		[[nodiscard]] bool targets(const map_identity& map) const override
+		[[nodiscard]] bool applies_to(const map_identity& map) const override
 		{
-			return this->ask_targets(map);
+			return this->ask_applies_to(map);
 		}
 	};
 
 	template <typename script_class>
-	class bound_global_entry final : public bound_entry<script_class, global_event_entry>
+	class bound_world_entry final : public bound_entry<script_class, world_script_entry>
 	{
 	public:
-		using bound_entry<script_class, global_event_entry>::bound_entry;
+		using bound_entry<script_class, world_script_entry>::bound_entry;
 	};
 
 	// The entry for a script class under its kind's id: the right bound kind, checked against the id enum.
@@ -275,7 +299,7 @@ namespace hb::server::scripts
 		}
 		else
 		{
-			return std::make_unique<bound_global_entry<script_class>>(raw);
+			return std::make_unique<bound_world_entry<script_class>>(raw);
 		}
 	}
 

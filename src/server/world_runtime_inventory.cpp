@@ -184,16 +184,19 @@ namespace hb::server
 			          request.guid);
 			return;
 		}
-		// item_equipping (HB-0395): a stop refuses it, and the bag is sent again so the client puts it back.
-		if (fire_item_hook<scripts::item_equipping>(session, found->guid,
-		                                            [&](const scripts::hook_context& context)
-		                                            {
-			                                            return scripts::item_equipping{
-				                                            .context = context,
-				                                            .player_id = session.entity.id(),
-				                                            .item_guid = found->guid,
-				                                            .item_id = static_cast<int>(found->item_id)};
-		                                            }) == scripts::hook_flow::stop)
+		// item_before_equip (HB-0395): a cancel refuses it, and the bag is sent again so the client puts it back.
+		bool cancel = false;
+		static_cast<void>(fire_hook<scripts::hook_item_before_equip>(
+			held_item{.holder = session, .guid = found->guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_before_equip{.context = context,
+				                                       .player_id = session.entity.id(),
+				                                       .item_guid = found->guid,
+				                                       .item_type_id = static_cast<int>(found->item_id),
+				                                       .cancel = cancel};
+			}));
+		if (cancel)
 		{
 			send_inventory_snapshot(session);
 			return;
@@ -300,28 +303,30 @@ namespace hb::server
 			return;
 		}
 
-		// item_use (HB-0395): a stop skips the effect; whether it is spent and its cooldown stand as left.
-		bool consume = true;
+		// item_before_use (HB-0395): apply_effect false skips the effect; use_up and the cooldown stand as left.
+		bool apply_effect = true;
+		bool use_up = true;
 		int cooldown_ms = effect->cooldown_ms;
-		const scripts::hook_flow flow = fire_item_hook<scripts::item_use>(
-			session, found->guid,
+		static_cast<void>(fire_hook<scripts::hook_item_before_use>(
+			held_item{.holder = session, .guid = found->guid},
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::item_use{.context = context,
-				                         .player_id = session.entity.id(),
-				                         .item_guid = found->guid,
-				                         .item_id = static_cast<int>(found->item_id),
-				                         .consume = consume,
-				                         .cooldown_ms = cooldown_ms};
-			});
+				return scripts::hook_item_before_use{.context = context,
+				                                     .player_id = session.entity.id(),
+				                                     .item_guid = found->guid,
+				                                     .item_type_id = static_cast<int>(found->item_id),
+				                                     .apply_effect = apply_effect,
+				                                     .use_up = use_up,
+				                                     .cooldown_ms = cooldown_ms};
+			}));
 
 		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		if (flow != scripts::hook_flow::stop)
+		if (apply_effect)
 		{
 			apply_item_effect(session, *effect, now);
 		}
 		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
-		if (consume)
+		if (use_up)
 		{
 			consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
 		}
@@ -760,20 +765,20 @@ namespace hb::server
 		{
 			return; // indestructible, or already broken (a broken item is never worn, but stay safe)
 		}
-		// item_durability_loss (HB-0395): a stop, or nothing left to wear, wears nothing.
+		// item_on_lose_durability (HB-0395): nothing left to wear wears nothing.
 		int wear = amount;
-		const scripts::hook_flow flow = fire_item_hook<scripts::item_durability_loss>(
-			session, item.guid,
+		static_cast<void>(fire_hook<scripts::hook_item_on_lose_durability>(
+			held_item{.holder = session, .guid = item.guid},
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::item_durability_loss{.context = context,
-				                                     .player_id = session.entity.id(),
-				                                     .item_guid = item.guid,
-				                                     .item_id = static_cast<int>(item.item_id),
-				                                     .base_amount = amount,
-				                                     .amount = wear};
-			});
-		if (flow == scripts::hook_flow::stop || wear <= 0)
+				return scripts::hook_item_on_lose_durability{.context = context,
+				                                             .player_id = session.entity.id(),
+				                                             .item_guid = item.guid,
+				                                             .item_type_id = static_cast<int>(item.item_id),
+				                                             .base_wear = amount,
+				                                             .wear = wear};
+			}));
+		if (wear <= 0)
 		{
 			return;
 		}
@@ -789,14 +794,14 @@ namespace hb::server
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
 		// Queued at once, both columns in one statement, so a crash never restores a broken piece as worn.
-		static_cast<void>(fire_item_hook<scripts::item_broken>(
-			session, item.guid,
+		static_cast<void>(fire_hook<scripts::hook_item_after_break>(
+			held_item{.holder = session, .guid = item.guid},
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::item_broken{.context = context,
-				                            .player_id = session.entity.id(),
-				                            .item_guid = item.guid,
-				                            .item_id = static_cast<int>(item.item_id)};
+				return scripts::hook_item_after_break{.context = context,
+				                                      .player_id = session.entity.id(),
+				                                      .item_guid = item.guid,
+				                                      .item_type_id = static_cast<int>(item.item_id)};
 			}));
 		unequip_item(session, item, unequip_cause::broken);
 		session.worn_item_guids.erase(item.guid);

@@ -39,12 +39,12 @@ namespace hb::server
 		return m_world.m_scripts.roll().range(1, percent_of_whole) <= percent;
 	}
 
-	int world_runtime::script_bridge::roll_range(int low, int high)
+	int world_runtime::script_bridge::roll_between(int low, int high)
 	{
 		return m_world.m_scripts.roll().range(low, high);
 	}
 
-	std::optional<int> world_runtime::script_bridge::distance(std::uint32_t from_id, std::uint32_t to_id) const
+	std::optional<int> world_runtime::script_bridge::distance_tiles(std::uint32_t from_id, std::uint32_t to_id) const
 	{
 		const std::optional<entity_place> from = m_world.place_of(from_id);
 		const std::optional<entity_place> to = m_world.place_of(to_id);
@@ -55,35 +55,56 @@ namespace hb::server
 		return hb::shared::game::chebyshev_distance(from->tile.x, from->tile.y, to->tile.x, to->tile.y);
 	}
 
-	std::optional<std::uint32_t> world_runtime::script_bridge::weakest_prey_player(std::uint32_t creature_guid)
+	std::optional<std::uint32_t> world_runtime::script_bridge::weakest_prey(std::uint32_t creature_id,
+	                                                                       scripts::prey_scope scope)
 	{
-		const npc* hunter = m_world.find_npc(creature_guid);
+		namespace game = hb::shared::game;
+		const npc* hunter = m_world.find_npc(creature_id);
 		if (hunter == nullptr || hunter->dead)
 		{
 			return std::nullopt;
 		}
 		const prey_terms terms = m_world.prey_terms_of(*hunter, m_world.present_owner_of(*hunter), m_world.m_now_seconds);
-		const client_session* weakest = nullptr;
+		const auto in_sight = [hunter](std::int64_t map_id, int x, int y)
+		{
+			return map_id == hunter->map_id &&
+			       game::chebyshev_distance(hunter->entity.tile_x(), hunter->entity.tile_y(), x, y) <= hunter->aggro_radius;
+		};
+		// A tie goes to the earlier one, as every nearest search's does.
+		const client_session* player = nullptr;
 		for (const client_session& candidate : m_world.m_clients)
 		{
-			const bool in_sight = candidate.entered && candidate.map_id == hunter->map_id &&
-			                      hb::shared::game::chebyshev_distance(hunter->entity.tile_x(), hunter->entity.tile_y(),
-			                                                           candidate.entity.tile_x(),
-			                                                           candidate.entity.tile_y()) <= hunter->aggro_radius;
-			// A tie goes to the earlier session, as every nearest search's does.
-			if (in_sight && (weakest == nullptr || candidate.current_hp < weakest->current_hp) &&
+			const bool weaker = player == nullptr || candidate.current_hp < player->current_hp;
+			if (scope != scripts::prey_scope::creatures && candidate.entered && weaker &&
+			    in_sight(candidate.map_id, candidate.entity.tile_x(), candidate.entity.tile_y()) &&
 			    m_world.player_is_prey(*hunter, candidate, terms))
 			{
-				weakest = &candidate;
+				player = &candidate;
 			}
 		}
-		return weakest != nullptr ? std::optional<std::uint32_t>(weakest->entity.id()) : std::nullopt;
+		const npc* creature = nullptr;
+		for (const npc& candidate : m_world.m_npcs)
+		{
+			const bool weaker = creature == nullptr || candidate.current_hp < creature->current_hp;
+			if (scope != scripts::prey_scope::players && &candidate != hunter && !candidate.dead && weaker &&
+			    in_sight(candidate.map_id, candidate.entity.tile_x(), candidate.entity.tile_y()) &&
+			    m_world.creature_is_prey(*hunter, candidate, terms))
+			{
+				creature = &candidate;
+			}
+		}
+		// A player wins a tie with a creature.
+		if (creature != nullptr && (player == nullptr || creature->current_hp < player->current_hp))
+		{
+			return creature->entity.id();
+		}
+		return player != nullptr ? std::optional<std::uint32_t>(player->entity.id()) : std::nullopt;
 	}
 
-	std::optional<std::uint32_t> world_runtime::script_bridge::nearest_prey(std::uint32_t creature_guid,
+	std::optional<std::uint32_t> world_runtime::script_bridge::nearest_prey(std::uint32_t creature_id,
 	                                                                       scripts::prey_scope scope)
 	{
-		const npc* hunter = m_world.find_npc(creature_guid);
+		const npc* hunter = m_world.find_npc(creature_id);
 		if (hunter == nullptr || hunter->dead)
 		{
 			return std::nullopt;
@@ -113,13 +134,13 @@ namespace hb::server
 		return m_world.find_session(object_id) != nullptr;
 	}
 
-	bool world_runtime::script_bridge::can_cast(std::uint32_t creature_guid, std::int32_t spell_id) const
+	bool world_runtime::script_bridge::can_cast(std::uint32_t creature_id, std::int32_t spell_id) const
 	{
 		if (spell_id == no_spell)
 		{
 			return false;
 		}
-		const npc* caster = m_world.find_npc(creature_guid);
+		const npc* caster = m_world.find_npc(creature_id);
 		const spell_definition* spell = m_world.m_spells.definition_of(spell_id);
 		if (caster == nullptr || spell == nullptr)
 		{
@@ -129,25 +150,25 @@ namespace hb::server
 		return affords && !cast_cooling_down(*caster, spell_id, m_world.m_now_seconds);
 	}
 
-	void world_runtime::script_bridge::set_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller,
+	void world_runtime::script_bridge::set_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller,
 	                                                std::string_view key, std::optional<scripts::subtitle_colour> colour)
 	{
 		if (scripts::script_text_sink* text = m_world.m_scripts.text_sink())
 		{
-			text->set_subtitle(creature_guid, caller, key, colour);
+			text->set_subtitle(creature_id, caller, key, colour);
 		}
 	}
 
-	void world_runtime::script_bridge::clear_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller)
+	void world_runtime::script_bridge::clear_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller)
 	{
 		if (scripts::script_text_sink* text = m_world.m_scripts.text_sink())
 		{
-			text->clear_subtitle(creature_guid, caller);
+			text->clear_subtitle(creature_id, caller);
 		}
 	}
 
-	void world_runtime::script_bridge::notify(std::uint32_t player_id, const scripts::script_entry& caller,
-	                                          std::string_view key)
+	void world_runtime::script_bridge::tell_player(std::uint32_t player_id, const scripts::script_entry& caller,
+	                                               std::string_view key)
 	{
 		if (scripts::script_text_sink* text = m_world.m_scripts.text_sink())
 		{
@@ -155,7 +176,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::script_bridge::announce(const scripts::script_entry& caller, std::string_view key)
+	void world_runtime::script_bridge::tell_everyone(const scripts::script_entry& caller, std::string_view key)
 	{
 		if (scripts::script_text_sink* text = m_world.m_scripts.text_sink())
 		{

@@ -19,9 +19,9 @@ namespace hb::server::scripts
 		return *m_creature;
 	}
 
-	std::int64_t hook_context::now_ms() const
+	std::int64_t hook_context::clock_ms() const
 	{
-		return std::llround(m_now_seconds * hb::shared::units::milliseconds_per_second);
+		return std::llround(m_clock_seconds * hb::shared::units::milliseconds_per_second);
 	}
 
 	const script_entry& hook_context::require_caller() const
@@ -35,22 +35,22 @@ namespace hb::server::scripts
 
 	void hook_context::set_subtitle(std::string_view key, std::optional<subtitle_colour> colour) const
 	{
-		m_world.set_subtitle(self().guid(), require_caller(), key, colour);
+		m_world.set_subtitle(self().id(), require_caller(), key, colour);
 	}
 
 	void hook_context::clear_subtitle() const
 	{
-		m_world.clear_subtitle(self().guid(), require_caller());
+		m_world.clear_subtitle(self().id(), require_caller());
 	}
 
-	void hook_context::notify(std::uint32_t player_id, std::string_view key) const
+	void hook_context::tell_player(std::uint32_t player_id, std::string_view key) const
 	{
-		m_world.notify(player_id, require_caller(), key);
+		m_world.tell_player(player_id, require_caller(), key);
 	}
 
-	void hook_context::announce(std::string_view key) const
+	void hook_context::tell_everyone(std::string_view key) const
 	{
-		m_world.announce(require_caller(), key);
+		m_world.tell_everyone(require_caller(), key);
 	}
 
 } // namespace hb::server::scripts

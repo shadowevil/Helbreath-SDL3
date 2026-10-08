@@ -67,7 +67,7 @@ namespace hb::server::scripts
 		const script_entry* outer_caller = context.m_caller;
 		context.m_caller = target.entry;
 		const auto started = std::chrono::steady_clock::now();
-		hook_flow flow = hook_flow::proceed;
+		hook_flow flow = hook_flow::continue_chain;
 		try
 		{
 			flow = target.handler(hook);
@@ -75,13 +75,13 @@ namespace hb::server::scripts
 		catch (const std::exception& error)
 		{
 			target.entry->record_fault(std::format("its {} subscriber threw: {}", hook_name(target.hook), error.what()));
-			flow = hook_flow::proceed;
+			flow = hook_flow::continue_chain;
 		}
 		catch (...)
 		{
 			target.entry->record_fault(
 				std::format("its {} subscriber threw a non-standard exception", hook_name(target.hook)));
-			flow = hook_flow::proceed;
+			flow = hook_flow::continue_chain;
 		}
 		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 		context.m_caller = outer_caller;

@@ -36,7 +36,7 @@ namespace hb::server::scripts
 
 		[[nodiscard]] bool is_shared_instance(const script_entry& entry, const instance_key& key)
 		{
-			return entry.type() == script_type::global_event && key.durable_id == 0;
+			return entry.type() == script_type::world && key.durable_id == 0;
 		}
 
 	} // namespace

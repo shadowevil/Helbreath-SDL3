@@ -10,12 +10,12 @@
 namespace hb::server::scripts
 {
 
-	// What a subscriber hands back. `stop` ends the chain (and, where a hook says so, skips the default code);
-	// either way the hook's reference fields as they stand are final.
+	// What a subscriber hands back. end_chain only means the later scripts on this entity are not asked; it never
+	// changes the game (every effect is a named field of the hook). The reference fields as they stand are final.
 	enum class hook_flow : std::uint8_t
 	{
-		proceed,
-		stop,
+		continue_chain,
+		end_chain,
 	};
 
 	// The six kinds of script. The kind is the prefix of the script's settings and state file names.
@@ -26,7 +26,7 @@ namespace hb::server::scripts
 		entity_modifier, // many creature types, picked per spawn by weight
 		item,            // one item type, an instance per item
 		map,             // one map
-		global_event,    // no entity: one instance for the world
+		world,           // no entity: one instance for the world
 	};
 	inline constexpr std::size_t script_type_count = 6;
 
@@ -45,8 +45,8 @@ namespace hb::server::scripts
 			return "item";
 		case script_type::map:
 			return "map";
-		case script_type::global_event:
-			return "global_event";
+		case script_type::world:
+			return "world";
 		}
 		return "unknown";
 	}

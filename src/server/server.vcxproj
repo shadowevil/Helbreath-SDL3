@@ -149,6 +149,7 @@
     <ClInclude Include="world_config.h" />
     <ClInclude Include="world_runtime.h" />
     <ClInclude Include="scripts\all_scripts.h" />
+    <ClInclude Include="scripts\attack_options.h" />
     <ClInclude Include="scripts\behavior_scripts.h" />
     <ClInclude Include="scripts\behavior\behavior_faction_enforcer.h" />
     <ClInclude Include="scripts\entity\guard\entity_guard_aresden.h" />
@@ -158,8 +159,6 @@
     <ClInclude Include="scripts\creature_hooks.h" />
     <ClInclude Include="scripts\entity_modifiers.h" />
     <ClInclude Include="scripts\entity_scripts.h" />
-    <ClInclude Include="scripts\global_event_scripts.h" />
-    <ClInclude Include="scripts\global_hooks.h" />
     <ClInclude Include="scripts\hook_context.h" />
     <ClInclude Include="scripts\hook_enums.h" />
     <ClInclude Include="scripts\hook_id.h" />
@@ -180,6 +179,8 @@
     <ClInclude Include="scripts\script_layers.h" />
     <ClInclude Include="scripts\script_registry.h" />
     <ClInclude Include="scripts\script_types.h" />
+    <ClInclude Include="scripts\world_hooks.h" />
+    <ClInclude Include="scripts\world_scripts.h" />
     <ClInclude Include="scripts\script_settings.h" />
     <ClInclude Include="scripts\script_state.h" />
     <ClInclude Include="scripts\script_strings.h" />

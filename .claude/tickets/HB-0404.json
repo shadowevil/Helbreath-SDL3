@@ -1,16 +1,18 @@
 {
   "id": "HB-0404",
   "summary": "Creature casting: generic framework can-cast helper with a framework-held cast cooldown (retire guard may_cast bookkeeping)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-08T01:41:06Z",
-  "updated": "2026-10-08T01:58:49Z",
+  "updated": "2026-10-08T02:30:30Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "5dea458"
+    ],
     "files": [
       "src/server/scripts/entity/guard/guard_combat.cpp:67"
     ],

@@ -88,7 +88,7 @@ namespace hb::server::scripts
 		[[nodiscard]] std::span<entity_modifier_entry* const> modifiers_for(int creature_id) const;
 		[[nodiscard]] item_script_entry* item_script_of(int item_id) const;
 		[[nodiscard]] map_script_entry* map_script_of(std::int64_t map_id) const;
-		[[nodiscard]] const std::vector<global_event_entry*>& global_scripts() const { return m_globals; }
+		[[nodiscard]] const std::vector<world_script_entry*>& world_scripts() const { return m_world_scripts; }
 		[[nodiscard]] bool has_item_scripts() const { return !m_item_links.empty(); }
 
 		// --list-script-targets: per script what its filter matched, per creature type, item and map what applies,
@@ -100,7 +100,7 @@ namespace hb::server::scripts
 	private:
 		// Asks a script's filter step, guarded: a throw faults the script and answers false.
 		template <typename entry_type, typename target_type>
-		[[nodiscard]] static bool ask_targets(entry_type& entry, const target_type& target);
+		[[nodiscard]] static bool ask_applies_to(entry_type& entry, const target_type& target);
 		// The named ids of `kind` every entry carries, against one catalog's answer of id -> internal name.
 		template <typename lookup>
 		void check_references(reference_kind kind, const lookup& internal_name_of);
@@ -124,7 +124,7 @@ namespace hb::server::scripts
 		std::vector<creature_script_entry*> m_creature_scripts; // entity, behavior and modifier
 		std::vector<item_script_entry*> m_item_scripts;
 		std::vector<map_script_entry*> m_map_scripts;
-		std::vector<global_event_entry*> m_globals;
+		std::vector<world_script_entry*> m_world_scripts;
 		std::unordered_map<int, creature_links> m_creature_links;
 		std::unordered_map<int, item_script_entry*> m_item_links;
 		std::unordered_map<std::int64_t, map_script_entry*> m_map_links;

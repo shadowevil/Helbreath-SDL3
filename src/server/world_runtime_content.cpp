@@ -117,9 +117,9 @@ namespace hb::server
 			{
 				if (!creature.dead)
 				{
-					static_cast<void>(fire_creature_hook<scripts::creature_template_reloaded>(
+					static_cast<void>(fire_hook<scripts::hook_creature_after_reload>(
 						creature, m_now_seconds, [](const scripts::hook_context& context)
-						{ return scripts::creature_template_reloaded{.context = context}; }));
+						{ return scripts::hook_creature_after_reload{.context = context}; }));
 				}
 			}
 			break;

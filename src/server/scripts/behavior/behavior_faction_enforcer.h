@@ -42,14 +42,14 @@ namespace hb::server::scripts
 		using settings_type = faction_enforcer_settings;
 
 		// Every aggressive creature that is no monster and no keeper: today the three town guards.
-		[[nodiscard]] static bool targets(const creature_template& creature);
+		[[nodiscard]] static bool applies_to(const creature_template& creature);
 
 		explicit behavior_faction_enforcer(const settings_type& settings) : m_settings(settings) {}
 		void initialize(hook_subscriptions& hooks) override;
 
 	private:
-		hook_flow on_choose_target(creature_choose_target& hook);
-		hook_flow on_hit(creature_hit& hook);
+		hook_flow handle_before_engage(hook_creature_before_engage& hook);
+		hook_flow handle_before_retaliate(hook_creature_before_retaliate& hook);
 		// Whether this creature's faction never targets a player.
 		[[nodiscard]] bool ignores_players(const creature_view& self) const;
 

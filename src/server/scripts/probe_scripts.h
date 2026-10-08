@@ -1,11 +1,12 @@
 #pragma once
 
 #include "server/scripts/all_scripts.h"
+#include "server/scripts/attack_options.h"
+#include "server/scripts/hook_table.h"
 #include "server/scripts/hooks.h"
 #include "server/scripts/script.h"
 #include "server/scripts/script_binding.h"
 #include "server/scripts/script_entry.h"
-#include "server/scripts/hook_table.h"
 
 #include "shared/util/claude_testing.h"
 
@@ -25,8 +26,9 @@
 #include <vector>
 
 // THE SELF-TEST'S PROBE SCRIPTS (HB-0395, plan creature_scripting sect. 8), Debug builds only: scripts whose filter,
-// flags, weight, answer and edits a test sets at registration, each recording what it heard in a journal the test
-// owns. Their ids sit in each kind's reserved probe range (probe_script_id_first); no world registry holds them.
+// flags, weight, answer, declared attacks and edits a test sets at registration, each recording what it heard in a
+// journal the test owns. Their ids sit in each kind's reserved probe range (probe_script_id_first); no world
+// registry holds them.
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -37,7 +39,7 @@ namespace hb::server::scripts
 	// framework's own tests drive.
 	inline constexpr hook_mask every_hook = (hook_mask{1} << hook_count) - 1;
 	inline constexpr hook_mask default_probe_hooks =
-		hook_bit(hook_id::creature_choose_target) | hook_bit(hook_id::player_experience_gaining);
+		hook_bit(hook_id::creature_before_engage) | hook_bit(hook_id::player_on_gain_experience);
 	// What a probe records for a field its hook does not carry.
 	inline constexpr std::int64_t probe_absent = -1;
 
@@ -46,19 +48,22 @@ namespace hb::server::scripts
 	struct probe_call
 	{
 		std::string script;
-		hook_id hook = hook_id::creature_spawned;
-		std::uint64_t seen = 0; // the reference field as it arrived: a target, else the amount
+		hook_id hook = hook_id::creature_after_spawn;
+		std::uint64_t seen = 0; // the reference field as it arrived: a target, else the number
 		std::uint64_t instance_calls = 0;
-		std::uint64_t subject = 0;          // the item guid, else the player, else the victim, else the creature
+		std::uint64_t subject = 0;          // the item guid, else the player, else the creature of the context
 		std::int64_t cause = probe_absent;  // cause / reason / delivery / source / pool, as the enum's value
-		std::int64_t other = probe_absent;  // attacker / killer / victim / lost target / creature / map
+		std::int64_t other = probe_absent;  // attacker / killer / victim / killed creature / target / map
 		std::int64_t base = probe_absent;   // the base_ value
 		std::int64_t spell = probe_absent;  // a spell id, input or field
-		std::int64_t kind = probe_absent;   // an item id or a creature id
+		std::int64_t kind = probe_absent;   // an item type id or a creature type id
 		std::int64_t victim = probe_absent; // a victim_kind
-		bool flag = false;                  // a bool reference field as it arrived (retaliate, consume)
-		bool critical = false;              // a critical field as it arrived (choose_action, damage_outgoing)
-		std::int64_t reach = probe_absent;  // a reach_tiles field as it arrived
+		bool flag = false;                  // a bool reference field as it arrived (retaliate, use_up)
+		bool critical = false;              // a critical as it arrived (before_attack's attack, on_attack)
+		std::int64_t reach = probe_absent;  // before_attack's reach max, or before_chase's stop_at_tiles, as it arrived
+		std::int64_t gap = probe_absent;    // a distance_tiles input
+		bool killed = false;                // a killed input
+		std::int64_t landed = probe_absent; // a read-only damage input (after_attack, after_hit)
 	};
 
 	struct probe_journal
@@ -77,19 +82,23 @@ namespace hb::server::scripts
 		script_flags flags;
 		int weight = 0;      // a modifier's share
 		bool accepts = true; // a modifier's per-spawn answer
-		hook_mask hooks = default_probe_hooks; // what it subscribes
-		hook_flow flow = hook_flow::proceed;   // what every subscriber answers
-		bool throws = false;                   // every subscriber throws instead
-		std::uint32_t retarget_to = 0;         // a target_id field: written over it when not 0
-		std::optional<std::int64_t> amount_to; // the numeric reference field (amount, damage, cost, ...): set to this
-		std::int64_t amount_add = 0;           // then this added
-		std::optional<bool> flag_to;           // a bool reference field (retaliate, consume)
-		std::int32_t spell_to = 0;             // a spell reference field (choose_action, death): when not 0
-		std::optional<cast_target_rule> rule_to;
-		std::optional<bool> critical_to;     // choose_action's critical
-		std::optional<int> reach_to;         // choose_action's reach_tiles
-		std::optional<int> cast_cooldown_to; // choose_action's cast_cooldown_ms
-		std::string subtitle_key; // creature_spawned: its subtitle line set to this raw text
+		hook_mask hooks = default_probe_hooks;      // what it subscribes
+		hook_flow flow = hook_flow::continue_chain; // what every subscriber answers
+		bool throws = false;                        // every subscriber throws instead
+		std::optional<attack_list> attacks;         // an entity or behavior probe's declared attacks
+		std::uint32_t retarget_to = 0;              // a target_id field: written over it when not 0
+		std::optional<std::int64_t> amount_to;      // the numeric reference field (amount, damage, cost, ...): set to this
+		std::int64_t amount_add = 0;                // then this added
+		std::optional<bool> flag_to;                // a bool reference field (retaliate, use_up)
+		std::optional<bool> cancel_to;              // a cancel field
+		std::optional<bool> apply_effect_to;        // item_before_use's apply_effect
+		std::int32_t spell_to = 0;                  // before_attack: a spell attack with this id; a death spell
+		std::optional<spell_hits> rule_to;          // a death spell's death_spell_hits
+		std::optional<bool> critical_to;            // before_attack's attack.critical
+		std::optional<int> reach_to;                // before_attack's attack.reach.max_tiles
+		std::optional<int> cast_cooldown_to;        // before_attack's attack.cooldown_ms
+		std::optional<int> stop_at_to;              // before_chase's stop_at_tiles
+		std::string subtitle_key; // creature_after_spawn: its subtitle line set to this raw text
 		std::vector<named_reference> references;
 		probe_journal* journal = nullptr;
 	};
@@ -115,9 +124,21 @@ namespace hb::server::scripts
 		{
 			return static_cast<std::int64_t>(hook.experience);
 		}
+		else if constexpr (requires(hook_type& h) { h.gold = 0; })
+		{
+			return hook.gold;
+		}
+		else if constexpr (requires(hook_type& h) { h.wear = 0; })
+		{
+			return hook.wear;
+		}
 		else if constexpr (requires(hook_type& h) { h.cooldown_ms = 0; })
 		{
 			return hook.cooldown_ms;
+		}
+		else if constexpr (requires(hook_type& h) { h.stop_at_tiles = 0; })
+		{
+			return hook.stop_at_tiles;
 		}
 		else
 		{
@@ -154,9 +175,48 @@ namespace hb::server::scripts
 		{
 			probe_set_number(hook.experience, config);
 		}
+		else if constexpr (requires(hook_type& h) { h.gold = 0; })
+		{
+			probe_set_number(hook.gold, config);
+		}
+		else if constexpr (requires(hook_type& h) { h.wear = 0; })
+		{
+			probe_set_number(hook.wear, config);
+		}
 		else if constexpr (requires(hook_type& h) { h.cooldown_ms = 0; })
 		{
 			probe_set_number(hook.cooldown_ms, config);
+		}
+	}
+
+	// before_attack's attack, as the config edits it.
+	inline void probe_edit_attack(attack_option& attack, const probe_config& config)
+	{
+		if (config.spell_to != 0)
+		{
+			attack.kind = attack_kind::spell;
+			attack.spell_id = config.spell_to;
+		}
+		if (config.critical_to.has_value())
+		{
+			attack.critical = *config.critical_to;
+		}
+		if (config.reach_to.has_value())
+		{
+			attack.reach.max_tiles = *config.reach_to;
+		}
+		if (config.cast_cooldown_to.has_value())
+		{
+			attack.cooldown_ms = *config.cast_cooldown_to;
+		}
+	}
+
+	template <typename field_type>
+	void probe_set(field_type& field, const std::optional<field_type>& value)
+	{
+		if (value.has_value())
+		{
+			field = *value;
 		}
 	}
 
@@ -171,12 +231,9 @@ namespace hb::server::scripts
 			}
 		}
 		probe_edit_amount(hook, config);
-		if constexpr (requires(hook_type& h) { h.spell_id = std::int32_t{}; })
+		if constexpr (requires { hook.attack; })
 		{
-			if (config.spell_to != 0)
-			{
-				hook.spell_id = config.spell_to;
-			}
+			probe_edit_attack(hook.attack, config);
 		}
 		if constexpr (requires(hook_type& h) { h.death_spell_id = std::int32_t{}; })
 		{
@@ -185,51 +242,33 @@ namespace hb::server::scripts
 				hook.death_spell_id = config.spell_to;
 			}
 		}
-		if constexpr (requires(hook_type& h) { h.target_rule = cast_target_rule{}; })
+		if constexpr (requires(hook_type& h) { h.death_spell_hits = spell_hits{}; })
 		{
-			if (config.rule_to.has_value())
-			{
-				hook.target_rule = *config.rule_to;
-			}
+			probe_set(hook.death_spell_hits, config.rule_to);
 		}
 		if constexpr (requires(hook_type& h) { h.retaliate = bool{}; })
 		{
-			if (config.flag_to.has_value())
-			{
-				hook.retaliate = *config.flag_to;
-			}
+			probe_set(hook.retaliate, config.flag_to);
 		}
-		if constexpr (requires(hook_type& h) { h.critical = bool{}; })
+		if constexpr (requires(hook_type& h) { h.use_up = bool{}; })
 		{
-			if (config.critical_to.has_value())
-			{
-				hook.critical = *config.critical_to;
-			}
+			probe_set(hook.use_up, config.flag_to);
 		}
-		if constexpr (requires(hook_type& h) { h.reach_tiles = int{}; })
+		if constexpr (requires(hook_type& h) { h.cancel = bool{}; })
 		{
-			if (config.reach_to.has_value())
-			{
-				hook.reach_tiles = *config.reach_to;
-			}
+			probe_set(hook.cancel, config.cancel_to);
 		}
-		if constexpr (requires(hook_type& h) { h.cast_cooldown_ms = int{}; })
+		if constexpr (requires(hook_type& h) { h.apply_effect = bool{}; })
 		{
-			if (config.cast_cooldown_to.has_value())
-			{
-				hook.cast_cooldown_ms = *config.cast_cooldown_to;
-			}
+			probe_set(hook.apply_effect, config.apply_effect_to);
 		}
-		if constexpr (requires(hook_type& h) { h.consume = bool{}; })
+		if constexpr (requires(hook_type& h) { h.stop_at_tiles = int{}; })
 		{
-			if (config.flag_to.has_value())
-			{
-				hook.consume = *config.flag_to;
-			}
+			probe_set(hook.stop_at_tiles, config.stop_at_to);
 		}
 	}
 
-	// Who a hook is about: the item, else the player, else a struck victim, else the creature of the context.
+	// Who a hook is about: the item, else the player, else the creature of the context.
 	template <typename hook_type>
 	[[nodiscard]] std::uint64_t probe_subject(const hook_type& hook)
 	{
@@ -241,13 +280,9 @@ namespace hb::server::scripts
 		{
 			return hook.player_id;
 		}
-		else if constexpr (requires { hook.victim_id; hook.attacker_id; })
-		{
-			return hook.victim_id;
-		}
 		else
 		{
-			return hook.context.has_creature() ? hook.context.self().guid() : 0;
+			return hook.context.has_self() ? hook.context.self().id() : 0;
 		}
 	}
 
@@ -281,7 +316,7 @@ namespace hb::server::scripts
 		}
 	}
 
-	// The other party: an attacker, killer, victim, lost target, killed creature, current target or map.
+	// The other party: an attacker, killer, victim, killed creature, current or read-only target, or map.
 	template <typename hook_type>
 	[[nodiscard]] std::int64_t probe_other(const hook_type& hook)
 	{
@@ -297,17 +332,17 @@ namespace hb::server::scripts
 		{
 			return hook.victim_id;
 		}
-		else if constexpr (requires { hook.lost_target_id; })
+		else if constexpr (requires { hook.killed_creature_id; })
 		{
-			return hook.lost_target_id;
-		}
-		else if constexpr (requires { hook.creature_guid; })
-		{
-			return hook.creature_guid;
+			return hook.killed_creature_id;
 		}
 		else if constexpr (requires { hook.current_target_id; })
 		{
 			return hook.current_target_id;
+		}
+		else if constexpr (requires { hook.target_id; })
+		{
+			return hook.target_id;
 		}
 		else if constexpr (requires { hook.map_id; })
 		{
@@ -330,13 +365,21 @@ namespace hb::server::scripts
 		{
 			return hook.base_damage;
 		}
-		else if constexpr (requires { hook.base_cost; })
+		else if constexpr (requires { hook.base_mana_cost; })
 		{
-			return hook.base_cost;
+			return hook.base_mana_cost;
 		}
 		else if constexpr (requires { hook.base_experience; })
 		{
 			return static_cast<std::int64_t>(hook.base_experience);
+		}
+		else if constexpr (requires { hook.base_gold; })
+		{
+			return hook.base_gold;
+		}
+		else if constexpr (requires { hook.base_wear; })
+		{
+			return hook.base_wear;
 		}
 		else
 		{
@@ -370,13 +413,17 @@ namespace hb::server::scripts
 		{
 			call.spell = hook.death_spell_id;
 		}
-		if constexpr (requires { hook.item_id; })
+		else if constexpr (requires { hook.attack; })
 		{
-			call.kind = hook.item_id;
+			call.spell = hook.attack.spell_id;
 		}
-		else if constexpr (requires { hook.creature_id; })
+		if constexpr (requires { hook.item_type_id; })
 		{
-			call.kind = hook.creature_id;
+			call.kind = hook.item_type_id;
+		}
+		else if constexpr (requires { hook.killed_creature_type_id; })
+		{
+			call.kind = hook.killed_creature_type_id;
 		}
 		if constexpr (requires { hook.victim; })
 		{
@@ -386,17 +433,31 @@ namespace hb::server::scripts
 		{
 			call.critical = hook.critical;
 		}
-		if constexpr (requires { hook.reach_tiles; })
+		if constexpr (requires { hook.attack; })
 		{
-			call.reach = hook.reach_tiles;
+			call.critical = hook.attack.critical;
+			call.reach = hook.attack.reach.max_tiles;
+		}
+		if constexpr (requires { hook.stop_at_tiles; })
+		{
+			call.reach = hook.stop_at_tiles;
+		}
+		if constexpr (requires { hook.distance_tiles; })
+		{
+			call.gap = hook.distance_tiles;
+		}
+		if constexpr (requires { hook.killed; })
+		{
+			call.killed = hook.killed;
+			call.landed = hook.damage;
 		}
 		if constexpr (requires { hook.retaliate; })
 		{
 			call.flag = hook.retaliate;
 		}
-		else if constexpr (requires { hook.consume; })
+		else if constexpr (requires { hook.use_up; })
 		{
-			call.flag = hook.consume;
+			call.flag = hook.use_up;
 		}
 		return call;
 	}
@@ -418,14 +479,19 @@ namespace hb::server::scripts
 
 		void initialize(hook_subscriptions& hooks) override
 		{
-			subscribe_each<creature_spawned, creature_woke, creature_despawned, creature_template_reloaded,
-			               creature_choose_target, creature_choose_action, creature_decide, creature_target_lost,
-			               creature_hit, creature_death, damage_taking, creature_damage_outgoing, creature_mana_regen,
-			               creature_spell_cost, creature_hp_regen, creature_cast_refused, item_use, item_equipping,
-			               item_unequipped, item_durability_loss, item_broken, map_player_entered, map_player_left,
-			               global_boot_done, global_shutdown, global_tick, player_experience_gaining,
-			               player_damage_dealing, player_gold_gaining, player_killed_creature, player_died,
-			               player_spell_cost, player_regen>(hooks);
+			subscribe_each<hook_creature_after_spawn, hook_creature_after_wake, hook_creature_after_reload,
+			               hook_creature_before_despawn, hook_creature_before_engage, hook_creature_after_engage,
+			               hook_creature_before_chase, hook_creature_after_disengage, hook_creature_before_attack,
+			               hook_creature_on_cast, hook_creature_after_cast, hook_creature_cast_refused,
+			               hook_creature_on_attack, hook_creature_after_attack, hook_creature_attack_dodged,
+			               hook_creature_on_hit, hook_creature_after_hit, hook_creature_before_retaliate,
+			               hook_creature_before_death, hook_creature_on_death, hook_creature_on_regen,
+			               hook_item_before_equip, hook_item_before_use, hook_item_on_lose_durability,
+			               hook_item_after_break, hook_item_after_unequip, hook_map_after_player_enter,
+			               hook_map_after_player_leave, hook_world_after_boot, hook_world_every_second,
+			               hook_world_before_shutdown, hook_player_on_attack, hook_player_on_hit,
+			               hook_player_after_kill, hook_player_before_death, hook_player_on_gain_experience,
+			               hook_player_on_gain_gold, hook_player_on_cast, hook_player_on_regen>(hooks);
 		}
 
 		[[nodiscard]] nlohmann::json save_state() const override
@@ -454,11 +520,11 @@ namespace hb::server::scripts
 		{
 			if ((m_config.hooks & hook_bit(hook_type::id)) != 0)
 			{
-				hooks.subscribe<hook_type>(this, &probe_script::template on_hook<hook_type>);
+				hooks.subscribe<hook_type>(this, &probe_script::template handle_hook<hook_type>);
 			}
 		}
 		template <typename hook_type>
-		hook_flow on_hook(hook_type& hook)
+		hook_flow handle_hook(hook_type& hook)
 		{
 			probe_call call = probe_read(hook);
 			call.script = m_name;
@@ -466,7 +532,7 @@ namespace hb::server::scripts
 			m_config.journal->calls.push_back(std::move(call));
 			++m_calls;
 			probe_edit(hook, m_config);
-			if constexpr (std::is_same_v<hook_type, creature_spawned>)
+			if constexpr (std::is_same_v<hook_type, hook_creature_after_spawn>)
 			{
 				if (!m_config.subtitle_key.empty())
 				{
@@ -530,10 +596,18 @@ namespace hb::server::scripts
 	public:
 		using probe_entry_core<creature_script_entry, kind_base>::probe_entry_core;
 
-		[[nodiscard]] bool targets(const creature_template& creature) const override
+		[[nodiscard]] bool applies_to(const creature_template& creature) const override
 		{
 			const std::vector<int>& ids = this->m_config.creature_ids;
 			return std::find(ids.begin(), ids.end(), creature.id) != ids.end();
+		}
+		[[nodiscard]] bool declares_attacks() const override
+		{
+			return this->m_config.attacks.has_value();
+		}
+		[[nodiscard]] attack_list attacks_of([[maybe_unused]] const script& instance) const override
+		{
+			return this->m_config.attacks.value_or(attack_list{});
 		}
 	};
 
@@ -542,12 +616,12 @@ namespace hb::server::scripts
 	public:
 		using probe_entry_core<entity_modifier_entry, entity_modifier_script>::probe_entry_core;
 
-		[[nodiscard]] bool targets(const creature_template& creature) const override
+		[[nodiscard]] bool applies_to(const creature_template& creature) const override
 		{
 			const std::vector<int>& ids = m_config.creature_ids;
 			return std::find(ids.begin(), ids.end(), creature.id) != ids.end();
 		}
-		[[nodiscard]] bool accepts([[maybe_unused]] const creature_view& creature) const override
+		[[nodiscard]] bool accepts_spawn([[maybe_unused]] const creature_view& creature) const override
 		{
 			return m_config.accepts;
 		}
@@ -562,7 +636,7 @@ namespace hb::server::scripts
 	public:
 		using probe_entry_core<item_script_entry, item_script>::probe_entry_core;
 
-		[[nodiscard]] bool targets(const item_definition& item) const override
+		[[nodiscard]] bool applies_to(const item_definition& item) const override
 		{
 			const std::vector<int>& ids = m_config.item_ids;
 			return std::find(ids.begin(), ids.end(), item.id) != ids.end();
@@ -574,17 +648,17 @@ namespace hb::server::scripts
 	public:
 		using probe_entry_core<map_script_entry, map_script>::probe_entry_core;
 
-		[[nodiscard]] bool targets(const map_identity& map) const override
+		[[nodiscard]] bool applies_to(const map_identity& map) const override
 		{
 			const std::vector<std::int64_t>& ids = m_config.map_ids;
 			return std::find(ids.begin(), ids.end(), map.id) != ids.end();
 		}
 	};
 
-	class probe_global_entry final : public probe_entry_core<global_event_entry, global_event_script>
+	class probe_world_entry final : public probe_entry_core<world_script_entry, world_script>
 	{
 	public:
-		using probe_entry_core<global_event_entry, global_event_script>::probe_entry_core;
+		using probe_entry_core<world_script_entry, world_script>::probe_entry_core;
 	};
 
 	// A probe entry of the kind its id names.
@@ -616,7 +690,7 @@ namespace hb::server::scripts
 		}
 		else
 		{
-			return std::make_unique<probe_global_entry>(raw, name, std::move(config));
+			return std::make_unique<probe_world_entry>(raw, name, std::move(config));
 		}
 	}
 
@@ -646,7 +720,7 @@ namespace hb::server::scripts
 
 		explicit probe_tunable_modifier([[maybe_unused]] const settings_type& settings) {}
 
-		[[nodiscard]] static bool targets(const creature_template& creature, const settings_type& settings)
+		[[nodiscard]] static bool applies_to(const creature_template& creature, const settings_type& settings)
 		{
 			return creature.id == settings.creature_id;
 		}

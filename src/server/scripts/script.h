@@ -74,10 +74,10 @@ namespace hb::server::scripts
 		static constexpr script_type kind = script_type::map;
 	};
 
-	class global_event_script : public script
+	class world_script : public script
 	{
 	public:
-		static constexpr script_type kind = script_type::global_event;
+		static constexpr script_type kind = script_type::world;
 	};
 
 } // namespace hb::server::scripts

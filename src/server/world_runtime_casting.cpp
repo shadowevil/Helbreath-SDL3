@@ -272,19 +272,19 @@ namespace hb::server
 			return;
 		}
 
-		// 5. mana, less the worn mana save, then player_spell_cost: worked out once, here (HB-0395), and charged at
+		// 5. mana, less the worn mana save, then player_on_cast: worked out once, here (HB-0395), and charged at
 		//    resolution; never below 0.
 		const int base_cost = cast_mana_cost(session, *spell);
 		int mana_cost = base_cost;
-		static_cast<void>(fire_player_hook<scripts::player_spell_cost>(
+		static_cast<void>(fire_hook<scripts::hook_player_on_cast>(
 			session, now,
 			[&](const scripts::hook_context& context)
 			{
-				return scripts::player_spell_cost{.context = context,
-				                                  .player_id = session.entity.id(),
-				                                  .spell_id = spell->id,
-				                                  .base_cost = base_cost,
-				                                  .mana_cost = mana_cost};
+				return scripts::hook_player_on_cast{.context = context,
+				                                    .player_id = session.entity.id(),
+				                                    .spell_id = spell->id,
+				                                    .base_mana_cost = base_cost,
+				                                    .mana_cost = mana_cost};
 			}));
 		mana_cost = std::max(0, mana_cost);
 		if (session.current_mp < mana_cost)
