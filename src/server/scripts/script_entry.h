@@ -53,8 +53,11 @@ namespace hb::server::scripts
 		// nothing: on false `fault` says why and the settings in force are unchanged. The document is the whole
 		// file (its `localization` block included, which the script ignores).
 		[[nodiscard]] virtual bool read_settings(const nlohmann::json& document, std::string& fault) = 0;
-		// The code defaults as a document: what a missing file is written from.
-		[[nodiscard]] virtual nlohmann::json default_settings() const = 0;
+		// The code defaults as a document, keys in the settings table's order: what a missing file is written from.
+		[[nodiscard]] virtual nlohmann::ordered_json default_settings() const = 0;
+		// Whether a top-level settings key is one this script reads; a file's other keys are warned about and
+		// ignored. An entry that reads its document itself knows every key.
+		[[nodiscard]] virtual bool knows_settings_key([[maybe_unused]] std::string_view key) const { return true; }
 		// Back to the code defaults: a bad file at boot runs on them.
 		virtual void reset_settings() = 0;
 		// The settings layer's switch (plan sect. 5): off while its file is bad. A disabled script keeps its

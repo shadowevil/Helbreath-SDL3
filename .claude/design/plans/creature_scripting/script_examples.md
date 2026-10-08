@@ -112,7 +112,7 @@ hook_flow entity_abaddon::on_spawned(creature_spawned& hook)
 
 hook_flow entity_abaddon::on_hit(creature_hit& hook)
 {
-	const bool below_threshold = hook.hp_after * percent_whole < hook.context.view().hp_max * m_settings.enrage_below_percent;
+	const bool below_threshold = hook.hp_after * percent_whole < hook.context.self().hp_max * m_settings.enrage_below_percent;
 	if (!m_enraged && below_threshold)
 	{
 		m_enraged = true;
@@ -231,7 +231,7 @@ namespace hb::server::scripts
 ```cpp
 hook_flow behavior_caster::on_choose_action(creature_choose_action& hook)
 {
-	const creature_view& self = hook.context.view();
+	const creature_view& self = hook.context.self();
 	const std::int64_t now_ms = hook.context.now_ms();
 	if (now_ms < m_pause_until_ms || !hook.context.world().roll_percent(m_settings.cast_chance_percent))
 	{
@@ -241,7 +241,7 @@ hook_flow behavior_caster::on_choose_action(creature_choose_action& hook)
 	for (const caster_spell& spell : m_settings.ladder)
 	{
 		const bool in_range = distance >= spell.min_range_tiles && distance <= spell.max_range_tiles;
-		if (in_range && hook.context.world().can_afford(spell.spell_id))
+		if (in_range && hook.context.world().can_cast(hook.context.self().guid(), spell.spell_id))
 		{
 			hook.spell_id = spell.spell_id; // charged through creature_spell_cost, hits by faction
 			m_pause_until_ms = now_ms + m_settings.cast_pause_ms;
@@ -582,7 +582,7 @@ namespace hb::server::scripts
 ## What the examples surfaced
 
 - Hooks needed beyond the catalogue's MUST and SHOULD set: none, but the framework needs a few context helpers -
-  `notify` (one player), `announce` (everyone), `weakest_prey_player`, `can_afford`, `roll_percent`, `distance_to`.
+  `notify` (one player), `announce` (everyone), `weakest_prey_player`, `can_cast` (spell set, mana and its cooldown over), `roll_percent`, `distance_to`.
   Each is a phase 1 item.
 - Item and map scripts filter on `item_template` / `map_definition`, so `item_ref` and `map_ref` join `creature_ref`
   as framework types.

@@ -59,6 +59,8 @@ namespace hb::server::scripts
 	class script_world
 	{
 	public:
+		static constexpr std::int32_t no_spell = 0; // a spell_id field's "none": melee, or never casts
+
 		virtual ~script_world() = default;
 
 		// The world loop's monotonic clock: what a fire point with no `now` of its own stamps its context with.
@@ -77,8 +79,9 @@ namespace hb::server::scripts
 		                                                                prey_scope scope) = 0;
 		// Whether a live id is an entered player (false for a creature or an id that is gone).
 		[[nodiscard]] virtual bool is_player(std::uint32_t object_id) const = 0;
-		// Whether the creature's mana covers the spell's base cost (creature_spell_cost may still change it).
-		[[nodiscard]] virtual bool can_afford(std::uint32_t creature_guid, std::int32_t spell_id) const = 0;
+		// Whether the creature may cast the spell now (HB-0404): a spell is set (not 0), its mana covers the base cost
+		// (creature_spell_cost may still change it), and its cooldown on that spell is over. Any script may ask.
+		[[nodiscard]] virtual bool can_cast(std::uint32_t creature_guid, std::int32_t spell_id) const = 0;
 
 		// The calling script's text: a key in its settings' localization, or raw text (plan sect. 2b). One subtitle
 		// line per script per creature; a line set without a colour draws in the client's 1999 gold.
@@ -107,9 +110,9 @@ namespace hb::server::scripts
 
 		[[nodiscard]] script_world& world() const { return m_world; }
 		[[nodiscard]] bool has_creature() const { return m_creature != nullptr; }
-		// The creature a creature hook is about. Asked on a hook with none, it throws: a script fault, which
-		// disables the script with one message.
-		[[nodiscard]] const creature_view& view() const;
+		// The creature a creature hook is about: the script's own. Asked on a hook with none, it throws: a script
+		// fault, which disables the script with one message.
+		[[nodiscard]] const creature_view& self() const;
 		// The world loop's monotonic clock.
 		[[nodiscard]] double now_seconds() const { return m_now_seconds; }
 		[[nodiscard]] std::int64_t now_ms() const;

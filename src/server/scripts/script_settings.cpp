@@ -10,8 +10,10 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace hb::server::scripts
 {
@@ -46,13 +48,27 @@ namespace hb::server::scripts
 
 	std::string script_settings_files::default_file_text(const script_entry& entry)
 	{
-		const nlohmann::json defaults = entry.default_settings();
+		const nlohmann::ordered_json defaults = entry.default_settings();
 		return std::format("// {} - the settings of the {} script '{}', written from its code defaults because the "
 		                   "file was missing.\n// Delete a key to return it to its code default. The server re-reads "
 		                   "this file a few seconds after a save; a bad save disables the script until it is fixed.\n"
 		                   "{}\n",
 		                   entry.file_stem(), script_type_prefix(entry.type()), entry.name(),
 		                   defaults.dump(hb::shared::config::json_indent_spaces));
+	}
+
+	std::vector<std::string> script_settings_files::unknown_keys(const nlohmann::json& document,
+	                                                             const script_entry& entry)
+	{
+		std::vector<std::string> unknown;
+		for (const auto& [key, value] : document.items())
+		{
+			if (key != localization_key && !entry.knows_settings_key(key))
+			{
+				unknown.push_back(key);
+			}
+		}
+		return unknown;
 	}
 
 	bool script_settings_files::write_default(const script_entry& entry, const std::filesystem::path& file)
@@ -139,6 +155,20 @@ namespace hb::server::scripts
 			return false;
 		}
 		m_strings.set_localization(entry.file_stem(), std::move(block));
+		const std::vector<std::string> unknown = unknown_keys(document, entry);
+		if (!unknown.empty())
+		{
+			std::string listed;
+			for (const std::string& key : unknown)
+			{
+				if (!listed.empty())
+				{
+					listed += ", ";
+				}
+				listed += key;
+			}
+			log::warning("script {}: unknown settings key(s) {} - ignored", entry.file_stem(), listed);
+		}
 		return true;
 	}
 

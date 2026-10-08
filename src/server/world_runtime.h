@@ -856,7 +856,7 @@ namespace hb::server
 			[[nodiscard]] std::optional<std::uint32_t> nearest_prey(std::uint32_t creature_guid,
 			                                                        scripts::prey_scope scope) override;
 			[[nodiscard]] bool is_player(std::uint32_t object_id) const override;
-			[[nodiscard]] bool can_afford(std::uint32_t creature_guid, std::int32_t spell_id) const override;
+			[[nodiscard]] bool can_cast(std::uint32_t creature_guid, std::int32_t spell_id) const override;
 			void set_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller, std::string_view key,
 			                  std::optional<scripts::subtitle_colour> colour) override;
 			void clear_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller) override;
@@ -1871,6 +1871,15 @@ namespace hb::server
 		// creature_cast_refused, counted as a refused value of the hook that chose the spell.
 		void refuse_creature_cast(npc& subject, std::int32_t spell_id, scripts::cast_refusal reason,
 		                          scripts::hook_id chosen_by, double now);
+		// THE CAST COOLDOWN (HB-0404): one per creature and spell, its length the script's. Running while `now` is
+		// short of its end. Pure.
+		[[nodiscard]] static bool cast_cooling_down(const npc& caster, std::int32_t spell_id, double now);
+		// Starts the spell's cooldown, `cooldown_ms` from now; 0 or less leaves none running.
+		static void start_cast_cooldown(npc& caster, std::int32_t spell_id, int cooldown_ms, double now);
+		// After a chosen cast: one that went out starts its cooldown; one refused as out of range starts it unless one
+		// is running, so a chase past the spell's reach is not asked every tick; any other refusal starts nothing.
+		static void settle_cast_cooldown(npc& caster, std::int32_t spell_id,
+		                                 std::optional<scripts::cast_refusal> refused, int cooldown_ms, double now);
 		// What creature_choose_target did at a decision (HB-0395): whether the nearest-first search is skipped, and
 		// the tile of a target the script switched to (the switch keeps the leash anchor).
 		struct scripted_target
@@ -3019,6 +3028,10 @@ namespace hb::server
 		// critical at every gap 1-4; at 5-6 a spell swing (no blow) carrying Lightning; at 7, or without mana at 5, it
 		// closes in; a same-faction player who struck it takes its Lightning, a same-faction bystander's splash none.
 		[[nodiscard]] static bool self_test_guard_scripts(hb::shared::db::database& world, map_service& maps);
+		// HB-0404: can_cast is false for spell 0 and without the mana; a cast that went out starts its cooldown and
+		// gates can_cast until it ends; an out_of_range refusal starts or keeps it, any other refusal starts nothing;
+		// the cooldowns die with the creature.
+		[[nodiscard]] static bool self_test_creature_cast_cooldown(hb::shared::db::database& world, map_service& maps);
 		// The neutral guard is player-proof by rule (verdict forbidden, a swing refused, the wire bit), and a traveler
 		// is never branded a criminal.
 		[[nodiscard]] static bool self_test_peace_rules(hb::shared::db::database& world, map_service& maps);

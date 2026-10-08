@@ -18,7 +18,8 @@
 // THE SCRIPT SETTINGS FILES (HB-0395, plan creature_scripting sect. 5): bin/server/scripts/<stem>.json, one per
 // registered script, read with comments allowed. A missing file is written from the script's code defaults; each
 // file is polled on the config reload's cadence and applied all or nothing - its tunables through the entry's
-// read_settings, its `localization` block into the script strings table.
+// read_settings, its `localization` block into the script strings table. A top-level key that is neither one of the
+// script's settings nor `localization` is warned about once per read, naming the script, and ignored.
 //
 // A bad file AT BOOT is set aside as <stem>.json.bad (one per script, overwritten), warned about once, and the script
 // runs on its code defaults from a fresh default file; the server keeps starting. A file that goes bad WHILE
@@ -63,6 +64,9 @@ namespace hb::server::scripts
 		                                             std::string& fault);
 		// The file a missing settings file is written as: a comment naming the script, then its code defaults.
 		[[nodiscard]] static std::string default_file_text(const script_entry& entry);
+		// The document's top-level keys the entry does not read, `localization` aside, in the document's order.
+		[[nodiscard]] static std::vector<std::string> unknown_keys(const nlohmann::json& document,
+		                                                           const script_entry& entry);
 		[[nodiscard]] static std::filesystem::path file_of(const std::filesystem::path& directory,
 		                                                   const script_entry& entry);
 

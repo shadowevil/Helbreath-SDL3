@@ -113,11 +113,20 @@ namespace hb::server
 		return m_world.find_session(object_id) != nullptr;
 	}
 
-	bool world_runtime::script_bridge::can_afford(std::uint32_t creature_guid, std::int32_t spell_id) const
+	bool world_runtime::script_bridge::can_cast(std::uint32_t creature_guid, std::int32_t spell_id) const
 	{
+		if (spell_id == no_spell)
+		{
+			return false;
+		}
 		const npc* caster = m_world.find_npc(creature_guid);
 		const spell_definition* spell = m_world.m_spells.definition_of(spell_id);
-		return caster != nullptr && spell != nullptr && caster->current_mp >= spell->mana_cost;
+		if (caster == nullptr || spell == nullptr)
+		{
+			return false; // a creature that is gone, or a spell the catalog does not hold
+		}
+		const bool affords = caster->current_mp >= spell->mana_cost;
+		return affords && !cast_cooling_down(*caster, spell_id, m_world.m_now_seconds);
 	}
 
 	void world_runtime::script_bridge::set_subtitle(std::uint32_t creature_guid, const scripts::script_entry& caller,

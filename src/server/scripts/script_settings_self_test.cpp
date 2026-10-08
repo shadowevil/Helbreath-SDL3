@@ -137,7 +137,7 @@ namespace hb::server::scripts
 				const std::string written = read_text(file);
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
 				check(written.starts_with("// entity_modifier_probe_tunable") &&
-				          nlohmann::json::parse(written, nullptr, true, true) == entry->default_settings() &&
+				          nlohmann::ordered_json::parse(written, nullptr, true, true) == entry->default_settings() &&
 				          modifier.weight() == probe_tunable_settings::default_weight && entry->enabled(),
 				      "script settings: a missing file is written from the code defaults with a header naming the script, "
 				      "and reads back as them");
@@ -174,7 +174,8 @@ namespace hb::server::scripts
 				files.open(bad_folder, entries);
 				const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
 				check(read_text(bad) == broken &&
-				          nlohmann::json::parse(read_text(file), nullptr, true, true) == entry->default_settings() &&
+				          nlohmann::ordered_json::parse(read_text(file), nullptr, true, true) ==
+				              entry->default_settings() &&
 				          modifier.weight() == probe_tunable_settings::default_weight && entry->enabled() &&
 				          captured.count("set aside as entity_modifier_probe_tunable.json.bad") == 1,
 				      "script settings: a bad file at boot becomes the one .bad (overwritten), with one warning, the code "
@@ -210,7 +211,7 @@ namespace hb::server::scripts
 			std::string fault;
 			const bool partial_read =
 				read_setting_fields(nlohmann::json{{"cast_pause_ms", read_pause_ms}}, partial, fault);
-			const nlohmann::json written = write_setting_fields(guard_settings{});
+			const nlohmann::ordered_json written = write_setting_fields(guard_settings{});
 			check(partial_read && partial.cast_pause_ms == read_pause_ms &&
 			          partial.critical_reach_tiles == guard_settings::default_critical_reach_tiles &&
 			          partial.ranged_spell_id == guard_settings::lightning.id &&
@@ -243,7 +244,7 @@ namespace hb::server::scripts
 
 			std::unique_ptr<script_entry> enforcer =
 				bind_script<behavior_faction_enforcer>(behavior_script_id::faction_enforcer);
-			const nlohmann::json enforcer_defaults = enforcer->default_settings();
+			const nlohmann::ordered_json enforcer_defaults = enforcer->default_settings();
 			fault.clear();
 			const bool element_out = !enforcer->read_settings(
 				{{"ignores_players_factions", {enforcer_settings::neutral_faction, no_such_faction}}}, fault);
@@ -256,9 +257,65 @@ namespace hb::server::scripts
 			                                           enforcer_settings::highest_faction);
 			check(element_out && element_fault == list_fault && not_a_list && fault == element_fault &&
 			          enforcer_defaults.at("ignores_players_factions") ==
-			              nlohmann::json::array({enforcer_settings::neutral_faction}),
+			              nlohmann::ordered_json::array({enforcer_settings::neutral_faction}),
 			      std::format("setting fields: a list element out of bounds, or no list, faults the file ({})",
 			                  element_fault));
+		}
+
+		// UNKNOWN KEYS AND KEY ORDER (HB-0404): a key the script does not read warns once per read, naming the script,
+		// and the file still applies; a default file lists its keys in the settings table's order.
+		void check_unknown_keys(hb::shared::util::self_test_checks& check, const std::filesystem::path& folder,
+		                        log_capture& captured)
+		{
+			constexpr std::string_view boot_warning =
+				"script entity_modifier_probe_tunable: unknown settings key(s) stray_one, stray_two - ignored";
+			constexpr std::string_view live_warning =
+				"script entity_modifier_probe_tunable: unknown settings key(s) stray_three - ignored";
+			constexpr std::string_view any_unknown = "unknown settings key(s)";
+			constexpr int reread_weight = live_weight + 1;
+			script_strings strings;
+			script_settings_files files(strings);
+			std::unique_ptr<script_entry> entry = tunable_entry();
+			std::vector<script_entry*> entries = {entry.get()};
+			const std::filesystem::path stray_folder = folder / "unknown_keys";
+			std::filesystem::create_directories(stray_folder);
+			const std::filesystem::path file = script_settings_files::file_of(stray_folder, *entry);
+			write_test_file(file, std::format("{{ \"stray_two\": true, \"weight\": {}, \"localization\": {{}}, "
+			                                  "\"stray_one\": 1 }}\n",
+			                                  live_weight));
+			captured.clear();
+			files.open(stray_folder, entries);
+			const auto& modifier = static_cast<const entity_modifier_entry&>(*entry);
+			check(modifier.weight() == live_weight && entry->enabled() && captured.count(boot_warning) == 1 &&
+			          captured.count(any_unknown) == 1,
+			      "script settings: unknown keys at boot warn once, naming the script and the keys; the file applies");
+
+			write_test_file(file, std::format("{{ \"weight\": {}, \"stray_three\": 0 }}\n", reread_weight));
+			captured.clear();
+			const script_settings_files::poll_result reread = settle(files);
+			check(reread.applied == 1 && modifier.weight() == reread_weight && entry->enabled() &&
+			          captured.count(live_warning) == 1 && captured.count(any_unknown) == 1,
+			      "script settings: an unknown key on a live re-read warns once and the file still applies");
+
+			const nlohmann::json document = {
+				{"weight", 1}, {"creature_id", 1}, {"localization", nlohmann::json::object()}};
+			probe_journal journal;
+			probe_config config;
+			config.journal = &journal;
+			probe_creature_entry<entity_script> custom(1, "custom_entry", config);
+			check(script_settings_files::unknown_keys(document, *entry).empty() &&
+			          script_settings_files::unknown_keys(nlohmann::json{{"stray", 0}}, *entry) ==
+			              std::vector<std::string>{"stray"} &&
+			          script_settings_files::unknown_keys(nlohmann::json{{"stray", 0}}, custom).empty(),
+			      "script settings: the table's keys and localization are known, another is not, and a custom entry "
+			      "knows every key");
+
+			// The probe's table lists weight before creature_id: the written file keeps that order, not alphabetical.
+			const std::string written = script_settings_files::default_file_text(*entry);
+			const std::size_t weight_at = written.find("\"weight\"");
+			const std::size_t creature_at = written.find("\"creature_id\"");
+			check(weight_at != std::string::npos && creature_at != std::string::npos && weight_at < creature_at,
+			      "script settings: a default file lists its keys in the settings table's order");
 		}
 
 		// THE STRINGS TABLE: ids stable through a reload that adds and edits text, raw interning and its cap.
@@ -565,6 +622,7 @@ namespace hb::server::scripts
 		hb::log::set_observer(&log_capture::on_line, &captured);
 		check_settings(check, folder, captured);
 		check_setting_fields(check);
+		check_unknown_keys(check, folder, captured);
 		check_strings(check, folder, captured);
 		check_text(check);
 		check_state(check, folder, captured);

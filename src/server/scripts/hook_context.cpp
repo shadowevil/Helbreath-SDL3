@@ -10,11 +10,11 @@
 namespace hb::server::scripts
 {
 
-	const creature_view& hook_context::view() const
+	const creature_view& hook_context::self() const
 	{
 		if (m_creature == nullptr)
 		{
-			throw std::logic_error("context.view() asked on a hook with no creature");
+			throw std::logic_error("context.self() asked on a hook with no creature");
 		}
 		return *m_creature;
 	}
@@ -35,12 +35,12 @@ namespace hb::server::scripts
 
 	void hook_context::set_subtitle(std::string_view key, std::optional<subtitle_colour> colour) const
 	{
-		m_world.set_subtitle(view().guid(), require_caller(), key, colour);
+		m_world.set_subtitle(self().guid(), require_caller(), key, colour);
 	}
 
 	void hook_context::clear_subtitle() const
 	{
-		m_world.clear_subtitle(view().guid(), require_caller());
+		m_world.clear_subtitle(self().guid(), require_caller());
 	}
 
 	void hook_context::notify(std::uint32_t player_id, std::string_view key) const

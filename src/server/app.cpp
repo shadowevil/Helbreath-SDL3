@@ -519,6 +519,8 @@ namespace hb::server
 			      "critical reach: a script's critical lands from its chosen reach with the bonus; the chase holds there");
 			check(world_runtime::self_test_guard_scripts(world, maps),
 			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 5-6");
+			check(world_runtime::self_test_creature_cast_cooldown(world, maps),
+			      "cast cooldown: can_cast asks spell, mana and cooldown; a cast out or out of range starts it");
 			check(world_runtime::self_test_peace_rules(world, maps),
 			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
 			check(world_runtime::self_test_summon_owner_stream(world, maps),

@@ -1128,6 +1128,7 @@ namespace hb::server
 		bool critical = false;
 		int reach_tiles = subject.attack_radius;
 		bool spell_as_swing = false;
+		int cast_cooldown_ms = 0;
 		// Proceed and stop act alike today: the default choice never picks a spell, so either way the fields as they
 		// stand decide (a swing needs its target in reach).
 		static_cast<void>(fire_creature_hook<scripts::creature_choose_action>(
@@ -1139,7 +1140,8 @@ namespace hb::server
 				                                       .target_id = target_id,
 				                                       .critical = critical,
 				                                       .reach_tiles = reach_tiles,
-				                                       .spell_as_swing = spell_as_swing};
+				                                       .spell_as_swing = spell_as_swing,
+				                                       .cast_cooldown_ms = cast_cooldown_ms};
 			}));
 		// A reach is at least adjacent and never past what it can see (or its own template's reach); the chase closes
 		// to it from now on.
@@ -1174,6 +1176,7 @@ namespace hb::server
 			const std::optional<scripts::cast_refusal> refused =
 				target_ok ? cast_chosen_spell(subject, spell_id, chosen, spell_as_swing, now)
 				          : std::optional<scripts::cast_refusal>(scripts::cast_refusal::invalid_target);
+			settle_cast_cooldown(subject, spell_id, refused, cast_cooldown_ms, now);
 			if (!refused.has_value())
 			{
 				return;
@@ -1216,6 +1219,39 @@ namespace hb::server
 		static_cast<void>(fire_creature_hook<scripts::creature_cast_refused>(
 			subject, now, [spell_id, reason](const scripts::hook_context& context)
 			{ return scripts::creature_cast_refused{.context = context, .spell_id = spell_id, .reason = reason}; }));
+	}
+
+	bool world_runtime::cast_cooling_down(const npc& caster, std::int32_t spell_id, double now)
+	{
+		const auto running = std::find_if(caster.cast_cooldowns.begin(), caster.cast_cooldowns.end(),
+		                                  [spell_id](const npc::cast_cooldown& cooldown)
+		                                  { return cooldown.spell_id == spell_id; });
+		return running != caster.cast_cooldowns.end() && now < running->ready_at_seconds;
+	}
+
+	void world_runtime::start_cast_cooldown(npc& caster, std::int32_t spell_id, int cooldown_ms, double now)
+	{
+		std::erase_if(caster.cast_cooldowns,
+		              [spell_id](const npc::cast_cooldown& cooldown) { return cooldown.spell_id == spell_id; });
+		if (cooldown_ms <= 0)
+		{
+			return;
+		}
+		caster.cast_cooldowns.push_back(npc::cast_cooldown{
+			.spell_id = spell_id,
+			.ready_at_seconds = now + static_cast<double>(cooldown_ms) / hb::shared::units::milliseconds_per_second});
+	}
+
+	void world_runtime::settle_cast_cooldown(npc& caster, std::int32_t spell_id,
+	                                         std::optional<scripts::cast_refusal> refused, int cooldown_ms, double now)
+	{
+		const bool went_out = !refused.has_value();
+		const bool out_of_range = refused == scripts::cast_refusal::out_of_range;
+		const bool none_running = !cast_cooling_down(caster, spell_id, now);
+		if (went_out || (out_of_range && none_running))
+		{
+			start_cast_cooldown(caster, spell_id, cooldown_ms, now);
+		}
 	}
 
 	void world_runtime::tick_npcs(double now)

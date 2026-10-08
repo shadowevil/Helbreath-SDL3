@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -222,6 +223,8 @@ namespace hb::server
 		constexpr int fixed_roll = 20;
 		constexpr int test_critical_bonus = 10; // the seed's bonus may be 0; a known one proves every swing carries it
 		constexpr int near_gap = 2;
+		constexpr int cast_pause_ms = 2000;
+		constexpr double past_pause_seconds = 3.0; // the pause above, ended
 		constexpr double never = 1.0e12;
 		constexpr double now = 100.0;
 
@@ -295,17 +298,17 @@ namespace hb::server
 		player.known_ids.push_back(guard_guid);
 		check(guard.scripted, "guard scripts: a placed Aresden guard is built with its scripts");
 
-		// One gate at the player standing `gap` tiles east, and the swing it was shown.
+		// One gate at `at` with the player standing `gap` tiles east, and the swing it was shown; gate() is at `now`.
 		std::size_t gate_mark = 0;
-		const auto gate = [&](int gap)
+		const auto gate_at = [&](int gap, double at)
 		{
 			sim.self_test_place(player, centre.x + gap, centre.y);
 			player.current_hp = pool_hp;
 			take_target(guard, player_id);
 			guard.next_step_time = 0.0;
 			gate_mark = player.conn.queued_bytes().size();
-			sim.m_now_seconds = now;
-			sim.run_attack_gate(guard, now);
+			sim.m_now_seconds = at;
+			sim.run_attack_gate(guard, at);
 			std::optional<hb::shared::net::attack_event> swing;
 			for (const hb::shared::net::message& sent : self_test_queued_messages(player, gate_mark))
 			{
@@ -316,6 +319,10 @@ namespace hb::server
 				}
 			}
 			return swing;
+		};
+		const auto gate = [&gate_at, now](int gap)
+		{
+			return gate_at(gap, now);
 		};
 		// Whether the last gate told the guard's Lightning after its swing: the motion first, then the spell's packets.
 		const auto cast_after_swing = [&]()
@@ -416,6 +423,31 @@ namespace hb::server
 		      "guard scripts: with no mana at 5 tiles a guard neither swings nor casts, and closes to 4");
 		guard.current_mp = guard_mana;
 
+		// A CAST PAUSE (HB-0404): cast_pause_ms is the framework's cast cooldown, asked through can_cast. Inside it a
+		// guard at 5 tiles neither swings nor casts and its reach drops to 4; once it ends the spell swing comes back.
+		sc::script_entry* guard_entry = sim.m_scripts.registry().find(sc::entity_script_id::guard_aresden);
+		std::string pause_fault;
+		const bool pause_read =
+			guard_entry != nullptr && guard_entry->read_settings({{"cast_pause_ms", cast_pause_ms}}, pause_fault);
+		const bool pause_first_cast = spell_swing(gate(first_cast_gap)) && cast_after_swing();
+		const int mana_in_pause = guard.current_mp;
+		const std::optional<hb::shared::net::attack_event> pause_swing = gate(first_cast_gap);
+		const bool pause_held = !pause_swing.has_value() && !cast_after_swing() && guard.current_mp == mana_in_pause &&
+		                        reach_of(guard) == critical_reach;
+		const bool pause_over_cast =
+			spell_swing(gate_at(first_cast_gap, now + past_pause_seconds)) && cast_after_swing();
+		sim.advance_pending_casts(now + past_pause_seconds + casts_landed_seconds);
+		check(pause_read && pause_first_cast && pause_held && pause_over_cast,
+		      std::format("guard scripts: a {} ms cast pause holds a guard at 5 tiles to no swing and no cast after "
+		                  "its spell swing, and the spell swing comes back once it ends ({})",
+		                  cast_pause_ms, pause_fault));
+		// The later checks run at `now` again: the pause and the cooldown it left go.
+		if (guard_entry != nullptr)
+		{
+			guard_entry->reset_settings();
+		}
+		guard.cast_cooldowns.clear();
+
 		// A SAME-FACTION PLAYER WHO STRUCK IT (user, 2026-10-07): fair game while the guard fights back - its Lightning
 		// lands on them, while a same-faction bystander in the splash who never struck is spared.
 		player.entity.set_faction(game::faction::aresden);
@@ -499,6 +531,132 @@ namespace hb::server
 		check(monster.current_hp == pool_hp - monster_critical && monster_critical > monster_basic,
 		      std::format("guard scripts: a monster within 4 takes the guard's critical too ({} against a basic {})",
 		                  monster_critical, monster_basic));
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_creature_cast_cooldown(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int slime_id = 1;
+		constexpr std::int32_t lightning_id = 18;
+		constexpr std::uint32_t caster_guid = creature_guid_base + 40'401;
+		constexpr std::uint32_t player_id = 4041;
+		constexpr std::int64_t player_character = 40'411;
+		constexpr int target_gap = 2; // inside Lightning's reach, past a slime's melee
+		constexpr int sight = 6;
+		constexpr int cooldown_ms = 2000;
+		constexpr double inside_cooldown = 1.0; // seconds after it started
+		constexpr double between_ends = 2.5;    // past a cooldown started at 0, short of one restarted at 1
+		constexpr double past_cooldown = 3.0;
+		constexpr double never = 1.0e12;
+		constexpr double now = 120.0;
+
+		sc::probe_journal journal;
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const spell_definition* lightning = rig.loaded ? rig.spells.definition_of(lightning_id) : nullptr;
+		const bool ready = rig.loaded && field.has_value() && rig.creatures.template_of(slime_id) != nullptr &&
+		                   lightning != nullptr && lightning->mana_cost > 0 &&
+		                   lightning->cast_range_tiles >= target_gap && maps.damage_allowed(field->identity.id);
+		check(ready, "cast cooldown: the catalogs load, Lightning costs mana and reaches, a map has clear ground");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_now_seconds = now;
+		sim.m_npcs.reserve(1);
+		sim.m_clients.reserve(1);
+		npc caster_row = self_test_creature(caster_guid, field->identity.id, centre.x, centre.y);
+		caster_row.entity.set_faction(game::faction::enemy);
+		caster_row.next_attack_time = never;
+		caster_row.is_aggressive = true;
+		caster_row.aggro_radius = sight;
+		caster_row.max_mp = lightning->mana_cost;
+		npc& caster = sim.add_npc(std::move(caster_row), now);
+		static_cast<void>(
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x + target_gap, centre.y));
+
+		// A probe choosing Lightning with the cooldown at every gate, never asking can_cast: the framework rule alone.
+		sc::probe_config chooser;
+		chooser.creature_ids = {slime_id};
+		chooser.hooks = sc::hook_bit(sc::hook_id::creature_choose_action);
+		chooser.journal = &journal;
+		chooser.spell_to = lightning_id;
+		chooser.cast_cooldown_to = cooldown_ms;
+		sc::script_registry registry;
+		registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_cooldown", std::move(chooser)));
+		sim.m_scripts.self_test_replace_registry(std::move(registry));
+		static_cast<void>(sim.m_scripts.relink_creatures(sim.m_npcs));
+		const sc::script_world& bridge = sim.m_script_bridge;
+		// One gate at `at`; true when a cast went out.
+		const auto gate = [&sim, &caster](double at)
+		{
+			sim.m_now_seconds = at;
+			take_target(caster, player_id);
+			caster.next_step_time = 0.0;
+			const std::size_t casts_before = sim.m_pending_casts.size();
+			sim.run_attack_gate(caster, at);
+			return sim.m_pending_casts.size() > casts_before;
+		};
+		const auto cooling = [&caster](double at)
+		{
+			return cast_cooling_down(caster, lightning_id, at);
+		};
+
+		// CAN_CAST: false for spell 0 and without the mana; true with the mana and no cooldown.
+		caster.current_mp = 0;
+		const bool broke_refused = !bridge.can_cast(caster_guid, lightning_id);
+		caster.current_mp = lightning->mana_cost;
+		check(!bridge.can_cast(caster_guid, sc::script_world::no_spell) && broke_refused &&
+		          bridge.can_cast(caster_guid, lightning_id),
+		      "cast cooldown: can_cast is false for spell 0 and without the mana, true with the mana and no cooldown");
+
+		// A REFUSED CAST starts nothing: refused as unaffordable, it never went out.
+		caster.current_mp = 0;
+		const bool broke_cast = gate(now);
+		check(!broke_cast && caster.cast_cooldowns.empty() && !cooling(now),
+		      "cast cooldown: a cast refused as unaffordable starts no cooldown");
+
+		// A CAST THAT WENT OUT starts it: can_cast is false until it ends, with the mana there, and true after.
+		caster.current_mp = lightning->mana_cost;
+		const bool cast_went = gate(now);
+		caster.current_mp = lightning->mana_cost; // the cast spent it
+		sim.m_now_seconds = now + inside_cooldown;
+		const bool gated = !bridge.can_cast(caster_guid, lightning_id);
+		sim.m_now_seconds = now + past_cooldown;
+		const bool open_again = bridge.can_cast(caster_guid, lightning_id);
+		check(cast_went && gated && open_again,
+		      std::format("cast cooldown: a cast that went out gates can_cast for its {} ms, and it opens after",
+		                  cooldown_ms));
+
+		// OUT OF RANGE starts one when none runs, and leaves a running one as it stands (no restart).
+		caster.cast_cooldowns.clear();
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::out_of_range, cooldown_ms, now);
+		const bool range_started = cooling(now + inside_cooldown);
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::out_of_range, cooldown_ms, now + inside_cooldown);
+		const bool range_kept = cooling(now + inside_cooldown) && !cooling(now + between_ends);
+		check(range_started && range_kept,
+		      "cast cooldown: an out_of_range refusal starts the cooldown when none runs and keeps a running one");
+
+		// EVERY OTHER REFUSAL starts nothing.
+		caster.cast_cooldowns.clear();
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::invalid_target, cooldown_ms, now);
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::unknown_spell, cooldown_ms, now);
+		settle_cast_cooldown(caster, lightning_id, sc::cast_refusal::unaffordable, cooldown_ms, now);
+		check(caster.cast_cooldowns.empty(),
+		      "cast cooldown: an invalid target, an unknown spell or no mana starts no cooldown");
+
+		// It dies with the creature.
+		start_cast_cooldown(caster, lightning_id, cooldown_ms, now);
+		const bool held_alive = cooling(now);
+		sim.m_now_seconds = now;
+		sim.kill_creature(caster, now);
+		check(held_alive && caster.cast_cooldowns.empty(), "cast cooldown: a creature's cooldowns die with it");
 		return check.ok();
 	}
 

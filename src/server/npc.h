@@ -216,6 +216,14 @@ namespace hb::server
 		scripts::entity_modifier_id modifier{};
 		bool scripted = false;
 		bool boss_mode = false;
+		// HB-0404: when it may next cast a spell a script chose (creature_choose_action's cast_cooldown_ms), one per
+		// spell. Memory only, dropped at death: a cooldown dies with the creature.
+		struct cast_cooldown
+		{
+			std::int32_t spell_id = 0;
+			double ready_at_seconds = 0.0;
+		};
+		std::vector<cast_cooldown> cast_cooldowns; // empty unless a chosen cast carried a cooldown
 
 		// Timed states (a freeze, a poison). Server-only, never persisted - a respawned creature comes back
 		// clean, and empty in the common case keeps the status sweep free.

@@ -25,7 +25,8 @@
 //   };
 //
 // The framework reads a file onto a fresh my_settings{} (an absent key keeps its default, a present key out of
-// bounds faults the whole file), writes every field in table order, and writes the default file from my_settings{}.
+// bounds faults the whole file, a key the table does not name is warned about and ignored), writes every field in
+// table order (an ordered_json document), and writes the default file from my_settings{}.
 // A new kind of field (a flag, a text) is one more struct here with read() and write().
 
 namespace hb::server::scripts
@@ -56,7 +57,7 @@ namespace hb::server::scripts
 			settings.*member = static_cast<value_type>(value.get<std::int64_t>());
 			return true;
 		}
-		void write(nlohmann::json& document, const owner_type& settings) const
+		void write(nlohmann::ordered_json& document, const owner_type& settings) const
 		{
 			document[std::string(key)] = settings.*member;
 		}
@@ -90,7 +91,7 @@ namespace hb::server::scripts
 			settings.*member = std::move(read_values);
 			return true;
 		}
-		void write(nlohmann::json& document, const owner_type& settings) const
+		void write(nlohmann::ordered_json& document, const owner_type& settings) const
 		{
 			document[std::string(key)] = settings.*member;
 		}
@@ -139,11 +140,18 @@ namespace hb::server::scripts
 		}
 	}
 
-	// Every field of `settings`, one key each.
+	// Whether the struct's table names `key`.
 	template <typename settings_type>
-	[[nodiscard]] nlohmann::json write_setting_fields(const settings_type& settings)
+	[[nodiscard]] bool has_setting_field(std::string_view key)
 	{
-		nlohmann::json document = nlohmann::json::object();
+		return std::apply([key](const auto&... field) { return ((field.key == key) || ...); }, settings_type::fields);
+	}
+
+	// Every field of `settings`, one key each, in table order.
+	template <typename settings_type>
+	[[nodiscard]] nlohmann::ordered_json write_setting_fields(const settings_type& settings)
+	{
+		nlohmann::ordered_json document = nlohmann::ordered_json::object();
 		std::apply([&](const auto&... field) { (field.write(document, settings), ...); }, settings_type::fields);
 		return document;
 	}

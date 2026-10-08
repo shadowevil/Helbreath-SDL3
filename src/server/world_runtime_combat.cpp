@@ -1331,6 +1331,7 @@ namespace hb::server
 		subject.ignored_target_id = 0;
 		subject.ignore_ends_at_home = false;
 		subject.evade_logged_ids.clear();
+		subject.cast_cooldowns.clear(); // its cast cooldowns die with it (HB-0404)
 		subject.state = npc::ai_state::wander;
 		subject.path.clear();
 		subject.path_index = 0;

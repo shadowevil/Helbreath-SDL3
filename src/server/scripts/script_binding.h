@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -103,9 +104,14 @@ namespace hb::server::scripts
 			return true;
 		}
 
-		[[nodiscard]] nlohmann::json default_settings() const override
+		[[nodiscard]] nlohmann::ordered_json default_settings() const override
 		{
 			return write_setting_fields(settings_type{});
+		}
+
+		[[nodiscard]] bool knows_settings_key(std::string_view key) const override
+		{
+			return has_setting_field<settings_type>(key);
 		}
 
 		void reset_settings() override

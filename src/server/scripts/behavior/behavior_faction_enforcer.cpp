@@ -28,7 +28,7 @@ namespace hb::server::scripts
 
 	hook_flow behavior_faction_enforcer::on_choose_target(creature_choose_target& hook)
 	{
-		const creature_view& self = hook.context.view();
+		const creature_view& self = hook.context.self();
 		script_world& world = hook.context.world();
 		const prey_scope scope = ignores_players(self) ? prey_scope::creatures : prey_scope::both;
 		const std::optional<std::uint32_t> nearest = world.nearest_prey(self.guid(), scope);
@@ -52,7 +52,7 @@ namespace hb::server::scripts
 
 	hook_flow behavior_faction_enforcer::on_hit(creature_hit& hook)
 	{
-		if (hook.retaliate && ignores_players(hook.context.view()) && hook.context.world().is_player(hook.attacker_id))
+		if (hook.retaliate && ignores_players(hook.context.self()) && hook.context.world().is_player(hook.attacker_id))
 		{
 			hook.retaliate = false;
 		}

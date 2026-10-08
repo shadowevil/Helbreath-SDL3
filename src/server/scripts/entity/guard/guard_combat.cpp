@@ -9,47 +9,40 @@ namespace hb::server::scripts
 	void guard_combat::initialize(hook_subscriptions& hooks)
 	{
 		hooks.subscribe<creature_choose_action>(this, &guard_combat::on_choose_action);
-		hooks.subscribe<creature_cast_refused>(this, &guard_combat::on_cast_refused);
 	}
 
-	bool guard_combat::may_cast(script_world& world, std::uint32_t self_guid, std::int64_t now_ms) const
+	bool guard_combat::in_spell_swing_range(std::optional<int> tiles_to_target) const
 	{
-		return m_settings.ranged_spell_id != settings_type::no_spell && now_ms >= m_next_cast_ms &&
-		       world.can_afford(self_guid, m_settings.ranged_spell_id);
+		if (!tiles_to_target.has_value())
+		{
+			return false;
+		}
+		const bool past_critical_reach = *tiles_to_target > m_settings.critical_reach_tiles;
+		const bool within_spell_reach = *tiles_to_target <= m_settings.cast_max_tiles;
+		return past_critical_reach && within_spell_reach;
 	}
 
 	hook_flow guard_combat::on_choose_action(creature_choose_action& hook)
 	{
-		const creature_view& self = hook.context.view();
 		script_world& world = hook.context.world();
-		const std::int64_t now_ms = hook.context.now_ms();
-		const bool can_cast = may_cast(world, self.guid(), now_ms);
-		// It attacks out to the spell swing's reach when it can cast, else only within the critical reach; the chase
-		// closes to whichever it chose.
-		hook.reach_tiles = can_cast ? m_settings.cast_max_tiles : m_settings.critical_reach_tiles;
-		hook.critical = true;
-		const std::optional<int> gap = world.distance(self.guid(), hook.target_id);
-		if (!can_cast || !gap.has_value() || *gap <= m_settings.critical_reach_tiles ||
-		    *gap > m_settings.cast_max_tiles)
-		{
-			return hook_flow::proceed;
-		}
-		// Past the critical reach: the swing carries the spell, and the spell's damage is what lands.
-		hook.critical = false;
-		hook.spell_id = m_settings.ranged_spell_id;
-		hook.spell_as_swing = true;
-		m_pause_before_ms = m_next_cast_ms;
-		m_next_cast_ms = now_ms + m_settings.cast_pause_ms;
-		return hook_flow::proceed;
-	}
+		const std::uint32_t guard_id = hook.context.self().guid();
+		const bool spell_ready = world.can_cast(guard_id, m_settings.ranged_spell_id);
+		const std::optional<int> tiles_to_target = world.distance(guard_id, hook.target_id);
 
-	hook_flow guard_combat::on_cast_refused(creature_cast_refused& hook)
-	{
-		// A refused cast never went out, so it starts no pause - except one out of the spell's range, which keeps it:
-		// a target past the spell's reach is then asked about once a pause, not at every tick of the chase.
-		if (hook.spell_id == m_settings.ranged_spell_id && hook.reason != cast_refusal::out_of_range)
+		// The chase closes to the spell swing's reach while the spell is ready, else to the critical reach.
+		hook.reach_tiles = spell_ready ? m_settings.cast_max_tiles : m_settings.critical_reach_tiles;
+
+		if (spell_ready && in_spell_swing_range(tiles_to_target))
 		{
-			m_next_cast_ms = m_pause_before_ms;
+			// A spell swing: the motion carries the spell, and the spell's damage is what lands.
+			hook.critical = false;
+			hook.spell_id = m_settings.ranged_spell_id;
+			hook.spell_as_swing = true;
+			hook.cast_cooldown_ms = m_settings.cast_pause_ms;
+		}
+		else
+		{
+			hook.critical = true;
 		}
 		return hook_flow::proceed;
 	}

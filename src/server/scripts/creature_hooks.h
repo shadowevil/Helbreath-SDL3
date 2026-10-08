@@ -67,6 +67,8 @@ namespace hb::server::scripts
 	// reach last chosen; a critical swing goes out as one and adds the critical's flat bonus, as a player's does.
 	// spell_as_swing: the spell rides a swing (HB-0401) - the attack motion goes out with no blow (attack_delivery
 	// spell) and the spell's damage is what lands; a refused one is no action this beat, never a fallback swing.
+	// cast_cooldown_ms (HB-0404): how long before this creature may cast that spell again (script_world::can_cast). It
+	// starts when the cast goes out, or at an out_of_range refusal when none is running; other refusals start nothing.
 	struct creature_choose_action
 	{
 		static constexpr hook_id id = hook_id::creature_choose_action;
@@ -76,6 +78,7 @@ namespace hb::server::scripts
 		bool& critical;
 		int& reach_tiles;
 		bool& spell_as_swing;
+		int& cast_cooldown_ms;
 	};
 
 	// A decision beat, after the chase-drop and leash checks. stop: acquisition and the replan are skipped.

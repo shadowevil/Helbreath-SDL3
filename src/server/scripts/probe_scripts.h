@@ -86,8 +86,9 @@ namespace hb::server::scripts
 		std::optional<bool> flag_to;           // a bool reference field (retaliate, consume)
 		std::int32_t spell_to = 0;             // a spell reference field (choose_action, death): when not 0
 		std::optional<cast_target_rule> rule_to;
-		std::optional<bool> critical_to; // choose_action's critical
-		std::optional<int> reach_to;     // choose_action's reach_tiles
+		std::optional<bool> critical_to;     // choose_action's critical
+		std::optional<int> reach_to;         // choose_action's reach_tiles
+		std::optional<int> cast_cooldown_to; // choose_action's cast_cooldown_ms
 		std::string subtitle_key; // creature_spawned: its subtitle line set to this raw text
 		std::vector<named_reference> references;
 		probe_journal* journal = nullptr;
@@ -212,6 +213,13 @@ namespace hb::server::scripts
 				hook.reach_tiles = *config.reach_to;
 			}
 		}
+		if constexpr (requires(hook_type& h) { h.cast_cooldown_ms = int{}; })
+		{
+			if (config.cast_cooldown_to.has_value())
+			{
+				hook.cast_cooldown_ms = *config.cast_cooldown_to;
+			}
+		}
 		if constexpr (requires(hook_type& h) { h.consume = bool{}; })
 		{
 			if (config.flag_to.has_value())
@@ -239,7 +247,7 @@ namespace hb::server::scripts
 		}
 		else
 		{
-			return hook.context.has_creature() ? hook.context.view().guid() : 0;
+			return hook.context.has_creature() ? hook.context.self().guid() : 0;
 		}
 	}
 
@@ -496,9 +504,9 @@ namespace hb::server::scripts
 			}
 			return true;
 		}
-		[[nodiscard]] nlohmann::json default_settings() const override
+		[[nodiscard]] nlohmann::ordered_json default_settings() const override
 		{
-			return nlohmann::json::object();
+			return nlohmann::ordered_json::object();
 		}
 		void reset_settings() override
 		{

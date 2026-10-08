@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -14,8 +15,9 @@
 // The guard attacks out to cast_max_tiles and the attack decides by the gap (user, 2026-10-07: "IF we cast the
 // lightning spell, the damage for the attack becomes 0, and the spell damage is taken instead"): within
 // critical_reach_tiles a critical swing; past it, a swing that carries the ranged spell from its own mana (no blow,
-// the spell's damage lands). Without the mana, or inside a cast pause, it closes to its critical reach. Who a guard
-// hunts is its behavior script's (behavior_faction_enforcer); this decides only how it strikes.
+// the spell's damage lands). Without the mana, or inside its cast pause (the framework's cast cooldown, HB-0404), it
+// closes to its critical reach. Who a guard hunts is its behavior script's (behavior_faction_enforcer); this decides
+// only how it strikes.
 
 namespace hb::server::scripts
 {
@@ -26,7 +28,7 @@ namespace hb::server::scripts
 		int critical_reach_tiles = default_critical_reach_tiles; // a target this near or nearer takes a critical swing
 		std::int32_t ranged_spell_id = lightning.id; // cast at a target past the reach; 0 = never casts
 		int cast_max_tiles = default_cast_max_tiles; // the farthest gap the spell swing reaches; past it it closes in
-		int cast_pause_ms = default_cast_pause_ms;   // the least time from one cast to the next; 0 = every ranged swing
+		int cast_pause_ms = default_cast_pause_ms;   // the cast's cooldown: the least time from one cast to the next
 
 		// The spell every guard casts by default, checked against the spell catalog at link.
 		static constexpr spell_ref lightning = {.id = 18, .internal_name = "lightning"};
@@ -73,14 +75,11 @@ namespace hb::server::scripts
 
 	private:
 		hook_flow on_choose_action(creature_choose_action& hook);
-		hook_flow on_cast_refused(creature_cast_refused& hook);
 
-		// Whether it may cast now: a spell set, its pause over and its base cost covered.
-		[[nodiscard]] bool may_cast(script_world& world, std::uint32_t self_guid, std::int64_t now_ms) const;
+		// Past the critical reach and within the spell swing's reach; an unknown distance is not.
+		[[nodiscard]] bool in_spell_swing_range(std::optional<int> tiles_to_target) const;
 
 		const settings_type& m_settings;
-		std::int64_t m_next_cast_ms = 0;  // this guard's own cast pause
-		std::int64_t m_pause_before_ms = 0; // the pause before the last cast it chose, restored if that cast is refused
 	};
 
 	// One guard type: its creature named in its own code (plan sect. 2c), the shared style above. A guard script is

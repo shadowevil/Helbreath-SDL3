@@ -1,16 +1,18 @@
 {
   "id": "HB-0403",
   "summary": "Script settings: the framework reads bounded keys from a declared field table (retire per-script read_bounded)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-08T01:37:43Z",
-  "updated": "2026-10-08T01:37:43Z",
+  "updated": "2026-10-08T01:58:49Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "276d361"
+    ],
     "files": [
       "src/server/scripts/script_binding.h",
       "src/server/scripts/entity/guard/guard_combat.cpp:11"
