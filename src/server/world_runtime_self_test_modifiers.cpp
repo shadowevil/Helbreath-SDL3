@@ -332,7 +332,7 @@ namespace hb::server
 		const bool poisonous_aura = fake.auras().size() == after_spawn + 1 && fake.auras().back().target_id == self_guid &&
 		                            fake.auras().back().name == sc::poisonous_settings::default_aura;
 		check(berserk_aura && after_spawn == auras_before + 2 && poisonous_aura,
-		      "entity modifiers: berserk puts berserk aura on its creature at spawn; poisonous puts poisonous_aura on its "
+		      "entity modifiers: berserk puts berserk_aura on its creature at spawn; poisonous puts poisonous_aura on its "
 		      "creature at spawn and again when a saved one is placed");
 
 		sc::hook_table venomous = table_of(sc::entity_modifier_id::venomous);
