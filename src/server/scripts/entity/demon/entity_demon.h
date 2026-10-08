@@ -1,7 +1,7 @@
 #pragma once
 
 #include "server/scripts/entity/attack_modules/combat_script.h"
-#include "server/scripts/entity/attack_modules/roster_spells.h"
+#include "server/scripts/entity/attack_modules/creature_spells.h"
 
 #include <array>
 #include <string_view>
@@ -16,7 +16,7 @@ namespace hb::server::scripts
 	{
 		static constexpr physical_attack_defaults physical = {.critical_reach_tiles = 4};
 		static constexpr std::array<spell_default, 1> spell_table = {
-			{{.spell = roster_spells::bloody_shock_wave,
+			{{.spell = creature_spells::bloody_shock_wave,
 			  .to_tiles = 6,
 			  .chance_percent = default_cast_chance_percent,
 			  .aim_behind_tiles = 3}}};

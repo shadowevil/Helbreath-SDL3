@@ -1,7 +1,7 @@
 #pragma once
 
 #include "server/scripts/entity/attack_modules/combat_script.h"
-#include "server/scripts/entity/attack_modules/roster_spells.h"
+#include "server/scripts/entity/attack_modules/creature_spells.h"
 
 #include <array>
 #include <string_view>
@@ -17,7 +17,7 @@ namespace hb::server::scripts
 	{
 		static constexpr physical_attack_defaults physical = {.critical_reach_tiles = 2};
 		static constexpr std::array<spell_default, 1> spell_table = {
-			{{.spell = roster_spells::lightning, .to_tiles = 6, .chance_percent = default_cast_chance_percent}}};
+			{{.spell = creature_spells::lightning, .to_tiles = 6, .chance_percent = default_cast_chance_percent}}};
 
 		hellhound_settings() : combat_settings(physical, spell_table) {}
 	};

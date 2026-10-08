@@ -2,10 +2,10 @@
 
 #include "server/scripts/script_types.h"
 
-// The spells the roster's entity scripts cast (HB-0413), one copy each, checked against the spell catalog at link
+// The spells creature entity scripts cast (HB-0413), one copy each, checked against the spell catalog at link
 // (a renumbered or renamed spell faults the scripts naming it). Ids and names are hb_world.spells.
 
-namespace hb::server::scripts::roster_spells
+namespace hb::server::scripts::creature_spells
 {
 
 	inline constexpr spell_ref blizzard = {.id = 7, .internal_name = "blizzard"};
@@ -20,4 +20,4 @@ namespace hb::server::scripts::roster_spells
 	inline constexpr spell_ref mass_chill_wind = {.id = 29, .internal_name = "mass_chill_wind"};
 	inline constexpr spell_ref paralyze = {.id = 45, .internal_name = "paralyze"};
 
-} // namespace hb::server::scripts::roster_spells
+} // namespace hb::server::scripts::creature_spells

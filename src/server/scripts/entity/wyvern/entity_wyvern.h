@@ -1,7 +1,7 @@
 #pragma once
 
 #include "server/scripts/entity/attack_modules/combat_script.h"
-#include "server/scripts/entity/attack_modules/roster_spells.h"
+#include "server/scripts/entity/attack_modules/creature_spells.h"
 
 #include <array>
 #include <string_view>
@@ -20,12 +20,12 @@ namespace hb::server::scripts
 			.basic_reach_tiles = 1,
 			.critical_adds_bonus_damage = true};
 		static constexpr std::array<spell_default, 2> spell_table = {
-			{{.spell = roster_spells::blizzard,
+			{{.spell = creature_spells::blizzard,
 			  .to_tiles = 6,
 			  .chance_percent = 25,
 			  .aim_behind_tiles = 2,
 			  .aim_behind_random = true},
-			 {.spell = roster_spells::mass_chill_wind, .to_tiles = 6, .chance_percent = 25}}};
+			 {.spell = creature_spells::mass_chill_wind, .to_tiles = 6, .chance_percent = 25}}};
 
 		wyvern_settings() : combat_settings(physical, spell_table) {}
 	};

@@ -19,8 +19,8 @@
 #include <string_view>
 #include <utility>
 
-// HB-0413: the combat modules (physical attack, spellcasting) and the roster built on them - the cast-first pick, the
-// critical's bonus flag, the aim past the target, the wyvern's adjacent swing, every roster script bound to its
+// HB-0413: the combat modules (physical attack, spellcasting) and creature entity scripts built on them - the cast-first pick, the
+// critical's bonus flag, the aim past the target, the wyvern's adjacent swing, every creature script bound to its
 // creature, and the neutral unicorn. Debug builds only. Members declared in world_runtime.h.
 
 #ifdef DEF_CLAUDE_TESTING
@@ -377,19 +377,19 @@ namespace hb::server
 		return check.ok();
 	}
 
-	bool world_runtime::self_test_roster_scripts(hb::shared::db::database& world, map_service& maps)
+	bool world_runtime::self_test_creature_entity_scripts(hb::shared::db::database& world, map_service& maps)
 	{
 		hb::shared::util::self_test_checks check;
 
-		// Every roster creature, its script id and whether it is a boss (user 2026-10-08).
-		struct roster_entry
+		// Every creature, its script id and whether it is a boss (user 2026-10-08).
+		struct creature_entry
 		{
 			int creature_id = 0;
 			sc::entity_script_id script = sc::entity_script_id::none;
 			bool boss = false;
 			std::string_view name;
 		};
-		const std::array<roster_entry, 23> roster = {{
+		const std::array<creature_entry, 23> creatures = {{
 			{.creature_id = 11, .script = sc::entity_script_id::skeleton, .name = "skeleton"},
 			{.creature_id = 12, .script = sc::entity_script_id::orc_mage, .name = "orc_mage"},
 			{.creature_id = 16, .script = sc::entity_script_id::giant_frog, .name = "giant_frog"},
@@ -416,7 +416,7 @@ namespace hb::server
 		}};
 
 		self_test_rig rig(world, maps);
-		check(rig.loaded, "roster scripts: the catalogs load");
+		check(rig.loaded, "creature entity scripts: the catalogs load");
 		if (!rig.loaded)
 		{
 			return check.ok();
@@ -426,7 +426,7 @@ namespace hb::server
 		shipped.link_spells(rig.spells);
 		shipped.link_creatures(rig.creatures);
 		std::string wrong;
-		for (const roster_entry& entry : roster)
+		for (const creature_entry& entry : creatures)
 		{
 			const sc::creature_links* links = shipped.links_of(entry.creature_id);
 			sc::script_entry* script = shipped.find(entry.script);
@@ -439,9 +439,9 @@ namespace hb::server
 			}
 		}
 		check(wrong.empty() && shipped.link_faults().empty(),
-		      std::format("roster scripts: each of the {} roster creatures runs its own entity script with no fault, and "
+		      std::format("creature entity scripts: each of the {} creatures runs its own entity script with no fault, and "
 		                  "boss_mode is set for the six bosses alone (wrong:{})",
-		                  roster.size(), wrong.empty() ? " none" : wrong));
+		                  creatures.size(), wrong.empty() ? " none" : wrong));
 		return check.ok();
 	}
 

@@ -4,7 +4,7 @@
 
 #include "server/scripts/behavior_scripts.h"
 #include "server/scripts/entity_modifiers.h"
-#include "server/scripts/entity/attack_modules/roster_spells.h"
+#include "server/scripts/entity/attack_modules/creature_spells.h"
 #include "server/scripts/entity_scripts.h"
 #include "server/scripts/probe_scripts.h"
 #include "server/scripts/script_entry.h"
@@ -216,7 +216,7 @@ namespace hb::server::scripts
 			const nlohmann::ordered_json written = write_setting_fields(guard_settings{});
 			check(partial_read && partial.critical_reach_tiles == read_reach_tiles &&
 			          !partial.critical_adds_bonus_damage && partial.spells.size() == 1 &&
-			          partial.spells.front().spell_id == roster_spells::lightning.id && written.size() == guard_keys &&
+			          partial.spells.front().spell_id == creature_spells::lightning.id && written.size() == guard_keys &&
 			          written.at("critical_adds_bonus_damage") == false &&
 			          written.at("spells").front().at("chance_percent") == default_cast_chance_percent,
 			      "setting fields: a missing key keeps its struct default, and a write emits every field");
@@ -247,16 +247,16 @@ namespace hb::server::scripts
 			// THE SPELL LIST: an entry reads key by key, an unknown key or an out-of-bounds one faults the file.
 			fault.clear();
 			const bool unknown_key = !guard->read_settings(
-				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::lightning.id}, {"power", 1}}})}}, fault);
+				{{"spells", nlohmann::json::array({{{"spell_id", creature_spells::lightning.id}, {"power", 1}}})}}, fault);
 			const std::string unknown_fault = fault;
 			fault.clear();
 			const bool zero_chance = !guard->read_settings(
-				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::lightning.id}, {"chance_percent", 0}}})}},
+				{{"spells", nlohmann::json::array({{{"spell_id", creature_spells::lightning.id}, {"chance_percent", 0}}})}},
 				fault);
 			const std::string chance_fault = fault;
 			fault.clear();
 			const bool aimed = guard->read_settings(
-				{{"spells", nlohmann::json::array({{{"spell_id", roster_spells::blizzard.id},
+				{{"spells", nlohmann::json::array({{{"spell_id", creature_spells::blizzard.id},
 			                                        {"to_tiles", 6},
 			                                        {"chance_percent", 25},
 			                                        {"aim_behind_tiles", aimed_past_tiles},

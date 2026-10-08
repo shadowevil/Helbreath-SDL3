@@ -3154,12 +3154,12 @@ namespace hb::server
 		// gates can_cast until it ends; an out_of_range refusal starts or keeps it, any other refusal starts nothing;
 		// the cooldowns die with the creature.
 		[[nodiscard]] static bool self_test_creature_cast_cooldown(hb::shared::db::database& world, map_service& maps);
-		// --- HB-0413: the combat modules and the roster (world_runtime_self_test_roster.cpp) ---
+		// --- HB-0413: the combat modules and creature entity scripts (world_runtime_self_test_creature_combat.cpp) ---
 		// The cast-first pick (certain, forced and seeded rolls: ~50% and the 25/50 split), the physical module's
 		// bands and bonus flag, the spell module's aim past the target, the wyvern's adjacent basic swing.
 		[[nodiscard]] static bool self_test_combat_modules(hb::shared::db::database& world, map_service& maps);
-		// Every roster entity script bound to its creature with no fault, its boss flag and its declared attacks.
-		[[nodiscard]] static bool self_test_roster_scripts(hb::shared::db::database& world, map_service& maps);
+		// Every creature entity script bound to its creature with no fault, its boss flag and its declared attacks.
+		[[nodiscard]] static bool self_test_creature_entity_scripts(hb::shared::db::database& world, map_service& maps);
 		// The unicorn: neutral until struck by a player or a creature, fights back, neutral again when that ends.
 		[[nodiscard]] static bool self_test_unicorn(hb::shared::db::database& world, map_service& maps);
 		// The neutral guard is player-proof by rule (verdict forbidden, a swing refused, the wire bit), and a traveler

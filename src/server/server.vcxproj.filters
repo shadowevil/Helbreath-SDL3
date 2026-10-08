@@ -48,6 +48,98 @@
       <UniqueIdentifier>{7c1e5d0a-3b92-5f4e-a6d8-2e9b0c4f1a73}</UniqueIdentifier>
     </Filter>
     <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\beholder">
+      <UniqueIdentifier>{6CC066F0-5C72-57D5-B7AC-075114DF2C59}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\centaurus">
+      <UniqueIdentifier>{A4EC861E-C7AE-508C-9FB5-A49AE1E1CBD2}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\demon">
+      <UniqueIdentifier>{30285E2D-45EE-5791-BDB7-B162D11387A0}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\dragon">
+      <UniqueIdentifier>{54D491B3-6CA2-5EE1-AD4D-A9C5875F7FB2}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\ettin">
+      <UniqueIdentifier>{F53201AF-0CE2-5DD0-A1F5-EBB05594A1FC}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\fire_wyvern">
+      <UniqueIdentifier>{59425D01-68D1-55D1-90A5-F1909EA2B605}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\frost">
+      <UniqueIdentifier>{5E955A8A-9428-5ADF-B2D2-174BDCA298B0}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\gargoyle">
+      <UniqueIdentifier>{9D5768E7-1334-5B75-B62F-6F213F0A42B2}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\giant_frog">
+      <UniqueIdentifier>{E4673010-0068-5202-B68B-AE699D4D5C09}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\giant_lizard">
+      <UniqueIdentifier>{FE031F0F-A9C1-5F50-87AD-E4FAD015BF1A}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\hellclaw">
+      <UniqueIdentifier>{8B038A87-D1B4-5AD2-BA38-2A1DCC1C1A3D}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\liche">
+      <UniqueIdentifier>{9AE3FB6E-1E27-59F4-9DE4-6FD252A9CBEA}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\master_mage_orc">
+      <UniqueIdentifier>{C90E50A9-5687-5095-8204-07244926739C}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\minotaur">
+      <UniqueIdentifier>{8F4AD930-8656-55FA-9E13-6D5370450FB4}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\nizie">
+      <UniqueIdentifier>{99D11E34-5047-58E0-B72F-649E9A666DE8}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\ogre">
+      <UniqueIdentifier>{D0AF7D85-F33E-52B5-B433-54DD03F5738A}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\orc_mage">
+      <UniqueIdentifier>{F528C467-4654-559E-96A5-E106CCF1BB45}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\skeleton">
+      <UniqueIdentifier>{B99939EA-37A0-5BCC-BCC6-05E6126DEABC}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\stalker">
+      <UniqueIdentifier>{79FE7093-0E6A-5DB7-9720-D94B888BACB2}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\tentocle">
+      <UniqueIdentifier>{D08D1A34-A059-5EEF-95C0-E72205203C1C}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\tigerworm">
+      <UniqueIdentifier>{C34BB7C6-E4A7-5607-A139-813BC2E6C284}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\unicorn">
+      <UniqueIdentifier>{235E46AF-CFAD-5B8F-BFCA-37AA00895AE9}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
+    <Filter Include="helbreath\scripts\entity\wyvern">
+      <UniqueIdentifier>{7BB5761C-0A1D-5F4C-AE5F-AB1F9EFE2562}</UniqueIdentifier>
+    </Filter>
+    <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
     <Filter Include="helbreath\scripts\entity\attack_modules">
       <UniqueIdentifier>{99ea49e0-55fa-4be3-b737-5e00ebc05f6b}</UniqueIdentifier>
     </Filter>
@@ -63,9 +155,6 @@
       <UniqueIdentifier>{ce8a7d29-efe2-480e-8988-1054dfdc983a}</UniqueIdentifier>
     </Filter>
     <!-- family-ok: user rule 2026-10-07, scripts are scoped by type -->
-    <Filter Include="helbreath\scripts\entity\roster">
-      <UniqueIdentifier>{e0f4fd6f-0f38-456a-83a3-8221de8ddeb0}</UniqueIdentifier>
-    </Filter>
     <Filter Include="helbreath\scripts\entity_modifier">
       <UniqueIdentifier>{c58e2f17-6a3d-5b94-9e01-4d7a8b3c6f20}</UniqueIdentifier>
     </Filter>
@@ -280,7 +369,7 @@
     <ClCompile Include="world_runtime_self_test_guards.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
-    <ClCompile Include="world_runtime_self_test_roster.cpp">
+    <ClCompile Include="world_runtime_self_test_creature_combat.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="scripts\hook_context.cpp">
@@ -439,7 +528,7 @@
     <ClInclude Include="scripts\entity\attack_modules\physical_attack_module.h">
       <Filter>helbreath\scripts\entity\attack_modules</Filter>
     </ClInclude>
-    <ClInclude Include="scripts\entity\attack_modules\roster_spells.h">
+    <ClInclude Include="scripts\entity\attack_modules\creature_spells.h">
       <Filter>helbreath\scripts\entity\attack_modules</Filter>
     </ClInclude>
     <ClInclude Include="scripts\entity\attack_modules\spellcasting_module.h">
@@ -462,6 +551,75 @@
     </ClInclude>
     <ClInclude Include="scripts\entity\hellhound\entity_hellhound.h">
       <Filter>helbreath\scripts\entity\hellhound</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\beholder\entity_beholder.h">
+      <Filter>helbreath\scripts\entity\beholder</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\centaurus\entity_centaurus.h">
+      <Filter>helbreath\scripts\entity\centaurus</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\demon\entity_demon.h">
+      <Filter>helbreath\scripts\entity\demon</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\dragon\entity_dragon.h">
+      <Filter>helbreath\scripts\entity\dragon</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\ettin\entity_ettin.h">
+      <Filter>helbreath\scripts\entity\ettin</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\fire_wyvern\entity_fire_wyvern.h">
+      <Filter>helbreath\scripts\entity\fire_wyvern</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\frost\entity_frost.h">
+      <Filter>helbreath\scripts\entity\frost</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\gargoyle\entity_gargoyle.h">
+      <Filter>helbreath\scripts\entity\gargoyle</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\giant_frog\entity_giant_frog.h">
+      <Filter>helbreath\scripts\entity\giant_frog</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\giant_lizard\entity_giant_lizard.h">
+      <Filter>helbreath\scripts\entity\giant_lizard</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\hellclaw\entity_hellclaw.h">
+      <Filter>helbreath\scripts\entity\hellclaw</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\liche\entity_liche.h">
+      <Filter>helbreath\scripts\entity\liche</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\master_mage_orc\entity_master_mage_orc.h">
+      <Filter>helbreath\scripts\entity\master_mage_orc</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\minotaur\entity_minotaur.h">
+      <Filter>helbreath\scripts\entity\minotaur</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\nizie\entity_nizie.h">
+      <Filter>helbreath\scripts\entity\nizie</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\ogre\entity_ogre.h">
+      <Filter>helbreath\scripts\entity\ogre</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\orc_mage\entity_orc_mage.h">
+      <Filter>helbreath\scripts\entity\orc_mage</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\skeleton\entity_skeleton.h">
+      <Filter>helbreath\scripts\entity\skeleton</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\stalker\entity_stalker.h">
+      <Filter>helbreath\scripts\entity\stalker</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\tentocle\entity_tentocle.h">
+      <Filter>helbreath\scripts\entity\tentocle</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\tigerworm\entity_tigerworm.h">
+      <Filter>helbreath\scripts\entity\tigerworm</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\unicorn\entity_unicorn.h">
+      <Filter>helbreath\scripts\entity\unicorn</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity\wyvern\entity_wyvern.h">
+      <Filter>helbreath\scripts\entity\wyvern</Filter>
     </ClInclude>
     <ClInclude Include="scripts\entity\roster\entity_beholder.h">
       <Filter>helbreath\scripts\entity\roster</Filter>

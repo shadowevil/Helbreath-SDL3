@@ -527,11 +527,11 @@ namespace hb::server
 			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 50% across 1-6");
 			check(world_runtime::self_test_beast_scripts(world, maps),
 			      "beast scripts: cyclops critical to 3 and Lightning to 6, hellhound critical to 2 and Lightning to 6, at 50%");
-			// HB-0413: the combat modules and the roster.
+			// HB-0413: the combat modules and creature entity scripts.
 			check(world_runtime::self_test_combat_modules(world, maps),
 			      "combat modules: the cast-first odds, the bonus flag, the aim past the target, the wyvern's adjacent swing");
-			check(world_runtime::self_test_roster_scripts(world, maps),
-			      "roster scripts: each of the 23 roster creatures runs its own entity script; boss_mode on the six bosses");
+			check(world_runtime::self_test_creature_entity_scripts(world, maps),
+			      "creature entity scripts: each of the 23 creatures runs its own entity script; boss_mode on the six bosses");
 			check(world_runtime::self_test_unicorn(world, maps),
 			      "unicorn: neutral until struck by a player or a creature, fights back, neutral again after");
 			check(world_runtime::self_test_creature_cast_cooldown(world, maps),
