@@ -27,14 +27,12 @@ namespace hb::server::scripts
 		[[nodiscard]] static bool applies_to(const creature_template& creature) { return modifier_may_target(creature); }
 
 		explicit entity_modifier_armored(const settings_type& settings)
-			: absorbing_modifier(subtitle_steel, settings, &absorbs)
+			: absorbing_modifier(modifier_label_gold, settings, &absorbs)
 		{
 		}
 
 	private:
 		[[nodiscard]] static bool absorbs(delivery_kind delivery);
-
-		static constexpr subtitle_colour subtitle_steel = {.r = 170, .g = 170, .b = 180};
 	};
 
 } // namespace hb::server::scripts

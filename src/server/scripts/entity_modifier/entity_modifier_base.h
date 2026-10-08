@@ -16,6 +16,9 @@
 namespace hb::server::scripts
 {
 
+	// The colour all modifier labels use, matching the client UI kit's gold_title (232,196,122).
+	static constexpr subtitle_colour modifier_label_gold = {.r = 232, .g = 196, .b = 122};
+
 	// The numbers every modifier's settings share.
 	struct modifier_limits
 	{

@@ -58,7 +58,7 @@ namespace hb::server::scripts
 		}
 
 		explicit entity_modifier_explosive(const settings_type& settings)
-			: labelled_modifier(subtitle_orange, settings), m_settings(settings)
+			: labelled_modifier(modifier_label_gold, settings), m_settings(settings)
 		{
 		}
 
@@ -69,8 +69,6 @@ namespace hb::server::scripts
 		hook_flow handle_before_death(hook_creature_before_death& hook);
 		hook_flow handle_on_cast(hook_creature_on_cast& hook);
 		hook_flow handle_on_death(hook_creature_on_death& hook);
-
-		static constexpr subtitle_colour subtitle_orange = {.r = 255, .g = 140, .b = 30};
 
 		const settings_type& m_settings;
 		bool m_blast_set = false; // creature_before_death set the blast: the next cast of it is the death cast

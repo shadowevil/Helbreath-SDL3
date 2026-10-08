@@ -48,7 +48,7 @@ namespace hb::server::scripts
 		[[nodiscard]] static bool applies_to(const creature_template& creature) { return modifier_may_target(creature); }
 
 		explicit entity_modifier_berserk(const settings_type& settings)
-			: labelled_modifier(subtitle_red, settings), m_settings(settings)
+			: labelled_modifier(modifier_label_gold, settings), m_settings(settings)
 		{
 		}
 
@@ -57,8 +57,6 @@ namespace hb::server::scripts
 
 	private:
 		hook_flow handle_on_attack(hook_creature_on_attack& hook);
-
-		static constexpr subtitle_colour subtitle_red = {.r = 220, .g = 40, .b = 40};
 
 		const settings_type& m_settings;
 	};

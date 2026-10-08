@@ -37,7 +37,7 @@ namespace hb::server::scripts
 		[[nodiscard]] static bool applies_to(const creature_template& creature) { return modifier_may_target(creature); }
 
 		explicit entity_modifier_poisonous(const settings_type& settings)
-			: poisoning_modifier(subtitle_green, settings)
+			: poisoning_modifier(modifier_label_gold, settings)
 		{
 		}
 
@@ -46,8 +46,6 @@ namespace hb::server::scripts
 
 	private:
 		hook_flow handle_after_hit(hook_creature_after_hit& hook);
-
-		static constexpr subtitle_colour subtitle_green = {.r = 110, .g = 200, .b = 70};
 	};
 
 } // namespace hb::server::scripts
