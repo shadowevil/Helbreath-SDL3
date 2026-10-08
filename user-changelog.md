@@ -9,6 +9,7 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- New spell, Teleport (circle 3, 100 Int, 100 mana, 5 second cooldown, sold at the Wizard Tower): once it is readied, a soft mist follows your cursor tile to tile, turning red where you cannot land, and a click carries you to that tile - walls in between do not stop it.
 - Cyclopes and Hellhounds now fight like the town guards: a critical strike up close (3 tiles for a Cyclops, 2 for a Hellhound) and Lightning out to 6 tiles while their mana lasts.
 - Poisonous monsters leave a trail of green puffs that drift where they walked and slowly fade.
 - Your health bar turns green and reads "Poisoned" while you are poisoned, or orange and reads "Burning" while you burn.
@@ -20,6 +21,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- Recalling to a spot on the map you are already on no longer fades the screen; you simply appear there.
 - Anti-aliasing is now two strength settings, World and UI, from 0% to 100%: the UI setting smooths the stepped outlines of items, panels and buttons while leaving the art inside untouched.
 - Item pictures in the inventory, shops and character sheet are crisper at large screen sizes, keeping hard edges without a blurry interior.
 - A spell's mana cost is set when you ready it, so taking off a mana-saving item mid-cast no longer changes what you pay.

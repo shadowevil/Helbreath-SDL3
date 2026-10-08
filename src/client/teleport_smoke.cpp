@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <numeric>
@@ -22,45 +23,6 @@ namespace hb::client
 
 	namespace
 	{
-		// a number from the tuning file, or the default when absent; a wrong type keeps the default and says so
-		void read_number(const nlohmann::json& document, std::string_view key, double& value)
-		{
-			const auto found = document.find(std::string(key));
-			if (found == document.end())
-			{
-				return;
-			}
-			if (!found->is_number())
-			{
-				log::warning("teleport smoke: '{}' is not a number - the default {} stays", key, value);
-				return;
-			}
-			value = found->get<double>();
-		}
-
-		// [r, g, b] in 0..255; anything else keeps the default
-		void read_color(const nlohmann::json& document, std::string_view key, color& value)
-		{
-			constexpr std::size_t rgb_channels = 3;
-			constexpr int channel_max = 255;
-			const auto found = document.find(std::string(key));
-			if (found == document.end())
-			{
-				return;
-			}
-			if (!found->is_array() || found->size() != rgb_channels
-			    || !std::all_of(found->begin(), found->end(),
-			                    [](const nlohmann::json& channel) { return channel.is_number_integer(); }))
-			{
-				log::warning("teleport smoke: '{}' is not an [r, g, b] array - the default colour stays", key);
-				return;
-			}
-			const auto channel = [&](std::size_t index)
-			{ return static_cast<std::uint8_t>(std::clamp((*found)[index].get<int>(), 0, channel_max)); };
-			value.r = channel(0);
-			value.g = channel(1);
-			value.b = channel(2);
-		}
 
 		// wraps a drift offset into [0, period), so the clock can run for days without losing precision
 		double wrap_period(double value, double period)
@@ -111,64 +73,82 @@ namespace hb::client
 		}
 	} // namespace
 
-	void teleport_smoke::load(const asset_archives& archives)
+	// a number from the tuning file, or the default when absent; a wrong type keeps the default and says so
+	void teleport_smoke::read_number(const nlohmann::json& document, std::string_view key, double& value)
 	{
-		const std::vector<std::uint8_t> bytes = archives.read_data(data_entry);
-		if (bytes.empty())
+		const auto found = document.find(std::string(key));
+		if (found == document.end())
 		{
-			log::warning("teleport smoke: no {} in the archive set - drawing with the defaults", data_entry);
+			return;
 		}
-		else
+		if (!found->is_number())
 		{
-			try
-			{
-				// ignore_comments: the tuning file explains its keys inline, like lang.json
-				const nlohmann::json document =
-					client_config::parse_with_comments(bytes.begin(), bytes.end());
-				if (!document.is_object())
-				{
-					log::warning("teleport smoke: {} is not an object - drawing with the defaults", data_entry);
-				}
-				else
-				{
-					if (const auto enabled = document.find("enabled");
-					    enabled != document.end() && enabled->is_boolean())
-					{
-						m_tuning.enabled = enabled->get<bool>();
-					}
-					read_color(document, "color", m_tuning.tint);
-					read_number(document, "edge_warp_tiles", m_tuning.edge_warp_tiles);
-					read_number(document, "haze_strength", m_tuning.haze_strength);
-					read_number(document, "haze_spill_tiles", m_tuning.haze_spill_tiles);
-					read_number(document, "haze_noise", m_tuning.haze_noise);
-					read_number(document, "haze_drift_speed", m_tuning.haze_drift_speed);
-					read_number(document, "haze_drift_degrees", m_tuning.haze_drift_degrees);
-					read_number(document, "haze_noise_tiles", m_tuning.haze_noise_tiles);
-					read_number(document, "tile_glow_spill_tiles", m_tuning.tile_glow_spill_tiles);
-					read_number(document, "tile_glow_emissive", m_tuning.tile_glow_emissive);
-					read_number(document, "tile_glow_strength", m_tuning.tile_glow_strength);
-					read_number(document, "tile_glow_motion_speed", m_tuning.tile_glow_motion_speed);
-					read_number(document, "tile_glow_edge_motion", m_tuning.tile_glow_edge_motion);
-					read_number(document, "tile_glow_shimmer", m_tuning.tile_glow_shimmer);
-					read_number(document, "tile_glow_noise_tiles", m_tuning.tile_glow_noise_tiles);
-					read_number(document, "mote_density", m_tuning.mote_density);
-					read_number(document, "mote_peak_brightness", m_tuning.mote_peak_brightness);
-					read_number(document, "mote_ground_seconds", m_tuning.mote_ground_seconds);
-					read_number(document, "mote_rise_seconds", m_tuning.mote_rise_seconds);
-					read_number(document, "mote_rise_height", m_tuning.mote_rise_height);
-					read_number(document, "mote_bloom_radius", m_tuning.mote_bloom_radius);
-					read_number(document, "mote_bloom_strength", m_tuning.mote_bloom_strength);
-					read_number(document, "light_strength", m_tuning.light_strength);
-					read_number(document, "speed", m_tuning.speed);
-					read_number(document, "max_motes", m_tuning.max_motes);
-				}
-			}
-			catch (const std::exception& error)
-			{
-				log::warning("teleport smoke: {} parse failed ({}) - drawing with the defaults", data_entry,
-				             error.what());
-			}
+			log::warning("teleport smoke: '{}' is not a number - the default {} stays", key, value);
+			return;
 		}
+		value = found->get<double>();
+	}
+
+	// [r, g, b] in 0..255; anything else keeps the default
+	void teleport_smoke::read_color(const nlohmann::json& document, std::string_view key, color& value)
+	{
+		constexpr std::size_t rgb_channels = 3;
+		constexpr int channel_max = 255;
+		const auto found = document.find(std::string(key));
+		if (found == document.end())
+		{
+			return;
+		}
+		if (!found->is_array() || found->size() != rgb_channels
+		    || !std::all_of(found->begin(), found->end(),
+		                    [](const nlohmann::json& channel) { return channel.is_number_integer(); }))
+		{
+			log::warning("teleport smoke: '{}' is not an [r, g, b] array - the default colour stays", key);
+			return;
+		}
+		const auto channel = [&](std::size_t index)
+		{ return static_cast<std::uint8_t>(std::clamp((*found)[index].get<int>(), 0, channel_max)); };
+		value.r = channel(0);
+		value.g = channel(1);
+		value.b = channel(2);
+	}
+
+	void teleport_smoke::read_tuning(const nlohmann::json& document)
+	{
+		if (const auto enabled = document.find("enabled");
+		    enabled != document.end() && enabled->is_boolean())
+		{
+			m_tuning.enabled = enabled->get<bool>();
+		}
+		read_color(document, "color", m_tuning.tint);
+		read_number(document, "edge_warp_tiles", m_tuning.edge_warp_tiles);
+		read_number(document, "haze_strength", m_tuning.haze_strength);
+		read_number(document, "haze_spill_tiles", m_tuning.haze_spill_tiles);
+		read_number(document, "haze_noise", m_tuning.haze_noise);
+		read_number(document, "haze_drift_speed", m_tuning.haze_drift_speed);
+		read_number(document, "haze_drift_degrees", m_tuning.haze_drift_degrees);
+		read_number(document, "haze_noise_tiles", m_tuning.haze_noise_tiles);
+		read_number(document, "tile_glow_spill_tiles", m_tuning.tile_glow_spill_tiles);
+		read_number(document, "tile_glow_emissive", m_tuning.tile_glow_emissive);
+		read_number(document, "tile_glow_strength", m_tuning.tile_glow_strength);
+		read_number(document, "tile_glow_motion_speed", m_tuning.tile_glow_motion_speed);
+		read_number(document, "tile_glow_edge_motion", m_tuning.tile_glow_edge_motion);
+		read_number(document, "tile_glow_shimmer", m_tuning.tile_glow_shimmer);
+		read_number(document, "tile_glow_noise_tiles", m_tuning.tile_glow_noise_tiles);
+		read_number(document, "mote_density", m_tuning.mote_density);
+		read_number(document, "mote_peak_brightness", m_tuning.mote_peak_brightness);
+		read_number(document, "mote_ground_seconds", m_tuning.mote_ground_seconds);
+		read_number(document, "mote_rise_seconds", m_tuning.mote_rise_seconds);
+		read_number(document, "mote_rise_height", m_tuning.mote_rise_height);
+		read_number(document, "mote_bloom_radius", m_tuning.mote_bloom_radius);
+		read_number(document, "mote_bloom_strength", m_tuning.mote_bloom_strength);
+		read_number(document, "light_strength", m_tuning.light_strength);
+		read_number(document, "speed", m_tuning.speed);
+		read_number(document, "max_motes", m_tuning.max_motes);
+	}
+
+	void teleport_smoke::clamp_tuning()
+	{
 		m_tuning.edge_warp_tiles = std::clamp(m_tuning.edge_warp_tiles, 0.0, max_warp_tiles);
 		m_tuning.haze_strength = std::clamp(m_tuning.haze_strength, 0.0, 1.0);
 		m_tuning.haze_spill_tiles = std::clamp(m_tuning.haze_spill_tiles, min_spill_tiles, max_spill_tiles);
@@ -190,6 +170,48 @@ namespace hb::client
 		m_tuning.light_strength = std::max(m_tuning.light_strength, 0.0);
 		m_tuning.speed = std::max(m_tuning.speed, 0.0);
 		m_tuning.max_motes = std::clamp(std::floor(m_tuning.max_motes), 0.0, max_mote_cap);
+	}
+
+	void teleport_smoke::load(const asset_archives& archives, std::string_view section)
+	{
+		const std::vector<std::uint8_t> bytes = archives.read_data(data_entry);
+		if (bytes.empty())
+		{
+			log::warning("teleport smoke: no {} in the archive set - drawing with the defaults", data_entry);
+		}
+		else
+		{
+			try
+			{
+				// ignore_comments: the tuning file explains its keys inline, like lang.json
+				const nlohmann::json document =
+					client_config::parse_with_comments(bytes.begin(), bytes.end());
+				if (!document.is_object())
+				{
+					log::warning("teleport smoke: {} is not an object - drawing with the defaults", data_entry);
+				}
+				else
+				{
+					read_tuning(document);
+					// a named section (the aim patch) lays its own values over the shared ones
+					if (!section.empty())
+					{
+						const auto found = document.find(std::string(section));
+						if (found != document.end() && found->is_object())
+						{
+							m_section = *found;
+							read_tuning(*found);
+						}
+					}
+				}
+			}
+			catch (const std::exception& error)
+			{
+				log::warning("teleport smoke: {} parse failed ({}) - drawing with the defaults", data_entry,
+				             error.what());
+			}
+		}
+		clamp_tuning();
 		// the whole cap up front: a frame never grows the pool
 		m_motes.clear();
 		m_motes.reserve(static_cast<std::size_t>(m_tuning.max_motes));
@@ -348,8 +370,8 @@ namespace hb::client
 	bool teleport_smoke::bake_fields(renderer& target, const field_group& group, std::span<const std::uint32_t> keys,
 	                                 std::unique_ptr<texture>& haze_out, std::unique_ptr<texture>& glow_out) const
 	{
-		const int origin_tile_x = group.world_x / hb::shared::game::tile_pixels;
-		const int origin_tile_y = group.world_y / hb::shared::game::tile_pixels;
+		const int origin_tile_x = group.world_x / hb::shared::game::tile_pixels - group.bake_shift_x;
+		const int origin_tile_y = group.world_y / hb::shared::game::tile_pixels - group.bake_shift_y;
 
 		// Each tile adds a ROUND soft disc, combined by max; the sample point is domain-warped by world-anchored noise
 		// first, so the outline wanders organically and no straight edge or corner of the grid survives.
@@ -379,8 +401,8 @@ namespace hb::client
 				double nearest = reach;
 				for (const std::uint32_t key : keys)
 				{
-					const double dx = warped_x - (key_x(key) + tile_centre);
-					const double dy = warped_y - (key_y(key) + tile_centre);
+					const double dx = warped_x - (key_x(key) - group.bake_shift_x + tile_centre);
+					const double dy = warped_y - (key_y(key) - group.bake_shift_y + tile_centre);
 					if (std::abs(dx) < nearest && std::abs(dy) < nearest)
 					{
 						nearest = std::min(nearest, std::sqrt(dx * dx + dy * dy));
@@ -415,11 +437,38 @@ namespace hb::client
 
 	void teleport_smoke::rebuild(renderer& target, std::span<const hb::shared::game::tile_coord> tiles)
 	{
+		const auto started = std::chrono::steady_clock::now();
 		m_dirty = false;
 		if (!m_tuning.enabled)
 		{
 			m_groups.clear();
 			m_motes.clear();
+			return;
+		}
+		// the aim patch moving to another tile: slide the baked fields, no bake and no upload
+		if (m_translate_single_tile && m_groups.empty() && !m_parked.empty())
+		{
+			m_groups = std::move(m_parked);
+			m_parked.clear();
+		}
+		if (m_translate_single_tile && tiles.size() == 1 && m_groups.size() == 1 && m_groups.front().keys.size() == 1
+		    && m_groups.front().haze != nullptr)
+		{
+			field_group& group = m_groups.front();
+			const int move_x = tiles.front().x - key_x(group.keys.front());
+			const int move_y = tiles.front().y - key_y(group.keys.front());
+			if (move_x != 0 || move_y != 0)
+			{
+				group.keys.front() = tile_key(tiles.front().x, tiles.front().y);
+				group.world_x += move_x * hb::shared::game::tile_pixels;
+				group.world_y += move_y * hb::shared::game::tile_pixels;
+				group.bake_shift_x += move_x;
+				group.bake_shift_y += move_y;
+				group.fronts.clear(); // keyed by the old tile
+				drop_orphan_motes();
+			}
+			m_last_rebuild_microseconds =
+				std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
 			return;
 		}
 		std::vector<std::vector<std::uint32_t>> grouped = group_tiles(tiles);
@@ -444,7 +493,13 @@ namespace hb::client
 		}
 		m_groups = std::move(next);
 
-		// a mote whose tile is gone goes with it (swap-remove: the order of motes means nothing)
+		drop_orphan_motes();
+		m_last_rebuild_microseconds =
+			std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - started).count();
+	}
+
+	void teleport_smoke::drop_orphan_motes()
+	{
 		const auto home_exists = [this](std::uint32_t home)
 		{
 			return std::ranges::any_of(m_groups, [home](const field_group& group)
@@ -773,7 +828,7 @@ namespace hb::client
 			return {};
 		}
 		const bool shaded = scope == scope_opened::shader;
-		double alpha = m_tuning.haze_strength;
+		double alpha = m_tuning.haze_strength * m_opacity;
 		if (!shaded)
 		{
 			alpha *= fallback_breath();
@@ -826,7 +881,7 @@ namespace hb::client
 			}
 			// brightest on the ground; as the mote climbs its pool on the ground fades faster than the mote itself
 			const mote_state state = state_of(firefly);
-			const auto alpha = unit_channel(m_tuning.mote_bloom_strength * state.brightness
+			const auto alpha = unit_channel(m_tuning.mote_bloom_strength * state.brightness * m_opacity
 			                                * (1.0 - mote_bloom_rise_fade * state.rise));
 			if (alpha == 0)
 			{
@@ -866,7 +921,7 @@ namespace hb::client
 
 	color teleport_smoke::glow_tint(double strength) const
 	{
-		return color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b, unit_channel(strength)};
+		return color{m_tuning.tint.r, m_tuning.tint.g, m_tuning.tint.b, unit_channel(strength * m_opacity)};
 	}
 
 	void teleport_smoke::draw_ground(renderer& target, int origin_x, int origin_y, int view_width, int view_height)
@@ -953,7 +1008,8 @@ namespace hb::client
 				continue;
 			}
 			const mote_state state = state_of(firefly);
-			const double level = m_tuning.light_strength * state.brightness * (1.0 - mote_bloom_rise_fade * state.rise);
+			const double level =
+				m_tuning.light_strength * state.brightness * m_opacity * (1.0 - mote_bloom_rise_fade * state.rise);
 			if (level < mote_light_floor)
 			{
 				continue;
@@ -1001,7 +1057,7 @@ namespace hb::client
 				continue;
 			}
 			const mote_state state = state_of(firefly);
-			const auto glow_alpha = unit_channel(mote_glow_alpha * state.brightness);
+			const auto glow_alpha = unit_channel(mote_glow_alpha * state.brightness * m_opacity);
 			if (glow_alpha == 0)
 			{
 				continue;
@@ -1019,7 +1075,7 @@ namespace hb::client
 			                                   static_cast<float>(2.0 * core_radius),
 			                                   static_cast<float>(2.0 * core_radius),
 			                                   color{mote_core_color.r, mote_core_color.g, mote_core_color.b,
-			                                         unit_channel(state.brightness)});
+			                                         unit_channel(state.brightness * m_opacity)});
 			++m_motes_drawn;
 		}
 	}

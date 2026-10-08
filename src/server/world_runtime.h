@@ -1273,7 +1273,19 @@ namespace hb::server
 		[[nodiscard]] bool teleport_allowed(const client_session& session, const map_teleport& teleport) const;
 		// Warps a player onto a teleport destination (the nearest free tile when it is held), re-streams and
 		// persists. Returns false, changing nothing, when it cannot resolve or is full; both revives rely on that.
-		bool perform_warp(client_session& session, const map_teleport& teleport);
+		// `exact` (Teleport, HB-0411) lands on the named tile or aborts instead of sliding to a nearby free one, and keeps
+		// the player's facing.
+		enum class warp_landing : std::uint8_t
+		{
+			nearest_free,
+			exact,
+		};
+		bool perform_warp(client_session& session, const map_teleport& teleport,
+		                  warp_landing landing = warp_landing::nearest_free);
+		// Teleport's gate (HB-0411), asked at the release and again at the resolve: is (x, y) within the spell's range, a
+		// tile the caster may stand on (passable, not water), free of any living body, and not the caster's own?
+		[[nodiscard]] bool destination_open(const client_session& caster, const spell_definition& spell, int x,
+		                                    int y) const;
 		// Completes any teleport whose mover has now finished sliding fully onto the tile (now >= the session's
 		// teleport_resolve_seconds): allowed -> warp; rejected -> clear the lock and log once. Players only.
 		void resolve_pending_teleports(double now);
@@ -2407,6 +2419,8 @@ namespace hb::server
 		                              const spell_definition& spell, client_session* victim_player,
 		                              std::uint32_t victim_id, std::uint32_t caster_id, const std::string& label,
 		                              bool resisted, bool on_logical_tile);
+		// Teleport (HB-0411): moves the CASTER to pending.aim_x/aim_y on the cast's map, exactly there or not at all.
+		void resolve_teleport_to_aim_outcome(pending_cast& pending, client_session& caster, const std::string& label);
 		void resolve_scan_vitals_outcome(pending_cast& pending, const scheduled_application& application,
 		                                 client_session& caster, const spell_definition& spell,
 		                                 client_session* victim_player, npc* victim_npc, std::uint32_t victim_id,
@@ -2807,6 +2821,11 @@ namespace hb::server
 		// armed or spent, item_required said) and paid less its mana save with it; the hand rule refusing a held
 		// weapon before any cost; the damage bonus on a landed hit; a potion used through its effect slot.
 		[[nodiscard]] static bool self_test_gear_casts(hb::shared::db::database& world, map_service& maps);
+		// HB-0411 on the world, with a synthetic destination spell: a free tile is landed on EXACTLY (and observers are
+		// told); the caster's own tile, a living body, a wall and an out-of-range aim refuse the click and hold the arm;
+		// a tile taken during the wind-up un-releases the cast; the mana is paid only by the landing cast; a corpse does
+		// not hold a tile; and perform_warp's exact landing aborts where the default one slides.
+		[[nodiscard]] static bool self_test_teleport_casts(hb::shared::db::database& world, map_service& maps);
 		// --- HB-0395 groundwork: one fire point per future hook ---
 
 		// The health funnels hand back what they applied and each caller shows that: a spell, an arrow and a field

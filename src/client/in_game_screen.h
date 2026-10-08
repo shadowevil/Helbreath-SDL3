@@ -4,6 +4,7 @@
 #include "camera.h"
 #include "chat_overlay.h"
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
+#include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
 #include "dialog.h"
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
 #include "effect_player.h" // spell/combat effect playback + effect_handle (the stoppable wind-up)
@@ -1061,7 +1062,8 @@ namespace hb::client
 		// The link dropped after entry: freeze the world, show the drop notice; Escape goes to the login screen.
 		void mark_connection_lost();
 		// The server teleported the player: snap to the destination, drop old-map state and load the new map.
-		void apply_warp(const hb::shared::net::world_warp& warp);
+		// `reload_map` false = a warp within the map already loaded: the snap and the restream, no map load.
+		void apply_warp(const hb::shared::net::world_warp& warp, bool reload_map = true);
 		// Start the teleport fade; the map switches at the fade-out midpoint, behind black.
 		void begin_warp(const hb::shared::net::world_warp& warp);
 		void load_world_map();
@@ -1664,6 +1666,8 @@ namespace hb::client
 		// The smoke of the tiles on or in front of one large object's anchor row, over that object's own art (HB-0355):
 		// the drawn smoke straight after the object, or its light in the light layer.
 		void draw_teleport_smoke_over(renderer& target, const walk_behind_occluder& occluder, bool light_layer);
+		// HB-0411: the destination spell's aim patch - this frame's tracking, snap and fade, then its clocks.
+		void update_destination_aim(renderer& target, double frame_seconds);
 
 #ifdef DEF_CLAUDE_TESTING
 		// Debug verification aid: a tile-boundary lattice plus an outline of the tile the player
@@ -1717,6 +1721,8 @@ namespace hb::client
 		void journal_stat_deltas();
 		// Agent journal: a left click dropped by a cast in flight, with its reason (aim_sent / charging).
 		void journal_cast_click_ignored(int screen_x, int screen_y, std::string_view reason);
+		// Agent journal: one aim-patch event (snap / hidden / lock / unlock / faded / click_refused) with its state.
+		void journal_aim_patch(std::string_view what, std::string_view detail);
 		// Agent journal: the aim a release sent next to the cursor's own tile, proving entity clicks aim at bodies.
 		void journal_cast_aim(std::uint32_t target_id, hb::shared::game::tile_coord aim,
 		                      hb::shared::game::tile_coord cursor_tile, bool on_self);
@@ -1923,6 +1929,8 @@ namespace hb::client
 		std::unordered_set<std::uint32_t> m_teleport_tiles;
 		// The smoke drawn over them (HB-0348); told whenever the set above changes.
 		teleport_smoke m_teleport_smoke;
+		// The Teleport aim patch (HB-0411): a one-tile smoke of its own, drawn beside the one above.
+		destination_aim m_destination_aim;
 		// HB-0400: the ring on the ground where a walk click landed.
 		tap_marker m_tap_marker;
 
@@ -2176,6 +2184,13 @@ namespace hb::client
 		// --- casting ---
 		// Step 2: send the aim for the armed spell, during or after the wind-up; does not disarm (spells.md 4.32).
 		void cast_armed_spell(int screen_x, int screen_y);
+		// Step 2 for a destination spell (HB-0411): the tile under the click, if it is a good one; target_id is 0.
+		void cast_destination_spell(int screen_x, int screen_y, const hb::shared::net::spell_cache_row& row);
+		// The armed spell's cache row when its aim is a destination tile, else null.
+		[[nodiscard]] const hb::shared::net::spell_cache_row* armed_destination_row() const;
+		// Why a tile cannot be a destination, or valid: the range rule the server uses, the terrain, a live body.
+		[[nodiscard]] destination_aim::verdict destination_verdict(hb::shared::game::tile_coord tile,
+		                                                           const hb::shared::net::spell_cache_row& row) const;
 		// Step 1: ask the server to start the wind-up; nothing local happens until spell_cast_begin.
 		void arm_spell(const spell_arm& armed);
 		// Start our own wind-up from spell_cast_begin: root, charge pose, rune circle and natural-length voice.
@@ -2595,6 +2610,8 @@ namespace hb::client
 		spell_arm_state m_cast_arm = spell_arm_state::none;
 		// A cancel we asked for is coming back (spells.md 4.35), so it must not clear a re-arm; fails safe.
 		bool m_cast_cancel_echo_pending = false;
+		// The armed cast's spell_cast_begin has arrived (so a finished wind-up is told from one not yet begun).
+		bool m_cast_begun = false;
 		// The wind-up's output, held by handle so it ends with the wind-up (IS-0011).
 		effect_handle m_charge_effect = invalid_effect_handle;
 		voice_handle m_charge_voice = invalid_voice_handle;

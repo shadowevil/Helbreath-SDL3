@@ -50,6 +50,9 @@ namespace hb::shared::game
 		entity = 1,
 		ground = 2,
 		direction = 3,
+		// the aim names the tile the CASTER is moved to (Teleport, HB-0411): exactly the spells whose outcome set holds a
+		// teleport_to_aim outcome, in both directions (spell_service::destination_pairing_fault)
+		destination = 4,
 	};
 
 	// The shape FAMILY of the CLIENT'S ground preview; the resolver reads spell_outcomes.radius, never these
@@ -111,6 +114,9 @@ namespace hb::shared::game
 		// take magnitude percent of max durability off `quantity` random worn pieces (Armor Break, spells.md 4.50 item
 		// 31); breaking is the system wear path's rule, never re-implemented here
 		damage_durability = 15,
+		// move the CASTER to the AIMED tile, same map, landing exactly there or not at all (Teleport, HB-0411); spells
+		// only - items carry item_effect, which has no such kind - and the row parameterizes nothing
+		teleport_to_aim = 16,
 	};
 
 	// WHY A GROUND-FIELD CELL WENT AWAY (.claude/design/plans/ground_fields.md 8): `expired` plays the outro,

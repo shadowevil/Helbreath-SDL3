@@ -3,6 +3,7 @@
 ### SQL
 
 **Added**
+- World data migration `0025_teleport_spell` (release 0.2.0-alpha) adds spell 65 `teleport` (HB-0411): outcome set 71, outcome 242 (kind 16 `teleport_to_aim`), `target_kind` 4 `destination`, circle 3, mana 100, `required_int` 100, learn cost 1000, `cooldown_ms` 5000, the shared 1280 ms wind-up, 13-tile range, Recall's `display_id`; sold at the wizard tower, enUS name and description rows.
 - World data migration `0024_poisonous_aura_status` (release 0.2.0-alpha) adds status effect 19 `poisonous_aura`: visual only (every gameplay column neutral, no ticks), `display_id` `poison_puffs` (HB-0409).
 - `creatures.modifier_chance_percent` (INTEGER NOT NULL DEFAULT 0, CHECK 0..100): the per-type chance a spawn rolls for an entity modifier (HB-0395).
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
@@ -22,6 +23,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- `outcome_kind::teleport_to_aim` (16) and `spell_target::destination` (4) (HB-0411): a spell moves its caster to the aimed tile on the same map, in range, with no line of sight; the release gate refuses the own tile, an impassable tile or one held by a living body with `no_valid_target` (arm held), and re-asks at the resolve before the mana is paid.
+- `perform_warp` takes `warp_landing` (`nearest_free` default, `exact`: land on the named tile or abort, keeping the caster's facing); boot validation pairs `destination` with a `teleport_to_aim` outcome both ways; self-test `self_test_teleport_casts` plus validator pins.
 - Visual auras (HB-0409): `script_world::set_aura` / `clear_aura` put a permanent, gameplay-neutral status (`status_effect_definition::is_visual_only()`) on a creature; every entity modifier has an `aura` setting (Poisonous: `poisonous_aura`, Berserk: the `berserk` status, so a Berserk creature glows like the spell), applied at spawn and on placing a saved creature; `set_status_effect` (was `apply_status`, duration 0 = until cleared) and `clear_status_effect` set working statuses; settings gain a `text()` field kind.
 - DEF_CLAUDE_TESTING only: `debug_status_request` (0x0201) puts a status or aura on the requester or a creature it knows; Release builds carry none of it (checked in the Release binaries).
 - Script framework core in `src/server/scripts/`: six script kinds (entity, behavior, entity_modifier, item, map, world), 39 hooks named `hook_<family>_<before|on|after>_<action>` (HB-0405), each with its own id, per-entity hook tables with a bitmask fast path, ordered chains where `end_chain` only skips later scripts and every game effect is a named field, per-subscriber exception isolation and a 2 ms time budget; a script subscribes `handle_<moment>` handlers in `initialize(hook_subscriptions&)`, run once after its constructor; `hook.context.self()` is the creature the hook fires for; game code fires through one `fire_hook<T>` per family and `has_listener<T>`.
@@ -91,6 +94,7 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- Teleport aim patch (HB-0411, `destination_aim`): once a destination spell's wind-up ends, a one-tile `teleport_smoke` patch tracks the tile under the mouse, red (`aim_patch.invalid_color`) on an out-of-range, blocked, occupied or own tile, where a click sends nothing; a valid click sends that tile with `target_id` 0, locks the patch and fades it over `aim_patch.fade_seconds` (1.5 s); a refusal unlocks it. `teleport_smoke` gains `set_tint`, `set_opacity`, named tuning sections and a slide-not-bake single-tile snap; bridge `aim_patch` probe and journal events.
 - `puff_trail` display kind in effects.json (HB-0409): staggered, tile-anchored puffs sized to the host's silhouette, with spawn jitter, fade in / hold / fade out, alpha, tint and layer, drawn for a status on any entity; each puff is fixed at the host's interpolated world position (`anchor_to`), grows and rises ease-out from the host's feet (`anchor`, `rise_*`, `scale_*`), and `poison_puffs` lives 3 s with a 350-550 ms gap so a walking monster lays a trail.
 - DEF_CLAUDE_TESTING only: agent-bridge `set_status` command and `hb_set_status` MCP tool send `debug_status_request`; `content_cache::status_effect_named`.
 - The local player's HP bar turns green with a "Poisoned" label while poison runs and orange with "Burning" while a burn runs (burn wins; HB-0408): `hud_health_poisoned` fill, an additive overlay for orange, `world.hp_poisoned` / `world.hp_burning` in lang.json.
@@ -116,6 +120,7 @@
 - Jump Point Search stops at a scanned-tile budget (8 tiles per node of the A* budget).
 
 **Changed**
+- A world warp to the map the player already stands on snaps the player with no fade or map reload, keeping live spell effects (same-map Recall too); clicks during a destination spell's wind-up are swallowed.
 - Dialog item icons (inventory, shop, character sheet, drag, portrait) enlarge with Sharp + unsharp instead of Catmull-Rom; reductions keep Lanczos.
 - `sprite_collection::load_pixel_art_group` takes the enlarge filter and the slots that use the sharp path.
 - Arrows in flight cast a projected silhouette shadow at their ground point, offset by height along the sun, moon or a lamp and turned along the shadow's track, like players and trees; an unlit airborne spell layer gets a soft round contact shadow that widens and fades with height (no current spell triggers it).

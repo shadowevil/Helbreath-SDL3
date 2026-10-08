@@ -367,6 +367,8 @@ namespace hb::server
 			return "steal_ground_item";
 		case hb::shared::game::outcome_kind::damage_durability:
 			return "damage_durability";
+		case hb::shared::game::outcome_kind::teleport_to_aim:
+			return "teleport_to_aim";
 		}
 		return "unknown";
 	}
@@ -461,6 +463,24 @@ namespace hb::server
 			return "forbidden";
 		}
 		return "unknown";
+	}
+
+	bool world_runtime::destination_open(const client_session& caster, const spell_definition& spell, int x, int y) const
+	{
+		namespace game = hb::shared::game;
+
+		// Through walls is fine (user, HB-0411): no line of sight, only reach and a standable, free tile.
+		const game::map_data* map = m_maps.map_of(caster.map_id);
+		if (map == nullptr || game::chebyshev_distance(caster.entity.tile_x(), caster.entity.tile_y(), x, y) > spell.cast_range_tiles)
+		{
+			return false;
+		}
+		if (x == caster.entity.tile_x() && y == caster.entity.tile_y())
+		{
+			return false;
+		}
+		// A corpse does not occupy (tile_occupied lists living bodies only).
+		return map->is_passable(x, y) && !tile_occupied(caster.map_id, x, y, caster.entity.id());
 	}
 
 	void world_runtime::handle_spell_release(client_session& session,
@@ -713,6 +733,17 @@ namespace hb::server
 			return;
 		}
 
+		// 8e. Teleport (HB-0411): the aimed tile must be one the caster can stand on - their own tile, a wall, water or a
+		//     living body refuses the click, holding the arm. no_valid_target is the code that walks the client back.
+		if (spell->target_kind == static_cast<int>(game::spell_target::destination) &&
+		    !destination_open(session, *spell, aim_x, aim_y))
+		{
+			log::debug("release refused: player {} aimed '{}' at ({}, {}) - not a free tile to stand on",
+			           session.entity.id(), spell->spell_name, aim_x, aim_y);
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+
 		// No concealment break here, deliberately: it moved to the wind-up (handle_spell_arm).
 
 		// 9. The success roll, the one gate that spends the cast. It lives here, at the target click, never in the
@@ -825,6 +856,17 @@ namespace hb::server
 				log::debug("cast cancelled: player {} let go of item {} before '{}' resolved", session.entity.id(),
 				           spell->required_item_id.value_or(0), spell->spell_name);
 				cancel_cast(session, hb::shared::net::notice_code::item_required, now);
+				continue;
+			}
+			// Teleport's tile re-asked where the mana is paid (HB-0411): someone may have stepped onto it during the
+			// wind-up. Un-released and held armed, nothing spent, as the release gate would have.
+			if (spell->target_kind == static_cast<int>(hb::shared::game::spell_target::destination) &&
+			    !destination_open(session, *spell, session.cast_tile_x, session.cast_tile_y))
+			{
+				log::debug("cast un-released: player {} - ({}, {}) is no longer a free tile for '{}'",
+				           session.entity.id(), session.cast_tile_x, session.cast_tile_y, spell->spell_name);
+				session.cast_released = false;
+				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 				continue;
 			}
 			session.cast_armed = false;

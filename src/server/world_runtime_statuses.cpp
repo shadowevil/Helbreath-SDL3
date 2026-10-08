@@ -90,6 +90,7 @@ namespace hb::server
 		case game::outcome_kind::create_item:
 		case game::outcome_kind::summon:
 		case game::outcome_kind::teleport:
+		case game::outcome_kind::teleport_to_aim:
 		case game::outcome_kind::resurrect:
 		case game::outcome_kind::scan_vitals:
 		case game::outcome_kind::steal_ground_item:

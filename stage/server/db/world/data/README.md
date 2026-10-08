@@ -38,6 +38,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0022_creature_modifier_chance.sql` | Every creature template's 1999 special-ability chance: the new `creatures.modifier_chance_percent` (HB-0395, 2026-10-07), below. |
 | `0023_guard_neutral_name.sql` | The neutral town guard (creature 58) is named "Guard" instead of "Neutral Guard": one `localization` UPDATE (HB-0401, 2026-10-07), below. |
 | `0024_poisonous_aura_status.sql` | The first visual-only status effect: `status_effects` 19 `poisonous_aura`, neutral in every gameplay column, display `poison_puffs` (HB-0409, 2026-10-08), below. |
+| `0025_teleport_spell.sql` | Teleport, a circle 3 spell: outcome kind 16 `teleport_to_aim`, spell target 4 `destination`, set 71, outcome 242, spell 65, wizard tower shop row 65, two `localization` rows (HB-0411, 2026-10-08), below. |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
@@ -253,6 +254,8 @@ which gave the file's hash lines.
 before the file ran), and `world_boot_verify.ps1 -NoBuild` checked a fresh schema (baseline 0020 + 0021 to 0023) against the file's hash lines.
 
 **What 0024 added** (HB-0409): a visual aura is a status effect with no gameplay effect, so it travels through the existing status messages and the client draws its display. One `status_effects` row, id 19 (ids run 1 to 18 with no reserved range) `poisonous_aura`: not positive, no exclusive group, one stack, no ticks (`default_tick_ms` 0), nothing blocked, speed 100%, no damage floor, no defense, magic damage 100%, speed factor 1.0, nothing breaks it, `reapply_policy` 1 (refresh), `persists_through_death` 0, `display_id` `poison_puffs`. No localization rows: nothing shows it as a named icon. A plain data migration (the table exists); proved on a restored copy of `hb_world` (its hash matched 0023's header before the file ran), a second run left the hash unchanged, which gave the file's hash lines.
+
+**What 0025 added** (HB-0411): Teleport, built from Recall's rows (spell 56, set 63, outcome 216). `spell_outcome_sets` 71 `teleport`; `spell_outcomes` 242 (set 71, kind 16 `teleport_to_aim`, target caster, 100%); `spells` 65 `teleport` (display `recall`, reused on purpose; behaviour 2 direct, `target_kind` 4 `destination`, circle 3, mana 100, `required_int` 100, learn cost 1000, `cast_ms` 1280 as every spell, `cooldown_ms` 5000 by user ruling 2026-10-08, range 13); `spell_aspects` (65, 6); `spell_shop_spells` 65 (wizard tower, sort order 64); `localization` `spell.teleport.name` / `.description` enUS. New coded values: `outcome_kind` 16, `spell_target` 4 (`src/shared/game/spell.h`). A plain data migration; proved on a restored copy of `hb_world` (its hash matched 0024's header before the file ran, 59,179 rows -> 59,186), a second run left the hash unchanged, which gave the file's hash lines, and `world_boot_verify.ps1 -NoBuild` checked a fresh schema against them.
 
 A seed is **generated, not hand-written**, from the live database:
 

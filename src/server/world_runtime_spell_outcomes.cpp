@@ -50,6 +50,7 @@ namespace hb::server
 		case game::outcome_kind::summon:
 		case game::outcome_kind::resurrect:
 		case game::outcome_kind::scan_vitals:
+		case game::outcome_kind::teleport_to_aim:
 			return true;
 		default:
 			return false;
@@ -193,6 +194,14 @@ namespace hb::server
 			                        body->entity.id(), body->name,
 			                        static_cast<double>(m_combat.spells.resurrect_offer_ms) /
 			                            units::milliseconds_per_second));
+			return;
+		}
+
+		// Teleport (HB-0411) moves the CASTER to the cast's aim, whatever tile this application names: no chance roll,
+		// and a second application of the same cast finds the caster already there and does nothing.
+		if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::teleport_to_aim)
+		{
+			resolve_teleport_to_aim_outcome(pending, *caster, tile_label_of());
 			return;
 		}
 
@@ -833,6 +842,40 @@ namespace hb::server
 		                                 from_x, from_y, m_maps.label_of(victim_player->map_id),
 		                                 victim_player->entity.tile_x(), victim_player->entity.tile_y()));
 		return;
+	}
+
+	void world_runtime::resolve_teleport_to_aim_outcome(pending_cast& pending, client_session& caster,
+	                                                    const std::string& label)
+	{
+		// The tile was judged at the release and again at the resolve; this is the last ask, at the beat itself.
+		if (caster.dead || !caster.entered || caster.map_id != pending.map_id)
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - caster is dead or has left the cast's map", label));
+			return;
+		}
+		if (!destination_open(caster, pending.spell, pending.aim_x, pending.aim_y))
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - ({},{}) is no longer a free tile", label,
+			                                 pending.aim_x, pending.aim_y));
+			return;
+		}
+		const int from_x = caster.entity.tile_x();
+		const int from_y = caster.entity.tile_y();
+		map_teleport destination{};
+		destination.dest_map_id = pending.map_id;
+		destination.dest_x = pending.aim_x;
+		destination.dest_y = pending.aim_y;
+		if (!perform_warp(caster, destination, warp_landing::exact))
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - the warp refused ({},{})", label, pending.aim_x,
+			                                 pending.aim_y));
+			return;
+		}
+		// A step onto a teleport tile that was still sliding is void: the caster is no longer on it.
+		caster.teleport_pending = false;
+		note_victim(pending, std::format("{} teleport_to_aim '{}' ({},{}) -> ({},{})", label,
+		                                 m_maps.label_of(pending.map_id), from_x, from_y, caster.entity.tile_x(),
+		                                 caster.entity.tile_y()));
 	}
 
 	void world_runtime::resolve_scan_vitals_outcome(pending_cast& pending, const scheduled_application& application,

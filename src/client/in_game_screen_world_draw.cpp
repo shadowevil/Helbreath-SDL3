@@ -860,6 +860,45 @@ namespace hb::client
 		}
 		m_teleport_smoke.advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
 		                         m_camera.view_height());
+		update_destination_aim(target, frame_seconds);
+	}
+
+	void in_game_screen::update_destination_aim(renderer& target, double frame_seconds)
+	{
+		// The patch tracks only once the armed destination spell's wind-up is over, and never over a window.
+		const hb::shared::net::spell_cache_row* row = armed_destination_row();
+		if (row != nullptr)
+		{
+			m_destination_aim.warm_up(target); // before the wind-up ends, so the first snap costs nothing
+		}
+		const game::tile_coord hover = tile_at_screen(m_context.mouse_x, m_context.mouse_y);
+		// off the map there is no tile to show (and no key to pack it under)
+		const bool eligible = row != nullptr && m_cast_arm == spell_arm_state::armed && m_cast_begun
+		                      && !is_charging_spell() && !m_player_dead && m_phase == phase::entered
+		                      && m_warp_fade == warp_fade::none && m_map.in_bounds(hover.x, hover.y)
+		                      && !m_dialogs.point_over_any_open_window(m_context);
+		const destination_aim::verdict verdict =
+			eligible ? destination_verdict(hover, *row) : destination_aim::verdict::valid;
+		const destination_aim::change change = m_destination_aim.update(target, frame_seconds, eligible, hover, verdict);
+#ifdef DEF_CLAUDE_TESTING
+		switch (change)
+		{
+		case destination_aim::change::snapped:
+			journal_aim_patch("snap", destination_aim::verdict_name(verdict));
+			break;
+		case destination_aim::change::hidden:
+			journal_aim_patch("hidden", "not_eligible");
+			break;
+		case destination_aim::change::faded_out:
+			journal_aim_patch("faded_out", "locked");
+			break;
+		case destination_aim::change::none:
+		default:
+			break;
+		}
+#endif
+		m_destination_aim.smoke().advance(frame_seconds, m_camera.origin_x(), m_camera.origin_y(),
+		                                  m_camera.view_width(), m_camera.view_height());
 	}
 
 	bool in_game_screen::teleport_ground_depth(const renderer& target, ground_cover cover, ground_depth& depth) const
@@ -891,10 +930,15 @@ namespace hb::client
 		{
 			m_teleport_smoke.draw_light_glow_over(target, m_camera.origin_x(), m_camera.origin_y(),
 			                                      m_camera.view_width(), m_camera.view_height(), depth, front);
+			m_destination_aim.smoke().draw_light_glow_over(target, m_camera.origin_x(), m_camera.origin_y(),
+			                                               m_camera.view_width(), m_camera.view_height(), depth,
+			                                               front);
 			return;
 		}
 		m_teleport_smoke.draw_over_art(target, m_camera.origin_x(), m_camera.origin_y(), m_camera.view_width(),
 		                               m_camera.view_height(), depth, front);
+		m_destination_aim.smoke().draw_over_art(target, m_camera.origin_x(), m_camera.origin_y(),
+		                                        m_camera.view_width(), m_camera.view_height(), depth, front);
 	}
 
 	std::uint64_t in_game_screen::server_now_ms() const

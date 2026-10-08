@@ -71,6 +71,10 @@ namespace hb::server
 			// Nothing to check on the row - Recall (#12) derives its destination from the subject's faction
 			// rather than authoring one (plans/spells.md 4.50 item 6).
 			return {};
+		case game::outcome_kind::teleport_to_aim:
+			// No columns either (Teleport, HB-0411): the aim names the destination; the pairing with a
+			// `destination` target is a spell-level rule (destination_pairing_fault), not a row's.
+			return {};
 		case game::outcome_kind::resurrect:
 		case game::outcome_kind::scan_vitals:
 			// Both restore or scan state the row does not parameterize;
@@ -79,6 +83,23 @@ namespace hb::server
 		default:
 			return "unknown outcome kind";
 		}
+	}
+
+	std::string_view spell_service::destination_pairing_fault(const spell_definition& spell)
+	{
+		const bool aimed_at_destination = spell.target_kind == static_cast<int>(game::spell_target::destination);
+		const bool moves_to_aim = std::ranges::any_of(spell.outcomes, [](const spell_outcome_def& outcome)
+		                                              { return outcome.kind == static_cast<int>(game::outcome_kind::teleport_to_aim); });
+		if (aimed_at_destination && !moves_to_aim)
+		{
+			return "target_kind destination with no teleport_to_aim outcome - the aim would name a tile nothing moves to";
+		}
+		if (!aimed_at_destination && moves_to_aim)
+		{
+			return "a teleport_to_aim outcome on a spell whose target_kind is not destination - the release gate "
+			       "would never check that the aimed tile is free";
+		}
+		return {};
 	}
 
 	std::string_view spell_service::cosmetic_outcome_fault(const spell_outcome_def& outcome)
@@ -244,6 +265,9 @@ namespace hb::server
 			// Unlike the others this would actually work - refused until designed, not fallen into.
 			return "a field payload row may not teleport - a hazard that recalls whoever enters it is a "
 			       "mechanic nobody has designed, not a side effect to fall into";
+		case game::outcome_kind::teleport_to_aim:
+			return "a field payload row may not teleport_to_aim - it moves the CASTER to the aimed tile and a "
+			       "placed field has neither";
 		case game::outcome_kind::steal_ground_item:
 			return "a field payload row may not steal_ground_item - the item goes into the CASTER's bag and a "
 			       "placed field has none";
@@ -723,6 +747,12 @@ namespace hb::server
 				m_report.fault("spells: '{}' names outcome set {} which has no surviving rows - it will cast nothing",
 				             spell.spell_name, spell.outcome_set_id);
 			}
+			// The destination pairing (HB-0411): skipped when it disagrees, as a nameless spell is.
+			if (const std::string_view pairing = destination_pairing_fault(spell); !pairing.empty())
+			{
+				m_report.fault("spells: '{}' (id {}) skipped - {}", spell.spell_name, spell.id, pairing);
+				continue;
+			}
 			// Kept rather than dropped - a legitimate seeded state (cast gate refuses it, book greys it), and
 			// dropping it would hide the spell from the client cache instead of visibly disabling it.
 			if (spell.behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
@@ -1165,6 +1195,26 @@ namespace hb::server
 		check(sound(bare), "validator: a resurrect row needs no columns");
 		bare.kind = static_cast<int>(game::outcome_kind::scan_vitals);
 		check(sound(bare), "validator: a scan_vitals row needs no columns");
+
+		// Teleport (HB-0411): the row needs no columns, a field may not carry it, and a spell pairs it with a
+		// `destination` target in BOTH directions.
+		spell_outcome_def hop;
+		hop.kind = static_cast<int>(game::outcome_kind::teleport_to_aim);
+		check(sound(hop), "validator: a teleport_to_aim row needs no columns (the aim is the destination)");
+		hop.target = static_cast<int>(game::outcome_target::target_tile);
+		check(!field_payload_fault(hop).empty(), "validator: a field payload row may not teleport_to_aim");
+		spell_definition destination_spell;
+		destination_spell.target_kind = static_cast<int>(game::spell_target::destination);
+		check(!destination_pairing_fault(destination_spell).empty(),
+		      "pairing: a destination spell with no teleport_to_aim outcome is refused");
+		destination_spell.outcomes.push_back(hop);
+		check(destination_pairing_fault(destination_spell).empty(),
+		      "pairing: a destination spell holding a teleport_to_aim outcome is sound");
+		destination_spell.target_kind = static_cast<int>(game::spell_target::ground);
+		check(!destination_pairing_fault(destination_spell).empty(),
+		      "pairing: a teleport_to_aim outcome on a ground-aimed spell is refused");
+		check(destination_pairing_fault(spell_definition{}).empty(),
+		      "pairing: a plain self spell with no teleport_to_aim outcome is untouched");
 
 		// The counterweight to the three above: summon still needs its creature_id.
 		spell_outcome_def conjure;

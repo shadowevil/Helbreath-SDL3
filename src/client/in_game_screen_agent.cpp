@@ -268,6 +268,23 @@ namespace hb::client
 		});
 	}
 
+	void in_game_screen::journal_aim_patch(std::string_view what, std::string_view detail)
+	{
+		// One row per event with the whole patch state, so a test reads the row and not the screenshot.
+		journal_record(journal_channel::visual_effect, "aim_patch", [&](journal_fields& fields)
+		{
+			fields.add("event", what)
+				.add("detail", detail)
+				.add("spell", m_cast_spell_id)
+				.add("tile_x", m_destination_aim.tile().x)
+				.add("tile_y", m_destination_aim.tile().y)
+				.add("red", m_destination_aim.red())
+				.add("locked", m_destination_aim.locked())
+				.add("fade_remaining_ms", static_cast<std::int64_t>(
+				     m_destination_aim.fade_remaining_seconds() * units::milliseconds_per_second + 0.5));
+		});
+	}
+
 	void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord aim,
 	                                      game::tile_coord cursor_tile, bool on_self)
 	{
@@ -318,6 +335,23 @@ namespace hb::client
 		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
 		                           {"depth_tested", m_teleport_smoke_tested},
 		                           {"repaints", m_teleport_smoke.repaints()}};
+		// HB-0411: the destination spell's aim patch - where it is, whether it reads red, and the click-lock fade
+		probe["aim_patch"] = {{"shown", m_destination_aim.shown()},
+		                      {"tile", {m_destination_aim.tile().x, m_destination_aim.tile().y}},
+		                      {"valid", m_destination_aim.shown() && !m_destination_aim.red()},
+		                      {"red", m_destination_aim.red()},
+		                      {"verdict", destination_aim::verdict_name(m_destination_aim.last_verdict())},
+		                      {"locked", m_destination_aim.locked()},
+		                      {"fade_remaining_ms", static_cast<std::int64_t>(
+		                           m_destination_aim.fade_remaining_seconds() * units::milliseconds_per_second + 0.5)},
+		                      {"opacity", m_destination_aim.smoke().opacity()},
+		                      {"snaps", m_destination_aim.snaps()},
+		                      {"rebuild_us", m_destination_aim.smoke().last_rebuild_microseconds()},
+		                      {"armed_destination", armed_destination_row() != nullptr},
+		                      {"wind_up_begun", m_cast_begun},
+		                      {"motes", m_destination_aim.smoke().mote_count()},
+		                      {"motes_drawn", m_destination_aim.smoke().motes_drawn()},
+		                      {"fields_drawn", m_destination_aim.smoke().groups_drawn()}};
 		// HB-0365: the critical strikes in flight, and what the last frame drew and lit of them
 		probe["critical_static"] = {{"enabled", m_critical_static.enabled()},
 		                            {"strikes", m_critical_static.strike_count()},

@@ -338,6 +338,9 @@ namespace hb::server
 			check(world_runtime::self_test_gear_casts(world, maps),
 			      "gear casts: the item gate at arm, release and resolve, the save paid, the hand rule, the bonus on a "
 			      "hit and a potion through its slot");
+			check(world_runtime::self_test_teleport_casts(world, maps),
+			      "teleport casts: an exact landing, and the refusals (own tile, occupied, impassable, out of range, "
+			      "taken during the wind-up) holding the arm and sparing the mana");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
 			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and

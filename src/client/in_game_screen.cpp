@@ -100,6 +100,7 @@ namespace hb::client
 		apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 		register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 		m_teleport_smoke.load(m_context.archives); // the smoke's tuning (HB-0348); defaults when the entry is absent
+		m_destination_aim.load(m_context.archives); // the aim patch's own smoke, from the same file (HB-0411)
 		m_critical_static.load(m_context.archives); // the critical strike's static (HB-0365); defaults the same way
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
@@ -276,6 +277,7 @@ namespace hb::client
 		clear_map_objects();
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
+		m_destination_aim.reset();
 		m_remote_entities.clear();
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
@@ -349,7 +351,7 @@ namespace hb::client
 #endif
 	}
 
-	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
+	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp, bool reload_map)
 	{
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
@@ -382,10 +384,19 @@ namespace hb::client
 		// Same reasoning for the overhead say lines: every one of them is anchored to an entity on the map
 		// being left, and m_remote_entities has just been emptied out from under them.
 		m_say.clear();
-		// Live spells and effects sit at absolute pixels on the map being left.
-		m_spells.clear();
-		m_effects.clear();
+		// Live spells and effects sit at absolute pixels on the map being left; a same-map warp stays on that map,
+		// so the cast's own art (Teleport's departure) plays out where it began.
+		if (reload_map)
+		{
+			m_spells.clear();
+			m_effects.clear();
+		}
 		m_puffs.clear(); // status puffs sit on tiles of the map being left (HB-0409)
+		// The Teleport aim patch lies on the map being left; a same-map warp (the Teleport itself) keeps its fade.
+		if (reload_map)
+		{
+			m_destination_aim.reset();
+		}
 		// The wind-up is interrupted by the warp; its circle handle is stale, and the voice is stopped.
 		m_server_cast_seconds = 0.0;
 		m_charge_effect = invalid_effect_handle;
@@ -424,16 +435,26 @@ namespace hb::client
 		journal_map_changed(previous_map, warp.x, warp.y, "warp");
 #endif
 
-		load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+		// A same-map warp keeps the map, its tiles and its art: only the bodies and the streamed sets restart.
+		if (reload_map)
+		{
+			load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+		}
 		hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
 	}
 
 	void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	{
 		// Teleport transition: fade out, swap maps at full black (apply_warp), fade in; input locked throughout.
+		// A live player warped within the map they stand on (Teleport, a same-map Recall) snaps with no fade and no
+		// reload; a revive and a warp that finds a fade already running keep the full transition.
+		const bool in_place = warp.map_name == m_map_name && !m_player_dead && m_warp_fade == warp_fade::none;
 		m_pending_warp = warp;
-		m_warp_fade = warp_fade::out;
-		m_warp_fade_seconds = 0.0;
+		if (!in_place)
+		{
+			m_warp_fade = warp_fade::out;
+			m_warp_fade_seconds = 0.0;
+		}
 		// A revive is a warp: hold the dying pose through the fade-out and close the death window now.
 		if (m_player_dead)
 		{
@@ -458,6 +479,11 @@ namespace hb::client
 		m_has_move_goal = false;
 		m_mouse_held = false;
 		m_unconfirmed_moves = 0;
+		if (in_place)
+		{
+			// the server restreams the whole AOI behind this warp, in order, so nothing needs buffering
+			apply_warp(warp, false);
+		}
 	}
 
 	void in_game_screen::load_world_map()
@@ -1791,6 +1817,8 @@ namespace hb::client
 				{
 					m_teleport_smoke.gather_lights(m_lights, m_camera.origin_x(), m_camera.origin_y(),
 					                               m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().gather_lights(m_lights, m_camera.origin_x(), m_camera.origin_y(),
+					                                        m_camera.view_width(), m_camera.view_height());
 				}
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
@@ -1974,6 +2002,8 @@ namespace hb::client
 				{
 					m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
 					                             m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                      m_camera.view_width(), m_camera.view_height());
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_smoke);
@@ -2177,6 +2207,9 @@ namespace hb::client
 					m_teleport_smoke.draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
 					                                 m_camera.view_width(), m_camera.view_height(),
 					                                 masked ? &open : nullptr);
+					m_destination_aim.smoke().draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                          m_camera.view_width(), m_camera.view_height(),
+					                                          masked ? &open : nullptr);
 					if (masked)
 					{
 						for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
@@ -2302,6 +2335,8 @@ namespace hb::client
 				{
 					m_teleport_smoke.draw_motes(target, m_camera.origin_x(), m_camera.origin_y(),
 					                            m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().draw_motes(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                     m_camera.view_width(), m_camera.view_height());
 				}
 				if (overexpose)
 				{

@@ -429,11 +429,23 @@ namespace hb::server
 		// Pure and public for self_test_outcome_validator.
 		[[nodiscard]] static std::string_view outcome_fault(const spell_outcome_def& outcome);
 
+		// The spell-level pairing (HB-0411): target_kind destination exactly when the set holds a teleport_to_aim
+		// outcome. The fault reason, or empty when sound; load() skips a faulted spell. Pure, public for the self-test.
+		[[nodiscard]] static std::string_view destination_pairing_fault(const spell_definition& spell);
+
 		// Would a `none` row still draw? A cosmetic spell (Celebrating Light's firework, spells.md 4.50 item 4)
 		// needs one that emits a beat, so never make `none` unconditionally illegal.
 		[[nodiscard]] static bool cosmetic_outcome_draws(beat_draw_mode mode) { return mode != beat_draw_mode::none; }
 
 #ifdef DEF_CLAUDE_TESTING
+		// Adds a synthetic spell to this in-memory catalog (HB-0411: the cast tests need a destination spell whatever
+		// the database holds); the rig's catalog is its own, so nothing persists.
+		void self_test_install(spell_definition spell)
+		{
+			m_by_name.emplace(spell.spell_name, spell.id);
+			m_spells.insert_or_assign(spell.id, std::move(spell));
+		}
+
 		// The validator's table over synthetic rows, pinning the conditional `none` rule by name.
 		[[nodiscard]] static bool self_test_outcome_validator();
 

@@ -199,6 +199,7 @@
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="teleport_smoke.cpp" />
+    <ClCompile Include="destination_aim.cpp" />
     <ClCompile Include="tap_marker.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
@@ -357,6 +358,7 @@
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
     <ClInclude Include="teleport_smoke.h" />
+    <ClInclude Include="destination_aim.h" />
     <ClInclude Include="tap_marker.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_assets.h" />

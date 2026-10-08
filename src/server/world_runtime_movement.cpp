@@ -247,7 +247,7 @@ namespace hb::server
 		return true;
 	}
 
-	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport)
+	bool world_runtime::perform_warp(client_session& session, const map_teleport& teleport, warp_landing landing)
 	{
 		// Resolve the destination via spawn validation (-1 -> the map's initial point, facing south); an invalid
 		// one aborts. Returns whether the warp landed.
@@ -264,19 +264,25 @@ namespace hb::server
 		const hb::shared::game::map_data* dest_map_data = m_maps.map_of(teleport.dest_map_id);
 		int dest_x = spawn->x;
 		int dest_y = spawn->y;
-		const bool landed =
-			dest_map_data != nullptr &&
-			resolve_landing_tile(
-				spawn->x, spawn->y, tile_recovery_radius_tiles,
-				[this, dest_map_data, &teleport, &session](int x, int y)
-				{
-					return dest_map_data->is_passable(x, y) &&
-					       !tile_occupied(teleport.dest_map_id, x, y, session.entity.id());
-				},
-				dest_x, dest_y);
+		const auto tile_free = [this, dest_map_data, &teleport, &session](int x, int y)
+		{
+			return dest_map_data->is_passable(x, y) && !tile_occupied(teleport.dest_map_id, x, y, session.entity.id());
+		};
+		// An exact landing (Teleport) is that one tile or nothing: the slide to a neighbour is the nearest_free rule.
+		const bool exact = landing == warp_landing::exact;
+		const bool landed = dest_map_data != nullptr &&
+		                    (exact ? tile_free(dest_x, dest_y)
+		                           : resolve_landing_tile(spawn->x, spawn->y, tile_recovery_radius_tiles, tile_free,
+		                                                  dest_x, dest_y));
 		if (!landed)
 		{
 			// Abort as above: the session is untouched, so every caller's abort handling already fits.
+			if (exact)
+			{
+				log::warning("teleport aborted: '{}' -> {} ({},{}) is not a free tile and the landing is exact",
+				             session.name, m_maps.label_of(teleport.dest_map_id), spawn->x, spawn->y);
+				return false;
+			}
 			log::warning("teleport aborted: '{}' -> {} ({},{}) has no free tile within {} of it - every "
 			             "candidate is occupied",
 			             session.name, m_maps.label_of(teleport.dest_map_id), spawn->x, spawn->y,
@@ -313,7 +319,10 @@ namespace hb::server
 		session.map_id = teleport.dest_map_id;
 		session.entity.set_tile(static_cast<std::int16_t>(dest_x), static_cast<std::int16_t>(dest_y));
 		sync_tile(session);
-		session.entity.set_direction(static_cast<std::uint8_t>(spawn->direction));
+		// An exact landing keeps the facing the release turned toward the aim; every other warp faces the spawn dir.
+		const std::uint8_t arrival_direction =
+			exact ? session.entity.facing() : static_cast<std::uint8_t>(spawn->direction);
+		session.entity.set_direction(arrival_direction);
 		// start_rest is stance-aware, so a drawn weapon is not silently sheathed by the warp.
 		session.entity.start_rest();
 		// The snap ends any step in flight, and its step clock with it (spells.md 4.4b); last_move_seconds
@@ -338,7 +347,7 @@ namespace hb::server
 		warp.map_name = std::string(m_maps.label_of(session.map_id));
 		warp.x = static_cast<std::int16_t>(dest_x);
 		warp.y = static_cast<std::int16_t>(dest_y);
-		warp.direction = static_cast<std::uint8_t>(spawn->direction);
+		warp.direction = arrival_direction;
 		warp.damage_allowed = m_maps.damage_allowed(session.map_id) ? 1 : 0;
 		session.conn.queue_message(warp.serialize());
 		// the destination's sky rides the same flush, so the arrival fades in under the right weather

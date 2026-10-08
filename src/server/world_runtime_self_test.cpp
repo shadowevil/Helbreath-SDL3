@@ -12440,6 +12440,213 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_teleport_casts(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t caster_id = 90;
+		constexpr std::int64_t caster_character = 190;
+		constexpr std::uint32_t watcher_id = 91;
+		constexpr std::int64_t watcher_character = 191;
+		constexpr std::uint32_t blocker_guid = creature_guid_base + 90;
+		constexpr int ample_stat = 1'000;   // past every INT / level / SPI requirement
+		constexpr int ample_mana = 100'000; // past the synthetic cost
+		constexpr int teleport_mana = 7;
+		constexpr int jump_tiles = 3;       // the landing offset from the caster's start
+		constexpr int blocker_offset = 2;
+		constexpr int synthetic_spell_id = 60'000; // inside the wire's u16, past every seeded id
+		constexpr double past_wind_up = 60.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "teleport casts: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		const game::map_data* map = maps.map_of(found_field->identity.id);
+		const game::tile_coord centre = found_field->centre;
+
+		// A wall with a standable neighbour well outside the clear square, so no test body sits near it.
+		std::optional<game::tile_coord> wall;
+		std::optional<game::tile_coord> beside_wall;
+		constexpr std::array<game::tile_coord, 4> neighbour_steps = {
+			game::tile_coord{1, 0}, game::tile_coord{-1, 0}, game::tile_coord{0, 1}, game::tile_coord{0, -1}};
+		for (int y = 0; y < map->height && !wall.has_value(); ++y)
+		{
+			for (int x = 0; x < map->width && !wall.has_value(); ++x)
+			{
+				for (const game::tile_coord& step : neighbour_steps)
+				{
+					const int near_x = x + step.x;
+					const int near_y = y + step.y;
+					if (!map->is_passable(x, y) && map->is_passable(near_x, near_y) &&
+					    game::chebyshev_distance(centre.x, centre.y, near_x, near_y) > field_half + 1)
+					{
+						wall = game::tile_coord{x, y};
+						beside_wall = game::tile_coord{near_x, near_y};
+						break;
+					}
+				}
+			}
+		}
+		check(wall.has_value(), "teleport casts: the test map holds a wall with a standable neighbour");
+		if (!wall.has_value())
+		{
+			return check.ok();
+		}
+
+		spell_definition teleport;
+		teleport.id = synthetic_spell_id;
+		teleport.spell_name = "selftest_teleport";
+		teleport.behaviour = static_cast<int>(game::spell_behaviour::direct);
+		teleport.target_kind = static_cast<int>(game::spell_target::destination);
+		teleport.category = static_cast<int>(game::spell_category::support);
+		teleport.mana_cost = teleport_mana;
+		teleport.cast_range_tiles = game::spell_view_range_tiles;
+		teleport.retarget_each_tick = false;
+		spell_outcome_def hop;
+		hop.id = synthetic_spell_id;
+		hop.kind = static_cast<int>(game::outcome_kind::teleport_to_aim);
+		hop.target = static_cast<int>(game::outcome_target::target_tile);
+		hop.beat_mode = beat_draw_mode::none;
+		teleport.outcomes = {hop};
+		check(spell_service::destination_pairing_fault(teleport).empty(),
+		      "teleport casts: the synthetic spell pairs its destination target with its outcome");
+		rig.spells.self_test_install(teleport);
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(2); // the sessions are held by reference below
+		client_session& player = sim.self_test_enter_player(caster_id, caster_character, found_field->identity, centre.x, centre.y);
+		client_session& watcher = sim.self_test_enter_player(watcher_id, watcher_character, found_field->identity,
+		                                                     centre.x, centre.y + 1);
+		player.stats.intelligence = ample_stat;
+		player.stats.level = ample_stat;
+		player.stats.spirit = ample_stat;
+		player.max_mp = ample_mana;
+		player.current_mp = ample_mana;
+		player.known_spells = {synthetic_spell_id};
+		double at = 1000.0;
+		npc placed = self_test_creature(blocker_guid, found_field->identity.id, centre.x + blocker_offset, centre.y);
+		placed.entity.set_faction(game::faction::enemy);
+		sim.add_npc(std::move(placed), at);
+		npc& blocker = *sim.find_npc(blocker_guid); // looked up after the add: it may move the roster
+
+		const auto notices_since = [&player](std::size_t mark)
+		{
+			std::vector<net::notice_code> codes;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					codes.push_back(static_cast<net::notice_code>(notice->code));
+				}
+			}
+			return codes;
+		};
+		const auto said = [](const std::vector<net::notice_code>& codes, net::notice_code code)
+		{ return std::find(codes.begin(), codes.end(), code) != codes.end(); };
+		const auto release_at = [&](int x, int y)
+		{
+			net::spell_release_request request;
+			request.spell_id = static_cast<std::uint16_t>(synthetic_spell_id);
+			request.tile_x = static_cast<std::uint16_t>(x);
+			request.tile_y = static_cast<std::uint16_t>(y);
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_spell_release(player, request, at);
+			return notices_since(mark);
+		};
+		const auto resolve = [&]()
+		{
+			at += past_wind_up;
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.resolve_pending_casts(at);
+			return notices_since(mark);
+		};
+		const auto held_armed = [&player]() { return player.cast_armed && !player.cast_released; };
+		const auto stands_on = [&player](int x, int y)
+		{ return player.entity.tile_x() == x && player.entity.tile_y() == y; };
+
+		net::spell_arm_request arm_request;
+		arm_request.spell_id = static_cast<std::uint16_t>(synthetic_spell_id);
+		sim.handle_spell_arm(player, arm_request, at);
+		const int paid = player.cast_mana_cost;
+		check(player.cast_armed && paid > 0, "teleport casts: the destination spell arms and works out a mana cost");
+
+		// 1. THE REFUSALS: each answers no_valid_target (out_of_range for reach), holds the arm and spends nothing.
+		std::vector<net::notice_code> codes = release_at(centre.x, centre.y);
+		check(held_armed() && said(codes, net::notice_code::no_valid_target) && player.current_mp == ample_mana,
+		      "teleport casts: aiming at the caster's own tile is refused (code 14), the arm held, nothing spent");
+		codes = release_at(centre.x + blocker_offset, centre.y);
+		check(held_armed() && said(codes, net::notice_code::no_valid_target) && player.current_mp == ample_mana,
+		      "teleport casts: aiming at a tile held by a living body is refused (code 14), the arm held");
+		codes = release_at(centre.x, centre.y + 1);
+		check(held_armed() && said(codes, net::notice_code::no_valid_target),
+		      "teleport casts: aiming at another player's tile is refused (code 14), the arm held");
+		codes = release_at(centre.x + teleport.cast_range_tiles + 1, centre.y);
+		check(held_armed() && said(codes, net::notice_code::out_of_range) && player.current_mp == ample_mana,
+		      "teleport casts: an aim past the range is refused (out_of_range, the existing gate), the arm held");
+		sim.self_test_place(player, beside_wall->x, beside_wall->y);
+		codes = release_at(wall->x, wall->y);
+		check(held_armed() && said(codes, net::notice_code::no_valid_target) && player.current_mp == ample_mana,
+		      "teleport casts: aiming at a wall, with no line of sight asked of the tile beside it, is refused (code 14)");
+		sim.self_test_place(player, centre.x, centre.y);
+
+		// 2. TAKEN DURING THE WIND-UP: the release goes, then the tile is held at the resolve - un-released, nothing paid.
+		const int landing_x = centre.x + jump_tiles;
+		codes = release_at(landing_x, centre.y);
+		check(player.cast_released && codes.empty(), "teleport casts: a free tile within range releases the cast");
+		sim.self_test_place(blocker, landing_x, centre.y);
+		codes = resolve();
+		check(held_armed() && said(codes, net::notice_code::no_valid_target) && stands_on(centre.x, centre.y) &&
+		          player.current_mp == ample_mana,
+		      "teleport casts: a tile taken during the wind-up un-releases the cast (code 14), the caster unmoved, no mana");
+
+		// 3. THE LANDING: the body steps off, the same arm is released again and lands EXACTLY on the aim.
+		sim.self_test_place(blocker, centre.x + blocker_offset, centre.y + blocker_offset);
+		codes = release_at(landing_x, centre.y);
+		check(player.cast_released, "teleport casts: the freed tile releases the held cast");
+		const std::uint8_t aimed_facing = player.entity.facing();
+		const std::size_t watched_mark = watcher.conn.queued_bytes().size();
+		codes = resolve();
+		check(!player.cast_armed && stands_on(landing_x, centre.y) && player.current_mp == ample_mana - paid,
+		      std::format("teleport casts: the landing cast stands the caster on ({},{}) exactly and charges {} mana "
+		                  "(stands on ({},{}), paid {})",
+		                  landing_x, centre.y, paid, player.entity.tile_x(), player.entity.tile_y(),
+		                  ample_mana - player.current_mp));
+		check(player.entity.facing() == aimed_facing,
+		      "teleport casts: the landing keeps the facing the release turned toward the aim");
+		check(!self_test_queued_messages(watcher, watched_mark).empty(),
+		      "teleport casts: a same-map landing is announced to the observers around it");
+
+		// 4. A CORPSE DOES NOT HOLD A TILE, a living body does.
+		sim.self_test_place(blocker, landing_x - 1, centre.y);
+		check(!sim.destination_open(player, teleport, landing_x - 1, centre.y),
+		      "teleport casts: a living body on the tile closes it");
+		blocker.dead = true;
+		sim.sync_tile(blocker);
+		check(sim.destination_open(player, teleport, landing_x - 1, centre.y),
+		      "teleport casts: a dead body's tile is open (corpses do not occupy)");
+		blocker.dead = false;
+		sim.sync_tile(blocker);
+
+		// 5. THE EXACT LANDING AT THE WARP: the default slides to a free neighbour, the exact one aborts untouched.
+		map_teleport onto_blocker{};
+		onto_blocker.dest_map_id = found_field->identity.id;
+		onto_blocker.dest_x = blocker.entity.tile_x();
+		onto_blocker.dest_y = blocker.entity.tile_y();
+		check(!sim.perform_warp(player, onto_blocker, warp_landing::exact) && stands_on(landing_x, centre.y),
+		      "teleport casts: an exact warp onto a held tile aborts and leaves the caster where they stand");
+		check(sim.perform_warp(player, onto_blocker) &&
+		          !stands_on(blocker.entity.tile_x(), blocker.entity.tile_y()),
+		      "teleport casts: the default warp onto the same tile does not stand on the held tile (it slides)");
+
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_gear_casts(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;

@@ -7,6 +7,8 @@
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/pathfinding.h"    // chebyshev_distance, the server's cast-range rule
+#include "shared/game/spell.h"          // spell_target
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -55,6 +57,7 @@ namespace hb::client
 		m_cast_spell_row_id = armed.spell_id;
 		m_cast_effect_id.clear();
 		m_cast_arm = spell_arm_state::armed;
+		m_cast_begun = false; // this arm's own spell_cast_begin is still to come
 		// Arm with the current facing; the arm request also cancels any previous arm (4.35d).
 		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
 	}
@@ -63,6 +66,12 @@ namespace hb::client
 	{
 		if (m_cast_spell_id.empty())
 		{
+			return;
+		}
+		// A destination spell aims at a tile alone, and only a good one is sent (HB-0411).
+		if (const hb::shared::net::spell_cache_row* destination = armed_destination_row(); destination != nullptr)
+		{
+			cast_destination_spell(screen_x, screen_y, *destination);
 			return;
 		}
 		const game::tile_coord cursor_tile = tile_at_screen(screen_x, screen_y);
@@ -124,11 +133,81 @@ namespace hb::client
 		disarm_spell();
 	}
 
+	const hb::shared::net::spell_cache_row* in_game_screen::armed_destination_row() const
+	{
+		if (m_cast_spell_row_id == 0)
+		{
+			return nullptr; // a local-only arm has no cache row and no aim rule
+		}
+		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(m_cast_spell_row_id);
+		const bool destination =
+			row != nullptr && row->target_kind == static_cast<std::uint16_t>(game::spell_target::destination);
+		return destination ? row : nullptr;
+	}
+
+	destination_aim::verdict in_game_screen::destination_verdict(game::tile_coord tile,
+	                                                             const hb::shared::net::spell_cache_row& row) const
+	{
+		if (tile.x == m_player.tile_x() && tile.y == m_player.tile_y())
+		{
+			return destination_aim::verdict::own_tile;
+		}
+		// the server's own rule: Chebyshev distance against the row's cast_range_tiles
+		if (game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y) > row.cast_range_tiles)
+		{
+			return destination_aim::verdict::out_of_range;
+		}
+		if (!m_map.is_passable(tile.x, tile.y))
+		{
+			return destination_aim::verdict::not_walkable;
+		}
+		if (tile_entity_occupied(tile.x, tile.y))
+		{
+			return destination_aim::verdict::occupied;
+		}
+		return destination_aim::verdict::valid;
+	}
+
+	void in_game_screen::cast_destination_spell(int screen_x, int screen_y, const hb::shared::net::spell_cache_row& row)
+	{
+		// During the wind-up the click is swallowed: the aim patch is not up yet, so there is nothing to choose from.
+		if (!m_cast_begun || is_charging_spell())
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_cast_click_ignored(screen_x, screen_y, cast_ignored_charging);
+#endif
+			return;
+		}
+		const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+		const destination_aim::verdict verdict = destination_verdict(tile, row);
+		if (verdict != destination_aim::verdict::valid)
+		{
+			// a bad tile sends nothing and the cast stays armed (the patch is already red under the cursor)
+#ifdef DEF_CLAUDE_TESTING
+			journal_aim_patch("click_refused", destination_aim::verdict_name(verdict));
+#endif
+			return;
+		}
+		const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+		m_player.set_direction(static_cast<std::uint8_t>(dir));
+		// exactly that tile and no target: the entity pick plays no part in a destination
+		send_spell_release(m_cast_spell_row_id, 0, tile.x, tile.y, dir);
+#ifdef DEF_CLAUDE_TESTING
+		journal_cast_aim(0, tile, tile, false);
+#endif
+		m_destination_aim.lock(m_context.target, tile);
+#ifdef DEF_CLAUDE_TESTING
+		journal_aim_patch("lock", destination_aim::verdict_name(verdict));
+#endif
+		m_cast_arm = spell_arm_state::released; // a refusal walks it back to armed
+	}
+
 	void in_game_screen::disarm_spell()
 	{
 		m_cast_spell_id.clear();
 		m_cast_spell_row_id = 0;
 		m_cast_arm = spell_arm_state::none;
+		m_cast_begun = false;
 		// The local cast is over: the single reset point for the cancel-echo flag.
 		m_cast_cancel_echo_pending = false;
 		if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
@@ -203,6 +282,14 @@ namespace hb::client
 		if (m_cast_arm == spell_arm_state::released)
 		{
 			m_cast_arm = spell_arm_state::armed;
+			// a destination spell's patch was locked at the click: the refusal sets it tracking again (HB-0411)
+			if (m_destination_aim.locked())
+			{
+				m_destination_aim.unlock();
+#ifdef DEF_CLAUDE_TESTING
+				journal_aim_patch("unlock", "refused");
+#endif
+			}
 		}
 	}
 
@@ -358,6 +445,7 @@ namespace hb::client
 		announce_cast_name(begin.caster_id, begin.spell_id);
 		if (begin.caster_id == m_player.id())
 		{
+			m_cast_begun = true; // the wind-up is the server's now; an instant cast has none to wait out
 			// Casting draws the weapon (HB-0389): 1999 UseMagic asked for combat mode as the cast began, after its
 			// own checks; the server's begin is that moment. The stance swap leaves the charge pose and arm alone.
 			if (!m_player.is_combat_stance())

@@ -315,6 +315,9 @@
     <ClCompile Include="teleport_smoke.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
+    <ClCompile Include="destination_aim.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
     <ClCompile Include="tap_marker.cpp">
       <Filter>helbreath\world</Filter>
     </ClCompile>
@@ -728,6 +731,9 @@
       <Filter>helbreath\world\atmosphere</Filter>
     </ClInclude>
     <ClInclude Include="teleport_smoke.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="destination_aim.h">
       <Filter>helbreath\world</Filter>
     </ClInclude>
     <ClInclude Include="tap_marker.h">
