@@ -299,7 +299,7 @@
     // How long a freshly spawned creature moves about with no player in range before it freezes. Unit: seconds. Range: 0 to 3600. [applies to new only: creatures spawned after the change]
     "spawn_active_seconds": 60.0,
     // How long after boot every map respawns its creatures, a player on it or not; after it only a map with a player respawns. Unit: seconds. Range: 0 to 3600. [needs a restart]
-    "boot_spawn_window_seconds": 60.0,
+    "boot_spawn_window_seconds": 180.0,
     // Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = double. Range: 0 to 1000. [live]
     "damage_factor": 1.0,
     // Multiplies a creature's rolled max HP; 1.0 = as authored. Range: 0.01 to 1000. [applies to new only: creatures spawned after the change]

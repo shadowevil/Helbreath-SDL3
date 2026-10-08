@@ -843,8 +843,9 @@ namespace hb::server
 	void world_runtime::activate_fresh_spawn(npc& fresh, double now, bool map_has_player)
 	{
 		// It walks off its spawn tile out of sight; a player who comes near keeps it going past the window.
-		const double window_end = now + m_creature_tuning.spawn_active_seconds;
-		const double until = map_has_player ? window_end : std::min(window_end, m_boot_spawn_window_end_seconds);
+		const double fresh_spawn_window_end = now + m_creature_tuning.spawn_active_seconds;
+		// Without a player in the boot window, stay active until the boot window closes.
+		const double until = map_has_player ? fresh_spawn_window_end : std::max(fresh_spawn_window_end, m_boot_spawn_window_end_seconds);
 		activate_creature(fresh, now, until);
 	}
 

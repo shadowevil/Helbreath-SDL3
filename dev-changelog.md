@@ -77,6 +77,7 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- `creatures.boot_spawn_window_seconds` defaults to 180 (was 60), and a creature born on an empty map inside the boot window stays awake until the window closes (`activate_fresh_spawn` took the earlier of the two ends, so it slept after 60 s).
 - Guards, cyclops and hellhound use the modules: critical with no bonus damage and a 50% Lightning cast across 1..6.
 - A creature's sight governs only target acquisition: swing reaches are kept to 1..13, spell bands to the spell's own cast range (the player's rule), and a chase never drops a target within its farthest usable reach.
 - A summon that expires, is left behind, or whose summoner logs out or disconnects dies where it stands (`dismiss_summon` / `dismiss_summons_of`: laid dead, corpse lingers, reaped as `summon_expired` / `summon_abandoned` / `summon_owner_left` (3)) - not a kill: no death spell, experience, loot or kill hooks; `kill_creature` is now `creature_before_death` + `lay_creature_dead`.

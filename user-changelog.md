@@ -27,6 +27,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- After a server start, every map keeps filling with monsters for 3 minutes, so the world is populated before you arrive.
 - The Barlog is now called the Dragon.
 - Anti-aliasing is now two strength settings, World and UI, from 0% to 100%: the UI setting smooths the stepped outlines of items, panels and buttons while leaving the art inside untouched.
 - Item pictures in the inventory, shops and character sheet are crisper at large screen sizes, keeping hard edges without a blurry interior.

@@ -51,8 +51,9 @@ namespace hb::server
 		int action_tick_ms = 300;
 		// HB-0390 (user, 2026-10-07): a fresh spawn simulates this long even unseen, then sleeps out of range.
 		double spawn_active_seconds = 60.0;
-		// HB-0390: after boot every map respawns this long, player or not; then only a map with a player does.
-		double boot_spawn_window_seconds = 60.0;
+		// HB-0390 (user, 2026-10-08): after boot every map respawns this long (3 minutes), player or not;
+		// then only a map with a player does.
+		double boot_spawn_window_seconds = 180.0;
 		double damage_factor = 1.0;        // on every creature's rolled damage, at the swing
 		double health_factor = 1.0;        // on a creature's rolled max HP, when it spawns
 		double respawn_rate_factor = 1.0;  // 2.0 respawns twice as fast: divides a countdown when it starts

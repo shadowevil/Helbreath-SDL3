@@ -94,7 +94,7 @@ occupied tile walks adjacent via the partial path).
   - A respawned creature is awake for `creatures.spawn_active_seconds` (60) whether seen or not, then sleeps by the
     rule above (no player within 30 tiles for `sleep_grace_seconds`). Before this a creature born more than 30 tiles
     from every player stood frozen on its birth tile, which read as "not spawning".
-  - For `creatures.boot_spawn_window_seconds` (60) after boot every map respawns and every creature is awake; when
+  - For `creatures.boot_spawn_window_seconds` (180 since 2026-10-08) after boot every map respawns and every creature is awake; when
     the window closes, unseen ones on empty maps sleep, with no window of their own past it.
   - Measured 2026-10-07: 255 spawns on 61 maps, about 20 creatures each at `respawn_delay_ms` 2000 + 0-3 s jitter,
     so an emptied spawn of 20 refills in about 50-110 s; `creatures.respawn_rate_factor` tunes that rate.

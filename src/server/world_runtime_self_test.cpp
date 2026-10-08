@@ -11143,9 +11143,9 @@ namespace hb::server
 		constexpr int boot_case_least_limit = 2; // two die before case 5, and one must still stand asleep
 		constexpr creature_tuning defaults{};
 
-		// THE RULE AND ITS DIALS (user, 2026-10-07).
-		check(defaults.spawn_active_seconds == 60.0 && defaults.boot_spawn_window_seconds == 60.0,
-		      "map respawn: the fresh-spawn window and the boot window both default to 60 s");
+		// THE RULE AND ITS DIALS (user, 2026-10-07; boot window extended 2026-10-08).
+		check(defaults.spawn_active_seconds == 60.0 && defaults.boot_spawn_window_seconds == 180.0,
+		      "map respawn: the fresh-spawn window defaults to 60 s, the boot window to 180 s (3 minutes)");
 
 		self_test_rig rig(world, maps);
 		check(rig.loaded, "map respawn: the catalogs load");

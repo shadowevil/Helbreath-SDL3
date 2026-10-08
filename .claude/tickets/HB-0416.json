@@ -1,0 +1,18 @@
+{
+  "id": "HB-0416",
+  "summary": "Maps are under-populated: random spawn limits far below 1999, middleland and arefarm have none",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-08T18:08:00Z",
+  "updated": "2026-10-08T18:14:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-08: \"I am not seeing enough random mobs, or mobs in general for a lot of maps such as dungeon, promise lands, gardens\". Also asked \"Is there a setting to set per map random mob caps?\" -> yes: hb_world.map_random_spawn_rules.spawn_limit (+ respawn_delay_ms, min_player_distance_tiles), members in map_random_spawn_members.\n\nPM measurement (hb_world vs 1999 MAPDATA maximum-object / spot-mob-generator lines):\n| map | our random spawn_limit | our kinds | our fixed spawns | 1999 maximum-object | 1999 spot-mob lines |\n| middleland (Promiseland) | none | 0 | 32 | 750 | 32 |\n| arefarm (garden) | none | 0 | 11 | 300 | 11 |\n| elvfarm (garden) | 25 | 5 | 10 | 300 | 10 |\n| dglv2 | 25 | 5 | 15 | 999 | 36 |\n| dglv3 | 25 | 5 | 0 | 700 | 0 |\n| huntzone1 | 25 | 5 | 0 | 350 | 0 |\n| aresdend1 | 25 | 5 | 0 | 180 | 0 |\n| 2ndmiddle | 25 | 5 | 12 | 400 | 12 |\nEvery map with a rule sits at 25 except aresden/elvine 50; middleland and arefarm have no random spawns at all. 1999 random generation filled toward maximum-object (verify in HGServer). Also creatures.boot_spawn_window_seconds raised 60 -> 180 (user: \"60s is not enough for boot up\").\nNext: sql agent proposes per-map limits from 1999 (maximum-object, random-mob-generator level/kinds, spot generators incl. per-spot counts) for user approval; check whether population respects map size and the activity/sleep system; then a data migration.\n\nUser ruling 2026-10-08: \"We need to try to match that of the original cap wise\" - per-map caps follow the 1999 MAPDATA values.\n"
+}
