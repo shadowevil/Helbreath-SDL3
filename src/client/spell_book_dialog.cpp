@@ -396,14 +396,15 @@ namespace hb::client
 			name_font.draw_text(target, text, x, name_y, ink);
 			return;
 		}
-		// the shrouded name whole, then the true ink over the slice the shroud has already slid off (the top)
+		// the shrouded name whole, then the true ink over the slice the shroud has already receded from (left to right)
 		name_font.draw_text(target, text, x, name_y, ui_colors::spell_cooldown_shroud);
-		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * m_name_line));
+		const int text_width = name_font.measure_text(text);
+		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * text_width));
 		if (revealed <= 0)
 		{
 			return;
 		}
-		target.push_clip(rect{x, row_y, name_column_width, (name_y - row_y) + revealed});
+		target.push_clip(rect{x, row_y, revealed, m_row_height});
 		name_font.draw_text(target, text, x, name_y, ink);
 		target.pop_clip();
 	}
