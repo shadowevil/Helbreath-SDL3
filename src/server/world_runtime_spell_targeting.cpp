@@ -994,7 +994,8 @@ namespace hb::server
 		m_pending_casts.push_back(std::move(pending));
 		if (locked)
 		{
-			// resolved now, before anything can move: the whole footprint is judged at the firing instant
+			// resolved now, before anything can move: the whole footprint is judged at the firing instant (from inside a
+			// running pass, that pass reaches it later in the same poll: HB-0407)
 			advance_pending_casts(now);
 		}
 	}

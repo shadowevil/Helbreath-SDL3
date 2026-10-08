@@ -1163,7 +1163,8 @@ namespace hb::server
 	int world_runtime::reach_of(const npc& subject)
 	{
 		int farthest = 0;
-		for (const scripts::attack_option& attack : attacks_of(subject).options())
+		const scripts::attack_list attacks = attacks_of(subject); // held: its options() view dies with a temporary
+		for (const scripts::attack_option& attack : attacks.options())
 		{
 			if (attack_usable(subject, attack))
 			{

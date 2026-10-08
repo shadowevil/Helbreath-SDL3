@@ -839,7 +839,15 @@ namespace hb::server
 
 	void world_runtime::advance_pending_casts(double now)
 	{
-		// Indexed, not ranged: an index survives a reallocation where a reference would not.
+		// A beat can start a cast of its own (a creature's death blast) whose scheduling calls back in. This pass
+		// reaches that cast through its loop below, and only the outermost pass retires casts, so no cast it is
+		// applying moves or goes (HB-0407).
+		if (m_advancing_casts)
+		{
+			return;
+		}
+		m_advancing_casts = true;
+		// Indexed, with the casts in a deque: a cast pushed mid-beat leaves the one being applied where it stands.
 		for (std::size_t index = 0; index < m_pending_casts.size(); ++index)
 		{
 			pending_cast& pending = m_pending_casts[index];
@@ -900,5 +908,6 @@ namespace hb::server
 		}
 		std::erase_if(m_pending_casts, [](const pending_cast& pending)
 		              { return pending.abandoned || pending.next >= pending.applications.size(); });
+		m_advancing_casts = false;
 	}
 } // namespace hb::server

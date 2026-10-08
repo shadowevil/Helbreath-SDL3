@@ -1,0 +1,22 @@
+{
+  "id": "HB-0407",
+  "summary": "worldserver FATAL bad allocation during guard fight with Explosive slime death (931c91e)",
+  "status": "done",
+  "severity": "critical",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "bug"
+  ],
+  "author": "test",
+  "created": "2026-10-08T04:44:48Z",
+  "updated": "2026-10-08T05:01:02Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "bin/server/supervisor.log:2118"
+    ],
+    "tickets": []
+  },
+  "body": "World server died with `FATAL: bad allocation` (exit code 1) on commit 931c91e (dev servers, Debug), 2026-10-07 23:44:14.584. The supervisor restarted it at 23:44:17 (world pid 22332).\n\nEvidence (bin/server/supervisor.log lines 2109-2120, bin/server/runtime_error.log \"bad allocation\", version 0.3.0-alpha:DEV.25061+35944):\n- Pool01 (level 8, test kit) was on map `default` near guard_neutral (object 536871991, spawn 130,75) with ~25 slimes around; the guard was casting lightning (spell 18) at slimes and meleeing close ones.\n- 23:44:12.071 spell resolve: caster 536880547 'fire_strike' cast 19 aim (109,85) ... victims: none | WALKED-OUT (anchored, never reached): 536880547  (an Explosive slime killed by a guard critical, attack_type 2, damage 27, killed:true, client t=287891ms).\n- 23:44:13.262 last spell resolve: caster 536871991 'lightning' cast 20 aim (106,82).\n- 23:44:14.491 \"cache reader: draining ... before shutdown\" then 23:44:14.584 \"[ERROR] FATAL: bad allocation\". Nothing else logged between 13.595 and 14.491.\n- The client journal shows net.errors/connection_lost {established:true} at t=290407ms.\n\nNot isolated: only one occurrence, cause not narrowed (death-cast of Explosive, guard lightning with apply_status outcome, or something else). Previous crash-free window: the server was up from 23:38:13 (about 6 min).\n"
+}

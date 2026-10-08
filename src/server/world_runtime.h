@@ -40,6 +40,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -3772,7 +3773,10 @@ namespace hb::server
 
 		// --- the spell beat schedule in flight ---
 		// Casts whose beats are still arriving (spells.md 4.4a); short-lived, retired by advance_pending_casts.
-		std::vector<pending_cast> m_pending_casts;
+		// A deque, not a vector: a beat that kills an explosive creature pushes its death blast while the beat still holds
+		// references into its own cast, and a push must leave every element where it is (HB-0407).
+		std::deque<pending_cast> m_pending_casts;
+		bool m_advancing_casts = false; // advance_pending_casts is running: a nested call leaves the work to it (HB-0407)
 		// Bow shots still in the air (HB-0375); retired by resolve_pending_arrows as each lands.
 		std::vector<pending_arrow> m_pending_arrows;
 #ifdef DEF_CLAUDE_TESTING

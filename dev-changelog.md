@@ -13,6 +13,7 @@
 ### Server (login/world)
 
 **Fixed**
+- The pending-cast queue is a `std::deque` and a nested `advance_pending_casts` leaves the work to the running pass (HB-0407): a spell beat that killed an Explosive creature pushed its death blast and reallocated the queue under the beat, crashing the world with `bad allocation`; `reach_of` no longer iterates a span into a temporary attack list.
 - Spell, field and arrow numbers on a player in arrival grace now show 0 (the damage applied), not the roll.
 - `script_api.h` includes `hook_table.h`, so a script can subscribe with the author's header alone.
 - A traveler is never branded a criminal: their kills give no brand, and a stored count on a traveler is cleared at load.

@@ -5,6 +5,7 @@
 
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
@@ -447,6 +448,106 @@ namespace hb::server
 		                     bomb->current_mp == 0;
 		check(blasted, "entity modifiers: an explosive creature with no mana casts Fire Strike on its own tile at its "
 		               "death, hitting everyone");
+
+		// --- HB-0407: a beat that kills an explosive creature pushes its death blast while the beat is applied ---
+		namespace game = hb::shared::game;
+		constexpr std::uint32_t killer_guid = creature_guid_base + 40'710;
+		constexpr int blast_radius = 1;
+		constexpr int lethal_blast = 100'000;
+		constexpr int blast_step_ms = 200; // the ring one tile out lands this much after the cast
+		constexpr double blast_step_seconds =
+			static_cast<double>(blast_step_ms) / hb::shared::units::milliseconds_per_second;
+		constexpr double just_after = 0.001;
+		const spell_definition* damage_spell = nullptr;
+		for (const auto& [id, spell_row] : rig.spells.definitions())
+		{
+			const bool damages = std::ranges::any_of(spell_row.outcomes, [](const spell_outcome_def& row)
+			                                         { return row.kind == static_cast<int>(game::outcome_kind::damage); });
+			if (damages && (damage_spell == nullptr || id < damage_spell->id))
+			{
+				damage_spell = &spell_row;
+			}
+		}
+		const game::map_data* blast_ground = maps.map_of(field->identity.id);
+		const bool ground_ready = damage_spell != nullptr && blast_ground != nullptr &&
+		                          maps.damage_allowed(field->identity.id) &&
+		                          !blast_ground->is_nodamage(field->centre.x + blast_radius, field->centre.y);
+		check(ground_ready, "entity modifiers: hb_world holds a damage spell and the test ground allows damage");
+		if (!ground_ready)
+		{
+			return check.ok();
+		}
+		spell_definition lethal_spell = *damage_spell;
+		spell_outcome_def lethal = *std::ranges::find_if(
+			lethal_spell.outcomes, [](const spell_outcome_def& row)
+			{ return row.kind == static_cast<int>(game::outcome_kind::damage); });
+		lethal.target = static_cast<int>(game::outcome_target::area_around_caster);
+		lethal.radius = blast_radius;
+		lethal.magnitude_min = lethal_blast;
+		lethal.magnitude_max = lethal_blast;
+		lethal.magnitude_bonus = 0;
+		lethal.scale_stat = 0;
+		lethal.chance_pct = outcome_chance_certain_pct;
+		lethal.roll_group = 0;
+		lethal.strike_count = strike_count_single;
+		lethal.scatter_radius = scatter_radius_none;
+		lethal.splash_damage_pct = splash_damage_pct_full;
+		lethal_spell.outcomes = {lethal};
+		lethal_spell.retarget_each_tick = true; // beats at their ring's time, not resolved at the cast
+		lethal_spell.beat_step_ms = blast_step_ms;
+		lethal_spell.mana_cost = 0;
+		lethal_spell.max_hits_per_target_per_tick = 0;
+		lethal_spell.max_hits_per_target_total = 0;
+
+		// A fresh orc is rolled and forced explosive; its guid is the answer.
+		const auto place_bomb = [&](int x)
+		{
+			npc bomb_row = sim.roll_creature(spawn, *orc, x, field->centre.y, spawn_kind::respawn);
+			bomb_row.modifier = sc::entity_modifier_id::explosive;
+			bomb_row.max_mp = 0;
+			bomb_row.current_mp = 0;
+			const std::uint32_t guid = bomb_row.entity.id();
+			sim.add_npc(std::move(bomb_row), now, spawn_kind::respawn);
+			return guid;
+		};
+		npc killer_row = self_test_creature(killer_guid, field->identity.id, field->centre.x, field->centre.y);
+		killer_row.entity.set_faction(game::faction::enemy);
+		sim.add_npc(std::move(killer_row), now);
+		const std::uint32_t bomb_guid = place_bomb(field->centre.x + blast_radius);
+		const std::uint32_t second_bomb_guid = place_bomb(field->centre.x - blast_radius);
+
+		// A cast pushed while another is queued leaves the queued one where it is (a vector moved it).
+		sim.m_pending_casts.clear();
+		npc* killer = sim.find_npc(killer_guid);
+		const bool scheduled = killer != nullptr && sim.resolve_creature_cast(*killer, lethal_spell, killer->entity.tile_x(),
+		                                                                       killer->entity.tile_y(),
+		                                                                       cast_target_rule::everyone, now);
+		sim.m_pending_casts.shrink_to_fit();
+		const pending_cast* queued = sim.m_pending_casts.empty() ? nullptr : &sim.m_pending_casts.front();
+		npc* second_bomb = sim.find_npc(second_bomb_guid);
+		if (second_bomb != nullptr)
+		{
+			sim.cast_death_spell(*second_bomb, 0, now);
+		}
+		check(scheduled && queued != nullptr && sim.m_pending_casts.size() == 2 && &sim.m_pending_casts.front() == queued,
+		      "entity modifiers: a death blast pushed while another cast is queued leaves the queued cast in place");
+
+		// The same push inside a beat: the killing cast goes on to retire whole, and the blast it started is queued.
+		sim.m_pending_casts.clear();
+		const bool rescheduled = killer != nullptr && sim.resolve_creature_cast(*killer, lethal_spell,
+		                                                                         killer->entity.tile_x(),
+		                                                                         killer->entity.tile_y(),
+		                                                                         cast_target_rule::everyone, now);
+		sim.m_pending_casts.shrink_to_fit();
+		sim.advance_pending_casts(now + blast_step_seconds + just_after);
+		const npc* dead_bomb = sim.find_npc(bomb_guid);
+		const bool blast_queued = std::ranges::any_of(sim.m_pending_casts, [bomb_guid](const pending_cast& queued_cast)
+		                                              { return queued_cast.caster_id == bomb_guid; });
+		const bool killer_retired = std::ranges::none_of(sim.m_pending_casts, [](const pending_cast& queued_cast)
+		                                                 { return queued_cast.caster_id == killer_guid; });
+		check(rescheduled && dead_bomb != nullptr && dead_bomb->dead && blast_queued && killer_retired,
+		      "entity modifiers: a beat that kills an explosive creature queues its blast and the killing cast still "
+		      "retires whole");
 		return check.ok();
 	}
 
