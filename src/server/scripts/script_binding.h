@@ -4,6 +4,7 @@
 #include "server/scripts/script.h"
 #include "server/scripts/script_entry.h"
 #include "server/scripts/script_setting_fields.h"
+#include "server/scripts/script_strings.h"
 #include "server/scripts/script_types.h"
 
 #include <nlohmann/json.hpp>
@@ -57,6 +58,11 @@ namespace hb::server::scripts
 	concept declares_settings = requires { typename script_class::settings_type; };
 	template <typename settings_type>
 	concept declares_setting_fields = requires { settings_type::fields; };
+	// An optional static default_localization() on the settings struct: the texts its default file ships with.
+	template <typename settings_type>
+	concept declares_default_localization = requires {
+		{ settings_type::default_localization() } -> std::convertible_to<localization_block>;
+	};
 	template <typename script_class>
 	concept declares_flags = requires {
 		{ script_class::flags } -> std::convertible_to<script_flags>;
@@ -112,6 +118,18 @@ namespace hb::server::scripts
 		[[nodiscard]] nlohmann::ordered_json default_settings() const override
 		{
 			return write_setting_fields(settings_type{});
+		}
+
+		[[nodiscard]] localization_block default_localization() const override
+		{
+			if constexpr (declares_default_localization<settings_type>)
+			{
+				return settings_type::default_localization();
+			}
+			else
+			{
+				return {};
+			}
 		}
 
 		[[nodiscard]] bool knows_settings_key(std::string_view key) const override

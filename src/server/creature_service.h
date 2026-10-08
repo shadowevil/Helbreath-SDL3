@@ -117,8 +117,6 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// Test seam: puts a rule in place of the map's own, or adds it.
 		void self_test_define_random_spawn(random_spawn_rule rule);
-		// Test seam (HB-0395): a template's modifier chance, as a creatures reload would set it.
-		void self_test_set_modifier_chance(int creature_id, int percent);
 #endif
 
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }

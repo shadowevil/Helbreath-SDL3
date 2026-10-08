@@ -82,6 +82,12 @@ namespace hb::server::scripts
 		// Whether the creature may cast the spell now (HB-0404): a spell is set (not 0), its mana covers the base cost
 		// (creature_on_cast may still change it), and its cooldown on that spell is over.
 		[[nodiscard]] virtual bool can_cast(std::uint32_t creature_id, std::int32_t spell_id) const = 0;
+		// Puts a status (hb_world status_effects, by internal name) on a live player or creature, in the row's units:
+		// the magnitude per tick for a ticking one, the duration in milliseconds. `source_id` is who gets the credit
+		// (0 = none). Skips a corpse, an unknown status and a harmful one on a player in arrival grace; the status's
+		// own exclusivity and reapply rules decide the rest. True when it landed.
+		[[nodiscard]] virtual bool apply_status(std::uint32_t target_id, std::string_view status_name, int magnitude,
+		                                        int duration_ms, std::uint32_t source_id) = 0;
 
 	private:
 		friend class hook_context;

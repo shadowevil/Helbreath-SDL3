@@ -458,8 +458,8 @@ namespace hb::server
 		sim.m_scripts.self_test_seed(seed);
 
 		// Chance 20, weights 100 / 100 / 25 (the refuser never eligible): 80% plain, 8.9 / 8.9 / 2.2%.
-		creature_template tmpl = *slime;
-		tmpl.modifier_chance_percent = chance_percent;
+		const creature_template& tmpl = *slime;
+		sim.m_scripts.set_modifier_chance_percent(chance_percent);
 		const npc rolled = self_test_creature(rolled_guid, field->identity.id, field->centre.x, field->centre.y);
 		std::unordered_map<std::uint16_t, int> picks;
 		for (int spawn = 0; spawn < seeded_spawns; ++spawn)
@@ -484,13 +484,13 @@ namespace hb::server
 		check(split && picks[static_cast<std::uint16_t>(sc::entity_modifier_id::probe_fourth)] == 0,
 		      "script modifiers: the type's chance decides how many get one, the weights split them, a refuser never");
 
-		tmpl.modifier_chance_percent = never_percent;
+		sim.m_scripts.set_modifier_chance_percent(never_percent);
 		int at_never = 0;
 		for (int spawn = 0; spawn < short_run; ++spawn)
 		{
 			at_never += sim.m_scripts.pick_modifier(rolled, tmpl, false) != sc::entity_modifier_id{} ? 1 : 0;
 		}
-		tmpl.modifier_chance_percent = always_percent;
+		sim.m_scripts.set_modifier_chance_percent(always_percent);
 		int at_always = 0;
 		for (int spawn = 0; spawn < short_run; ++spawn)
 		{
@@ -514,8 +514,7 @@ namespace hb::server
 		check(summon_wild == 0 && plain_wild > 0,
 		      "script modifiers: a summon takes only a summon_use modifier, a plain spawn either");
 
-		// Through the spawn path: rolled at roll_creature, built at add_npc, one instance.
-		rig.creatures.self_test_set_modifier_chance(slime_id, always_percent);
+		// Through the spawn path (chance still always): rolled at roll_creature, built at add_npc, one instance.
 		creature_spawn_def spawn;
 		spawn.id = 0;
 		spawn.creature_id = slime_id;

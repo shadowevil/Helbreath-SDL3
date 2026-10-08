@@ -22,7 +22,9 @@
 - Script framework core in `src/server/scripts/`: six script kinds (entity, behavior, entity_modifier, item, map, world), 39 hooks named `hook_<family>_<before|on|after>_<action>` (HB-0405), each with its own id, per-entity hook tables with a bitmask fast path, ordered chains where `end_chain` only skips later scripts and every game effect is a named field, per-subscriber exception isolation and a 2 ms time budget; a script subscribes `handle_<moment>` handlers in `initialize(hook_subscriptions&)`, run once after its constructor; `hook.context.self()` is the creature the hook fires for; game code fires through one `fire_hook<T>` per family and `has_listener<T>`.
 - Script registry with never-reused id enums per kind; boot throws on a duplicate id/name, and filter steps, cardinality and reference checks fault named scripts at boot.
 - Script host builds creature instances at spawn (summon_use honoured), item instances on inventory arrival, map and global instances at boot, and destroys them on remove; a creatures reload rebuilds only changed script sets and carries their state.
-- Entity modifiers roll at creature roll: type chance (`creatures.modifier_chance_percent`), then `accepts`, then a weighted pick of at most one.
+- Entity modifiers roll at creature roll: the world chance `scripts.modifier_chance_percent` (default 50, 0-100, new spawns), then `accepts`, then a weighted pick of at most one; only enemy-faction hunting creatures that are no keeper qualify (townspeople, guards, cats, rabbits exempt).
+- Six entity_modifier scripts (HB-0406, `scripts/entity_modifier/`, equal weights): berserk (melee x2), warded / armored (a 21-80% share of spell-field / melee-arrow damage absorbed, rolled once and kept through reboots), poisonous (its melee attacker is poisoned), venomous (its melee victim is poisoned), explosive (Fire Strike on its death tile, free, hits everyone); numbers from 1999 `m_cSpecialAbility`, every one a settings key, experience bonuses included, each with a subtitle.
+- `script_world::apply_status(target, status, magnitude, duration_ms, source)`, and a settings struct's optional `default_localization()` ships its texts in the written default file.
 - `--list-script-targets` prints which creatures, items and maps each script targets, then exits.
 - Per-script settings files (`scripts/<type>_<name>.json`), written from code defaults when missing, polled every 2-4 s and applied all-or-nothing; a bad file at boot becomes `.bad` and the script runs on its defaults, a bad live save disables the script until a good one.
 - Script settings are a plain struct (HB-0403): its member initializers are the defaults, a `fields` table (`script_setting_fields.h`: `whole_number`, `whole_number_list`) names each key, member and bounds, and an optional `check(fault)` holds a cross-field rule; the framework reads onto a fresh `settings_type{}`, writes and resets from the table, so no script writes a reader, writer or defaults.
@@ -64,7 +66,7 @@
 - `resolve_spell_cast` is a player wrapper over a caster-snapshot core (`schedule_spell_cast`); `grant_experience` takes an `experience_source`; `regen_pool` takes the session and a `stat_pool`.
 - `grant_gold` takes a source and returns what it granted, and gold picked up off the ground goes through it.
 - `roll_creature` and `add_npc` take a spawn kind (resumed, boot_fresh, respawn, random, summon); the boot top-up moved into `top_up_spawn`.
-- A creature whose script has `boss_mode` never sleeps once woken; `creature_service` reads `modifier_chance_percent` (world migration 0022).
+- A creature whose script has `boss_mode` never sleeps once woken.
 - The status clear at world enter goes through `end_statuses` with a new `logout` reason.
 
 **Removed**

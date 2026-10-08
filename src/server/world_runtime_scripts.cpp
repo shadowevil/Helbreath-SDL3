@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 // The script framework's view of the world (HB-0395): script_bridge, the runtime's script_world. Queries only;
 // text goes to the host's text sink. Members declared in world_runtime.h.
@@ -148,6 +149,38 @@ namespace hb::server
 		}
 		const bool affords = caster->current_mp >= spell->mana_cost;
 		return affords && !cast_cooling_down(*caster, spell_id, m_world.m_now_seconds);
+	}
+
+	bool world_runtime::script_bridge::apply_status(std::uint32_t target_id, std::string_view status_name,
+	                                                int magnitude, int duration_ms, std::uint32_t source_id)
+	{
+		const status_effect_definition* status = m_world.m_spells.status_of_name(status_name);
+		client_session* player = m_world.find_session(target_id);
+		npc* creature = player == nullptr ? m_world.find_npc(target_id) : nullptr;
+		const bool alive = player != nullptr ? player->entered && !player->dead : creature != nullptr && !creature->dead;
+		if (status == nullptr || !alive)
+		{
+			return false; // an unknown status, or a target that is gone or a corpse
+		}
+		const double now = m_world.m_now_seconds;
+		if (!status->positive && player != nullptr && arrival_protected(*player, now))
+		{
+			return false; // a harmful status waits out a player's arrival grace (HB-0151)
+		}
+		std::vector<active_status>& list = player != nullptr ? player->statuses : creature->statuses;
+		const status_carrier carrier = player != nullptr ? carrier_of(*player) : carrier_of(*creature);
+		const status_source source{.caster_id = source_id};
+		const bool applied = m_world.apply_status(carrier, list, *status, magnitude, duration_ms,
+		                                          status->default_tick_ms, source, now);
+		if (creature != nullptr)
+		{
+			m_world.wake_creature(*creature, now, scripts::wake_cause::status_landed);
+		}
+		if (applied)
+		{
+			m_world.broadcast_status_effects(target_id, list, now);
+		}
+		return applied;
 	}
 
 	void world_runtime::script_bridge::set_subtitle(std::uint32_t creature_id, const scripts::script_entry& caller,

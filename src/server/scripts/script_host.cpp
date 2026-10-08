@@ -109,12 +109,12 @@ namespace hb::server::scripts
 	entity_modifier_id script_host::pick_modifier(const npc& rolled, const creature_template& tmpl, bool summon)
 	{
 		const std::span<entity_modifier_entry* const> modifiers = m_registry.modifiers_for(tmpl.id);
-		if (tmpl.modifier_chance_percent <= 0 || modifiers.empty())
+		if (m_modifier_chance_percent <= 0 || modifiers.empty())
 		{
 			return entity_modifier_id{};
 		}
-		// The type's chance first: a miss spawns plain, whatever the modifiers weigh (plan sect. 2c).
-		if (m_roll.range(1, percent_whole) > tmpl.modifier_chance_percent)
+		// The world's chance first: a miss spawns plain, whatever the modifiers weigh (plan sect. 2c).
+		if (m_roll.range(1, percent_whole) > m_modifier_chance_percent)
 		{
 			return entity_modifier_id{};
 		}

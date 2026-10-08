@@ -186,15 +186,6 @@ namespace hb::server
 		std::erase_if(m_random_spawns, [&rule](const random_spawn_rule& held) { return held.map_id == rule.map_id; });
 		m_random_spawns.push_back(std::move(rule));
 	}
-
-	void creature_service::self_test_set_modifier_chance(int creature_id, int percent)
-	{
-		const auto found = m_templates.find(creature_id);
-		if (found != m_templates.end())
-		{
-			found->second.modifier_chance_percent = percent;
-		}
-	}
 #endif
 
 } // namespace hb::server

@@ -90,6 +90,9 @@ namespace hb::server
 	{
 		// How often every script's state is written to scripts/metadata (plan creature_scripting sect. 5a).
 		double state_save_seconds = 60.0;
+		// The chance (0-100) any spawn that can take a modifier rolls for one; the rest spawn plain. User, 2026-10-07:
+		// "50% normal". It replaces the per-type creatures.modifier_chance_percent, which nothing reads now.
+		int modifier_chance_percent = 50;
 
 		[[nodiscard]] bool operator==(const script_tuning&) const = default;
 	};

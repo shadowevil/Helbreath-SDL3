@@ -48,7 +48,11 @@ namespace hb::server::scripts
 
 	std::string script_settings_files::default_file_text(const script_entry& entry)
 	{
-		const nlohmann::ordered_json defaults = entry.default_settings();
+		nlohmann::ordered_json defaults = entry.default_settings();
+		if (const localization_block texts = entry.default_localization(); !texts.empty())
+		{
+			defaults[std::string(localization_key)] = texts;
+		}
 		return std::format("// {} - the settings of the {} script '{}', written from its code defaults because the "
 		                   "file was missing.\n// Delete a key to return it to its code default. The server re-reads "
 		                   "this file a few seconds after a save; a bad save disables the script until it is fixed.\n"

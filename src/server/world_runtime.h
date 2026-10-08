@@ -868,6 +868,8 @@ namespace hb::server
 			                                                        scripts::prey_scope scope) override;
 			[[nodiscard]] bool is_player(std::uint32_t object_id) const override;
 			[[nodiscard]] bool can_cast(std::uint32_t creature_id, std::int32_t spell_id) const override;
+			[[nodiscard]] bool apply_status(std::uint32_t target_id, std::string_view status_name, int magnitude,
+			                                int duration_ms, std::uint32_t source_id) override;
 
 		private:
 			[[nodiscard]] double now_seconds() const override;
@@ -3030,6 +3032,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_script_modifiers(hb::shared::db::database& world, map_service& maps);
 		// summon_use decides what a summon runs; a boss_mode creature stays awake where a plain one sleeps.
 		[[nodiscard]] static bool self_test_script_flags(hb::shared::db::database& world, map_service& maps);
+		// HB-0406: the six creature modifiers - each one's effect, the 50/50 spawn split, who never takes one, the
+		// status call and the Fire Strike death blast.
+		[[nodiscard]] static bool self_test_entity_modifiers(hb::shared::db::database& world, map_service& maps);
 		// --- HB-0395 wave 3: every catalogue hook at its fire point (world_runtime_self_test_script_hooks.cpp) ---
 		// After spawn, wake and reload, on_regen (both pools) and before_despawn (each reason), with inputs and edits.
 		[[nodiscard]] static bool self_test_script_hooks_creature_life(hb::shared::db::database& world, map_service& maps);

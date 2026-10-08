@@ -66,7 +66,10 @@ namespace hb::server::scripts
 		[[nodiscard]] hb::shared::util::rng& roll() { return m_roll; }
 
 		// --- creatures ---
-		// Modifier selection as a creature is rolled (plan sect. 2c): its type's modifier_chance_percent, then the
+		// The chance (0-100) a spawn rolls for a modifier: worldserver.json scripts.modifier_chance_percent, set by the
+		// world at boot and on every reload (user, 2026-10-07: half of all spawns are plain).
+		void set_modifier_chance_percent(int percent) { m_modifier_chance_percent = percent; }
+		// Modifier selection as a creature is rolled (plan sect. 2c): the world's modifier chance, then the
 		// modifiers whose filter matched it and whose accepts_spawn() takes this spawn, one by relative weight; a summon
 		// considers only summon_use modifiers. none when it spawns plain.
 		[[nodiscard]] entity_modifier_id pick_modifier(const npc& rolled, const creature_template& tmpl, bool summon);
@@ -205,7 +208,7 @@ namespace hb::server::scripts
 #endif
 
 	private:
-		// modifier_chance_percent is rolled as dice(1, 100).
+		// The modifier chance is rolled as dice(1, 100).
 		static constexpr int percent_whole = 100;
 
 		// One modifier a spawn may take, with its weight as it stood at the pick.
@@ -259,6 +262,7 @@ namespace hb::server::scripts
 		hook_mask m_item_hooks = 0;
 		std::array<std::size_t, hook_count> m_refused_answers{};
 		hb::shared::util::rng m_roll;
+		int m_modifier_chance_percent = 0; // the world sets it; 0 = no spawn takes a modifier
 		// Declared after the registry, so every instance dies before the entry whose settings it reads.
 		std::unordered_map<std::uint32_t, hook_table> m_creatures;
 		std::unordered_map<std::uint64_t, hook_table> m_items;

@@ -503,6 +503,9 @@ namespace hb::server
 			      "script modifiers: the chance then the weights, never an ineligible one, summon_use, one instance");
 			check(world_runtime::self_test_script_flags(world, maps),
 			      "script flags: summon_use picks what a summon runs, boss_mode keeps a woken creature awake");
+			// HB-0406: the six creature modifiers.
+			check(world_runtime::self_test_entity_modifiers(world, maps),
+			      "entity modifiers: berserk, warded, armored, poisonous, venomous, explosive; the even split; the exempt");
 			// HB-0395 wave 3: every catalogue hook at its fire point, on probe scripts.
 			check(world_runtime::self_test_script_hooks_creature_life(world, maps),
 			      "script hooks: after spawn, wake and reload, on_regen for both pools, before_despawn, at their points");

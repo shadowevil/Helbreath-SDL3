@@ -50,6 +50,9 @@
     <Filter Include="helbreath\scripts\entity\guard">
       <UniqueIdentifier>{b4a8e6d2-91c3-5e07-8f5a-6d3c2b1e0f94}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\scripts\entity_modifier">
+      <UniqueIdentifier>{c58e2f17-6a3d-5b94-9e01-4d7a8b3c6f20}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\scripts\framework">
       <UniqueIdentifier>{240f4b64-43c7-577b-811d-77faaa83ed04}</UniqueIdentifier>
     </Filter>
@@ -249,6 +252,9 @@
     <ClCompile Include="world_runtime_self_test_scripts.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_modifiers.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_self_test_motion.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
@@ -266,6 +272,27 @@
     </ClCompile>
     <ClCompile Include="scripts\entity\guard\guard_combat.cpp">
       <Filter>helbreath\scripts\entity\guard</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_base.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_berserk.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_warded.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_armored.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_poisonous.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_venomous.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="scripts\entity_modifier\entity_modifier_explosive.cpp">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
     </ClCompile>
     <ClCompile Include="scripts\hook_table.cpp">
       <Filter>helbreath\scripts\hooks</Filter>
@@ -395,6 +422,27 @@
     </ClInclude>
     <ClInclude Include="scripts\entity\guard\guard_combat.h">
       <Filter>helbreath\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_base.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_berserk.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_warded.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_armored.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_poisonous.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_venomous.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="scripts\entity_modifier\entity_modifier_explosive.h">
+      <Filter>helbreath\scripts\entity_modifier</Filter>
     </ClInclude>
     <ClInclude Include="scripts\creature_hooks.h">
       <Filter>helbreath\scripts\hooks</Filter>

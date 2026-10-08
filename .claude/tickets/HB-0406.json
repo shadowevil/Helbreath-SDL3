@@ -1,14 +1,14 @@
 {
   "id": "HB-0406",
   "summary": "Creature modifiers from the original game: berserk, warded, armored, poisonous, venomous, explosive",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-08T03:05:05Z",
-  "updated": "2026-10-08T03:07:07Z",
+  "updated": "2026-10-08T04:38:10Z",
   "links": {
     "commits": [],
     "files": [

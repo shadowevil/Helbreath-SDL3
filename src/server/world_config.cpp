@@ -557,6 +557,13 @@ namespace hb::server
 			                          "How often every script's state is written to scripts/metadata; a clean "
 			                          "shutdown writes it too.",
 			                          "seconds"));
+			keys.push_back(for_new(integer_key("scripts.modifier_chance_percent", script_tuning{}.modifier_chance_percent,
+			                                   0.0, percent_whole, reload_class::new_only,
+			                                   "The chance, in percent, a creature that can take a modifier spawns "
+			                                   "with one; the rest spawn plain, and the modifiers split the chosen "
+			                                   "share evenly by weight. 0 = no modifiers.",
+			                                   "percent"),
+			                       "creatures that spawn after the change"));
 
 			const hb::shared::game::shop_rates shop;
 			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
@@ -747,6 +754,8 @@ namespace hb::server
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
 		built.scripts.state_save_seconds =
 			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
+		built.scripts.modifier_chance_percent =
+			block("scripts").value("modifier_chance_percent", built.scripts.modifier_chance_percent);
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;

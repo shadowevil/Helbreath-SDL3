@@ -2,6 +2,7 @@
 
 #include "server/scripts/attack_options.h"
 #include "server/scripts/script.h"
+#include "server/scripts/script_strings.h"
 #include "server/scripts/script_types.h"
 
 #include "server/creature_service.h"
@@ -56,6 +57,9 @@ namespace hb::server::scripts
 		[[nodiscard]] virtual bool read_settings(const nlohmann::json& document, std::string& fault) = 0;
 		// The code defaults as a document, keys in the settings table's order: what a missing file is written from.
 		[[nodiscard]] virtual nlohmann::ordered_json default_settings() const = 0;
+		// The `localization` block a missing file is written with (the script's own texts, locale -> key -> text);
+		// empty for a script with none.
+		[[nodiscard]] virtual localization_block default_localization() const { return {}; }
 		// Whether a top-level settings key is one this script reads; a file's other keys are warned about and
 		// ignored. An entry that reads its document itself knows every key.
 		[[nodiscard]] virtual bool knows_settings_key([[maybe_unused]] std::string_view key) const { return true; }

@@ -185,6 +185,7 @@ namespace hb::server
 
 		// The script layers (HB-0395): text calls reach the sink from the first fire, and the state source is in place
 		// before anything spawns; open_script_files fills it from the files.
+		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
 		m_scripts.set_text_sink(&m_script_text);
 		m_scripts.set_world(&m_script_bridge);
 		m_scripts.set_state_source(&m_script_state);
@@ -325,6 +326,7 @@ namespace hb::server
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
 		m_script_tuning = config.scripts;
+		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
 		m_max_players = config.max_players;
 		bool radius_follows_config = true;
 #ifdef DEF_CLAUDE_TESTING
