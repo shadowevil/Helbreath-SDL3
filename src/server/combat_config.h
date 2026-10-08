@@ -100,7 +100,6 @@ namespace hb::server
 	struct spell_tuning
 	{
 		int summon_max_per_caster = 3;           // creatures one caster may keep alive at once; 0 disables summoning
-		int summon_default_lifetime_ms = 60000;  // ms a summon lasts when its row authors no duration_ms
 		int summon_placement_radius_tiles = 3;   // tiles (Chebyshev) the free-tile placement search gives up at
 		int summon_follow_distance_tiles = 2;    // tiles (Chebyshev) a summon heels within of its summoner
 		int summon_leash_tiles = 12;             // tiles from its summoner a summon chases before breaking off

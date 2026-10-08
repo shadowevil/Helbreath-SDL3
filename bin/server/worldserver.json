@@ -175,8 +175,6 @@
     "spells": {
       // Summons one caster may keep alive; 0 turns summoning off. Range: 0 to 100. [live]
       "summon_max_per_caster": 3,
-      // How long a summon lasts when its spell authors no duration. Unit: ms. Range: 1 to 86400000. [applies to new only: summons conjured after the change]
-      "summon_default_lifetime_ms": 60000,
       // How far from the summoner a free tile is looked for. Unit: tiles. Range: 1 to 30. [live]
       "summon_placement_radius_tiles": 3,
       // How close a summon heels to its summoner. Unit: tiles. Range: 0 to 30. [live]

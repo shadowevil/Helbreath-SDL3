@@ -1,6 +1,7 @@
 ## Script hooks groundwork, creature mana and sharper item art
 
 **Fixed**
+- Summoned creatures appear the moment they are conjured instead of a few seconds later.
 - Creatures that attack the moment they finish a step now show their full swing, and guards make a weapon sound when they strike.
 - Travelers can no longer be branded criminals.
 - Damage numbers on a player who has just arrived on a map now show the damage actually taken.
@@ -9,8 +10,9 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- Summoned creatures last 10 minutes, and leave if you wander far from them or change maps without them.
 - New spell, Teleport (circle 3, 100 Int, 100 mana, 5 second cooldown, sold at the Wizard Tower): once it is readied, a soft mist follows your cursor tile to tile, turning red where you cannot land, and a click carries you to that tile - walls in between do not stop it - and the view glides after you.
-- A spell on cooldown has its name shaded in your spell book, the shade sweeping off it from left to right until it is ready again.
+- A spell on cooldown has its name shaded in your spell book, the shade sweeping off it from right to left until it is ready again.
 - Cyclopes and Hellhounds now fight like the town guards: a critical strike up close (3 tiles for a Cyclops, 2 for a Hellhound) and Lightning out to 6 tiles while their mana lasts.
 - Poisonous monsters leave a trail of green puffs that drift where they walked and slowly fade.
 - Your health bar turns green and reads "Poisoned" while you are poisoned, or orange and reads "Burning" while you burn.

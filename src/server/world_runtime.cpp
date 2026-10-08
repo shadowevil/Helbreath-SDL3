@@ -137,7 +137,7 @@ namespace hb::server
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
-		  m_script_tuning(config.scripts),
+		  m_script_tuning(config.scripts), m_summon_tuning(config.summons),
 		  m_shop_rates(config.shop),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
@@ -326,6 +326,7 @@ namespace hb::server
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
 		m_script_tuning = config.scripts;
+		m_summon_tuning = config.summons;
 		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
 		m_max_players = config.max_players;
 		bool radius_follows_config = true;

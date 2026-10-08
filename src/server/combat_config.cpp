@@ -332,20 +332,6 @@ namespace hb::server
 			{
 				config.spells.summon_max_per_caster = summon_cap;
 			}
-			const int summon_lifetime = spells.value("summon_default_lifetime_ms",
-			                                         config.spells.summon_default_lifetime_ms);
-			if (summon_lifetime <= 0)
-			{
-				// A non-positive FALLBACK is the permanent-summon accumulation the cap exists to prevent, read
-				// from the other end: an un-authored row would retire on the tick it was conjured, or never.
-				hb::log::warning("combat config: combat.spells.summon_default_lifetime_ms must be positive (got "
-				                 "{}) - keeping {}",
-				                 summon_lifetime, config.spells.summon_default_lifetime_ms);
-			}
-			else
-			{
-				config.spells.summon_default_lifetime_ms = summon_lifetime;
-			}
 			const int placement_radius = spells.value("summon_placement_radius_tiles",
 			                                          config.spells.summon_placement_radius_tiles);
 			if (placement_radius <= 0)

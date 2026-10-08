@@ -76,6 +76,15 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const player_tuning&) const = default;
 	};
 
+	// worldserver.json "summons" (HB-0412): the lifetime of every conjured creature.
+	struct summon_tuning
+	{
+		// Minutes a summon lasts from the moment it is conjured (user, 2026-10-08: "a time limit of 10m per summon").
+		int lifetime_minutes = 10;
+
+		[[nodiscard]] bool operator==(const summon_tuning&) const = default;
+	};
+
 	// worldserver.json "chat": the per-player token bucket.
 	struct chat_tuning
 	{
@@ -109,6 +118,7 @@ namespace hb::server
 		player_tuning players;
 		chat_tuning chat;
 		script_tuning scripts;
+		summon_tuning summons;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
 		std::size_t max_players = 500;
 	};

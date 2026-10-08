@@ -3,9 +3,11 @@
 #include "scripts/probe_scripts.h"
 
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -1253,6 +1255,145 @@ namespace hb::server
 		check(read.has_value() && read->summon_flags == net::entity_summon_summoned &&
 		          read->summoner_id == round_trip_owner,
 		      "summon owner: entity_appeared carries summon_flags and summoner_id");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_summon_lifecycle(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int slime_id = 1;
+		constexpr std::uint32_t owner_id = 4061;
+		constexpr std::int64_t owner_character = 40'611;
+		constexpr std::uint32_t watcher_id = 4062;
+		constexpr std::int64_t watcher_character = 40'612;
+		constexpr std::int64_t other_map_id = 987'654;
+		constexpr double now = 200.0;
+		constexpr double just_before = 1.0;
+		constexpr double half_second = 0.5;
+		constexpr double tolerance = 1e-9;
+		constexpr int authored_short_ms = 1000;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "summon lifecycle: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		const std::int64_t map_id = field->identity.id;
+		sim.m_now_seconds = now;
+		sim.m_npcs.reserve(4);
+		sim.m_clients.reserve(2); // held by reference below
+		client_session& owner =
+			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x - 1, centre.y);
+		client_session& watcher =
+			sim.self_test_enter_player(watcher_id, watcher_character, field->identity, centre.x + 1, centre.y);
+		spell_outcome_def outcome;
+		outcome.kind = static_cast<int>(game::outcome_kind::summon);
+		outcome.creature_id = slime_id;
+		outcome.duration_ms = authored_short_ms; // an authored duration does not shorten it: the setting is the lifetime
+
+		// Whether a session was sent an appearance of `id` since `mark`.
+		const auto appeared_for = [](client_session& session, std::size_t mark, std::uint32_t id)
+		{
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				const std::optional<net::entity_appeared> appeared = net::entity_appeared::deserialize(sent);
+				if (appeared.has_value() && appeared->object_id == id)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+		// Whether a session was sent a vanish of `id` since `mark`.
+		const auto vanished_for = [](client_session& session, std::size_t mark, std::uint32_t id)
+		{
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				const std::optional<net::entity_vanished> gone = net::entity_vanished::deserialize(sent);
+				if (gone.has_value() && gone->object_id == id)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// 1. THE CONJURING TICK: the owner and a bystander are sent the appearance by summon_creature itself.
+		const std::size_t owner_mark = owner.conn.queued_bytes().size();
+		std::size_t watcher_mark = watcher.conn.queued_bytes().size();
+		std::string note;
+		const npc* first = sim.summon_creature(owner, outcome, map_id, now, note);
+		const std::uint32_t first_id = first != nullptr ? first->entity.id() : 0;
+		check(first != nullptr && appeared_for(owner, owner_mark, first_id) &&
+		          appeared_for(watcher, watcher_mark, first_id),
+		      "summon lifecycle: the conjuring tick sends the appearance to the owner and a nearby player");
+
+		// 2. THE LIFETIME: summons.lifetime_minutes from the conjuring, not the spell's authored duration.
+		const double lifetime = static_cast<double>(sim.m_summon_tuning.lifetime_minutes) * hb::shared::units::seconds_per_minute;
+		check(first != nullptr && std::abs(first->expires_at_seconds - (now + lifetime)) < tolerance,
+		      std::format("summon lifecycle: a summon lasts summons.lifetime_minutes ({}) whatever its spell authors",
+		                  sim.m_summon_tuning.lifetime_minutes));
+		sim.m_last_summon_abandon_seconds = 0.0;
+		sim.reap_dead_creatures(now + lifetime - just_before);
+		const bool kept = sim.find_npc(first_id) != nullptr && sim.live_summon_count(owner_character) == 1;
+		watcher_mark = watcher.conn.queued_bytes().size();
+		sim.reap_dead_creatures(now + lifetime);
+		check(kept && sim.find_npc(first_id) == nullptr && sim.live_summon_count(owner_character) == 0 &&
+		          vanished_for(watcher, watcher_mark, first_id) && !known_contains(watcher.known_ids, first_id),
+		      "summon lifecycle: it stays until its lifetime, then goes: observers told, the owner's count released");
+
+		// 3. LEFT BEHIND: past twice the streaming radius, on another map; never at the radius, never offline.
+		const npc* second = sim.summon_creature(owner, outcome, map_id, now, note);
+		const std::uint32_t second_id = second != nullptr ? second->entity.id() : 0;
+		check(second != nullptr, "summon lifecycle: a second summon is conjured once the first is gone");
+		if (second == nullptr)
+		{
+			return check.ok();
+		}
+		const int radius = summon_abandon_radius_tiles;
+		check(radius == summon_abandon_factor * aoi_radius_tiles,
+		      "summon lifecycle: the abandonment radius is twice the streaming radius");
+		const int summon_x = second->entity.tile_x();
+		const int summon_y = second->entity.tile_y();
+		owner.entity.set_tile(static_cast<std::int16_t>(summon_x + radius), static_cast<std::int16_t>(summon_y));
+		const bool kept_at_radius = !summon_abandoned(*second, &owner);
+		owner.entity.set_tile(static_cast<std::int16_t>(summon_x + radius + 1), static_cast<std::int16_t>(summon_y));
+		const bool lost_past_radius = summon_abandoned(*second, &owner);
+		owner.entered = false;
+		const bool kept_offline = !summon_abandoned(*second, sim.find_session_by_character(owner_character));
+		owner.entered = true;
+		owner.map_id = other_map_id;
+		owner.entity.set_tile(static_cast<std::int16_t>(summon_x), static_cast<std::int16_t>(summon_y));
+		const bool lost_on_other_map = summon_abandoned(*second, &owner);
+		owner.map_id = map_id;
+		check(kept_at_radius && lost_past_radius && kept_offline && lost_on_other_map &&
+		          !summon_abandoned(*second, nullptr),
+		      "summon lifecycle: abandoned past 2x the radius or on another map; kept at the radius and with no "
+		      "owner online");
+
+		// 4. THE SWEEP: once a second, with the reason, the bystander told, the count released.
+		owner.entity.set_tile(static_cast<std::int16_t>(summon_x + radius + 1), static_cast<std::int16_t>(summon_y));
+		const std::optional<scripts::despawn_reason> why = sim.summon_dismissal(*second, now, true);
+		check(why.has_value() && *why == scripts::despawn_reason::summon_abandoned &&
+		          !sim.summon_dismissal(*second, now, false).has_value(),
+		      "summon lifecycle: an abandoned summon is dismissed as summon_abandoned, only on a sweep tick");
+		sim.m_last_summon_abandon_seconds = now;
+		sim.reap_dead_creatures(now + half_second);
+		const bool waited = sim.find_npc(second_id) != nullptr;
+		watcher_mark = watcher.conn.queued_bytes().size();
+		sim.reap_dead_creatures(now + summon_abandon_check_interval_seconds);
+		check(waited && sim.find_npc(second_id) == nullptr && sim.live_summon_count(owner_character) == 0 &&
+		          vanished_for(watcher, watcher_mark, second_id),
+		      "summon lifecycle: the abandonment sweep runs once a second; the summon goes, observers told, count "
+		      "released");
 		return check.ok();
 	}
 

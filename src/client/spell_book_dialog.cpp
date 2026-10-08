@@ -396,7 +396,7 @@ namespace hb::client
 			name_font.draw_text(target, text, x, name_y, ink);
 			return;
 		}
-		// the shrouded name whole, then the true ink over the slice the shroud has already receded from (left to right)
+		// the shrouded name whole, then the true ink over the slice the shroud has already receded from (right to left)
 		name_font.draw_text(target, text, x, name_y, ui_colors::spell_cooldown_shroud);
 		const int text_width = name_font.measure_text(text);
 		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * text_width));
@@ -404,7 +404,7 @@ namespace hb::client
 		{
 			return;
 		}
-		target.push_clip(rect{x, row_y, revealed, m_row_height});
+		target.push_clip(rect{x + text_width - revealed, row_y, revealed, m_row_height});
 		name_font.draw_text(target, text, x, name_y, ink);
 		target.pop_clip();
 	}

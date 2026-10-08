@@ -533,6 +533,9 @@ namespace hb::server
 			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
 			check(world_runtime::self_test_summon_owner_stream(world, maps),
 			      "summon owner: a summon streams its owner's current id, re-sent on the owner's logout and return");
+			check(world_runtime::self_test_summon_lifecycle(world, maps),
+			      "summon lifecycle: appears on the conjuring tick; lasts the setting; dismissed past 2x the radius "
+			      "or on another map");
 			check(world_runtime::self_test_faction_enforcer(world, maps),
 			      "faction enforcer: the nearest enemy of either kind, a same-faction player only once struck, neutral "
 			      "guards on creatures alone");

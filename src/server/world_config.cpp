@@ -35,6 +35,7 @@ namespace hb::server
 		constexpr double one_day_seconds = 86400.0;
 		constexpr double one_hour_ms = 3'600'000.0;
 		constexpr double one_day_ms = 86'400'000.0;
+		constexpr double one_day_minutes = 1440.0;
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
@@ -313,11 +314,6 @@ namespace hb::server
 			keys.push_back(integer_key("combat.spells.summon_max_per_caster", seeded.spells.summon_max_per_caster, 0.0,
 			                           percent_whole, reload_class::live,
 			                           "Summons one caster may keep alive; 0 turns summoning off."));
-			keys.push_back(for_new(integer_key("combat.spells.summon_default_lifetime_ms",
-			                                   seeded.spells.summon_default_lifetime_ms, 1.0, one_day_ms,
-			                                   reload_class::new_only,
-			                                   "How long a summon lasts when its spell authors no duration.", "ms"),
-			                       "summons conjured after the change"));
 			keys.push_back(integer_key("combat.spells.summon_placement_radius_tiles",
 			                           seeded.spells.summon_placement_radius_tiles, 1.0, view_tiles_high,
 			                           reload_class::live, "How far from the summoner a free tile is looked for.",
@@ -545,6 +541,13 @@ namespace hb::server
 			                                  "seconds"),
 			                       "players who arrive after the change"));
 
+			keys.push_back(for_new(integer_key("summons.lifetime_minutes", summon_tuning{}.lifetime_minutes, 1.0,
+			                                   one_day_minutes, reload_class::new_only,
+			                                   "How long a summon lasts after it is conjured, whatever its spell "
+			                                   "authors; it is then dismissed.",
+			                                   "minutes"),
+			                       "summons conjured after the change"));
+
 			const chat_tuning chat;
 			keys.push_back(number_key("chat.rate_period_seconds", chat.rate_period_seconds, chat_period_low_seconds,
 			                          one_hour_seconds, reload_class::live,
@@ -752,6 +755,7 @@ namespace hb::server
 		const nlohmann::json& chat = block("chat");
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
 		built.scripts.state_save_seconds =
 			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
 		built.scripts.modifier_chance_percent =
@@ -954,7 +958,7 @@ namespace hb::server
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
-			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts &&
+			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
 			       left.shop == right.shop &&
 			       left.max_players == right.max_players;
 		}

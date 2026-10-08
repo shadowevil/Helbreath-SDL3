@@ -42,11 +42,16 @@ namespace hb::server
 				m_reap_ids.push_back(id);
 			}
 		}
+		// The abandonment sweep is on its own once-a-second clock; the lifetime check is a compare per summon.
+		const bool check_abandoned = now - m_last_summon_abandon_seconds >= summon_abandon_check_interval_seconds;
+		if (check_abandoned)
+		{
+			m_last_summon_abandon_seconds = now;
+		}
 		for (const std::uint32_t id : m_activity.summons())
 		{
 			const npc* summon = find_npc(id);
-			if (summon != nullptr && !summon->dead && summon->expires_at_seconds > 0.0 &&
-			    now >= summon->expires_at_seconds)
+			if (summon != nullptr && !summon->dead && summon_dismissal(*summon, now, check_abandoned).has_value())
 			{
 				m_reap_ids.push_back(id);
 			}
@@ -78,8 +83,35 @@ namespace hb::server
 					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
 			}
 			remove_npc(id, retiring->dead ? scripts::despawn_reason::corpse_reaped
-			                               : scripts::despawn_reason::summon_expired);
+			                               : summon_dismissal(*retiring, now, true).value_or(
+			                                     scripts::despawn_reason::summon_expired));
 		}
+	}
+
+	bool world_runtime::summon_abandoned(const npc& summon, const client_session* summoner)
+	{
+		if (summoner == nullptr || !summoner->entered)
+		{
+			return false;
+		}
+		return summoner->map_id != summon.map_id ||
+		       hb::shared::game::chebyshev_distance(summoner->entity.tile_x(), summoner->entity.tile_y(),
+		                                            summon.entity.tile_x(), summon.entity.tile_y()) >
+		           summon_abandon_radius_tiles;
+	}
+
+	std::optional<scripts::despawn_reason> world_runtime::summon_dismissal(const npc& summon, double now,
+	                                                                       bool check_abandoned) const
+	{
+		if (summon.expires_at_seconds > 0.0 && now >= summon.expires_at_seconds)
+		{
+			return scripts::despawn_reason::summon_expired;
+		}
+		if (check_abandoned && summon_abandoned(summon, find_session_by_character(summon.summoner_character_id)))
+		{
+			return scripts::despawn_reason::summon_abandoned;
+		}
+		return std::nullopt;
 	}
 
 	void world_runtime::spawn_npcs(hb::shared::db::database& gamedata)

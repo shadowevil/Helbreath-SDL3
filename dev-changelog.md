@@ -15,6 +15,7 @@
 ### Server (login/world)
 
 **Fixed**
+- A summon is streamed to its owner and nearby players on the conjuring tick (`restream_subject` after `add_npc`) instead of on its first step (HB-0412).
 - A creature carrying only an indefinite, non-ticking status (an aura) can sleep again: `creature_activity::is_settled` counts only statuses with work left.
 - The pending-cast queue is a `std::deque` and a nested `advance_pending_casts` leaves the work to the running pass (HB-0407): a spell beat that killed an Explosive creature pushed its death blast and reallocated the queue under the beat, crashing the world with `bad allocation`; `reach_of` no longer iterates a span into a temporary attack list.
 - Spell, field and arrow numbers on a player in arrival grace now show 0 (the damage applied), not the roll.
@@ -23,6 +24,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- `summons.lifetime_minutes` (default 10, 1..1440, new summons only) sets how long every summon lasts, replacing the outcome row's `duration_ms` (HB-0412).
+- A summon is dismissed when its online summoner is on another map or past `summon_abandon_radius_tiles` (2 x `aoi_radius_tiles` = 40), swept once a second; `despawn_reason::summon_abandoned` (2) for `creature_before_despawn`; `seconds_per_minute` in `shared/util/units.h`; self-test `self_test_summon_lifecycle`.
 - `outcome_kind::teleport_to_aim` (16) and `spell_target::destination` (4) (HB-0411): a spell moves its caster to the aimed tile on the same map, in range, with no line of sight; the release gate refuses the own tile, an impassable tile or one held by a living body with `no_valid_target` (arm held), and re-asks at the resolve before the mana is paid.
 - `perform_warp` takes `warp_landing` (`nearest_free` default, `exact`: land on the named tile or abort, keeping the caster's facing); boot validation pairs `destination` with a `teleport_to_aim` outcome both ways; self-test `self_test_teleport_casts` plus validator pins.
 - Visual auras (HB-0409): `script_world::set_aura` / `clear_aura` put a permanent, gameplay-neutral status (`status_effect_definition::is_visual_only()`) on a creature; every entity modifier has an `aura` setting (Poisonous: `poisonous_aura`, Berserk: the `berserk` status, so a Berserk creature glows like the spell), applied at spawn and on placing a saved creature; `set_status_effect` (was `apply_status`, duration 0 = until cleared) and `clear_status_effect` set working statuses; settings gain a `text()` field kind.
@@ -79,6 +82,7 @@
 - The status clear at world enter goes through `end_statuses` with a new `logout` reason.
 
 **Removed**
+- `combat.spells.summon_default_lifetime_ms`, superseded by `summons.lifetime_minutes`.
 - `entity_moved` (0x0084), `entity_stopped` (0x008B) and `entity_facing_changed` (0x00B9) are no longer sent; the motion bundle carries them.
 
 ### Client
@@ -95,7 +99,7 @@
 
 **Added**
 - Teleport camera slide: after our own Teleport (a same-map warp landing on the tile our destination cast was released at) the camera eases to the new spot (`camera::begin_slide`, cubic ease-out, 0.35 s + 0.01 s per tile, capped 0.6 s) with no fade or map reload; every other warp, a same-map Recall included, keeps the full fade; `draw_map` centres its ground disc on the camera tile while sliding.
-- Spell book cooldown shroud: a spell on cooldown has its name shrouded (`ui_colors::spell_cooldown_shroud`), receding left to right across the measured name as it elapses; the clock starts at our own `spell_cast_resolved` from the cache row's `cooldown_ms` and clears on a fresh entry, as the server's does; bridge probe `camera_slide` and `spell_cooldowns`.
+- Spell book cooldown shroud: a spell on cooldown has its name shrouded (`ui_colors::spell_cooldown_shroud`), receding right to left across the measured name as it elapses; the clock starts at our own `spell_cast_resolved` from the cache row's `cooldown_ms` and clears on a fresh entry, as the server's does; bridge probe `camera_slide` and `spell_cooldowns`.
 - Teleport aim patch (HB-0411, `destination_aim`): once a destination spell's wind-up ends, a one-tile `teleport_smoke` patch tracks the tile under the mouse, red (`aim_patch.invalid_color`) on an out-of-range, blocked, occupied or own tile, where a click sends nothing; a valid click sends that tile with `target_id` 0, locks the patch and fades it over `aim_patch.fade_seconds` (1.5 s); a refusal unlocks it. `teleport_smoke` gains `set_tint`, `set_opacity`, named tuning sections and a slide-not-bake single-tile snap; bridge `aim_patch` probe and journal events.
 - `puff_trail` display kind in effects.json (HB-0409): staggered, tile-anchored puffs sized to the host's silhouette, with spawn jitter, fade in / hold / fade out, alpha, tint and layer, drawn for a status on any entity; each puff is fixed at the host's interpolated world position (`anchor_to`), grows and rises ease-out from the host's feet (`anchor`, `rise_*`, `scale_*`), and `poison_puffs` lives 3 s with a 350-550 ms gap so a walking monster lays a trail.
 - DEF_CLAUDE_TESTING only: agent-bridge `set_status` command and `hb_set_status` MCP tool send `debug_status_request`; `content_cache::status_effect_named`.

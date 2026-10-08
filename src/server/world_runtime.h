@@ -219,6 +219,11 @@ namespace hb::server
 		// Streaming radius of ground items, ground fields and teleport tiles. Placed map objects stream per
 		// category instead (gameobject_stream_radius_tiles, HB-0340), which also covers every use range.
 		static constexpr int object_aoi_radius_tiles = 35;
+		// A summon whose summoner stands past twice the streaming radius (or on another map) is dismissed (HB-0412,
+		// user, 2026-10-08: "double the render distance as a rule of thumb"); checked once a second, not per tick.
+		static constexpr int summon_abandon_factor = 2;
+		static constexpr int summon_abandon_radius_tiles = summon_abandon_factor * aoi_radius_tiles;
+		static constexpr double summon_abandon_check_interval_seconds = 1.0;
 		// A creature wakes at a percent of the view range (creatures.activation_view_percent; 1.5x as seeded, user
 		// 2026-09-30), so it is already acting when it comes into view.
 		static constexpr int percent_of_whole = 100;
@@ -2259,6 +2264,13 @@ namespace hb::server
 		// Retire creatures whose dying linger has elapsed: tell every observer that knows them they vanished and
 		// erase them from the live population. (Respawn on the spawn timer is a later slice.)
 		void reap_dead_creatures(double now);
+		// Whether a summon has lost its summoner: the summoner is in this world and either on another map or past
+		// summon_abandon_radius_tiles. nullptr or an offline summoner is never abandoned (a relog keeps the pet;
+		// its lifetime still runs).
+		[[nodiscard]] static bool summon_abandoned(const npc& summon, const client_session* summoner);
+		// Whether a live summon is due to be dismissed at `now`, and why; nullopt when it stays.
+		[[nodiscard]] std::optional<scripts::despawn_reason> summon_dismissal(const npc& summon, double now,
+		                                                                      bool check_abandoned) const;
 
 		// --- spells (.claude/design/plans/spells.md; the wire contract is 4.32) ---
 
@@ -3114,6 +3126,9 @@ namespace hb::server
 		// A summon's entity_appeared names its owner's object id, a wild creature none; the owner's logout re-sends it
 		// naming nobody and a return under a new id re-sends the new one; the two fields round-trip.
 		[[nodiscard]] static bool self_test_summon_owner_stream(hb::shared::db::database& world, map_service& maps);
+		// HB-0412: the appearance on the conjuring tick; the lifetime from summons.lifetime_minutes; the dismissal of
+		// a summon whose summoner is past twice the streaming radius or on another map, swept once a second.
+		[[nodiscard]] static bool self_test_summon_lifecycle(hb::shared::db::database& world, map_service& maps);
 		// The nearest enemy, player or creature; a chaser re-takes a nearer one; a same-faction player only once it
 		// strikes; a neutral guard hunts creatures alone and does not turn on a player who strikes it.
 		[[nodiscard]] static bool self_test_faction_enforcer(hb::shared::db::database& world, map_service& maps);
@@ -3782,6 +3797,7 @@ namespace hb::server
 		player_tuning m_player_tuning;     // the arrival grace
 		chat_tuning m_chat_tuning;         // the chat rate limit
 		script_tuning m_script_tuning;     // the script state write cadence
+		summon_tuning m_summon_tuning;     // how long a summon lasts
 		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
 		level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
 		// The reload watcher, when the process has one (app.cpp owns it); polled between ticks.
@@ -3837,6 +3853,7 @@ namespace hb::server
 		// --- tick clock + the hitch report's per-phase timing ---
 		// Stamped once per tick for paths with no clock parameter (accept_clients, stream_to, stream_ground_fields).
 		double m_now_seconds = 0.0;
+		double m_last_summon_abandon_seconds = 0.0; // monotonic time of the last summon abandonment sweep
 		double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save
 		double m_last_respawn_seconds = 0.0;    // monotonic time of the last respawn refill pass

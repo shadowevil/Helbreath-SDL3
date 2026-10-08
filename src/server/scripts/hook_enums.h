@@ -35,6 +35,7 @@ namespace hb::server::scripts
 	{
 		corpse_reaped,
 		summon_expired,
+		summon_abandoned, // its summoner is beyond twice the streaming radius, or on another map
 	};
 
 	// How a creature came to its new target.

@@ -360,13 +360,14 @@ namespace hb::server
 		instance.summoner_character_id = caster.character_id;
 		// It heels from arrival; decide_npc re-derives the state every tick.
 		instance.state = npc::ai_state::follow;
-		// duration_ms 0 means the default lifetime, never forever (see decisions/server-tuning.md).
-		const int lifetime_ms = outcome.duration_ms > 0 ? outcome.duration_ms
-		                                                : m_combat.spells.summon_default_lifetime_ms;
-		const double lifetime = static_cast<double>(lifetime_ms) / units::milliseconds_per_second;
+		// Every summon lasts summons.lifetime_minutes from now, whatever its row authors (user, 2026-10-08).
+		const double lifetime = static_cast<double>(m_summon_tuning.lifetime_minutes) * units::seconds_per_minute;
 		instance.expires_at_seconds = now + lifetime;
 		// Never persisted, or every reboot would restore it (see decisions/server-tuning.md, summoner_character_id).
 		npc* placed = &add_npc(std::move(instance), now, spawn_kind::summon);
+		// Shown on the conjuring tick: add_npc streams nobody, and a still summoner would otherwise wait for the
+		// summon's first step to announce it (HB-0412).
+		restream_subject(placed->entity.id());
 		// The note records where it actually landed.
 		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
