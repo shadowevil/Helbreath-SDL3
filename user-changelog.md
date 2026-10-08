@@ -28,6 +28,7 @@
 
 **Changed**
 - Maps are as crowded as the original game: dungeons, hunting zones, the battlefield and the towns fill with monsters up to the original limits.
+- Every map has a creature limit; once it is full no monster spawns there and summoning fails until room frees up.
 - After a server start, every map keeps filling with monsters for 3 minutes, so the world is populated before you arrive.
 - The Barlog is now called the Dragon.
 - Anti-aliasing is now two strength settings, World and UI, from 0% to 100%: the UI setting smooths the stepped outlines of items, panels and buttons while leaving the art inside untouched.

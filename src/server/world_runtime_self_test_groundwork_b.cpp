@@ -473,6 +473,155 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_map_creature_limit(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int slime_id = 1;
+		constexpr int spawner_id = 990'101;
+		constexpr int spawner_cap = 50;
+		constexpr int spot_offset = 2;
+		constexpr std::uint32_t caster_id = 416;
+		constexpr std::int64_t caster_character = 4161;
+		constexpr std::int64_t row_less_map = 987'654;
+		constexpr int followers_wanted = 4;
+		constexpr int places_given = 3;
+		constexpr int two_places = 2;
+		constexpr double now = 20.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const creature_template* tmpl = rig.loaded ? rig.creatures.template_of(slime_id) : nullptr;
+		check(rig.loaded && field.has_value() && tmpl != nullptr,
+		      "map creature limit: the catalogs load, a map has clear ground and the slime exists");
+		if (!rig.loaded || !field.has_value() || tmpl == nullptr)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const std::int64_t map_id = field->identity.id;
+		const game::tile_coord centre = field->centre;
+		const game::map_data* map = maps.map_of(map_id);
+		sim.m_now_seconds = now;
+		sim.m_clients.reserve(1);
+		client_session& caster = sim.self_test_enter_player(caster_id, caster_character, field->identity, centre.x,
+		                                                    centre.y - spot_offset);
+		creature_spawn_def spawner;
+		spawner.id = spawner_id;
+		spawner.creature_id = slime_id;
+		spawner.map_id = map_id;
+		spawner.point_x = centre.x;
+		spawner.point_y = centre.y;
+		spawner.spawn_limit = spawner_cap;
+		random_spawn_rule rule;
+		rule.map_id = map_id;
+		rule.spawn_limit = spawner_cap;
+		rule.min_player_distance_tiles = 0;
+		rule.members.push_back({slime_id, 1, followers_wanted, followers_wanted});
+		spell_definition conjure;
+		spell_outcome_def& summon = conjure.outcomes.emplace_back();
+		summon.kind = static_cast<int>(game::outcome_kind::summon);
+		summon.creature_id = slime_id;
+		std::string note;
+		// Lays the newest living non-summon creature of the map dead; false when none is left.
+		const auto kill_newest = [&sim, map_id]()
+		{
+			for (std::size_t index = sim.m_npcs.size(); index > 0; --index)
+			{
+				npc& candidate = sim.m_npcs[index - 1];
+				if (candidate.map_id == map_id && !candidate.dead && !candidate.is_summon())
+				{
+					sim.kill_creature(candidate, now);
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// 1. THE DEFAULT: a map with no row takes the named 1000; a row replaces it.
+		check(default_map_creature_limit == 1000 &&
+		          rig.creatures.creature_limit_of(row_less_map) == default_map_creature_limit,
+		      "map creature limit: a map with no row takes the default of 1000");
+		rig.creatures.self_test_define_map_limit(row_less_map, spawner_cap);
+		check(rig.creatures.creature_limit_of(row_less_map) == spawner_cap,
+		      "map creature limit: a map's own row replaces the default");
+
+		// 2. THE COUNT: every kind adds one, a death takes it off once, reaping the corpse takes nothing more.
+		const int baseline = sim.creatures_on(map_id);
+		// Guids are taken at once: every add may move the roster, and a pointer into it with it.
+		const npc* fixed_one = sim.spawn_one(spawner, *map);
+		const std::uint32_t fixed_guid = fixed_one != nullptr ? fixed_one->entity.id() : 0;
+		const std::uint32_t random_id =
+			sim.add_random_creature(rule, *tmpl, game::tile_coord{centre.x - spot_offset, centre.y}, now);
+		const npc* summoned = sim.summon_creature(caster, summon, map_id, now, note);
+		check(fixed_one != nullptr && sim.find_npc(random_id) != nullptr && summoned != nullptr &&
+		          sim.creatures_on(map_id) == baseline + places_given,
+		      "map creature limit: a fixed, a random and a summoned creature each add one to the map's count");
+		const std::uint32_t summoned_guid = summoned != nullptr ? summoned->entity.id() : 0;
+		if (npc* conjured = sim.find_npc(summoned_guid))
+		{
+			sim.dismiss_summon(*conjured, scripts::despawn_reason::summon_expired, now);
+		}
+		check(sim.creatures_on(map_id) == baseline + two_places, "map creature limit: a dismissed summon frees its place");
+		if (npc* placed = sim.find_npc(fixed_guid))
+		{
+			sim.kill_creature(*placed, now);
+		}
+		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + 1.0);
+		check(sim.creatures_on(map_id) == baseline + 1,
+		      "map creature limit: a kill frees its place once, and reaping the corpse changes nothing");
+		if (npc* placed = sim.find_npc(random_id))
+		{
+			sim.kill_creature(*placed, now);
+		}
+		check(sim.creatures_on(map_id) == baseline && sim.random_alive_on(map_id) == 0,
+		      "map creature limit: back to the baseline, the random count its own");
+
+		// 3. BELOW THE LIMIT everything proceeds; a group wanting 5 with one place left brings only its lead.
+		rig.creatures.self_test_define_map_limit(map_id, baseline + places_given);
+		check(sim.map_room(map_id) == places_given && !sim.summon_map_full(caster, conjure),
+		      "map creature limit: below the limit the map has room and a summon is not refused");
+		check(sim.spawn_one(spawner, *map) != nullptr && sim.spawn_one(spawner, *map) != nullptr &&
+		          sim.map_room(map_id) == 1,
+		      "map creature limit: below the limit a fixed respawn proceeds");
+		check(sim.spawn_random_group(rule, *map, now).size() == 1 && sim.map_room(map_id) == 0,
+		      "map creature limit: below the limit a random group starts, its followers trimmed to the room");
+
+		// 4. AT THE LIMIT: a fixed respawn, a random group and a summon are all refused.
+		const std::size_t roster_full = sim.m_npcs.size();
+		check(sim.spawn_one(spawner, *map) == nullptr, "map creature limit: at the limit a fixed respawn is refused");
+		sim.m_spawn_respawn_time.erase(spawner_id);
+		sim.respawn_spawn(spawner, now, true);
+		check(!sim.m_spawn_respawn_time.contains(spawner_id),
+		      "map creature limit: at the limit the fixed respawn countdown does not run");
+		check(sim.spawn_random_group(rule, *map, now).empty(),
+		      "map creature limit: at the limit a random group is not started");
+		check(sim.summon_map_full(caster, conjure),
+		      "map creature limit: at the limit the summon cast is refused at the release");
+		note.clear();
+		check(sim.summon_creature(caster, summon, map_id, now, note) == nullptr && !note.empty(),
+		      "map creature limit: at the limit the summon itself is refused with a note");
+		check(sim.m_npcs.size() == roster_full, "map creature limit: every refusal left the roster untouched");
+
+		// 5. PLACES FREE and each path proceeds again, a group trimmed to what is free.
+		check(kill_newest() && kill_newest() && sim.map_room(map_id) == two_places,
+		      "map creature limit: two deaths free two places");
+		check(sim.spawn_random_group(rule, *map, now).size() == static_cast<std::size_t>(two_places) &&
+		          sim.map_room(map_id) == 0,
+		      "map creature limit: a group wanting 5 with 2 places brings the lead and 1 follower");
+		check(kill_newest() && sim.map_room(map_id) == 1 && !sim.summon_map_full(caster, conjure) &&
+		          sim.summon_creature(caster, summon, map_id, now, note) != nullptr && sim.map_room(map_id) == 0,
+		      "map creature limit: one place freed lets a summon in, and the map is full again");
+		sim.m_spawn_respawn_time.erase(spawner_id);
+		check(kill_newest(), "map creature limit: a creature dies on the full map");
+		sim.respawn_spawn(spawner, now, true);
+		check(sim.m_spawn_respawn_time.contains(spawner_id),
+		      "map creature limit: with a place free the fixed respawn countdown runs again");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_creature_mana_regen(hb::shared::db::database& world, map_service& maps)
 	{
 		hb::shared::util::self_test_checks check;

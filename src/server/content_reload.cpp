@@ -137,6 +137,7 @@ namespace hb::server
 			std::vector<table_read>{{"items", {}}, {"item_effects", {}}},
 			std::vector<table_read>{{"creatures", {}},
 		                            {"creature_spawns", {}},
+		                            {"map_creature_limits", {}},
 		                            {"map_random_spawn_rules", {}},
 		                            {"map_random_spawn_members", {}},
 		                            {"maps", {"id", "internal_name"}}},

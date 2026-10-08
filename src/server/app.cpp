@@ -472,6 +472,9 @@ namespace hb::server
 			      "item fire points: every arrival, departure, unequip and gold gain passes its point with its cause");
 			check(world_runtime::self_test_spawn_kinds(world, maps),
 			      "spawn kinds: every spawn path rolls and spawns with its own kind");
+			check(world_runtime::self_test_map_creature_limit(world, maps),
+			      "map creature limit: the count follows every kind; at the limit a fixed respawn, a random group and a "
+			      "summon are refused, below it they proceed; no row takes the default 1000");
 			check(world_runtime::self_test_creature_mana_regen(world, maps),
 			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
 			check(world_runtime::self_test_map_and_world_points(world, maps),

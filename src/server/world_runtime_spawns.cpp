@@ -169,6 +169,14 @@ namespace hb::server
 			}
 
 			const creature_spawn_def& spawn = *spawn_found->second;
+			if (map_room(spawn.map_id) <= 0)
+			{
+				// The map's creature_limit (HB-0416) is already met: left out like a creature with no tile, row kept.
+				log::warning("world: creature {} of spawn {} left out of this boot - '{}' holds its creature limit of {}, "
+				             "its row kept",
+				             guid, spawn_id, m_maps.label_of(spawn.map_id), m_creatures.creature_limit_of(spawn.map_id));
+				continue;
+			}
 			saved_creature saved;
 			saved.guid = guid;
 			saved.max_hp = static_cast<int>(as_int64(row.cell(max_hp_at)));
@@ -252,6 +260,14 @@ namespace hb::server
 			if (tmpl == nullptr)
 			{
 				break; // no usable creature (load validates ids, so this is a safety net)
+			}
+			if (map_room(spawn.map_id) <= 0)
+			{
+				log::warning("world: spawn {} on '{}' is held back by the map's creature limit of {} - {} of its {} "
+				             "creature(s) wait for the respawn timer",
+				             spawn.id, m_maps.label_of(spawn.map_id), m_creatures.creature_limit_of(spawn.map_id),
+				             spawn.spawn_limit - alive, spawn.spawn_limit);
+				break;
 			}
 			// The pick searches the whole rectangle, the anchor and its rings before it gives up, so a miss
 			// means no usable tile is left anywhere and every further try would miss the same way (HB-0279).
@@ -595,9 +611,9 @@ namespace hb::server
 	npc* world_runtime::spawn_one(const creature_spawn_def& spawn, const hb::shared::game::map_data& map)
 	{
 		const creature_template* tmpl = m_creatures.template_of(spawn.creature_id);
-		if (tmpl == nullptr)
+		if (tmpl == nullptr || map_room(spawn.map_id) <= 0)
 		{
-			return nullptr;
+			return nullptr; // no usable creature, or the map holds its creature limit (HB-0416)
 		}
 		const auto tile = pick_spawn_tile(spawn, map);
 		if (!tile)
@@ -695,7 +711,7 @@ namespace hb::server
 	void world_runtime::respawn_random(const random_spawn_rule& rule, double now, bool map_has_player)
 	{
 		const hb::shared::game::map_data* map = m_maps.map_of(rule.map_id);
-		const bool under_cap = random_alive_on(rule.map_id) < rule.spawn_limit;
+		const bool under_cap = random_alive_on(rule.map_id) < rule.spawn_limit && map_room(rule.map_id) > 0;
 		if (map == nullptr ||
 		    !countdown_ran_out(m_random_respawn_time, rule.map_id, under_cap, rule.respawn_delay_ms, now))
 		{
@@ -717,8 +733,20 @@ namespace hb::server
 		return found != m_random_alive_per_map.end() ? found->second : 0;
 	}
 
+	int world_runtime::creatures_on(std::int64_t map_id) const
+	{
+		const auto found = m_creatures_per_map.find(map_id);
+		return found != m_creatures_per_map.end() ? found->second : 0;
+	}
+
+	int world_runtime::map_room(std::int64_t map_id) const
+	{
+		return std::max(0, m_creatures.creature_limit_of(map_id) - creatures_on(map_id));
+	}
+
 	void world_runtime::count_alive(const npc& subject, int change)
 	{
+		m_creatures_per_map[subject.map_id] += change; // every kind, a summon too: all count against the map's limit
 		if (subject.is_summon())
 		{
 			return; // a summon fills no spawn
@@ -735,7 +763,8 @@ namespace hb::server
 	                                                             const hb::shared::game::map_data& map, double now)
 	{
 		std::vector<std::uint32_t> group;
-		const int room = rule.spawn_limit - random_alive_on(rule.map_id);
+		// The random cap and the map's creature limit both bound the group, followers included (HB-0416).
+		const int room = std::min(rule.spawn_limit - random_alive_on(rule.map_id), map_room(rule.map_id));
 		if (room <= 0)
 		{
 			return group;
@@ -747,7 +776,7 @@ namespace hb::server
 		{
 			return group;
 		}
-		// Followers count against the cap: a group that would overrun it brings fewer.
+		// Followers count against both caps: a group that would overrun either brings fewer.
 		const int followers = std::min(m_roll.range(member.followers_min, member.followers_max), room - 1);
 		group.push_back(add_random_creature(rule, *tmpl, *lead, now));
 		for (const hb::shared::game::tile_coord& tile : pick_follower_tiles(rule, map, *lead, followers))
@@ -826,7 +855,9 @@ namespace hb::server
 	void world_runtime::respawn_spawn(const creature_spawn_def& spawn, double now, bool map_has_player)
 	{
 		const auto found = m_alive_per_spawn.find(spawn.id);
-		const bool under_cap = (found != m_alive_per_spawn.end() ? found->second : 0) < spawn.spawn_limit;
+		// A map at its creature limit (HB-0416) counts as at cap: no countdown runs until a place frees.
+		const bool under_cap = (found != m_alive_per_spawn.end() ? found->second : 0) < spawn.spawn_limit &&
+		                       map_room(spawn.map_id) > 0;
 		if (!countdown_ran_out(m_spawn_respawn_time, spawn.id, under_cap, spawn.respawn_delay_ms, now))
 		{
 			return;

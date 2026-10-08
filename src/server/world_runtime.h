@@ -1707,7 +1707,12 @@ namespace hb::server
 			int count);
 		// The map's living random spawns, followers included.
 		[[nodiscard]] int random_alive_on(std::int64_t map_id) const;
-		// One body more or fewer on its spawn's head count, or its map's random count; a summon counts nowhere.
+		// The map's living non-player creatures of every kind: fixed, random, followers, summons, scripted (HB-0416).
+		[[nodiscard]] int creatures_on(std::int64_t map_id) const;
+		// How many more creatures the map takes before its creature_limit (never below 0).
+		[[nodiscard]] int map_room(std::int64_t map_id) const;
+		// One body more or fewer on its map's head count, its spawn's head count, or its map's random count; a summon
+		// counts on its map only.
 		void count_alive(const npc& subject, int change);
 		// Sets the template-derived fields on a fresh npc, entity faction and keeper flag included, shared by the
 		// fresh roll and the persisted resume so the two cannot drift (a missed faction mirror was a bug).
@@ -2507,6 +2512,10 @@ namespace hb::server
 		[[nodiscard]] static bool resolve_landing_tile(int x, int y, int radius,
 		                                               const std::function<bool(int, int)>& is_free,
 		                                               int& out_x, int& out_y);
+		// True when any outcome of the spell summons a creature.
+		[[nodiscard]] static bool spell_summons(const spell_definition& spell);
+		// A summon spell on a map already at its creature_limit: refused at the release, like a boxed-in caster.
+		[[nodiscard]] bool summon_map_full(const client_session& caster, const spell_definition& spell) const;
 		// The cast gate for a summon's placement: true when the spell summons and the caster has nowhere to put
 		// it, refused before the mana rather than spending it on nothing.
 		[[nodiscard]] bool summon_placement_blocked(const client_session& caster,
@@ -3098,6 +3107,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_item_fire_points(hb::shared::db::database& world, map_service& maps);
 		// Every spawn path passes on_creature_rolled (fresh rolls) and add_npc's point with its own kind.
 		[[nodiscard]] static bool self_test_spawn_kinds(hb::shared::db::database& world, map_service& maps);
+		// HB-0416: the map creature limit - the live count follows adds and deaths, and at the limit a fixed respawn, a
+		// random group and a summon are refused; below it they proceed; a map with no row takes the default.
+		[[nodiscard]] static bool self_test_map_creature_limit(hb::shared::db::database& world, map_service& maps);
 		// Creature mana: the interval per creature inside its range and kept, each regen inside its percent range and
 		// capped, max MP 0 untouched, nothing while asleep and nothing caught up after.
 		[[nodiscard]] static bool self_test_creature_mana_regen(hb::shared::db::database& world, map_service& maps);
@@ -3996,6 +4008,8 @@ namespace hb::server
 		// HB-0391: per map with a random spawn rule, its countdown and its living random spawns (followers included).
 		std::unordered_map<std::int64_t, double> m_random_respawn_time;
 		std::unordered_map<std::int64_t, int> m_random_alive_per_map;
+		// HB-0416: per map, every living non-player creature (any kind); kept at add and death, never recounted.
+		std::unordered_map<std::int64_t, int> m_creatures_per_map;
 		int m_npc_activation_radius_tiles = npc_activation_radius_tiles;
 #ifdef DEF_CLAUDE_TESTING
 		bool m_activation_radius_overridden = false; // set_npc_activation_radius: a reload leaves the override alone

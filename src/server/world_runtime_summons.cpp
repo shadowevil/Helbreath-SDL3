@@ -272,19 +272,30 @@ namespace hb::server
 		return find_free_tile_near(x, y, radius, is_free, out_x, out_y);
 	}
 
+	bool world_runtime::spell_summons(const spell_definition& spell)
+	{
+		namespace game = hb::shared::game;
+
+		// Found by walking its outcomes (the authority, as for the ward gate).
+		return std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
+		                   [](const spell_outcome_def& outcome)
+		                   {
+			                   return static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::summon;
+		                   });
+	}
+
+	bool world_runtime::summon_map_full(const client_session& caster, const spell_definition& spell) const
+	{
+		return spell_summons(spell) && map_room(caster.map_id) <= 0;
+	}
+
 	bool world_runtime::summon_placement_blocked(const client_session& caster,
 	                                             const spell_definition& spell) const
 	{
 		namespace game = hb::shared::game;
 
-		// Only a spell that summons is judged, found by walking its outcomes (the authority, as for the ward gate).
-		const bool summons = std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
-		                                 [](const spell_outcome_def& outcome)
-		                                 {
-			                                 return static_cast<game::outcome_kind>(outcome.kind) ==
-			                                        game::outcome_kind::summon;
-		                                 });
-		if (!summons)
+		// Only a spell that summons is judged.
+		if (!spell_summons(spell))
 		{
 			return false;
 		}
@@ -327,6 +338,14 @@ namespace hb::server
 		if (map == nullptr)
 		{
 			note = std::format("skip - '{}' is not a loaded map", m_maps.label_of(map_id));
+			return nullptr;
+		}
+		if (map_room(map_id) <= 0)
+		{
+			// Every creature counts toward the map's limit (HB-0416); the release gate refuses this first, but the
+			// map can fill during the wind-up.
+			note = std::format("skip - '{}' holds its creature limit of {}", m_maps.label_of(map_id),
+			                   m_creatures.creature_limit_of(map_id));
 			return nullptr;
 		}
 		// Placed on a free tile near the summoner, never the aim tile (user, 2026-09-08): passable (not merely

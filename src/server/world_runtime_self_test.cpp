@@ -11418,6 +11418,8 @@ namespace hb::server
 		sim.m_roll.seed(roll_seed);
 		sim.m_clients.reserve(1);
 		const map_identity field{*map_id, std::string(field_map)};
+		// The map's own creature limit (HB-0416) is not what this test measures; its rule's cap is.
+		rig.creatures.self_test_define_map_limit(field.id, roomy_limit);
 		const auto rule_of = [&kinds, &town_weights, &field](int limit, int followers_min, int followers_max,
 		                                                    int distance)
 		{
@@ -11600,7 +11602,9 @@ namespace hb::server
 		sim.m_boot_spawn_window_end_seconds = window_end;
 		const std::uint32_t before_boot = sim.m_next_creature_guid;
 		const double boot_born = run_out_countdown(boot_at);
-		const std::vector<npc*> boot_group = placed_since(before_boot);
+		// Every map's real rule runs in the boot window too, so only this map's bodies are the group asked about.
+		std::vector<npc*> boot_group = placed_since(before_boot);
+		std::erase_if(boot_group, [&field](const npc* body) { return body->map_id != field.id; });
 		check(boot_born < window_end && boot_group.size() == static_cast<std::size_t>(one_follower + 1),
 		      "random spawns: inside the boot window a map with no player places a group");
 		check(std::all_of(boot_group.begin(), boot_group.end(), [window_end](const npc* body)

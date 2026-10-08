@@ -722,6 +722,17 @@ namespace hb::server
 			}
 		}
 
+		// 8c2. A map at its creature limit (HB-0416): every creature counts, so a summon is refused before the cost.
+		//      no_valid_target is the nearest existing code; the player sees the same walk-back as a boxed-in cast.
+		if (summon_map_full(session, *spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - map {} holds its creature limit of {}",
+			           session.entity.id(), spell->spell_name, m_maps.label_of(session.map_id),
+			           m_creatures.creature_limit_of(session.map_id));
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+
 		// 8d. No free tile for a summon (user, 2026-09-08): refused before the cost; summon_creature re-checks.
 		//     no_valid_target is the nearest existing code (a dedicated one is a wire change).
 		if (summon_placement_blocked(session, *spell))

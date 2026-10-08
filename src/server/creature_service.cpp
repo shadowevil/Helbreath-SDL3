@@ -18,6 +18,7 @@ namespace hb::server
 		m_templates.clear();
 		m_spawns.clear();
 		m_random_spawns.clear();
+		m_map_limits.clear();
 		m_report = load_report{};
 
 		const hb::shared::db::row_set creatures_rows = m_report.read(world, "creatures", {}, {});
@@ -111,9 +112,11 @@ namespace hb::server
 		}
 
 		load_random_spawns(world, known_map_ids);
+		load_map_limits(world, known_map_ids);
 
-		log::info("creatures: loaded {} template(s), {} active spawn(s), {} map(s) with random spawns",
-		          m_templates.size(), m_spawns.size(), m_random_spawns.size());
+		log::info("creatures: loaded {} template(s), {} active spawn(s), {} map(s) with random spawns, {} map "
+		          "creature limit(s)",
+		          m_templates.size(), m_spawns.size(), m_random_spawns.size(), m_map_limits.size());
 		return true;
 	}
 
@@ -174,6 +177,31 @@ namespace hb::server
 		          [](const random_spawn_rule& left, const random_spawn_rule& right) { return left.map_id < right.map_id; });
 	}
 
+	void creature_service::load_map_limits(hb::shared::db::database& world,
+	                                       const std::unordered_set<std::int64_t>& known_map_ids)
+	{
+		const hb::shared::db::row_set limit_rows = m_report.read(world, "map_creature_limits", {}, {});
+		const named_columns limit_columns(limit_rows);
+		for (const hb::shared::db::row_set::row_view row : limit_rows)
+		{
+			const std::int64_t map_id = limit_columns.integer(row, "map_id");
+			const int limit = static_cast<int>(limit_columns.integer(row, "creature_limit"));
+			// The schema's key and check hold both; the guards only keep a bypassed row from banning a whole map.
+			if (!known_map_ids.contains(map_id) || limit < 1)
+			{
+				m_report.fault("map creature limit: map {} unknown or limit {} below 1 (skipped)", map_id, limit);
+				continue;
+			}
+			m_map_limits[map_id] = limit;
+		}
+	}
+
+	int creature_service::creature_limit_of(std::int64_t map_id) const
+	{
+		const auto found = m_map_limits.find(map_id);
+		return found != m_map_limits.end() ? found->second : default_map_creature_limit;
+	}
+
 	const creature_template* creature_service::template_of(int creature_id) const
 	{
 		const auto found = m_templates.find(creature_id);
@@ -185,6 +213,11 @@ namespace hb::server
 	{
 		std::erase_if(m_random_spawns, [&rule](const random_spawn_rule& held) { return held.map_id == rule.map_id; });
 		m_random_spawns.push_back(std::move(rule));
+	}
+
+	void creature_service::self_test_define_map_limit(std::int64_t map_id, int limit)
+	{
+		m_map_limits[map_id] = limit;
 	}
 #endif
 

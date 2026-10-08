@@ -268,6 +268,17 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// A map's creature ceiling (HB-0416): every non-player creature on the map counts toward it - fixed,
+				// random, followers, summons, scripted - and a spawn that would pass it is refused. No row, the server's
+				// default ceiling.
+				table_builder t("map_creature_limits");
+				t.integer("map_id").key();
+				t.integer("creature_limit").check("creature_limit >= 1");
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
 				// A map's random spawns (HB-0391): a map with a row spawns from its members anywhere walkable, up to
 				// spawn_limit living at once, never closer than min_player_distance_tiles to a player. No row, none.
 				table_builder t("map_random_spawn_rules");
