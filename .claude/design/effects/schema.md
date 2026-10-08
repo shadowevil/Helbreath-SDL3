@@ -198,7 +198,7 @@ contract), `.claude/design/plans/spells.md` sect. 3 (the settled vocabulary: **e
 An effect record with a `puff_trail` block is drawn as a trail of puffs for any entity carrying a status whose
 `status_effects.display_id` names the record. That entity can be a creature, another player or the local player. A
 new aura is therefore an `effects.json` record plus a status row, with no code (user, 2026-10-08: "we might have a
-lot of those"). Each puff stays on the tile where it spawned, plays the record's frame window over its life and
+lot of those"). Each puff stays at the world position where it spawned, plays the record's frame window over its life and
 fades out. The emitter stops when its host loses the status, leaves view or dies.
 
 | key | value |
@@ -210,7 +210,11 @@ fades out. The emitter stops when its host loses the status, leaves view or dies
 | `alpha` | the peak alpha, 0..255 |
 | `tint` | optional `[r,g,b]`, overriding the record's tint |
 | `layer` | `"air"` (default, over bodies) or `"ground"` (a decal under them) |
+| `anchor` | `"centre"` (default) or `"feet"`: the puff's bottom edge sits at the host's foot point and it grows upward |
+| `anchor_to` | `"position"` (default: the host's interpolated world position at spawn, so a walking host lays a trail) or `"tile"` (the tile centre) |
+| `rise_px` / `rise_host_share` | upward drift over the puff's life, in px (0..512) and/or as a share of the host height (0..2); added together |
+| `scale_start` / `scale_end` | size multipliers at birth and end of life (0..8, default 1 / 1); rise and growth ease out `1-(1-t)^2` |
 
 Scaling is nearest-neighbour. Live puffs are capped at 512 and cleared on a map change. `poison_puffs` (in
-effects.hba) uses `poison_cloud_small` with a spawn gap of 600-1000 ms, 500/300/700 ms for fade in, hold and fade out,
-alpha 200 and tint [150,255,130].
+effects.hba) uses `poison_cloud_small`, anchor feet, scale 0.4 to 1.2, rise half the host height, a spawn gap of
+350-550 ms, 900/700/1400 ms for fade in, hold and fade out (3 s), alpha 200 and tint [150,255,130].

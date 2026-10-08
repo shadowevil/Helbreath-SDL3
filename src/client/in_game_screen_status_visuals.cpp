@@ -89,7 +89,8 @@ namespace hb::client
 
 	void in_game_screen::push_status_auras(const hb::shared::game::entity& subject, bool is_player,
 	                                       std::span<const hb::shared::net::active_status_entry> statuses,
-	                                       int band, std::uint8_t fade_alpha, std::vector<draw_item>& items)
+	                                       int band, std::uint8_t fade_alpha, double extra_seconds,
+	                                       std::vector<draw_item>& items)
 	{
 		for (const hb::shared::net::active_status_entry& live : statuses)
 		{
@@ -128,7 +129,7 @@ namespace hb::client
 				// leaves none; the puffs already left finish their own fade.
 				if (band != corpse_draw_band)
 				{
-					emit_status_puffs(subject, is_player, key, *art->puff);
+					emit_status_puffs(subject, is_player, key, *art->puff, extra_seconds);
 				}
 				continue;
 			}
@@ -188,7 +189,8 @@ namespace hb::client
 	//=============================================================================
 
 	void in_game_screen::emit_status_puffs(const hb::shared::game::entity& subject, bool is_player,
-	                                       std::string_view effect_id, const puff_trail_spec& spec)
+	                                       std::string_view effect_id, const puff_trail_spec& spec,
+	                                       double extra_seconds)
 	{
 		const double now = m_status_aura_seconds;
 		if (!m_puffs.due(subject.id(), effect_id, spec, now))
@@ -201,16 +203,23 @@ namespace hb::client
 		m_effects.window_of(id, frame_start, frame_count);
 		// The art's own widest frame is the yardstick: the cloud is scaled so that size becomes the host's.
 		const double reference = std::max(1.0, 2.0 * m_effects.sprite_radius(id));
+		const entity_hitmask::silhouette_box box = m_hitmask.silhouette_bounds(subject, is_player);
+		const int host_width = box.valid ? box.right - box.left : tile_pixels;
+		const int host_height = box.valid ? box.bottom - box.top : tile_pixels;
 		double fit = reference; // the cloud's edge in world px: native for `art`, the host's art bounds for `host`
 		if (spec.size == puff_trail_spec::size_mode::host)
 		{
-			const entity_hitmask::silhouette_box box = m_hitmask.silhouette_bounds(subject, is_player);
-			const int host_pixels = box.valid ? std::max(box.right - box.left, box.bottom - box.top) : tile_pixels;
-			fit = static_cast<double>(std::max(1, host_pixels));
+			fit = static_cast<double>(std::max(1, std::max(host_width, host_height)));
 		}
 		fit *= spec.size_scale;
-		// Left where the host stands right now (a sliding host's live foot point), the cloud resting on that ground.
-		const world_point foot = entity_render_center(subject, 0.0, tile_pixels);
+		// Left where the host is DRAWN right now - its interpolated foot point mid-glide, in world px - and kept
+		// fixed there, so a walking host lays a trail. `anchor_to: tile` snaps it to the tile's centre instead.
+		world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
+		if (spec.anchor_to == puff_trail_spec::anchor_to_mode::tile)
+		{
+			foot = world_point{subject.tile_x() * static_cast<double>(tile_pixels) + tile_pixels / 2.0,
+			                   subject.tile_y() * static_cast<double>(tile_pixels) + tile_pixels / 2.0};
+		}
 		puff_request request;
 		request.host_id = subject.id();
 		request.effect_id = effect_id;
@@ -218,8 +227,10 @@ namespace hb::client
 		request.tile_x = static_cast<int>(std::floor(foot.x / tile_pixels));
 		request.tile_y = static_cast<int>(std::floor(foot.y / tile_pixels));
 		request.world_x = foot.x;
-		request.world_y = foot.y - fit / 2.0;
+		request.world_y = foot.y;
 		request.scale = fit / reference;
+		request.reference = reference;
+		request.rise_total_px = spec.rise_px + spec.rise_host_share * static_cast<double>(host_height);
 		request.frame_start = frame_start;
 		request.frame_count = frame_count;
 		request.frame_ms = std::max(1.0, m_effects.frame_ms(id));
@@ -246,7 +257,17 @@ namespace hb::client
 		// The art plays through its window over the puff's life, like any looping effect.
 		const auto step = static_cast<std::int64_t>(age_ms / left.frame_ms);
 		const int frame = left.frame_start + static_cast<int>(step % static_cast<std::int64_t>(left.frame_count));
-		m_effects.draw_frame_scaled(target, m_camera, left.effect_id, frame, left.world_x, left.world_y, left.scale,
+		// Grown and lifted on the eased clock, from the spawn point: the box edge is the art's widest frame times the scale.
+		const double eased = left.spec.eased_at(age_ms);
+		const double scale = left.scale * (left.spec.scale_start + (left.spec.scale_end - left.spec.scale_start) * eased);
+		const double box_edge = left.reference * scale;
+		const double rise = left.rise_total_px * eased;
+		// feet: the cloud's bottom edge stays on the foot point (less the rise) as it grows up from there;
+		// centre: it rests on the ground at its base size and grows about its own middle
+		const double centre_y = left.spec.anchor == puff_trail_spec::anchor_mode::feet
+		                            ? left.world_y - rise - box_edge / 2.0
+		                            : left.world_y - left.reference * left.scale / 2.0 - rise;
+		m_effects.draw_frame_scaled(target, m_camera, left.effect_id, frame, left.world_x, centre_y, scale,
 		                            m_effects.default_blend(left.effect_id), left.spec.tint, alpha);
 	}
 

@@ -1250,7 +1250,7 @@ namespace hb::client
 		// overhead over it. `fade_alpha` scales every ring and spark (spells.md 4.79), not the light.
 		void push_status_auras(const hb::shared::game::entity& subject, bool is_player,
 		                       std::span<const hb::shared::net::active_status_entry> statuses, int band,
-		                       std::uint8_t fade_alpha, std::vector<draw_item>& items);
+		                       std::uint8_t fade_alpha, double extra_seconds, std::vector<draw_item>& items);
 		// The aura's art, resolved once and memoized. nullptr when effects.json does not know the id - which
 		// is the same "show nothing rather than guess" answer an unresolved content id gets everywhere else.
 		[[nodiscard]] const status_aura_art* aura_art_of(const std::string& display_id,
@@ -1258,8 +1258,9 @@ namespace hb::client
 		// ONE aura at its depth slot: the sheet's current global frame, at the entity's live foot point.
 		void draw_status_aura(renderer& target, const draw_item& item, double extra_seconds);
 		// A puff-trail display (HB-0409) on one host: spawns a puff on the host's current tile when one is due.
+		// `extra_seconds` is the frame's slide interpolation, so a puff leaves where the body is DRAWN.
 		void emit_status_puffs(const hb::shared::game::entity& subject, bool is_player, std::string_view effect_id,
-		                       const puff_trail_spec& spec);
+		                       const puff_trail_spec& spec, double extra_seconds);
 		// One live puff at its depth slot: the art scaled to its size, faded by its own age.
 		void draw_status_puff(renderer& target, const draw_item& item, double extra_seconds);
 		// One effect layer's per-pixel lights (effect_player or spell_player): each lit sprite's lightmap at `tier`,

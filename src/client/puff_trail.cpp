@@ -34,6 +34,13 @@ namespace hb::client
 		return static_cast<std::uint8_t>(std::lround(level * static_cast<double>(alpha)));
 	}
 
+	double puff_trail_spec::eased_at(double age_ms) const
+	{
+		const double life = std::max(min_phase_ms, life_ms());
+		const double t = std::clamp(age_ms / life, 0.0, 1.0);
+		return 1.0 - (1.0 - t) * (1.0 - t);
+	}
+
 	void puff_trail_field::begin_frame()
 	{
 		for (emitter& one : m_emitters)
@@ -104,6 +111,8 @@ namespace hb::client
 		made.world_x = request.world_x;
 		made.world_y = request.world_y;
 		made.scale = request.scale;
+		made.reference = request.reference;
+		made.rise_total_px = request.rise_total_px;
 		made.frame_start = request.frame_start;
 		made.frame_count = request.frame_count;
 		made.frame_ms = request.frame_ms;

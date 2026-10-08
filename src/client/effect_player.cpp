@@ -51,6 +51,39 @@ namespace hb::client
 			}
 		}
 		number("size_scale", spec.size_scale);
+		number("rise_px", spec.rise_px);
+		number("rise_host_share", spec.rise_host_share);
+		number("scale_start", spec.scale_start);
+		number("scale_end", spec.scale_end);
+		if (const auto found = block.find("anchor"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "feet")
+			{
+				spec.anchor = puff_trail_spec::anchor_mode::feet;
+			}
+			else if (mode != "centre")
+			{
+				log::warning("effect '{}' puff_trail anchor '{}' is not feet or centre - centre used", id, mode);
+			}
+		}
+		if (const auto found = block.find("anchor_to"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "tile")
+			{
+				spec.anchor_to = puff_trail_spec::anchor_to_mode::tile;
+			}
+			else if (mode != "position")
+			{
+				log::warning("effect '{}' puff_trail anchor_to '{}' is not position or tile - position used", id,
+				             mode);
+			}
+		}
+		spec.rise_px = std::clamp(spec.rise_px, 0.0, puff_trail_spec::max_rise_px);
+		spec.rise_host_share = std::clamp(spec.rise_host_share, 0.0, puff_trail_spec::max_rise_host_share);
+		spec.scale_start = std::clamp(spec.scale_start, 0.0, puff_trail_spec::max_size_scale);
+		spec.scale_end = std::clamp(spec.scale_end, 0.0, puff_trail_spec::max_size_scale);
 		number("fade_in_ms", spec.fade_in_ms);
 		number("hold_ms", spec.hold_ms);
 		number("fade_out_ms", spec.fade_out_ms);

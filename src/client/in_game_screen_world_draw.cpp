@@ -260,10 +260,10 @@ namespace hb::client
 				 static_cast<int>(corpse_alpha_of(remote.second.fade_elapsed))) /
 				static_cast<int>(entity_opaque_alpha));
 			push_status_auras(*remote.second.sim, !remote.second.is_creature, remote.second.statuses,
-			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, items);
+			                  remote.second.dead ? corpse_draw_band : live_draw_band, fade_alpha, extra_seconds, items);
 		}
 		push_status_auras(m_player, true, m_player_statuses, m_player_dead ? corpse_draw_band : live_draw_band,
-		                  status_body_alpha_of(m_player_status_veil_fade), items);
+		                  status_body_alpha_of(m_player_status_veil_fade), extra_seconds, items);
 		m_puffs.end_frame();
 		// Every puff left behind, by the tile it was left on - after its host has gone, too.
 		for (std::size_t p = 0; p < m_puffs.size(); ++p)

@@ -1,14 +1,14 @@
 {
   "id": "HB-0408",
   "summary": "HUD health bar turns green 'Poisoned' / orange 'Burning' while the status runs",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-08T10:22:38Z",
-  "updated": "2026-10-08T10:28:35Z",
+  "updated": "2026-10-08T11:01:14Z",
   "links": {
     "commits": [],
     "files": [],
