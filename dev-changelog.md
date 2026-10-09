@@ -3,6 +3,8 @@
 ### SQL
 
 **Added**
+- World data migration `0033_angel_pendants` (release 0.2.0-alpha) seeds the 30 angel pendants (items 31-60, display_ids 341-370, neck slot, `item_type` armor as a placeholder, neutral power, no effects yet) with `localization` names and descriptions (HB-0435).
+- DEV fixture `stage/server/db/dev/player_grant_angel_pendants.sql` empties a named character's bag and grants the 30 pendants.
 - World data migration `0032_berserk_aura_status` (release 0.2.0-alpha) adds visual-only status 20 `berserk_aura` (neutral gameplay columns, no `display_id`, mirrors 0024) for the Berserk creature modifier's glow (HB-0418).
 - World data migration `0031_middleland_population` (release 0.2.0-alpha) gives middleland its first random rule (cap 53: zombie, skeleton, orc_mage 50 each, cyclops, werewolf 25 each, members 131-135) and raises its seven thinnest fixed kinds by 10 (mountain_giant, werewolf, amphis, ettin, scorpion, demon, gargoyle; fixed 377 -> 447), so it sits at 50% of its 1000 ceiling; `default` stays the documented exception (51 fixed, no random rule).
 - World data migration `0030_map_creature_limits_curve_c` (release 0.2.0-alpha) states a ceiling for all 79 maps from walkable area (density curve C: 70 tiles per creature at 15k-40k walkable, 55-70 below, up to 130 above; floor 100, cap 1000) and brings each map into the 50-75% band: random caps raised to 50% (2ndmiddle, arefarm, aresden, elvfarm, elvine, icebound, maze, toh2, toh3) or cut to 75% (btfield, dglv2, huntzone1/3/4), inferniaa/inferniab/procella fixed spawners scaled 380/380/660 -> 137/140/524, and druncncity's 1999 level-18 random rule restored (cap 91, members 125-130).
@@ -143,6 +145,8 @@
 - Bridge command `path_bench {fixture?, repeats?}` with MCP tool `hb_path_bench` and CLI flow `hb_flow.py path-bench`; MCP tool `hb_inject` wrapping the `inject_message` bridge command, including a `raw {id, payload}` form that feeds any message id and hex bytes through the real network pump.
 - The pre-check keeps its regions in `chunk_regions` (32x32 chunks joined across borders): built once at map load, a teleport or footprint change relabels one chunk (path_bench: 0.03-0.07 ms Release, 0.5-0.8 ms Debug per change, every checkpoint equal to a whole flood); `hb_get_state.path.region_update_ms`.
 - Jump Point Search stops at a scanned-tile budget (8 tiles per node of the A* budget).
+- `entities.hba`: the six tutelary angels as their own art group, `sprites/pets/tutelary_angel<1-6>/00..05` - one sheet per pet action (default, attack, dash_attack, cast, hit, dying), 8 directions each at native 1999 frame counts - listed in a new `data/pets_registry.json` (pet_id 0-5, `draw_y_offset`); not drawn yet, the pet class is still to come.
+- `items.hba`: 30 angel pendant icons (6 pendants x 5 tiers) in `item_atlases/00` (ground) and `/01` (pack) at frame `358 + tier * 6 + item`, replacing 358-361 and appending 362-387; no equip frame; `data/items.json` gains display_ids 341-370 pointing at frames 358-387; pixels outside any frame cleared from both atlases.
 
 **Changed**
 - Clicks during a destination spell's wind-up are swallowed.

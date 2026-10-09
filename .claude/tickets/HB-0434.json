@@ -1,0 +1,18 @@
+{
+  "id": "HB-0434",
+  "summary": "Tutelary angels re-laid into the player 12-pose sheet format",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-09T18:08:34Z",
+  "updated": "2026-10-09T18:31:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Convert the six tutelary angel paks (working/angels/original, 6 animations each) into the player pose layout: 12 poses x 8 directions = 96 sheets per angel, pet frames duplicated to line up 1:1 with the body frames. Output to working/angels/hbsdl plus a new pet_animations.json.\n\n## Done (2026-10-09)\n\n576 sheets written (6 angels x 96) to working/angels/hbsdl plus hbsdl/pet_animations.json. Script: working/.claude-working/pm/pet_to_player_poses.py. Verified: every angel has 00..95, 12 poses x 8 directions, frame counts match the body poses, and every frame byte-matches its source frame with the same pivot (0 mismatches).\n\n## Revised (2026-10-09): one sheet per animation\n\nUser asked for 8 directions per animation in one file, like the character paks. Output is now 12 sheets per angel (00..11 = pose), one row per direction, frame = (direction - 1) * frames_per_direction + step (shared/game/animation.h). 72 sheets total; verified 0 pixel/pivot mismatches against the source frames.\n\n## Into entities.hba (2026-10-09)\n\n72 sheets added as sprites/entities/pets/tutelary_angel<1-6>/00..11 with their frame tables (reloaded from disk: 72/72 tables match). Registry data/entity_registry.json gains display_id 82-87 = tutelary_angel1..6 (no pets/ prefix, per user). Archive sha256 2512ccf0...4d61c74, 674 entries. Open: creature_renderer resolves art at sprites/entities/<internal_name>, so the names do not reach the pets/ art yet; creature actions read sheets 0-4 as stand/walk/attack/hit/dying, not the player pose order.\n\n## Art moved out of pets/ (2026-10-09)\n\nPer user: sheets now at sprites/entities/tutelary_angel<1-6>/00..11, matching the registry names (reloaded: 72 entries, none left under pets/). sha256 035efb07...ce748972. The player-pose order is intentional (user: new authoring matches the player animations; the creature layout was the legacy one).\n\n## Reworked into sprites/pets/ (2026-10-09)\n\nPer user: pets are their own kind. 12-pose sheets and entity_registry ids 82-87 removed (registry back to 82, ids 0-81 unchanged). 36 sheets at sprites/pets/tutelary_angel<1-6>/00..05 = default(idle 4), attack(8), dash_attack(attack_move 8), cast(magic 16), hit(damage 4), dying(8); frame = (dir-1)*fpd + step. data/pets_registry.json: pet_id 0-5, internal_name, draw_y_offset. Verified from disk: 639 entries, 36/36 frame tables match, 2304/2304 frames pixel- and pivot-exact. sha256 43d515ed...fae0ba5ad. Generator: working/.claude-working/pm/pet_action_sheets.py. Next (not started, user: no code yet): pet class + wire id contract.\n"
+}

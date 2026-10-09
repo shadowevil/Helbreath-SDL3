@@ -1,0 +1,20 @@
+{
+  "id": "HB-0435",
+  "summary": "Angel pendant items: 6 pendants x 5 tiers, neck slot",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-09T19:25:02Z",
+  "updated": "2026-10-09T19:39:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0434"
+    ]
+  },
+  "body": "Author the angel pendant items: 6 items x 5 tiers = 30 rows.\n\n| item (atlas column) | stat attuned | description |\n|---|---|---|\n| Pendant of Geburiel | Strength | A heavy, unyielding iron disc engraved with a square sigil. It radiates a warm, pulsing weight, making the wearer's muscles feel dense and tireless. |\n| Phylactery of Agiliel | Dexterity | A slender silver locket containing a feather that never settles. It shifts gravity slightly around the wearer's hands, making reflexes blindingly fast. |\n| Kamea of Raziel | Magic | A flawless obsidian prism etched with shifting, luminescent glyphs. It hums with cosmic resonance, granting deeper insight into the fabric of raw ether. |\n| Icon of Jophiel | Intelligence | A golden cameo featuring a blindfolded face of absolute peace. Wearing it clears all mental fog, allowing the mind to calculate complex patterns instantly. |\n| Talisman of Raphael | Vitality | A teardrop amulet of polished amber with a preserved green leaf frozen inside. It continuously channels a soothing life force, accelerating cellular mending. |\n| Amulet of Ruhiel | Spirit | A translucent moonstone pendant that shimmers with an internal, aurora-like mist. It stabilizes the wearer's inner essence, amplifying willpower and psychic fortitude. |\n\n- Names: tier 0 is the bare name; tiers 1-4 append ` - Tier N` (e.g. `Icon of Jophiel - Tier 3`). Names and descriptions are server-authored content, delivered by cache, never lang.json.\n- Slot: neck. One pet out at a time.\n- Art (already in stage `items.hba`): atlas frame = `358 + tier * 6 + item` (item = table row 0-5) for ground (`item_atlases/00`) and pack (`item_atlases/01`). No equip frame (`no_frame`): the pendant is non-visual on the doll.\n- Stat attunement uses `stat_code` (strength 1, vitality 2, dexterity 3, intelligence 4, magic 5, spirit 6).\n- Per-tier power: PLACEHOLDER. Each tier gives a boost specific to the item once equipped; amounts not decided - leave columns at a neutral default.\n- Each item carries an item effect that summons its pet (see the pet entity ticket).\n- New coded values (item type / effect codes) go to the wiki per the DB magic values rule.\n\n## Done (2026-10-09)\n\nUser confirmed in game: all 30 show in the bag and equip on the neck. Migration 0033 applied on DEV; grant run on ShadowEvil (bag = items 31-60).\n"
+}
