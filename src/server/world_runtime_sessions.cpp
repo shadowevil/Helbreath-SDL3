@@ -460,7 +460,7 @@ namespace hb::server
 				{
 					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
 					save_player(*client);    // persist the final position before the session is gone
-					announce_leave(*client); // tell nearby clients this entity is gone
+					announce_leave(*client, hb::shared::game::entity_vanish_reason::removed); // tell nearby clients this entity is gone
 					if (client->pet.object_id != 0)
 					{
 						despawn_pet(*client); // the pet logs out with its owner

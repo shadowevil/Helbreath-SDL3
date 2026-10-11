@@ -1,0 +1,20 @@
+{
+  "id": "HB-0446",
+  "summary": "Pet summon-in and summon-out sounds",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T03:51:05Z",
+  "updated": "2026-10-11T04:27:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0437"
+    ]
+  },
+  "body": "User request 2026-10-10: pets play only the generic equip sound. Add a summon-in sound when the pet appears (spawn) and a summon-out sound when it vanishes (unequip/despawn), heard positionally by everyone who sees the pet. Candidates in the sound archive: angel.ogg and angelic_pendant.ogg (no use found in the 1999 source). Sound ids belong in data (pets_registry.json or the pet_summon_flash effect record), not code. Mapping of the two files to in/out: pending user choice.\n\nUser decision 2026-10-10: new sounds replace angel.ogg and angelic_pendant.ogg (retire both), in a new pets/ folder in the sound archive. Source files: working/recreation/angels/sounds/ - angel_summoned.mp3 (tier 0), angel_summoned_tier_1..4 (.mp3, tier 3 is .ogg) = summon-in per tier; angelic_pendant_unequip.ogg = summon-out. Convert to the archive's sound format (ogg) as needed.\n\nUser 2026-10-10: the angel sounds play only for the equipping player (summoner = local player); observers see the flash, hear nothing. Contract approved: entity_vanished +u8 entity_vanish_reason {left_view 0, removed 1}; pet tail +u8 pet_arrival {already_present 0, summoned 1}.\n\n2026-10-10: user confirmed the sounds in game - done (swap plays unsummon + summon; accepted as is).\n"
+}

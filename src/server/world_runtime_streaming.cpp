@@ -512,7 +512,7 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::announce_leave(const client_session& leaver)
+	void world_runtime::announce_leave(const client_session& leaver, hb::shared::game::entity_vanish_reason pet_reason)
 	{
 		const std::uint32_t leaver_id = leaver.entity.id();
 		// A leaver is gone, not concealed: the set only ever holds live concealed entities (hygiene).
@@ -525,7 +525,7 @@ namespace hb::server
 			}
 			if (leaver.pet.object_id != 0)
 			{
-				hide_pet(other, leaver.pet.object_id); // the pet leaves with its owner
+				hide_pet(other, leaver.pet.object_id, pet_reason); // the pet leaves with its owner
 			}
 			if (!known_contains(other.known_ids, leaver_id))
 			{
@@ -584,6 +584,7 @@ namespace hb::server
 
 	void world_runtime::settle_pets()
 	{
+		namespace game = hb::shared::game;
 		for (client_session& owner : m_clients)
 		{
 			if (!owner.pet_stale)
@@ -591,6 +592,9 @@ namespace hb::server
 				continue;
 			}
 			owner.pet_stale = false;
+			const game::pet_arrival arrival = owner.pet_summoned ? game::pet_arrival::summoned
+			                                                     : game::pet_arrival::already_present;
+			owner.pet_summoned = false;
 			const pet_out wanted = wanted_pet(owner);
 			const bool out = owner.pet.object_id != 0;
 			if (out && wanted.pet_id == owner.pet.pet_id && wanted.tier == owner.pet.tier)
@@ -603,12 +607,12 @@ namespace hb::server
 			}
 			if (wanted.pet_id != hb::shared::net::no_pet_id)
 			{
-				spawn_pet(owner, wanted);
+				spawn_pet(owner, wanted, arrival);
 			}
 		}
 	}
 
-	void world_runtime::spawn_pet(client_session& owner, const pet_out& wanted)
+	void world_runtime::spawn_pet(client_session& owner, const pet_out& wanted, hb::shared::game::pet_arrival arrival)
 	{
 		owner.pet = wanted;
 		owner.pet.object_id = m_next_object_id++;
@@ -618,7 +622,7 @@ namespace hb::server
 		{
 			if (observer.entered && (&observer == &owner || known_contains(observer.known_ids, owner_id)))
 			{
-				show_pet(observer, owner);
+				show_pet(observer, owner, arrival);
 			}
 		}
 	}
@@ -630,14 +634,15 @@ namespace hb::server
 		{
 			if (observer.entered)
 			{
-				hide_pet(observer, owner.pet.object_id);
+				hide_pet(observer, owner.pet.object_id, hb::shared::game::entity_vanish_reason::removed);
 			}
 		}
 		owner.pet = {};
 		--m_pets_out;
 	}
 
-	void world_runtime::show_pet(client_session& observer, const client_session& owner)
+	void world_runtime::show_pet(client_session& observer, const client_session& owner,
+	                             hb::shared::game::pet_arrival arrival)
 	{
 		hb::shared::net::entity_appeared message;
 		message.kind = hb::shared::net::entity_kind::pet;
@@ -649,11 +654,13 @@ namespace hb::server
 		message.summoner_id = owner.entity.id();
 		message.pet_id = owner.pet.pet_id;
 		message.pet_tier = owner.pet.tier;
+		message.pet_arrival = static_cast<std::uint8_t>(arrival);
 		observer.conn.queue_message(message.serialize());
 		observer.known_ids.push_back(owner.pet.object_id);
 	}
 
-	void world_runtime::hide_pet(client_session& observer, std::uint32_t pet_object_id)
+	void world_runtime::hide_pet(client_session& observer, std::uint32_t pet_object_id,
+	                             hb::shared::game::entity_vanish_reason reason)
 	{
 		if (!known_contains(observer.known_ids, pet_object_id))
 		{
@@ -661,6 +668,7 @@ namespace hb::server
 		}
 		hb::shared::net::entity_vanished message;
 		message.object_id = pet_object_id;
+		message.reason = static_cast<std::uint8_t>(reason);
 		observer.conn.queue_message(message.serialize());
 		std::erase(observer.known_ids, pet_object_id);
 	}
@@ -680,7 +688,7 @@ namespace hb::server
 		}
 		else if (!owner_known && pet_known)
 		{
-			hide_pet(observer, owner->pet.object_id);
+			hide_pet(observer, owner->pet.object_id, hb::shared::game::entity_vanish_reason::left_view);
 		}
 	}
 

@@ -76,6 +76,7 @@ namespace hb::server
 			// Retire it: vanish for every observer, drop the persisted row, erase; the spawn slot frees.
 			hb::shared::net::entity_vanished message;
 			message.object_id = id;
+			message.reason = static_cast<std::uint8_t>(hb::shared::game::entity_vanish_reason::removed);
 			const hb::shared::net::message serialized = message.serialize();
 			for (client_session& observer : m_clients)
 			{

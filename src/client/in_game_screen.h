@@ -733,6 +733,9 @@ namespace hb::client
 		static constexpr double pet_offset_x = 20.0;
 		static constexpr double pet_offset_y = -20.0;
 		static constexpr double pet_offset_west_x = -30.0;
+		static constexpr double pet_follow_rate = 6.0; // per second: ~95% of the way in half a second, a floaty follow
+		static constexpr double pet_snap_tiles = 4.0; // a jump this far is a teleport or a map change: snap, never glide
+		static constexpr double pet_snap_distance = pet_snap_tiles * tile_pixels;
 		static constexpr double pet_bob_pixels = 1.5;
 		static constexpr double pet_bob_speed = 2.2; // radians per second
 		// The ring centres on the angel's frame: its middle across, 55% of the way down.
@@ -1357,6 +1360,10 @@ namespace hb::client
 		// Resolve every pet for the frame and push its two parts: the back ring before its owner, the rest after.
 		void push_pet_draws(double extra_seconds, std::vector<draw_item>& items);
 		[[nodiscard]] bool place_pet(pet& subject, double extra_seconds, pet_draw& out);
+		// a vanished pet: the owner hears its unsummon when the server removed it (HB-0446)
+		void on_pet_vanished(std::uint32_t object_id, std::uint8_t reason);
+		[[nodiscard]] world_point pet_target_anchor(const pet& subject, const hb::shared::game::entity& owner,
+		                                            double extra_seconds) const;
 		void draw_pet_part(renderer& target, const draw_item& item);
 		// One part (back ring, or angel + glow + front ring) shifted `shift_x` view px, at `alpha` (0..1).
 		void draw_pet_layers(renderer& target, const pet_draw& placed, bool front, int shift_x, double alpha);

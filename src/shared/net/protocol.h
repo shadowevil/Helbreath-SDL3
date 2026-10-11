@@ -1616,6 +1616,8 @@ namespace hb::shared::net
 		// APPENDED after summoner_id (HB-0436): the pets_registry pet id (no_pet_id = not a pet) and its tier (0-4).
 		std::uint8_t pet_id = no_pet_id;
 		std::uint8_t pet_tier = 0;
+		// APPENDED after pet_tier (HB-0446): hb::shared::game::pet_arrival; already_present (0) for a non-pet.
+		std::uint8_t pet_arrival = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
@@ -1685,12 +1687,14 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<entity_moved> deserialize(const message& received);
 	};
 
-	// A known entity left the client's interest area (moved away, or disconnected). The client drops it.
+	// A known entity left the client's interest area (moved away, or disconnected). The client drops it. 5 bytes:
+	// u32 object_id, u8 reason (HB-0446).
 	struct entity_vanished
 	{
 		static constexpr message_id id = message_id::entity_vanished;
 
 		std::uint32_t object_id = 0;
+		std::uint8_t reason = 0; // hb::shared::game::entity_vanish_reason: 0 left the view, 1 removed from the world
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_vanished> deserialize(const message& received);

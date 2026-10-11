@@ -1,4 +1,4 @@
-#include "in_game_screen.h"
+﻿#include "in_game_screen.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "content_cache.h"
@@ -455,7 +455,7 @@ namespace hb::client
 					if (const auto vanished = hb::shared::net::entity_vanished::deserialize(incoming))
 					{
 						// a pet leaves with nothing to fade; the lookup below then finds no remote and only journals it
-						m_pets.erase(vanished->object_id);
+						on_pet_vanished(vanished->object_id, vanished->reason);
 						const auto found = m_remote_entities.find(vanished->object_id);
 						if (found != m_remote_entities.end() && found->second.dead &&
 						    found->second.fade_elapsed < 0.0)

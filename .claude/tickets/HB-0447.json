@@ -1,0 +1,18 @@
+{
+  "id": "HB-0447",
+  "summary": "Spell target can be clicked before the cast wind-up finishes",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T04:27:00Z",
+  "updated": "2026-10-11T04:27:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User report 2026-10-10: when casting, the player can click the target tile before the cast wind-up finishes (pre-click), instead of having to wait until the cast is ready. Expected: target clicks during the wind-up are not accepted; targeting opens only once the cast is ready. Check whether the server also accepts an early cast target (authoritative gate) or only the client.\n"
+}

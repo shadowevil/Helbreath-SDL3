@@ -1250,23 +1250,29 @@ namespace hb::server
 			}
 			return found;
 		};
-		const auto vanished = [](client_session& session, std::size_t mark, std::uint32_t id)
+		const auto vanished = [](client_session& session, std::size_t mark, std::uint32_t id,
+		                         game::entity_vanish_reason reason)
 		{
 			for (const net::message& sent : self_test_queued_messages(session, mark))
 			{
 				const std::optional<net::entity_vanished> gone = net::entity_vanished::deserialize(sent);
 				if (gone.has_value() && gone->object_id == id)
 				{
-					return true;
+					return gone->reason == static_cast<std::uint8_t>(reason);
 				}
 			}
 			return false;
 		};
+		constexpr std::uint8_t summoned = static_cast<std::uint8_t>(game::pet_arrival::summoned);
+		constexpr std::uint8_t already_present = static_cast<std::uint8_t>(game::pet_arrival::already_present);
+		constexpr game::entity_vanish_reason removed = game::entity_vanish_reason::removed;
+		constexpr game::entity_vanish_reason left_view = game::entity_vanish_reason::left_view;
 
 		// SUMMONED: the worn pendant brings its pet out, to its owner and to whoever sees the owner.
 		std::size_t owner_mark = owner.conn.queued_bytes().size();
 		std::size_t watcher_mark = watcher.conn.queued_bytes().size();
 		owner.pet_stale = true;
+		owner.pet_summoned = true; // as equip_item sets it
 		sim.settle_pets();
 		const std::uint32_t pet_object = owner.pet.object_id;
 		const std::optional<net::entity_appeared> seen = pet_shown(watcher, watcher_mark);
@@ -1275,6 +1281,8 @@ namespace hb::server
 		          seen->creature_id == 0 && seen->name.empty() && seen->x == owner.entity.tile_x() &&
 		          seen->y == owner.entity.tile_y() && pet_shown(owner, owner_mark).has_value(),
 		      "pets: a worn summon_pet pendant shows its pet to the owner and the watcher, on the owner's tile");
+		check(seen.has_value() && seen->pet_arrival == summoned && !owner.pet_summoned,
+		      "pets: the pet an equip brings out arrives as summoned, once");
 		check(sim.find_session(pet_object) == nullptr && sim.find_npc(pet_object) == nullptr,
 		      "pets: a pet is neither a player nor a creature, so nothing can target it");
 
@@ -1283,9 +1291,9 @@ namespace hb::server
 		watcher_mark = watcher.conn.queued_bytes().size();
 		unequip_item(owner, owner.inventory.back(), unequip_cause::requested);
 		sim.settle_pets();
-		check(owner.pet.object_id == 0 && sim.m_pets_out == 0 && vanished(owner, owner_mark, pet_object) &&
-		          vanished(watcher, watcher_mark, pet_object),
-		      "pets: taking the pendant off vanishes the pet for everyone");
+		check(owner.pet.object_id == 0 && sim.m_pets_out == 0 && vanished(owner, owner_mark, pet_object, removed) &&
+		          vanished(watcher, watcher_mark, pet_object, removed),
+		      "pets: taking the pendant off vanishes the pet for everyone, as removed");
 
 		// DEATH and REVIVE: gone with the corpse, back once alive.
 		owner.inventory.back().location = location_equipped;
@@ -1296,25 +1304,53 @@ namespace hb::server
 		owner.dead = true;
 		owner.pet_stale = true;
 		sim.settle_pets();
-		const bool gone_dead = owner.pet.object_id == 0 && vanished(watcher, watcher_mark, second_pet);
+		const bool gone_dead = owner.pet.object_id == 0 && vanished(watcher, watcher_mark, second_pet, removed);
 		watcher_mark = watcher.conn.queued_bytes().size();
 		owner.dead = false;
 		owner.pet_stale = true;
 		sim.settle_pets();
-		check(gone_dead && owner.pet.object_id != 0 && pet_shown(watcher, watcher_mark).has_value(),
-		      "pets: the pet vanishes with its owner's death and returns with the revive");
+		const std::optional<net::entity_appeared> revived = pet_shown(watcher, watcher_mark);
+		check(gone_dead && owner.pet.object_id != 0 && revived.has_value() && revived->pet_arrival == already_present,
+		      "pets: the pet vanishes (removed) with its owner's death and returns, already present, with the revive");
+
+		// INTEREST AREA: the owner leaving the watcher's view takes the pet as left_view; coming back, already present.
+		const std::uint32_t third_pet = owner.pet.object_id;
+		watcher_mark = watcher.conn.queued_bytes().size();
+		std::erase(watcher.known_ids, owner_id);
+		sim.reconcile_pet_view(watcher, owner_id);
+		const bool left = vanished(watcher, watcher_mark, third_pet, left_view);
+		watcher_mark = watcher.conn.queued_bytes().size();
+		watcher.known_ids.push_back(owner_id);
+		sim.reconcile_pet_view(watcher, owner_id);
+		const std::optional<net::entity_appeared> back = pet_shown(watcher, watcher_mark);
+		check(left && back.has_value() && back->pet_arrival == already_present,
+		      "pets: a pet leaving view vanishes as left_view and re-enters already present, never summoned");
 
 		// ON THE WIRE: the two appended bytes round-trip, and a non-pet carries no_pet_id.
 		net::entity_appeared appeared;
 		appeared.kind = net::entity_kind::pet;
 		appeared.pet_id = pet_id;
 		appeared.pet_tier = pet_tier;
+		appeared.pet_arrival = summoned;
 		const std::optional<net::entity_appeared> read = net::entity_appeared::deserialize(appeared.serialize());
 		const std::optional<net::entity_appeared> plain =
 			net::entity_appeared::deserialize(net::entity_appeared{}.serialize());
 		check(read.has_value() && read->kind == net::entity_kind::pet && read->pet_id == pet_id &&
 		          read->pet_tier == pet_tier && plain.has_value() && plain->pet_id == net::no_pet_id,
 		      "pets: entity_appeared carries pet_id and pet_tier; a non-pet carries no_pet_id");
+		check(read.has_value() && read->pet_arrival == summoned && plain.has_value() &&
+		          plain->pet_arrival == already_present,
+		      "pets: entity_appeared carries pet_arrival; a non-pet is already_present");
+		net::entity_vanished gone;
+		gone.object_id = pet_object;
+		gone.reason = static_cast<std::uint8_t>(removed);
+		const net::message gone_message = gone.serialize();
+		const std::optional<net::entity_vanished> gone_read = net::entity_vanished::deserialize(gone_message);
+		constexpr std::size_t vanished_payload_bytes = 5; // u32 object_id + u8 reason
+		check(gone_read.has_value() && gone_read->object_id == pet_object &&
+		          gone_read->reason == static_cast<std::uint8_t>(removed) &&
+		          gone_message.payload.size() == net::message_id_size + vanished_payload_bytes,
+		      "pets: entity_vanished carries its reason in a 5-byte payload");
 		return check.ok();
 	}
 

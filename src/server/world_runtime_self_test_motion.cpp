@@ -259,7 +259,7 @@ namespace hb::server
 		sim.self_test_place(mover, centre.x - mover_offset + 1, centre.y);
 		sim.broadcast_move(mover);
 		const bool held_until_send = self_test_queued_messages(observer, mark).empty();
-		sim.announce_leave(mover);
+		sim.announce_leave(mover, hb::shared::game::entity_vanish_reason::left_view);
 		sent = self_test_queued_messages(observer, mark);
 		check(held_until_send && sent.size() == 2 &&
 		          net::peek_message_id(sent[0]) == net::message_id::entity_motion_bundle &&

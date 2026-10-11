@@ -35,6 +35,21 @@ namespace hb::shared::game
 		combatant = 1, // opted into PvP
 	};
 
+	// WHY A KNOWN ENTITY WENT AWAY (entity_vanished.reason, HB-0446): `removed` lets the client play a departure
+	// (a pet's unsummon sound); `left_view` drops it silently.
+	enum class entity_vanish_reason : std::uint8_t
+	{
+		left_view = 0, // it still exists; it left this observer's interest area (walked off, map change)
+		removed = 1,   // it is gone from the world (a pet unsummoned or logged out with its owner, a creature deleted)
+	};
+
+	// HOW A PET CAME INTO VIEW (entity_appeared.pet_arrival, HB-0446): `summoned` lets the client play the summon.
+	enum class pet_arrival : std::uint8_t
+	{
+		already_present = 0, // it was already out: interest-area entry, map arrival, relog, revive; every non-pet
+		summoned = 1,        // brought out this moment by an equip or a pendant swap that changed the pet or tier
+	};
+
 	// Generic, KIND-AGNOSTIC base for every world entity (identity, tile, facing, the action state machine), shared
 	// by client and server. Nothing ticks itself: every host must call advance(), or every action gate stays shut.
 	class entity

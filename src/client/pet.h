@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "camera.h"            // world_point
 #include "renderer.h"          // color
 #include "sprite_collection.h"
 
@@ -91,7 +92,8 @@ namespace hb::client
 	class pet
 	{
 	public:
-		pet(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier);
+		// summoned: brought out this moment (the flash plays); otherwise it was already out and appears quietly
+		pet(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier, bool summoned);
 
 		[[nodiscard]] std::uint32_t owner_id() const { return m_owner_id; }
 		[[nodiscard]] std::uint8_t pet_id() const { return m_pet_id; }
@@ -100,8 +102,8 @@ namespace hb::client
 		[[nodiscard]] std::uint8_t facing() const { return m_facing; }
 
 		// A re-sent appearance (a pendant swap re-announces the same pet object): owner, angel and tier are replaced,
-		// and a changed angel or tier re-plays the summon flash. The art and colour follow the pet id every frame.
-		void restate(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier);
+		// and a summoned one re-plays the summon flash. The art and colour follow the pet id every frame.
+		void restate(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier, bool summoned);
 
 		// Follows the owner: a different action restarts at its first step, the facing always tracks.
 		void follow(pet_action wanted, std::uint8_t facing);
@@ -109,6 +111,12 @@ namespace hb::client
 
 		// The step within the current action's cycle and the sheet frame it draws.
 		[[nodiscard]] std::size_t frame_index(std::size_t frames_per_direction) const;
+
+		// The pet's own anchor eases toward the owner's (exponential, so frame-rate independent); the first
+		// placement, a re-summon or a jump past snap_distance lands at once instead of gliding across the map.
+		void ease_toward(const world_point& target, double step_seconds, double rate, double snap_distance);
+		// Where the anchor would be `extra_seconds` past the last step, without committing it (render sub-steps).
+		[[nodiscard]] world_point anchor_at(const world_point& target, double extra_seconds, double rate) const;
 
 		// Seconds since the summon flash began (< 0 = none playing).
 		[[nodiscard]] double flash_elapsed() const { return m_flash_elapsed; }
@@ -125,7 +133,9 @@ namespace hb::client
 		pet_action m_action = pet_action::idle;
 		std::uint8_t m_facing = 0;
 		double m_action_elapsed = 0.0;
-		double m_flash_elapsed = 0.0; // a new pet starts under its flash
+		double m_flash_elapsed = flash_off; // a summoned pet starts under its flash (the constructor)
+		world_point m_anchor;
+		bool m_anchored = false; // false until first placed, and again after a re-summon: the next placement snaps
 		std::vector<pet_spark> m_sparks;
 	};
 
@@ -139,6 +149,10 @@ namespace hb::client
 		// The pet's six action sheets, or nullptr when the registry or the art is missing.
 		[[nodiscard]] sprite_collection* sheets_of(std::uint8_t pet_id, renderer& target,
 		                                           const asset_archives& archives);
+		// The registry's sound ids (sounds.json): the summon for a tier (the last authored one past the list),
+		// and the unsummon; empty = none authored.
+		[[nodiscard]] std::string_view summon_sound(std::uint8_t tier) const;
+		[[nodiscard]] std::string_view unsummon_sound() const { return m_unsummon_sound; }
 
 	private:
 		static constexpr std::string_view registry_path = "data/pets_registry.json";
@@ -148,6 +162,8 @@ namespace hb::client
 
 		bool m_registry_read = false;
 		std::unordered_map<std::uint8_t, pet_entry> m_entries;
+		std::vector<std::string> m_summon_sounds; // by tier
+		std::string m_unsummon_sound;
 		// nullptr = tried and missing, so a broken pet warns once
 		std::unordered_map<std::uint8_t, std::unique_ptr<sprite_collection>> m_sheets;
 	};

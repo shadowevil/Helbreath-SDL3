@@ -644,6 +644,9 @@ namespace hb::server
 			// worn and whether the owner lives; set by equip, the unequip funnel, entry, death and revive.
 			pet_out pet;
 			bool pet_stale = false;
+			// Set with pet_stale by an equip or unequip (HB-0446): a pet settle_pets brings out then arrives as
+			// summoned (the client plays the summon); every other arrival is already_present.
+			bool pet_summoned = false;
 
 			// A pending resurrection offer (spells.md 4.50 item 8) on the DEAD player: 1999's shape plus an expiry
 			// and a caster. A newer offer replaces it, so no cast locks a corpse; a reply with no offer is dropped.
@@ -1235,12 +1238,15 @@ namespace hb::server
 		[[nodiscard]] pet_out wanted_pet(const client_session& owner) const;
 		// Reconciles every pet_stale session's pet; on the 2 ms poll, so an equip shows its pet without a tick wait.
 		void settle_pets();
-		void spawn_pet(client_session& owner, const pet_out& wanted);
+		void spawn_pet(client_session& owner, const pet_out& wanted, hb::shared::game::pet_arrival arrival);
+		// The pet is gone from the world: every observer that knew it is told `removed`.
 		void despawn_pet(client_session& owner);
 		// The observer is shown the owner's pet (entity_appeared, kind pet) and now knows it.
-		void show_pet(client_session& observer, const client_session& owner);
-		// The observer, if it knows this pet, is told it vanished.
-		static void hide_pet(client_session& observer, std::uint32_t pet_object_id);
+		void show_pet(client_session& observer, const client_session& owner,
+		              hb::shared::game::pet_arrival arrival = hb::shared::game::pet_arrival::already_present);
+		// The observer, if it knows this pet, is told it vanished, and why.
+		static void hide_pet(client_session& observer, std::uint32_t pet_object_id,
+		                     hb::shared::game::entity_vanish_reason reason);
 		// After the observer's view of a player changed: its pet follows (shown if the player is known, else hidden).
 		void reconcile_pet_view(client_session& observer, std::uint32_t owner_id);
 		// A creature's status changed (its death, for a dismissed summon): everyone who knows it is told.
@@ -1285,8 +1291,9 @@ namespace hb::server
 		void broadcast_npc_stopped(npc& subject);
 		// On entry: stream in everything in range to the newcomer, and the newcomer to everyone in range.
 		void announce_enter(client_session& newcomer);
-		// On exit: send vanished to everyone who currently knows the leaver.
-		void announce_leave(const client_session& leaver);
+		// On exit: send vanished to everyone who currently knows the leaver. `pet_reason` is what its pet's observers
+		// are told: removed on a logout (the pet goes with it), left_view on a map change (it travels along).
+		void announce_leave(const client_session& leaver, hb::shared::game::entity_vanish_reason pet_reason);
 		// Reconciles one observer's static-object interest set against its AOI; objects never move, so only the
 		// observer's own movement drives it.
 		void stream_objects(client_session& observer);

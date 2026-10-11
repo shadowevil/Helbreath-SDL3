@@ -26,13 +26,16 @@ namespace hb::client
 	{
 		const std::uint8_t tier =
 			static_cast<std::uint8_t>(std::min<std::size_t>(appeared.pet_tier, pet_tier_count - 1));
+		// only a pet brought out this moment flashes; one walking into view was already out
+		const bool summoned =
+			appeared.pet_arrival == static_cast<std::uint8_t>(hb::shared::game::pet_arrival::summoned);
 		if (const auto known = m_pets.find(appeared.object_id); known != m_pets.end())
 		{
-			known->second.restate(appeared.summoner_id, appeared.pet_id, tier);
+			known->second.restate(appeared.summoner_id, appeared.pet_id, tier, summoned);
 		}
 		else
 		{
-			m_pets.emplace(appeared.object_id, pet(appeared.summoner_id, appeared.pet_id, tier));
+			m_pets.emplace(appeared.object_id, pet(appeared.summoner_id, appeared.pet_id, tier, summoned));
 			// the ring art is drawn by id every frame, so it is resident before the first pet draws
 			m_effects.preload(pet_ring_back_effect, m_context.target, m_context.archives);
 			m_effects.preload(pet_ring_front_effect, m_context.target, m_context.archives);
@@ -42,15 +45,39 @@ namespace hb::client
 				m_pet_flash = m_effects.flash_of(pet_summon_flash_effect);
 			}
 		}
+		// the summon is heard by its owner alone (user, 2026-10-10): every observer sees the flash
+		if (summoned && appeared.summoner_id == m_player.id())
+		{
+			m_pet_art.ensure_registry(m_context.archives);
+			m_context.audio.play(m_pet_art.summon_sound(tier));
+		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::state_entity, "pet_appeared", [&](journal_fields& fields)
 		{
 			fields.add("object_id", appeared.object_id)
 				.add("owner_id", appeared.summoner_id)
 				.add("pet_id", appeared.pet_id)
-				.add("tier", tier);
+				.add("tier", tier)
+				.add("summoned", summoned);
 		});
 #endif
+	}
+
+	void in_game_screen::on_pet_vanished(std::uint32_t object_id, std::uint8_t reason)
+	{
+		const auto found = m_pets.find(object_id);
+		if (found == m_pets.end())
+		{
+			return;
+		}
+		// an unsummon is heard by its owner alone; a pet leaving the view goes silently
+		if (reason == static_cast<std::uint8_t>(hb::shared::game::entity_vanish_reason::removed) &&
+		    found->second.owner_id() == m_player.id())
+		{
+			m_pet_art.ensure_registry(m_context.archives);
+			m_context.audio.play(m_pet_art.unsummon_sound());
+		}
+		m_pets.erase(found);
 	}
 
 	const game::entity* in_game_screen::pet_owner(const pet& subject) const
@@ -94,6 +121,8 @@ namespace hb::client
 			if (const game::entity* owner = pet_owner(subject); owner != nullptr)
 			{
 				subject.follow(pet_action_for(*owner), owner->facing());
+				subject.ease_toward(pet_target_anchor(subject, *owner, 0.0), step_seconds, pet_follow_rate,
+				                    pet_snap_distance);
 			}
 			subject.advance(step_seconds);
 			std::vector<pet_spark>& sparks = subject.sparks();
@@ -193,12 +222,12 @@ namespace hb::client
 		out.entry = m_pet_art.entry_of(subject.pet_id());
 		const world_point foot = entity_render_center(*owner, extra_seconds, tile_pixels);
 		const std::uint8_t facing = subject.facing();
-		// 1999 directions 1, 2, 7 and 8 (N, NE, W, NW) put the pet on the owner's other side
-		const bool west = facing == 0 || facing == 1 || facing == 6 || facing == 7;
+		// the pet's own eased anchor, not the owner's offset point: a turn glides, a walk trails
+		const world_point target = pet_target_anchor(subject, *owner, extra_seconds);
+		const world_point eased = subject.anchor_at(target, extra_seconds, pet_follow_rate);
 		const double bob = std::round(pet_bob_pixels * std::sin(m_ambient_life_seconds * pet_bob_speed));
-		out.anchor = world_point{foot.x + pet_offset_x + (west ? pet_offset_west_x : 0.0),
-		                         foot.y + pet_offset_y + (out.entry != nullptr ? out.entry->draw_y_offset : 0) + bob};
-		out.ground = world_point{out.anchor.x, foot.y};
+		out.anchor = world_point{eased.x, eased.y + bob};
+		out.ground = world_point{eased.x, eased.y + (foot.y - target.y)};
 		// the ring sits on the facing's first frame, so it holds still while the angel animates inside it
 		const hb::shared::sprite_sheet::sprite_frame first =
 			sheet->get_frame(game::frame_index(facing, 0, frames_per_direction));
@@ -219,6 +248,18 @@ namespace hb::client
 		out.art_height = first.logical_height();
 		resolve_pet_veil(subject, out);
 		return true;
+	}
+
+	world_point in_game_screen::pet_target_anchor(const pet& subject, const hb::shared::game::entity& owner,
+	                                              double extra_seconds) const
+	{
+		const world_point foot = entity_render_center(owner, extra_seconds, tile_pixels);
+		const std::uint8_t facing = subject.facing();
+		// 1999 directions 1, 2, 7 and 8 (N, NE, W, NW) put the pet on the owner's other side
+		const bool west = facing == 0 || facing == 1 || facing == 6 || facing == 7;
+		const pet_entry* entry = m_pet_art.entry_of(subject.pet_id());
+		return world_point{foot.x + pet_offset_x + (west ? pet_offset_west_x : 0.0),
+		                   foot.y + pet_offset_y + (entry != nullptr ? entry->draw_y_offset : 0)};
 	}
 
 	void in_game_screen::resolve_pet_veil(const pet& subject, pet_draw& out) const

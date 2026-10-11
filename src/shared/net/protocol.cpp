@@ -2527,6 +2527,7 @@ namespace hb::shared::net
 		writer.write_u32(summoner_id);
 		writer.write_u8(pet_id); // appended (HB-0436): the pet identity
 		writer.write_u8(pet_tier);
+		writer.write_u8(pet_arrival); // appended (HB-0446): summoned this moment, or already out
 		return writer.take();
 	}
 
@@ -2558,6 +2559,7 @@ namespace hb::shared::net
 			value.summoner_id = reader.read_u32();
 			value.pet_id = reader.read_u8();
 			value.pet_tier = reader.read_u8();
+			value.pet_arrival = reader.read_u8();
 		});
 	}
 
@@ -2641,6 +2643,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u32(object_id);
+		writer.write_u8(reason);
 		return writer.take();
 	}
 
@@ -2649,6 +2652,7 @@ namespace hb::shared::net
 		return read_message<entity_vanished>(received, [](payload_reader& reader, auto& value)
 		{
 			value.object_id = reader.read_u32();
+			value.reason = reader.read_u8();
 		});
 	}
 

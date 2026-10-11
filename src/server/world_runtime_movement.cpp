@@ -313,7 +313,7 @@ namespace hb::server
 			on_map_left(session, map_change_reason::warp);
 		}
 		// Drop the player from the OLD map's observers FIRST, while the session still names the old map.
-		announce_leave(session);
+		announce_leave(session, hb::shared::game::entity_vanish_reason::left_view);
 
 		// Switch map and SNAP the player to the destination (no slide), standing and facing the spawn dir.
 		session.map_id = teleport.dest_map_id;

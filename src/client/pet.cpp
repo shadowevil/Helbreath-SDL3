@@ -8,27 +8,52 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <string_view>
 
 namespace hb::client
 {
 
-	pet::pet(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier)
-		: m_owner_id(owner_id), m_pet_id(pet_id), m_tier(tier)
+	pet::pet(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier, bool summoned)
+		: m_owner_id(owner_id), m_pet_id(pet_id), m_tier(tier), m_flash_elapsed(summoned ? 0.0 : flash_off)
 	{
 	}
 
-	void pet::restate(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier)
+	void pet::restate(std::uint32_t owner_id, std::uint8_t pet_id, std::uint8_t tier, bool summoned)
 	{
 		m_owner_id = owner_id;
-		if (pet_id != m_pet_id || tier != m_tier)
+		m_pet_id = pet_id;
+		m_tier = tier;
+		if (summoned)
 		{
-			m_pet_id = pet_id;
-			m_tier = tier;
 			m_flash_elapsed = 0.0;
 			m_action_elapsed = 0.0;
+			m_anchored = false; // a re-summon appears in place, as the first summon does
 		}
+	}
+
+	void pet::ease_toward(const world_point& target, double step_seconds, double rate, double snap_distance)
+	{
+		const double dx = target.x - m_anchor.x;
+		const double dy = target.y - m_anchor.y;
+		if (!m_anchored || dx * dx + dy * dy > snap_distance * snap_distance)
+		{
+			m_anchor = target;
+			m_anchored = true;
+			return;
+		}
+		m_anchor = anchor_at(target, step_seconds, rate);
+	}
+
+	world_point pet::anchor_at(const world_point& target, double extra_seconds, double rate) const
+	{
+		if (!m_anchored)
+		{
+			return target;
+		}
+		const double share = 1.0 - std::exp(-rate * std::max(0.0, extra_seconds));
+		return world_point{m_anchor.x + (target.x - m_anchor.x) * share, m_anchor.y + (target.y - m_anchor.y) * share};
 	}
 
 	void pet::follow(pet_action wanted, std::uint8_t facing)
@@ -77,6 +102,14 @@ namespace hb::client
 			log::warning("pets: {} is missing or unreadable - no pet draws", registry_path);
 			return;
 		}
+		if (const auto found = doc.find("summon_sounds"); found != doc.end() && found->is_array())
+		{
+			for (const nlohmann::json& id : *found)
+			{
+				m_summon_sounds.push_back(id.is_string() ? id.get<std::string>() : std::string{});
+			}
+		}
+		m_unsummon_sound = doc.value("unsummon_sound", std::string{});
 		for (const nlohmann::json& row : doc["pets"])
 		{
 			const int id = row.value("pet_id", -1);
@@ -106,6 +139,15 @@ namespace hb::client
 			}
 			m_entries[static_cast<std::uint8_t>(id)] = std::move(entry);
 		}
+	}
+
+	std::string_view pet_art::summon_sound(std::uint8_t tier) const
+	{
+		if (m_summon_sounds.empty())
+		{
+			return {};
+		}
+		return m_summon_sounds[std::min<std::size_t>(tier, m_summon_sounds.size() - 1)];
 	}
 
 	const pet_entry* pet_art::entry_of(std::uint8_t pet_id) const

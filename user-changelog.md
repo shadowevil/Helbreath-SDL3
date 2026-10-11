@@ -12,7 +12,7 @@
 
 **Added**
 - Six angel pendants, each in five tiers, worn on the neck: the Pendant of Geburiel, Phylactery of Agiliel, Kamea of Raziel, Icon of Jophiel, Talisman of Raphael and Amulet of Ruhiel.
-- Wearing an angel pendant brings out its guardian angel, who floats beside you for everyone to see; higher tiers wear one or two golden rings and shed faint sparks, and the angel arrives in a flash of light that brightens the night; an invisible owner's angel turns invisible with them.
+- Wearing an angel pendant brings out its guardian angel, who floats beside you for everyone to see; higher tiers wear one or two golden rings and shed faint sparks, and the angel arrives in a flash of light that brightens the night; an invisible owner's angel turns invisible with them, and its owner hears it arrive and depart.
 - Monsters fight with their own styles: many strike critical blows from a few tiles away, and casters mix spells into their attacks about half the time - Orc Mages hurl Fire Balls, Frosts and Nizies cast Ice Strike, Liches Lightning Bolt, Dragons and Master Mage-Orcs Mass Fire Strike, Giant Lizards Paralyze and Energy Strike, the Demon lands Bloody Shock Wave behind its target and the Wyvern drops Blizzard and Mass Chill Wind; Cyclopes, Hellhounds and the town guards strike critically up close and cast Lightning about half the time.
 - Bosses (Liche, Demon, Hellclaw, Tiger Worm, Wyvern and Fire Wyvern) stay alert once roused, and Hellclaw, Tiger Worm and the Wyverns hit extra hard with their critical blows.
 - Unicorns leave everyone alone until attacked, then fight back.
