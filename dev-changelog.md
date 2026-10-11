@@ -143,7 +143,8 @@
 
 **Added**
 - Item art recolours through an optional greyscale mask from a dedicated mask atlas (`sprites/item_atlases/03`), luminance-preserving and baked once per frame/mask/colour; views take `ground/pack/equip_tint_mask_frame`; every item draw site resolves through `item_art::resolve`; testing bridge `set_item_tint` / MCP `hb_set_item_tint` (HB-0441).
-- Items with a cache `color_id` draw tinted (usage item); masked potion art as displays 371-373 (HB-0450).
+- Items with a cache `color_id` draw tinted (usage item); masked potion art as displays 371-373, with separate ground and pack art each on its own tint mask (HB-0450).
+- World 0038 moves the Small Health Potion (item 3) to the masked small potion art (display 371) with the potion-red tint (HB-0450).
 - Sound tab "Specific sounds" section of catalog toggles; first row `angel_summon_sounds` (client.json audio, default on) gates the pet sounds (HB-0448).
 - Stance button shows critical strikes held, bottom-right of its frame, baseline-floored, right-aligned, hidden at 0; with none held Alt no longer arms a critical and attacks go out basic (HB-0424); `font::get_ascent()`.
 - Status lights take an optional `fit_body` factor fitting the light to the creature's outline; `berserk_aura` uses 1.3 (HB-0443).

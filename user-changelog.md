@@ -17,6 +17,7 @@
 
 **Added**
 - New Small Mana and Small Stamina Potions, and Big Health, Mana and Stamina Potions that restore half again as much.
+- The Small Health Potion has new art, tinted red to match the other potions.
 - Every underwear colour is now available to every character.
 - Critical strikes are now limited: you hold one per 10 levels, regain one each minute, and the count shows on the combat mode button.
 - A sound setting lets you turn off the guardian angel's arrival and departure sounds.
