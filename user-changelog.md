@@ -1,6 +1,7 @@
 ## Script hooks groundwork, creature mana and sharper item art
 
 **Fixed**
+- Spells can no longer be aimed before the cast is ready (hold the button to aim the moment it is), and casting while walking now waits until you stop on a tile.
 - Clicking a spot you cannot reach no longer freezes the game; you walk as close as you can get instead.
 - Summoned creatures appear the moment they are conjured instead of a few seconds later.
 - Creatures that attack the moment they finish a step now show their full swing, and guards make a weapon sound when they strike.

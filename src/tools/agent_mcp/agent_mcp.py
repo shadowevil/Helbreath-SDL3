@@ -2684,6 +2684,9 @@ ENTITIES_DEFAULT_MAX = 25
 WALK_WAIT_DEFAULT_MS = 15000
 # hb_cast_at: the wait for the spell_cast_begin, the extra look for the hit after the resolve, and the circle pages of the book.
 CAST_ARM_WAIT_MS = 3000
+# hb_cast_at: the longest wait for the wind-up to end (HB-0447: the aim opens only then), and its poll step.
+CAST_AIM_OPEN_WAIT_MS = 5000
+CAST_AIM_OPEN_POLL_S = 0.05
 CAST_HIT_WAIT_MS = 1500
 SPELL_BOOK_CIRCLES = 10
 SPELL_BOOK_OPEN_WAIT_S = 2.0
@@ -3724,6 +3727,19 @@ def cast_events(target, after_seq):
 	return [events[seq] for seq in sorted(events)]
 
 
+def wait_cast_aim_open(target):
+	"""True once hb_get_state's armed_spell reports aim_open (a client without the field counts as open)."""
+	deadline = time.monotonic() + CAST_AIM_OPEN_WAIT_MS / 1000.0
+	while True:
+		state, error = require_bridge(target, "get_state")
+		armed = (state or {}).get("armed_spell") if not error else None
+		if not isinstance(armed, dict) or "aim_open" not in armed or armed.get("aim_open"):
+			return True
+		if time.monotonic() >= deadline:
+			return False
+		time.sleep(CAST_AIM_OPEN_POLL_S)
+
+
 def run_cast_at(arguments, target):
 	"""Arm a spell (or use the armed one), click an entity by id, and report the cast from the journal."""
 	object_id = parse_int(arguments["object_id"])
@@ -3757,6 +3773,9 @@ def run_cast_at(arguments, target):
 			armed_note = "armed {}: {}".format(spell, "spell_cast_begin seen (cast_ms {})".format(cast_ms) if confirmed
 			                                   else "NO spell_cast_begin within {} ms - the arm is unconfirmed".format(
 				                                   CAST_ARM_WAIT_MS))
+	# HB-0447: an aim click during the wind-up is ignored, so wait for the client to report the aim open.
+	if not wait_cast_aim_open(target):
+		lines.append("the aim did not open within {} ms; clicking anyway".format(CAST_AIM_OPEN_WAIT_MS))
 	entity, described, refusal = find_clickable_entity(target, object_id)
 	if refusal:
 		return refusal

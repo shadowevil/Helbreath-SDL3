@@ -2305,8 +2305,14 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<dialog> make_spell_book_dialog(); // dev: the effect-preview list
 
 		// --- casting ---
-		// Step 2: send the aim for the armed spell, during or after the wind-up; does not disarm (spells.md 4.32).
+		// Step 2: send the aim for the armed spell once the wind-up is over; does not disarm (spells.md 4.32).
 		void cast_armed_spell(int screen_x, int screen_y);
+		// Whether the armed spell takes an aim now: its wind-up has begun and finished (HB-0447).
+		[[nodiscard]] bool cast_aim_open() const;
+		// The wind-up just finished: a press still held aims at the tile under the cursor (HB-0447).
+		void aim_held_press_at_ready();
+		// Send a deferred arm once the current step has landed (HB-0447).
+		void send_deferred_arm();
 		// Step 2 for a destination spell (HB-0411): the tile under the click, if it is a good one; target_id is 0.
 		void cast_destination_spell(int screen_x, int screen_y, const hb::shared::net::spell_cache_row& row);
 		// The armed spell's cache row when its aim is a destination tile, else null.
@@ -2742,6 +2748,10 @@ namespace hb::client
 		bool m_cast_cancel_echo_pending = false;
 		// The armed cast's spell_cast_begin has arrived (so a finished wind-up is told from one not yet begun).
 		bool m_cast_begun = false;
+		// The arm waits for the current step to land, so a cast starts on an exact tile (HB-0447).
+		bool m_cast_arm_deferred = false;
+		// A world press made while the aim was closed, still held: it aims when the wind-up ends (HB-0447).
+		bool m_cast_aim_held = false;
 		// The wind-up's output, held by handle so it ends with the wind-up (IS-0011).
 		effect_handle m_charge_effect = invalid_effect_handle;
 		voice_handle m_charge_voice = invalid_voice_handle;

@@ -1,18 +1,18 @@
 {
   "id": "HB-0447",
   "summary": "Spell target can be clicked before the cast wind-up finishes",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-11T04:27:00Z",
-  "updated": "2026-10-11T04:27:00Z",
+  "updated": "2026-10-11T04:40:37Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User report 2026-10-10: when casting, the player can click the target tile before the cast wind-up finishes (pre-click), instead of having to wait until the cast is ready. Expected: target clicks during the wind-up are not accepted; targeting opens only once the cast is ready. Check whether the server also accepts an early cast target (authoritative gate) or only the client.\n"
+  "body": "User report 2026-10-10: when casting, the player can click the target tile before the cast wind-up finishes (pre-click), instead of having to wait until the cast is ready. Expected: target clicks during the wind-up are not accepted; targeting opens only once the cast is ready. Check whether the server also accepts an early cast target (authoritative gate) or only the client.\n\nUser rules 2026-10-10: (1) a click during the wind-up is ignored; (2) if the wind-up finishes while the mouse button is held, the tile under the cursor is selected then; (3) casting may only START when the caster stands exactly on a tile (not mid-step between tiles) - check server enforcement too.\n\nUser decision 2026-10-10: a cast requested mid-step starts once the step lands; remaining pathing is stopped.\n\n2026-10-10: user confirmed casting in game - done.\n"
 }

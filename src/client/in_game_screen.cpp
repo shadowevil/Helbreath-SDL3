@@ -1169,8 +1169,10 @@ namespace hb::client
 				{
 					m_player.start_rest();
 				}
+				aim_held_press_at_ready(); // HB-0447: a press still held picks its tile now
 			}
 		}
+		send_deferred_arm(); // HB-0447: a cast asked for mid-step starts once the step lands
 		// Remote wind-ups run for their server-named cast_ms; this owns only the pose and the state.
 		for (auto& [object_id, remote] : m_remote_entities)
 		{

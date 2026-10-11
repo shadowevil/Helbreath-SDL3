@@ -1005,7 +1005,9 @@ namespace hb::client
 			{"id", m_cast_spell_row_id},
 			{"name", row != nullptr ? row->spell_name : m_cast_spell_id},
 			{"display_id", m_cast_spell_id},
-			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"}};
+			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"},
+			{"aim_open", cast_aim_open()},
+			{"deferred", m_cast_arm_deferred}};
 		return armed.dump();
 	}
 

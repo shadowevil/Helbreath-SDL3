@@ -280,6 +280,11 @@ namespace hb::server
 		// honest client is never refused; a modified one gains at most this much of the hold.
 		static constexpr double move_hold_skew_tolerance_seconds = 0.05;
 		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; no per-step flicker
+		// HB-0447: the two cast timing gates. An honest client sends the arm once its step has landed and the release
+		// once its own wind-up ended; both reach the server late or early only by the jitter between two of its
+		// packets (the same skew move_hold_skew_tolerance_seconds measured) plus the tick that stamps `now`.
+		static constexpr double cast_packet_skew_seconds = 0.05;
+		static constexpr double cast_timing_tolerance_seconds = tick_interval_seconds + cast_packet_skew_seconds;
 		static constexpr std::uint8_t attack_type_basic = 0; // attack_request.attack_type values
 		static constexpr std::uint8_t attack_type_dash = 1;
 		static constexpr std::uint8_t attack_type_critical = 2;

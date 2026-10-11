@@ -114,6 +114,7 @@ namespace hb::client
 			m_hud_pressed_action = -1;
 			m_left_held = false;
 			m_mouse_held = false;
+			m_cast_aim_held = false; // HB-0447: a press let go before the ready aims nothing
 			m_tap_ring_owed = false; // HB-0400: a gated press released before it walked shows no ring
 			m_pickup_held = false; // releasing ends a hold-to-pickup
 			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
@@ -355,7 +356,7 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			// A spell-book cast consumes the click (user directive: no move while casting); this is the aim click,
-			// never gated on the wind-up. AIM NEVER WALKS (user, HB-0398): the press is the spell's, so it does not
+			// ignored until the wind-up is over (HB-0447). AIM NEVER WALKS (user, HB-0398): the press is the spell's, so it does not
 			// arm the held-button follow; the player walks only after releasing and pressing again.
 			if (!m_cast_spell_id.empty())
 			{

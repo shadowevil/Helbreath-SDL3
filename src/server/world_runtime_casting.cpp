@@ -193,6 +193,15 @@ namespace hb::server
 		// Step 1 of 2 (spells.md 4.32): the five aimless gates. A player-reachable refusal answers with a notice,
 		// an anti-cheat one is dropped silently; mana is spent at resolution, and a refusal arms nothing.
 
+		// 0. Never mid-step (HB-0447): the client holds a cast until its step lands, so an arm still sliding between
+		//    tiles is not an honest client's. Dropped silently, before the re-arm cancel, so it changes nothing.
+		if (now < session.settled_at_seconds - cast_timing_tolerance_seconds)
+		{
+			log::debug("arm dropped: player {} is mid-step ({:.3f}s before settled)", session.entity.id(),
+			           session.settled_at_seconds - now);
+			return;
+		}
+
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
 		cancel_cast(session, std::nullopt, now);
 
@@ -507,6 +516,14 @@ namespace hb::server
 		{
 			log::debug("release dropped: player {} released spell {} but armed {}", session.entity.id(),
 			           request.spell_id, session.cast_spell_id);
+			return;
+		}
+		// No aim during the wind-up (HB-0447): the client opens targeting only once it is wound up, so an earlier
+		// release is dropped silently and the cast stays armed for the honest one.
+		if (now < session.cast_resolve_seconds - cast_timing_tolerance_seconds)
+		{
+			log::debug("release dropped: player {} aimed {:.3f}s before cast {} was wound up", session.entity.id(),
+			           session.cast_resolve_seconds - now, session.cast_id);
 			return;
 		}
 		const spell_definition* spell = m_spells.definition_of(session.cast_spell_id);

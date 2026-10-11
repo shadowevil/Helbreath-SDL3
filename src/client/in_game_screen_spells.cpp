@@ -41,7 +41,8 @@ namespace hb::client
 	void in_game_screen::arm_spell(const spell_arm& armed)
 	{
 		// A re-arm replaces the arm (spells.md 4.35d); the old arm's cancel echo is expected, not a world cancel.
-		const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 &&
+		// A deferred arm never reached the server, so there is nothing of it to cancel or echo.
+		const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 && !m_cast_arm_deferred &&
 		                                  (m_cast_arm != spell_arm_state::none || is_charging_spell());
 		if (replacing_server_arm && armed.spell_id == 0)
 		{
@@ -58,14 +59,76 @@ namespace hb::client
 		m_cast_effect_id.clear();
 		m_cast_arm = spell_arm_state::armed;
 		m_cast_begun = false; // this arm's own spell_cast_begin is still to come
+		m_cast_aim_held = false;
+		// A cast starts only on an exact tile (HB-0447): mid-step, the walk ends on the landing tile and the arm waits.
+		m_has_move_goal = false;
+		m_mouse_held = false; // a held walk must not re-path past the landing tile
+		m_path.clear();
+		m_path_index = 0;
+		m_cast_arm_deferred = m_player.move_progress() < 1.0;
+		if (m_cast_arm_deferred)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::visual_effect, "spell_arm_deferred", [&](journal_fields& fields)
+			{
+				fields.add("spell", m_cast_spell_id);
+			});
+#endif
+			return;
+		}
 		// Arm with the current facing; the arm request also cancels any previous arm (4.35d).
 		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
+	}
+
+	void in_game_screen::send_deferred_arm()
+	{
+		if (!m_cast_arm_deferred || m_player.move_progress() < 1.0)
+		{
+			return;
+		}
+		m_cast_arm_deferred = false;
+		if (m_has_move_goal || m_player.is_moving())
+		{
+			m_player.start_rest(); // the step has landed: settle on this tile before the wind-up
+		}
+		m_has_move_goal = false;
+		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
+	}
+
+	bool in_game_screen::cast_aim_open() const
+	{
+		// A local-only arm or an offline screen has no server wind-up to wait out.
+		if (m_cast_spell_row_id == 0 || !m_networked)
+		{
+			return true;
+		}
+		return m_cast_begun && !is_charging_spell() && !m_cast_arm_deferred;
+	}
+
+	void in_game_screen::aim_held_press_at_ready()
+	{
+		if (!m_cast_aim_held || m_cast_arm != spell_arm_state::armed || !cast_aim_open())
+		{
+			return;
+		}
+		m_cast_aim_held = false;
+		// as if clicked at this moment, on whatever is under the cursor now
+		cast_armed_spell(m_context.mouse_x, m_context.mouse_y);
 	}
 
 	void in_game_screen::cast_armed_spell(int screen_x, int screen_y)
 	{
 		if (m_cast_spell_id.empty())
 		{
+			return;
+		}
+		// No aim before the wind-up is over (HB-0447): the click is ignored; a held press aims at the ready.
+		if (!cast_aim_open())
+		{
+			m_cast_aim_held = true;
+#ifdef DEF_CLAUDE_TESTING
+			journal_cast_click_ignored(screen_x, screen_y, cast_ignored_charging);
+#endif
 			return;
 		}
 		// A destination spell aims at a tile alone, and only a good one is sent (HB-0411).
@@ -170,14 +233,6 @@ namespace hb::client
 
 	void in_game_screen::cast_destination_spell(int screen_x, int screen_y, const hb::shared::net::spell_cache_row& row)
 	{
-		// During the wind-up the click is swallowed: the aim patch is not up yet, so there is nothing to choose from.
-		if (!m_cast_begun || is_charging_spell())
-		{
-#ifdef DEF_CLAUDE_TESTING
-			journal_cast_click_ignored(screen_x, screen_y, cast_ignored_charging);
-#endif
-			return;
-		}
 		const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
 		const destination_aim::verdict verdict = destination_verdict(tile, row);
 		if (verdict != destination_aim::verdict::valid)
@@ -210,6 +265,8 @@ namespace hb::client
 		m_cast_spell_row_id = 0;
 		m_cast_arm = spell_arm_state::none;
 		m_cast_begun = false;
+		m_cast_arm_deferred = false;
+		m_cast_aim_held = false;
 		// The local cast is over: the single reset point for the cancel-echo flag.
 		m_cast_cancel_echo_pending = false;
 		if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
@@ -408,7 +465,7 @@ namespace hb::client
 		{
 			return; // an arm with no server spell behind it (the dev harness), or an offline screen
 		}
-		// Step 2: may arrive during or after the wind-up; never gated on it.
+		// Step 2: sent only once the wind-up is over (HB-0447).
 		hb::shared::net::spell_release_request release;
 		release.spell_id = spell_id;
 		release.target_id = target_id;
@@ -459,7 +516,8 @@ namespace hb::client
 			// Our own cast: the pose, circle, voice and root all start here, paced to the server's cast_ms.
 			if (charge_seconds <= 0.0)
 			{
-				return; // an instant cast has no wind-up to show
+				aim_held_press_at_ready(); // an instant cast is ready at once
+				return;
 			}
 			begin_server_wind_up(charge_seconds, static_cast<hb::shared::game::direction>(begin.direction));
 #ifdef DEF_CLAUDE_TESTING

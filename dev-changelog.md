@@ -25,6 +25,7 @@
 ### Server (login/world)
 
 **Fixed**
+- Cast timing gates (HB-0447): `handle_spell_release` drops an aim arriving before the wind-up ends and keeps the cast armed; `handle_spell_arm` drops an arm sent mid-step, ahead of the re-arm cancel; both allow `cast_timing_tolerance_seconds` (0.10 s), and the cast self-tests release after the wind-up and cover both gates.
 - The Berserk entity modifier's default aura is `berserk_aura` (was the spell status `berserk`, which `set_aura` refuses as non-visual), so Berserk creatures spawn glowing again; live `entity_modifier_berserk.json` updated to match (HB-0418).
 - A summon is streamed to its owner and nearby players on the conjuring tick (`restream_subject` after `add_npc`) instead of on its first step (HB-0412).
 - A creature carrying only an indefinite, non-ticking status (an aura) can sleep again: `creature_activity::is_settled` counts only statuses with work left.
@@ -115,6 +116,7 @@
 ### Client
 
 **Fixed**
+- Spell casting (HB-0447): a target click during the wind-up is ignored for every spell; a button still held when the wind-up ends aims at the tile under the cursor; a cast asked for mid-step stops the walk and arms once the step lands; the bridge reports `aim_open` / `deferred`, `hb_cast_at` waits for `aim_open`, and the journal records `spell_arm_deferred`.
 - Clicking an unreachable tile, or one only a teleport tile leads to, no longer stalls the frame: the goal is checked against connected regions first, then one short search runs (aresden 122 ms -> 0.08 ms Debug, 9 ms -> 0.007 ms Release); the HB-0398 reach check ships in every build in `shared/game/path_planner.h/.cpp`, region maps built at map load and updated per changed tile, A* unchanged, and its Debug toggle and `reach_check` journal/state field retired (HB-0429).
 - A pushed cache resource identical to the held copy no longer rebuilds anything, and a changed one re-derives only the views that read it (HB-0395 test: a `script_strings` push cost a 13-22 ms Debug frame spike).
 - `tap_ring` is no longer journaled when the tap-marker Graphics toggle is off.

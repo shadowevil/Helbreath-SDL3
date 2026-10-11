@@ -12560,7 +12560,7 @@ namespace hb::server
 			request.tile_x = static_cast<std::uint16_t>(x);
 			request.tile_y = static_cast<std::uint16_t>(y);
 			const std::size_t mark = player.conn.queued_bytes().size();
-			sim.handle_spell_release(player, request, at);
+			sim.handle_spell_release(player, request, std::max(at, player.cast_resolve_seconds)); // once wound up
 			return notices_since(mark);
 		};
 		const auto resolve = [&]()
@@ -12799,7 +12799,7 @@ namespace hb::server
 			request.tile_x = static_cast<std::uint16_t>(player.entity.tile_x());
 			request.tile_y = static_cast<std::uint16_t>(player.entity.tile_y());
 			const std::size_t mark = player.conn.queued_bytes().size();
-			sim.handle_spell_release(player, request, at);
+			sim.handle_spell_release(player, request, std::max(at, player.cast_resolve_seconds)); // once wound up
 			return notices_since(mark);
 		};
 		const auto resolve = [&sim, &player, &notices_since, &at]()
@@ -13572,7 +13572,7 @@ namespace hb::server
 			request.spell_id = static_cast<std::uint16_t>(gated->id);
 			request.tile_x = static_cast<std::uint16_t>(player.entity.tile_x());
 			request.tile_y = static_cast<std::uint16_t>(player.entity.tile_y());
-			sim.handle_spell_release(player, request, at);
+			sim.handle_spell_release(player, request, std::max(at, player.cast_resolve_seconds)); // once wound up
 			at += past_wind_up;
 			sim.resolve_pending_casts(at);
 		};
@@ -13602,6 +13602,33 @@ namespace hb::server
 		arm();
 		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
 		check(!player.cast_armed && player.cast_mana_cost == 0, "arm-time cost: a cancelled arm keeps no cost");
+
+		// 5. NO AIM DURING THE WIND-UP (HB-0447): an early release is dropped and the arm held; one inside the
+		//    tolerance of the wind-up's end is taken.
+		constexpr double long_wind_up = 1.0; // far past the tolerance, whatever the seeded cast_ms
+		constexpr double inside_tolerance = cast_timing_tolerance_seconds / 2.0;
+		arm();
+		player.cast_resolve_seconds = at + long_wind_up;
+		net::spell_release_request early;
+		early.spell_id = static_cast<std::uint16_t>(gated->id);
+		early.tile_x = static_cast<std::uint16_t>(player.entity.tile_x());
+		early.tile_y = static_cast<std::uint16_t>(player.entity.tile_y());
+		sim.handle_spell_release(player, early, at);
+		const bool early_dropped = player.cast_armed && !player.cast_released;
+		sim.handle_spell_release(player, early, player.cast_resolve_seconds - inside_tolerance);
+		check(early_dropped && player.cast_released,
+		      "cast timing: a release during the wind-up is dropped, the arm held; one at its end is taken");
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
+
+		// 6. NEVER MID-STEP (HB-0447): an arm while the step still slides is dropped; one settled within tolerance arms.
+		player.settled_at_seconds = at + long_wind_up;
+		arm();
+		const bool mid_step_dropped = !player.cast_armed;
+		player.settled_at_seconds = at + inside_tolerance;
+		arm();
+		check(mid_step_dropped && player.cast_armed,
+		      "cast timing: an arm mid-step is dropped; one on a settled tile (within tolerance) arms");
+		sim.handle_spell_cancel(player, net::spell_cancel_request{}, at);
 		return check.ok();
 	}
 
