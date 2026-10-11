@@ -21,6 +21,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- World data migration 0039 moves the Long Bow (item 17) from equip_position 9 (two_hand) to the new code 13 (bow) (HB-0460).
 - Player 0001 (before_schema) shifts skin, hair_color and underwear_color to ids from 1 (female underwear to 9-16), with CHECK > 0; the item_effects kind CHECK widens to restore_stamina (HB-0442/HB-0450).
 - Boot output: data migrations log one summary naming the applied id range, a fresh schema build one summary line (the per-operation list stays for heals), and the "stamped", per-connection "attached" and secondary-connection connect lines are gone (HB-0421/HB-0422).
 - World data migration `0027_map_population_caps` (release 0.2.0-alpha) matches the 1999 population caps (HB-0416): 23 random spawn limits become `maximum-object - 30` less the map's fixed total (btfield 870, huntzone 320, dglv2 723, aresden/elvine 396 ...), abaddon, default and druncncity shrink to their 1999 cap (druncncity's random rule dropped), dglv2 gains the 21 spot spawns the import skipped (Orc, the 1999 default) and each inner barracks room a 50 Attack-Dummy spawn; `0028_map_population_caps_hash` restates the content hash 0027 was applied without (one no-op statement).
@@ -43,7 +44,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
-- Killing a summon pays its creature type's experience to any player except its owner or the owner's other summons, with a self-test (HB-0431).
+- `equip_position::bow` (13), a both-hands slot held in the left hand, with shared helpers `occupies_both_hands`, `occupies_a_hand` and `equip_positions_clash`; `handle_equip` and the spell hand rule use them, with self-tests; requires world 0039 (HB-0460).
+- Summoned creatures award no experience to anyone who kills them; death hooks still fire, with a self-test (HB-0431).
 - `entity_appeared` appends `summoner_name` (fixed string, `character_name_size`, every observer) and `summon_remaining_ms` (summoner's copy only) after `pet_arrival`, with self-tests (HB-0430).
 - Cache resource `appearance_colors` (9), served by the login and world servers; character create validates colour ids against it and refuses 0; a missing stored id falls back to the lowest of its usage; the unused appearance colour counts are retired (HB-0442).
 - Item effects `restore_mana` (7) and `restore_stamina` (8); `item_cache_row` appends `u16 color_id`; the world refuses to boot on an item colour id the palette lacks (HB-0450).
@@ -134,6 +136,7 @@
 ### Client
 
 **Fixed**
+- Bows draw over the body wherever the left hand shows, including facing west, and behind it at N, NE and E (HB-0385).
 - Spell casting (HB-0447): a target click during the wind-up is ignored for every spell; a button still held when the wind-up ends aims at the tile under the cursor; a cast asked for mid-step stops the walk and arms once the step lands; the bridge reports `aim_open` / `deferred`, `hb_cast_at` waits for `aim_open`, and the journal records `spell_arm_deferred`.
 - Clicking an unreachable tile, or one only a teleport tile leads to, no longer stalls the frame: the goal is checked against connected regions first, then one short search runs (aresden 122 ms -> 0.08 ms Debug, 9 ms -> 0.007 ms Release); the HB-0398 reach check ships in every build in `shared/game/path_planner.h/.cpp`, region maps built at map load and updated per changed tile, A* unchanged, and its Debug toggle and `reach_check` journal/state field retired (HB-0429).
 - A pushed cache resource identical to the held copy no longer rebuilds anything, and a changed one re-derives only the views that read it (HB-0395 test: a `script_strings` push cost a 13-22 ms Debug frame spike).
@@ -148,6 +151,9 @@
 - Say bubbles no longer hop a UI pixel per axis on diagonal walks: the whole-pixel bubble moves by the anchor remainder on the window-pixel grid, within 1 output pixel of its sprite (HB-0452).
 
 **Added**
+- Client handling of `equip_position::bow`: left-hand doll slot, layer and anchor, "Bow" slot label (`item.equip.bow`), and `occupies_both_hands` in the weapon-sound and ranged checks (HB-0460).
+- `ui_layout.h` kit pieces: section header (`draw_section_header`), `row_list` selectable rows (hit-test, hover, selection, group headers, optional keys) and `two_pane` split with per-pane scroll views (HB-0459).
+- Kit progress bar (`draw_progress_bar`, thin/normal/thick at 2/3/5 logical px, Forest jade `mastery_bar_*` fill, `NN%` readout, thick sub-progress line) and `ui_icons::lock` (HB-0459).
 - Summon nameplates read "<owner>'s <creature>" (`world.summon.owned_name`), with a gold "Summoned Creature" line (`world.summon.subtitle`) and a summoner-only m:ss lifetime countdown (`world.summon.remaining`) counted down locally from `summon_remaining_ms` (HB-0430).
 - Bridge probe `plate_summon_countdown`; `summoner_name` / `summon_remaining_ms` in the `entity_appeared` journal record (HB-0430).
 - Renderer UI translation scope (`push_translation` / `pop_translation`, RAII `translation_scope`) shifting draws and clip rects by a fractional UI offset after the dialog scale (HB-0452).
@@ -198,6 +204,10 @@
 - `items.hba`: 30 angel pendant icons (6 pendants x 5 tiers) in `item_atlases/00` (ground) and `/01` (pack) at frame `358 + tier * 6 + item`, replacing 358-361 and appending 362-387; no equip frame; `data/items.json` gains display_ids 341-370 pointing at frames 358-387; pixels outside any frame cleared from both atlases.
 
 **Changed**
+- Settings headings, spell book and shop lists, and the character sheet stat columns use the shared kit pieces; their colours moved into `ui_colors.h` (HB-0459).
+- Item atlas sheets in `items.hba` are named (`ground`, `inventory`, `equip`, `ground_mask`, `inventory_mask`, `equip_mask`, the last empty for now) and loaded by name through `item_catalog::atlas_sheet_names` (HB-0458).
+- Tint masks share the art frame index (frame N of `<sheet>_mask` masks frame N of `<sheet>`, 0x0 = no mask); the shared sheet `03` and the `*_tint_mask_frame` keys are gone, and the startup check flags a mask whose size does not match its art (HB-0458).
+- The "pack" item sheet is renamed "inventory" throughout (`items.json` `inventory_frame`, `inventory_atlas_sprite`, `drag_payload::inventory_frame`) (HB-0458).
 - Skin, hair and underwear tints come from the appearance colour cache (one underwear list for both sexes); character create sends real ids; the hard-coded tint tables are removed (HB-0442).
 - Clicks during a destination spell's wind-up are swallowed.
 - Dialog item icons (inventory, shop, character sheet, drag, portrait) enlarge with Sharp + unsharp instead of Catmull-Rom; reductions keep Lanczos.

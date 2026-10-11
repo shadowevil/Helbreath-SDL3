@@ -201,6 +201,7 @@
     <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
     <ClCompile Include="ui_icons.cpp" />
+    <ClCompile Include="ui_layout.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="teleport_smoke.cpp" />
@@ -307,6 +308,7 @@
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_controls.h" />
     <ClInclude Include="ui_icons.h" />
+    <ClInclude Include="ui_layout.h" />
     <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />

@@ -76,9 +76,8 @@ namespace hb::client
 		}
 		for (const panel_item& piece : *worn)
 		{
-			const bool is_weapon_slot =
-				piece.equip_position == static_cast<int>(game::equip_position::right_hand) ||
-				piece.equip_position == static_cast<int>(game::equip_position::two_hand);
+			const auto slot = static_cast<game::equip_position>(piece.equip_position);
+			const bool is_weapon_slot = slot == game::equip_position::right_hand || game::occupies_both_hands(slot);
 			if (!is_weapon_slot)
 			{
 				continue;

@@ -34,6 +34,8 @@ namespace hb::client
 		std::string prefix;
 		sprite_collection* sprites = nullptr;
 		shadow_caster* shadows = nullptr; // optional derived art, re-pointed with its pivots; null when none
+		// a group of NAMED sheets (HB-0458): "<prefix>/<sheet_names[i]>" is slot i; empty = numbered "<prefix>/NN"
+		std::vector<std::string_view> sheet_names;
 	};
 
 	// What one reload did, serialized verbatim by the bridge so a no-op is distinguishable from a reload.
@@ -124,6 +126,9 @@ namespace hb::client
 		[[nodiscard]] static std::string archive_base_name(std::string_view name);
 		// Does `selector` (empty = everything) pick this path - exactly, or as a group / folder prefix?
 		[[nodiscard]] static bool entry_selected(std::string_view selector, std::string_view path);
+		// A named group's slot for `path` ("<prefix>/<name>" -> the name's index), or not_owned.
+		static constexpr std::int32_t not_owned = -1; // matches sprite_group_entry_index's "not this group"
+		[[nodiscard]] static std::int32_t named_sheet_index(std::string_view path, const pivot_reload_group& group);
 
 		// Applies one temporarily mounted archive to `groups`. `fresh` is an independent mount, never the
 		// client's own (re-mounting that would dangle every loaded sheet).

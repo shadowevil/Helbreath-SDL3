@@ -465,9 +465,8 @@ namespace hb::server
 				const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
 				if (tmpl != nullptr)
 				{
-					// A summon pays as its wild kind does (HB-0431), but never its own side: no farming one's own.
-					const std::uint64_t award =
-						owner_side_of(victim, source.id) ? 0 : creature_experience_award(victim, *tmpl);
+					// A summon pays no experience to anyone (HB-0431, user); its death hooks still fire.
+					const std::uint64_t award = victim.is_summon() ? 0 : creature_experience_award(victim, *tmpl);
 					credit_creature_kill(*source.player, victim, award, now);
 				}
 			}

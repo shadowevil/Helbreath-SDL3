@@ -347,10 +347,8 @@ namespace hb::client
 			if (at.opens_section)
 			{
 				// the heading in pale parchment (its rows are gold), underlined, so it reads as the group's title
-				body.draw_text_shadowed(target, lang::get(row.section), area.x, at.heading_y,
-				                        section_heading_color, ui_colors::text_shadow);
-				const int rule_y = at.heading_y + body.get_line_height() + screen_sections.rule_gap;
-				target.fill_rect(rect{area.x, rule_y, area.width, section_rule_thickness}, section_rule_color);
+				draw_section_header(target, body, lang::get(row.section), area.x, at.heading_y, area.width,
+				                    screen_sections, section_ink::shadowed);
 			}
 			const int indent = at.indent;
 			const int y = at.row_y;

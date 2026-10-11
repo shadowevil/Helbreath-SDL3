@@ -103,21 +103,21 @@ namespace hb::client
 		}
 		// the icon, or its recolor when the item has a tint (HB-0441)
 		const item_art::frame_ref art =
-			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, item.display_id,
-			                  m_wearer_sex, frame, item_art::color_of_item(ctx.content, item.item_id));
-		sprite& pack_icons = *art.art;
+			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
+			                  frame, item_art::color_of_item(ctx.content, item.item_id));
+		sprite& inventory_icons = *art.art;
 		if (item.max_durability > 0 && item.current_durability == 0)
 		{
 			// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
-			pack_icons.draw_tinted(target, art.frame, x, y, ui_colors::item_broken_tint);
+			inventory_icons.draw_tinted(target, art.frame, x, y, ui_colors::item_broken_tint);
 		}
 		else
 		{
-			pack_icons.draw(target, art.frame, x, y);
+			inventory_icons.draw(target, art.frame, x, y);
 		}
 		if (highlighted)
 		{
-			pack_icons.draw_tinted_additive(target, art.frame, x, y,
+			inventory_icons.draw_tinted_additive(target, art.frame, x, y,
 			                                ui_colors::item_hover_highlight);
 		}
 	}
@@ -131,8 +131,8 @@ namespace hb::client
 		}
 		const int x = m_panel.x + item.pos_x;
 		const int y = m_panel.y + item.pos_y;
-		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-		const hb::shared::sprite_sheet::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
+		sprite& inventory_icons = ctx.item_atlases[item_catalog::inventory_atlas_sprite];
+		const hb::shared::sprite_sheet::sprite_frame f = inventory_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
 		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
@@ -172,7 +172,7 @@ namespace hb::client
 	void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
 	{
 		// the masks place the stack counts: load once per pass, not per stacked item
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		// back-to-front (low pos_z first); the dragged item is skipped - the broker draws it unclipped
 		std::vector<std::size_t> order;
 		order.reserve(m_items.size());
@@ -264,7 +264,7 @@ namespace hb::client
 		{
 			return 0;
 		}
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		std::vector<std::size_t> order(m_items.size());
 		std::iota(order.begin(), order.end(), static_cast<std::size_t>(0));
 		std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -433,7 +433,7 @@ namespace hb::client
 		payload.guid = grabbed->guid;
 		payload.display_id = grabbed->display_id;
 		payload.item_id = grabbed->item_id;
-		payload.pack_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
+		payload.inventory_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
 		payload.equip_position = grabbed->equip_position;
 		payload.source_kind = drag_source_kind::bag_slot;
 		payload.source_dialog_id = id();
@@ -531,7 +531,7 @@ namespace hb::client
 	{
 		// the bag has no fixed grid: each carried item floats at its own position, so one slot row per item, in the
 		// order the owner fed them (the slot index), bounded by the opaque art a click's pick resolves against
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		for (std::size_t i = 0; i < m_items.size(); ++i)
 		{
 			const panel_item& item = m_items[i];

@@ -1,14 +1,14 @@
 {
   "id": "HB-0385",
   "summary": "Bow is hidden behind the body when facing West",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-07T10:53:36Z",
-  "updated": "2026-10-07T10:56:57Z",
+  "updated": "2026-10-11T21:13:08Z",
   "links": {
     "commits": [],
     "files": [

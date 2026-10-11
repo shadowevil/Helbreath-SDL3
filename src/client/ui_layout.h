@@ -1,0 +1,280 @@
+#pragma once
+
+#include "events.h"
+#include "renderer.h"
+#include "ui_colors.h" // the mastery bar palette
+#include "ui_controls.h" // scroll_view, which each two_pane pane owns
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The UI kit's layout pieces (HB-0459): section headings, a list of selectable rows, and a two-pane split.
+// Dialogs build on these rather than re-deriving row math, washes or bordered columns of their own.
+namespace hb::client
+{
+
+	class font;
+	class sprite;
+
+	// --- section headings: their own band, a pale heading over a dim 1px rule, rows indented under it ----------
+	// Each surface passes its own metrics (the two Settings surfaces differ in size today).
+	struct section_metrics
+	{
+		int heading_h = 0; // band the heading text + its rule occupy
+		int gap_above = 0; // extra air before a heading that is not the first on the page
+		int rule_gap = 0;  // gap between the heading text and its rule
+		int indent = 0;    // how far a section's rows sit in from its heading
+	};
+
+	inline constexpr int section_rule_thickness = 1;
+
+	// Whether the heading text carries the kit text shadow (the front-end page) or draws plain (in-game windows).
+	enum class section_ink
+	{
+		plain,
+		shadowed
+	};
+
+	// One heading at (x, y): its text in the heading ink, then the rule `width` wide under it.
+	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
+	                         const section_metrics& metrics, section_ink ink);
+
+	// A row stack with a heading band wherever the section changes; measure, position and draw all run this one
+	// walk so they agree to the pixel.
+	class section_band_walk
+	{
+	public:
+		// `top_y` is where the first row's band begins; `row_h` is the fixed height every row occupies.
+		section_band_walk(const section_metrics& bands, int top_y, int row_h)
+			: m_bands(bands)
+			, m_y(top_y)
+			, m_row_h(row_h)
+		{
+		}
+
+		// Where one row lands.
+		struct placement
+		{
+			bool opens_section = false; // this row is the first of a new section: draw its heading
+			int heading_y = 0;          // top of that heading's band (only meaningful when opens_section)
+			int row_y = 0;              // top of the row itself
+			int indent = 0;             // how far in the row sits (0 while outside any section)
+		};
+
+		// Advances past one row, given the id of the section it declares (empty = continue the group).
+		placement next(std::string_view section);
+
+		// The y just past the last row - the content height when the walk started from a surface's padding.
+		[[nodiscard]] int end_y() const { return m_y; }
+
+	private:
+		section_metrics m_bands;
+		int m_y = 0;
+		int m_row_h = 0;
+		std::string_view m_section; // the section the rows are currently under
+		bool m_first_section = true;
+	};
+
+	// --- selectable rows --------------------------------------------------------------------------------------
+	enum class row_state
+	{
+		normal,
+		hovered,
+		selected
+	};
+
+	// The wash under one row: nothing when normal, faint when hovered, lit when selected.
+	void draw_row_wash(renderer& target, const rect& row, row_state state);
+
+	// A vertical list of item rows, optionally broken by group-heading rows, laid into a scrolling viewport. It
+	// owns the geometry, the hit-test, hover and a selected item; the owner draws each item's content and
+	// forwards events. Items are numbered 0..item_count()-1 in order; headings are never hit and never selected.
+	class row_list
+	{
+	public:
+		// Every item is `item_height` tall; `item_gap` is air ABOVE each item that belongs to neither item.
+		void set_item_height(int item_height, int item_gap = 0);
+		// Heading rows take their band, gap and indent from these metrics.
+		void set_header_metrics(const section_metrics& metrics) { m_header_metrics = metrics; }
+
+		// Rebuild the rows (hover and selection are kept, clamped to the new item count).
+		void clear();
+		void add_item();
+		void add_header(std::string text);
+		void set_items(int count); // clear(), then `count` plain items
+
+		// The scrolled placement: `viewport` is the visible band (scroll_view::content_rect()), `top_y` the
+		// scrolled content top. Items span `item_width` (the viewport width when <= 0).
+		void layout(const rect& viewport, int top_y, int item_width = 0);
+
+		[[nodiscard]] int item_count() const { return m_item_count; }
+		[[nodiscard]] int content_height() const { return m_content_height; }
+		[[nodiscard]] const rect& viewport() const { return m_viewport; }
+		[[nodiscard]] rect item_rect(int item) const;
+		// False once the item lies wholly outside the viewport (render and the agent report skip it).
+		[[nodiscard]] bool item_visible(int item) const;
+		// The item under a point inside the viewport, or -1.
+		[[nodiscard]] int item_at(int x, int y) const;
+
+		[[nodiscard]] int hovered() const { return m_hovered; }
+		void clear_hover() { m_hovered = -1; }
+		[[nodiscard]] int selected() const { return m_selected; }
+		void set_selected(int item);
+		[[nodiscard]] row_state state_of(int item) const;
+
+		// mouse_move updates the hovered item; never consumes.
+		void track_hover(const event& incoming);
+		// The item a left press lands on, or -1 (the owner decides what a press does).
+		[[nodiscard]] int pressed_item(const event& incoming) const;
+		// Up / Down / Home / End move the selection; true when it changed. Optional - forward keys only when
+		// the list has focus.
+		bool handle_key(const event& incoming);
+
+		// The washes and the heading rows of every visible row; item content is the owner's to draw on top.
+		void draw_washes(renderer& target) const;
+		void draw_headers(renderer& target, font& face, section_ink ink) const;
+
+	private:
+		struct entry
+		{
+			bool header = false;
+			int offset = 0; // from the content top
+			int height = 0;
+			std::string text; // headings only
+		};
+
+		[[nodiscard]] const entry* item_entry(int item) const;
+		[[nodiscard]] rect entry_rect(const entry& row) const;
+		[[nodiscard]] bool rect_visible(const rect& area) const;
+
+		std::vector<entry> m_entries;
+		std::vector<std::size_t> m_items; // entry index of each item, in item order
+		section_metrics m_header_metrics{};
+		int m_item_height = 0;
+		int m_item_gap = 0;
+		int m_item_count = 0;
+		int m_content_height = 0;
+		rect m_viewport{};
+		int m_top_y = 0;
+		int m_item_width = 0;
+		int m_hovered = -1;
+		int m_selected = -1;
+	};
+
+	// --- the two-pane split -----------------------------------------------------------------------------------
+	enum class pane_side : std::size_t
+	{
+		left = 0,
+		right = 1
+	};
+
+	struct two_pane_style
+	{
+		int split_percent = 50; // the left pane's share of the width left after the gutter
+		int gutter = 8;         // between the panes
+		int viewport_inset = 2; // a scrolling pane's viewport, in from its border
+	};
+
+	// Two side-by-side bordered boxes, each optionally owning a scroll_view, laid into one rect.
+	class two_pane
+	{
+	public:
+		static constexpr std::size_t pane_count = 2;
+
+		void set_style(const two_pane_style& style) { m_style = style; }
+		void set_scrollable(pane_side side, bool scrollable);
+		void layout(const rect& area);
+
+		[[nodiscard]] const rect& box(pane_side side) const { return m_panes[index(side)].box; }
+		[[nodiscard]] scroll_view& scroll(pane_side side) { return m_panes[index(side)].scroll; }
+		// Where a pane's content lays out: the scroll's content rect when scrollable, else the box minus its inset.
+		[[nodiscard]] rect content_rect(pane_side side) const;
+		void set_content_height(pane_side side, int height);
+
+		void draw_box(renderer& target, pane_side side) const; // the kit pane fill + 1px border
+		void begin(renderer& target, pane_side side) const;     // clip a scrollable pane (no-op otherwise)
+		void end(renderer& target, pane_side side, sprite& kit) const;
+
+		bool handle_event(const event& incoming); // either pane's scroll; true when consumed
+		void update(double step_seconds);
+
+	private:
+		struct pane
+		{
+			rect box{};
+			bool scrollable = false;
+			scroll_view scroll;
+		};
+
+		[[nodiscard]] static std::size_t index(pane_side side) { return static_cast<std::size_t>(side); }
+
+		static constexpr int percent_whole = 100;
+
+		two_pane_style m_style{};
+		std::array<pane, pane_count> m_panes{};
+	};
+
+	// --- the progress bar -------------------------------------------------------------------------------------
+	// A rounded bar (radius half its height) drawn from primitives: a dark track with a 1px rim, a fill shaded top to
+	// bottom under a faint highlight, an optional right-aligned "NN%" readout and, on the thick size, an optional
+	// pale sub-progress line along the bottom inside the track. Heights are LOGICAL px: the 3 / 6 / 11 px mockup
+	// converted at the 1440p / UI 150% target (about 0.45 logical per mockup px), floored at 2 so a thin bar
+	// still shows its fill.
+	inline constexpr int thin_bar_height = 2;
+	inline constexpr int normal_bar_height = 3;
+	inline constexpr int thick_bar_height = 5;
+	inline constexpr int bar_rim_thickness = 1;
+	inline constexpr int sub_progress_thickness = 1; // the mockup's 2px line, in logical px
+	inline constexpr int readout_gap = 6;            // between the track's end and the readout
+	inline constexpr int progress_percent_whole = 100;
+	inline constexpr std::string_view widest_readout = "100%"; // the readout column's measure
+
+	enum class progress_bar_size
+	{
+		thin,
+		normal,
+		thick
+	};
+
+	struct progress_bar_palette
+	{
+		color track;
+		color rim;
+		color fill_top;
+		color fill_bottom;
+		color highlight;
+		color sub_progress;
+		color readout;
+	};
+
+	inline constexpr progress_bar_palette mastery_bar_palette{
+		ui_colors::mastery_bar_track,     ui_colors::mastery_bar_rim,       ui_colors::mastery_bar_fill_top,
+		ui_colors::mastery_bar_fill_bottom, ui_colors::mastery_bar_highlight, ui_colors::mastery_bar_sub_progress,
+		ui_colors::mastery_bar_readout};
+
+	[[nodiscard]] int progress_bar_height(progress_bar_size size);
+
+	// Where a bar lands in a row, measured once (the readout's widest text sets its column).
+	struct progress_bar_layout
+	{
+		progress_bar_size size = progress_bar_size::normal;
+		rect track{};
+		bool readout = false;
+		int readout_right = 0; // the readout's right edge
+		int readout_y = 0;
+	};
+
+	// Lays a bar of `size` across `row`, vertically centred; with a `readout_font` the readout column takes the
+	// right end and the track the rest.
+	[[nodiscard]] progress_bar_layout measure_progress_bar(const rect& row, progress_bar_size size,
+	                                                       font* readout_font = nullptr);
+
+	// `fraction` and `sub_fraction` are 0..1; a negative sub_fraction draws no sub line (thick bars only).
+	void draw_progress_bar(renderer& target, const progress_bar_layout& bar, double fraction,
+	                       const progress_bar_palette& palette, font* readout_font = nullptr,
+	                       double sub_fraction = -1.0);
+
+} // namespace hb::client

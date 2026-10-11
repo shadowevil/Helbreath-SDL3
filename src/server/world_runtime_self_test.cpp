@@ -12451,7 +12451,7 @@ namespace hb::server
 			item(necklace_20_id, game::equip_position::neck, game::item_sub_type::none, {save_20_row}));
 		catalog.self_test_define(item(wand_bonus_10_id, game::equip_position::right_hand, wand, {bonus_10_row}));
 		catalog.self_test_define(item(sword_id, game::equip_position::right_hand, game::item_sub_type::dagger, {}));
-		catalog.self_test_define(item(bow_id, game::equip_position::two_hand, game::item_sub_type::bow, {}));
+		catalog.self_test_define(item(bow_id, game::equip_position::bow, game::item_sub_type::bow, {}));
 		catalog.self_test_define(item(shield_id, game::equip_position::left_hand, game::item_sub_type::shield, {}));
 		catalog.self_test_define(
 			item(odd_item_id, game::equip_position::neck, game::item_sub_type::none, {save_on_use_row}));
@@ -12557,6 +12557,21 @@ namespace hb::server
 		check(spell_hands_gate_open(free_hands, {worn(sword_id), worn(shield_id)}, catalog),
 		      "hand rule: a spell with requires_wand 0 ignores what the hands hold");
 
+		// 4b. BOTH HANDS (HB-0460): a bow fills both hands as a two-hander does - beside nothing in either hand.
+		using ep = game::equip_position;
+		check(game::occupies_both_hands(ep::bow) && game::occupies_both_hands(ep::two_hand) &&
+		          !game::occupies_both_hands(ep::left_hand) && !game::occupies_both_hands(ep::right_hand),
+		      "both hands: a bow and a two-hander fill both hands; a shield or a one-hander fills one");
+		check(game::equip_positions_clash(ep::bow, ep::left_hand) &&
+		          game::equip_positions_clash(ep::left_hand, ep::bow) &&
+		          game::equip_positions_clash(ep::bow, ep::right_hand) &&
+		          game::equip_positions_clash(ep::bow, ep::two_hand) &&
+		          game::equip_positions_clash(ep::two_hand, ep::bow) && game::equip_positions_clash(ep::bow, ep::bow),
+		      "both hands: a bow refuses a shield, a right-hand weapon, a two-hander and another bow");
+		check(game::equip_positions_clash(ep::two_hand, ep::left_hand) &&
+		          !game::equip_positions_clash(ep::left_hand, ep::right_hand) &&
+		          !game::equip_positions_clash(ep::bow, ep::neck) && !game::equip_positions_clash(ep::bow, ep::none),
+		      "both hands: a two-hander still refuses a shield; shield + sword, bow + necklace and an empty slot wear");
 		// 5. THE ITEM GATE: nullopt is open; an id opens only when that item is worn and whole.
 		spell_definition gated;
 		gated.required_item_id = wand_30_id;

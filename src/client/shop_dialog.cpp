@@ -45,7 +45,7 @@ namespace hb::client
 			return {0, 0};
 		}
 		const hb::shared::sprite_sheet::sprite_frame cf =
-			ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
+			ctx.item_atlases[item_catalog::inventory_atlas_sprite].get_frame(static_cast<std::size_t>(frame));
 		const int iw = cf.logical_width();
 		const int ih = cf.logical_height();
 		if (iw <= 0 || ih <= 0)
@@ -76,7 +76,7 @@ namespace hb::client
 			const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
 			const int line = f.get_line_height();
 			const item_art::frame_ref coin =
-				item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, coin_display_id(ctx), sex,
+				item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, coin_display_id(ctx),
 				                  frame, item_art::color_of_item(ctx.content, hb::shared::game::gold_item_id));
 			coin.art->draw_scaled(target, coin.frame, rect{cursor_x, y + (line - ch) / 2, cw, ch});
 			cursor_x += cw + coin_gap;
@@ -115,7 +115,7 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
+		sprite& icons = ctx.item_atlases[item_catalog::inventory_atlas_sprite];
 		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
 		const int iw = f.logical_width();
 		const int ih = f.logical_height();
@@ -124,7 +124,7 @@ namespace hb::client
 			return;
 		}
 		const item_art::frame_ref art =
-			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, item.display_id, wearer_sex,
+			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
 			                  frame, item_art::color_of_item(ctx.content, item.item_id));
 		const int cx = area.x + area.width / 2;
 		const int cy = area.y + area.height / 2;
@@ -767,24 +767,18 @@ namespace hb::client
 
 	void shop_dialog::layout_page(int page, const rect& area, int top_y, screen_context&)
 	{
-		m_content_area = area; // the visible band, kept for the widget report's row clip
 		if (page == page_repair)
 		{
 			m_repair_box = repair_slot_rect(area); // render + event share the box rect
 			return;
 		}
-		std::vector<rect>& rows = page == page_buy ? m_stock_rows : m_sold_rows;
+		row_list& rows = page == page_buy ? m_stock_rows : m_sold_rows;
 		const std::size_t count = page == page_buy ? m_filtered_stock.size() : m_sold.size();
 		const bool overflowing = page_content_height(page) > area.height;
 		const int width = area.width - (overflowing ? 0 : scroll_gutter);
-		rows.clear();
-		rows.reserve(count);
-		int y = top_y;
-		for (std::size_t i = 0; i < count; ++i)
-		{
-			rows.push_back(rect{area.x, y + card_gap, width, row_h - card_gap}); // even gap above each card
-			y += row_h;
-		}
+		rows.set_item_height(row_h, card_gap); // an even gap above each card
+		rows.set_items(static_cast<int>(count));
+		rows.layout(area, top_y, width);
 	}
 
 	void shop_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -829,14 +823,15 @@ namespace hb::client
 				                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
 				return;
 			}
-			for (std::size_t i = 0; i < m_stock_rows.size() && i < m_filtered_stock.size(); ++i)
+			for (int i = 0; i < m_stock_rows.item_count() && i < static_cast<int>(m_filtered_stock.size()); ++i)
 			{
-				const shop_stock_entry& e = m_stock[m_filtered_stock[i]];
-				const int qty = m_stock_qty[m_filtered_stock[i]];
+				const std::size_t ware = m_filtered_stock[static_cast<std::size_t>(i)];
+				const shop_stock_entry& e = m_stock[ware];
+				const int qty = m_stock_qty[ware];
 				const int total = e.buy_price < 0 ? -1 : e.buy_price * std::max(1, qty);
 				const bool affordable = total < 0 || m_gold >= total;
-				render_card(target, ctx, m_stock_rows[i], e.item, e.buy_price, qty, ware_has_stepper(e), affordable,
-				            lang::get("shop.buy"), static_cast<int>(i) == m_hover_index, e.purchase_max > 0);
+				render_card(target, ctx, m_stock_rows.item_rect(i), e.item, e.buy_price, qty, ware_has_stepper(e),
+				            affordable, lang::get("shop.buy"), i == m_hover_index, e.purchase_max > 0);
 			}
 			return;
 		}
@@ -847,10 +842,11 @@ namespace hb::client
 			ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.empty_sold"), area.x, area.width,
 			                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
 		}
-		for (std::size_t i = 0; i < m_sold_rows.size() && i < m_sold.size(); ++i)
+		for (std::size_t i = 0; i < m_sold.size() && static_cast<int>(i) < m_sold_rows.item_count(); ++i)
 		{
 			const int price = hb::shared::game::shop_buyback_price(m_sold[i].sale_value, m_rates);
-			render_card(target, ctx, m_sold_rows[i], m_sold[i].item, price, 1, false, m_gold >= price,
+			const rect card = m_sold_rows.item_rect(static_cast<int>(i));
+			render_card(target, ctx, card, m_sold[i].item, price, 1, false, m_gold >= price,
 			            lang::get("shop.buyback"), static_cast<int>(i) == m_hover_index);
 		}
 
@@ -889,18 +885,11 @@ namespace hb::client
 			}
 			return false;
 		}
-		const std::vector<rect>& rows = page == page_buy ? m_stock_rows : m_sold_rows;
+		row_list& rows = page == page_buy ? m_stock_rows : m_sold_rows;
 		if (incoming.type == event_type::mouse_move)
 		{
-			m_hover_index = -1;
-			for (std::size_t i = 0; i < rows.size(); ++i)
-			{
-				if (rows[i].contains(incoming.x, incoming.y))
-				{
-					m_hover_index = static_cast<int>(i);
-					break;
-				}
-			}
+			rows.track_hover(incoming);
+			m_hover_index = rows.hovered();
 			return false;
 		}
 		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
@@ -908,12 +897,12 @@ namespace hb::client
 			return false;
 		}
 		// only the buttons + steppers act; the card body is inert
-		for (std::size_t i = 0; i < rows.size(); ++i)
+		for (std::size_t i = 0; i < static_cast<std::size_t>(rows.item_count()); ++i)
 		{
 			// a ware bought one at a time has no stepper, so its card hit-tests none
 			const bool with_stepper =
 				page == page_buy && i < m_filtered_stock.size() && ware_has_stepper(m_stock[m_filtered_stock[i]]);
-			const card_controls c = layout_card_controls(rows[i], with_stepper);
+			const card_controls c = layout_card_controls(rows.item_rect(static_cast<int>(i)), with_stepper);
 			if (page == page_buy)
 			{
 				if (i >= m_filtered_stock.size())
@@ -1135,16 +1124,16 @@ namespace hb::client
 		}
 
 		// --- the list rows, only those INSIDE the viewport (render's own clip): scrolling reaches the rest
-		const std::vector<rect>& rows = page == page_buy ? m_stock_rows : m_sold_rows;
+		const row_list& rows = page == page_buy ? m_stock_rows : m_sold_rows;
 		std::vector<std::string> used_keys;
-		used_keys.reserve(rows.size());
-		for (std::size_t i = 0; i < rows.size(); ++i)
+		used_keys.reserve(static_cast<std::size_t>(rows.item_count()));
+		for (std::size_t i = 0; i < static_cast<std::size_t>(rows.item_count()); ++i)
 		{
-			const rect& row = rows[i];
-			if (row.y + row.height < m_content_area.y || row.y > m_content_area.y + m_content_area.height)
+			if (!rows.item_visible(static_cast<int>(i)))
 			{
 				continue;
 			}
+			const rect row = rows.item_rect(static_cast<int>(i));
 			const bool with_stepper =
 				page == page_buy && i < m_filtered_stock.size() && ware_has_stepper(m_stock[m_filtered_stock[i]]);
 			const card_controls controls = layout_card_controls(row, with_stepper);

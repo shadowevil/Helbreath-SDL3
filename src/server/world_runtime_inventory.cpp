@@ -217,20 +217,15 @@ namespace hb::server
 				item.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
 		};
 
-		// Free the destination slot; a two-hand weapon and either hand are mutually exclusive.
+		// Free the destination slot; a both-hands piece (two-hander or bow) and either hand are mutually exclusive.
 		for (hb::shared::net::inventory_item& item : session.inventory)
 		{
 			if (item.guid == found->guid || item.location != location_equipped)
 			{
 				continue;
 			}
-			const std::uint8_t occupied = equip_slot_of(item);
-			const bool same_slot = occupied == slot;
-			const bool two_hand_clash = (slot == equip_two_hand &&
-			                             (occupied == equip_left_hand || occupied == equip_right_hand)) ||
-			                            ((slot == equip_left_hand || slot == equip_right_hand) &&
-			                             occupied == equip_two_hand);
-			if (same_slot || two_hand_clash)
+			if (game::equip_positions_clash(static_cast<game::equip_position>(slot),
+			                                static_cast<game::equip_position>(equip_slot_of(item))))
 			{
 				return_to_bag(item);
 			}

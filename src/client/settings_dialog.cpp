@@ -326,9 +326,8 @@ namespace hb::client
 			if (at.opens_section)
 			{
 				// set apart as on the front-end page: a different ink, a rule, and the rows indented under it
-				body.draw_text(target, lang::get(row.def->section), area.x, at.heading_y, section_heading_color);
-				const int rule_y = at.heading_y + body.get_line_height() + dialog_sections.rule_gap;
-				target.fill_rect(rect{area.x, rule_y, area.width, section_rule_thickness}, section_rule_color);
+				draw_section_header(target, body, lang::get(row.def->section), area.x, at.heading_y, area.width,
+				                    dialog_sections, section_ink::plain);
 			}
 			const int indent = at.indent;
 			const int y = at.row_y;

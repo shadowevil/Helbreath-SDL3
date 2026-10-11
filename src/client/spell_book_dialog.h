@@ -6,6 +6,7 @@
 #include "spell_text.h"    // spell_lock + the element labels
 #include "ui_colors.h"     // ui_colors::element_color - the element palette a row draws from
 #include "ui_controls.h"   // toggle - the study footer's auto-advance checkbox
+#include "ui_layout.h"     // row_list - the book and dev pages' selectable rows
 
 #include <array>
 #include <cstddef>
@@ -193,9 +194,6 @@ namespace hb::client
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
-		static constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
-		static constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
-
 		static constexpr int requirement_gap = 6; // study mode: air between a row's INT and SPI figures
 
 		// study mode: the auto-advance row above the strip; pad_x matches the strip's own so the two bands
@@ -233,7 +231,6 @@ namespace hb::client
 
 		// the open circle's rows, rebuilt on a circle change so every pass of a frame agrees on what row 3 is
 		void rebuild_visible();
-		[[nodiscard]] int row_at(int local_y) const; // the visible-row index under a y, or -1
 		void set_circle(int circle);
 		// The row metrics, measured ONCE at open (coding_standards.md sect. 14): font_cache reports LOGICAL
 		// metrics, so the numbers hold at any density.
@@ -290,9 +287,9 @@ namespace hb::client
 		spell_book_callbacks m_callbacks;
 
 		int m_circle = first_circle;
-		rect m_area{};   // the book page's scrolling list viewport (from layout_page)
-		int m_top_y = 0; // the page's scrolled content top (row i sits at m_top_y + i * m_row_height)
-		int m_hover_row = -1;
+		// the book page's rows (one per visible spell, laid out by layout_page); its hover is the hovered row. The
+		// armed spell is m_selected_index, keyed by spell rather than row, so it survives a circle change.
+		row_list m_book_rows;
 		int m_selected_index = -1; // the armed row, as an index into m_spells (survives a circle change)
 		bool m_studying = false;   // study mode (begin_study); never left in place - the screen re-mints the book
 
@@ -319,7 +316,7 @@ namespace hb::client
 		// dev pages (always members, never conditionally compiled - see the constructor note)
 		std::vector<std::string> m_effect_ids;
 		std::vector<std::string> m_preview_spell_ids;
-		int m_dev_hover_row = -1;
+		row_list m_dev_rows; // the active dev page's rows; the selection lives per page in m_dev_selected_row
 		std::array<int, dev_page_count> m_dev_selected_row{-1, -1}; // per dev page (effects, magic)
 		std::array<rect, dev_button_count> m_dev_button_rects{};
 		int m_dev_hover_button = -1;

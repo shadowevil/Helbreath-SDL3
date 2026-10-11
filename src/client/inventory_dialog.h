@@ -60,7 +60,7 @@ namespace hb::client
 	private:
 		// the front-most item whose silhouette (plus the hit margin) the panel-local point lands on, or 0
 		std::uint64_t item_at(int local_x, int local_y, screen_context& ctx);
-		// one pack icon at its panel-relative position, with an optional faint additive highlight
+		// one inventory icon at its panel-relative position, with an optional faint additive highlight
 		void draw_pack_item(renderer& target, screen_context& ctx, const panel_item& item, bool highlighted);
 		// the stack count just below the icon's opaque art, right-aligned to a fraction of its width; drawn in a pass
 		// after every icon, so no overlapping item ever covers a count (HB-0105)
@@ -97,7 +97,7 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
 
-		item_hitmask m_item_masks;      // pixel-perfect pack-icon hit masks, lazily loaded
+		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
 		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move
 		std::uint64_t m_drag_guid = 0;  // item being dragged (0 = none); its tooltip shows while held
 		int m_item_drag_dx = 0;         // grab offset of the cursor within the dragged item (logical)

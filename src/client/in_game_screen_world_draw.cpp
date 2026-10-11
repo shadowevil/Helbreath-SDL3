@@ -485,7 +485,7 @@ namespace hb::client
 			}
 			else if (item.ground != nullptr)
 			{
-				// an item lying on the tile: its ground icon (item_atlases sprite 0), faded for non-owners during
+				// an item lying on the tile: its ground icon (the item_atlases "ground" sheet), faded for non-owners during
 				// the owner-protection window. Anchored at the tile pixel; the frame's own pivot positions it.
 				const ground_item& gi = *item.ground;
 				const item_catalog::item_display* disp = item_catalog::get(gi.display_id);
@@ -494,7 +494,7 @@ namespace hb::client
 				{
 					// the icon, or its recolor when the item has a tint (HB-0441)
 					const item_art::frame_ref art = item_art::resolve(
-						target, m_context.item_atlases, item_catalog::ground_atlas_sprite, gi.display_id, 0,
+						target, m_context.item_atlases, item_catalog::ground_atlas_sprite, gi.display_id,
 						view->ground_frame, item_art::color_of_item(m_context.content, static_cast<int>(gi.item_id)));
 					sprite& ground_icons = *art.art;
 					const std::size_t frame = art.frame;

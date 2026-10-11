@@ -467,7 +467,7 @@ namespace hb::server
 		check(conjured != nullptr && rolled_then_spawned(from, spawn_kind::summon),
 		      "spawn kinds: a summon rolls and spawns as summon");
 
-		// HB-0431: a summon pays experience as its wild kind does, but never to its own summoner.
+		// HB-0431: a summon pays no experience to anyone, its summoner or another player.
 		const auto kill_by = [&](client_session& killer, std::uint32_t victim_id)
 		{
 			npc* victim = sim.find_npc(victim_id);
@@ -497,8 +497,8 @@ namespace hb::server
 		const npc* second = sim.summon_creature(caster, summon, field->identity.id, now, note);
 		const std::uint64_t stranger_before = stranger.experience;
 		const bool stranger_killed = second != nullptr && kill_by(stranger, second->entity.id());
-		check(stranger_killed && (tmpl->experience_max == 0 || stranger.experience > stranger_before),
-		      "summon experience: another player kills it and gains its kind's experience");
+		check(stranger_killed && stranger.experience == stranger_before,
+		      "summon experience: another player kills it and gains nothing");
 
 		from = notes.size();
 		static_cast<void>(sim.add_npc(self_test_creature(placed_guid, field->identity.id, centre.x - spot_offset,

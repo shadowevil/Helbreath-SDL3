@@ -1,7 +1,7 @@
 {
   "id": "HB-0427",
   "summary": "Safe mode: Ctrl still attacks neutral creatures, never friendly ones",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-11T05:17:20Z",
+  "updated": "2026-10-11T20:29:50Z",
   "links": {
     "commits": [],
     "files": [],

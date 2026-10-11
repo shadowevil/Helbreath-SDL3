@@ -180,6 +180,8 @@ TABLE_ORDER = [
     "aspects",
     "archetype_presets",
     "item_effects",
+    # HB-0441: item and appearance tints, before the items that name a color_id.
+    "appearance_colors",
     "items",
     "maps",
     "gameobjects",

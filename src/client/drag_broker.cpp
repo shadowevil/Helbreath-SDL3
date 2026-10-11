@@ -3,7 +3,7 @@
 #include "dialog.h" // dialog_manager (deliver_drop / find) + dialog (cancel_drag)
 #include "graphics_settings.h" // min_ui_scale / max_ui_scale
 #include "item_art.h"
-#include "item_catalog.h"      // pack_atlas_sprite
+#include "item_catalog.h"      // inventory_atlas_sprite
 #include "renderer.h"
 #include "screen.h" // screen_context (mouse_x/mouse_y, item_atlases, graphics)
 #include "sprite.h"
@@ -61,8 +61,8 @@ namespace hb::client
 		const float scale = effective_ui_scale(ctx.graphics.ui_scale); // same source as the dialog render + cursor map
 		// the icon, or its recolor when the item has a tint (HB-0441)
 		const item_art::frame_ref art =
-			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, m_payload.display_id,
-			                  std::max(ctx.wearer_sex, 0), m_payload.pack_frame,
+			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, m_payload.display_id,
+			                  m_payload.inventory_frame,
 			                  item_art::color_of_item(ctx.content, m_payload.item_id));
 		target.push_scale_about(scale, ctx.mouse_x, ctx.mouse_y);
 		art.art->draw(target, art.frame, ctx.mouse_x - m_grab_dx, ctx.mouse_y - m_grab_dy);

@@ -14,22 +14,21 @@
 
 namespace hb::client
 {
-	bool item_hitmask::ensure_loaded(const asset_archives& archives, std::string_view prefix,
-	                                 std::size_t sprite_index)
+	bool item_hitmask::ensure_loaded(const asset_archives& archives, std::size_t sprite_index)
 	{
 		if (m_attempted)
 		{
 			return m_usable;
 		}
 		m_attempted = true;
-		const std::vector<loaded_sprite> atlas = archives.load_group(prefix);
-		if (sprite_index >= atlas.size() || atlas[sprite_index].empty())
+		const loaded_sprite atlas = archives.load_sprite(item_catalog::atlas_sheet_path(sprite_index));
+		if (atlas.empty())
 		{
-			log::warning("item_hitmask: group '{}' has no sprite at slot {}", std::string(prefix), sprite_index);
+			log::warning("item_hitmask: no item atlas sheet '{}'", item_catalog::atlas_sheet_path(sprite_index));
 			return false;
 		}
 		{
-			const loaded_sprite& sheet = atlas[sprite_index];
+			const loaded_sprite& sheet = atlas;
 			// the archive already handed back RGBA8 pixels - no PNG decode
 			const std::uint8_t* pixels = sheet.rgba.data();
 			const int sheet_w = sheet.width;

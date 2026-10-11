@@ -198,11 +198,13 @@ namespace hb::client
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
 		{
-			// the item icon sheets (ground / pack / equip) the catalog frame indices index into. The pack icons are 1x
-			// pixel art every dialog enlarges by a window- and UI-scale factor, so they draw pre-resampled through
-			// item_icon_filter (HB-0396); the ground icons are world art and the equip sheet layers on the NEAREST doll
+			// the named item icon sheets (ground / inventory / equip, then their tint masks) the catalog frame indices
+			// index into. The inventory icons are 1x pixel art every dialog enlarges by a window- and UI-scale factor,
+			// so they draw pre-resampled through item_icon_filter (HB-0396); the ground icons are world art and the
+			// equip sheet layers on the NEAREST doll
 			static_cast<void>(m_item_atlases.load_pixel_art_group(target, *m_assets, item_catalog::item_atlas_group,
-			                                                      first_group_slot, m_sharp_resampler,
+			                                                      item_catalog::atlas_sheet_names, first_group_slot,
+			                                                      m_sharp_resampler,
 			                                                      item_icon_filter, sharp_item_atlases,
 			                                                      smoothed_item_atlases));
 		}});
@@ -333,7 +335,7 @@ namespace hb::client
 		              "the Debug tab must open on the filter release builds ship");
 		const int pick = std::clamp(m_screen_context->game.debug_item_upscaler, 0,
 		                            static_cast<int>(item_upscaler_choices.size()) - 1);
-		if (sprite* icons = m_item_atlases.find(first_group_slot + item_catalog::pack_atlas_sprite))
+		if (sprite* icons = m_item_atlases.find(first_group_slot + item_catalog::inventory_atlas_sprite))
 		{
 			icons->set_enlarge_filter(item_upscaler_choices[static_cast<std::size_t>(pick)]);
 		}
@@ -518,7 +520,8 @@ namespace hb::client
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
 			pivot_reload_group{std::string(ui_screens_group), &m_ui_screens, nullptr},
-			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr},
+			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,
+			                   {item_catalog::atlas_sheet_names.begin(), item_catalog::atlas_sheet_names.end()}},
 		};
 	}
 

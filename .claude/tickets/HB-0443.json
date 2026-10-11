@@ -1,14 +1,14 @@
 {
   "id": "HB-0443",
   "summary": "Berserk glow extends above the entity sprite",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-11T02:37:49Z",
-  "updated": "2026-10-11T05:14:56Z",
+  "updated": "2026-10-11T20:29:50Z",
   "links": {
     "commits": [],
     "files": [],

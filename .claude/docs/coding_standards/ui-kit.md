@@ -35,6 +35,30 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
   `draw_field_box` (also behind dropdowns). The user's spec for strength settings (2026-10-07): "a rectangle with
   internal buttons for 0%, 10%, 25%, 50%, 75%, 100%".
 
+### Layout pieces (`ui_layout.h`, HB-0459)
+
+- **Section headings** -> `draw_section_header(target, face, text, x, y, width, metrics, section_ink)`: the heading in
+  `ui_colors::section_heading` (pale parchment over gold rows), a 1px `section_rule` under it, `section_metrics` giving
+  the band, gap above, rule gap and row indent. `section_band_walk` places a row stack with a heading wherever the
+  section changes; both Settings surfaces lay out and draw through it (plain ink in-game, `shadowed` on the front end).
+- **Selectable rows** -> `row_list`: items of one height (`set_item_height(h, gap_above)`), optional group headings
+  (`add_header`, drawn with the section-heading style), laid into a scroll viewport with `layout(viewport, top_y,
+  item_width)`. It owns `item_rect` / `item_visible` / `item_at`, hover (`track_hover`), a selected item, optional
+  Up/Down/Home/End keys (`handle_key`) and `draw_washes` (`draw_row_wash` with `ui_colors::row_hover` /
+  `row_selected`). The owner draws item content. Users: the spell book (book + dev pages; the armed spell is keyed by
+  spell, so it passes its own state to `draw_row_wash`) and the shop's Buy / Sell cards (geometry + hover; a card's
+  hover is its border, not a wash).
+- **Two panes** -> `two_pane`: one rect split by `two_pane_style` (`split_percent`, `gutter`, `viewport_inset`) into two
+  bordered boxes (`ui_colors::pane_fill` / `pane_border`), each optionally owning a `scroll_view` (`set_scrollable`,
+  `begin` / `end`, `handle_event`, `update`). The character sheet's two stat columns use it.
+- **Progress bar** -> `measure_progress_bar(row, size, readout_font)` once, then `draw_progress_bar(target, layout,
+  fraction, palette, readout_font, sub_fraction)`. Rounded (radius half the height), drawn from primitives: track,
+  1px rim, a top-to-bottom shaded fill with a faint top highlight, an optional right-aligned `NN%` readout and, on
+  `thick` only, a pale sub-progress line along the bottom. Sizes thin / normal / thick are 2 / 3 / 5 logical px (the
+  3 / 6 / 11 px mockup at the 1440p / UI 150% target, ~0.45 logical per mockup px, floored at 2). `mastery_bar_palette`
+  takes the `ui_colors::mastery_bar_*` shades; another bar passes its own `progress_bar_palette`.
+- **Lock glyph** -> `ui_icons::lock` (Material "lock", 0xE897), baked, for locked list entries.
+
 ### Every popup has a button (user rule, 2026-10-03)
 
 > "all popup dialogs need to have an OK or some kind of button, not "esc to do action" type of thing. Escape should

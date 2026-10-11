@@ -119,12 +119,12 @@ namespace hb::client
 		static constexpr std::string_view ui_widgets_group = "sprites/ui_widgets";
 		static constexpr std::string_view objects_group = "sprites/objects";
 		static constexpr std::size_t first_group_slot = 0;
-		// the item atlas sheets drawn sharp: the pack icons only (item_catalog::pack_atlas_sprite)
-		static constexpr std::array<std::size_t, 1> sharp_item_atlases{item_catalog::pack_atlas_sprite};
-		// the NEAREST item atlas sheets UI anti-aliasing may smooth: the equip sheet the dolls wear. (The pack icons
+		// the item atlas sheets drawn sharp: the inventory icons only (item_catalog::inventory_atlas_sprite)
+		static constexpr std::array<std::size_t, 1> sharp_item_atlases{item_catalog::inventory_atlas_sprite};
+		// the NEAREST item atlas sheets UI anti-aliasing may smooth: the equip sheet the dolls wear. (The inventory icons
 		// are smoothed through their sharp frames; the ground icons are world art.)
 		static constexpr std::array<std::size_t, 1> smoothed_item_atlases{item_catalog::equip_atlas_sprite};
-		// how the dialogs enlarge the 1x pack icons: the user's pick of the HB-0396 candidates
+		// how the dialogs enlarge the 1x inventory icons: the user's pick of the HB-0396 candidates
 		static constexpr enlarge_filter item_icon_filter = enlarge_filter::sharp_unsharp;
 		// the backdrops are authored at screen size: drawn by cover fit, never at a logical size of their own
 		static constexpr float backdrop_density = 1.0f;
@@ -138,7 +138,7 @@ namespace hb::client
 		// Re-targets the dialog-density bindings to display scale x UI scale, so dialog text stays crisp.
 		void retarget_dialog_fonts();
 #ifdef DEF_CLAUDE_TESTING
-		// The Debug tab's item-upscaler pick, applied to the pack icons (their cached sizes rebake on next draw).
+		// The Debug tab's item-upscaler pick, applied to the inventory icons (their cached sizes rebake on next draw).
 		void apply_item_upscaler();
 #endif
 
@@ -174,7 +174,7 @@ namespace hb::client
 		ui_frame_sizes m_ui_frame_sizes;
 		sprite_collection m_ui_screens;
 		sprite_collection m_ui_widgets;
-		sprite_collection m_item_atlases; // the item icon sheets: ground / pack / equip
+		sprite_collection m_item_atlases; // the item icon sheets: ground / inventory / equip (+ their tint masks)
 		// the map-independent static-object art and its shadows, preloaded once so a map change never re-decodes it
 		sprite_collection m_object_sprites{"objects"};
 		shadow_caster m_object_shadows{shadow_anchor::tile_left}; // objects anchor at their tile's left edge

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0458",
+  "summary": "Item atlases: named sheets ground / inventory / equip + one mask sheet each",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T20:33:55Z",
+  "updated": "2026-10-11T22:49:34Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/item_catalog.h"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-11: rename sprites/item_atlases sheets to ground, inventory, equip, ground_mask, inventory_mask, equip_mask (one mask sheet per art sheet). Groundwork before the item redo.\n"
+}

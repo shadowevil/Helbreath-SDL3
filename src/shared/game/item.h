@@ -28,7 +28,36 @@ namespace hb::shared::game
 		right_finger = 10,
 		left_finger = 11,
 		back = 12,       // cape
+		bow = 13,        // held in the left hand, occupies both hands (HB-0460)
 	};
+
+	// True for a slot that fills both hands: a two-hander or a bow. Neither sits beside a shield or a weapon.
+	[[nodiscard]] constexpr bool occupies_both_hands(equip_position position)
+	{
+		return position == equip_position::two_hand || position == equip_position::bow;
+	}
+
+	// True for a slot that fills a hand at all: either hand alone, or both.
+	[[nodiscard]] constexpr bool occupies_a_hand(equip_position position)
+	{
+		return position == equip_position::left_hand || position == equip_position::right_hand ||
+		       occupies_both_hands(position);
+	}
+
+	// May two items be worn together? Not in the same slot, and a both-hands piece shares the hands with nothing.
+	[[nodiscard]] constexpr bool equip_positions_clash(equip_position first, equip_position second)
+	{
+		if (first == equip_position::none || second == equip_position::none)
+		{
+			return false;
+		}
+		if (first == second)
+		{
+			return true;
+		}
+		return (occupies_both_hands(first) && occupies_a_hand(second)) ||
+		       (occupies_both_hands(second) && occupies_a_hand(first));
+	}
 
 	// What an item is made of - drives durability / breakage / repair / sound, for equippable and
 	// non-equippable items alike (a potion is glass). Grown as items are added.

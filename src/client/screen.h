@@ -71,7 +71,7 @@ namespace hb::client
 	{
 		sprite_collection& ui_screens;
 		sprite_collection& ui_widgets;
-		sprite_collection& item_atlases; // ground / pack / equip icon sheets
+		sprite_collection& item_atlases; // ground / inventory / equip (+ their tint masks) icon sheets
 		// the static-map object art and its shadows, preloaded once: objects.pak is map-independent
 		sprite_collection& object_sprites;
 		shadow_caster& object_shadows;

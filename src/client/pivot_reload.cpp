@@ -46,6 +46,24 @@ namespace hb::client
 		       path[selector.size()] == '/';
 	}
 
+	std::int32_t pivot_reload::named_sheet_index(std::string_view path, const pivot_reload_group& group)
+	{
+		const std::string group_dir = group.prefix + "/";
+		if (!path.starts_with(group_dir))
+		{
+			return not_owned;
+		}
+		const std::string_view name = path.substr(group_dir.size());
+		for (std::size_t i = 0; i < group.sheet_names.size(); ++i)
+		{
+			if (group.sheet_names[i] == name)
+			{
+				return static_cast<std::int32_t>(i);
+			}
+		}
+		return not_owned;
+	}
+
 	void pivot_reload::configure(std::filesystem::path asset_root)
 	{
 		m_asset_root = std::move(asset_root);
@@ -98,7 +116,9 @@ namespace hb::client
 				{
 					continue;
 				}
-				const std::int32_t index = sprite_group_entry_index(item->path, group.prefix + "/");
+				const std::int32_t index = group.sheet_names.empty()
+				                               ? sprite_group_entry_index(item->path, group.prefix + "/")
+				                               : named_sheet_index(item->path, group);
 				if (index < 0)
 				{
 					continue;

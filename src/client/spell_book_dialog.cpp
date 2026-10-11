@@ -92,12 +92,13 @@ namespace hb::client
 		dialog::update(step_seconds);
 		// the tooltip dwell: moving to another row restarts the clock, so a tooltip only ever belongs to the
 		// row the cursor has actually settled on
-		if (m_hover_row != m_timed_row)
+		const int hover_row = m_book_rows.hovered();
+		if (hover_row != m_timed_row)
 		{
-			m_timed_row = m_hover_row;
+			m_timed_row = hover_row;
 			m_hover_seconds = 0.0;
 		}
-		else if (m_hover_row >= 0)
+		else if (hover_row >= 0)
 		{
 			m_hover_seconds += step_seconds;
 		}
@@ -105,12 +106,12 @@ namespace hb::client
 
 	void spell_book_dialog::clear_hover()
 	{
-		m_hover_row = -1;
+		m_book_rows.clear_hover();
 		m_hover_circle = -1;
 		m_pressed_circle = -1;
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
-		m_dev_hover_row = -1;
+		m_dev_rows.clear_hover();
 		m_dev_hover_button = -1;
 	}
 
@@ -158,7 +159,7 @@ namespace hb::client
 				}
 			}
 		}
-		m_hover_row = -1;
+		m_book_rows.clear_hover();
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
 		rebuild_visible();
@@ -222,7 +223,8 @@ namespace hb::client
 				m_visible.push_back(i);
 			}
 		}
-		m_hover_row = -1;
+		m_book_rows.set_items(static_cast<int>(m_visible.size())); // live now, not only at the next layout
+		m_book_rows.clear_hover();
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
 	}
@@ -239,16 +241,6 @@ namespace hb::client
 		rebuild_visible();
 	}
 
-	int spell_book_dialog::row_at(int local_y) const
-	{
-		if (m_row_height <= 0)
-		{
-			return -1;
-		}
-		const int row = (local_y - m_top_y) / m_row_height;
-		return (row >= 0 && row < static_cast<int>(m_visible.size())) ? row : -1;
-	}
-
 	int spell_book_dialog::page_content_height(int page) const
 	{
 #ifdef DEF_CLAUDE_TESTING
@@ -262,10 +254,23 @@ namespace hb::client
 		return static_cast<int>(m_visible.size()) * m_row_height;
 	}
 
-	void spell_book_dialog::layout_page(int /*page*/, const rect& area, int top_y, screen_context& /*ctx*/)
+	void spell_book_dialog::layout_page(int page, const rect& area, int top_y, screen_context& /*ctx*/)
 	{
-		m_area = area; // the scroll viewport (the base already carves the footer out of it)
-		m_top_y = top_y;
+		// `area` is the scroll viewport (the base already carves the footer out of it)
+#ifdef DEF_CLAUDE_TESTING
+		if (page != book_page)
+		{
+			m_dev_rows.set_item_height(dev_row_height);
+			m_dev_rows.set_items(static_cast<int>(dev_page_items(page).size()));
+			m_dev_rows.layout(area, top_y);
+			return;
+		}
+#else
+		static_cast<void>(page);
+#endif
+		m_book_rows.set_item_height(m_row_height);
+		m_book_rows.set_items(static_cast<int>(m_visible.size()));
+		m_book_rows.layout(area, top_y);
 	}
 
 	void spell_book_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -278,21 +283,14 @@ namespace hb::client
 			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
-				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
-				if (row_y + dev_row_height < area.y || row_y > area.y + area.height)
+				const int item = static_cast<int>(i);
+				if (!m_dev_rows.item_visible(item))
 				{
 					continue; // scrolled out of the viewport
 				}
-				const rect row{area.x, row_y, area.width, dev_row_height};
-				if (static_cast<int>(i) == selected)
-				{
-					target.fill_rect(row, row_selected);
-				}
-				else if (static_cast<int>(i) == m_dev_hover_row)
-				{
-					target.fill_rect(row, row_hover);
-				}
-				const int text_y = row_y + (dev_row_height - body.get_line_height()) / 2;
+				const rect row = m_dev_rows.item_rect(item);
+				draw_row_wash(target, row, item == selected ? row_state::selected : m_dev_rows.state_of(item));
+				const int text_y = row.y + (dev_row_height - body.get_line_height()) / 2;
 				body.draw_text(target, items[i], area.x + dev_text_pad_x, text_y, ui_colors::panel_body);
 			}
 			return;
@@ -316,11 +314,13 @@ namespace hb::client
 
 		for (std::size_t i = 0; i < m_visible.size(); ++i)
 		{
-			const int row_y = m_top_y + static_cast<int>(i) * m_row_height;
-			if (row_y + m_row_height < area.y || row_y > area.y + area.height)
+			const int item = static_cast<int>(i);
+			if (!m_book_rows.item_visible(item))
 			{
 				continue; // scrolled out of the viewport
 			}
+			const rect row = m_book_rows.item_rect(item);
+			const int row_y = row.y;
 			const spell_book_entry& entry = m_spells[m_visible[i]];
 			// while studying, the study tail replaces the mana and lock reason on EVERY row (magic-shop.md sect. 5).
 			// DIMMED = nothing to do with it: known or not for sale while studying, locked in the normal book.
@@ -328,15 +328,10 @@ namespace hb::client
 			const bool dimmed = studying ? (entry.study == spell_study_state::known ||
 			                                entry.study == spell_study_state::not_for_sale)
 			                             : entry.lock != spell_text::spell_lock::none;
-			const rect row{area.x, row_y, area.width, m_row_height};
-			if (static_cast<int>(m_visible[i]) == m_selected_index)
-			{
-				target.fill_rect(row, row_selected);
-			}
-			else if (static_cast<int>(i) == m_hover_row)
-			{
-				target.fill_rect(row, row_hover);
-			}
+			// the armed spell is lit by identity (m_selected_index), the hover by row
+			draw_row_wash(target, row,
+			              static_cast<int>(m_visible[i]) == m_selected_index ? row_state::selected
+			                                                                  : m_book_rows.state_of(item));
 
 			// the name is server content, resolved every render with the RAW internal name as the fallback
 			const std::string display_name =
@@ -511,21 +506,11 @@ namespace hb::client
 			const std::size_t slot = dev_slot(page);
 			if (incoming.type == event_type::mouse_move)
 			{
-				m_dev_hover_row = -1;
-				if (m_area.contains(incoming.x, incoming.y))
-				{
-					const int row = (incoming.y - m_top_y) / dev_row_height;
-					if (row >= 0 && row < static_cast<int>(items.size()))
-					{
-						m_dev_hover_row = row;
-					}
-				}
+				m_dev_rows.track_hover(incoming);
 				return false;
 			}
-			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-			    m_area.contains(incoming.x, incoming.y))
 			{
-				const int row = (incoming.y - m_top_y) / dev_row_height;
+				const int row = m_dev_rows.pressed_item(incoming);
 				if (row >= 0 && row < static_cast<int>(items.size()))
 				{
 					m_dev_selected_row.fill(-1);
@@ -563,7 +548,7 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_move)
 		{
-			m_hover_row = m_area.contains(incoming.x, incoming.y) ? row_at(incoming.y) : -1;
+			m_book_rows.track_hover(incoming);
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
@@ -572,14 +557,8 @@ namespace hb::client
 			m_pressed_circle = -1;
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_area.contains(incoming.x, incoming.y))
+		if (const int row = m_book_rows.pressed_item(incoming); row >= 0)
 		{
-			const int row = row_at(incoming.y);
-			if (row < 0)
-			{
-				return false;
-			}
 			const std::size_t index = m_visible[static_cast<std::size_t>(row)];
 			if (m_studying)
 			{
@@ -829,15 +808,16 @@ namespace hb::client
 
 	void spell_book_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 	{
-		if (active_page() != book_page || m_hover_row < 0 || m_hover_seconds < tooltip_dwell_seconds)
+		const int hover_row = m_book_rows.hovered();
+		if (active_page() != book_page || hover_row < 0 || m_hover_seconds < tooltip_dwell_seconds)
 		{
 			return;
 		}
-		if (m_hover_row >= static_cast<int>(m_visible.size()))
+		if (hover_row >= static_cast<int>(m_visible.size()))
 		{
 			return;
 		}
-		draw_row_tooltip(target, ctx, m_spells[m_visible[static_cast<std::size_t>(m_hover_row)]]);
+		draw_row_tooltip(target, ctx, m_spells[m_visible[static_cast<std::size_t>(hover_row)]]);
 	}
 
 	void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
@@ -1184,13 +1164,12 @@ namespace hb::client
 			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
-				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
-				if (row_y + dev_row_height < m_area.y || row_y > m_area.y + m_area.height)
+				if (!m_dev_rows.item_visible(static_cast<int>(i)))
 				{
 					continue;
 				}
 				add_widget_value(out, std::string(row_prefix) + items[i], widget_kind::list_item, items[i],
-				                 rect{m_area.x, row_y, m_area.width, dev_row_height},
+				                 m_dev_rows.item_rect(static_cast<int>(i)),
 				                 std::string(checkbox_value(static_cast<int>(i) == selected)));
 			}
 			const bool blend_allowed = page != magic_page;
@@ -1222,11 +1201,11 @@ namespace hb::client
 		const content_localization& strings = ctx.content.localization();
 		for (std::size_t i = 0; i < m_visible.size(); ++i)
 		{
-			const int row_y = m_top_y + static_cast<int>(i) * m_row_height;
-			if (row_y + m_row_height < m_area.y || row_y > m_area.y + m_area.height)
+			if (!m_book_rows.item_visible(static_cast<int>(i)))
 			{
 				continue;
 			}
+			const rect row = m_book_rows.item_rect(static_cast<int>(i));
 			const spell_book_entry& entry = m_spells[m_visible[i]];
 			if (m_studying)
 			{
@@ -1235,14 +1214,13 @@ namespace hb::client
 				std::string state = agent_study_state(entry);
 				add_widget_value(out, "study_" + entry.id, widget_kind::list_item,
 				                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
-				                 rect{m_area.x, row_y, m_area.width, m_row_height}, std::move(state),
+				                 row, std::move(state),
 				                 entry.study == spell_study_state::learnable);
 				continue;
 			}
 			add_widget_value(out, "spell_" + entry.id, widget_kind::list_item,
 			                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
-			                 rect{m_area.x, row_y, m_area.width, m_row_height},
-			                 std::string(checkbox_value(static_cast<int>(m_visible[i]) == m_selected_index)),
+			                 row, std::string(checkbox_value(static_cast<int>(m_visible[i]) == m_selected_index)),
 			                 entry.lock == spell_text::spell_lock::none);
 		}
 		// the circle strip: ten text controls, reported as tabs because that is what they are - one page each

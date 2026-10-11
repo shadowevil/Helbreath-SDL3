@@ -15,6 +15,7 @@ namespace hb::client
 {
 
 	class asset_archives;
+	struct loaded_sprite;
 	class sharp_resampler;
 	class ui_frame_sizes;
 
@@ -53,12 +54,14 @@ namespace hb::client
 		                                    std::size_t first_slot, float render_density, sharp_resampler& resampler,
 		                                    const ui_frame_sizes* sizes);
 
-		// The pixel-art form (HB-0396): native-size 1x art whose `sharp_slots` (group-relative) draw pre-resampled to
-		// their exact pixel size, enlarged by `enlarge`; every other slot draws the ordinary way, NEAREST, and those
-		// in `smoothed_slots` may be smoothed by UI anti-aliasing. Every slot keeps its pixels on the CPU, so its
-		// frames can be recolored (HB-0441).
+		// The pixel-art form (HB-0396) of a group of NAMED sheets (HB-0458): "<prefix>/<sheet_names[i]>" loads into
+		// slot first_slot + i. Native-size 1x art whose `sharp_slots` (group-relative) draw pre-resampled to their
+		// exact pixel size, enlarged by `enlarge`; every other slot draws the ordinary way, NEAREST, and those in
+		// `smoothed_slots` may be smoothed by UI anti-aliasing. Every slot keeps its pixels on the CPU, so its frames
+		// can be recolored (HB-0441). False when any named sheet is absent (the rest still load).
 		[[nodiscard]] bool load_pixel_art_group(renderer& target, const asset_archives& archives,
-		                                        std::string_view prefix, std::size_t first_slot,
+		                                        std::string_view prefix, std::span<const std::string_view> sheet_names,
+		                                        std::size_t first_slot,
 		                                        sharp_resampler& resampler, enlarge_filter enlarge,
 		                                        std::span<const std::size_t> sharp_slots,
 		                                        std::span<const std::size_t> smoothed_slots);
@@ -73,7 +76,7 @@ namespace hb::client
 		// The shared body of the loads; the sharp pair is null for an ordinary group. With a resampler, only the
 		// group-relative `sharp_slots` go sharp, or every slot when it is empty. `smoothing` applies to the slots in
 		// `smoothed_slots`, or to every slot when it is empty.
-		[[nodiscard]] bool load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
+		[[nodiscard]] bool load_slots(renderer& target, std::vector<loaded_sprite> sprites, std::string_view prefix,
 		                              std::size_t first_slot, bool smooth, float render_density,
 		                              sharp_resampler* resampler, const ui_frame_sizes* sizes,
 		                              enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,

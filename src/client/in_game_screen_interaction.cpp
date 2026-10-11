@@ -605,8 +605,8 @@ namespace hb::client
 	{
 		for (const panel_item& piece : m_equipped_items)
 		{
-			const bool weapon_slot = piece.equip_position == static_cast<int>(game::equip_position::right_hand) ||
-			                         piece.equip_position == static_cast<int>(game::equip_position::two_hand);
+			const auto slot = static_cast<game::equip_position>(piece.equip_position);
+			const bool weapon_slot = slot == game::equip_position::right_hand || game::occupies_both_hands(slot);
 			// 0 of a positive max is broken, and a broken weapon is no weapon (the server's rule too)
 			const bool broken = piece.max_durability > 0 && piece.current_durability <= 0;
 			if (!weapon_slot || broken)

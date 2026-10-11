@@ -132,7 +132,7 @@ namespace hb::client
 		bool debug_legacy_ambient = false;
 
 #ifdef DEF_CLAUDE_TESTING
-		// which item upscaler the dialogs' pack icons use, an index into item_upscaler_choices (HB-0396)
+		// which item upscaler the dialogs' inventory icons use, an index into item_upscaler_choices (HB-0396)
 		int debug_item_upscaler = default_debug_item_upscaler;
 		// which search plans click-to-move, an index into path_candidates (HB-0398)
 		int debug_pathfinder = default_debug_pathfinder;

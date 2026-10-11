@@ -247,26 +247,6 @@ namespace hb::client
 		}
 	}
 
-	section_band_walk::placement section_band_walk::next(std::string_view section)
-	{
-		placement where;
-		if (!section.empty() && section != m_section)
-		{
-			m_section = section;
-			// air above a heading that is not the first on the page, then the band the heading occupies
-			m_y += m_first_section ? 0 : m_bands.gap_above;
-			m_first_section = false;
-			where.opens_section = true;
-			where.heading_y = m_y;
-			m_y += m_bands.heading_h;
-		}
-		// rows sit indented under their heading; a category with no headings keeps the full width
-		where.indent = m_section.empty() ? 0 : m_bands.indent;
-		where.row_y = m_y;
-		m_y += m_row_h;
-		return where;
-	}
-
 	void hover_dwell::update(double step_seconds)
 	{
 		if (m_candidate.empty() || m_candidate != m_timed)

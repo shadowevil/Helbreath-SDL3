@@ -143,6 +143,8 @@ namespace hb::client::item_text
 			return lang::localized("item.equip.right_hand");
 		case equip_position::two_hand:
 			return lang::localized("item.equip.two_hand");
+		case equip_position::bow:
+			return lang::localized("item.equip.bow");
 		case equip_position::right_finger:
 			return lang::localized("item.equip.right_finger");
 		case equip_position::left_finger:

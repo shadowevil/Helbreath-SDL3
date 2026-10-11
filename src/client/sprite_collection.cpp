@@ -51,38 +51,51 @@ namespace hb::client
 	                                   std::string_view prefix, std::size_t first_slot, bool smooth,
 	                                   float render_density, ui_smoothing smoothing)
 	{
-		return load_slots(target, archives, prefix, first_slot, smooth, render_density, nullptr, nullptr,
-		                  enlarge_filter::catmull_rom, {}, smoothing, {}, false);
+		return load_slots(target, archives.load_group(prefix), prefix, first_slot, smooth, render_density, nullptr,
+		                  nullptr, enlarge_filter::catmull_rom, {}, smoothing, {}, false);
 	}
 
 	bool sprite_collection::load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
 	                                         std::size_t first_slot, float render_density, sharp_resampler& resampler,
 	                                         const ui_frame_sizes* sizes)
 	{
-		return load_slots(target, archives, prefix, first_slot, false, render_density, &resampler, sizes,
-		                  enlarge_filter::catmull_rom, {}, ui_smoothing::never, {}, false);
+		return load_slots(target, archives.load_group(prefix), prefix, first_slot, false, render_density, &resampler,
+		                  sizes, enlarge_filter::catmull_rom, {}, ui_smoothing::never, {}, false);
 	}
 
 	bool sprite_collection::load_pixel_art_group(renderer& target, const asset_archives& archives,
-	                                             std::string_view prefix, std::size_t first_slot,
-	                                             sharp_resampler& resampler, enlarge_filter enlarge,
-	                                             std::span<const std::size_t> sharp_slots,
+	                                             std::string_view prefix, std::span<const std::string_view> sheet_names,
+	                                             std::size_t first_slot, sharp_resampler& resampler,
+	                                             enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
 	                                             std::span<const std::size_t> smoothed_slots)
 	{
+		std::vector<loaded_sprite> sprites;
+		sprites.reserve(sheet_names.size());
+		bool every_sheet = true;
+		for (const std::string_view name : sheet_names)
+		{
+			const std::string path = std::format("{}/{}", prefix, name);
+			sprites.push_back(archives.load_sprite(path));
+			if (sprites.back().empty())
+			{
+				log::error("sprite collection '{}': no sheet '{}'", m_name, path);
+				every_sheet = false;
+			}
+		}
 		// an empty list would mean every slot, so no slot named means none smoothed
 		const ui_smoothing smoothing = smoothed_slots.empty() ? ui_smoothing::never : ui_smoothing::allowed;
-		return load_slots(target, archives, prefix, first_slot, false, native_render_density, &resampler, nullptr,
-		                  enlarge, sharp_slots, smoothing, smoothed_slots, true);
+		const bool loaded = load_slots(target, std::move(sprites), prefix, first_slot, false, native_render_density,
+		                               &resampler, nullptr, enlarge, sharp_slots, smoothing, smoothed_slots, true);
+		return loaded && every_sheet;
 	}
 
-	bool sprite_collection::load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
+	bool sprite_collection::load_slots(renderer& target, std::vector<loaded_sprite> sprites, std::string_view prefix,
 	                                   std::size_t first_slot, bool smooth, float render_density,
 	                                   sharp_resampler* resampler, const ui_frame_sizes* sizes,
 	                                   enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
 	                                   ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots,
 	                                   bool keep_pixels)
 	{
-		std::vector<loaded_sprite> sprites = archives.load_group(prefix);
 		if (sprites.empty())
 		{
 			log::error("sprite collection '{}': no sprites under '{}'", m_name, prefix);

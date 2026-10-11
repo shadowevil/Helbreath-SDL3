@@ -6,7 +6,8 @@
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "sprite_collection.h"
-#include "ui_controls.h" // scroll_view, dropdown
+#include "ui_controls.h" // dropdown
+#include "ui_layout.h"   // two_pane - the two stat columns
 
 #include "shared/game/appearance.h"
 
@@ -207,7 +208,6 @@ namespace hb::client
 		static constexpr int box_inset = 5;  // inner padding inside a bordered box
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
-		static constexpr color box_border{96, 88, 74, 255};
 		static constexpr color box_fill{18, 17, 15, 90};
 		static constexpr color status_shadow{16, 16, 18, 255};
 		static constexpr int stat_row_h = 15;
@@ -246,11 +246,11 @@ namespace hb::client
 		static constexpr int stats_col_gap = 8;
 		static constexpr int stats_dropdown_h = 18;
 		static constexpr int stats_row_gap = 4;         // between a column's dropdown and its content
-		static constexpr int stats_viewport_inset = 2;  // the scroll viewport, in from the column's box
+		// the two columns as a kit split: an even share each, the column gap between, the viewport inset
+		static constexpr two_pane_style stats_split{.split_percent = 50, .gutter = stats_col_gap, .viewport_inset = 2};
 		static constexpr int stat_column_pad_x = 6;
 		static constexpr int stat_column_top_pad = 3;
 		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
-		static constexpr color stat_box_fill{28, 26, 23, 235};
 		static constexpr color stat_label_color{188, 180, 160, 255};
 		static constexpr color stat_value_color{238, 234, 224, 255};
 
@@ -307,9 +307,8 @@ namespace hb::client
 
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
 		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
-		// draws the selected category's stat rows inside a column's scroll view
-		void draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll, const rect& content_box,
-		                      int category_index);
+		// draws the selected category's stat rows inside one column's pane
+		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
 
 		sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 		int m_doll_sex = -1;
@@ -355,15 +354,12 @@ namespace hb::client
 		doll_metrics m_dm{};
 		rect m_equip_box{}; // bordered box wrapping the doll + the equip slots
 		rect m_stats_box{}; // bordered box holding the two stat columns
-		rect m_left_content{};
-		rect m_right_content{};
 
 		// two stat columns: a category dropdown over an independently-scrolling content area (the page never
 		// scrolls). The player sees two categories (sets of stats) at a time, one per column.
 		dropdown m_cat_left;
 		dropdown m_cat_right;
-		scroll_view m_stats_left;
-		scroll_view m_stats_right;
+		two_pane m_stat_panes; // the two columns' bordered boxes, each owning its scroll
 		bool m_stats_init = false;
 		// the starting categories (Attributes, Combat by default) and the callback that reports a switch back
 		int m_initial_cat_left = 0;

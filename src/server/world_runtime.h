@@ -341,9 +341,6 @@ namespace hb::server
 			static_cast<int>(hb::shared::net::character_stat_count) * hb::shared::net::character_stat_base;
 
 		// --- items ---
-		static constexpr auto equip_two_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::two_hand);
-		static constexpr auto equip_left_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::left_hand);
-		static constexpr auto equip_right_hand = static_cast<std::uint8_t>(hb::shared::game::equip_position::right_hand);
 		static constexpr int unlimited_stack_cap = 1'000'000'000; // max_stack < 0 merges to this, clear of int overflow
 
 		// --- spawns, fields, chat and regen ---
@@ -807,7 +804,8 @@ namespace hb::server
 			hook_type hook = build(context);
 			return hooks->fire(hook);
 		}
-		// The pieces a player wears, by guid: what a player hook reaches after the world and map tables.
+		// The pieces a player wears, by guid: what a player hook reaches after the world and map tables. Sized by the
+		// slots up to back (12): the bow (13) only replaces the hand slots it clashes with, so 12 still bounds a body.
 		static constexpr std::size_t worn_piece_capacity =
 			static_cast<std::size_t>(hb::shared::game::equip_position::back);
 		struct worn_guid_list

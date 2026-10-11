@@ -47,7 +47,9 @@ namespace hb::client
 		case ep::right_hand:
 			return 70; // one-handed weapon
 		case ep::two_hand:
-			return 80; // two-handed weapon / bow
+			return 80; // two-handed weapon
+		case ep::bow:
+			return 60; // bow: held in the left hand, so it shares the shield's depth
 		default:
 			return 90; // neck / fingers: no world overlay, drawn last if ever present
 		}
@@ -62,6 +64,17 @@ namespace hb::client
 	{
 		const auto pos = static_cast<game::equip_position>(piece.equip_position);
 		return pos == game::equip_position::right_hand || pos == game::equip_position::two_hand;
+	}
+
+	bool player_renderer::is_bow(const equipped_visual& piece)
+	{
+		return static_cast<game::equip_position>(piece.equip_position) == game::equip_position::bow;
+	}
+
+	bool player_renderer::piece_behind_body(const equipped_visual& piece, std::uint8_t facing)
+	{
+		return (is_cape(piece) && cape_behind_body(facing)) || (is_weapon(piece) && weapon_behind_body(facing)) ||
+		       (is_bow(piece) && bow_behind_body(facing));
 	}
 
 	std::size_t player_renderer::hair_slot(const game::appearance& look, std::size_t action)
@@ -230,13 +243,9 @@ namespace hb::client
 		order.reserve(worn.size());
 		for (const equipped_visual& piece : worn)
 		{
-			if (is_cape(piece) && cape_behind_body(facing))
+			if (piece_behind_body(piece, facing))
 			{
 				continue; // hidden behind the body for this facing - already drawn under
-			}
-			if (is_weapon(piece) && weapon_behind_body(facing))
-			{
-				continue; // weapon behind the body at N/W/NW - already drawn under
 			}
 			order.push_back(&piece);
 		}
@@ -304,16 +313,14 @@ namespace hb::client
 		{
 			return;
 		}
-		const bool cape_under = cape_behind_body(facing);
-		const bool weapon_under = weapon_behind_body(facing);
-		if (!cape_under && !weapon_under)
+		if (!any_behind_body(facing))
 		{
 			return; // nothing hides behind the body at this facing
 		}
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
 		for (const equipped_visual& piece : worn)
 		{
-			if ((is_cape(piece) && cape_under) || (is_weapon(piece) && weapon_under))
+			if (piece_behind_body(piece, facing))
 			{
 				draw_worn_piece(piece, item_sprite, frame, x, y, alpha);
 			}
@@ -389,9 +396,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const bool cape_under = cape_behind_body(facing);
-		const bool weapon_under = weapon_behind_body(facing);
-		if (!cape_under && !weapon_under)
+		if (!any_behind_body(facing))
 		{
 			return; // nothing hides behind the body at this facing
 		}
@@ -399,7 +404,7 @@ namespace hb::client
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
 		for (const equipped_visual& piece : worn)
 		{
-			if ((is_cape(piece) && cape_under) || (is_weapon(piece) && weapon_under))
+			if (piece_behind_body(piece, facing))
 			{
 				draw_worn_piece(piece, item_sprite, frame, x, y, alpha, &modulate);
 			}

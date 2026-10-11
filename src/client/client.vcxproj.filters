@@ -533,6 +533,9 @@
     <ClCompile Include="ui_icons.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
+    <ClCompile Include="ui_layout.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
     <ClCompile Include="tile_sheet_set.cpp">
       <Filter>engine\tiles</Filter>
     </ClCompile>
@@ -806,6 +809,9 @@
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_icons.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_layout.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_effects.h">

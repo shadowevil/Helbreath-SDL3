@@ -62,7 +62,7 @@ namespace hb::client::item_art
 		return appearance::color_of(hb::shared::game::appearance_usage::item, color_id);
 	}
 
-	frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite, int display_id, int sex,
+	frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite, int display_id,
 	                  int frame, std::uint16_t color_id)
 	{
 		sprite& atlas = atlases[atlas_sprite];
@@ -72,12 +72,20 @@ namespace hb::client::item_art
 		{
 			return plain;
 		}
-		const item_catalog::item_display* display = item_catalog::get(display_id);
-		const item_catalog::gendered_view* view = display != nullptr ? display->view_for(sex) : nullptr;
-		const int mask = view != nullptr ? view->tint_mask_in(atlas_sprite) : item_catalog::no_frame;
+		// HB-0458: the mask is the same frame index of the art sheet's mask sheet, when it has one of the frame's size
+		sprite* masks = atlases.find(item_catalog::tint_mask_sprite_of(atlas_sprite));
+		int mask = sprite::no_mask;
+		if (masks != nullptr && static_cast<std::size_t>(frame) < masks->get_frame_count())
+		{
+			const hb::shared::sprite_sheet::sprite_frame art_frame = atlas.get_frame(static_cast<std::size_t>(frame));
+			const hb::shared::sprite_sheet::sprite_frame mask_frame = masks->get_frame(static_cast<std::size_t>(frame));
+			if (mask_frame.width != 0 && mask_frame.width == art_frame.width && mask_frame.height == art_frame.height)
+			{
+				mask = frame;
+			}
+		}
 		sprite* tinted = atlas.recolored(target, static_cast<std::size_t>(frame),
-		                                 atlases[item_catalog::tint_mask_atlas_sprite],
-		                                 mask >= 0 ? mask : sprite::no_mask, *tint);
+		                                 masks != nullptr ? *masks : atlas, mask, *tint);
 		return tinted != nullptr ? frame_ref{tinted, 0} : plain;
 	}
 

@@ -99,6 +99,9 @@ namespace hb::client
 		// The main-hand weapon draws behind the body at N, W and NW (the original's _cDrawingOrder).
 		static constexpr std::array<bool, hb::shared::game::direction_count> weapon_behind_by_facing{
 			true, false, false, false, false, false, true, true};
+		// A bow follows the LEFT hand: behind the body at N, NE and E, where that hand is hidden (HB-0385).
+		static constexpr std::array<bool, hb::shared::game::direction_count> bow_behind_by_facing{
+			true, true, true, false, false, false, false, false};
 
 		// Over-body layer ranks (scaled x10 so a cape can slot at a half-step between head and left_hand).
 		static constexpr int cape_frontmost_rank = 1000;
@@ -128,9 +131,21 @@ namespace hb::client
 		{
 			return weapon_behind_by_facing[facing % hb::shared::game::direction_count];
 		}
+		[[nodiscard]] static constexpr bool bow_behind_body(std::uint8_t facing)
+		{
+			return bow_behind_by_facing[facing % hb::shared::game::direction_count];
+		}
 		[[nodiscard]] static bool is_cape(const equipped_visual& piece);
-		// The main hand only; the off-hand / shield keeps its fixed over-body rank, as in the original.
+		// The right-hand weapon only; a bow (left hand) and the shield are not, so they keep their own depth.
 		[[nodiscard]] static bool is_weapon(const equipped_visual& piece);
+		[[nodiscard]] static bool is_bow(const equipped_visual& piece);
+		// Does this piece draw in the under-body pass at this facing?
+		[[nodiscard]] static bool piece_behind_body(const equipped_visual& piece, std::uint8_t facing);
+		// Does anything at all hide behind the body at this facing? (lets the under pass skip early)
+		[[nodiscard]] static constexpr bool any_behind_body(std::uint8_t facing)
+		{
+			return cape_behind_body(facing) || weapon_behind_body(facing) || bow_behind_body(facing);
+		}
 
 		// The body layers.
 		void ensure_loaded(std::uint8_t sex);

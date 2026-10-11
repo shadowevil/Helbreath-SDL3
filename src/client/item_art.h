@@ -26,11 +26,11 @@ namespace hb::client::item_art
 		std::size_t frame = 0;
 	};
 
-	// The art for `display_id`'s `frame` in the item atlas sprite `atlas_sprite` (item_catalog's ground / pack /
-	// equip_atlas_sprite) for a wearer `sex`: recolored through the view's tint mask (a frame of the mask atlas)
+	// The art for `display_id`'s `frame` in the item atlas sprite `atlas_sprite` (item_catalog's ground / inventory
+	// / equip_atlas_sprite): recolored through its tint mask (the same frame of the mask sheet)
 	// when the item has a tint (`color_id`, or the testing override), else the plain frame. Never null.
 	[[nodiscard]] frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite,
-	                                int display_id, int sex, int frame, std::uint16_t color_id);
+	                                int display_id, int frame, std::uint16_t color_id);
 
 	// An item definition's colour id (items cache, HB-0450); 0 = untinted, or an unknown item.
 	[[nodiscard]] std::uint16_t color_of_item(const content_cache& content, int item_id);

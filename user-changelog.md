@@ -1,6 +1,7 @@
 ## Script hooks groundwork, creature mana and sharper item art
 
 **Fixed**
+- Bows no longer vanish behind your character when facing west.
 - Creatures now go after your summons as readily as after you.
 - In safe mode, holding Ctrl lets you attack neutral creatures but never friendly ones.
 - The Berserk glow stays on the creature instead of spilling above it.
@@ -18,7 +19,7 @@
 
 **Added**
 - Summoned creatures carry their summoner's name ("ShadowEvil's Orc") and a gold "Summoned Creature" label, and the summoner sees how long each one has left.
-- Killing someone else's summon gives experience; killing your own does not.
+- Summoned creatures give no experience when killed.
 - New Small Mana and Small Stamina Potions, and Big Health, Mana and Stamina Potions that restore half again as much.
 - The Small Health Potion has new art, tinted red to match the other potions.
 - Every underwear colour is now available to every character.
@@ -43,6 +44,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- Bows have their own equipment slot; equipping one takes off your shield and weapon, and the reverse.
 - Summoned creatures fight like their wild kin, with the same attacks and spells.
 - The poison clouds around poisonous creatures now glow over the creature instead of hiding behind it.
 - Every map is filled to between half and three quarters of its creature limit, which grows with the map's open ground: quiet maps such as the towns, farms, Tower of Hell and Middleland gain wandering monsters, Middleland adds Orc Mages and more of its rarer monsters, the Druncn City gets its roaming monsters back, and the most crowded maps (the Inferno levels, Procella, the battlefield and some dungeons and hunting zones) thin out.

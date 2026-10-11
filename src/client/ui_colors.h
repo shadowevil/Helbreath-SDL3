@@ -202,6 +202,28 @@ namespace hb::client::ui_colors
 	// under an NPC's name (Game.cpp DrawNpcName, :29161).
 	inline constexpr color subtitle_default_gold{240, 240, 70, 255};
 
+	// REMAKE (HB-0459): the UI kit's layout pieces (ui_layout.h).
+	// A section heading in PALE parchment ink over gold rows, two hues so it reads, underlined by a dim warm rule.
+	inline constexpr color section_heading = panel_body;
+	inline constexpr color section_rule{86, 74, 58, 200};
+	// A selectable row's wash: faint under the hovered row, lit under the selected one.
+	inline constexpr color row_hover{255, 255, 255, 38};
+	inline constexpr color row_selected{120, 180, 255, 74};
+	// A bordered pane (two_pane): a dark well and a warm 1px border.
+	inline constexpr color pane_fill{28, 26, 23, 235};
+	inline constexpr color pane_border{96, 88, 74, 255};
+
+	// REMAKE (HB-0459): the mastery progress bar - a near-black rounded track with a dim rim, a Forest-jade fill shaded
+	// top to bottom under a faint highlight, and a pale line for the progress toward the next point. Other bars supply
+	// their own progress_bar_palette (ui_layout.h) and keep the track.
+	inline constexpr color mastery_bar_track{11, 12, 12, 255};          // #0b0c0c
+	inline constexpr color mastery_bar_rim{64, 60, 52, 255};            // dim warm 1px rim
+	inline constexpr color mastery_bar_fill_top{79, 154, 61, 255};      // #4f9a3d
+	inline constexpr color mastery_bar_fill_bottom{36, 86, 27, 255};    // #24561b
+	inline constexpr color mastery_bar_highlight{255, 255, 255, 46};    // the fill's faint top line
+	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
+	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
+
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)
 	{
