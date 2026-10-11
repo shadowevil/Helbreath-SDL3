@@ -17,6 +17,8 @@
 - Chat bubbles glide smoothly with whoever is speaking instead of jittering as they walk.
 
 **Added**
+- Summoned creatures carry their summoner's name ("ShadowEvil's Orc") and a gold "Summoned Creature" label, and the summoner sees how long each one has left.
+- Killing someone else's summon gives experience; killing your own does not.
 - New Small Mana and Small Stamina Potions, and Big Health, Mana and Stamina Potions that restore half again as much.
 - The Small Health Potion has new art, tinted red to match the other potions.
 - Every underwear colour is now available to every character.

@@ -393,6 +393,17 @@ namespace hb::server
 		return placed;
 	}
 
+	std::uint32_t world_runtime::summon_remaining_ms(const npc& summon, double now)
+	{
+		if (summon.expires_at_seconds <= now)
+		{
+			return 0;
+		}
+		const double remaining_ms = (summon.expires_at_seconds - now) * units::milliseconds_per_second;
+		return static_cast<std::uint32_t>(std::min(remaining_ms,
+		                                           static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
+	}
+
 	void world_runtime::dismiss_summon(npc& summon, scripts::despawn_reason reason, double now)
 	{
 		if (summon.dead)

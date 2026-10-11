@@ -1,7 +1,7 @@
 {
   "id": "HB-0428",
   "summary": "Chat bubbles jerk into place while running instead of moving smoothly",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T20:01:06Z",
   "links": {
     "commits": [],
     "files": [],

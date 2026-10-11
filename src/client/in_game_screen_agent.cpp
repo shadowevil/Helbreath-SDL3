@@ -511,6 +511,7 @@ namespace hb::client
 						                                                                    : "neutral";
 						// The plate's two lines as text, so a harness can assert the identity mask.
 						probe["plate_name"] = plate_name_of(*remote);
+						probe["plate_summon_countdown"] = plate_summon_countdown_of(*remote);
 						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
 						// the script subtitle lines between them, top to bottom, as drawn (HB-0395)
 						nlohmann::json subtitles = nlohmann::json::array();

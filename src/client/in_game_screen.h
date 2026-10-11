@@ -178,6 +178,11 @@ namespace hb::client
 		// The readout gate shows a summon's blows to its owner; a re-sighting replaces both.
 		bool summoned = false;
 		std::uint32_t summoner_id = 0;
+		// HB-0430: the owner's name for "<owner>'s <creature>" (empty = not a summon), and - in the summoner's own
+		// copy only - when the summon expires, counted down locally from the entity_appeared that carried it.
+		std::string summoner_name;
+		bool summon_timed = false;
+		std::chrono::steady_clock::time_point summon_expires_at{};
 		// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
 		// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
 		std::vector<panel_item> worn;
@@ -1764,6 +1769,8 @@ namespace hb::client
 		// The hover nameplate's two lines as text, shared by the draw and the probe.
 		// Line 1: the name, or the masked placeholder under `masks_identity`.
 		[[nodiscard]] std::string plate_name_of(const remote_entity& remote) const;
+		// HB-0430: a summon's remaining lifetime as m:ss - only on the summoner's own copy, empty otherwise.
+		[[nodiscard]] static std::string plate_summon_countdown_of(const remote_entity& remote);
 		// Line 2: the allegiance, or 1999's "(Unknown)" under `disguises_factions`; the caller picks the colour.
 		[[nodiscard]] std::string plate_allegiance_of(const hb::shared::game::entity& subject,
 		                                              bool is_player) const;

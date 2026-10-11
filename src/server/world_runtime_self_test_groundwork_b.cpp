@@ -5,6 +5,7 @@
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
+#include "shared/util/units.h"
 
 #include <algorithm>
 #include <cmath>
@@ -385,6 +386,8 @@ namespace hb::server
 		constexpr int spot_offset = 2;
 		constexpr std::uint32_t caster_id = 396;
 		constexpr std::int64_t caster_character = 3961;
+		constexpr std::uint32_t stranger_id = 397;
+		constexpr std::int64_t stranger_character = 3971;
 		constexpr std::uint32_t resumed_guid = creature_guid_base + 39'601;
 		constexpr std::uint32_t placed_guid = creature_guid_base + 39'602;
 		constexpr int saved_hp = 10;
@@ -452,7 +455,7 @@ namespace hb::server
 		          notes[from].cause == cause(spawn_kind::resumed) && notes[from].subject == resumed_guid,
 		      "spawn kinds: a resumed creature is not rolled and spawns as resumed");
 
-		sim.m_clients.reserve(1);
+		sim.m_clients.reserve(2);
 		client_session& caster = sim.self_test_enter_player(caster_id, caster_character, field->identity, centre.x,
 		                                                    centre.y - spot_offset);
 		spell_outcome_def summon;
@@ -463,6 +466,39 @@ namespace hb::server
 		const npc* conjured = sim.summon_creature(caster, summon, field->identity.id, now, note);
 		check(conjured != nullptr && rolled_then_spawned(from, spawn_kind::summon),
 		      "spawn kinds: a summon rolls and spawns as summon");
+
+		// HB-0431: a summon pays experience as its wild kind does, but never to its own summoner.
+		const auto kill_by = [&](client_session& killer, std::uint32_t victim_id)
+		{
+			npc* victim = sim.find_npc(victim_id);
+			if (victim != nullptr)
+			{
+				static_cast<void>(sim.apply_health_delta(*victim, -victim->current_hp,
+				                                         health_source{&killer, killer.entity.id()}, nullptr, now,
+				                                         damage_delivery::melee));
+			}
+			return victim != nullptr && victim->dead;
+		};
+		// HB-0430: the countdown is what is left of the lifetime, and nothing once it has run out.
+		constexpr double later = 60.0;
+		check(conjured != nullptr && summon_remaining_ms(*conjured, now) ==
+		                                 static_cast<std::uint32_t>(
+		                                     (conjured->expires_at_seconds - now) *
+		                                     hb::shared::units::milliseconds_per_second) &&
+		          summon_remaining_ms(*conjured, now + later) < summon_remaining_ms(*conjured, now) &&
+		          summon_remaining_ms(*conjured, conjured->expires_at_seconds + later) == 0,
+		      "summon countdown: remaining ms counts down from the lifetime and clamps at 0");
+		const std::uint64_t caster_before = caster.experience;
+		const bool owner_killed = conjured != nullptr && kill_by(caster, conjured->entity.id());
+		check(owner_killed && caster.experience == caster_before,
+		      "summon experience: its own summoner kills it and gains nothing");
+		client_session& stranger = sim.self_test_enter_player(stranger_id, stranger_character, field->identity,
+		                                                      centre.x + spot_offset, centre.y - spot_offset);
+		const npc* second = sim.summon_creature(caster, summon, field->identity.id, now, note);
+		const std::uint64_t stranger_before = stranger.experience;
+		const bool stranger_killed = second != nullptr && kill_by(stranger, second->entity.id());
+		check(stranger_killed && (tmpl->experience_max == 0 || stranger.experience > stranger_before),
+		      "summon experience: another player kills it and gains its kind's experience");
 
 		from = notes.size();
 		static_cast<void>(sim.add_npc(self_test_creature(placed_guid, field->identity.id, centre.x - spot_offset,

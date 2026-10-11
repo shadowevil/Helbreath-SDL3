@@ -43,6 +43,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Killing a summon pays its creature type's experience to any player except its owner or the owner's other summons, with a self-test (HB-0431).
+- `entity_appeared` appends `summoner_name` (fixed string, `character_name_size`, every observer) and `summon_remaining_ms` (summoner's copy only) after `pet_arrival`, with self-tests (HB-0430).
 - Cache resource `appearance_colors` (9), served by the login and world servers; character create validates colour ids against it and refuses 0; a missing stored id falls back to the lowest of its usage; the unused appearance colour counts are retired (HB-0442).
 - Item effects `restore_mana` (7) and `restore_stamina` (8); `item_cache_row` appends `u16 color_id`; the world refuses to boot on an item colour id the palette lacks (HB-0450).
 - Critical strikes held per player (HB-0424): cap floor(level/10), +1 per 60 s entered (per-session clock), spent per accepted critical, a critical with none held goes out as a basic; `world_enter_response` and `vitals_update` carry `u8 critical_strikes, u8 max_critical_strikes`.
@@ -146,6 +148,8 @@
 - Say bubbles no longer hop a UI pixel per axis on diagonal walks: the whole-pixel bubble moves by the anchor remainder on the window-pixel grid, within 1 output pixel of its sprite (HB-0452).
 
 **Added**
+- Summon nameplates read "<owner>'s <creature>" (`world.summon.owned_name`), with a gold "Summoned Creature" line (`world.summon.subtitle`) and a summoner-only m:ss lifetime countdown (`world.summon.remaining`) counted down locally from `summon_remaining_ms` (HB-0430).
+- Bridge probe `plate_summon_countdown`; `summoner_name` / `summon_remaining_ms` in the `entity_appeared` journal record (HB-0430).
 - Renderer UI translation scope (`push_translation` / `pop_translation`, RAII `translation_scope`) shifting draws and clip rects by a fractional UI offset after the dialog scale (HB-0452).
 - `puff_trail` `layer` accepts `"over"` to draw puffs after the depth-sorted world; `poison_puffs` uses it with an additive blend, tint [90,170,70], alpha 130 and a rise of a quarter of the host height (HB-0454).
 - Item art recolours through an optional greyscale mask from a dedicated mask atlas (`sprites/item_atlases/03`), luminance-preserving and baked once per frame/mask/colour; views take `ground/pack/equip_tint_mask_frame`; every item draw site resolves through `item_art::resolve`; testing bridge `set_item_tint` / MCP `hb_set_item_tint` (HB-0441).

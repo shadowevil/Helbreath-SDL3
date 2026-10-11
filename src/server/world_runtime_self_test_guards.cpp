@@ -1341,6 +1341,15 @@ namespace hb::server
 		check(read.has_value() && read->pet_arrival == summoned && plain.has_value() &&
 		          plain->pet_arrival == already_present,
 		      "pets: entity_appeared carries pet_arrival; a non-pet is already_present");
+		// HB-0430: the summoner's name and the remaining lifetime ride after pet_arrival; a plain one carries neither.
+		constexpr std::uint32_t remaining_ms = 599'000;
+		net::entity_appeared summoned_one;
+		summoned_one.summoner_name = "Owner";
+		summoned_one.summon_remaining_ms = remaining_ms;
+		const std::optional<net::entity_appeared> owned = net::entity_appeared::deserialize(summoned_one.serialize());
+		check(owned.has_value() && owned->summoner_name == "Owner" && owned->summon_remaining_ms == remaining_ms &&
+		          plain.has_value() && plain->summoner_name.empty() && plain->summon_remaining_ms == 0,
+		      "summons: entity_appeared carries summoner_name and summon_remaining_ms; a plain one carries neither");
 		net::entity_vanished gone;
 		gone.object_id = pet_object;
 		gone.reason = static_cast<std::uint8_t>(removed);

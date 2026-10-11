@@ -1647,6 +1647,10 @@ namespace hb::shared::net
 		std::uint8_t pet_tier = 0;
 		// APPENDED after pet_tier (HB-0446): hb::shared::game::pet_arrival; already_present (0) for a non-pet.
 		std::uint8_t pet_arrival = 0;
+		// APPENDED after pet_arrival (HB-0430): the summoner's character name for every observer (empty when not a
+		// summon), then its remaining lifetime in ms - non-zero only in the summoner's own copy.
+		std::string summoner_name;
+		std::uint32_t summon_remaining_ms = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);

@@ -287,6 +287,21 @@ namespace hb::client
 					subtitle_plate& subtitles = subtitle_plate_of(found->second);
 					measure_subtitle_plate(subtitles, plate_font, plate_scale);
 					float faction_y = top_y + scaled_line;
+					// HB-0430: a summon's gold subtitle, with its remaining lifetime beneath for the summoner alone
+					if (found->second.summoned)
+					{
+						const std::string summoned_label(lang::get("world.summon.subtitle"));
+						draw_line(summoned_label, plate_font.measure_text(summoned_label), faction_y,
+						          ui_colors::subtitle_default_gold);
+						faction_y += scaled_line;
+						const std::string countdown = plate_summon_countdown_of(found->second);
+						if (!countdown.empty())
+						{
+							draw_line(countdown, plate_font.measure_text(countdown), faction_y,
+							          ui_colors::subtitle_default_gold);
+							faction_y += scaled_line;
+						}
+					}
 					for (const subtitle_plate_line& line : subtitles.lines)
 					{
 						draw_line(line.text, line.width, faction_y, line.tint);
@@ -690,7 +705,32 @@ namespace hb::client
 		{
 			return {};
 		}
-		return m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name, internal);
+		std::string creature = m_context.content.localization().resolve(loc::ns_creature, internal, loc::field_name,
+		                                                                internal);
+		if (!remote.summoned || remote.summoner_name.empty())
+		{
+			return creature;
+		}
+		return std::vformat(lang::get("world.summon.owned_name"),
+		                    std::make_format_args(remote.summoner_name, creature));
+	}
+
+	std::string in_game_screen::plate_summon_countdown_of(const remote_entity& remote)
+	{
+		if (!remote.summon_timed || remote.dead)
+		{
+			return {};
+		}
+		const auto left = std::chrono::duration_cast<std::chrono::seconds>(remote.summon_expires_at -
+		                                                                   std::chrono::steady_clock::now());
+		if (left.count() <= 0)
+		{
+			return {};
+		}
+		constexpr std::int64_t seconds_per_minute = 60;
+		const std::int64_t minutes = left.count() / seconds_per_minute;
+		const std::int64_t seconds = left.count() % seconds_per_minute;
+		return std::vformat(lang::get("world.summon.remaining"), std::make_format_args(minutes, seconds));
 	}
 
 	color in_game_screen::subtitle_tint_of(const hb::shared::net::subtitle_line& line)

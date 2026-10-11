@@ -390,6 +390,11 @@ namespace hb::client
 						// HB-0401: a summon and its owner; the owner's enter/leave re-sends this, replacing both
 						remote.summoned = (appeared->summon_flags & hb::shared::net::entity_summon_summoned) != 0;
 						remote.summoner_id = remote.summoned ? appeared->summoner_id : 0;
+						// HB-0430: the owner's name for the plate; the lifetime is non-zero only in the summoner's copy
+						remote.summoner_name = remote.summoned ? appeared->summoner_name : std::string{};
+						remote.summon_timed = remote.summoned && appeared->summon_remaining_ms > 0;
+						remote.summon_expires_at = std::chrono::steady_clock::now() +
+						                           std::chrono::milliseconds(appeared->summon_remaining_ms);
 						// the script subtitle lines (HB-0395); a re-sighting replaces them whole
 						remote.subtitles = appeared->subtitles;
 						remote.subtitle_view.stale = true;
@@ -439,6 +444,8 @@ namespace hb::client
 								     (appeared->protection & hb::shared::net::entity_protection_player_proof) != 0)
 								.add("summoned", remote.summoned)
 								.add("summoner_id", remote.summoner_id)
+								.add("summoner_name", remote.summoner_name)
+								.add("summon_remaining_ms", appeared->summon_remaining_ms)
 								.add("subtitle_entity", subtitle_id_of(hb::shared::net::subtitle_slot::entity))
 								.add("subtitle_modifier", subtitle_id_of(hb::shared::net::subtitle_slot::entity_modifier))
 								.add("subtitle_behavior", subtitle_id_of(hb::shared::net::subtitle_slot::behavior));

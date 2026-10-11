@@ -1908,6 +1908,8 @@ namespace hb::server
 		// Lays a live summon down dead on the spot (HB-0412): observers see it die, it counts for nothing, and the
 		// reaping despawns it with `reason`. Not a kill: no death spell, no experience, no loot, no kill credit.
 		void dismiss_summon(npc& summon, scripts::despawn_reason reason, double now);
+		// What is left of a summon's lifetime in ms, clamped at 0; 0 for an endless one (HB-0430).
+		[[nodiscard]] static std::uint32_t summon_remaining_ms(const npc& summon, double now);
 		// Every live summon of a character dismissed so, as its summoner leaves the world.
 		void dismiss_summons_of(std::int64_t owner_character_id, scripts::despawn_reason reason, double now);
 		// A summon goes where its owner goes: each one left on another map lands beside them.

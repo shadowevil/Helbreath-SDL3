@@ -2596,6 +2596,8 @@ namespace hb::shared::net
 		writer.write_u8(pet_id); // appended (HB-0436): the pet identity
 		writer.write_u8(pet_tier);
 		writer.write_u8(pet_arrival); // appended (HB-0446): summoned this moment, or already out
+		writer.write_fixed_string(summoner_name, character_name_size); // appended (HB-0430): the summon's owner
+		writer.write_u32(summon_remaining_ms);
 		return writer.take();
 	}
 
@@ -2628,6 +2630,8 @@ namespace hb::shared::net
 			value.pet_id = reader.read_u8();
 			value.pet_tier = reader.read_u8();
 			value.pet_arrival = reader.read_u8();
+			value.summoner_name = reader.read_fixed_string(character_name_size);
+			value.summon_remaining_ms = reader.read_u32();
 		});
 	}
 

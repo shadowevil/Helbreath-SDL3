@@ -465,7 +465,10 @@ namespace hb::server
 				const creature_template* tmpl = m_creatures.template_of(victim.creature_id);
 				if (tmpl != nullptr)
 				{
-					credit_creature_kill(*source.player, victim, creature_experience_award(victim, *tmpl), now);
+					// A summon pays as its wild kind does (HB-0431), but never its own side: no farming one's own.
+					const std::uint64_t award =
+						owner_side_of(victim, source.id) ? 0 : creature_experience_award(victim, *tmpl);
+					credit_creature_kill(*source.player, victim, award, now);
 				}
 			}
 			kill_creature(victim, now, source.id);

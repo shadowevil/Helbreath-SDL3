@@ -1,7 +1,7 @@
 {
   "id": "HB-0430",
   "summary": "Summons: '<player>'s <creature>' name, gold 'Summoned Creature' subtitle, summoner-only countdown",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T20:29:09Z",
   "links": {
     "commits": [],
     "files": [],

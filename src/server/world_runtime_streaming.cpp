@@ -104,6 +104,15 @@ namespace hb::server
 					message.summon_flags = hb::shared::net::entity_summon_summoned;
 					const client_session* summoner = find_session_by_character(body->summoner_character_id);
 					message.summoner_id = summoner != nullptr ? summoner->entity.id() : 0;
+					// HB-0430: the owner's name for all; the countdown for the owner alone.
+					if (summoner != nullptr)
+					{
+						message.summoner_name = summoner->name;
+					}
+					if (observer.character_id == body->summoner_character_id)
+					{
+						message.summon_remaining_ms = summon_remaining_ms(*body, m_now_seconds);
+					}
 				}
 			}
 			observer.conn.queue_message(message.serialize());
