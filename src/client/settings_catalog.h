@@ -25,7 +25,7 @@ namespace hb::client::settings_catalog
 	{
 		graphics,
 		game,
-		sound, // generated per channel, not table-driven (see the note above)
+		sound, // the volume rows are generated per channel; the specific-sound toggles below them are table rows
 		system,
 		debug,
 	};
@@ -70,6 +70,9 @@ namespace hb::client::settings_catalog
 		chat_resizable,
 		dont_warn_drop,
 		dont_warn_sell,
+
+		// --- sound: specific-sound toggles, under the generated volume rows ---
+		angel_summon_sounds,
 
 		// --- system read-outs (no control; resolved live at render) ---
 		info_local_time,
@@ -230,7 +233,7 @@ namespace hb::client::settings_catalog
 		bool has_preview = false;
 	};
 
-	// a category's entries in display order, grouped by section; empty for sound and, in release, debug
+	// a category's entries in display order, grouped by section; sound lists only its toggles, release no debug
 	[[nodiscard]] std::span<const entry> entries_of(category which);
 
 	// a dropdown's or segmented row's option lang ids; the index IS the value, so never reorder without the matching

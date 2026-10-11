@@ -753,6 +753,7 @@ namespace hb::client
 						m_vitals.max_sp = v->max_sp;
 						m_vitals.hunger = v->hunger;
 						m_vitals.max_hunger = v->max_hunger;
+						m_critical_strike_count = static_cast<int>(v->critical_strikes); // HB-0424
 					}
 				}
 				else if (id == hb::shared::net::message_id::entity_experience)

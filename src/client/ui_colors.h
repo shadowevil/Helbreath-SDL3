@@ -14,6 +14,8 @@ namespace hb::client::ui_colors
 
 	// ORIGINAL: the universal GDI text shadow (Game.cpp::PutString, cBGtype 1).
 	inline constexpr color text_shadow{5, 5, 5, 255};
+	// HB-0424: the critical-strike count on the stance button - white over text_shadow, the cast name's backdrop
+	inline constexpr color critical_count_text{255, 255, 255, 255};
 
 	// REMAKE: light body text for the stone panel (the original drew plain black, no shadow).
 	inline constexpr color panel_body{244, 238, 222, 255};

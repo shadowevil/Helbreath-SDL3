@@ -80,7 +80,7 @@ namespace hb::server::scripts
 	{
 		players,
 		creatures,
-		both, // a player wins a tie, as the default search does
+		both, // nearest_prey: one search, neither kind wins a tie (HB-0432); weakest_prey: a player wins an HP tie
 	};
 
 	// Who a creature's spell may harm: what it would attack, or every damageable entity (an explosion).

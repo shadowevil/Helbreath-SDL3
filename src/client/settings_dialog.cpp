@@ -147,12 +147,10 @@ namespace hb::client
 	int settings_dialog::page_content_height(int page) const
 	{
 		// measured from the catalog rows, so a new setting can never land below the scroll extent
-		if (category_of(page) == settings_catalog::category::sound)
-		{
-			return row_pad + (master_rows + sound_channel_count) * row_h;
-		}
+		// the Sound page's catalog rows start under its generated volume rows
+		const int table_top = category_of(page) == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
 		// the SAME walk layout_rows and render_rows run
-		section_band_walk walk{dialog_sections, row_pad, row_h};
+		section_band_walk walk{dialog_sections, table_top + row_pad, row_h};
 		for (const bound_setting& row : rows_for(page))
 		{
 			walk.next(row.def->section);
@@ -410,6 +408,9 @@ namespace hb::client
 		if (category_of(page) == settings_catalog::category::sound)
 		{
 			layout_sound(area, top_y); // per-channel rows, generated rather than declared
+			// then the specific-sound toggles, from the catalog like any other page
+			m_top_y = top_y + sound_volume_rows_height();
+			layout_rows(area, m_top_y, rows_for(page), ctx);
 			return;
 		}
 		layout_rows(area, top_y, rows_for(page), ctx); // System's read-outs have no controls, so this no-ops
@@ -544,6 +545,12 @@ namespace hb::client
 		{
 			volume_row(m_channel_volume[channel], m_channel_enabled[channel], lang::get(channel_label_ids[channel]));
 		}
+		render_rows(target, area, rows_for(page_sound), ctx);
+	}
+
+	int settings_dialog::sound_volume_rows_height()
+	{
+		return (master_rows + sound_channel_count) * row_h;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -637,9 +644,9 @@ namespace hb::client
 		{
 			return true;
 		}
-		if (page == page_sound)
+		if (page == page_sound && handle_sound_event(incoming, ctx))
 		{
-			return handle_sound_event(incoming, ctx);
+			return true;
 		}
 		// table-driven: the rows do not overlap, so at most one consumes the event; its own write lands it
 		settings_catalog::settings_bundle live = values(ctx);
@@ -945,12 +952,9 @@ namespace hb::client
 		{
 			report_sound_rows(out, viewport);
 		}
-		else
+		for (const bound_setting& row : rows_for(page))
 		{
-			for (const bound_setting& row : rows_for(page))
-			{
-				report_row(out, row, viewport);
-			}
+			report_row(out, row, viewport);
 		}
 		report_footer(out, ctx);
 	}

@@ -398,6 +398,26 @@ namespace hb::server
 		return true;
 	}
 
+	int world_runtime::critical_strike_cap(int level)
+	{
+		return std::max(0, level) / levels_per_critical_strike;
+	}
+
+	void world_runtime::regen_critical_strikes(client_session& session, double now)
+	{
+		const int cap = critical_strike_cap(session.stats.level);
+		session.critical_strikes = std::clamp(session.critical_strikes, 0, cap);
+		if (now >= session.next_critical_strike_seconds)
+		{
+			session.next_critical_strike_seconds = now + critical_strike_regen_seconds;
+			session.critical_strikes = std::min(cap, session.critical_strikes + 1);
+		}
+		if (session.critical_strikes != session.sent_critical_strikes || cap != session.sent_max_critical_strikes)
+		{
+			send_player_vitals(session);
+		}
+	}
+
 	void world_runtime::regen_players(double now)
 	{
 		// SP regen pauses briefly after a running step; the window is config-driven
@@ -408,6 +428,7 @@ namespace hb::server
 			{
 				continue;
 			}
+			regen_critical_strikes(session, now); // alive or dead (user, 2026-10-10)
 			namespace game = hb::shared::game;
 			// Which stats drive each pool is config (combat.regen.<pool>). HP streams via entity_hp and skips the
 			// dead; restored_any records whether any pool gained this tick, for the hunger cost.

@@ -771,13 +771,13 @@ namespace hb::server::login
 	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath Login Server {}", hb::shared::version_string(hb::shared::component::server));
-		log::info("source state: {} ({})", hb::shared::commit_sha(),
-		          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+		log::debug("source state: {} ({})", hb::shared::commit_sha(),
+		           hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 		// The world server must run the same hb_schema build; the inter-server hello compares this.
-		log::info("hb_schema {}", schema_library_hash());
+		log::debug("hb_schema {}", schema_library_hash());
 
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, for the player schema
 		// this server ensures; hb_schema copies the schema before applying anything (schema/schema.h).
@@ -841,6 +841,7 @@ namespace hb::server::login
 			log::error("char-select cache cold-start self-test failed - refusing to start");
 			return 1;
 		}
+		hb::shared::util::report_self_test_summary("login self-test");
 #endif
 
 		// loginserver.json, then loginserver.local.json over it (untracked, optional), checked whole against the

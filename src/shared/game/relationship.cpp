@@ -124,9 +124,16 @@ namespace hb::shared::game
 		// reads everything hostile (rule 0), as in 1999 (Client/Game.cpp:31823); the keeper check above still wins.
 		if (!attacker.is_player || !target.is_player)
 		{
-			return compute_relationship(attacker, target) == relationship::enemy
-			           ? attack_permission::allowed
-			           : attack_permission::needs_force;
+			switch (compute_relationship(attacker, target))
+			{
+			case relationship::enemy:
+				return attack_permission::allowed;
+			case relationship::neutral:
+				return attack_permission::needs_force_neutral;
+			case relationship::friendly:
+			default:
+				return attack_permission::needs_force_friendly;
+			}
 		}
 
 		// beginner PvP immunity, SYMMETRIC: a traveler can neither attack a player nor be attacked by one.
@@ -156,7 +163,7 @@ namespace hb::shared::game
 		}
 
 		// same nation: friendly fire, permitted only with the attacker's safe attack mode off
-		return attack_permission::needs_force;
+		return attack_permission::needs_force_friendly;
 	}
 
 } // namespace hb::shared::game

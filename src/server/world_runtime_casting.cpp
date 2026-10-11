@@ -466,8 +466,10 @@ namespace hb::server
 		{
 		case hb::shared::game::attack_permission::allowed:
 			return "allowed";
-		case hb::shared::game::attack_permission::needs_force:
-			return "needs_force";
+		case hb::shared::game::attack_permission::needs_force_friendly:
+			return "needs_force_friendly";
+		case hb::shared::game::attack_permission::needs_force_neutral:
+			return "needs_force_neutral";
 		case hb::shared::game::attack_permission::forbidden:
 			return "forbidden";
 		}
@@ -696,7 +698,7 @@ namespace hb::server
 			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
 			// target (spells.md 4.58), outright like melee, holding the arm.
 			if (permission == game::attack_permission::forbidden ||
-			    (permission == game::attack_permission::needs_force &&
+			    (game::needs_force(permission) &&
 			     (safe_attack || !spell->can_target_friendly)))
 			{
 				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "

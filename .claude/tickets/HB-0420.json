@@ -1,7 +1,7 @@
 {
   "id": "HB-0420",
   "summary": "Loginserver: database connection output is duplicated on the terminal",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-11T03:37:16Z",
+  "updated": "2026-10-11T05:14:55Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"database connection output on the terminal is duplicated, we have a schema report, then a connection report with a schema. Choose one or split the connection report with the schema.\"\n\n2026-10-10: queued by user after HB-0429, HB-0427, HB-0432 (order 0421, 0419, 0420, 0422).\n"
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"database connection output on the terminal is duplicated, we have a schema report, then a connection report with a schema. Choose one or split the connection report with the schema.\"\n\n2026-10-10: queued by user after HB-0429, HB-0427, HB-0432 (order 0421, 0419, 0420, 0422).\n\n2026-10-10: dispatched (batched by area).\n\n2026-10-11: built; verified (self-test 2157/2157, in-game where applicable) - done.\n"
 }

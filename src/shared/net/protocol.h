@@ -634,6 +634,9 @@ namespace hb::shared::net
 		std::int32_t criminal_count = 0; // > 0 = flagged (red)
 		std::uint8_t damage_allowed = 1; // 0 = this whole map is a no-combat safe zone (client suppresses the
 		                                 // attack cursor; the server is the authority that no-ops the damage)
+		// APPENDED (HB-0424): critical strikes held now and the most the level allows (floor(level / 10)).
+		std::uint8_t critical_strikes = 0;
+		std::uint8_t max_critical_strikes = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<world_enter_response> deserialize(const message& received);
@@ -1943,6 +1946,9 @@ namespace hb::shared::net
 		std::int32_t mp = 0, max_mp = 0;
 		std::int32_t sp = 0, max_sp = 0;
 		std::int32_t hunger = 0, max_hunger = 0;
+		// APPENDED (HB-0424): critical strikes held now and the most the level allows; sent whenever either changes.
+		std::uint8_t critical_strikes = 0;
+		std::uint8_t max_critical_strikes = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<vitals_update> deserialize(const message& received);

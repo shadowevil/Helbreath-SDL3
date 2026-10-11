@@ -138,7 +138,7 @@ try {
 	foreach ($side in @(@('world', $log), @('login', $run.login_log))) {
 		if ($side[1] -match 'hb_schema mismatch[^\r\n]*') { Fail "$($side[0]) server refused the world link: $($Matches[0])" }
 	}
-	if ($log -notmatch "active map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
+	if ($log -notmatch "map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
 	if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
 
 	Write-Output '[4/5] checking world + gamedata + player: stamp, collation, no retired table, data migrations'

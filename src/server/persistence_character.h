@@ -102,6 +102,7 @@ namespace hb::server
 		std::optional<std::int64_t> cur_hp;
 		std::optional<std::int64_t> cur_mp;
 		std::optional<std::int64_t> cur_sp;
+		std::int64_t critical_strikes = 0; // HB-0424; clamped to the level's cap on load
 		std::int64_t experience = 0;
 	};
 

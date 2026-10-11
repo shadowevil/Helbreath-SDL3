@@ -197,19 +197,11 @@ namespace hb::shared::schema
 
 			const auto started = std::chrono::steady_clock::now();
 			const schemata::MigrateResult result = schemata::migrate(native, migrations, options);
-			for (const std::string& id : result.inert)
-			{
-				log::info("{}: data migration {} recorded without running (a new schema has no rows to carry)",
-				          schema, id);
-			}
-			for (const std::string& id : result.applied)
-			{
-				log::info("{}: applied data migration {}", schema, id);
-			}
 			if (!result.applied.empty())
 			{
-				log::info("{}: {} data migration(s) applied, {} statement(s), in {:.1f}s", schema,
-				          result.applied.size(), result.statements, seconds_since(started));
+				log::info("{}: {} data migration(s) applied ({}..{}), {} statement(s), in {:.1f}s", schema,
+				          result.applied.size(), result.applied.front(), result.applied.back(), result.statements,
+				          seconds_since(started));
 			}
 		}
 
@@ -308,9 +300,13 @@ namespace hb::shared::schema
 			else
 			{
 				log::info("{}: schema brought in line with the model - {} statement(s) applied", name, result.applied);
-				for (const schemata::SchemaOperation& operation : result.diff.operations)
+				// A fresh build's operations are every table of the model; only a heal's list says what changed.
+				if (!fresh)
 				{
-					log::info("{}:   {}", name, operation.description);
+					for (const schemata::SchemaOperation& operation : result.diff.operations)
+					{
+						log::info("{}:   {}", name, operation.description);
+					}
 				}
 			}
 
@@ -329,7 +325,6 @@ namespace hb::shared::schema
 					log::error("{}: cannot stamp the schema for the {} channel", name, channel);
 					return false;
 				}
-				log::info("{}: stamped for the {} channel", name, channel);
 			}
 
 			// 6. seeds and backfills.
@@ -518,7 +513,6 @@ namespace hb::shared::schema
 			return false;
 		}
 		secondary.attach(kind, model_for(kind));
-		log::info("{}: attached on the '{}' connection (checked, not ensured)", name, secondary.name());
 		return true;
 	}
 

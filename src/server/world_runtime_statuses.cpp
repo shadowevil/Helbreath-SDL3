@@ -721,7 +721,7 @@ namespace hb::server
 						                      : game::identity_of_creature(who.creature->entity),
 						m_combat.pvp);
 					if (permission == game::attack_permission::forbidden ||
-					    (permission == game::attack_permission::needs_force &&
+					    (game::needs_force(permission) &&
 					     (safe_attack || !spell.can_target_friendly)))
 					{
 						continue;

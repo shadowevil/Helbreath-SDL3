@@ -99,11 +99,12 @@ namespace hb::client
 
 	std::vector<settings_screen::setting_row> settings_screen::category_rows(category cat)
 	{
-		// Sound is generated per channel: its labels are runtime lang lookups, so they cannot sit in the catalog
+		std::vector<setting_row> rows;
+		// Sound's volume rows are generated per channel: their labels are runtime lang lookups, so they cannot
+		// sit in the catalog. Its specific-sound toggles follow them as ordinary catalog rows.
 		if (cat == category::sound)
 		{
 			// [label] [slider] [on/off box]: the box is an ENABLED tick (checked = plays), not a mute
-			std::vector<setting_row> rows;
 			rows.push_back({.label = lang::get("settings.sound_master"), .sld = &m_master_volume,
 			                .mute = &m_master_enabled, .hint = "settings.hint_sound_master"});
 			for (int channel = 0; channel < sound_channel_count; ++channel)
@@ -112,12 +113,10 @@ namespace hb::client
 				                .sld = &m_channel_volume[channel], .mute = &m_channel_enabled[channel],
 				                .hint = channel_hint_ids[static_cast<std::size_t>(channel)]});
 			}
-			return rows;
 		}
 
-		// every other page comes from the catalog, in ITS order under ITS headings, so this screen and the
-		// in-game window cannot list different settings
-		std::vector<setting_row> rows;
+		// the catalog rows, in ITS order under ITS headings, so this screen and the in-game window cannot list
+		// different settings
 		for (const bound_setting& bound : m_controls.rows_of(cat))
 		{
 			rows.push_back(setting_row{.def = bound.def,

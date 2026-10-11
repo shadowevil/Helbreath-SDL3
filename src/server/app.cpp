@@ -74,6 +74,9 @@ namespace hb::server
 		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
 		                   hb::shared::db::connection& database_connection)
 		{
+			// The fixtures below boot whole services dozens of times; their load summaries are log-file detail here,
+			// so the terminal shows warnings, errors and the one summary line.
+			log::set_console_level(log::level::warning);
 			hb::shared::util::self_test_checks check;
 
 			using namespace hb::shared::game;
@@ -562,7 +565,9 @@ namespace hb::server
 			}
 			check(mysql_problems.empty(), "database models validate for the MySQL dialect");
 
-			log::info("world self-test {}", check.ok() ? "PASSED" : "FAILED");
+			// world_self_test_verify.ps1 matches "world self-test PASSED" in the log.
+			log::set_console_level(log::level::info);
+			hb::shared::util::report_self_test_summary("world self-test");
 			return check.ok();
 		}
 #endif
@@ -572,13 +577,13 @@ namespace hb::server
 	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath World Server {}", hb::shared::version_string(hb::shared::component::server));
-		log::info("source state: {} ({})", hb::shared::commit_sha(),
-		          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+		log::debug("source state: {} ({})", hb::shared::commit_sha(),
+		           hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 		// The login server must run the same hb_schema build; the inter-server hello compares this.
-		log::info("hb_schema {}", schema_library_hash());
+		log::debug("hb_schema {}", schema_library_hash());
 
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, and hb_schema copies
 		// each schema before applying anything (schema/schema.h, destructive_policy).
@@ -760,8 +765,8 @@ namespace hb::server
 		                                      hb::shared::game::default_spawn_direction);
 		if (spawn.has_value())
 		{
-			log::info("starting map '{}' initial spawn ({},{}) dir {} is valid",
-			          hb::shared::game::starting_map_name, spawn->x, spawn->y, spawn->direction);
+			log::debug("starting map '{}' initial spawn ({},{}) dir {} is valid", hb::shared::game::starting_map_name,
+			           spawn->x, spawn->y, spawn->direction);
 		}
 		else
 		{
@@ -842,7 +847,6 @@ namespace hb::server
 			config.value("interserver_port", hb::shared::net::world_interserver_port);
 		const auto game_port = config.at("port").get<std::uint16_t>();
 		const auto bind_address = config.at("bind_address").get<std::string>();
-		log::info("game server configured: {}:{}", bind_address, game_port);
 
 		// Every tunable the runtime reads, built from the checked document; a reload builds the same thing again.
 		const world_config tuning = build_world_config(config);
@@ -862,7 +866,7 @@ namespace hb::server
 				references.emplace(map.id, dests.front());
 			}
 		}
-		log::info("sky: {} building map(s) inherit weather from a reference", references.size());
+		log::debug("sky: {} building map(s) inherit weather from a reference", references.size());
 		sky.load(gamedata, loaded_maps, references);
 
 		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its

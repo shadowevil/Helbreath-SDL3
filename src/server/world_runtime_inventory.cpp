@@ -383,6 +383,11 @@ namespace hb::server
 		vitals.max_sp = session.max_sp;
 		vitals.hunger = session.hunger;
 		vitals.max_hunger = session.max_hunger;
+		const int cap = critical_strike_cap(session.stats.level);
+		vitals.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
+		vitals.max_critical_strikes = static_cast<std::uint8_t>(cap);
+		session.sent_critical_strikes = session.critical_strikes;
+		session.sent_max_critical_strikes = cap;
 		session.conn.queue_message(vitals.serialize());
 	}
 

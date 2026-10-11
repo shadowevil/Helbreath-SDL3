@@ -203,6 +203,12 @@ namespace hb::server
 			log::info("world enter: character {} reached level {} under the current experience curve",
 			          claimed->character_id, session.stats.level);
 		}
+		// Critical strikes (HB-0424): the stored count clamped to the settled level's cap; the minute clock starts now.
+		const int critical_cap = critical_strike_cap(session.stats.level);
+		session.critical_strikes = std::clamp(static_cast<int>(row.critical_strikes), 0, critical_cap);
+		session.next_critical_strike_seconds = m_now_seconds + critical_strike_regen_seconds;
+		session.sent_critical_strikes = session.critical_strikes;
+		session.sent_max_critical_strikes = critical_cap;
 		session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
 		session.spawn_y = claimed->spawn.y;
 
@@ -313,6 +319,8 @@ namespace hb::server
 		response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 		response.criminal_count = session.entity.get_criminal_count();
 		response.damage_allowed = m_maps.damage_allowed(claimed->map_id) ? 1 : 0;
+		response.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
+		response.max_critical_strikes = static_cast<std::uint8_t>(critical_cap);
 
 		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
 		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",

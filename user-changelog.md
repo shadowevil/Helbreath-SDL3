@@ -1,6 +1,10 @@
 ## Script hooks groundwork, creature mana and sharper item art
 
 **Fixed**
+- Creatures now go after your summons as readily as after you.
+- In safe mode, holding Ctrl lets you attack neutral creatures but never friendly ones.
+- The Berserk glow stays on the creature instead of spilling above it.
+- The server windows show only what matters; the detail goes to the log files.
 - Spells can no longer be aimed before the cast is ready (hold the button to aim the moment it is), and casting while walking now waits until you stop on a tile.
 - Clicking a spot you cannot reach no longer freezes the game; you walk as close as you can get instead.
 - Summoned creatures appear the moment they are conjured instead of a few seconds later.
@@ -12,6 +16,8 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- Critical strikes are now limited: you hold one per 10 levels, regain one each minute, and the count shows on the combat mode button.
+- A sound setting lets you turn off the guardian angel's arrival and departure sounds.
 - Six angel pendants, each in five tiers, worn on the neck: the Pendant of Geburiel, Phylactery of Agiliel, Kamea of Raziel, Icon of Jophiel, Talisman of Raphael and Amulet of Ruhiel.
 - Wearing an angel pendant brings out its guardian angel, who floats beside you for everyone to see; higher tiers wear one or two golden rings and shed faint sparks, and the angel arrives in a flash of light that brightens the night; an invisible owner's angel turns invisible with them, and its owner hears it arrive and depart.
 - Monsters fight with their own styles: many strike critical blows from a few tiles away, and casters mix spells into their attacks about half the time - Orc Mages hurl Fire Balls, Frosts and Nizies cast Ice Strike, Liches Lightning Bolt, Dragons and Master Mage-Orcs Mass Fire Strike, Giant Lizards Paralyze and Energy Strike, the Demon lands Bloody Shock Wave behind its target and the Wyvern drops Blizzard and Mass Chill Wind; Cyclopes, Hellhounds and the town guards strike critically up close and cast Lightning about half the time.

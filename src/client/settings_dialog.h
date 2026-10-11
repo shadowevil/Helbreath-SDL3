@@ -87,6 +87,8 @@ namespace hb::client
 
 		// --- the Sound page and the per-page renderers ---
 		void layout_sound(const rect& area, int top_y);
+		// the Sound page's generated volume rows' height: its catalog toggles start below it
+		[[nodiscard]] static int sound_volume_rows_height();
 		// the sound rows' rightmost column for the enabled tick: the checkbox + gap
 		[[nodiscard]] static int mute_column_width();
 		// push the mixer into the sound engine + persist (the generated Sound page names its own applies)

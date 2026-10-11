@@ -396,6 +396,36 @@ namespace hb::server
 		return found.has_value() ? find_npc(found->id) : nullptr;
 	}
 
+	world_runtime::found_prey world_runtime::nearest_prey(const npc& subject, int radius, const prey_terms& terms)
+	{
+		const std::optional<tile_index::occupant> found = m_tiles.nearest(
+			subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(), radius, std::nullopt,
+			[this, &subject, &terms](const tile_index::occupant& listed)
+			{
+				if (listed.kind == tile_index::occupant_kind::player)
+				{
+					const client_session* candidate = find_session_by_sequence(listed.order);
+					return candidate != nullptr && player_is_prey(subject, *candidate, terms);
+				}
+				const npc* candidate = find_npc(listed.id);
+				return candidate != nullptr && creature_is_prey(subject, *candidate, terms);
+			});
+		found_prey prey;
+		if (!found.has_value())
+		{
+			return prey;
+		}
+		if (found->kind == tile_index::occupant_kind::player)
+		{
+			prey.player = find_session_by_sequence(found->order);
+		}
+		else
+		{
+			prey.creature = find_npc(found->id);
+		}
+		return prey;
+	}
+
 	void world_runtime::wake_creature(npc& subject, double now, scripts::wake_cause cause)
 	{
 		if (m_activity.wake(subject, now))
@@ -647,19 +677,16 @@ namespace hb::server
 		}
 
 		// Acquire the nearest player or creature in aggro range that passes every filter (HB-0267): hostile,
-		// seen, past its arrival grace, not its summoner and inside the leash test above. A player wins a tie
-		// with a creature. Passive creatures never start a chase; a heeling summon acquires on the same terms.
+		// seen, past its arrival grace, not its summoner and inside the leash test above. One search, both kinds on
+		// equal footing (HB-0432), so a summon is found as a player is. Passive creatures never start a chase; a
+		// heeling summon acquires on the same terms.
 		if (!search_skipped && (subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow) &&
 		    subject.is_aggressive && may_acquire(subject))
 		{
 			const prey_terms terms = prey_terms_of(subject, owner, now);
-			client_session* prey = timed_nearest_prey_player(subject, subject.aggro_radius, terms);
-			// A creature is taken only when it stands nearer than that player.
-			const int creature_radius =
-				prey != nullptr ? game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), here.x,
-				                                           here.y) - 1
-				                : subject.aggro_radius;
-			npc* prey_npc = timed_nearest_prey_creature(subject, creature_radius, terms);
+			const found_prey found = timed_nearest_prey(subject, subject.aggro_radius, terms);
+			client_session* prey = found.player;
+			npc* prey_npc = found.creature;
 			const std::uint32_t before = subject.target_id;
 			if (prey_npc != nullptr)
 			{
@@ -740,11 +767,10 @@ namespace hb::server
 		// path is left alone here, and is replaced only by an acquisition above.
 	}
 
-	world_runtime::client_session* world_runtime::timed_nearest_prey_player(const npc& subject, int radius,
-	                                                                        const prey_terms& terms)
+	world_runtime::found_prey world_runtime::timed_nearest_prey(const npc& subject, int radius, const prey_terms& terms)
 	{
 		const double started = monotonic_seconds();
-		client_session* found = nearest_prey_player(subject, radius, terms);
+		const found_prey found = nearest_prey(subject, radius, terms);
 		++m_report_ai.search_calls;
 		m_report_ai.search_seconds += monotonic_seconds() - started;
 		return found;
@@ -758,15 +784,6 @@ namespace hb::server
 		++m_report_ai.search_calls;
 		m_report_ai.search_seconds += monotonic_seconds() - started;
 		return in_range;
-	}
-
-	npc* world_runtime::timed_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms)
-	{
-		const double started = monotonic_seconds();
-		npc* found = nearest_prey_creature(subject, radius, terms);
-		++m_report_ai.search_calls;
-		m_report_ai.search_seconds += monotonic_seconds() - started;
-		return found;
 	}
 
 	std::vector<hb::shared::game::tile_coord> world_runtime::timed_find_path(

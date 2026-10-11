@@ -153,8 +153,8 @@ namespace hb::server
 		m_night_phase_seconds = m_config.day_cycle_seconds * (1.0 - m_day_fraction);
 		m_wire_phase_durations.day_seconds = to_wire_phase_seconds(m_day_phase_seconds, "day");
 		m_wire_phase_durations.night_seconds = to_wire_phase_seconds(m_night_phase_seconds, "night");
-		log::info("sky: day phase {:.0f}s, night phase {:.0f}s of a {:.0f}s cycle", m_day_phase_seconds,
-		          m_night_phase_seconds, m_config.day_cycle_seconds);
+		log::debug("sky: day phase {:.0f}s, night phase {:.0f}s of a {:.0f}s cycle", m_day_phase_seconds,
+		           m_night_phase_seconds, m_config.day_cycle_seconds);
 	}
 
 	void sky_service::load(hb::shared::db::database& gamedata, const std::vector<map_identity>& maps,

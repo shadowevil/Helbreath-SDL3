@@ -695,6 +695,8 @@ namespace hb::shared::net
 		writer.write_u8(engagement);
 		writer.write_i32(criminal_count);
 		writer.write_u8(damage_allowed);
+		writer.write_u8(critical_strikes); // appended (HB-0424)
+		writer.write_u8(max_critical_strikes);
 		return writer.take();
 	}
 
@@ -730,6 +732,8 @@ namespace hb::shared::net
 			response.engagement = reader.read_u8();
 			response.criminal_count = reader.read_i32();
 			response.damage_allowed = reader.read_u8();
+			response.critical_strikes = reader.read_u8();
+			response.max_critical_strikes = reader.read_u8();
 		});
 	}
 
@@ -2896,6 +2900,8 @@ namespace hb::shared::net
 		writer.write_i32(max_sp);
 		writer.write_i32(hunger);
 		writer.write_i32(max_hunger);
+		writer.write_u8(critical_strikes); // appended (HB-0424)
+		writer.write_u8(max_critical_strikes);
 		return writer.take();
 	}
 
@@ -2909,6 +2915,8 @@ namespace hb::shared::net
 			value.max_sp = reader.read_i32();
 			value.hunger = reader.read_i32();
 			value.max_hunger = reader.read_i32();
+			value.critical_strikes = reader.read_u8();
+			value.max_critical_strikes = reader.read_u8();
 		});
 	}
 

@@ -4,6 +4,7 @@
 #include "angles.h"
 #include "asset_ids.h"
 #include "character_select_screen.h"
+#include "emoji_text.h"
 #include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
 #include "content_cache.h"
 #include "dialogs.h"
@@ -261,6 +262,7 @@ namespace hb::client
 		// decides whether a faction line carries the traveler's "[Aresden]" / "[Elvine]" tag at all
 		m_chat.set_viewer(m_player.id(), m_character, m_player.get_faction());
 		m_map_damage_allowed = spawn.damage_allowed != 0;
+		m_critical_strike_count = static_cast<int>(spawn.critical_strikes);
 #ifdef DEF_CLAUDE_TESTING
 		const std::string previous_map = m_map_name;
 #endif
@@ -1386,6 +1388,10 @@ namespace hb::client
 			}
 			else
 			{
+				if (m_pending_attack_type == attack_type_critical && !critical_strike_held())
+				{
+					m_pending_attack_type = attack_type_basic; // HB-0424: the last critical went while walking in
+				}
 				if (!m_player.is_moving() && m_swing_busy_seconds <= 0.0)
 				{
 					// melee reach, or the bow's shared ranged rule (HB-0375)
@@ -2609,9 +2615,13 @@ namespace hb::client
 				const rect stance_face = hud_scale_rect(
 					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
 				hud.draw_scaled(target, stance_frame, stance_face);
-				if (m_context.alt_down)
+				if (m_context.alt_down && critical_strike_held())
 				{
 					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
+				}
+				if (m_critical_strike_count.has_value() && *m_critical_strike_count > 0)
+				{
+					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count);
 				}
 				if (hud_stance_rect().contains(hover_x, hover_y))
 				{
@@ -2820,5 +2830,27 @@ namespace hb::client
 
 		// Connecting / failed: the entering popup over the dusk backdrop.
 		m_dialogs.render_under_hud(target, m_context);
+	}
+	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
+	{
+		font& body = m_context.font_combat;
+		const std::string text = std::to_string(count);
+		// sized to the frame, so it reads plainly at any bar scale; right-aligned so more digits grow leftward
+		const float glyph_scale = static_cast<float>(frame.height) * hud_critical_count_height_share /
+		                          static_cast<float>(std::max(1, body.get_line_height()));
+		const float frame_scale = static_cast<float>(frame.height) / hud_stance_size;
+		const float width = static_cast<float>(body.measure_text(text)) * glyph_scale;
+		const float x = static_cast<float>(frame.x + frame.width) - hud_critical_count_inset * frame_scale - width;
+		// the glyphs' baseline, not the line box, floors on the frame's bottom edge
+		const float y = static_cast<float>(frame.y + frame.height) - hud_critical_count_bottom_inset * frame_scale -
+		                body.get_ascent() * glyph_scale;
+		emoji_text::draw_shadowed_scaled(target, body, m_context.font_emoji, text, x, y, glyph_scale,
+		                                 ui_colors::critical_count_text, ui_colors::text_shadow,
+		                                 emoji_text::text_weight::emboldened);
+	}
+
+	bool in_game_screen::critical_strike_held() const
+	{
+		return !m_critical_strike_count.has_value() || *m_critical_strike_count > 0;
 	}
 } // namespace hb::client

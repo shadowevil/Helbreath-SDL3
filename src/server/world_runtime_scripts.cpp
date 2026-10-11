@@ -114,18 +114,23 @@ namespace hb::server
 			return std::nullopt;
 		}
 		const prey_terms terms = m_world.prey_terms_of(*hunter, m_world.present_owner_of(*hunter), m_world.m_now_seconds);
-		const hb::shared::game::tile_coord here{hunter->entity.tile_x(), hunter->entity.tile_y()};
-		const client_session* player = scope != scripts::prey_scope::creatures
-		                                   ? m_world.nearest_prey_player(*hunter, hunter->aggro_radius, terms)
-		                                   : nullptr;
-		// A creature is taken over the player only when it stands strictly nearer, as the default search takes it.
-		const int creature_radius =
-			player != nullptr ? hb::shared::game::chebyshev_distance(player->entity.tile_x(), player->entity.tile_y(),
-			                                                         here.x, here.y) - 1
-			                  : hunter->aggro_radius;
-		const npc* creature = scope != scripts::prey_scope::players
-		                          ? m_world.nearest_prey_creature(*hunter, creature_radius, terms)
-		                          : nullptr;
+		const client_session* player = nullptr;
+		const npc* creature = nullptr;
+		if (scope == scripts::prey_scope::players)
+		{
+			player = m_world.nearest_prey_player(*hunter, hunter->aggro_radius, terms);
+		}
+		else if (scope == scripts::prey_scope::creatures)
+		{
+			creature = m_world.nearest_prey_creature(*hunter, hunter->aggro_radius, terms);
+		}
+		else
+		{
+			// Both kinds in one search, as the default search takes them (HB-0432).
+			const found_prey found = m_world.nearest_prey(*hunter, hunter->aggro_radius, terms);
+			player = found.player;
+			creature = found.creature;
+		}
 		if (creature != nullptr)
 		{
 			return creature->entity.id();

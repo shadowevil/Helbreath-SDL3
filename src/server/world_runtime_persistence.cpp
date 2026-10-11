@@ -72,6 +72,7 @@ namespace hb::server
 			                     {{"cur_hp", static_cast<std::int64_t>(save_hp)},
 			                      {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
 			                      {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+			                      {"critical_strikes", static_cast<std::int64_t>(session.critical_strikes)},
 			                      {"hunger", static_cast<std::int64_t>(session.hunger)},
 			                      {"level", static_cast<std::int64_t>(session.stats.level)},
 			                      {"experience", static_cast<std::int64_t>(session.experience)},

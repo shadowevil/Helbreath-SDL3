@@ -271,7 +271,7 @@ namespace hb::server
 					                         : game::identity_of_creature(victim_npc->entity),
 					m_combat.pvp);
 				if (permission == game::attack_permission::forbidden ||
-				    (permission == game::attack_permission::needs_force &&
+				    (game::needs_force(permission) &&
 				     (pending.safe_attack || !spell.can_target_friendly)))
 				{
 					// the permission value: forbidden and needs_force are two different causes

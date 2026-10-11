@@ -31,6 +31,7 @@ namespace hb::client::settings_catalog
 		constexpr std::string_view section_quality = "settings.section_quality";
 		constexpr std::string_view section_numeric = "settings.section_numeric";
 		constexpr std::string_view section_confirmations = "settings.section_confirmations";
+		constexpr std::string_view section_specific_sounds = "settings.section_specific_sounds";
 
 		// --- the side-effect sets the rows carry, named so a row states an intent ---------------------------
 		// a renderer re-apply then a save: what every cheap graphics row does the moment it changes
@@ -38,6 +39,8 @@ namespace hb::client::settings_catalog
 		// A save alone - for a row the draw path reads live every frame, so there is nothing to re-apply.
 		constexpr apply_flags save_graphics = apply_flags::persist_graphics;
 		constexpr apply_flags save_game = apply_flags::persist_game;
+		// a save alone: the sound sites read the toggle at the moment they would play
+		constexpr apply_flags save_sound = apply_flags::persist_sound;
 		// A display-MODE row: the real window is re-made first, then the renderer re-applied and the choice saved.
 		constexpr apply_flags display_mode_change = apply_flags::resize_window | live_graphics;
 		// The UI scale re-bakes the dialog font atlases at the new density before the re-apply.
@@ -331,6 +334,15 @@ namespace hb::client::settings_catalog
 			 live_graphics},
 		}};
 
+		// --- the Sound tab's specific-sound toggles: one row per sound family; more are added here ------------
+		constexpr std::array<entry, 1> sound_entries{{
+			{setting_id::angel_summon_sounds, kind::toggle, "settings.row_angel_summon_sounds",
+			 "settings.hint_angel_summon_sounds", section_specific_sounds,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.sound.angel_summon_sounds); },
+			 [](settings_bundle& values, setting_value chosen) { values.sound.angel_summon_sounds = chosen.as_bool(); },
+			 save_sound},
+		}};
+
 		constexpr std::array<entry, 10> game_entries{{
 			{setting_id::show_minimap, kind::toggle, "settings.row_show_minimap", "settings.hint_show_minimap",
 			 section_interface,
@@ -538,8 +550,9 @@ namespace hb::client::settings_catalog
 			return {};
 #endif
 		case category::sound:
+			return sound_entries; // the toggles; the volume rows are generated per channel by each surface
 		default:
-			return {}; // generated per channel by each surface - see the header
+			return {};
 		}
 	}
 

@@ -2264,7 +2264,9 @@ namespace hb::server
 		sim.self_test_place(target, centre.x + long_shot_tiles, centre.y);
 		at += between_shots;
 		const int hp_before_critical = target.current_hp;
+		player.critical_strikes = 1; // one held (HB-0424), spent by this shot
 		const shot_result critical = shoot(at, attack_type_critical);
+		check(player.critical_strikes == 0, "critical strikes: an accepted critical spends the one held");
 		check(long_shot_tiles > sim.m_combat.crit_attack_range && is_arrow(critical.event) &&
 		          critical.event->attack_type == attack_type_critical &&
 		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - 1,
@@ -2276,9 +2278,17 @@ namespace hb::server
 		          target.current_hp == hp_before_critical - critical_hit->damage,
 		      std::format("ranged shot: the critical at {} tiles lands {}..{} with its bonus (got {})", long_shot_tiles,
 		                  critical_least, critical_most, critical_hit.has_value() ? critical_hit->damage : -1));
+		// With none held a critical goes out as a basic shot (HB-0424), seamlessly: shot, never refused.
+		at += between_shots;
+		const shot_result downgraded = shoot(at, attack_type_critical);
+		static_cast<void>(land(at + delay_seconds(long_shot_tiles)));
+		check(is_arrow(downgraded.event) && downgraded.event->attack_type == attack_type_basic &&
+		          player.critical_strikes == 0,
+		      "critical strikes: a critical with none held is shot as a basic, nothing spent");
 		sim.m_combat.critical_flat_bonus = seeded_bonus;
 		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
 
+		constexpr int shots_from_second_stack = 2; // the critical and the downgraded one (HB-0424)
 		// 5. NO AMMO (the arrows moved to storage): the draw is announced, nothing spent, worn, dealt or scheduled.
 		held(second_stack_guid)->location = location_storage;
 		const int hp_before_dry = target.current_hp;
@@ -2290,7 +2300,7 @@ namespace hb::server
 		      "ranged shot: with no bag arrow the event is an arrow shot, no_ammo, missed, 0 damage, not killed");
 		check(!land(at + delay_seconds(shot_tiles)).has_value() && target.current_hp == hp_before_dry &&
 		          bow_durability() == bow_before && !dry.inventory_sent && player.last_attack_seconds == at &&
-		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - 1,
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - shots_from_second_stack,
 		      "ranged shot: with no arrow nothing is dealt, worn, spent or landed, but the cooldown is");
 		held(second_stack_guid)->location = location_inventory;
 
@@ -2543,11 +2553,25 @@ namespace hb::server
 				table_holds = table_holds &&
 				              game::may_strike(game::attack_permission::allowed, safe_mode, force_held) &&
 				              !game::may_strike(game::attack_permission::forbidden, safe_mode, force_held) &&
-				              game::may_strike(game::attack_permission::needs_force, safe_mode, force_held) ==
-				                  (!safe_mode && force_held);
+				              game::may_strike(game::attack_permission::needs_force_friendly, safe_mode,
+				                               force_held) == (!safe_mode && force_held) &&
+				              game::may_strike(game::attack_permission::needs_force_neutral, safe_mode,
+				                               force_held) == force_held;
 			}
 		}
-		check(table_holds, "attack modes: may_strike answers every permission and mode as the 2026-10-06 ruling");
+		check(table_holds, "attack modes: may_strike answers every permission and mode as the 2026-10-06 ruling, "
+		                   "a neutral creature to Ctrl even in safe mode (HB-0427)");
+		// HB-0427: a player against wildlife is needs_force_neutral; against a same-faction creature, friendly.
+		game::combatant_identity hunter;
+		hunter.is_player = true;
+		hunter.team = game::faction::aresden;
+		game::combatant_identity wildlife;
+		wildlife.team = game::faction::neutral;
+		game::combatant_identity townsfolk;
+		townsfolk.team = game::faction::aresden;
+		check(game::attack_permission_of(hunter, wildlife) == game::attack_permission::needs_force_neutral &&
+		          game::attack_permission_of(hunter, townsfolk) == game::attack_permission::needs_force_friendly,
+		      "attack modes: wildlife reads needs_force_neutral, a same-faction creature needs_force_friendly");
 
 		self_test_rig rig(world, maps);
 		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
@@ -2604,6 +2628,55 @@ namespace hb::server
 			      std::format("attack modes: gate cell '{}' {}", cell.label,
 			                  cell.strikes ? "is struck" : "is not struck"));
 		}
+
+		// 3b. CRITICAL STRIKES (HB-0424): the cap is floor(level / 10); the minute clock grants one up to it and pushes
+		// the count and cap in a vitals_update; a lower level clamps the held count to its cap.
+		constexpr int crit_level = 35;
+		constexpr int crit_cap = 3;
+		constexpr int low_level = 9;
+		const int entered_level = player.stats.level;
+		player.stats.level = crit_level;
+		player.critical_strikes = crit_cap - 1;
+		player.next_critical_strike_seconds = at;
+		std::size_t vitals_mark = player.conn.queued_bytes().size();
+		sim.regen_critical_strikes(player, at);
+		std::optional<net::vitals_update> pushed;
+		for (const net::message& sent : self_test_queued_messages(player, vitals_mark))
+		{
+			if (const std::optional<net::vitals_update> vitals = net::vitals_update::deserialize(sent))
+			{
+				pushed = vitals;
+			}
+		}
+		const bool granted = critical_strike_cap(crit_level) == crit_cap && player.critical_strikes == crit_cap &&
+		                     pushed.has_value() && pushed->critical_strikes == crit_cap &&
+		                     pushed->max_critical_strikes == crit_cap;
+		player.next_critical_strike_seconds = at;
+		sim.regen_critical_strikes(player, at);
+		const bool capped = player.critical_strikes == crit_cap;
+		const bool clock_waits = player.next_critical_strike_seconds == at + critical_strike_regen_seconds;
+		vitals_mark = player.conn.queued_bytes().size();
+		sim.regen_critical_strikes(player, at); // nothing due, nothing changed: nothing sent
+		const bool quiet = self_test_queued_messages(player, vitals_mark).empty();
+		player.stats.level = low_level;
+		sim.regen_critical_strikes(player, at);
+		check(granted && capped && clock_waits && quiet && player.critical_strikes == 0,
+		      "critical strikes: level 35 holds 3, the minute grants one up to the cap and pushes count + cap, "
+		      "nothing is sent when nothing changed, and level 9 clamps to 0");
+		net::vitals_update wire;
+		wire.critical_strikes = crit_cap;
+		wire.max_critical_strikes = crit_cap;
+		const std::optional<net::vitals_update> wire_back = net::vitals_update::deserialize(wire.serialize());
+		net::world_enter_response enter_wire;
+		enter_wire.critical_strikes = crit_cap - 1;
+		enter_wire.max_critical_strikes = crit_cap;
+		const std::optional<net::world_enter_response> enter_back =
+			net::world_enter_response::deserialize(enter_wire.serialize());
+		check(wire_back.has_value() && wire_back->critical_strikes == crit_cap &&
+		          wire_back->max_critical_strikes == crit_cap && enter_back.has_value() &&
+		          enter_back->critical_strikes == crit_cap - 1 && enter_back->max_critical_strikes == crit_cap,
+		      "critical strikes: vitals_update and world_enter_response carry the count and cap");
+		player.stats.level = entered_level;
 
 		// 4. SAFE MODE SPARES ITS CASTER (user, 2026-10-06): the seeded Blizzard's beats on the caster's own tile
 		// leave their HP whole with safe mode on, and strike them with it off.
@@ -5291,15 +5364,15 @@ namespace hb::server
 		// The caster branch is not redundant: a player is same-faction with themselves, so without it
 		// attack_permission_of says needs_force and safe attack refuses.
 		check(field_tick_may_strike(offensive, safe_on, friendly_no, is_caster,
-		                            game::attack_permission::needs_force),
+		                            game::attack_permission::needs_force_friendly),
 		      "field caster: the caster is struck even when their own permission verdict would be needs_force "
 		      "- the caster branch is what makes that unreachable, and it is not redundant");
 		check(!field_tick_may_strike(offensive, safe_on, friendly_no, not_caster,
-		                            game::attack_permission::needs_force),
+		                            game::attack_permission::needs_force_friendly),
 		      "field bystander: safe attack STILL protects a protectable third party - the rule moved one "
 		      "victim, not the whole gate");
 		check(field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
-		                            game::attack_permission::needs_force),
+		                            game::attack_permission::needs_force_friendly),
 		      "field bystander: safe attack OFF plus can_target_friendly still lands on a protectable target");
 		check(!field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
 		                            game::attack_permission::forbidden),
@@ -5701,7 +5774,7 @@ namespace hb::server
 		for (const std::string_view column : std::initializer_list<std::string_view>{
 		         "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
 		         "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "hunger", "faction", "engagement",
-		         "criminal_count", "experience"})
+		         "criminal_count", "critical_strikes", "experience"})
 		{
 			character_values.emplace(std::string(column), one);
 		}
@@ -9135,6 +9208,37 @@ namespace hb::server
 		            m_tiles.any_within(subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(),
 		                               m_npc_activation_radius_tiles, tile_index::occupant_kind::player) ==
 		                scan_player_near(subject, m_npc_activation_radius_tiles);
+		// HB-0432: the one search over both kinds finds the nearer of the two scans' picks, a summon on the same
+		// footing as a player; a distance tie may go to either.
+		const client_session* scan_player = scan_nearest_prey_player(subject, subject.aggro_radius, terms);
+		const npc* scan_creature = scan_nearest_prey_creature(subject, subject.aggro_radius, terms);
+		const auto distance_to = [&subject](int x, int y)
+		{ return game::chebyshev_distance(x, y, subject.entity.tile_x(), subject.entity.tile_y()); };
+		constexpr int none_found = std::numeric_limits<int>::max();
+		const int player_distance =
+			scan_player != nullptr ? distance_to(scan_player->entity.tile_x(), scan_player->entity.tile_y()) : none_found;
+		const int creature_distance = scan_creature != nullptr
+		                                  ? distance_to(scan_creature->entity.tile_x(), scan_creature->entity.tile_y())
+		                                  : none_found;
+		const found_prey one = nearest_prey(subject, subject.aggro_radius, terms);
+		const bool took_player = one.player != nullptr && one.player == scan_player;
+		const bool took_creature = one.creature != nullptr && one.creature == scan_creature;
+		if (player_distance == none_found && creature_distance == none_found)
+		{
+			same = same && one.player == nullptr && one.creature == nullptr;
+		}
+		else if (player_distance < creature_distance)
+		{
+			same = same && took_player;
+		}
+		else if (creature_distance < player_distance)
+		{
+			same = same && took_creature;
+		}
+		else
+		{
+			same = same && (took_player || took_creature);
+		}
 		// Its own tile and the eight around it, with and without itself excluded.
 		for (int dy = -1; dy <= 1 && same; ++dy)
 		{

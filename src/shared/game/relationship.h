@@ -35,10 +35,19 @@ namespace hb::shared::game
 	enum class attack_permission : std::uint8_t
 	{
 		allowed = 0,     // hostile: swing freely, whatever the attacker's safe attack mode says
-		// PROTECTABLE: struck only with safe mode OFF and Ctrl held (may_strike, HB-0378).
-		needs_force = 1,
+		// FRIENDLY: struck only with safe mode OFF and Ctrl held (may_strike, HB-0378).
+		needs_force_friendly = 1,
 		forbidden = 2,   // blocked outright - turning safe attack mode off does not open it
+		// NEUTRAL (wildlife): struck with Ctrl held, safe mode or not (HB-0427).
+		needs_force_neutral = 3,
 	};
+
+	// Either Ctrl-gated verdict: the target is protectable, not hostile and not forbidden.
+	[[nodiscard]] constexpr bool needs_force(attack_permission permission)
+	{
+		return permission == attack_permission::needs_force_friendly ||
+		       permission == attack_permission::needs_force_neutral;
+	}
 
 	// The two PLAYER-VS-PLAYER damage gates (.claude/design/combat_design.md sect. 4, step 3), both SYMMETRIC and
 	// default ON (worldserver.json combat.pvp); neither touches creature combat.
@@ -61,16 +70,18 @@ namespace hb::shared::game
 	                                                     const combatant_identity& target,
 	                                                     const pvp_rules& rules = pvp_rules{});
 
-	// Whether a swing or shot may strike, given the permission and the attacker's two modes (user, 2026-10-06,
-	// HB-0378): a hostile target always; a non-hostile one only with safe mode OFF and the Ctrl override held -
-	// safe mode ON never strikes it, Ctrl or not; a forbidden target never.
+	// Whether a swing or shot may strike, given the permission and the attacker's two modes (HB-0378, HB-0427): a
+	// hostile target always; a neutral one with Ctrl held, even in safe mode; a friendly one only with safe mode OFF
+	// and Ctrl held; a forbidden target never.
 	[[nodiscard]] constexpr bool may_strike(attack_permission permission, bool safe_mode, bool force_held)
 	{
 		switch (permission)
 		{
 		case attack_permission::allowed:
 			return true;
-		case attack_permission::needs_force:
+		case attack_permission::needs_force_neutral:
+			return force_held;
+		case attack_permission::needs_force_friendly:
 			return !safe_mode && force_held;
 		case attack_permission::forbidden:
 		default:

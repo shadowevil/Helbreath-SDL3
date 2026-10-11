@@ -59,11 +59,11 @@ namespace hb::server
 		// Is any occupant of `kind` within `radius` tiles (Chebyshev) of the tile? Stops at the first.
 		[[nodiscard]] bool any_within(std::int64_t map_id, int x, int y, int radius, occupant_kind kind) const;
 
-		// The nearest occupant of `kind` within `radius` tiles (Chebyshev) of the tile that `accept` takes; the
-		// lower `order` wins a tie.
+		// The nearest occupant of `kind` (nullopt = either kind) within `radius` tiles (Chebyshev) of the tile that
+		// `accept` takes; the lower `order` wins a tie.
 		template <typename predicate>
 		[[nodiscard]] std::optional<occupant> nearest(std::int64_t map_id, int x, int y, int radius,
-		                                              occupant_kind kind, const predicate& accept) const
+		                                              std::optional<occupant_kind> kind, const predicate& accept) const
 		{
 			std::optional<occupant> best;
 			int best_distance = radius + 1;
@@ -82,7 +82,7 @@ namespace hb::server
 				{
 					for (const occupant& candidate : cells->cell(column, row))
 					{
-						if (candidate.kind != kind)
+						if (kind.has_value() && candidate.kind != *kind)
 						{
 							continue;
 						}

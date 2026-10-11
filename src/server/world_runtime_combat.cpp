@@ -621,9 +621,14 @@ namespace hb::server
 		const bool peace_attack = request.stance == stance_peace;
 		const bool peace_with_bow = peace_attack && equipped_ranged_weapon(session) != nullptr;
 		const item_definition* bow = peace_attack ? nullptr : equipped_ranged_weapon(session);
-		const std::uint8_t attack_type =
+		std::uint8_t attack_type =
 			((bow != nullptr && request.attack_type == attack_type_dash) || peace_with_bow) ? attack_type_basic
 			                                                                                 : request.attack_type;
+		// A critical needs one held (HB-0424); with none it goes out as a basic swing, seamlessly.
+		if (attack_type == attack_type_critical && session.critical_strikes <= 0)
+		{
+			attack_type = attack_type_basic;
+		}
 		const int shot_dx = target_entity.tile_x() - session.entity.tile_x();
 		const int shot_dy = target_entity.tile_y() - session.entity.tile_y();
 
@@ -690,6 +695,12 @@ namespace hb::server
 		}
 
 		session.last_attack_seconds = now;
+		// The swing is accepted: a critical spends the one it holds, and the owner's count moves at once.
+		if (attack_type == attack_type_critical)
+		{
+			--session.critical_strikes;
+			send_player_vitals(session);
+		}
 		// The swing ends one full swing after this arrival (the length the client retimes its swing to), and the
 		// move hold runs from there (HB-0354). Unslowed, as the client plays it; a dash's client-only impact hold is
 		// left out, so the server releases a dash a frame early (lenient by agreement).

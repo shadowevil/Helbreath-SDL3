@@ -280,6 +280,9 @@ namespace hb::server
 		// honest client is never refused; a modified one gains at most this much of the hold.
 		static constexpr double move_hold_skew_tolerance_seconds = 0.05;
 		static constexpr double player_stop_grace_seconds = 0.15; // delay before entity_stopped; no per-step flicker
+		// HB-0424 (user, 2026-10-10): one critical strike per ten levels held at most, one regained per minute online.
+		static constexpr int levels_per_critical_strike = 10;
+		static constexpr double critical_strike_regen_seconds = 60.0;
 		// HB-0447: the two cast timing gates. An honest client sends the arm once its step has landed and the release
 		// once its own wind-up ended; both reach the server late or early only by the jitter between two of its
 		// packets (the same skew move_hold_skew_tolerance_seconds measured) plus the tick that stamps `now`.
@@ -542,6 +545,13 @@ namespace hb::server
 			std::uint64_t experience = 0;     // experience INTO the current level (resets on level-up)
 			// Per-pool regen: last tick and randomized next wait (0 = unseeded); SP pauses after last_run_seconds.
 			double last_hp_regen_seconds = 0.0;
+			// Critical strikes held (HB-0424), at most critical_strike_cap(level); one more each
+			// critical_strike_regen_seconds while entered (the clock is per session, never persisted). The sent pair
+			// is what the client last got in a vitals_update, so a change of either is pushed once.
+			int critical_strikes = 0;
+			double next_critical_strike_seconds = 0.0;
+			int sent_critical_strikes = 0;
+			int sent_max_critical_strikes = 0;
 			double next_hp_regen_seconds = 0.0;
 			double last_mp_regen_seconds = 0.0;
 			double next_mp_regen_seconds = 0.0;
@@ -1442,6 +1452,11 @@ namespace hb::server
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
+		// The most critical strikes a level allows (HB-0424): floor(level / levels_per_critical_strike).
+		[[nodiscard]] static int critical_strike_cap(int level);
+		// The minute clock: clamps to the cap, grants one when due, and pushes a vitals_update when the count or its
+		// cap differs from what the client last got.
+		void regen_critical_strikes(client_session& session, double now);
 		// Spend one activation of an owned item: bump its usage count (held in the session) and, once it reaches
 		// max_usage, destroy one unit (a stack loses one; the last unit's row + entry go). Queued write-behind.
 		void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
@@ -2055,6 +2070,12 @@ namespace hb::server
 		};
 		[[nodiscard]] prey_terms prey_terms_of(const npc& subject, const client_session* present_owner,
 		                                       double now) const;
+		// What a prey search found: at most one of the two is set.
+		struct found_prey
+		{
+			client_session* player = nullptr;
+			npc* creature = nullptr;
+		};
 		// The summoner of a summon, when they are in this world and on its map; nullptr otherwise.
 		[[nodiscard]] client_session* present_owner_of(const npc& subject);
 		// May it take this player / this creature? Entered, alive and on its map; hostile (or terms.aggressor_id);
@@ -2066,9 +2087,7 @@ namespace hb::server
 
 		// The creature AI's three costly calls, each timed into m_report_ai (the bench reads it): the two target
 		// searches, the path search and the occupancy test. The tick and decide_npc call only these.
-		[[nodiscard]] client_session* timed_nearest_prey_player(const npc& subject, int radius,
-		                                                        const prey_terms& terms);
-		[[nodiscard]] npc* timed_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
+		[[nodiscard]] found_prey timed_nearest_prey(const npc& subject, int radius, const prey_terms& terms);
 		[[nodiscard]] std::vector<hb::shared::game::tile_coord> timed_find_path(
 			std::int64_t map_id, const hb::shared::game::map_data& map, hb::shared::game::tile_coord from,
 			hb::shared::game::tile_coord to);
@@ -2081,6 +2100,9 @@ namespace hb::server
 		// The nearest OTHER creature within `radius` tiles that passes creature_is_prey, or nullptr; a tie goes
 		// to the earlier one in the map's roster. Drives creature-vs-creature aggro (a guard hunting monsters).
 		[[nodiscard]] npc* nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
+		// The nearest prey of EITHER kind in one search (HB-0432): a player and a creature - a summon included - are
+		// candidates on equal footing; a distance tie goes to the lower listing order, neither kind preferred.
+		[[nodiscard]] found_prey nearest_prey(const npc& subject, int radius, const prey_terms& terms);
 		// The entered session with this object id, or nullptr.
 		[[nodiscard]] client_session* find_session(std::uint32_t object_id);
 		// The entered session playing this CHARACTER, or nullptr (the character is offline). The bridge from a
@@ -3303,7 +3325,8 @@ namespace hb::server
 		// A live, persisted creature on a map tile, its row as a boot read leaves it; the tests above build with it.
 		[[nodiscard]] static npc self_test_creature(std::uint32_t guid, std::int64_t map_id, int x, int y);
 		// HB-0378 (user, 2026-10-06): the attack gate's cells - hostile or not, safe mode, Ctrl held - and whether
-		// the swing or shot strikes; the swing and the shot tests walk the same table.
+		// the swing or shot strikes; the swing and the shot tests walk the same table. The non-hostile target is NEUTRAL
+		// wildlife, which Ctrl strikes even in safe mode (HB-0427); the friendly rule is may_strike's table.
 		struct self_test_gate_cell
 		{
 			bool hostile = false;
@@ -3319,7 +3342,7 @@ namespace hb::server
 			{false, hb::shared::net::pack_attack_modes(false, false), false, "non-hostile, safe off, no Ctrl"},
 			{false, hb::shared::net::pack_attack_modes(false, true), true, "non-hostile, safe off, Ctrl"},
 			{false, hb::shared::net::pack_attack_modes(true, false), false, "non-hostile, safe on, no Ctrl"},
-			{false, hb::shared::net::pack_attack_modes(true, true), false, "non-hostile, safe on, Ctrl"},
+			{false, hb::shared::net::pack_attack_modes(true, true), true, "neutral, safe on, Ctrl (HB-0427)"},
 		}};
 #endif
 

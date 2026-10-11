@@ -51,6 +51,8 @@ namespace hb::client
 		std::array<int, sound_channel_count> channel_volume{default_sound_volume, default_sound_volume,
 		                                                    default_sound_volume, default_sound_volume};
 		std::array<bool, sound_channel_count> channel_muted{false, false, false, false};
+		// specific sounds (HB-0448): one toggle per sound family, on by default
+		bool angel_summon_sounds = true; // the owner's pet summon / unsummon sounds
 
 		[[nodiscard]] int volume(sound_channel channel) const
 		{

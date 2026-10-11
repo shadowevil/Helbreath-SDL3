@@ -277,6 +277,11 @@ namespace hb::shared::db
 			return false;
 		}
 		m_open = true;
+		// Every connection reaches the same server, so only the primary names it.
+		if (m_name != primary_connection_name)
+		{
+			return true;
+		}
 		log::info("{}: connected to {}@{}:{} (MySQL {}) - schemas {}, {}, {}", log_prefix(), m_config.server.user,
 		          m_config.server.host, m_config.server.port, m_native->server_version(), m_config.schemas.world,
 		          m_config.schemas.player, m_config.schemas.gamedata);

@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-11T03:34:20Z",
+  "updated": "2026-10-11T05:14:56Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When in safe mode holding CTRL should still allow the user to attack neutral creatures, just not friendly creatures.\" Check whether the server also gates safe-mode attacks.\n\n2026-10-10: user asked to work this; dispatched.\n\n2026-10-10 correction: queued next after HB-0429, not dispatched yet.\n"
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When in safe mode holding CTRL should still allow the user to attack neutral creatures, just not friendly creatures.\" Check whether the server also gates safe-mode attacks.\n\n2026-10-10: user asked to work this; dispatched.\n\n2026-10-10 correction: queued next after HB-0429, not dispatched yet.\n\n2026-10-10: dispatched (batched by area).\n\nUser 2026-10-10: friendly stays attackable with Ctrl when safe mode is OFF (as built).\n\n2026-10-11: built; partly verified - awaiting user hand-test (neutral creature in safe mode / berserk glow).\n"
 }

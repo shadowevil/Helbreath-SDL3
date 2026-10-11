@@ -184,6 +184,12 @@ namespace hb::client
 			return m_line_height;
 		}
 
+		// The logical distance from a line's top to its baseline, where glyphs without descenders end.
+		[[nodiscard]] float get_ascent() const
+		{
+			return m_ascent;
+		}
+
 		// The logical glyph height this font was baked at (the constructor's pixel_height).
 		[[nodiscard]] float get_pixel_height() const
 		{

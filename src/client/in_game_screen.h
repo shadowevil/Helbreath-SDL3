@@ -596,6 +596,13 @@ namespace hb::client
 		// the HD face's square: centred on the 1999 disc's centre (494.5, 42.5) and as tall as that disc (45x47)
 		static constexpr int hud_stance_face_x = 471;
 		static constexpr int hud_stance_face_size = 47;
+		// the critical-strike count fills this share of the stance face's height, so it reads at a glance
+		// HB-0424: the crit count sits in the stance frame's bottom-right corner, growing leftward; the inset is in
+		// bar pixels at the frame's unscaled size, so it holds the same place at any bar scale
+		static constexpr float hud_critical_count_height_share = 0.4f;
+		static constexpr float hud_critical_count_inset = 5.0f;
+		// digits have no descender, so their baseline sits this close to the frame's bottom edge
+		static constexpr float hud_critical_count_bottom_inset = 2.0f;
 		static constexpr int hud_grid_x = 520;
 		static constexpr int hud_grid_y = 22;
 		// the action grid: square slots at the 1999 pitch; each cell's art is fitted inside its slot
@@ -1376,6 +1383,10 @@ namespace hb::client
 		[[nodiscard]] const flash_spec& pet_flash() const;
 		// The flash's area bloom over the composited world (the over-expose pass), capped by daylight.
 		void draw_pet_flash_blooms(renderer& target);
+		// HB-0424: the critical-strike count centred on the stance face, in the cast name's bold face and backdrop
+		void draw_critical_count(renderer& target, const rect& frame, int count);
+		// HB-0424: false only once the server has said none are held; a critical is then never armed or sent
+		bool critical_strike_held() const;
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
 		[[nodiscard]] double pet_flash_level(double flash_elapsed) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
@@ -2132,6 +2143,9 @@ namespace hb::client
 		bool m_tap_ring_owed = false;
 		bool m_right_held = false;
 		int m_hud_pressed_action = -1; // action-grid cell held down by the left button (drawn pressed), or -1
+		// HB-0424: the critical strikes held (world entry, then vitals_update), drawn on the stance button; empty
+		// until the server sends a count
+		std::optional<int> m_critical_strike_count;
 		// a slow brightness breathe for the action-bar Character button while stat points are unspent (mirrors the
 		// sheet's Level-Up pulse). m_hud_pulse rides 0..1 off the accumulating phase, driven in update().
 		double m_hud_pulse_phase = 0.0;

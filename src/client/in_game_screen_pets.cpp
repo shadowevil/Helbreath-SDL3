@@ -46,7 +46,7 @@ namespace hb::client
 			}
 		}
 		// the summon is heard by its owner alone (user, 2026-10-10): every observer sees the flash
-		if (summoned && appeared.summoner_id == m_player.id())
+		if (summoned && appeared.summoner_id == m_player.id() && m_context.sound.angel_summon_sounds)
 		{
 			m_pet_art.ensure_registry(m_context.archives);
 			m_context.audio.play(m_pet_art.summon_sound(tier));
@@ -72,7 +72,7 @@ namespace hb::client
 		}
 		// an unsummon is heard by its owner alone; a pet leaving the view goes silently
 		if (reason == static_cast<std::uint8_t>(hb::shared::game::entity_vanish_reason::removed) &&
-		    found->second.owner_id() == m_player.id())
+		    found->second.owner_id() == m_player.id() && m_context.sound.angel_summon_sounds)
 		{
 			m_pet_art.ensure_registry(m_context.archives);
 			m_context.audio.play(m_pet_art.unsummon_sound());

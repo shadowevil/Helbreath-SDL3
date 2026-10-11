@@ -102,6 +102,8 @@ namespace hb::shared::schema::models
 				t.integer("cur_hp").null();
 				t.integer("cur_mp").null();
 				t.integer("cur_sp").null();
+				// HB-0424: critical strikes banked; a count, so never negative.
+				t.integer("critical_strikes").defaults("0").check("critical_strikes >= 0");
 				t.integer("experience").defaults("0");
 				t.integer("spirit").defaults("10");
 				t.integer("agility").defaults("10");

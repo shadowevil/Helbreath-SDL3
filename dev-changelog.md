@@ -3,6 +3,8 @@
 ### SQL
 
 **Added**
+- `hb_player.characters.critical_strikes` (INT NOT NULL DEFAULT 0, CHECK >= 0) in the current-pools group after `cur_sp` (HB-0424).
+- World `0035_content_hash_after_pendants.sql` (release 0.2.0-alpha, no-op body) states the content hash after 0034, so `world_boot_verify.ps1` step 5 passes; 0033/0034 untouched.
 - World data migration `0034_pendant_summon_pet_effects` (release 0.2.0-alpha) gives each of the 30 angel pendants a `summon_pet` / `on_equip` item effect (effect ids 12-41, `value_min` = pet id, `value_max` = tier) and the `effect.summon_pet.description` string (HB-0436).
 - `item_effects` checks widen to kind 6 and trigger 4; `ck_item_effects_value_range` becomes `ck_item_effects_value_range_or_pet`, which exempts `summon_pet` because it stores pet id and tier, not a range.
 - World data migration `0033_angel_pendants` (release 0.2.0-alpha) seeds the 30 angel pendants (items 31-60, display_ids 341-370, neck slot, `item_type` armor as a placeholder, neutral power, no effects yet) with `localization` names and descriptions (HB-0435).
@@ -17,6 +19,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- Boot output: data migrations log one summary naming the applied id range, a fresh schema build one summary line (the per-operation list stays for heals), and the "stamped", per-connection "attached" and secondary-connection connect lines are gone (HB-0421/HB-0422).
 - World data migration `0027_map_population_caps` (release 0.2.0-alpha) matches the 1999 population caps (HB-0416): 23 random spawn limits become `maximum-object - 30` less the map's fixed total (btfield 870, huntzone 320, dglv2 723, aresden/elvine 396 ...), abaddon, default and druncncity shrink to their 1999 cap (druncncity's random rule dropped), dglv2 gains the 21 spot spawns the import skipped (Orc, the 1999 default) and each inner barracks room a 50 Attack-Dummy spawn; `0028_map_population_caps_hash` restates the content hash 0027 was applied without (one no-op statement).
 - World data migration `0026_creature_barlog_to_dragon` (release 0.2.0-alpha) renames creature 35 `barlog` to `dragon`, its enUS name moving from `creature.barlog.name` to `creature.dragon.name` = "Dragon" (HB-0413).
 - 56 templates stay at 0: town animals, dummies, crops, fixed NPCs, guards and crusade units, which 1999 never rolled for.
@@ -36,6 +39,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Critical strikes held per player (HB-0424): cap floor(level/10), +1 per 60 s entered (per-session clock), spent per accepted critical, a critical with none held goes out as a basic; `world_enter_response` and `vitals_update` carry `u8 critical_strikes, u8 max_critical_strikes`.
+- `log::set_console_level`: both servers keep `debug` out of the terminal (warnings/errors always shown); self-tests end with one `<server> self-test PASSED (N/M)` line and print only failures (HB-0419/HB-0421).
 - Pendant pets (HB-0436): a worn pendant with a `summon_pet` / `on_equip` effect puts its pet on the owner's tile, streamed with the owner to every observer; it holds no tile, has no AI and cannot be targeted, vanishes on unequip, death, logout and out of view, and returns on revive and entry.
 - `entity_kind::pet`, `entity_appeared` gains trailing `pet_id` (0xFF = not a pet) and `pet_tier`; `item_effect::summon_pet = 6`, `effect_trigger::on_equip = 4`; `stream_to` reconciles a player's pet after the player (old body: `stream_entity_to`).
 - Pendant pet effects keep their stored tier: item effect loading no longer clamps `value_max` up to `value_min` for `summon_pet` (Raphael summoned nothing, other pendants showed the wrong tier).
@@ -94,6 +99,9 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- Creatures pick targets with one search over players and creatures, so a summon is a candidate on equal footing (HB-0432).
+- `attack_permission::needs_force` splits into `needs_force_friendly` (safe mode off + Ctrl) and `needs_force_neutral` (Ctrl even in safe mode); spell gates unchanged (HB-0427).
+- Server terminal: map loading prints a header, warnings and a footer; source state, hash, ready wait, map/catalog counts, sky, worker start, leveling table and spawn check go to the log file; duplicate socket and "configured" lines removed (world boot 302 -> 53 lines, login 72 -> 16, world self-test 4964 -> 189) (HB-0420/HB-0421/HB-0422).
 - Script state prunes itself (HB-0417): `script_state_store::open` deletes any `*.state.json` no script owns (`remove_orphans`, replacing the "belongs to no script" warning), its first write drops boot-read entity/behavior/modifier entries whose creature is not live (`prune_unmatched`), and a file left with nothing to keep is deleted instead of rewritten empty - all silent, one warning only on an I/O failure.
 - `creatures.boot_spawn_window_seconds` defaults to 180 (was 60), and a creature born on an empty map inside the boot window stays awake until the window closes (`activate_fresh_spawn` took the earlier of the two ends, so it slept after 60 s).
 - Guards, cyclops and hellhound use the modules: critical with no bonus damage and a 50% Lightning cast across 1..6.
@@ -128,6 +136,9 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- Sound tab "Specific sounds" section of catalog toggles; first row `angel_summon_sounds` (client.json audio, default on) gates the pet sounds (HB-0448).
+- Stance button shows critical strikes held, bottom-right of its frame, baseline-floored, right-aligned, hidden at 0; with none held Alt no longer arms a critical and attacks go out basic (HB-0424); `font::get_ascent()`.
+- Status lights take an optional `fit_body` factor fitting the light to the creature's outline; `berserk_aura` uses 1.3 (HB-0443).
 - Pets (HB-0437): `pet.h`/`pet.cpp` (6-action table on its own clock, following the owner's action and facing; `pet_art` loads `data/pets_registry.json` and `sprites/pets/<name>/00..05`) and `in_game_screen_pets.cpp` (anchored to the owner with the 1999 offsets plus `draw_y_offset`, never pickable, drawn in two parts around the owner).
 - Pet tier visuals: rotating ring split into back and front sheets (12 frames, 83 ms) with a mirrored second ring from tier 2, orb trail, additive glow and body and orb sparks rising by tier, a subtle lifted pool in the pet's colour (tier 0 keeps the shadow pool); `effect_player::draw_frame_mirrored`.
 - Summon flash (HB-0438): a white bloom that reveals the pet, a warm-white light emitter and an over-expose bloom capped in daylight, read from the `pet_summon_flash` record through a new effects.json `flash` block (`flash_spec.h`, `effect_player::flash_of`; schema sect. 6y).

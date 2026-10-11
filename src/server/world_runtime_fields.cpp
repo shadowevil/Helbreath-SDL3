@@ -139,7 +139,7 @@ namespace hb::server
 		{
 			return false;
 		}
-		if (permission == game::attack_permission::needs_force && (safe_attack || !can_target_friendly))
+		if (game::needs_force(permission) && (safe_attack || !can_target_friendly))
 		{
 			return false;
 		}

@@ -55,6 +55,10 @@ namespace hb
 			write(level::error, std::format(format, std::forward<Args>(args)...));
 		}
 
+		// Lines below this level go to the log file only (default debug: the console shows everything the file does).
+		// The servers raise it to info so their terminal carries only what an operator needs.
+		static void set_console_level(level minimum_level);
+
 		// Writes runtime_error.log in the working directory and logs at error level.
 		// Called by entry-point catch blocks and the terminate handler.
 		static void report_crash(std::string_view what);

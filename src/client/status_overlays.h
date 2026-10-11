@@ -86,6 +86,10 @@ namespace hb::client
 		double lift = 0.0;            // px above the foot the pool is centred on - the body's middle, not its boots
 		double flicker = 0.0;         // the +- fraction of intensity it breathes by (flame_noise); 0 = steady
 		double flicker_seconds = 0.5; // the breathing's base period
+		// "fit_body" (HB-0443): > 0 sizes and centres the pool on the body's own solid-pixel box, this many times
+		// its half extents, in place of radius / radius_y / lift - so a small creature is not lit far above itself.
+		// 0 = the authored fixed pool.
+		double fit_body = 0.0;
 	};
 
 	// One status's authored presentation.

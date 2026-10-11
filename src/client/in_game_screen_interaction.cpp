@@ -531,7 +531,7 @@ namespace hb::client
 		const bool ranged = wields_ranged_weapon();
 		const bool peace_bow = ranged && !shoots_arrows();
 		std::uint8_t type = attack_type_basic;
-		if (m_context.alt_down && !peace_bow)
+		if (m_context.alt_down && !peace_bow && critical_strike_held()) // HB-0424: none held -> basic
 		{
 			type = attack_type_critical;
 		}

@@ -300,7 +300,7 @@ namespace hb::server
 		{
 			if (level >= 1 && level < m_leveling.max_level)
 			{
-				hb::log::info("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
+				hb::log::debug("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
 			}
 		}
 	}

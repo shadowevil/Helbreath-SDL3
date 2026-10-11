@@ -336,7 +336,7 @@ namespace hb::client
 		// No shadows, occludable, not weather-dimmed, soft; centred up the body but compared at the foot row.
 		constexpr double flicker_phase_per_id = 0.37;
 		// A retired corpse's fade reaches the pool, so the light dissolves with the body (spells.md 4.79).
-		const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade,
+		const auto push_status_light = [&](const game::entity& subject, bool is_player, const status_overlay_fade& fade,
 		                                   std::uint8_t corpse_alpha)
 		{
 			const status_light& light = fade.light;
@@ -348,12 +348,23 @@ namespace hb::client
 			light_emitter emitter;
 			emitter.world_x = foot.x;
 			emitter.world_y = foot.y - light.lift;
+			emitter.radius = light.radius;
+			emitter.radius_y = light.radius_y;
+			// a fitted pool sits on the body's own box, so it never reaches above a small creature's head
+			if (light.fit_body > 0.0)
+			{
+				const entity_hitmask::silhouette_box body = m_hitmask.silhouette_bounds(subject, is_player);
+				if (body.valid)
+				{
+					emitter.world_y = foot.y + (body.top + body.bottom) / 2.0;
+					emitter.radius = (body.right - body.left) / 2.0 * light.fit_body;
+					emitter.radius_y = (body.bottom - body.top) / 2.0 * light.fit_body;
+				}
+			}
 			emitter.depth_row_override = foot.y / tile_pixels;
 			emitter.depth_tile_y = subject.tile_y();
 			emitter.depth_tile_x = subject.tile_x();
 			emitter.shape = light_shape::radial;
-			emitter.radius = light.radius;
-			emitter.radius_y = light.radius_y;
 			emitter.tint = light.tint;
 			emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level) *
 			                                       (static_cast<double>(corpse_alpha) / entity_opaque_alpha));
@@ -375,13 +386,14 @@ namespace hb::client
 			if (remote.second.sim != nullptr)
 			{
 				const std::uint8_t corpse_alpha = corpse_alpha_of(remote.second.fade_elapsed);
-				push_status_light(*remote.second.sim, remote.second.status_fade, corpse_alpha);
-				push_status_light(*remote.second.sim, remote.second.status_veil_fade, corpse_alpha);
+				const bool is_player = !remote.second.is_creature;
+				push_status_light(*remote.second.sim, is_player, remote.second.status_fade, corpse_alpha);
+				push_status_light(*remote.second.sim, is_player, remote.second.status_veil_fade, corpse_alpha);
 			}
 		}
 		// the local body is never a retired corpse - it holds its dying pose until the revive warp
-		push_status_light(m_player, m_player_status_fade, entity_opaque_alpha);
-		push_status_light(m_player, m_player_status_veil_fade, entity_opaque_alpha);
+		push_status_light(m_player, true, m_player_status_fade, entity_opaque_alpha);
+		push_status_light(m_player, true, m_player_status_veil_fade, entity_opaque_alpha);
 	}
 
 	void in_game_screen::gather_firefly_lights(double extra_seconds)
