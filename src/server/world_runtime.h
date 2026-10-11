@@ -647,6 +647,7 @@ namespace hb::server
 			// The safe attack mode the release was made under (spells.md 4.58), copied onto the pending cast; the
 			// mode lives on the client. Defaults to safe, so a cast with no release cannot hurt its caster.
 			bool cast_safe_attack = true;
+			bool cast_force_held = false; // the release's Ctrl bit, carried beside the safe mode (HB-0427)
 			// The mana this cast costs, worked out once at the arm and charged from here at the resolve (HB-0395).
 			int cast_mana_cost = 0;
 			// Per-spell cooldown: spell id -> earliest monotonic cast time; keyed by spell, unlike the item gate.
@@ -1013,6 +1014,7 @@ namespace hb::server
 			// Snapshot of the release's safe attack mode (spells.md 4.58): decides who ELSE the field may strike; it no
 			// longer reaches the caster (see apply_field_cell_tick).
 			bool safe_attack = true;
+			bool force_held = false;    // snapshot of the release's Ctrl bit (HB-0427)
 			bool offensive = false;     // snapshot of spell.category == offensive
 			// can_target_self is deliberately not snapshotted: a field applies to whoever stands on the tile.
 			bool can_target_friendly = false;
@@ -1097,6 +1099,7 @@ namespace hb::server
 			double magic_damage_factor = hb::shared::game::magic_damage_factor_normal;
 			hb::shared::game::combatant_identity identity;
 			bool safe_attack = true;
+			bool force_held = false; // the release's Ctrl bit (HB-0427)
 			caster_kind kind = caster_kind::player;
 			cast_target_rule target_rule = cast_target_rule::faction; // read for a creature's cast only
 		};
@@ -1121,6 +1124,7 @@ namespace hb::server
 			                                                      // must not change who a later beat may strike
 			// Snapshot of the release's safe attack mode (spells.md 4.58): one cast is judged under one set of rules.
 			bool safe_attack = true;
+			bool force_held = false; // the release's Ctrl bit, snapshotted with it (HB-0427)
 			int aim_x = 0;
 			int aim_y = 0;
 			double started_at = 0.0; // monotonic time of the resolve; every offset_ms is measured from it
@@ -1306,6 +1310,9 @@ namespace hb::server
 		void broadcast_npc_stopped(npc& subject);
 		// On entry: stream in everything in range to the newcomer, and the newcomer to everyone in range.
 		void announce_enter(client_session& newcomer);
+		// A stored skin / hair / underwear id the appearance_colors palette no longer holds is drawn as the lowest id
+		// of its usage (HB-0442), with a warning; never a crash, never a 0.
+		void settle_appearance_colors(hb::shared::game::appearance& look, std::string_view character_name) const;
 		// On exit: send vanished to everyone who currently knows the leaver. `pet_reason` is what its pet's observers
 		// are told: removed on a logout (the pet goes with it), left_view on a map change (it travels along).
 		void announce_leave(const client_session& leaver, hb::shared::game::entity_vanish_reason pet_reason);
@@ -1449,6 +1456,11 @@ namespace hb::server
 		void apply_item_effect(client_session& session, const effect_definition& effect, double now);
 		void apply_heal_item_effect(client_session& session, const effect_definition& effect, double now);
 		void apply_satiate_item_effect(client_session& session, const effect_definition& effect);
+		// restore_mana / restore_stamina (HB-0450): `pool` is the session's current MP or SP, `maximum` its max.
+		void apply_restore_item_effect(client_session& session, int& pool, int maximum, const effect_definition& effect);
+		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
+		// first that is not. The boot refuses to serve on false.
+		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
@@ -1639,9 +1651,14 @@ namespace hb::server
 
 		// Who a field tick may strike (user rule, 2026-09-07): its own caster always, safe mode or not; anyone
 		// else by `permission`, which callers pass as allowed for the caster (decided by character id).
-		[[nodiscard]] static bool field_tick_may_strike(bool offensive, bool safe_attack,
+		[[nodiscard]] static bool field_tick_may_strike(bool offensive, bool safe_attack, bool force_held,
 		                                                bool can_target_friendly, bool victim_is_caster,
 		                                                hb::shared::game::attack_permission permission);
+		// Whether a player's offensive spell may strike a victim of this permission (HB-0427), every spell gate's one
+		// rule: a Ctrl-gated target needs can_target_friendly; in safe mode only a NEUTRAL one, and only with Ctrl;
+		// with safe mode off, Ctrl is not asked (user, 2026-10-11).
+		[[nodiscard]] static bool spell_may_strike(hb::shared::game::attack_permission permission, bool safe_attack,
+		                                           bool force_held, bool can_target_friendly);
 
 	private:
 		// Count the bag-located item ROWS a session owns (drives the pickup panel-slot fan-out; equipped/storage
@@ -3539,7 +3556,7 @@ namespace hb::server
 		// The cast gate for 4.46's "one protection at a time": true when every entity the cast's exclusive statuses
 		// could reach holds that slot already. `safe_attack` is the release's mode (4.58); `why` names the pair.
 		[[nodiscard]] bool exclusive_ward_blocked(client_session& caster, const spell_definition& spell,
-		                                          int aim_x, int aim_y, bool safe_attack, double now,
+		                                          int aim_x, int aim_y, bool safe_attack, bool force_held, double now,
 		                                          std::string& why);
 		// The entity_status_effects message for one entity's complete set, so stream_to can send it to one observer
 		// walking into range; entries carry magnitude and tick interval in ms (spells.md 4.78).

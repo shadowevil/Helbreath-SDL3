@@ -1896,6 +1896,7 @@ namespace hb::shared::net
 			writer.write_i32(row.buy_price);
 			writer.write_u16(row.max_durability);
 			writer.write_u8(row.ammo_type);
+			writer.write_u16(row.color_id); // appended (HB-0450)
 		}
 		return writer.take_bytes();
 	}
@@ -1941,6 +1942,7 @@ namespace hb::shared::net
 			row.buy_price = reader.read_i32();
 			row.max_durability = reader.read_u16();
 			row.ammo_type = reader.read_u8();
+			row.color_id = reader.read_u16();
 			catalog.items.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
@@ -2297,6 +2299,68 @@ namespace hb::shared::net
 			}
 		}
 		return writer.take_bytes();
+	}
+
+	std::vector<std::uint8_t> serialize_appearance_colors_blob(const std::vector<appearance_color_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u8(rows[i].usage);
+			writer.write_u16(rows[i].id);
+			writer.write_u8(rows[i].red);
+			writer.write_u8(rows[i].green);
+			writer.write_u8(rows[i].blue);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<appearance_color_cache_row> parse_appearance_colors_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<appearance_color_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			appearance_color_cache_row row;
+			row.usage = reader.read_u8();
+			row.id = reader.read_u16();
+			row.red = reader.read_u8();
+			row.green = reader.read_u8();
+			row.blue = reader.read_u8();
+			rows.push_back(row);
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> every colour falls back until the next fetch
+		}
+		return rows;
+	}
+
+	std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
+	                                        hb::shared::game::appearance_usage usage, std::uint16_t id)
+	{
+		const std::uint8_t wanted = static_cast<std::uint8_t>(usage);
+		std::uint16_t first = 0;
+		for (const appearance_color_cache_row& row : palette)
+		{
+			if (row.usage != wanted)
+			{
+				continue;
+			}
+			if (row.id == id)
+			{
+				return id;
+			}
+			if (first == 0 || row.id < first)
+			{
+				first = row.id;
+			}
+		}
+		return first;
 	}
 
 	std::vector<object_footprint_cache_row> parse_object_footprints_blob(std::span<const std::uint8_t> bytes)

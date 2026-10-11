@@ -1351,6 +1351,69 @@ namespace hb::server
 		          gone_read->reason == static_cast<std::uint8_t>(removed) &&
 		          gone_message.payload.size() == net::message_id_size + vanished_payload_bytes,
 		      "pets: entity_vanished carries its reason in a 5-byte payload");
+
+		// HB-0442, on the same verify world: the appearance_colors cache loads, round-trips, and settles a stored id.
+		net::cache_service palette_cache;
+		const std::array palette_owned = {net::cache_resource::appearance_colors};
+		const std::array<std::string, 1> palette_locales = {std::string(net::cache_default_locale)};
+		const bool palette_loaded = palette_cache.load(world, palette_owned, palette_locales);
+		const std::span<const std::uint8_t> palette_bytes =
+			palette_cache.structure_bytes(net::cache_resource::appearance_colors);
+		const std::vector<net::appearance_color_cache_row> palette = net::parse_appearance_colors_blob(palette_bytes);
+		const bool sorted = std::ranges::is_sorted(palette, [](const auto& a, const auto& b)
+		                                           { return a.usage != b.usage ? a.usage < b.usage : a.id < b.id; });
+		check(palette_loaded && !palette.empty() && sorted &&
+		          net::serialize_appearance_colors_blob(palette) ==
+		              std::vector<std::uint8_t>(palette_bytes.begin(), palette_bytes.end()),
+		      "appearance colors: the cache loads the seeded palette sorted by (usage, id) and round-trips byte for byte");
+		constexpr std::uint16_t missing_color = 0xFFFF;
+		const std::uint16_t first_skin =
+			net::appearance_color_or_first(palette, game::appearance_usage::skin, missing_color);
+		const std::uint16_t kept_skin = net::appearance_color_or_first(palette, game::appearance_usage::skin, first_skin);
+		check(first_skin != 0 && kept_skin == first_skin,
+		      "appearance colors: a held id is kept; a missing one falls back to the usage's lowest id");
+		game::appearance zero_look;
+		game::appearance good_look;
+		good_look.skin = static_cast<std::uint8_t>(first_skin);
+		good_look.hair_color = static_cast<std::uint8_t>(first_skin);
+		good_look.underwear_color = static_cast<std::uint8_t>(first_skin);
+		check(!game::is_valid(zero_look) && game::is_valid(good_look),
+		      "appearance colors: a 0 skin, hair or underwear colour is never valid");
+
+		// HB-0450: restore_mana and restore_stamina roll into MP / SP, capped at the max, and push vitals_update.
+		constexpr int restore_amount = 7;
+		constexpr int pool_max = 50;
+		constexpr int pool_near_full = 47;
+		effect_definition restore;
+		restore.value_min = restore_amount;
+		restore.value_max = restore_amount;
+		owner.max_mp = pool_max;
+		owner.current_mp = 0;
+		owner.max_sp = pool_max;
+		owner.current_sp = pool_near_full;
+		restore.kind = static_cast<int>(game::item_effect::restore_mana);
+		owner_mark = owner.conn.queued_bytes().size();
+		sim.apply_item_effect(owner, restore, now);
+		restore.kind = static_cast<int>(game::item_effect::restore_stamina);
+		sim.apply_item_effect(owner, restore, now);
+		bool vitals_sent = false;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			vitals_sent = vitals_sent || net::vitals_update::deserialize(sent).has_value();
+		}
+		check(owner.current_mp == restore_amount && owner.current_sp == pool_max && vitals_sent &&
+		          game::item_effect_of_key("restore_mana") == game::item_effect::restore_mana &&
+		          game::item_effect_of_key("restore_stamina") == game::item_effect::restore_stamina,
+		      "potions: restore_mana adds its roll to MP, restore_stamina caps SP at its max, and vitals_update follows");
+		net::item_catalog_cache tinted;
+		net::item_cache_row potion;
+		potion.color_id = restore_amount;
+		tinted.items.push_back(potion);
+		const net::item_catalog_cache tinted_back = net::parse_items_blob(net::serialize_items_blob(tinted));
+		std::string tint_fault;
+		check(tinted_back.items.size() == 1 && tinted_back.items.front().color_id == restore_amount &&
+		          sim.item_tints_resolve(tint_fault),
+		      "potions: item_cache_row carries color_id; every seeded item tint resolves in appearance_colors");
 		return check.ok();
 	}
 

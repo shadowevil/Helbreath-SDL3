@@ -80,6 +80,18 @@ namespace hb::client
 		void enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
 		                  sharp_resampler& resampler, enlarge_filter enlarge = enlarge_filter::catmull_rom);
 
+		// HB-0441: keeps the atlas on the CPU without sharp mode, so frames can be recolored (a sharp sprite already
+		// keeps it). `smoothing` is what the sheet's own texture was made with, for the recolored copies.
+		void keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+		                       ui_smoothing smoothing);
+
+		// HB-0441: the frame recolored toward `tint` through `mask_frame` of the mask atlas `masks` (no_mask = every
+		// opaque pixel), as a cached one-frame sprite drawn as frame 0 with the same pivot and logical size; nullptr
+		// when either atlas is not kept on the CPU or the frames do not fit (the caller then draws the plain frame).
+		[[nodiscard]] sprite* recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
+		                                const color& tint);
+		static constexpr int no_mask = -1;
+
 #ifdef DEF_CLAUDE_TESTING
 		// The Debug tab's item-upscaler switch (HB-0396): a new enlarge filter drops every cached size, so the next
 		// draw of each frame resamples it the new way.
@@ -179,6 +191,17 @@ namespace hb::client
 		std::unordered_map<std::uint64_t, sharp_entry> m_sharp_cache;
 		std::size_t m_sharp_cache_bytes = 0;
 		std::unordered_map<std::uint64_t, std::uint64_t> m_pair_tickets; // pair cache key -> the resampler's ticket
+
+		// HB-0441 recolors, keyed by (frame, mask, tint rgb); a bad request is cached as nullptr so it is tried once
+		std::unordered_map<std::uint64_t, std::unique_ptr<sprite>> m_recolored;
+		ui_smoothing m_smoothing = ui_smoothing::never;
+		static constexpr int recolor_key_frame_shift = 44;
+		static constexpr int recolor_key_mask_shift = 24;
+		static constexpr std::uint64_t recolor_key_field_mask = (std::uint64_t{1} << 20) - 1; // 20-bit frame ids
+		static constexpr int red_shift = 16;
+		static constexpr int green_shift = 8;
+		// a recolor bake slower than this is reported (a derived bake reports its cost only when costly)
+		static constexpr double recolor_report_ms = 2.0;
 	};
 
 } // namespace hb::client

@@ -117,8 +117,31 @@ namespace hb::server
 		       !castable_in_no_damage_zone;
 	}
 
-	bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool can_target_friendly,
-	                                          bool victim_is_caster,
+	bool world_runtime::spell_may_strike(hb::shared::game::attack_permission permission, bool safe_attack,
+	                                     bool force_held, bool can_target_friendly)
+	{
+		namespace game = hb::shared::game;
+		if (permission == game::attack_permission::forbidden)
+		{
+			return false;
+		}
+		if (!game::needs_force(permission))
+		{
+			return true;
+		}
+		if (!can_target_friendly)
+		{
+			return false;
+		}
+		if (safe_attack)
+		{
+			return permission == game::attack_permission::needs_force_neutral && force_held;
+		}
+		return true; // safe mode off: as before HB-0427, no Ctrl asked
+	}
+
+	bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool force_held,
+	                                          bool can_target_friendly, bool victim_is_caster,
 	                                          hb::shared::game::attack_permission permission)
 	{
 		namespace game = hb::shared::game;
@@ -134,16 +157,8 @@ namespace hb::server
 		{
 			return true;
 		}
-		// Everyone else as before: safe attack from the release snapshot decides for protectable targets.
-		if (permission == game::attack_permission::forbidden)
-		{
-			return false;
-		}
-		if (game::needs_force(permission) && (safe_attack || !can_target_friendly))
-		{
-			return false;
-		}
-		return true;
+		// Everyone else by the spell rule, under the release's snapshotted modes.
+		return spell_may_strike(permission, safe_attack, force_held, can_target_friendly);
 	}
 
 	const world_runtime::ground_field* world_runtime::find_ground_field(std::uint32_t field_id) const
@@ -370,6 +385,7 @@ namespace hb::server
 		field.caster_stats = caster.stats;
 		field.caster_identity = game::identity_of_player(caster.entity);
 		field.safe_attack = caster.cast_safe_attack;
+		field.force_held = caster.cast_force_held;
 		field.offensive = spell.category == static_cast<int>(game::spell_category::offensive);
 		// can_target_self is not snapshotted: a field always reaches its caster (apply_field_cell_tick).
 		field.can_target_friendly = spell.can_target_friendly;
@@ -562,7 +578,7 @@ namespace hb::server
 							                         : game::identity_of_creature(victim_npc->entity),
 							m_combat.pvp);
 					}
-					if (!field_tick_may_strike(field.offensive, field.safe_attack, field.can_target_friendly,
+					if (!field_tick_may_strike(field.offensive, field.safe_attack, field.force_held, field.can_target_friendly,
 					                           victim_is_caster, permission))
 					{
 						continue;

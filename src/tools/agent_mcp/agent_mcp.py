@@ -1621,6 +1621,21 @@ TOOLS = [
 		},
 	},
 	{
+		"name": "hb_set_item_tint",
+		"description": "TESTING ITEM TINT (debug builds only, client side): force a recolour onto item art (HB-0441) - "
+		               "the luminance-preserving tint through each frame's tint mask, or the whole opaque frame when "
+		               "it has none. `display_id` picks one item display (omitted = every item); `rgb` is [r,g,b] "
+		               "0..255, or \"off\" to clear. Local only: nothing is sent to the server.",
+		"inputSchema": {
+			"type": "object",
+			"properties": {
+				"display_id": {"type": "integer", "description": "item display id; omitted = every item"},
+				"rgb": {"type": ["array", "string"], "description": "[r, g, b] 0..255, or \"off\""},
+			},
+			"required": ["rgb"],
+		},
+	},
+	{
 		"name": "hb_flow",
 		"description": "Run one whole hb_driver FLOW (src/tools/agent_mcp/hb_driver) on this client in ONE call - "
 		               "each walks the UI by widget id, waits on the game (never a blind sleep) and proves where "
@@ -2672,6 +2687,7 @@ WORLD_TOOL_KEYS = {
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
+	"hb_set_item_tint": ("client", "display_id", "rgb"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
 	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
 	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
@@ -3486,6 +3502,17 @@ def run_world_tool(name, arguments, target):
 				result.get("status"),
 				"until cleared" if not result.get("duration_ms") else "{:g}s".format(result["duration_ms"] / 1000.0),
 				"object {}".format(result["target_id"]) if result.get("target_id") else "yourself"))}
+
+	if name == "hb_set_item_tint":
+		if arguments.get("rgb") in (None, ""):
+			return tool_error("hb_set_item_tint requires 'rgb' ([r, g, b] or 'off')")
+		args = {"rgb": arguments["rgb"]}
+		if arguments.get("display_id") is not None:
+			args["display_id"] = arguments["display_id"]
+		result, error = require_bridge(target, "set_item_tint", args)
+		if error:
+			return tool_error(error)
+		return {"content": text_content(label(target) + "item tint: " + json.dumps(result))}
 
 	if name == "hb_path_bench":
 		args = {}

@@ -23,11 +23,13 @@ namespace hb::client
 	// server, world-enter from the world server; one list for both send sites and the startup disk load.
 	namespace cache_resources
 	{
-		inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 4> char_select = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			// loc_map too, for the character cards' map names; world_enter keeps it for a direct-to-world path
-			hb::shared::net::cache_resource::loc_map};
-		inline constexpr std::array<hb::shared::net::cache_resource, 15> world_enter = {
+			hb::shared::net::cache_resource::loc_map,
+			// the appearance palette (HB-0442): the cards and character create draw and pick from it
+			hb::shared::net::cache_resource::appearance_colors};
+		inline constexpr std::array<hb::shared::net::cache_resource, 16> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -35,8 +37,8 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings};
-		inline constexpr std::array<hb::shared::net::cache_resource, 17> all = {
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors};
+		inline constexpr std::array<hb::shared::net::cache_resource, 18> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -45,7 +47,7 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings};
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -166,6 +168,7 @@ namespace hb::client
 		void rebuild_script_strings();
 		void rebuild_gameobject_interactions();
 		void rebuild_object_footprints();
+		void rebuild_appearance_colors();
 		void rebuild_npc_dialogue();
 		// the bytes held for a resource, or nullptr
 		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;

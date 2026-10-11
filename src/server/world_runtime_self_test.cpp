@@ -2023,14 +2023,15 @@ namespace hb::server
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
 		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
-		// an empty effect list's u16 count and the item count, then the row: fixed 42 bytes (HB-0388: four u16 effect
-		// slots replaced the effect fields) plus its name.
-		constexpr std::size_t item_row_fixed_bytes = 42;
+		// an empty effect list's u16 count and the item count, then the row: fixed 44 bytes (HB-0388: four u16 effect
+		// slots replaced the effect fields; HB-0450 appended the u16 color_id after ammo_type) plus its name.
+		constexpr std::size_t item_row_fixed_bytes = 44;
 		const std::size_t expected_blob_bytes =
 			2 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		check(blob.size() == expected_blob_bytes && blob.back() == arrow_row.ammo_type && parsed.size() == 1 &&
-		          parsed.front().ammo_type == arrow_row.ammo_type,
-		      std::format("ranged wire: the item row ends in ammo_type, {} bytes for one arrow row (got {})",
+		constexpr std::size_t ammo_type_from_end = sizeof(std::uint16_t) + 1; // ammo_type sits before the color_id
+		check(blob.size() == expected_blob_bytes && blob[blob.size() - ammo_type_from_end] == arrow_row.ammo_type &&
+		          parsed.size() == 1 && parsed.front().ammo_type == arrow_row.ammo_type,
+		      std::format("ranged wire: the item row ends in ammo_type then color_id, {} bytes for one arrow row (got {})",
 		                  expected_blob_bytes, blob.size()));
 		return check.ok();
 	}
@@ -5357,30 +5358,52 @@ namespace hb::server
 		constexpr bool friendly_no = false;
 		constexpr bool is_caster = true;
 		constexpr bool not_caster = false;
-		check(field_tick_may_strike(offensive, safe_on, friendly_no, is_caster,
+		constexpr bool ctrl = true;
+		constexpr bool no_ctrl = false;
+		check(field_tick_may_strike(offensive, safe_on, no_ctrl, friendly_no, is_caster,
 		                            game::attack_permission::allowed),
 		      "field caster: an offensive field strikes ITS OWN CASTER with safe attack ON - a placed field is "
 		      "not an attack the player is making, so their attack mode does not reach it");
 		// The caster branch is not redundant: a player is same-faction with themselves, so without it
 		// attack_permission_of says needs_force and safe attack refuses.
-		check(field_tick_may_strike(offensive, safe_on, friendly_no, is_caster,
+		check(field_tick_may_strike(offensive, safe_on, no_ctrl, friendly_no, is_caster,
 		                            game::attack_permission::needs_force_friendly),
 		      "field caster: the caster is struck even when their own permission verdict would be needs_force "
 		      "- the caster branch is what makes that unreachable, and it is not redundant");
-		check(!field_tick_may_strike(offensive, safe_on, friendly_no, not_caster,
+		check(!field_tick_may_strike(offensive, safe_on, no_ctrl, friendly_no, not_caster,
 		                            game::attack_permission::needs_force_friendly),
 		      "field bystander: safe attack STILL protects a protectable third party - the rule moved one "
 		      "victim, not the whole gate");
-		check(field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
+		check(field_tick_may_strike(offensive, safe_off, ctrl, friendly_ok, not_caster,
 		                            game::attack_permission::needs_force_friendly),
 		      "field bystander: safe attack OFF plus can_target_friendly still lands on a protectable target");
-		check(!field_tick_may_strike(offensive, safe_off, friendly_ok, not_caster,
+		check(!field_tick_may_strike(offensive, safe_off, ctrl, friendly_ok, not_caster,
 		                            game::attack_permission::forbidden),
 		      "field bystander: `forbidden` is refused whatever the mode says - it was never the player's to "
 		      "decide");
-		check(field_tick_may_strike(support, safe_on, friendly_no, not_caster,
+		check(field_tick_may_strike(support, safe_on, no_ctrl, friendly_no, not_caster,
 		                            game::attack_permission::forbidden),
 		      "field support: a NON-offensive field asks nobody - it reaches whoever stands on it");
+
+		// HB-0427: the spell rule mirrors the swing's split - safe mode with Ctrl reaches a NEUTRAL target only.
+		constexpr game::attack_permission neutral = game::attack_permission::needs_force_neutral;
+		constexpr game::attack_permission friendly = game::attack_permission::needs_force_friendly;
+		check(spell_may_strike(neutral, safe_on, ctrl, friendly_ok) &&
+		          !spell_may_strike(neutral, safe_on, no_ctrl, friendly_ok) &&
+		          !spell_may_strike(friendly, safe_on, ctrl, friendly_ok) &&
+		          !spell_may_strike(friendly, safe_on, no_ctrl, friendly_ok) &&
+		          spell_may_strike(friendly, safe_off, ctrl, friendly_ok) &&
+		          spell_may_strike(neutral, safe_off, ctrl, friendly_ok) &&
+		          spell_may_strike(friendly, safe_off, no_ctrl, friendly_ok) &&
+		          spell_may_strike(neutral, safe_off, no_ctrl, friendly_ok) &&
+		          !spell_may_strike(neutral, safe_off, ctrl, friendly_no) &&
+		          !spell_may_strike(game::attack_permission::forbidden, safe_off, ctrl, friendly_ok) &&
+		          spell_may_strike(game::attack_permission::allowed, safe_on, no_ctrl, friendly_no),
+		      "spell gate: safe mode + Ctrl reaches a neutral, never a friendly; safe off + Ctrl reaches both; "
+		      "safe off reaches both without Ctrl; can_target_friendly and forbidden still bind");
+		check(field_tick_may_strike(offensive, safe_on, ctrl, friendly_ok, not_caster, neutral) &&
+		          !field_tick_may_strike(offensive, safe_on, ctrl, friendly_ok, not_caster, friendly),
+		      "field bystander: a field placed in safe mode with Ctrl strikes a neutral, never a friendly");
 
 		// Gate 7b: the safe-mode cast gate is keyed on the OUTCOME KIND, never a list of spells, so a future
 		// field spell is covered.

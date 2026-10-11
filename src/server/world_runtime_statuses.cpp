@@ -648,7 +648,7 @@ namespace hb::server
 	}
 
 	bool world_runtime::exclusive_ward_blocked(client_session& caster, const spell_definition& spell,
-	                                           int aim_x, int aim_y, bool safe_attack, double now,
+	                                           int aim_x, int aim_y, bool safe_attack, bool force_held, double now,
 	                                           std::string& why)
 	{
 		namespace game = hb::shared::game;
@@ -720,9 +720,7 @@ namespace hb::server
 						who.player != nullptr ? game::identity_of_player(who.player->entity)
 						                      : game::identity_of_creature(who.creature->entity),
 						m_combat.pvp);
-					if (permission == game::attack_permission::forbidden ||
-					    (game::needs_force(permission) &&
-					     (safe_attack || !spell.can_target_friendly)))
+					if (!spell_may_strike(permission, safe_attack, force_held, spell.can_target_friendly))
 					{
 						continue;
 					}

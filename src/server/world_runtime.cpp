@@ -18,6 +18,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -157,13 +158,20 @@ namespace hb::server
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect,     hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status};
+			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
+			hb::shared::net::cache_resource::appearance_colors};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
 		static_cast<void>(supply_object_catalog_cache()); // nobody is connected yet: nothing to push
+		// An item tint the palette lacks would draw wrong on every client: refused at boot (HB-0450).
+		std::string tint_fault;
+		if (!item_tints_resolve(tint_fault))
+		{
+			throw std::runtime_error(tint_fault);
+		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
 		std::vector<map_identity> loaded = m_maps.loaded_maps();

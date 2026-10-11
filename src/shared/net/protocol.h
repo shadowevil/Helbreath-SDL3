@@ -1244,6 +1244,9 @@ namespace hb::shared::net
 		// stable across a server restart (the hash moves and the client refetches). A key without text in a locale
 		// carries the key itself (un-localized shows raw). Pushed as cache_update BEFORE any message naming a new id.
 		script_strings = 18,
+		// structure: every appearance colour, (usage, id) -> rgb (HB-0442) - char-select AND world-enter phase, served
+		// by both servers from the same rows, so one copy validates at both.
+		appearance_colors = 9,
 	};
 	// the first per-locale localization slice id; every structure resource sits below it
 	inline constexpr std::uint16_t first_localized_cache_resource = 10;
@@ -1285,6 +1288,8 @@ namespace hb::shared::net
 		std::uint16_t max_durability = 0;
 		// ammo_type enum (0 = none): on a weapon the ammunition it fires (a ranged weapon), on ammunition its kind
 		std::uint8_t ammo_type = 0;
+		// APPENDED (HB-0450): the definition's fixed tint, an appearance_colors id of usage item; 0 = the art untinted.
+		std::uint16_t color_id = 0;
 	};
 
 	// One SPELL as the spells cache carries it - nothing a client could lie about (spells.md 4.32, 4.74); sorted
@@ -1475,6 +1480,27 @@ namespace hb::shared::net
 		const std::vector<object_footprint_cache_row>& rows);
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
 		std::span<const std::uint8_t> bytes);
+
+	// One appearance colour as the appearance_colors cache carries it (HB-0442); 6 bytes on the wire.
+	struct appearance_color_cache_row
+	{
+		std::uint8_t usage = 0; // game::appearance_usage
+		std::uint16_t id = 0;   // hb_world appearance_colors.id, never 0 (0 = the default, untinted)
+		std::uint8_t red = 0;
+		std::uint8_t green = 0;
+		std::uint8_t blue = 0;
+
+		[[nodiscard]] bool operator==(const appearance_color_cache_row&) const = default;
+	};
+	// u16 row_count, then row_count x {u8 usage, u16 id, u8 red, u8 green, u8 blue}, sorted by (usage, id).
+	[[nodiscard]] std::vector<std::uint8_t> serialize_appearance_colors_blob(
+		const std::vector<appearance_color_cache_row>& rows);
+	[[nodiscard]] std::vector<appearance_color_cache_row> parse_appearance_colors_blob(
+		std::span<const std::uint8_t> bytes);
+	// The colour id to draw: `id` when the palette holds it for `usage`, else the lowest id of that usage, else 0
+	// (no row of that usage at all).
+	[[nodiscard]] std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
+	                                                      hb::shared::game::appearance_usage usage, std::uint16_t id);
 
 	// One script string as the script_strings cache carries it for one locale (HB-0395).
 	struct script_string_row

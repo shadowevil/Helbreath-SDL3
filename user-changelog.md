@@ -16,6 +16,8 @@
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
 
 **Added**
+- New Small Mana and Small Stamina Potions, and Big Health, Mana and Stamina Potions that restore half again as much.
+- Every underwear colour is now available to every character.
 - Critical strikes are now limited: you hold one per 10 levels, regain one each minute, and the count shows on the combat mode button.
 - A sound setting lets you turn off the guardian angel's arrival and departure sounds.
 - Six angel pendants, each in five tiers, worn on the neck: the Pendant of Geburiel, Phylactery of Agiliel, Kamea of Raziel, Icon of Jophiel, Talisman of Raphael and Amulet of Ruhiel.

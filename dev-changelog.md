@@ -3,6 +3,8 @@
 ### SQL
 
 **Added**
+- World table `appearance_colors` (usage, id > 0, red/green/blue 0-255) seeded by world 0036 with today's skin, hair and merged underwear tints; `items.recolor`, `player_items.color_id` (0 = default) (HB-0442).
+- `items.color_id` (item definition tint, usage item = 6); world 0037 seeds potion tints, restore_mana/restore_stamina/big_heal effects, Small Mana and Stamina Potions and Big Health, Mana and Stamina Potions (8-53, buy 180) (HB-0450).
 - `hb_player.characters.critical_strikes` (INT NOT NULL DEFAULT 0, CHECK >= 0) in the current-pools group after `cur_sp` (HB-0424).
 - World `0035_content_hash_after_pendants.sql` (release 0.2.0-alpha, no-op body) states the content hash after 0034, so `world_boot_verify.ps1` step 5 passes; 0033/0034 untouched.
 - World data migration `0034_pendant_summon_pet_effects` (release 0.2.0-alpha) gives each of the 30 angel pendants a `summon_pet` / `on_equip` item effect (effect ids 12-41, `value_min` = pet id, `value_max` = tier) and the `effect.summon_pet.description` string (HB-0436).
@@ -19,6 +21,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- Player 0001 (before_schema) shifts skin, hair_color and underwear_color to ids from 1 (female underwear to 9-16), with CHECK > 0; the item_effects kind CHECK widens to restore_stamina (HB-0442/HB-0450).
 - Boot output: data migrations log one summary naming the applied id range, a fresh schema build one summary line (the per-operation list stays for heals), and the "stamped", per-connection "attached" and secondary-connection connect lines are gone (HB-0421/HB-0422).
 - World data migration `0027_map_population_caps` (release 0.2.0-alpha) matches the 1999 population caps (HB-0416): 23 random spawn limits become `maximum-object - 30` less the map's fixed total (btfield 870, huntzone 320, dglv2 723, aresden/elvine 396 ...), abaddon, default and druncncity shrink to their 1999 cap (druncncity's random rule dropped), dglv2 gains the 21 spot spawns the import skipped (Orc, the 1999 default) and each inner barracks room a 50 Attack-Dummy spawn; `0028_map_population_caps_hash` restates the content hash 0027 was applied without (one no-op statement).
 - World data migration `0026_creature_barlog_to_dragon` (release 0.2.0-alpha) renames creature 35 `barlog` to `dragon`, its enUS name moving from `creature.barlog.name` to `creature.dragon.name` = "Dragon" (HB-0413).
@@ -39,6 +42,8 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Cache resource `appearance_colors` (9), served by the login and world servers; character create validates colour ids against it and refuses 0; a missing stored id falls back to the lowest of its usage; the unused appearance colour counts are retired (HB-0442).
+- Item effects `restore_mana` (7) and `restore_stamina` (8); `item_cache_row` appends `u16 color_id`; the world refuses to boot on an item colour id the palette lacks (HB-0450).
 - Critical strikes held per player (HB-0424): cap floor(level/10), +1 per 60 s entered (per-session clock), spent per accepted critical, a critical with none held goes out as a basic; `world_enter_response` and `vitals_update` carry `u8 critical_strikes, u8 max_critical_strikes`.
 - `log::set_console_level`: both servers keep `debug` out of the terminal (warnings/errors always shown); self-tests end with one `<server> self-test PASSED (N/M)` line and print only failures (HB-0419/HB-0421).
 - Pendant pets (HB-0436): a worn pendant with a `summon_pet` / `on_equip` effect puts its pet on the owner's tile, streamed with the owner to every observer; it holds no tile, has no AI and cannot be targeted, vanishes on unequip, death, logout and out of view, and returns on revive and entry.
@@ -100,6 +105,7 @@
 
 **Changed**
 - Creatures pick targets with one search over players and creatures, so a summon is a candidate on equal footing (HB-0432).
+- Spell gates follow the safe-mode split: in safe mode a Ctrl cast hits `needs_force_neutral` targets and never `needs_force_friendly`; with safe mode off spells behave as before; `force_held` is snapshotted with the pending cast (HB-0427).
 - `attack_permission::needs_force` splits into `needs_force_friendly` (safe mode off + Ctrl) and `needs_force_neutral` (Ctrl even in safe mode); spell gates unchanged (HB-0427).
 - Server terminal: map loading prints a header, warnings and a footer; source state, hash, ready wait, map/catalog counts, sky, worker start, leveling table and spawn check go to the log file; duplicate socket and "configured" lines removed (world boot 302 -> 53 lines, login 72 -> 16, world self-test 4964 -> 189) (HB-0420/HB-0421/HB-0422).
 - Script state prunes itself (HB-0417): `script_state_store::open` deletes any `*.state.json` no script owns (`remove_orphans`, replacing the "belongs to no script" warning), its first write drops boot-read entity/behavior/modifier entries whose creature is not live (`prune_unmatched`), and a file left with nothing to keep is deleted instead of rewritten empty - all silent, one warning only on an I/O failure.
@@ -136,6 +142,8 @@
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 
 **Added**
+- Item art recolours through an optional greyscale mask from a dedicated mask atlas (`sprites/item_atlases/03`), luminance-preserving and baked once per frame/mask/colour; views take `ground/pack/equip_tint_mask_frame`; every item draw site resolves through `item_art::resolve`; testing bridge `set_item_tint` / MCP `hb_set_item_tint` (HB-0441).
+- Items with a cache `color_id` draw tinted (usage item); masked potion art as displays 371-373 (HB-0450).
 - Sound tab "Specific sounds" section of catalog toggles; first row `angel_summon_sounds` (client.json audio, default on) gates the pet sounds (HB-0448).
 - Stance button shows critical strikes held, bottom-right of its frame, baseline-floored, right-aligned, hidden at 0; with none held Alt no longer arms a critical and attacks go out basic (HB-0424); `font::get_ascent()`.
 - Status lights take an optional `fit_body` factor fitting the light to the creature's outline; `berserk_aura` uses 1.3 (HB-0443).
@@ -179,6 +187,7 @@
 - `items.hba`: 30 angel pendant icons (6 pendants x 5 tiers) in `item_atlases/00` (ground) and `/01` (pack) at frame `358 + tier * 6 + item`, replacing 358-361 and appending 362-387; no equip frame; `data/items.json` gains display_ids 341-370 pointing at frames 358-387; pixels outside any frame cleared from both atlases.
 
 **Changed**
+- Skin, hair and underwear tints come from the appearance colour cache (one underwear list for both sexes); character create sends real ids; the hard-coded tint tables are removed (HB-0442).
 - Clicks during a destination spell's wind-up are swallowed.
 - Dialog item icons (inventory, shop, character sheet, drag, portrait) enlarge with Sharp + unsharp instead of Catmull-Rom; reductions keep Lanczos.
 - `sprite_collection::load_pixel_art_group` takes the enlarge filter and the slots that use the sharp path.

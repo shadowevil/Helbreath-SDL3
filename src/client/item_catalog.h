@@ -23,6 +23,9 @@ namespace hb::client::item_catalog
 	inline constexpr std::size_t pack_atlas_sprite = 1;
 	inline constexpr std::size_t equip_atlas_sprite = 2;
 	inline constexpr std::size_t atlas_sprite_count = 3;
+	// HB-0441: the tint masks live in their own atlas sprite after the three art sheets; a view's *_tint_mask_frame
+	// indexes it
+	inline constexpr std::size_t tint_mask_atlas_sprite = 3;
 
 	// an item model's sprite group is this prefix plus item_display::model
 	inline constexpr std::string_view model_group_prefix = "sprites/items/";
@@ -36,6 +39,15 @@ namespace hb::client::item_catalog
 		int ground_frame = no_frame;
 		int pack_frame = no_frame;
 		int equip_frame = no_frame;
+		// HB-0441: each frame's tint mask, a same-sized frame of the mask atlas (white = recolor, black = keep);
+		// no_frame = the whole frame recolors when the item has a tint. Masks are only ever referenced, never drawn.
+		int ground_tint_mask_frame = no_frame;
+		int pack_tint_mask_frame = no_frame;
+		int equip_tint_mask_frame = no_frame;
+
+		// the frame and its tint mask for one of the atlas sprites (ground / pack / equip_atlas_sprite)
+		[[nodiscard]] int frame_in(std::size_t atlas_sprite) const;
+		[[nodiscard]] int tint_mask_in(std::size_t atlas_sprite) const;
 	};
 
 	// A renderable item look, keyed by display_id; an empty model is icon-only (potions, rings, gems).
@@ -78,5 +90,8 @@ namespace hb::client::item_catalog
 	// the pack icon or (equip_view) the paper-doll overlay frame for a wearer sex, or no_frame; the one
 	// resolver the inventory and the Character window share
 	[[nodiscard]] int frame_for(int display_id, int sex, bool equip_view);
+
+	// HB-0441: the tint mask of the frame frame_for picks (no_frame = the whole frame recolors)
+	[[nodiscard]] int tint_mask_for(int display_id, int sex, bool equip_view);
 
 } // namespace hb::client::item_catalog

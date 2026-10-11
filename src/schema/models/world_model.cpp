@@ -1,4 +1,5 @@
 #include "schema/models/models.h"
+#include "shared/game/appearance.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
@@ -207,12 +208,15 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::summon_pet)));
+				                                    static_cast<int>(game::item_effect::restore_stamina)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::magic_damage_penalty)));
+				// The range before restore_mana / restore_stamina (HB-0450).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::summon_pet)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
@@ -235,10 +239,29 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// Every authored colour, per usage (HB-0442). id 0 is never a row: a stored 0 means "default, no tint".
+				// How a usage applies its colour (multiply, luminance tint) is code, not a column.
+				table_builder t("appearance_colors");
+				t.integer("usage").key().check(std::format("`usage` BETWEEN {} AND {}",
+				                                            static_cast<int>(game::appearance_usage_first),
+				                                            static_cast<int>(game::appearance_usage_last)));
+				t.integer("id").key().check("id > 0");
+				t.integer("red").check("red BETWEEN 0 AND 255");
+				t.integer("green").check("green BETWEEN 0 AND 255");
+				t.integer("blue").check("blue BETWEEN 0 AND 255");
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("items");
 				t.integer("id").key().rowid();
 				t.text("item_name");
 				t.integer("display_id");
+				// 1 = a player may recolour this piece (player_items.color_id); HB-0442.
+				t.integer("recolor").defaults("0").flag();
+				// The item's own fixed tint: an appearance_colors id of usage `item`; 0 = the art as drawn (HB-0450). Not a
+				// foreign key: 0 is a real state no row can hold, and the usage is implied. The server refuses boot on a bad id.
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("equip_position").defaults("0");
 				t.integer("material_type").defaults("0");
 				t.integer("item_type").defaults("0");

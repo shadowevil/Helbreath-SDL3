@@ -1,0 +1,48 @@
+#pragma once
+
+#include "renderer.h"
+#include "sprite.h"
+#include "sprite_collection.h"
+
+#include "shared/net/protocol.h"
+
+#include "shared/util/claude_testing.h"
+
+#include <cstddef>
+#include <optional>
+
+namespace hb::client
+{
+	class content_cache;
+}
+
+namespace hb::client::item_art
+{
+
+	// What to draw for one item frame: the atlas frame itself, or its tinted copy (HB-0441), drawn as `frame`.
+	struct frame_ref
+	{
+		sprite* art = nullptr;
+		std::size_t frame = 0;
+	};
+
+	// The art for `display_id`'s `frame` in the item atlas sprite `atlas_sprite` (item_catalog's ground / pack /
+	// equip_atlas_sprite) for a wearer `sex`: recolored through the view's tint mask (a frame of the mask atlas)
+	// when the item has a tint (`color_id`, or the testing override), else the plain frame. Never null.
+	[[nodiscard]] frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite,
+	                                int display_id, int sex, int frame, std::uint16_t color_id);
+
+	// An item definition's colour id (items cache, HB-0450); 0 = untinted, or an unknown item.
+	[[nodiscard]] std::uint16_t color_of_item(const content_cache& content, int item_id);
+
+	// The tint an item draws with: the testing override for its display, else its colour id in the appearance
+	// palette (usage item); nullopt = untinted (colour id 0).
+	[[nodiscard]] std::optional<color> tint_for(int display_id, std::uint16_t color_id);
+
+#ifdef DEF_CLAUDE_TESTING
+	inline constexpr int any_display = -1;
+	// Forces a tint on one display (or every display with any_display); nullopt clears it. Bridge: set_item_tint.
+	void force_tint(int display_id, std::optional<color> tint);
+#endif
+
+} // namespace hb::client::item_art

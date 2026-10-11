@@ -5,6 +5,10 @@ Deliberately empty, and the directory exists so it stays that way visibly.
 The `player` schema holds accounts, characters and their belongings - contents that cannot be rebuilt from
 anything else. **Nothing here ever ships rows.**
 
+Exception (user decision, HB-0442, 2026-10-10): `0001_appearance_ids_from_one.sql` rewrites existing character rows
+(a `before_schema` shift of the appearance indices to appearance_colors ids) instead of a drop and rebuild. It ships no
+rows; a new schema records it without running.
+
 **While the project is in development those contents are DISPOSABLE** (user rule, 2026-09-16:
 "anything in the user-space is temporary, so can be lost"). A change to the model is deployed by
 dropping the schema and letting the login server build it fresh - not by a migration here, and not by

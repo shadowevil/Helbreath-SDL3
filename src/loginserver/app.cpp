@@ -902,9 +902,11 @@ namespace hb::server::login
 		hb::shared::net::cache_service login_cache;
 		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
 		// screen can show localized map names; the strings live in the same hb_world localization table.
+		// appearance_colors (HB-0442) too: character create draws and picks from the palette before any world.
 		const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
 		                          hb::shared::net::cache_resource::loc_archetype,
-		                          hb::shared::net::cache_resource::loc_map};
+		                          hb::shared::net::cache_resource::loc_map,
+		                          hb::shared::net::cache_resource::appearance_colors};
 		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{

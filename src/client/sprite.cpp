@@ -1,10 +1,12 @@
 #include "sprite.h"
 
 #include "cover_fit.h"
+#include "tint_recolor.h"
 
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -46,6 +48,81 @@ namespace hb::client
 		m_sharp_cache.clear();
 		m_sharp_cache_bytes = 0;
 		m_pair_tickets.clear();
+	}
+
+	void sprite::keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+	                               ui_smoothing smoothing)
+	{
+		m_atlas_pixels = std::move(atlas_rgba);
+		m_atlas_width = atlas_width;
+		m_atlas_height = atlas_height;
+		m_smoothing = smoothing;
+		m_recolored.clear();
+	}
+
+	sprite* sprite::recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
+	                          const color& tint)
+	{
+		const std::uint64_t mask_id = static_cast<std::uint64_t>(mask_frame + 1); // no_mask -> 0
+		const std::uint64_t key = ((static_cast<std::uint64_t>(frame_index) & recolor_key_field_mask)
+		                           << recolor_key_frame_shift) |
+		                          ((mask_id & recolor_key_field_mask) << recolor_key_mask_shift) |
+		                          (static_cast<std::uint64_t>(tint.r) << red_shift) |
+		                          (static_cast<std::uint64_t>(tint.g) << green_shift) | tint.b;
+		if (const auto found = m_recolored.find(key); found != m_recolored.end())
+		{
+			return found->second.get();
+		}
+		std::unique_ptr<sprite>& slot = m_recolored[key]; // stays nullptr when the bake cannot be made
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr || m_atlas_pixels.empty())
+		{
+			return nullptr;
+		}
+		rect mask_rect{};
+		if (mask_frame != no_mask)
+		{
+			if (mask_frame < 0 || static_cast<std::size_t>(mask_frame) >= masks.m_frames.size() ||
+			    masks.m_atlas_pixels.empty())
+			{
+				log::warning("sprite '{}': tint mask {} is not in '{}' - drawing frame {} plain", m_name, mask_frame,
+				             masks.m_name, frame_index);
+				return nullptr;
+			}
+			const hb::shared::sprite_sheet::sprite_frame& mask = masks.m_frames[static_cast<std::size_t>(mask_frame)];
+			mask_rect = rect{mask.x, mask.y, mask.width, mask.height};
+		}
+		const auto started = std::chrono::steady_clock::now();
+		const tint_recolor::atlas_view atlas{m_atlas_pixels, m_atlas_width, m_atlas_height};
+		const tint_recolor::atlas_view mask_atlas{masks.m_atlas_pixels, masks.m_atlas_width, masks.m_atlas_height};
+		std::vector<std::uint8_t> pixels = tint_recolor::recolor_frame(
+			atlas, rect{frame->x, frame->y, frame->width, frame->height}, mask_atlas, mask_rect, tint);
+		if (pixels.empty())
+		{
+			log::warning("sprite '{}': frame {} cannot be recolored through mask {} (outside the atlas or a size "
+			             "mismatch) - drawing it plain",
+			             m_name, frame_index, mask_frame);
+			return nullptr;
+		}
+		std::unique_ptr<texture> sheet =
+			target.create_texture(pixels.data(), frame->width, frame->height, false, m_smoothing);
+		hb::shared::sprite_sheet::sprite_frame single = *frame;
+		single.x = 0;
+		single.y = 0;
+		slot = std::make_unique<sprite>(std::format("{}#{}~{}", m_name, frame_index, mask_frame), std::move(sheet),
+		                                std::vector<hb::shared::sprite_sheet::sprite_frame>{single});
+		if (m_resampler != nullptr)
+		{
+			slot->enable_sharp(std::move(pixels), frame->width, frame->height, *m_resampler, m_enlarge);
+		}
+		const double spent_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		if (spent_ms > recolor_report_ms)
+		{
+			log::warning("sprite '{}': recoloring frame {} ({}x{}) cost {:.2f} ms", m_name, frame_index,
+			             frame->width, frame->height, spent_ms);
+		}
+		return slot.get();
 	}
 
 #ifdef DEF_CLAUDE_TESTING

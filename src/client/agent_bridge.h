@@ -84,6 +84,7 @@ namespace hb::client
 			set_audio,
 			inject_message,
 			path_bench,
+			set_item_tint,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -117,6 +118,7 @@ namespace hb::client
 			{"set_audio", command::set_audio},
 			{"inject_message", command::inject_message},
 			{"path_bench", command::path_bench},
+			{"set_item_tint", command::set_item_tint},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h).
@@ -325,6 +327,9 @@ namespace hb::client
 		// set_audio {master_muted?, master?, music?, effects?, persist?}: the mixer, live on any screen; saved to
 		// client.json only with persist:true. No mixer argument = a read-back.
 		static void run_set_audio(const json& args, game& active_game, json& result, std::string& error);
+		// set_item_tint {display_id?, rgb: [r, g, b] | "off"} (HB-0441): forces an item display's tint (every
+		// display when display_id is omitted) until "off", so the recolor can be seen before items carry colours.
+		static void run_set_item_tint(const json& args, json& result, std::string& error);
 		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
 		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
 

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0451",
+  "summary": "Schemata gap: changed CHECK is re-added without dropping the old one (dev boot blocked)",
+  "status": "blocked",
+  "severity": "high",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-11T05:44:46Z",
+  "updated": "2026-10-11T11:44:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0450"
+    ]
+  },
+  "body": "Found 2026-10-11 (PM, dev boot of HB-0450): Schemata cannot widen an existing CHECK constraint on a live schema. The model changed CK_appearance_colors_usage from `usage` BETWEEN 1 AND 5 to BETWEEN 1 AND 6; on upgrade Schemata emitted\n  ALTER TABLE `appearance_colors` ADD CONSTRAINT `CK_appearance_colors_usage` CHECK (`usage` BETWEEN 1 AND 6)\nwithout dropping the old constraint -> MySQL 3822 Duplicate check constraint name. Raw MySQL does it with ALTER TABLE ... DROP CHECK `CK_appearance_colors_usage`, ADD CONSTRAINT ... (one statement). A fresh schema builds fine (all verify boots passed). Dev world server refuses to boot. User decision: no workaround - wait for the Schemata fix (user rule: a Schemata gap is a requirement; the phase waits). Reported to the Schemata session.\n\nFiled on the Schemata board as SCH-0033 (entityframeworkcpp/.claude/tickets/SCH-0033.json), 2026-10-11.\n\nUser 2026-10-11: fixing the dev hb_world CHECK by hand (drop + re-add BETWEEN 1 AND 6) to unblock dev while SCH-0033 is open. Once Schemata ships the fix: pick it up and prove the upgrade path on a verify schema that still has the old 1..5 check (dev no longer exercises it).\n"
+}

@@ -6,6 +6,7 @@
 #include "content_cache.h" // the items cache (gold coin display id) + name localization at render
 #include "font_cache.h"    // the glyph-atlas size cache: the doubled sell cue takes its atlas from here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the cue is drawn inside)
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
 #include "lang.h"
@@ -74,8 +75,10 @@ namespace hb::client
 			const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
 			const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
 			const int line = f.get_line_height();
-			ctx.item_atlases[item_catalog::pack_atlas_sprite].draw_scaled(
-				target, static_cast<std::size_t>(frame), rect{cursor_x, y + (line - ch) / 2, cw, ch});
+			const item_art::frame_ref coin =
+				item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, coin_display_id(ctx), sex,
+				                  frame, item_art::color_of_item(ctx.content, hb::shared::game::gold_item_id));
+			coin.art->draw_scaled(target, coin.frame, rect{cursor_x, y + (line - ch) / 2, cw, ch});
 			cursor_x += cw + coin_gap;
 		}
 		const color amount = affordable ? ui_colors::gold_label : ui_colors::requirement_unmet;
@@ -120,19 +123,22 @@ namespace hb::client
 		{
 			return;
 		}
+		const item_art::frame_ref art =
+			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, item.display_id, wearer_sex,
+			                  frame, item_art::color_of_item(ctx.content, item.item_id));
 		const int cx = area.x + area.width / 2;
 		const int cy = area.y + area.height / 2;
 		const int fit = std::min(area.width, area.height);
 		const double s = std::min(1.0, static_cast<double>(fit) / static_cast<double>(std::max(iw, ih)));
 		if (s >= 1.0)
 		{
-			icons.draw(target, static_cast<std::size_t>(frame), cx - iw / 2 - f.pivot_x, cy - ih / 2 - f.pivot_y);
+			art.art->draw(target, art.frame, cx - iw / 2 - f.pivot_x, cy - ih / 2 - f.pivot_y);
 		}
 		else
 		{
 			const int dw = std::max(1, static_cast<int>(std::lround(iw * s)));
 			const int dh = std::max(1, static_cast<int>(std::lround(ih * s)));
-			icons.draw_scaled(target, static_cast<std::size_t>(frame), rect{cx - dw / 2, cy - dh / 2, dw, dh});
+			art.art->draw_scaled(target, art.frame, rect{cx - dw / 2, cy - dh / 2, dw, dh});
 		}
 	}
 

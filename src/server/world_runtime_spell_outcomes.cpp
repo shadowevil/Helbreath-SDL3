@@ -270,14 +270,12 @@ namespace hb::server
 					victim_player != nullptr ? game::identity_of_player(victim_player->entity)
 					                         : game::identity_of_creature(victim_npc->entity),
 					m_combat.pvp);
-				if (permission == game::attack_permission::forbidden ||
-				    (game::needs_force(permission) &&
-				     (pending.safe_attack || !spell.can_target_friendly)))
+				if (!spell_may_strike(permission, pending.safe_attack, pending.force_held, spell.can_target_friendly))
 				{
 					// the permission value: forbidden and needs_force are two different causes
-					note_victim(std::format("{} skip permission={} (safe_attack {}, can_target_friendly {})",
-					                        label, attack_permission_name(permission),
-					                        pending.safe_attack ? 1 : 0, spell.can_target_friendly ? 1 : 0));
+					note_victim(std::format("{} skip permission={} (safe_attack {}, ctrl {}, can_target_friendly {})",
+					                        label, attack_permission_name(permission), pending.safe_attack ? 1 : 0,
+					                        pending.force_held ? 1 : 0, spell.can_target_friendly ? 1 : 0));
 					continue;
 				}
 			}

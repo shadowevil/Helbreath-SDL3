@@ -59,6 +59,7 @@
     <ClCompile Include="packet_journal.cpp" />
     <ClCompile Include="process_memory.cpp" />
     <ClCompile Include="ambient_director.cpp" />
+    <ClCompile Include="appearance_colors.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
     <!-- Audio: miniaudio implementation TU (isolated - large and slow to compile). -->
@@ -110,7 +111,9 @@
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
     <ClCompile Include="inventory_dialog.cpp" />
+    <ClCompile Include="item_art.cpp" />
     <ClCompile Include="item_catalog.cpp" />
+    <ClCompile Include="tint_recolor.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="emoji_store.cpp" />
     <ClCompile Include="emoji_text.cpp" />
@@ -264,7 +267,9 @@
     <ClInclude Include="exit_screen.h" />
     <ClInclude Include="inventory_panel.h" />
     <ClInclude Include="inventory_dialog.h" />
+    <ClInclude Include="item_art.h" />
     <ClInclude Include="item_catalog.h" />
+    <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
     <ClInclude Include="item_ui_constants.h" />

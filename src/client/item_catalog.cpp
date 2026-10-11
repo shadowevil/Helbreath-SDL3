@@ -45,6 +45,9 @@ namespace hb::client::item_catalog
 			take("ground_frame", view.ground_frame);
 			take("pack_frame", view.pack_frame);
 			take("equip_frame", view.equip_frame);
+			take("ground_tint_mask_frame", view.ground_tint_mask_frame);
+			take("pack_tint_mask_frame", view.pack_tint_mask_frame);
+			take("equip_tint_mask_frame", view.equip_tint_mask_frame);
 			return view;
 		}
 
@@ -80,6 +83,20 @@ namespace hb::client::item_catalog
 		}
 
 	} // namespace
+
+	int gendered_view::frame_in(std::size_t atlas_sprite) const
+	{
+		return atlas_sprite == ground_atlas_sprite ? ground_frame
+		       : atlas_sprite == pack_atlas_sprite ? pack_frame
+		                                           : equip_frame;
+	}
+
+	int gendered_view::tint_mask_in(std::size_t atlas_sprite) const
+	{
+		return atlas_sprite == ground_atlas_sprite ? ground_tint_mask_frame
+		       : atlas_sprite == pack_atlas_sprite ? pack_tint_mask_frame
+		                                           : equip_tint_mask_frame;
+	}
 
 	const gendered_view* item_display::view_for(int sex) const
 	{
@@ -179,6 +196,29 @@ namespace hb::client::item_catalog
 			in_range("ground", view.ground_frame, atlas_frames[ground_atlas_sprite]);
 			in_range("pack", view.pack_frame, atlas_frames[pack_atlas_sprite]);
 			in_range("equip", view.equip_frame, atlas_frames[equip_atlas_sprite]);
+			// a tint mask must be in the mask atlas and match its frame's size exactly (HB-0441)
+			const std::size_t mask_count =
+				atlas.size() > tint_mask_atlas_sprite ? atlas[tint_mask_atlas_sprite].frames.size() : 0;
+			for (std::size_t s = 0; s < atlas_sprite_count && s < atlas.size(); ++s)
+			{
+				const int frame = view.frame_in(s);
+				const int mask = view.tint_mask_in(s);
+				if (mask < 0)
+				{
+					continue;
+				}
+				const int frame_count = atlas_frames[s];
+				if (frame < 0 || frame >= frame_count || static_cast<std::size_t>(mask) >= mask_count ||
+				    atlas[tint_mask_atlas_sprite].frames[static_cast<std::size_t>(mask)].width !=
+				        atlas[s].frames[static_cast<std::size_t>(frame)].width ||
+				    atlas[tint_mask_atlas_sprite].frames[static_cast<std::size_t>(mask)].height !=
+				        atlas[s].frames[static_cast<std::size_t>(frame)].height)
+				{
+					log::warning("item catalog: display #{} {} tint mask {} in atlas {} does not fit its frame {}",
+					             display.display_id, sex, mask, s, frame);
+					++out_of_range;
+				}
+			}
 		};
 
 		for (const item_display& display : data.displays)
@@ -240,6 +280,17 @@ namespace hb::client::item_catalog
 			return no_frame;
 		}
 		return equip_view ? view->equip_frame : view->pack_frame;
+	}
+
+	int tint_mask_for(int display_id, int sex, bool equip_view)
+	{
+		const item_display* display = get(display_id);
+		const gendered_view* view = display != nullptr ? display->view_for(sex) : nullptr;
+		if (view == nullptr)
+		{
+			return no_frame;
+		}
+		return equip_view ? view->equip_tint_mask_frame : view->pack_tint_mask_frame;
 	}
 
 	std::size_t size()

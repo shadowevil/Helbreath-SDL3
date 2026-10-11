@@ -1,5 +1,7 @@
 #include "content_cache.h"
 
+#include "appearance_colors.h"
+
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
@@ -98,6 +100,8 @@ namespace hb::client
 			return "loc_status";
 		case net::cache_resource::script_strings:
 			return "script_strings";
+		case net::cache_resource::appearance_colors:
+			return "appearance_colors";
 		default:
 			return "unknown";
 		}
@@ -282,6 +286,9 @@ namespace hb::client
 		case net::cache_resource::object_footprints:
 			rebuild_object_footprints();
 			break;
+		case net::cache_resource::appearance_colors:
+			rebuild_appearance_colors();
+			break;
 		case net::cache_resource::npc_dialogue:
 			rebuild_npc_dialogue();
 			break;
@@ -422,6 +429,14 @@ namespace hb::client
 		{
 			m_gameobject_interactions.emplace(row.gameobject_id, row);
 		}
+	}
+
+	void content_cache::rebuild_appearance_colors()
+	{
+		// the palette every appearance tint resolves through (HB-0442); empty bytes leave it untinted
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::appearance_colors);
+		appearance::set_palette(bytes != nullptr ? net::parse_appearance_colors_blob(*bytes)
+		                                         : std::vector<net::appearance_color_cache_row>{});
 	}
 
 	void content_cache::rebuild_object_footprints()

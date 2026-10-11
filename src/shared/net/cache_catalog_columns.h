@@ -70,7 +70,7 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
-			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_type"});
+			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_type", "color_id"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -89,6 +89,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index buy_price = position_of(names, "buy_price");
 		static constexpr hb::shared::db::column_index max_durability = position_of(names, "max_durability");
 		static constexpr hb::shared::db::column_index ammo_type = position_of(names, "ammo_type");
+		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
 	};
 
 	struct creature_columns
@@ -121,6 +122,17 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>({"gameobject_id", "dialog_id"});
 		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
 		static constexpr hb::shared::db::column_index dialog_id = position_of(names, "dialog_id");
+	};
+
+	// hb_world appearance_colors (HB-0442): one colour of one usage.
+	struct appearance_color_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"usage", "id", "red", "green", "blue"});
+		static constexpr hb::shared::db::column_index usage = position_of(names, "usage");
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index red = position_of(names, "red");
+		static constexpr hb::shared::db::column_index green = position_of(names, "green");
+		static constexpr hb::shared::db::column_index blue = position_of(names, "blue");
 	};
 
 	// hb_world gameobject_footprints (HB-0321): one blocked tile of an object type, as an offset from its placement.

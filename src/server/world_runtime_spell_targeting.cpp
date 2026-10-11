@@ -504,6 +504,7 @@ namespace hb::server
 		caster.identity = game::identity_of_player(session.entity);
 		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
 		caster.safe_attack = session.cast_safe_attack;
+		caster.force_held = session.cast_force_held;
 		caster.kind = caster_kind::player;
 
 		session.cast_spell_id = 0;
@@ -633,6 +634,7 @@ namespace hb::server
 		pending.caster_magic_damage_factor = caster.magic_damage_factor;
 		pending.caster_identity = caster.identity;
 		pending.safe_attack = caster.safe_attack;
+		pending.force_held = caster.force_held;
 		pending.aim_x = aim_x;
 		pending.aim_y = aim_y;
 		pending.started_at = now;

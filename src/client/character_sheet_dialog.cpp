@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button (the Level-Up footer button)
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "item_ui_constants.h" // doll_anchor_offset - the on-doll overlay anchors, shared with the portrait
@@ -387,6 +388,7 @@ namespace hb::client
 		drag_payload payload;
 		payload.guid = worn->guid;
 		payload.display_id = worn->display_id;
+		payload.item_id = worn->item_id;
 		payload.pack_frame = pack_frame;
 		payload.equip_position = worn->equip_position;
 		payload.source_kind = drag_source_kind::equip_slot;
@@ -451,17 +453,20 @@ namespace hb::client
 			{
 				continue;
 			}
-			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.equip_position), item.guid});
+			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.equip_position), item.guid, item.display_id,
+			                    item_art::color_of_item(ctx.content, item.item_id)});
 		}
 		std::stable_sort(overlays.begin(), overlays.end(),
 		                 [](const doll_overlay& a, const doll_overlay& b) { return a.order < b.order; });
-		sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
 		for (const doll_overlay& o : overlays)
 		{
-			equip.draw(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y);
+			const item_art::frame_ref art =
+				item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, o.display_id, sex, o.frame,
+				                  o.color_id);
+			art.art->draw(target, art.frame, o.draw_x, o.draw_y);
 			if (o.guid == m_hover_worn_guid)
 			{
-				equip.draw_tinted_additive(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y,
+				art.art->draw_tinted_additive(target, art.frame, o.draw_x, o.draw_y,
 				                           ui_colors::item_hover_highlight);
 			}
 		}
@@ -553,8 +558,11 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
+		const item_art::frame_ref art =
+			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, worn->display_id, sex, frame,
+			                  item_art::color_of_item(ctx.content, worn->item_id));
+		sprite& icons = *art.art;
+		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(art.frame);
 		const int cx = cell.x + cell.width / 2;
 		const int cy = cell.y + cell.height / 2;
 		const int icon_w = f.logical_width();
@@ -565,10 +573,10 @@ namespace hb::client
 			// already fits the slot: draw at native size, centred (pivot-correct), with the hover brighten
 			const int icon_x = cx - icon_w / 2 - f.pivot_x;
 			const int icon_y = cy - icon_h / 2 - f.pivot_y;
-			icons.draw(target, static_cast<std::size_t>(frame), icon_x, icon_y);
+			icons.draw(target, art.frame, icon_x, icon_y);
 			if (worn->guid == m_hover_worn_guid)
 			{
-				icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), icon_x, icon_y,
+				icons.draw_tinted_additive(target, art.frame, icon_x, icon_y,
 				                           ui_colors::item_hover_highlight);
 			}
 			return;
@@ -582,7 +590,7 @@ namespace hb::client
 		// clip 1px INSIDE the slot border on every side, so a slightly-oversized icon is trimmed to the inner well
 		// and never bleeds onto the border line.
 		target.push_clip(rect{cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2});
-		icons.draw_scaled(target, static_cast<std::size_t>(frame), dest);
+		icons.draw_scaled(target, art.frame, dest);
 		target.pop_clip();
 	}
 

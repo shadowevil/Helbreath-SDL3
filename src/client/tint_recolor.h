@@ -1,0 +1,38 @@
+#pragma once
+
+#include "renderer.h"
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace hb::client
+{
+
+	// Tint-mask recoloring (HB-0441): one frame of an RGBA atlas takes a new hue while keeping each pixel's own
+	// brightness, so shading and highlights carry over. A same-sized mask frame, from its own mask atlas, says how
+	// much: white = fully, black or transparent = untouched, grey = a blend. Without a mask every opaque pixel
+	// recolors.
+	namespace tint_recolor
+	{
+		// An atlas on the CPU: tightly packed RGBA8, `atlas_width` pixels a row.
+		struct atlas_view
+		{
+			std::span<const std::uint8_t> pixels;
+			int atlas_width = 0;
+			int atlas_height = 0;
+		};
+
+		// The frame `base` of `atlas` recolored toward `tint` (its alpha ignored), masked by `mask` of `mask_atlas`
+		// when it has a size, as a tightly packed base.width x base.height RGBA8 block. Alpha is the base's own.
+		// Empty when either rect leaves its atlas or the mask's size differs from the base's.
+		[[nodiscard]] std::vector<std::uint8_t> recolor_frame(const atlas_view& atlas, const rect& base,
+		                                                      const atlas_view& mask_atlas, const rect& mask,
+		                                                      const color& tint);
+
+		// One pixel: `base` with the tint's hue and saturation at the base's luminance, blended by `strength`
+		// (0..1). The W3C "color" blend (SetLum(tint, Lum(base)) with its gamut clip).
+		[[nodiscard]] color recolor_pixel(const color& base, const color& tint, float strength);
+	}
+
+} // namespace hb::client

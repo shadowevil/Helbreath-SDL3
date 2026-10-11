@@ -8,6 +8,7 @@
 #include "text_box.h"
 #include "ui_colors.h"
 
+#include "shared/game/appearance.h"
 #include "shared/game/direction.h"
 #include "shared/game/player.h"
 #include "shared/net/protocol.h"
@@ -189,6 +190,9 @@ namespace hb::client
 		void layout_preset_buttons();    // flow the archetype buttons across the form panel's bottom band
 		void apply_archetype(int index); // fill m_stats from the preset at index (a no-op if out of range)
 		void apply_preview_appearance();
+		// the palette id at `position` among `usage`'s ids, wrapping (HB-0442)
+		[[nodiscard]] static std::uint8_t palette_id(hb::shared::game::appearance_usage usage, int position);
+		static constexpr std::uint8_t first_palette_id = 1; // appearance_colors ids start at 1 (0 is never valid)
 		void load_panel_doll();
 		void on_create();
 		void on_cancel();

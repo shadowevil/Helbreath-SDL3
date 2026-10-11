@@ -202,14 +202,25 @@ namespace hb::client
 		return {};
 	}
 
+	std::uint8_t character_create_screen::palette_id(hb::shared::game::appearance_usage usage, int position)
+	{
+		const std::vector<std::uint16_t> ids = appearance::ids_of(usage);
+		if (ids.empty())
+		{
+			return first_palette_id; // no palette yet: ids start at 1, and the server settles one it lacks
+		}
+		return static_cast<std::uint8_t>(ids[static_cast<std::size_t>(position) % ids.size()]);
+	}
+
 	void character_create_screen::apply_preview_appearance()
 	{
 		hb::shared::game::appearance& look = m_preview.look();
 		look.sex = static_cast<std::uint8_t>(m_gender);
-		look.skin = static_cast<std::uint8_t>(m_skin);
+		// the colour rows step through the palette's ids (HB-0442); the stored value is the id at that position
+		look.skin = palette_id(hb::shared::game::appearance_usage::skin, m_skin);
 		look.hair_style = static_cast<std::uint8_t>(m_hair_style);
-		look.hair_color = static_cast<std::uint8_t>(m_hair_color);
-		look.underwear_color = static_cast<std::uint8_t>(m_underwear_color);
+		look.hair_color = palette_id(hb::shared::game::appearance_usage::hair, m_hair_color);
+		look.underwear_color = palette_id(hb::shared::game::appearance_usage::underwear, m_underwear_color);
 		load_panel_doll();
 	}
 
@@ -264,10 +275,15 @@ namespace hb::client
 		if (const int row = band_at(y, appearance_label_ys, line_height); row >= 0)
 		{
 			namespace game = hb::shared::game;
-			constexpr std::array<int, appearance_row_count> counts{game::appearance_sex_count, game::appearance_skin_count,
-			                                                       game::appearance_hair_style_count,
-			                                                       game::appearance_hair_color_count,
-			                                                       game::appearance_underwear_color_count};
+			// the colour rows count the palette's ids of their usage (HB-0442); never 0, so the wrap stays defined
+			const auto palette_count = [](game::appearance_usage usage)
+			{
+				return std::max(1, static_cast<int>(appearance::ids_of(usage).size()));
+			};
+			const std::array<int, appearance_row_count> counts{
+				game::appearance_sex_count, palette_count(game::appearance_usage::skin),
+				game::appearance_hair_style_count, palette_count(game::appearance_usage::hair),
+				palette_count(game::appearance_usage::underwear)};
 			const std::array<int*, appearance_row_count> values{&m_gender, &m_skin, &m_hair_style, &m_hair_color,
 			                                                    &m_underwear_color};
 			if (x >= left_arrow_x0 && x <= left_arrow_x1)

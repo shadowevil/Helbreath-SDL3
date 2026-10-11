@@ -1,14 +1,14 @@
 {
   "id": "HB-0441",
   "summary": "Color replacement with baked tint masks",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-10T16:13:05Z",
-  "updated": "2026-10-10T17:16:26Z",
+  "updated": "2026-10-11T11:46:59Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0442"
     ]
   },
-  "body": "Color replacement through a baked tint mask, so one sheet can be recolored at draw time without discoloring the rest (first use: potion liquid).\n\n**Mask convention (agreed with the user 2026-10-10)**\n- A mask is an ordinary frame in the SAME sheet as the art it masks, exactly the same w/h and alignment; its pivot is ignored.\n- Greyscale strength: white = recolor fully, black = untouched, grey = partial blend. Transparent = untouched.\n- Shading is NOT painted into the mask: the liquid is flat white; the original pixels keep their own brightness and take the new hue (luminance-preserving tint), so highlights and shadows carry over.\n- Optional: glints left black/dark in the mask stay pure white.\n\n**Client**\n- Draw path: base frame + mask frame from one texture (two source rects), tint color in, per pixel `out = mix(base, tint_preserving_luminance(base, color), mask)`.\n- Data: a mask frame index alongside the frame it masks (for items: a `tint_mask_frame` per view in `data/items.json`); frames without one draw exactly as today.\n- Mask frames are referenced only, never drawn; icon bounds and hit-testing must skip them.\n\n**Server / data (coordinate via the packet + cache contract)**\n- The tint color comes with the item's server-owned display data (cache), so one sheet serves every color (e.g. every potion).\n\nLater uses: dyeable armor, team colors, tier tints.\n\n## Correction (user, 2026-10-10)\n\nNo mask supplied -> the WHOLE frame is the recolor area (mask = 1 for every opaque pixel; transparent pixels stay transparent). This replaces \"frames without one draw exactly as today\": a frame draws untinted only when no tint color is set (color id 0, HB-0442).\n"
+  "body": "Color replacement through a baked tint mask, so one sheet can be recolored at draw time without discoloring the rest (first use: potion liquid).\n\n**Mask convention (agreed with the user 2026-10-10)**\n- A mask is an ordinary frame in the SAME sheet as the art it masks, exactly the same w/h and alignment; its pivot is ignored.\n- Greyscale strength: white = recolor fully, black = untouched, grey = partial blend. Transparent = untouched.\n- Shading is NOT painted into the mask: the liquid is flat white; the original pixels keep their own brightness and take the new hue (luminance-preserving tint), so highlights and shadows carry over.\n- Optional: glints left black/dark in the mask stay pure white.\n\n**Client**\n- Draw path: base frame + mask frame from one texture (two source rects), tint color in, per pixel `out = mix(base, tint_preserving_luminance(base, color), mask)`.\n- Data: a mask frame index alongside the frame it masks (for items: a `tint_mask_frame` per view in `data/items.json`); frames without one draw exactly as today.\n- Mask frames are referenced only, never drawn; icon bounds and hit-testing must skip them.\n\n**Server / data (coordinate via the packet + cache contract)**\n- The tint color comes with the item's server-owned display data (cache), so one sheet serves every color (e.g. every potion).\n\nLater uses: dyeable armor, team colors, tier tints.\n\n## Correction (user, 2026-10-10)\n\nNo mask supplied -> the WHOLE frame is the recolor area (mask = 1 for every opaque pixel; transparent pixels stay transparent). This replaces \"frames without one draw exactly as today\": a frame draws untinted only when no tint color is set (color id 0, HB-0442).\n\nUser 2026-10-11: masks live in their OWN item atlas (a mask atlas), not in the same sheet as the art (supersedes the same-sheet convention). Potions use the same artwork for inventory and ground.\n"
 }

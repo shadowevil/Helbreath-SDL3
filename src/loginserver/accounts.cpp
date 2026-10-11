@@ -262,6 +262,23 @@ namespace hb::server::login
 		return response;
 	}
 
+	bool account_service::colors_exist(const hb::shared::game::appearance& look)
+	{
+		using usage = hb::shared::game::appearance_usage;
+		const std::array picked = {std::pair{usage::skin, look.skin}, std::pair{usage::hair, look.hair_color},
+		                           std::pair{usage::underwear, look.underwear_color}};
+		for (const auto& [kind, id] : picked)
+		{
+			const std::int64_t found = m_world_db.count(
+				"appearance_colors", {{"usage", static_cast<std::int64_t>(kind)}, {"id", static_cast<std::int64_t>(id)}});
+			if (found != 1)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	hb::shared::net::character_create_result
 	account_service::create_character_verdict(std::int64_t account_id,
 	                                          const hb::shared::net::character_create_request& request)
@@ -279,7 +296,7 @@ namespace hb::server::login
 			                 stat >= hb::shared::net::character_stat_base &&
 			                 stat <= hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
 		}
-		if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) ||
+		if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) || !colors_exist(request.look) ||
 		    !stats_in_range || stat_sum != hb::shared::net::character_stat_creation_sum)
 		{
 			log::info("character create rejected (invalid input): '{}'", request.name);

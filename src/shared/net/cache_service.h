@@ -85,6 +85,8 @@ namespace hb::shared::net
 		// The answer to a client handshake: UNCHANGED when the client's hash matches, else the fresh hash + bytes; a
 		// resource this service does not own answers UNCHANGED/0.
 		[[nodiscard]] cache_sync_response handle(const cache_sync_request& request) const;
+		// The bytes held for an owned structure resource; empty when it is not owned or failed to load.
+		[[nodiscard]] std::span<const std::uint8_t> structure_bytes(cache_resource resource) const;
 
 		// THE SWEEP, IN TWO HALVES (db_off_tick P5): rebuild_all() on the reader thread that owns `world`, then
 		// apply_rebuild_all() on the owning thread; one localization read per locale.

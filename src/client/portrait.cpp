@@ -1,6 +1,7 @@
 #include "portrait.h"
 
 #include "appearance_colors.h"
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_ui_constants.h" // slot_anchor / doll_anchors / doll_anchor_offset (shared with the doll)
 #include "player_renderer.h"   // player_female_sex
@@ -102,8 +103,12 @@ namespace hb::client
 					continue;
 				}
 				const hb::shared::sprite_sheet::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
-				equip.draw_scaled(target, static_cast<std::size_t>(frame),
-				                  place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
+				const item_art::frame_ref art =
+					item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, item.display_id, sex,
+					                  frame, item_art::color_of_item(ctx.content, item.item_id));
+				art.art->draw_scaled(
+					target, art.frame,
+					place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
 			}
 		};
 

@@ -4,6 +4,7 @@
 #include "font.h"
 #include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the badge is drawn inside)
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number (the stack count) + display_name (the name a slot row reports)
 #include "item_ui_constants.h"
@@ -100,19 +101,23 @@ namespace hb::client
 			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, missing_icon_color);
 			return;
 		}
-		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
+		// the icon, or its recolor when the item has a tint (HB-0441)
+		const item_art::frame_ref art =
+			item_art::resolve(target, ctx.item_atlases, item_catalog::pack_atlas_sprite, item.display_id,
+			                  m_wearer_sex, frame, item_art::color_of_item(ctx.content, item.item_id));
+		sprite& pack_icons = *art.art;
 		if (item.max_durability > 0 && item.current_durability == 0)
 		{
 			// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
-			pack_icons.draw_tinted(target, static_cast<std::size_t>(frame), x, y, ui_colors::item_broken_tint);
+			pack_icons.draw_tinted(target, art.frame, x, y, ui_colors::item_broken_tint);
 		}
 		else
 		{
-			pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+			pack_icons.draw(target, art.frame, x, y);
 		}
 		if (highlighted)
 		{
-			pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,
+			pack_icons.draw_tinted_additive(target, art.frame, x, y,
 			                                ui_colors::item_hover_highlight);
 		}
 	}
@@ -427,6 +432,7 @@ namespace hb::client
 		drag_payload payload;
 		payload.guid = grabbed->guid;
 		payload.display_id = grabbed->display_id;
+		payload.item_id = grabbed->item_id;
 		payload.pack_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
 		payload.equip_position = grabbed->equip_position;
 		payload.source_kind = drag_source_kind::bag_slot;

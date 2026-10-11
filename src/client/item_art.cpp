@@ -1,0 +1,84 @@
+#include "item_art.h"
+
+#include "appearance_colors.h"
+#include "content_cache.h"
+#include "item_catalog.h"
+
+#include <unordered_map>
+
+namespace hb::client::item_art
+{
+#ifdef DEF_CLAUDE_TESTING
+	// A free-function API, so the testing override has no class to live in; the anonymous namespace is its only
+	// encapsulation (as item_catalog's store).
+	namespace
+	{
+		std::unordered_map<int, color>& forced_tints()
+		{
+			static std::unordered_map<int, color> tints;
+			return tints;
+		}
+	} // namespace
+
+	void force_tint(int display_id, std::optional<color> tint)
+	{
+		if (tint.has_value())
+		{
+			forced_tints()[display_id] = *tint;
+		}
+		else
+		{
+			forced_tints().erase(display_id);
+		}
+	}
+#endif
+
+	std::uint16_t color_of_item(const content_cache& content, int item_id)
+	{
+		const hb::shared::net::item_cache_row* def =
+			item_id > 0 ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
+		return def != nullptr ? def->color_id : 0;
+	}
+
+	std::optional<color> tint_for(int display_id, std::uint16_t color_id)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		const std::unordered_map<int, color>& tints = forced_tints();
+		if (const auto own = tints.find(display_id); own != tints.end())
+		{
+			return own->second;
+		}
+		if (const auto every = tints.find(any_display); every != tints.end())
+		{
+			return every->second;
+		}
+#else
+		static_cast<void>(display_id);
+#endif
+		if (color_id == 0)
+		{
+			return std::nullopt;
+		}
+		return appearance::color_of(hb::shared::game::appearance_usage::item, color_id);
+	}
+
+	frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite, int display_id, int sex,
+	                  int frame, std::uint16_t color_id)
+	{
+		sprite& atlas = atlases[atlas_sprite];
+		const frame_ref plain{&atlas, static_cast<std::size_t>(frame)};
+		const std::optional<color> tint = tint_for(display_id, color_id);
+		if (!tint.has_value() || frame < 0)
+		{
+			return plain;
+		}
+		const item_catalog::item_display* display = item_catalog::get(display_id);
+		const item_catalog::gendered_view* view = display != nullptr ? display->view_for(sex) : nullptr;
+		const int mask = view != nullptr ? view->tint_mask_in(atlas_sprite) : item_catalog::no_frame;
+		sprite* tinted = atlas.recolored(target, static_cast<std::size_t>(frame),
+		                                 atlases[item_catalog::tint_mask_atlas_sprite],
+		                                 mask >= 0 ? mask : sprite::no_mask, *tint);
+		return tinted != nullptr ? frame_ref{tinted, 0} : plain;
+	}
+
+} // namespace hb::client::item_art

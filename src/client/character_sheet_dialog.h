@@ -164,6 +164,8 @@ namespace hb::client
 			int draw_y = 0;
 			int order = 0;
 			std::uint64_t guid = 0;
+			int display_id = 0;         // for its tint mask (HB-0441)
+			std::uint16_t color_id = 0; // its tint (HB-0450)
 		};
 		struct slot_rect
 		{

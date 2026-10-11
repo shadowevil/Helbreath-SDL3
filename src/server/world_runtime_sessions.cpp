@@ -102,6 +102,7 @@ namespace hb::server
 		look.hair_style = static_cast<std::uint8_t>(row.hair_style);
 		look.hair_color = static_cast<std::uint8_t>(row.hair_color);
 		look.underwear_color = static_cast<std::uint8_t>(row.underwear_color);
+		settle_appearance_colors(look, row.name);
 		const std::string name = row.name;
 		const auto level = static_cast<std::uint16_t>(row.level);
 
@@ -329,6 +330,27 @@ namespace hb::server
 		          session.max_hp, session.current_mp, session.max_mp, session.current_sp, session.max_sp,
 		          session.hunger, session.max_hunger);
 		return response;
+	}
+
+	void world_runtime::settle_appearance_colors(hb::shared::game::appearance& look,
+	                                             std::string_view character_name) const
+	{
+		namespace net = hb::shared::net;
+		using usage = hb::shared::game::appearance_usage;
+		const std::vector<net::appearance_color_cache_row> palette =
+			net::parse_appearance_colors_blob(m_cache.structure_bytes(net::cache_resource::appearance_colors));
+		const std::array settled = {std::pair{usage::skin, &look.skin}, std::pair{usage::hair, &look.hair_color},
+		                            std::pair{usage::underwear, &look.underwear_color}};
+		for (const auto& [kind, field] : settled)
+		{
+			const std::uint16_t drawn = net::appearance_color_or_first(palette, kind, *field);
+			if (drawn != *field && drawn != 0)
+			{
+				log::warning("appearance: '{}' holds colour {} of usage {}, which appearance_colors lacks - drawn as {}",
+				             character_name, *field, static_cast<int>(kind), drawn);
+				*field = static_cast<std::uint8_t>(drawn);
+			}
+		}
 	}
 
 	bool world_runtime::arrival_grace_active(double grace_until, bool dead, double now)

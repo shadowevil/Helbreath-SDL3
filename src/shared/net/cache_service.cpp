@@ -231,6 +231,7 @@ namespace hb::shared::net
 				row.buy_price = static_cast<std::int32_t>(cell_int(record, columns::buy_price));
 				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
 				row.ammo_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_type));
+				row.color_id = static_cast<std::uint16_t>(cell_int(record, columns::color_id));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&
@@ -770,6 +771,41 @@ namespace hb::shared::net
 			return rows;
 		}
 
+		// Every appearance colour (HB-0442), sorted by (usage, id). A row outside the wire's ranges is left out and logged;
+		// the table's CHECKs make that unreachable.
+		[[nodiscard]] std::vector<appearance_color_cache_row> load_appearance_colors(cache_catalog_reader& world)
+		{
+			using columns = appearance_color_columns;
+			constexpr std::int64_t channel_max = 255;
+			std::vector<appearance_color_cache_row> rows;
+			world.for_each("appearance_colors", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t usage = cell_int(record, columns::usage);
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t red = cell_int(record, columns::red);
+				const std::int64_t green = cell_int(record, columns::green);
+				const std::int64_t blue = cell_int(record, columns::blue);
+				const auto channel_ok = [](std::int64_t value) { return value >= 0 && value <= channel_max; };
+				if (usage <= 0 || usage > std::numeric_limits<std::uint8_t>::max() || id <= 0 ||
+				    id > std::numeric_limits<std::uint16_t>::max() || !channel_ok(red) || !channel_ok(green) ||
+				    !channel_ok(blue))
+				{
+					log::warning("cache: appearance colour usage {} id {} is outside the wire's ranges - skipped", usage,
+					             id);
+					return true;
+				}
+				rows.push_back(appearance_color_cache_row{.usage = static_cast<std::uint8_t>(usage),
+				                                          .id = static_cast<std::uint16_t>(id),
+				                                          .red = static_cast<std::uint8_t>(red),
+				                                          .green = static_cast<std::uint8_t>(green),
+				                                          .blue = static_cast<std::uint8_t>(blue)});
+				return true;
+			});
+			std::ranges::sort(rows, [](const appearance_color_cache_row& a, const appearance_color_cache_row& b)
+			                  { return a.usage != b.usage ? a.usage < b.usage : a.id < b.id; });
+			return rows;
+		}
+
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world,
@@ -793,6 +829,8 @@ namespace hb::shared::net
 				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
 			case cache_resource::object_footprints:
 				return serialize_object_footprints_blob(load_object_footprints(world));
+			case cache_resource::appearance_colors:
+				return serialize_appearance_colors_blob(load_appearance_colors(world));
 			default:
 				return {};
 			}
@@ -874,6 +912,13 @@ namespace hb::shared::net
 			bytes += entry.bytes.size();
 		}
 		return bytes;
+	}
+
+	std::span<const std::uint8_t> cache_service::structure_bytes(cache_resource resource) const
+	{
+		const auto found = m_entries.find({resource, std::string()});
+		return found != m_entries.end() ? std::span<const std::uint8_t>(found->second.bytes)
+		                                 : std::span<const std::uint8_t>();
 	}
 
 	cache_sync_response cache_service::handle(const cache_sync_request& request) const

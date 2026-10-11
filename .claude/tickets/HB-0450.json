@@ -1,0 +1,21 @@
+{
+  "id": "HB-0450",
+  "summary": "Small Health, Mana and Stamina Potions on one tinted potion art",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T05:32:34Z",
+  "updated": "2026-10-11T11:47:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0441",
+      "HB-0442"
+    ]
+  },
+  "body": "User request 2026-10-11: Small Health / Small Mana / Small Stamina Potion, all drawn from ONE masked potion art (working/recreation/game_ready/potion_masked_itemsize.png, same art pack+ground, masks in a new mask atlas) and tinted per potion. Today only small_health_potion (item 3, display 33, effect small_heal kind 1) exists. Needs: item_effect kinds to restore mana and stamina (server), the two new items + effects (SQL), a fixed per-item tint colour for the potion (design: where it lives - a colour on the item definition, e.g. items.color_id + a usage for potion/item tints, vs per-instance player_items.color_id), client display ids for the new art. Existing health potion art stays until the masked tint is thoroughly tested (user).\n\nUser 2026-10-11: display 372 (big potion) = \"Big * Potion\" (Health, Mana, Stamina); display 373 (vial) = item dyes.\n\nUser 2026-10-11: Big Health/Mana/Stamina Potions (display 372) restore 1.5x the small band: 8-53. Health tint red (item colour id 3), mana blue (1), stamina green (2).\n\n2026-10-11: blocked on HB-0451 (Schemata cannot widen the usage CHECK on the live dev DB); built and self-tested, in-game test waits.\n\n2026-10-11: verified in game (client agent, pool01): masked potion tint from item data in bag/drag/ground, Big Health restored HP, palette on sheet/portrait - done. MP/SP restore not observed (pools full); covered by self-test.\n"
+}

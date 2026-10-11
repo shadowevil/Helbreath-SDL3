@@ -76,10 +76,11 @@ namespace hb::shared::schema::models
 				t.integer("account_id");
 				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");
-				t.integer("skin");
+				// appearance_colors ids, from 1 (HB-0442); 0 is never a colour here.
+				t.integer("skin").check("skin > 0");
 				t.integer("hair_style");
-				t.integer("hair_color");
-				t.integer("underwear_color");
+				t.integer("hair_color").check("hair_color > 0");
+				t.integer("underwear_color").check("underwear_color > 0");
 				t.integer("strength");
 				t.integer("vitality");
 				t.integer("dexterity");
@@ -125,6 +126,8 @@ namespace hb::shared::schema::models
 				t.integer("character_id").null();
 				// world items(id). NO ACTION: an item somebody owns cannot be deleted from the world (X1).
 				t.integer("item_id");
+				// appearance_colors id for the item's usage; 0 = default art, no tint (HB-0442).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
 				t.integer("location").defaults("0");
 				t.integer("pos_x").defaults("0");

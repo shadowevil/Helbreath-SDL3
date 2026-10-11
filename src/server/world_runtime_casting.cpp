@@ -566,6 +566,7 @@ namespace hb::server
 
 		// Safe attack mode, sampled at the release (the cast's swing; spells.md 4.58) and snapshot onto the cast.
 		const bool safe_attack = hb::shared::net::attack_modes_safe(request.attack_modes);
+		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
 
 		// 6. The aim: an in-bounds tile within range - deliberately not walkable (user, 2026-09-06): a spell may
 		//    land on water or a wall.
@@ -697,15 +698,13 @@ namespace hb::server
 				m_combat.pvp);
 			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
 			// target (spells.md 4.58), outright like melee, holding the arm.
-			if (permission == game::attack_permission::forbidden ||
-			    (game::needs_force(permission) &&
-			     (safe_attack || !spell->can_target_friendly)))
+			if (!spell_may_strike(permission, safe_attack, force_held, spell->can_target_friendly))
 			{
 				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
-				           "(safe_attack {}, can_target_friendly {})",
+				           "(safe_attack {}, ctrl {}, can_target_friendly {})",
 				           session.entity.id(), spell->spell_name, target_player != nullptr ? "player" : "npc",
 				           request.target_id, attack_permission_name(permission), safe_attack ? 1 : 0,
-				           spell->can_target_friendly ? 1 : 0);
+				           force_held ? 1 : 0, spell->can_target_friendly ? 1 : 0);
 				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 				return;
 			}
@@ -732,7 +731,7 @@ namespace hb::server
 		//     the mana first, Game.cpp:19327).
 		{
 			std::string blocked_by;
-			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, now, blocked_by))
+			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, force_held, now, blocked_by))
 			{
 				log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
 				           spell->spell_name, blocked_by);
@@ -794,6 +793,7 @@ namespace hb::server
 		session.cast_tile_y = aim_y;
 		// The safe mode it was released under, carried rather than re-read a wind-up later.
 		session.cast_safe_attack = safe_attack;
+		session.cast_force_held = force_held;
 		// Face the aim (a self-cast keeps its facing).
 		if (aim_x != session.entity.tile_x() || aim_y != session.entity.tile_y())
 		{

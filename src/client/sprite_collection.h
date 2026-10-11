@@ -55,7 +55,8 @@ namespace hb::client
 
 		// The pixel-art form (HB-0396): native-size 1x art whose `sharp_slots` (group-relative) draw pre-resampled to
 		// their exact pixel size, enlarged by `enlarge`; every other slot draws the ordinary way, NEAREST, and those
-		// in `smoothed_slots` may be smoothed by UI anti-aliasing.
+		// in `smoothed_slots` may be smoothed by UI anti-aliasing. Every slot keeps its pixels on the CPU, so its
+		// frames can be recolored (HB-0441).
 		[[nodiscard]] bool load_pixel_art_group(renderer& target, const asset_archives& archives,
 		                                        std::string_view prefix, std::size_t first_slot,
 		                                        sharp_resampler& resampler, enlarge_filter enlarge,
@@ -76,7 +77,8 @@ namespace hb::client
 		                              std::size_t first_slot, bool smooth, float render_density,
 		                              sharp_resampler* resampler, const ui_frame_sizes* sizes,
 		                              enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
-		                              ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots);
+		                              ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots,
+		                              bool keep_pixels);
 
 		// The shared fallback every missing slot resolves to; drawing it is a no-op.
 		[[nodiscard]] static sprite& empty_sprite();

@@ -7,6 +7,7 @@
 #include "frame_timing.h"
 #include "events.h"
 #include "game.h"
+#include "item_art.h" // set_item_tint
 #include "renderer.h"
 
 #include "shared/net/protocol.h" // inject_message builds real server messages
@@ -709,6 +710,9 @@ namespace hb::client
 		case command::set_audio:
 			run_set_audio(args, active_game, result, error);
 			break;
+		case command::set_item_tint:
+			run_set_item_tint(args, result, error);
+			break;
 		case command::journal_drain:
 			run_journal_drain(args, result, error);
 			break;
@@ -1071,6 +1075,41 @@ namespace hb::client
 		{
 			error = "set_status: " + detail;
 		}
+	}
+
+	void agent_bridge::run_set_item_tint(const json& args, json& result, std::string& error)
+	{
+		std::optional<int> display_id;
+		if (!read_optional_int(args, "display_id", display_id, error))
+		{
+			return;
+		}
+		const int target = display_id.value_or(item_art::any_display);
+		const auto rgb = args.find("rgb");
+		if (rgb != args.end() && rgb->is_string() && rgb->get<std::string>() == "off")
+		{
+			item_art::force_tint(target, std::nullopt);
+			result["display_id"] = target;
+			result["tint"] = "off";
+			return;
+		}
+		constexpr std::size_t rgb_channels = 3;
+		constexpr int channel_max = 255;
+		const bool valid = rgb != args.end() && rgb->is_array() && rgb->size() == rgb_channels &&
+		                   std::ranges::all_of(*rgb, [](const json& c)
+		                   {
+			                   return c.is_number_integer() && c.get<int>() >= 0 && c.get<int>() <= channel_max;
+		                   });
+		if (!valid)
+		{
+			error = "set_item_tint needs 'rgb': [r, g, b] (each 0..255) or \"off\"";
+			return;
+		}
+		const color tint{static_cast<std::uint8_t>((*rgb)[0].get<int>()), static_cast<std::uint8_t>((*rgb)[1].get<int>()),
+		                 static_cast<std::uint8_t>((*rgb)[2].get<int>())};
+		item_art::force_tint(target, tint);
+		result["display_id"] = target;
+		result["tint"] = *rgb;
 	}
 
 	void agent_bridge::run_preview_status(const json& args, game& active_game, json& result, std::string& error)

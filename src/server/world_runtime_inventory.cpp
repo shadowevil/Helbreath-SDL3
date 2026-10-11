@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -348,6 +350,12 @@ namespace hb::server
 		case game::item_effect::satiate_hunger:
 			apply_satiate_item_effect(session, effect);
 			break;
+		case game::item_effect::restore_mana:
+			apply_restore_item_effect(session, session.current_mp, session.max_mp, effect);
+			break;
+		case game::item_effect::restore_stamina:
+			apply_restore_item_effect(session, session.current_sp, session.max_sp, effect);
+			break;
 		case game::item_effect::magic_damage_bonus:
 		case game::item_effect::mana_save:
 		case game::item_effect::magic_damage_penalty:
@@ -371,6 +379,41 @@ namespace hb::server
 		const int percent = m_roll.range(effect.value_min, effect.value_max);
 		const int gain = std::max(0, static_cast<int>(session.max_hunger * percent / hunger_percent_divisor));
 		session.hunger = std::min(session.max_hunger, session.hunger + gain);
+		send_player_vitals(session);
+	}
+
+	bool world_runtime::item_tints_resolve(std::string& fault) const
+	{
+		namespace net = hb::shared::net;
+		const net::item_catalog_cache catalog =
+			net::parse_items_blob(m_cache.structure_bytes(net::cache_resource::items));
+		const std::vector<net::appearance_color_cache_row> palette =
+			net::parse_appearance_colors_blob(m_cache.structure_bytes(net::cache_resource::appearance_colors));
+		const std::uint8_t item_usage = static_cast<std::uint8_t>(hb::shared::game::appearance_usage::item);
+		for (const net::item_cache_row& item : catalog.items)
+		{
+			if (item.color_id == 0)
+			{
+				continue;
+			}
+			const bool held = std::ranges::any_of(palette, [&item, item_usage](const net::appearance_color_cache_row& row)
+			                                      { return row.usage == item_usage && row.id == item.color_id; });
+			if (!held)
+			{
+				fault = std::format("items: '{}' (id {}) names color_id {}, which appearance_colors has no item row for",
+				                    item.item_name, item.id, item.color_id);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void world_runtime::apply_restore_item_effect(client_session& session, int& pool, int maximum,
+	                                              const effect_definition& effect)
+	{
+		// A flat roll into MP or SP, capped at the pool's max; drinking at full still spends the potion, as heal does.
+		const int amount = std::max(0, m_roll.range(effect.value_min, effect.value_max));
+		pool = std::min(maximum, pool + amount);
 		send_player_vitals(session);
 	}
 

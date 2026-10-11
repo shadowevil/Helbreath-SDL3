@@ -132,6 +132,8 @@ namespace hb::shared::game
 		mana_save = 4,          // on_cast: the wearer's spells cost value_min percent less (caster_gear.h)
 		magic_damage_penalty = 5, // on_cast: the wearer's spell damage loses value_min percent (10 = x0.90)
 		summon_pet = 6,         // on_equip: the wearer's pet; value_min = pets_registry pet id, value_max = tier
+		restore_mana = 7,       // on_item_use: restore MP by a rolled amount in [value_min, value_max] (HB-0450)
+		restore_stamina = 8,    // on_item_use: restore SP by a rolled amount in [value_min, value_max] (HB-0450)
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -141,7 +143,8 @@ namespace hb::shared::game
 	// Every kind that does something, for the reverse lookup below; append with the enum.
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
-		item_effect::magic_damage_penalty, item_effect::summon_pet};
+		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
+		item_effect::restore_stamina};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -160,6 +163,10 @@ namespace hb::shared::game
 			return "magic_damage_penalty";
 		case item_effect::summon_pet:
 			return "summon_pet";
+		case item_effect::restore_mana:
+			return "restore_mana";
+		case item_effect::restore_stamina:
+			return "restore_stamina";
 		case item_effect::none:
 			break;
 		}
