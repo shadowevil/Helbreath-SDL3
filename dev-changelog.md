@@ -114,6 +114,7 @@
 ### Client
 
 **Fixed**
+- Clicking an unreachable tile, or one only a teleport tile leads to, no longer stalls the frame: the goal is checked against connected regions first, then one short search runs (aresden 122 ms -> 0.08 ms Debug, 9 ms -> 0.007 ms Release); the HB-0398 reach check ships in every build in `shared/game/path_planner.h/.cpp`, region maps built at map load and updated per changed tile, A* unchanged, and its Debug toggle and `reach_check` journal/state field retired (HB-0429).
 - A pushed cache resource identical to the held copy no longer rebuilds anything, and a changed one re-derives only the views that read it (HB-0395 test: a `script_strings` push cost a 13-22 ms Debug frame spike).
 - `tap_ring` is no longer journaled when the tap-marker Graphics toggle is off.
 - A remote entity's motion stop ends only a walk, so a creature swing sent in the same tick as its stop is no longer cut to the stand pose (guards swinging from range).

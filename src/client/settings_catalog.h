@@ -99,7 +99,6 @@ namespace hb::client::settings_catalog
 		debug_legacy_ambient,
 		debug_item_upscaler,
 		debug_pathfinder,
-		debug_path_reach_check,
 
 		count,
 	};

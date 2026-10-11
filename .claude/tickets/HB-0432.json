@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T03:36:08Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0412"
     ]
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Enemy creatures also seem to prefer targeting the player vs the players summons, probably a target picking priority.\" Measure the target pick first, then fix the priority."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Enemy creatures also seem to prefer targeting the player vs the players summons, probably a target picking priority.\" Measure the target pick first, then fix the priority.\n\n2026-10-10: user asked to work this; dispatched.\n\n2026-10-10 correction: queued next after HB-0429, not dispatched yet.\n\nUser design 2026-10-10: summons should be found by the same creature enemy-search that already finds players - a summon is a candidate target on equal footing in that search, not a separate/secondary pass.\n"
 }

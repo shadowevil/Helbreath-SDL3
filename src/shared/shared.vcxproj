@@ -50,6 +50,7 @@
     <ClCompile Include="game\map_repository.cpp" />
     <ClCompile Include="game\object_footprint.cpp" />
     <ClCompile Include="game\path_candidates.cpp" />
+    <ClCompile Include="game\path_planner.cpp" />
     <ClCompile Include="game\pathfinding.cpp" />
     <ClCompile Include="game\relationship.cpp" />
     <ClCompile Include="util\compression.cpp">
@@ -106,6 +107,7 @@
     <ClInclude Include="game\object_footprint.h" />
     <ClInclude Include="game\sprite_sheet.h" />
     <ClInclude Include="game\path_candidates.h" />
+    <ClInclude Include="game\path_planner.h" />
     <ClInclude Include="game\pathfinding.h" />
     <ClInclude Include="game\player.h" />
     <ClInclude Include="game\ranged_attack.h" />

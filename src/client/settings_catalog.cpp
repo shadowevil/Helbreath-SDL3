@@ -415,7 +415,7 @@ namespace hb::client::settings_catalog
 
 #ifdef DEF_CLAUDE_TESTING
 		// the dev diagnostics: every row session-only except the shadow copy of the real graphics setting
-		constexpr std::array<entry, 20> debug_entries{{
+		constexpr std::array<entry, 19> debug_entries{{
 			{setting_id::debug_perf, kind::toggle, "settings.row_debug_perf", "settings.hint_debug_perf", {},
 			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_perf); },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_perf = chosen.as_bool(); },
@@ -507,7 +507,7 @@ namespace hb::client::settings_catalog
 			 },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_item_upscaler = chosen.as_index(); },
 			 item_upscaler_change},
-			// HB-0398: which search plans click-to-move, and the reachability pre-check ahead of it, read on each click
+			// HB-0398: which search plans click-to-move, read on each click
 			{setting_id::debug_pathfinder, kind::segmented, "settings.row_debug_pathfinder",
 			 "settings.hint_debug_pathfinder", {},
 			 [](const settings_bundle& values) {
@@ -515,11 +515,6 @@ namespace hb::client::settings_catalog
 					 std::clamp(values.game.debug_pathfinder, 0, debug_pathfinder_option_count - 1));
 			 },
 			 [](settings_bundle& values, setting_value chosen) { values.game.debug_pathfinder = chosen.as_index(); },
-			 session_only},
-			{setting_id::debug_path_reach_check, kind::toggle, "settings.row_debug_path_reach_check",
-			 "settings.hint_debug_path_reach_check", {},
-			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.debug_path_reach_check); },
-			 [](settings_bundle& values, setting_value chosen) { values.game.debug_path_reach_check = chosen.as_bool(); },
 			 session_only},
 		}};
 #endif

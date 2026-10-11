@@ -75,6 +75,9 @@
     <ClCompile Include="game\path_candidates.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
+    <ClCompile Include="game\path_planner.cpp">
+      <Filter>helbreath\game\pathfinding</Filter>
+    </ClCompile>
     <ClCompile Include="game\pathfinding.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
@@ -183,6 +186,9 @@
       <Filter>helbreath\game</Filter>
     </ClInclude>
     <ClInclude Include="game\path_candidates.h">
+      <Filter>helbreath\game\pathfinding</Filter>
+    </ClInclude>
+    <ClInclude Include="game\path_planner.h">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClInclude>
     <ClInclude Include="game\pathfinding.h">

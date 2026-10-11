@@ -1513,14 +1513,12 @@ namespace hb::client
 		const int last = static_cast<int>(game::path_candidates.size()) - 1;
 		const int pick = std::clamp(m_context.game.debug_pathfinder, 0, last);
 		path["pathfinder"] = game::path_candidate_name(game::path_candidates[static_cast<std::size_t>(pick)]);
-		path["reach_check"] = m_context.game.debug_path_reach_check;
 		path["regions_ms"] = m_path_regions_ms;             // both region maps built at map load
 		path["region_update_ms"] = m_path_region_update_ms; // the last click's take-in of changed tiles
 		nlohmann::json recent = nlohmann::json::array();
 		for (const path_request_record& record : m_path_history)
 		{
-			recent.push_back({{"candidate", game::path_candidate_name(record.stats.candidate)},
-			                  {"reach_check", record.stats.reach_check},
+			recent.push_back({{"candidate", game::path_candidate_name(record.candidate)},
 			                  {"verdict", game::reach_verdict_name(record.stats.verdict)},
 			                  {"ms", record.stats.milliseconds},
 			                  {"searches", record.stats.searches},

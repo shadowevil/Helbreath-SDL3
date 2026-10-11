@@ -1,6 +1,7 @@
 ## Script hooks groundwork, creature mana and sharper item art
 
 **Fixed**
+- Clicking a spot you cannot reach no longer freezes the game; you walk as close as you can get instead.
 - Summoned creatures appear the moment they are conjured instead of a few seconds later.
 - Creatures that attack the moment they finish a step now show their full swing, and guards make a weapon sound when they strike.
 - Travelers can no longer be branded criminals.

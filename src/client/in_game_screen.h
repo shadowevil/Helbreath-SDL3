@@ -46,6 +46,7 @@
 #include "shared/game/map_file.h"
 #include "shared/game/object_footprint.h" // footprint_offset - the tiles a streamed object blocks (HB-0321)
 #include "shared/game/path_candidates.h" // the Debug tab's pathfinder candidates (HB-0398); gated internally
+#include "shared/game/path_planner.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
 #include "shared/game/ranged_attack.h" // ranged_view_corner_tiles - the shot reach before world_rules arrives
@@ -1696,18 +1697,16 @@ namespace hb::client
 		[[nodiscard]] std::unordered_set<std::uint32_t> teleport_cluster_at(hb::shared::game::tile_coord tile) const;
 		// Drops the move intent of a refused click: nothing new is walked, and a step in flight settles at its tile.
 		void refuse_move(hb::shared::game::tile_coord goal);
-		// HB-0398: the pathfinder pre-check's regions follow the map's walkable shape - built whole when a map loads,
-		// then a tile an object footprint or a teleport changed is taken in locally. Release builds carry no pre-check,
-		// so these do nothing there.
+		// HB-0429: the pathfinder pre-check's regions follow the map's walkable shape - built whole when a map loads,
+		// then a tile an object footprint or a teleport changed is taken in locally.
 		void build_path_regions();
 		void note_path_tile_changed(int x, int y);
 		void note_path_footprint_changed(const map_object& object);
-#ifdef DEF_CLAUDE_TESTING
-		// HB-0398: plans the order with the Debug tab's pathfinder and pre-check, records what it cost, then adopts the
-		// path or refuses the click as the shipped planning does.
-		void plan_move_with_candidates(const hb::shared::game::passability& map, hb::shared::game::tile_coord start);
+		// Plans the order (regions first, then one search), then adopts the path or refuses the click.
+		void plan_move(const hb::shared::game::passability& map, hb::shared::game::tile_coord start);
 		// Takes the tiles changed since the last request into the pre-check's regions (chunk-local; no whole flood).
 		void refresh_path_regions();
+#ifdef DEF_CLAUDE_TESTING
 		// Keeps the request for the readout, hb_get_state's path and the journal's path_planned.
 		void record_path_plan(hb::shared::game::tile_coord start, const hb::shared::game::path_plan& plan);
 #endif
@@ -2100,19 +2099,22 @@ namespace hb::client
 		std::size_t m_path_index = 0;
 		hb::shared::game::tile_coord m_move_goal{};
 		bool m_has_move_goal = false;
+		// HB-0429: click-to-move settles its goal from these regions before any search
+		hb::shared::game::path_planner m_path_planner;
+		hb::shared::game::chunk_regions m_path_open_regions; // the static map's regions: terrain and object footprints
+		hb::shared::game::chunk_regions m_path_safe_regions; // the same with every teleport tile walled
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0398: one click-to-move request as the readout and the bridge report it
 		struct path_request_record
 		{
 			hb::shared::game::tile_coord start;
 			hb::shared::game::tile_coord goal;
+			hb::shared::game::path_candidate candidate = hb::shared::game::path_candidate::astar_hashed;
 			hb::shared::game::path_plan_stats stats;
 			bool refused = false;
 		};
 		static constexpr std::size_t path_history_size = 16; // the requests hb_get_state reports, newest last
-		hb::shared::game::path_planner m_path_planner;
-		hb::shared::game::chunk_regions m_path_open_regions; // the static map's regions: terrain and object footprints
-		hb::shared::game::chunk_regions m_path_safe_regions; // the same with every teleport tile walled
+		hb::shared::game::candidate_searcher m_path_searcher; // the Debug tab's pathfinder row
 		double m_path_regions_ms = 0.0;       // what building both cost at map load
 		double m_path_region_update_ms = 0.0; // what the last refresh with changes to take in cost
 		std::deque<path_request_record> m_path_history;

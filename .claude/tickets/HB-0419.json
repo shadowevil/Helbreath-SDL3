@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T03:37:16Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"self-test spam on terminal, we should only report self test successful (N/M) and fully report any failures.\"\n\nThe terminal shows one line per passing check; it should show a single `self test successful (N/M)` summary, and every failing check in full."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"self-test spam on terminal, we should only report self test successful (N/M) and fully report any failures.\"\n\nThe terminal shows one line per passing check; it should show a single `self test successful (N/M)` summary, and every failing check in full.\n\n2026-10-10: queued by user after HB-0429, HB-0427, HB-0432 (order 0421, 0419, 0420, 0422).\n"
 }

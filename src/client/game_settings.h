@@ -136,8 +136,6 @@ namespace hb::client
 		int debug_item_upscaler = default_debug_item_upscaler;
 		// which search plans click-to-move, an index into path_candidates (HB-0398)
 		int debug_pathfinder = default_debug_pathfinder;
-		// the reachability pre-check ahead of that search (HB-0398); off is the shipped behaviour
-		bool debug_path_reach_check = false;
 #endif
 
 		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.

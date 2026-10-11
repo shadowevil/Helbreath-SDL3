@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T03:37:15Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Only show necessary information, verbosity should be moved to the log file as needed. Warnings and errors should always be displayed in both.\"\n\nTerminal = necessary information only; verbose lines go to the log file only; warnings and errors always go to both."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Only show necessary information, verbosity should be moved to the log file as needed. Warnings and errors should always be displayed in both.\"\n\nTerminal = necessary information only; verbose lines go to the log file only; warnings and errors always go to both.\n\n2026-10-10: queued by user after HB-0429, HB-0427, HB-0432 (order 0421, 0419, 0420, 0422).\n"
 }

@@ -279,10 +279,9 @@ namespace hb::client
 		if (!m_path_history.empty())
 		{
 			const path_request_record& last = m_path_history.back();
-			path_line = std::format("path {:.2f} ms  nodes {}  scan {}  {}{}  {}", last.stats.milliseconds,
+			path_line = std::format("path {:.2f} ms  nodes {}  scan {}  {}  {}", last.stats.milliseconds,
 			                        last.stats.expanded_nodes, last.stats.scanned_tiles,
-			                        game::path_candidate_name(last.stats.candidate),
-			                        last.stats.reach_check ? "+reach" : "",
+			                        game::path_candidate_name(last.candidate),
 			                        game::reach_verdict_name(last.stats.verdict));
 		}
 		body.draw_text_shadowed(target, path_line, readout_x, perf_readout_y + readout_line_height * 3,

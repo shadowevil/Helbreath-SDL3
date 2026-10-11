@@ -1,0 +1,21 @@
+{
+  "id": "HB-0444",
+  "summary": "Clicking an unreachable tile freezes the game (up to 2 s)",
+  "status": "wont_do",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T02:44:35Z",
+  "updated": "2026-10-11T02:44:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0398",
+      "HB-0429"
+    ]
+  },
+  "body": "User report 2026-10-10: clicking an unreachable tile freezes the game; each click adds a freeze, up to ~2 s max. Likely the client pathfinder exhausting its search budget on the main thread per click (cf. HB-0398 pathfinder work). Done when: clicking unreachable tiles (single and repeated) causes no visible hitch in Debug and Release, measured per performance_measurement.md.\n\nDuplicate of HB-0429.\n"
+}

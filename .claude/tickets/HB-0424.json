@@ -1,6 +1,6 @@
 {
   "id": "HB-0424",
-  "summary": "Critical strikes show their damage number above the head",
+  "summary": "Critical strike count shown on the combat mode button",
   "status": "open",
   "severity": "medium",
   "owner_area": "client",
@@ -12,11 +12,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T03:42:16Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Critical Strikes now need to have a numerical value shown using the same bold font as the spell name above the players head, but shown in white with the same black backdrop as the spell name.\"\n\nCheck whether the damage event already carries the critical flag and amount; if not, the packet change is agreed with server first."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Critical Strikes now need to have a numerical value shown using the same bold font as the spell name above the players head, but shown in white with the same black backdrop as the spell name.\"\n\nCheck whether the damage event already carries the critical flag and amount; if not, the packet change is agreed with server first.\n\nUser correction 2026-10-10: NOT above the player's head. The indicator goes ON the combat mode switch button in the action bar, large enough to see plainly.\n\nUser rule 2026-10-10: critical strikes = 1 per 10 levels, so the maximum held is max level / 10 (integer). The button shows the current count. Check how the server currently grants/stores crits; any change to the count rule is server-side, and the count must reach the client (packet agreed first if not already sent).\n\nUser clarification 2026-10-10: a player holds at most floor(current level / 10) critical strikes (level 35 -> 3); max level / 10 is only the game-wide ceiling that results.\n"
 }
