@@ -469,6 +469,7 @@ namespace hb::client
 		{
 			// under the casters, so each one stamped below is never darkened by a pool it stands in
 			draw_airborne_shadow_pools(target);
+			draw_pet_shadow_pools(target);
 		}
 		for (const draw_item& item : m_draw_items)
 		{

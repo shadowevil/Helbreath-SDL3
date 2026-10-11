@@ -1540,6 +1540,7 @@ namespace hb::shared::net
 	{
 		player = 0,
 		creature = 1,
+		pet = 2, // a pendant's pet (HB-0436): pet_id/pet_tier set, summoner_id = its owner, drawn on the owner's tile
 	};
 
 
@@ -1571,6 +1572,8 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t entity_protection_player_proof = 0x02; // never damaged by a player; creatures may
 	// entity_appeared.summon_flags bits (HB-0401): the creature is a summon (its owner, if online, in summoner_id).
 	inline constexpr std::uint8_t entity_summon_summoned = 0x01;
+	// entity_appeared.pet_id for every entity that is not a pet.
+	inline constexpr std::uint8_t no_pet_id = 0xFF;
 
 	// A nearby OTHER entity entering the interest area; `look` is meaningful only for players and `display_id`
 	// only for creatures.
@@ -1610,6 +1613,9 @@ namespace hb::shared::net
 		// CURRENT player object id (0 when not a summon or the owner is offline). Re-sent on the owner's login/logout.
 		std::uint8_t summon_flags = 0;
 		std::uint32_t summoner_id = 0;
+		// APPENDED after summoner_id (HB-0436): the pets_registry pet id (no_pet_id = not a pet) and its tier (0-4).
+		std::uint8_t pet_id = no_pet_id;
+		std::uint8_t pet_tier = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);

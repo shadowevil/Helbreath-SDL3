@@ -25,6 +25,7 @@ namespace hb::server
 		// Dead where it fell until a revive or a disconnect; the pose goes to dying for later observers.
 		session.dead = true;
 		sync_tile(session); // a corpse holds no tile
+		session.pet_stale = true; // the pet goes with the death and returns with the revive
 		session.current_hp = 0;
 		session.teleport_pending = false; // a pending teleport is void once dead
 		session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
@@ -148,6 +149,7 @@ namespace hb::server
 		session.resurrect_offer_expires_seconds = 0.0;
 		session.resurrect_offer_caster_name.clear();
 
+		session.pet_stale = true; // alive again: the worn pendant's pet comes back
 		broadcast_entity_hp(session); // perform_warp does not touch hp
 		// Alive again, to every observer: the warp only re-streams those at the destination.
 		broadcast_status(session);

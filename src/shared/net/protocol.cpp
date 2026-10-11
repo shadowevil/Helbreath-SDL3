@@ -2525,6 +2525,8 @@ namespace hb::shared::net
 		}
 		writer.write_u8(summon_flags); // appended last (HB-0401): its summoner
 		writer.write_u32(summoner_id);
+		writer.write_u8(pet_id); // appended (HB-0436): the pet identity
+		writer.write_u8(pet_tier);
 		return writer.take();
 	}
 
@@ -2554,6 +2556,8 @@ namespace hb::shared::net
 			}
 			value.summon_flags = reader.read_u8();
 			value.summoner_id = reader.read_u32();
+			value.pet_id = reader.read_u8();
+			value.pet_tier = reader.read_u8();
 		});
 	}
 

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0427",
+  "summary": "Safe mode: Ctrl still attacks neutral creatures, never friendly ones",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "game",
+    "bug"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When in safe mode holding CTRL should still allow the user to attack neutral creatures, just not friendly creatures.\" Check whether the server also gates safe-mode attacks."
+}

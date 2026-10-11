@@ -63,6 +63,7 @@ namespace hb::server
 	                                 unequip_cause cause)
 	{
 		item.location = location_inventory;
+		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
 		on_item_unequipped(session, item, cause);
 	}
 
@@ -238,6 +239,7 @@ namespace hb::server
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
+		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
 	}
 
 	void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)

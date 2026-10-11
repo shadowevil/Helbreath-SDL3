@@ -1,0 +1,25 @@
+{
+  "id": "HB-0433",
+  "summary": "Berserked creatures and players get a 'Berserked' subtitle",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "game",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0418",
+      "HB-0406"
+    ]
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When a creature or player is berserked, they should get a subtitle that says 'Berserked' - this should also flow into the modifier subtitle for berserk.\" Applies to the Berserk spell status and the Berserk creature modifier (whose subtitle is 'Berserk' today)."
+}

@@ -57,29 +57,6 @@ namespace hb::client
 		return amplitude * wave;
 	}
 
-	template <typename draw_at_x>
-	void in_game_screen::draw_body_in_bands(renderer& target, const band_sway& shape, int foot_x, int foot_y,
-	                                        double body_height, double time, double phase, const draw_at_x& draw)
-	{
-		const int band_count =
-			std::max(1, static_cast<int>(std::ceil(body_height / static_cast<double>(body_ripple_band_pixels))));
-		const double art_top = static_cast<double>(foot_y) - body_height;
-		for (int band = 0; band < band_count; ++band)
-		{
-			const int band_bottom = foot_y - band * body_ripple_band_pixels;
-			const int band_top = band_bottom - body_ripple_band_pixels;
-			const int clip_top = band == band_count - 1 ? band_top - body_ripple_clip_reach : band_top;
-			const int clip_bottom = band == 0 ? band_bottom + body_ripple_clip_reach : band_bottom;
-			const double band_center = (band_top + band_bottom) / 2.0;
-			const int offset = static_cast<int>(
-				std::lround(band_sway_offset(shape, band_center - art_top, body_height, time, phase)));
-			target.push_clip(rect{foot_x - body_ripple_clip_reach, clip_top, 2 * body_ripple_clip_reach,
-			                      clip_bottom - clip_top});
-			draw(foot_x + offset);
-			target.pop_clip();
-		}
-	}
-
 	std::uint32_t in_game_screen::pack_tile(int x, int y)
 	{
 		return (static_cast<std::uint32_t>(x) << tile_key_y_bits) | (static_cast<std::uint32_t>(y) & tile_key_y_mask);
@@ -198,7 +175,7 @@ namespace hb::client
 		constexpr int streak_draw_tie = air_draw_tie; // a streak draws after the object/entity on its tile
 		std::vector<draw_item>& items = m_draw_items;
 		items.clear(); // keeps the capacity: the steady state allocates nothing
-		items.reserve(m_map_objects.size() + m_remote_entities.size() + 1);
+		items.reserve(m_map_objects.size() + m_remote_entities.size() + 1 + 2 * m_pets.size());
 
 		for (const auto& entry : m_map_objects)
 		{
@@ -249,6 +226,8 @@ namespace hb::client
 		items.push_back({m_player_dead ? corpse_draw_band : live_draw_band, m_player.tile_y(),
 		                 m_player.tile_x(), 1, nullptr, &m_player});
 		resolve_status_body(items.back(), m_player_status_fade, m_player_status_veil_fade);
+		// pets float beside their owners: two parts each, either side of the owner on its tile (HB-0437)
+		push_pet_draws(extra_seconds, items);
 		// Status auras get their own renderable and tie: ground under the feet, overhead in the air.
 		m_status_auras.clear();
 		m_status_statics.clear();
@@ -471,6 +450,10 @@ namespace hb::client
 			else if (item.puff_index >= 0)
 			{
 				draw_status_puff(target, item, extra_seconds);
+			}
+			else if (item.pet_index >= 0)
+			{
+				draw_pet_part(target, item);
 			}
 			else if (item.effect_index >= 0)
 			{

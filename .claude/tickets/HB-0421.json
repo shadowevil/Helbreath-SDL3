@@ -1,0 +1,21 @@
+{
+  "id": "HB-0421",
+  "summary": "Login/world servers: terminal shows only what is needed, detail goes to the log file",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Only show necessary information, verbosity should be moved to the log file as needed. Warnings and errors should always be displayed in both.\"\n\nTerminal = necessary information only; verbose lines go to the log file only; warnings and errors always go to both."
+}

@@ -461,6 +461,10 @@ namespace hb::server
 					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
 					save_player(*client);    // persist the final position before the session is gone
 					announce_leave(*client); // tell nearby clients this entity is gone
+					if (client->pet.object_id != 0)
+					{
+						despawn_pet(*client); // the pet logs out with its owner
+					}
 					unload_inventory(*client); // after the save, which reads the bag
 				}
 				const bool was_entered = client->entered;
@@ -653,6 +657,7 @@ namespace hb::server
 		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
 		announce_enter(session); // exchange appearances with everyone already in range
 		send_entry_snapshot(session);
+		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;
 	}

@@ -470,6 +470,15 @@ namespace hb::server
 
 		// One game-port connection: a client that has connected and may or may not have claimed
 		// its ticket yet. Once entered, the spawned player entity lives here.
+		// A player's pet out on the map (HB-0436): summoned by a worn pendant, drawn on its owner's tile. Not an npc:
+		// it holds no tile, has no AI and is never a target. object_id 0 = no pet out.
+		struct pet_out
+		{
+			std::uint32_t object_id = 0;
+			std::uint8_t pet_id = hb::shared::net::no_pet_id;
+			std::uint8_t tier = 0;
+		};
+
 		struct client_session
 		{
 			hb::shared::net::connection conn;
@@ -630,6 +639,11 @@ namespace hb::server
 			// TIMED states currently on this player. Server-only and NEVER persisted: cleared on logout,
 			// matching the original. See active_status.h for why this is not on the shared entity.
 			std::vector<active_status> statuses;
+
+			// The pendant pet (HB-0436), never persisted. pet_stale asks settle_pets to reconcile it with what is
+			// worn and whether the owner lives; set by equip, the unequip funnel, entry, death and revive.
+			pet_out pet;
+			bool pet_stale = false;
 
 			// A pending resurrection offer (spells.md 4.50 item 8) on the DEAD player: 1999's shape plus an expiry
 			// and a caster. A newer offer replaces it, so no cast locks a corpse; a reply with no offer is dropped.
@@ -1212,6 +1226,23 @@ namespace hb::server
 		bool stream_to(client_session& observer, std::uint32_t subject_id, std::int64_t subject_map_id,
 		               const hb::shared::game::entity& subject, const std::string& subject_name,
 		               hb::shared::net::entity_kind kind, int attack_delay_ms = 0);
+		// stream_to's body, for the subject alone; stream_to adds a player subject's pet.
+		bool stream_entity_to(client_session& observer, std::uint32_t subject_id, std::int64_t subject_map_id,
+		                      const hb::shared::game::entity& subject, const std::string& subject_name,
+		                      hb::shared::net::entity_kind kind, int attack_delay_ms);
+		// PETS (HB-0436). A pet is seen exactly when its owner is: shown with the owner, hidden with it.
+		// The pet the session should have out: its worn pendant's summon_pet row, none while dead or not entered.
+		[[nodiscard]] pet_out wanted_pet(const client_session& owner) const;
+		// Reconciles every pet_stale session's pet; on the 2 ms poll, so an equip shows its pet without a tick wait.
+		void settle_pets();
+		void spawn_pet(client_session& owner, const pet_out& wanted);
+		void despawn_pet(client_session& owner);
+		// The observer is shown the owner's pet (entity_appeared, kind pet) and now knows it.
+		void show_pet(client_session& observer, const client_session& owner);
+		// The observer, if it knows this pet, is told it vanished.
+		static void hide_pet(client_session& observer, std::uint32_t pet_object_id);
+		// After the observer's view of a player changed: its pet follows (shown if the player is known, else hidden).
+		void reconcile_pet_view(client_session& observer, std::uint32_t owner_id);
 		// A creature's status changed (its death, for a dismissed summon): everyone who knows it is told.
 		void broadcast_status(const npc& subject);
 
@@ -3179,6 +3210,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_peace_rules(hb::shared::db::database& world, map_service& maps);
 		// A summon's entity_appeared names its owner's object id, a wild creature none; the two fields round-trip.
 		[[nodiscard]] static bool self_test_summon_owner_stream(hb::shared::db::database& world, map_service& maps);
+		// HB-0436: a worn summon_pet pendant shows its pet to the owner and its observers on the owner's tile; it
+		// vanishes on unequip and death, returns on revive, is never a target, and its two wire bytes round-trip.
+		[[nodiscard]] static bool self_test_pets(hb::shared::db::database& world, map_service& maps);
 		// HB-0412: the owner's leaving lays every summon of theirs down dead with the kill's look and none of its pay
 		// (no experience, no drop), releases their count, and the reaping despawns each as summon_owner_left.
 		[[nodiscard]] static bool self_test_summon_logout(hb::shared::db::database& world, map_service& maps);
@@ -3871,6 +3905,10 @@ namespace hb::server
 
 		// --- durable id allocators (each has its own non-overlapping range; see the base constants above) ---
 		std::uint32_t m_next_object_id = 1; // 0 = no object (players count up from 1)
+		// The pets a summon_pet row may name (data/pets_registry.json ids 0-5) and its tiers (0-4).
+		static constexpr int pet_id_count = 6;
+		static constexpr int pet_tier_count = 5;
+		std::size_t m_pets_out = 0;         // pets on the map (HB-0436): 0 skips every pet test in the streaming path
 		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)

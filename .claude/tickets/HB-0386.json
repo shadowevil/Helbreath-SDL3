@@ -1,14 +1,14 @@
 {
   "id": "HB-0386",
   "summary": "No hit sound plays when an arrow lands",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-07T10:56:57Z",
-  "updated": "2026-10-07T10:56:57Z",
+  "updated": "2026-10-11T02:38:53Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0375"
     ]
   },
-  "body": "User report, 2026-10-07: no hit sound plays when an arrow lands.\n\n`show_arrow_hit` (`src/client/in_game_screen_interaction.cpp` about 932) calls `play_impact_sounds(weapon_class::bow, ...)`, which plays `sound_bindings::weapon_hit(bow)` from `character_sounds.json` `hit_by_weapon` / `hit_default`. So the call exists but nothing is heard. Dispatched to the client agent to diagnose (binding, recoil/pending-sound path, positional falloff at range, or the late-landing path).\n"
+  "body": "User report, 2026-10-07: no hit sound plays when an arrow lands.\n\n`show_arrow_hit` (`src/client/in_game_screen_interaction.cpp` about 932) calls `play_impact_sounds(weapon_class::bow, ...)`, which plays `sound_bindings::weapon_hit(bow)` from `character_sounds.json` `hit_by_weapon` / `hit_default`. So the call exists but nothing is heard. Dispatched to the client agent to diagnose (binding, recoil/pending-sound path, positional falloff at range, or the late-landing path).\n\n2026-10-10: user confirmed fixed in game - done.\n"
 }

@@ -1,0 +1,21 @@
+{
+  "id": "HB-0422",
+  "summary": "Login/world servers: repeated tasks print a header, content and footer",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"If doing a repeated task, a header, content and footer setup is preferred\". Example (map service):\n\n```\nMap service (N maps loaded, M maps disabled)\nLoading map <map name>... Success/fail\n...\nMap service (N maps successful, M maps failed)\n```\nApply the same shape to every repeated boot task. Pairs with the terminal-verbosity ticket."
+}

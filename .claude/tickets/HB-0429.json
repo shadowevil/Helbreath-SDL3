@@ -1,0 +1,21 @@
+{
+  "id": "HB-0429",
+  "summary": "Clicking an unreachable spot repeatedly causes extreme lag (pathing)",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "performance",
+    "bug"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Clicking in an area multiple times that a path is not able to be found causes extreme lag, so pathing needs to be severely optimized.\" \"This also happens when clicking behind a teleport tile that normally cannot be\" reached. Measure first (hb_path_bench), both Debug and Release."
+}

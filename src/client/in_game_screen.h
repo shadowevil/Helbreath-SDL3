@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "ambient_director.h"
 #include "camera.h"
@@ -21,6 +21,7 @@
 #include "map_environment.h"
 #include "minimap.h"
 #include "npc_dialogue_bar.h"
+#include "pet.h" // a pendant's pet and its art (HB-0437)
 #include "portrait.h"
 #include "puff_trail.h" // the staggered fading puffs a status display leaves behind (HB-0409)
 #include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
@@ -51,9 +52,12 @@
 #include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/game/shop.h"         // shop_rates - the pushed prices the shop window and buy clamp use
 #include "shared/util/claude_testing.h"
+#include "shared/util/rng.h" // the pets' sparks (HB-0437)
 
+#include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -723,6 +727,54 @@ namespace hb::client
 		// Below this opacity a pool is invisible on any ground, so it is not drawn at all.
 		static constexpr double airborne_shadow_min_opacity = 0.04;
 
+		// PETS (HB-0437): the 1999 draw offsets from the owner's anchor (re-tune here), the west-facing shift for
+		// facings N, NE, W, NW (1999 directions 1, 2, 7, 8), and a gentle float.
+		static constexpr double pet_offset_x = 20.0;
+		static constexpr double pet_offset_y = -20.0;
+		static constexpr double pet_offset_west_x = -30.0;
+		static constexpr double pet_bob_pixels = 1.5;
+		static constexpr double pet_bob_speed = 2.2; // radians per second
+		// The ring centres on the angel's frame: its middle across, 55% of the way down.
+		static constexpr double pet_ring_centre_down = 0.55;
+		static constexpr std::string_view pet_ring_back_effect = "pet_ring_back";
+		static constexpr std::string_view pet_ring_front_effect = "pet_ring_front";
+		static constexpr double pet_orb_trail_alpha = 0.35; // the k-th trail frame draws at this / k
+		// The orb's path for its sparks: the ring's ellipse in world px, tilted either way per ring.
+		static constexpr double pet_orb_radius_x = 14.0; // the 12-frame ring is ~28 x 20 px
+		static constexpr double pet_orb_radius_y = 5.5;
+		static constexpr double pet_orb_tilt = 0.35; // radians
+		// The glow's breathing on top of its tier strength.
+		static constexpr double pet_glow_pulse = 0.08;
+		static constexpr double pet_glow_pulse_speed = 3.0; // radians per second
+		// Sparks: body sparks rise in the pet's colour, orb sparks fall gold. Speeds in world px per second.
+		static constexpr double pet_body_spark_spread = 15.0;
+		static constexpr double pet_body_spark_drift = 4.0;
+		static constexpr double pet_body_spark_rise_min = 12.0;
+		static constexpr double pet_body_spark_rise_max = 22.0;
+		static constexpr double pet_body_spark_life = 1.2;
+		static constexpr double pet_body_spark_brightness = 1.0;
+		static constexpr double pet_orb_spark_drift = 5.0;
+		static constexpr double pet_orb_spark_fall_min = 6.0;
+		static constexpr double pet_orb_spark_fall_max = 14.0;
+		static constexpr double pet_orb_spark_life = 0.7;
+		static constexpr double pet_orb_spark_brightness = 0.75; // the orbs' glints sit under the body's
+		static constexpr double pet_spark_whiten = 0.6; // share of the way from the pet's colour to white: a warm glint
+		static constexpr std::string_view pet_sparkle_effect = "pet_sparkle"; // a twinkle: grow, flare, shrink
+		static constexpr std::uint64_t pet_spark_seed = 0x706574ull; // "pet": sparks need no fresh seed per run
+		// The ground light under a lit tier, before the lifted-pool share and reach.
+		static constexpr double pet_pool_radius = 11.0; // subtle: a faint tint under the angel (user, 2026-10-10)
+		static constexpr double pet_pool_intensity = 0.16;
+		static constexpr double pet_pool_intensity_per_size = 0.04;
+		// HB-0438: the summon flash is effect data (effects.json `flash`); only its growth per tier is the pet's own.
+		static constexpr std::string_view pet_summon_flash_effect = "pet_summon_flash";
+		static constexpr double pet_flash_radius_per_tier = 5.0;
+		// Both parts sort on the owner's tile at the entity tie; the layer order puts them either side of the owner.
+		static constexpr int entity_draw_tie = 1;
+		static constexpr int pet_back_layer_order = -1;
+		static constexpr int pet_front_layer_order = 1;
+		// Turns of the ring added before stepping a trail back, so its frame index never goes negative.
+		static constexpr std::int64_t pet_trail_wrap_turns = 4;
+
 		// The ground light is two tiers (user, 2026-07-29): a bounded bright BEAM inside a wide soft FIELD.
 		// The shares are independent multipliers on the ground intensity, free to sum past 1.
 		static constexpr double pool_beam_fraction = 0.43; // the beam's radius as a fraction of the authored field's
@@ -1132,6 +1184,9 @@ namespace hb::client
 			int aura_index = -1;
 			// >= 0: one status puff (HB-0409), as an index into m_puffs; it outlives the host, so it sorts by its own tile.
 			int puff_index = -1;
+			// >= 0: one pet part (HB-0437), as an index into m_pet_draws; pet_front picks the angel + front ring.
+			int pet_index = -1;
+			bool pet_front = false;
 			// Co-located spell layers keep their authored order; sort stability alone cannot guarantee it.
 			int layer_order = 0;
 			// The player's resolved worn gear, as an index into m_worn_pool (-1 = none), for three passes.
@@ -1267,6 +1322,57 @@ namespace hb::client
 		                       const puff_trail_spec& spec, double extra_seconds);
 		// One live puff at its depth slot: the art scaled to its size, faded by its own age.
 		void draw_status_puff(renderer& target, const draw_item& item, double extra_seconds);
+
+		// --- pets (HB-0437, HB-0438): in_game_screen_pets.cpp ---
+		// One pet resolved for this frame, in world px; draw_item::pet_index points in here.
+		struct pet_draw
+		{
+			pet* subject = nullptr;
+			sprite* sheet = nullptr;          // the current action's sheet
+			std::size_t frame = 0;            // its frame for the pet's facing and step
+			const pet_entry* entry = nullptr;
+			world_point anchor{};             // where the angel's frame pivots are added
+			world_point ground{};             // the owner's foot row under the angel
+			world_point ring_centre{};
+			double lift = 0.0;                // ground row to the angel's middle
+			double half_width = 0.0;          // the angel's half frame width
+			double art_bottom = 0.0;          // world y of the angel frame's lowest row (the ripple's foot)
+			double art_height = 0.0;
+			// The OWNER's veil (invisibility), so the pet fades, ripples and loses its shadow exactly as its owner does.
+			std::uint8_t veil_alpha = opaque_body_alpha;
+			status_ripple ripple;
+			bool casts_shadow = true;
+			std::uint32_t ripple_id = 0;      // the owner's id: the pet ripples in step with its owner
+		};
+		// entity_appeared with kind pet: create the pet, or restate a known one (a new tier re-flashes).
+		void on_pet_appeared(const hb::shared::net::entity_appeared& appeared);
+		// The pet's owner if it is on screen: the local player or a streamed remote.
+		[[nodiscard]] const hb::shared::game::entity* pet_owner(const pet& subject) const;
+		// What the pet plays for its owner's current action.
+		[[nodiscard]] static pet_action pet_action_for(const hb::shared::game::entity& owner);
+		// Follow, animate, and shed this step's sparks.
+		void update_pets(double step_seconds);
+		void shed_pet_sparks(pet& subject, const pet_draw& placed, double step_seconds);
+		// Resolve every pet for the frame and push its two parts: the back ring before its owner, the rest after.
+		void push_pet_draws(double extra_seconds, std::vector<draw_item>& items);
+		[[nodiscard]] bool place_pet(pet& subject, double extra_seconds, pet_draw& out);
+		void draw_pet_part(renderer& target, const draw_item& item);
+		// One part (back ring, or angel + glow + front ring) shifted `shift_x` view px, at `alpha` (0..1).
+		void draw_pet_layers(renderer& target, const pet_draw& placed, bool front, int shift_x, double alpha);
+		void draw_pet_rings(renderer& target, const pet_draw& placed, bool front_half, int shift_x, double alpha);
+		void draw_pet_sparks(renderer& target, const pet& subject, double alpha);
+		void draw_pet_flash(renderer& target, const pet_draw& placed, double alpha);
+		// The pet's veil from its owner's (status_body_alpha_of / the veil's ripple), resolved into `out`.
+		void resolve_pet_veil(const pet& subject, pet_draw& out) const;
+		// The summon flash's record (effects.json), or its built-in defaults when the record is missing.
+		[[nodiscard]] const flash_spec& pet_flash() const;
+		// The flash's area bloom over the composited world (the over-expose pass), capped by daylight.
+		void draw_pet_flash_blooms(renderer& target);
+		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
+		[[nodiscard]] double pet_flash_level(double flash_elapsed) const;
+		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
+		void gather_pet_lights(double extra_seconds);
+		void draw_pet_shadow_pools(renderer& target);
 		// One effect layer's per-pixel lights (effect_player or spell_player): each lit sprite's lightmap at `tier`,
 		// depth-compared on the sprite's own row. The spill tier then draws the sprite additively over its lightmap
 		// so night cannot dim it; the core tier is the lightmap alone.
@@ -2423,6 +2529,13 @@ namespace hb::client
 		// This frame's static electricity (push_status_auras gathers it, draw_status_statics draws it). Rebuilt
 		// with m_draw_items and never read across frames, for the same reason m_status_auras is not.
 		std::vector<status_static_draw> m_status_statics;
+
+		// The pets (HB-0437), keyed by their object id; kept apart from m_remote_entities so nothing picks one.
+		std::unordered_map<std::uint32_t, pet> m_pets;
+		pet_art m_pet_art;
+		const flash_spec* m_pet_flash = nullptr; // resolved on the first pet, since the lookup allocates
+		std::vector<pet_draw> m_pet_draws; // this frame's, rebuilt with m_draw_items
+		hb::shared::util::rng m_pet_rng{pet_spark_seed};
 		// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
 		static_electricity m_static_electricity;
 		// The static along critical strikes' paths (HB-0365): its tuning, the strikes in flight and its own drawer.
@@ -2953,4 +3066,27 @@ namespace hb::client
 		int m_status_icon_hover = -1;
 	};
 
+	// Templated, so it lives where every caller can instantiate it: the bodies (world draw) and the pets.
+	template <typename draw_at_x>
+	void in_game_screen::draw_body_in_bands(renderer& target, const band_sway& shape, int foot_x, int foot_y,
+	                                        double body_height, double time, double phase, const draw_at_x& draw)
+	{
+		const int band_count =
+			std::max(1, static_cast<int>(std::ceil(body_height / static_cast<double>(body_ripple_band_pixels))));
+		const double art_top = static_cast<double>(foot_y) - body_height;
+		for (int band = 0; band < band_count; ++band)
+		{
+			const int band_bottom = foot_y - band * body_ripple_band_pixels;
+			const int band_top = band_bottom - body_ripple_band_pixels;
+			const int clip_top = band == band_count - 1 ? band_top - body_ripple_clip_reach : band_top;
+			const int clip_bottom = band == 0 ? band_bottom + body_ripple_clip_reach : band_bottom;
+			const double band_center = (band_top + band_bottom) / 2.0;
+			const int offset = static_cast<int>(
+				std::lround(band_sway_offset(shape, band_center - art_top, body_height, time, phase)));
+			target.push_clip(rect{foot_x - body_ripple_clip_reach, clip_top, 2 * body_ripple_clip_reach,
+			                      clip_bottom - clip_top});
+			draw(foot_x + offset);
+			target.pop_clip();
+		}
+	}
 } // namespace hb::client

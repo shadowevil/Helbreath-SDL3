@@ -1,14 +1,14 @@
 {
   "id": "HB-0393",
   "summary": "Random spawns tether to their target by chase_distance instead of leashing to their spawn tile",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-07T14:20:35Z",
-  "updated": "2026-10-07T14:24:20Z",
+  "updated": "2026-10-11T02:04:54Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
       "HB-0391"
     ]
   },
-  "body": "\n\n## Server side (server agent, 2026-10-07)\n\n- **The tether.** A random spawn's `chase_distance` now limits how far its target may be from the creature, in\n  Chebyshev tiles (`leash_measure::target` in `leash_of` / `judge_leash`). The creature itself may follow\n  anywhere. -1 never drops.\n- **The drop.** Past the tether it drops the target with no leash pull. Because it is never pulled, it never ignores\n  targets while returning and never evades, and it may take a target again at once.\n- **Wandering.** It wanders around wherever it stands (`plan_wander_path`). The spawn tile is left as the roll\n  marked it and is ignored (user, 2026-10-07). A random spawn with wander 0 never walks back to a post.\n- **Fixed spawns:** unchanged.\n- **Self-test:** `world_runtime::self_test_random_tether`.\n"
+  "body": "\n\n## Server side (server agent, 2026-10-07)\n\n- **The tether.** A random spawn's `chase_distance` now limits how far its target may be from the creature, in\n  Chebyshev tiles (`leash_measure::target` in `leash_of` / `judge_leash`). The creature itself may follow\n  anywhere. -1 never drops.\n- **The drop.** Past the tether it drops the target with no leash pull. Because it is never pulled, it never ignores\n  targets while returning and never evades, and it may take a target again at once.\n- **Wandering.** It wanders around wherever it stands (`plan_wander_path`). The spawn tile is left as the roll\n  marked it and is ignored (user, 2026-10-07). A random spawn with wander 0 never walks back to a post.\n- **Fixed spawns:** unchanged.\n- **Self-test:** `world_runtime::self_test_random_tether`.\n\n## Status review (2026-10-10)\n\nShipped on dev-11: random spawns tether by chase_distance; self-test self_test_random_tether (dev-changelog, bdda004).\n"
 }

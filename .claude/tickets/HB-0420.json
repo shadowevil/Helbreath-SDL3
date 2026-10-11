@@ -1,0 +1,21 @@
+{
+  "id": "HB-0420",
+  "summary": "Loginserver: database connection output is duplicated on the terminal",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"database connection output on the terminal is duplicated, we have a schema report, then a connection report with a schema. Choose one or split the connection report with the schema.\""
+}

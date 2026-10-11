@@ -1,0 +1,21 @@
+{
+  "id": "HB-0428",
+  "summary": "Chat bubbles jerk into place while running instead of moving smoothly",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Chat bubbles jerk into place instead of smooth movement when running.\" They should follow the speaker's drawn (interpolated) position."
+}

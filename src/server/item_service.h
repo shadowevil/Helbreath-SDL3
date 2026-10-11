@@ -94,6 +94,8 @@ namespace hb::server
 		// The item's first slot whose row fires on `trigger` and does something; nullptr when none does.
 		[[nodiscard]] const effect_definition* effect_fired_on(const item_definition& item,
 		                                                       hb::shared::game::effect_trigger trigger) const;
+		// A row whose value_max is below value_min (a fault, read as the fixed value_min); summon_pet is exempt.
+		[[nodiscard]] static bool value_band_inverted(const effect_definition& effect);
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).

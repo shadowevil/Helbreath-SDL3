@@ -1,18 +1,18 @@
 {
   "id": "HB-0414",
   "summary": "Group database columns by purpose (stats, derived pools, appearance, ...)",
-  "status": "in_progress",
+  "status": "open",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-08T16:31:54Z",
-  "updated": "2026-10-08T16:31:54Z",
+  "updated": "2026-10-11T02:04:55Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-08: \"Can you also send the SQL agent out to organize columns properly? Example hb_player.characters\n* All modifiable stats should be grouped together\n* All derived stats such as hp, mp, sp and experience should be grouped\n* visualizations should be grouped\nGeneral grouping like that\"\n(The user's screenshot of hb_player.characters shows identity, appearance, stats, pools, experience, spirit/agility and unspent points interleaved.)\nPhase 1: proposal per table (all schemas) + whether Schemata can reorder live columns; user approves before any change.\n"
+  "body": "User request 2026-10-08: \"Can you also send the SQL agent out to organize columns properly? Example hb_player.characters\n* All modifiable stats should be grouped together\n* All derived stats such as hp, mp, sp and experience should be grouped\n* visualizations should be grouped\nGeneral grouping like that\"\n(The user's screenshot of hb_player.characters shows identity, appearance, stats, pools, experience, spirit/agility and unspent points interleaved.)\nPhase 1: proposal per table (all schemas) + whether Schemata can reorder live columns; user approves before any change.\n\n## Status review (2026-10-10)\n\nNo shipped evidence; the per-table phase-1 proposal and Schemata live-reorder question are open. Idle -> open.\n"
 }

@@ -731,6 +731,8 @@ namespace hb::server
 
 			// Stops on the 2 ms poll too: a late stop is a visible extra stride (1999's DEF_OBJECTSTOP).
 			settle_stopped_players(now);
+			// Pets follow equip, death and revive on the same poll, so a pendant shows its pet at once.
+			settle_pets();
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);

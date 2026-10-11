@@ -379,6 +379,12 @@
     <ClCompile Include="in_game_screen_overlays.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="in_game_screen_pets.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="pet.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
     <ClCompile Include="in_game_screen_shop.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
@@ -697,6 +703,9 @@
     <ClInclude Include="effect_player.h">
       <Filter>helbreath\spells</Filter>
     </ClInclude>
+    <ClInclude Include="flash_spec.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
     <ClInclude Include="spell_player.h">
       <Filter>helbreath\spells</Filter>
     </ClInclude>
@@ -795,6 +804,9 @@
     </ClInclude>
     <ClInclude Include="entity_hitmask.h">
       <Filter>helbreath\entities\hitmasks</Filter>
+    </ClInclude>
+    <ClInclude Include="pet.h">
+      <Filter>helbreath\entities</Filter>
     </ClInclude>
     <ClInclude Include="creature_renderer.h">
       <Filter>helbreath\entities\renderers</Filter>

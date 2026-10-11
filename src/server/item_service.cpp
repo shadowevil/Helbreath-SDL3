@@ -78,7 +78,7 @@ namespace hb::server
 			eff.value_min = static_cast<int>(item_effects_columns.integer(row, "value_min"));
 			eff.value_max = static_cast<int>(item_effects_columns.integer(row, "value_max"));
 			eff.cooldown_ms = static_cast<int>(item_effects_columns.integer(row, "cooldown_ms"));
-			if (eff.value_max < eff.value_min)
+			if (value_band_inverted(eff))
 			{
 				m_report.fault("items: effect '{}' (id {}) has value_max {} below value_min {} - read as the fixed {}",
 				               eff.effect_name, eff.id, eff.value_max, eff.value_min, eff.value_min);
@@ -157,6 +157,13 @@ namespace hb::server
 		          "unresolved effect reference(s)",
 		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size());
 		return true;
+	}
+
+	bool item_service::value_band_inverted(const effect_definition& effect)
+	{
+		// summon_pet's two values are a pet id and a tier, not a band (ck_item_effects_value_range_or_pet).
+		return effect.kind != static_cast<int>(hb::shared::game::item_effect::summon_pet) &&
+		       effect.value_max < effect.value_min;
 	}
 
 	const effect_definition* item_service::effect_fired_on(const item_definition& item,

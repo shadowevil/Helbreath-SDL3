@@ -1,0 +1,20 @@
+{
+  "id": "HB-0443",
+  "summary": "Berserk glow extends above the entity sprite",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T02:37:49Z",
+  "updated": "2026-10-11T02:37:49Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0418"
+    ]
+  },
+  "body": "User report 2026-10-10: the Berserk aura glow (berserk_aura, puff/glow on the creature) extends above the entity sprite instead of staying localized to the entity silhouette. Expected: glow confined to the body bounds.\n"
+}

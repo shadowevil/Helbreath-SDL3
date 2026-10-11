@@ -33,6 +33,20 @@ namespace hb::server
 	                              const std::string& subject_name, hb::shared::net::entity_kind kind,
 	                              int attack_delay_ms)
 	{
+		const bool already_known =
+			stream_entity_to(observer, subject_id, subject_map_id, subject, subject_name, kind, attack_delay_ms);
+		if (m_pets_out != 0 && kind == hb::shared::net::entity_kind::player)
+		{
+			reconcile_pet_view(observer, subject_id);
+		}
+		return already_known;
+	}
+
+	bool world_runtime::stream_entity_to(client_session& observer, std::uint32_t subject_id,
+	                                     std::int64_t subject_map_id, const hb::shared::game::entity& subject,
+	                                     const std::string& subject_name, hb::shared::net::entity_kind kind,
+	                                     int attack_delay_ms)
+	{
 		// Invisibility is a range test (spells.md 4.50 item 20): a concealed subject is simply out of range, so
 		// there is no wire flag for a modified client to ignore. Hot path: concealed_from early-outs on an empty set.
 		const bool in_range = within_interest(observer.map_id, observer.entity.tile_x(),
@@ -382,6 +396,11 @@ namespace hb::server
 		stream_teleports(newcomer);
 		stream_ground_items(newcomer);
 		stream_ground_fields(newcomer);
+		// The newcomer's own pet: a session never streams itself, and a warp cleared what it knew.
+		if (newcomer.pet.object_id != 0 && !known_contains(newcomer.known_ids, newcomer.pet.object_id))
+		{
+			show_pet(newcomer, newcomer);
+		}
 #ifdef DEF_CLAUDE_TESTING
 		stream_creature_spawns(newcomer);
 #endif
@@ -500,7 +519,15 @@ namespace hb::server
 		m_concealed_ids.erase(leaver_id);
 		for (client_session& other : m_clients)
 		{
-			if (&other == &leaver || !other.entered || !known_contains(other.known_ids, leaver_id))
+			if (&other == &leaver || !other.entered)
+			{
+				continue;
+			}
+			if (leaver.pet.object_id != 0)
+			{
+				hide_pet(other, leaver.pet.object_id); // the pet leaves with its owner
+			}
+			if (!known_contains(other.known_ids, leaver_id))
 			{
 				continue;
 			}
@@ -508,6 +535,152 @@ namespace hb::server
 			message.object_id = leaver_id;
 			other.conn.queue_message(message.serialize());
 			std::erase(other.known_ids, leaver_id);
+		}
+	}
+
+	world_runtime::pet_out world_runtime::wanted_pet(const client_session& owner) const
+	{
+		namespace game = hb::shared::game;
+		if (!owner.entered || owner.dead)
+		{
+			return {}; // a corpse has no pet out; the revive brings it back
+		}
+		for (const hb::shared::net::inventory_item& item : owner.inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			for (const int effect_id : def->effect_ids)
+			{
+				const effect_definition* effect = m_items.effect_of(effect_id);
+				if (effect == nullptr || effect->kind != static_cast<int>(game::item_effect::summon_pet) ||
+				    effect->trigger != static_cast<int>(game::effect_trigger::on_equip))
+				{
+					continue;
+				}
+				if (effect->value_min < 0 || effect->value_min >= pet_id_count || effect->value_max < 0 ||
+				    effect->value_max >= pet_tier_count)
+				{
+					log::warning("pet: item_effects row {} names pet {} tier {}, outside pets 0-{} and tiers 0-{} "
+					             "(no pet)",
+					             effect->id, effect->value_min, effect->value_max, pet_id_count - 1,
+					             pet_tier_count - 1);
+					continue;
+				}
+				pet_out wanted;
+				wanted.pet_id = static_cast<std::uint8_t>(effect->value_min);
+				wanted.tier = static_cast<std::uint8_t>(effect->value_max);
+				return wanted; // one pet per player: the first worn pendant's
+			}
+		}
+		return {};
+	}
+
+	void world_runtime::settle_pets()
+	{
+		for (client_session& owner : m_clients)
+		{
+			if (!owner.pet_stale)
+			{
+				continue;
+			}
+			owner.pet_stale = false;
+			const pet_out wanted = wanted_pet(owner);
+			const bool out = owner.pet.object_id != 0;
+			if (out && wanted.pet_id == owner.pet.pet_id && wanted.tier == owner.pet.tier)
+			{
+				continue; // the same pet stays out
+			}
+			if (out)
+			{
+				despawn_pet(owner);
+			}
+			if (wanted.pet_id != hb::shared::net::no_pet_id)
+			{
+				spawn_pet(owner, wanted);
+			}
+		}
+	}
+
+	void world_runtime::spawn_pet(client_session& owner, const pet_out& wanted)
+	{
+		owner.pet = wanted;
+		owner.pet.object_id = m_next_object_id++;
+		++m_pets_out;
+		const std::uint32_t owner_id = owner.entity.id();
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && (&observer == &owner || known_contains(observer.known_ids, owner_id)))
+			{
+				show_pet(observer, owner);
+			}
+		}
+	}
+
+	void world_runtime::despawn_pet(client_session& owner)
+	{
+		// Never a corpse: it simply vanishes for everyone who saw it.
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered)
+			{
+				hide_pet(observer, owner.pet.object_id);
+			}
+		}
+		owner.pet = {};
+		--m_pets_out;
+	}
+
+	void world_runtime::show_pet(client_session& observer, const client_session& owner)
+	{
+		hb::shared::net::entity_appeared message;
+		message.kind = hb::shared::net::entity_kind::pet;
+		message.object_id = owner.pet.object_id;
+		message.x = owner.entity.tile_x(); // the owner's tile: the client anchors the pet to its owner from here
+		message.y = owner.entity.tile_y();
+		message.direction = owner.entity.facing();
+		message.faction = static_cast<std::uint8_t>(owner.entity.get_faction());
+		message.summoner_id = owner.entity.id();
+		message.pet_id = owner.pet.pet_id;
+		message.pet_tier = owner.pet.tier;
+		observer.conn.queue_message(message.serialize());
+		observer.known_ids.push_back(owner.pet.object_id);
+	}
+
+	void world_runtime::hide_pet(client_session& observer, std::uint32_t pet_object_id)
+	{
+		if (!known_contains(observer.known_ids, pet_object_id))
+		{
+			return;
+		}
+		hb::shared::net::entity_vanished message;
+		message.object_id = pet_object_id;
+		observer.conn.queue_message(message.serialize());
+		std::erase(observer.known_ids, pet_object_id);
+	}
+
+	void world_runtime::reconcile_pet_view(client_session& observer, std::uint32_t owner_id)
+	{
+		const client_session* owner = find_session(owner_id);
+		if (owner == nullptr || owner->pet.object_id == 0)
+		{
+			return;
+		}
+		const bool owner_known = known_contains(observer.known_ids, owner_id);
+		const bool pet_known = known_contains(observer.known_ids, owner->pet.object_id);
+		if (owner_known && !pet_known)
+		{
+			show_pet(observer, *owner);
+		}
+		else if (!owner_known && pet_known)
+		{
+			hide_pet(observer, owner->pet.object_id);
 		}
 	}
 

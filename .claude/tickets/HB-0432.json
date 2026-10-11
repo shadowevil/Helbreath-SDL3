@@ -1,0 +1,23 @@
+{
+  "id": "HB-0432",
+  "summary": "Enemy creatures prefer the player over the player's summons",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "game",
+    "bug"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0412"
+    ]
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Enemy creatures also seem to prefer targeting the player vs the players summons, probably a target picking priority.\" Measure the target pick first, then fix the priority."
+}

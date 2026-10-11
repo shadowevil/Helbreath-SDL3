@@ -1,0 +1,21 @@
+{
+  "id": "HB-0419",
+  "summary": "Loginserver self-test: report only N/M passed, full detail on failures",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "server",
+    "cleanup"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"self-test spam on terminal, we should only report self test successful (N/M) and fully report any failures.\"\n\nThe terminal shows one line per passing check; it should show a single `self test successful (N/M)` summary, and every failing check in full."
+}

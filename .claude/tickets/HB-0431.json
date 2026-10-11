@@ -1,0 +1,23 @@
+{
+  "id": "HB-0431",
+  "summary": "Summons: +25% stats, their creature script, and experience on kill",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "game",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0412"
+    ]
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n- \"Summoned creatures should also yield experience points\""
+}

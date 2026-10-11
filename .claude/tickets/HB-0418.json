@@ -1,14 +1,14 @@
 {
   "id": "HB-0418",
   "summary": "Berserk creatures spawn without the Berserk glow (aura refused at boot)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-08T22:16:55Z",
-  "updated": "2026-10-08T23:39:47Z",
+  "updated": "2026-10-11T02:37:46Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0406"
     ]
   },
-  "body": "User report 2026-10-08 (screenshot build/screenshots/hb0418_berserk_slime_no_glow.png): a Slime subtitled \"Berserk\" shows no Berserk glow - \"the berserk effect still not working as it should be\".\n\nCause (measured): every boot logs\n- `scripts: aura 'berserk' refused - the status has a gameplay effect, so it is not a visual aura`\n- `scripts: 'entity_modifier_berserk' could not put its aura 'berserk' on a creature - its creatures spawn without it`\n\n`entity_modifier_berserk.json` names `\"aura\": \"berserk\"`, the Berserk spell's status. HB-0409 (`script_bridge::set_aura`, src/server/world_runtime_scripts.cpp ~line 214) only accepts visual-only statuses, so the glow is refused and every Berserk creature spawns without it. The 2x melee damage is applied by the modifier itself and is unaffected (not re-verified).\n\nFix direction (needs sql + server): a visual-only status that draws like Berserk (as 0024 did for `poisonous_aura`, status 19), e.g. `berserk_aura`, with the modifier's default aura switched to it; or let set_aura draw a gameplay status's look without its effect. Check the other modifiers' auras the same way (boot log). Spec: HB-0406 \"Berserk glows like the Berserk spell\".\n\nBuilt (server Debug), world self-test PASSED, 0032 applied on dev boot with no aura refusal in the log; effects.hba deployed. Awaiting user in-game check of a Berserk creature.\n"
+  "body": "User report 2026-10-08 (screenshot build/screenshots/hb0418_berserk_slime_no_glow.png): a Slime subtitled \"Berserk\" shows no Berserk glow - \"the berserk effect still not working as it should be\".\n\nCause (measured): every boot logs\n- `scripts: aura 'berserk' refused - the status has a gameplay effect, so it is not a visual aura`\n- `scripts: 'entity_modifier_berserk' could not put its aura 'berserk' on a creature - its creatures spawn without it`\n\n`entity_modifier_berserk.json` names `\"aura\": \"berserk\"`, the Berserk spell's status. HB-0409 (`script_bridge::set_aura`, src/server/world_runtime_scripts.cpp ~line 214) only accepts visual-only statuses, so the glow is refused and every Berserk creature spawns without it. The 2x melee damage is applied by the modifier itself and is unaffected (not re-verified).\n\nFix direction (needs sql + server): a visual-only status that draws like Berserk (as 0024 did for `poisonous_aura`, status 19), e.g. `berserk_aura`, with the modifier's default aura switched to it; or let set_aura draw a gameplay status's look without its effect. Check the other modifiers' auras the same way (boot log). Spec: HB-0406 \"Berserk glows like the Berserk spell\".\n\nBuilt (server Debug), world self-test PASSED, 0032 applied on dev boot with no aura refusal in the log; effects.hba deployed. Awaiting user in-game check of a Berserk creature.\n\n2026-10-10: user confirmed the glow now shows - done. Follow-up: the glow extends above the sprite (filed separately).\n"
 }

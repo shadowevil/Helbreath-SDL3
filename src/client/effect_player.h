@@ -1,5 +1,6 @@
 #pragma once
 
+#include "flash_spec.h"      // flash_spec - an overexposed burst an effect record can carry (HB-0438)
 #include "puff_trail.h"      // puff_trail_spec - a display kind an effect record can carry
 #include "light_controller.h" // light_emitter - an effect declares one, it does not draw its own glow
 #include "renderer.h"         // color (an effect's sprite colour-mod)
@@ -165,6 +166,8 @@ namespace hb::client
 		// The effect's puff-trail display (effects.json `puff_trail`), or nullptr when it is a plain effect.
 		// Read when a status resolves its display, never per spawn - the lookup allocates a string.
 		[[nodiscard]] const puff_trail_spec* puff_trail_of(std::string_view id) const;
+		// The effect's flash block (effects.json `flash`), or nullptr. Read once and held; the lookup allocates.
+		[[nodiscard]] const flash_spec* flash_of(std::string_view id) const;
 		// Draw ONE frame of a PRELOADED effect scaled uniformly by `scale` and centred on the world point,
 		// ignoring the frame's pivot (a puff is a cloud, not an animation path). NEAREST sampled, like every
 		// effect texture. tint_override / alpha as draw_frame.
@@ -177,6 +180,11 @@ namespace hb::client
 		void draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
 		                double world_x, double world_y, blend_mode blend,
 		                const std::optional<color>& tint_override = {}, std::uint8_t alpha = opaque_alpha) const;
+		// draw_frame flipped horizontally about the anchor (the pivot mirrors with it): one sheet read both ways.
+		void draw_frame_mirrored(renderer& target, const camera& view, std::string_view id, int frame_index,
+		                         double world_x, double world_y, blend_mode blend,
+		                         const std::optional<color>& tint_override = {},
+		                         std::uint8_t alpha = opaque_alpha) const;
 		// Any effect's frame as a ground drop shadow at the ground point + elevation * projection.
 		void draw_effect_shadow(std::string_view id, int frame_index, double ground_x, double ground_y,
 		                        double elevation, renderer& target, const camera& view,
@@ -225,6 +233,8 @@ namespace hb::client
 			effect_light light;
 			// Set when the record carries a `puff_trail` block: a status naming it leaves fading puffs.
 			std::optional<puff_trail_spec> puff_trail;
+			// Set when the record carries a `flash` block: a burst drawn with no sheet (HB-0438).
+			std::optional<flash_spec> flash;
 		};
 
 		// The GPU texture + frame rects, built lazily on the first spawn of an effect and cached.

@@ -1,4 +1,4 @@
-#include "effect_player.h"
+﻿#include "effect_player.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "asset_archives.h"
@@ -123,6 +123,71 @@ namespace hb::client
 		return spec;
 	}
 
+	// One effects.json `flash` block (HB-0438): every key optional, type-guarded and clamped, defaults from flash_spec.
+	static flash_spec parse_flash(const std::string& id, const nlohmann::json& block)
+	{
+		flash_spec spec;
+		const auto number = [](const nlohmann::json& from, const char* key, double& out)
+		{
+			if (const auto found = from.find(key); found != from.end() && found->is_number())
+			{
+				out = std::max(0.0, found->get<double>());
+			}
+		};
+		// true when the block names a fixed colour; omitted or "subject" leaves the subject's colour in charge
+		const auto rgb = [](const nlohmann::json& from, color& out)
+		{
+			if (const auto found = from.find("tint");
+			    found != from.end() && found->is_array() && found->size() >= effect_player::rgb_channel_count)
+			{
+				out = color{(*found)[0].get<std::uint8_t>(), (*found)[1].get<std::uint8_t>(),
+				            (*found)[2].get<std::uint8_t>(), effect_player::opaque_alpha};
+				return true;
+			}
+			return false;
+		};
+		number(block, "rise_ms", spec.rise_ms);
+		number(block, "fade_ms", spec.fade_ms);
+		if (const auto core = block.find("core"); core != block.end() && core->is_object())
+		{
+			rgb(*core, spec.core_tint);
+			number(*core, "radius", spec.core_radius);
+			number(*core, "growth", spec.core_growth);
+			if (const auto passes = core->find("passes"); passes != core->end() && passes->is_number_integer())
+			{
+				spec.core_passes = std::clamp(passes->get<int>(), 0, flash_spec::max_core_passes);
+			}
+		}
+		if (const auto bloom = block.find("bloom"); bloom != block.end() && bloom->is_object())
+		{
+			spec.bloom_subject_tint = !rgb(*bloom, spec.bloom_tint);
+			number(*bloom, "night", spec.bloom_night);
+			number(*bloom, "day_cap", spec.bloom_day_cap);
+			number(*bloom, "radius", spec.bloom_radius);
+			spec.bloom_night = std::min(spec.bloom_night, 1.0);
+			spec.bloom_day_cap = std::min(spec.bloom_day_cap, 1.0);
+		}
+		if (const auto light = block.find("light"); light != block.end())
+		{
+			if (light->is_boolean())
+			{
+				spec.light = light->get<bool>();
+			}
+			else if (light->is_object())
+			{
+				spec.light_subject_tint = !rgb(*light, spec.light_tint);
+				number(*light, "radius", spec.light_radius);
+				number(*light, "intensity", spec.light_intensity);
+				number(*light, "height", spec.light_height);
+			}
+		}
+		if (spec.rise_ms + spec.fade_ms <= 0.0)
+		{
+			log::warning("effect '{}' flash has no rise and no fade - it never shows", id);
+		}
+		return spec;
+	}
+
 	bool effect_player::load(asset_archives& archives)
 	{
 		const std::vector<std::uint8_t> bytes = archives.read_data(manifest_path);
@@ -171,6 +236,11 @@ namespace hb::client
 			if (const auto trail = record.find("puff_trail"); trail != record.end() && trail->is_object())
 			{
 				def.puff_trail = parse_puff_trail(id, *trail);
+			}
+			// THE FLASH: an overexposed burst with no sheet (HB-0438), read by whoever names this effect.
+			if (const auto flash = record.find("flash"); flash != record.end() && flash->is_object())
+			{
+				def.flash = parse_flash(id, *flash);
 			}
 			// THE LIGHT BLOCK (.claude/design/effects/effect-light.md): a bare threshold, an object, or false.
 			if (const auto light = record.find("light"); light != record.end())
@@ -1038,6 +1108,16 @@ namespace hb::client
 		return true;
 	}
 
+	const flash_spec* effect_player::flash_of(std::string_view id) const
+	{
+		const auto found = m_defs.find(std::string(id));
+		if (found == m_defs.end() || !found->second.flash.has_value())
+		{
+			return nullptr;
+		}
+		return &*found->second.flash;
+	}
+
 	const puff_trail_spec* effect_player::puff_trail_of(std::string_view id) const
 	{
 		const auto found = m_defs.find(std::string(id));
@@ -1089,6 +1169,36 @@ namespace hb::client
 			return; // not preloaded - the spell must preload the effects it composes
 		}
 		draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override, alpha);
+	}
+
+	void effect_player::draw_frame_mirrored(renderer& target, const camera& view, std::string_view id,
+	                                        int frame_index, double world_x, double world_y, blend_mode blend,
+	                                        const std::optional<color>& tint_override, std::uint8_t alpha) const
+	{
+		const auto it = m_art.find(std::string(id));
+		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
+		{
+			return;
+		}
+		const loaded_effect& art = it->second;
+		const color base = tint_override.value_or(art.tint);
+		const color full{base.r, base.g, base.b, alpha};
+		const int index = std::clamp(frame_index, 0, static_cast<int>(art.frames.size()) - 1);
+		const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
+		const rect source{f.x, f.y, f.width, f.height};
+		// the frame's left edge mirrors to anchor - pivot - width; the quad's x corners swap to flip the texels
+		const float left = static_cast<float>(view.to_screen_x(world_x) - f.pivot_x - f.width);
+		const float top = static_cast<float>(view.to_screen_y(world_y) + f.pivot_y);
+		const float right = left + static_cast<float>(f.width);
+		const float bottom = top + static_cast<float>(f.height);
+		const quad_corners xs{right, left, left, right};
+		const quad_corners ys{top, top, bottom, bottom};
+		if (blend == blend_mode::additive)
+		{
+			target.draw_quad_additive(*art.tex, source, xs, ys, full);
+			return;
+		}
+		target.draw_quad(*art.tex, source, xs, ys, full);
 	}
 
 } // namespace hb::client

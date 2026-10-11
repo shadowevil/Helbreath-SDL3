@@ -347,7 +347,12 @@ namespace hb::client
 				// remote entities streamed from the server's interest area
 				else if (id == hb::shared::net::message_id::entity_appeared)
 				{
-					if (const auto appeared = hb::shared::net::entity_appeared::deserialize(incoming))
+					if (const auto appeared = hb::shared::net::entity_appeared::deserialize(incoming);
+					    appeared && appeared->kind == hb::shared::net::entity_kind::pet)
+					{
+						on_pet_appeared(*appeared); // a pet is never a remote entity: nothing picks or targets it
+					}
+					else if (appeared)
 					{
 						const bool is_creature = appeared->kind == hb::shared::net::entity_kind::creature;
 						remote_entity& remote = m_remote_entities[appeared->object_id];
@@ -449,6 +454,8 @@ namespace hb::client
 				{
 					if (const auto vanished = hb::shared::net::entity_vanished::deserialize(incoming))
 					{
+						// a pet leaves with nothing to fade; the lookup below then finds no remote and only journals it
+						m_pets.erase(vanished->object_id);
 						const auto found = m_remote_entities.find(vanished->object_id);
 						if (found != m_remote_entities.end() && found->second.dead &&
 						    found->second.fade_elapsed < 0.0)

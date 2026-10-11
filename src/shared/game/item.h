@@ -118,6 +118,7 @@ namespace hb::shared::game
 		on_item_use = 1,     // using the item from the bag (a potion drunk, a scroll read)
 		on_cast = 2,         // each spell the wearer casts while the item is EQUIPPED (a wand's mana save, its bonus)
 		on_equipped_use = 3, // using the item while it is EQUIPPED; no item carries one and no use path reads it yet
+		on_equip = 4,        // the item being EQUIPPED: active while worn, undone when it comes off (a pendant's pet)
 	};
 
 	// WHAT a configured item effect does (item_effects.kind), STABLE; 0 = nothing. Not the item_effects row id: a row
@@ -130,6 +131,7 @@ namespace hb::shared::game
 		magic_damage_bonus = 3, // on_cast: the wearer's spell damage gains value_min percent (15 = x1.15)
 		mana_save = 4,          // on_cast: the wearer's spells cost value_min percent less (caster_gear.h)
 		magic_damage_penalty = 5, // on_cast: the wearer's spell damage loses value_min percent (10 = x0.90)
+		summon_pet = 6,         // on_equip: the wearer's pet; value_min = pets_registry pet id, value_max = tier
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -139,7 +141,7 @@ namespace hb::shared::game
 	// Every kind that does something, for the reverse lookup below; append with the enum.
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
-		item_effect::magic_damage_penalty};
+		item_effect::magic_damage_penalty, item_effect::summon_pet};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -156,6 +158,8 @@ namespace hb::shared::game
 			return "mana_save";
 		case item_effect::magic_damage_penalty:
 			return "magic_damage_penalty";
+		case item_effect::summon_pet:
+			return "summon_pet";
 		case item_effect::none:
 			break;
 		}

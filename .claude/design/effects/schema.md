@@ -218,3 +218,29 @@ fades out. The emitter stops when its host loses the status, leaves view or dies
 Scaling is nearest-neighbour. Live puffs are capped at 512 and cleared on a map change. `poison_puffs` (in
 effects.hba) uses `poison_cloud_small`, anchor feet, scale 0.4 to 1.2, rise half the host height, a spawn gap of
 350-550 ms, 900/700/1400 ms for fade in, hold and fade out (3 s), alpha 200 and tint [150,255,130].
+
+### 6y. `flash` - a sheetless overexposed burst (HB-0438, 2026-10-10)
+
+An optional `flash` block on any effect record: a burst drawn with no sheet that rises linearly to full, then fades
+linearly to nothing. A flash-only record may omit `sheet`. It is read by whatever names the effect; today that is the
+pet summon (`pet_summon_flash`). Every key is optional and takes its default when missing; negatives clamp to 0, and
+the parser warns (naming the effect) when `rise_ms` and `fade_ms` are both 0.
+
+| key | default | meaning |
+|---|---|---|
+| `rise_ms` / `fade_ms` | 250 / 1350 | time from nothing to full / full back to nothing |
+| `core.tint` | [255,252,240] | colour of the burst over the subject (hides it at the peak), drawn after the darkness pass so it blazes at night |
+| `core.radius` / `core.growth` | 20 px / 15 px/s | starting radius and how fast it widens |
+| `core.passes` | 2 | additive passes, 0..4; 2+ takes the centre past white |
+| `bloom.tint` | subject | area bloom over the lit scene (over-expose pass); omitted or `"subject"` = the subject's own colour (a pet's `pets_registry.json` `color`), else [r,g,b]; [255,240,214] when the subject has none |
+| `bloom.night` / `bloom.day_cap` | 0.45 / 0.18 | bloom peak alpha share at full night / full day; dusk blends |
+| `bloom.radius` | 72 px | wide-axis radius, foreshortened like a ground pool |
+| `light` | on | light-layer emitter; `false` turns it off |
+| `light.tint` / `light.radius` | subject / 112 px | colour (as `bloom.tint`) and wide-axis radius (foreshortened), anchored at the subject's ground point |
+| `light.intensity` / `light.height` | 1.0 / 24 px | strength at full (scaled by the flash level) and source height |
+
+The pet adds 5 px of core growth per tier in code. A sheetless record also lists in the spell-book effect list, where
+its preview draws nothing.
+
+`pet_sparkle` (effects.hba): blend add, 7 frames, 91x13 sheet, pivots centred; the client plays one twinkle over each
+pet spark's life, so `frame_ms` is unused. Hand-baked (the script is gone); the PNG in the archive is the source.

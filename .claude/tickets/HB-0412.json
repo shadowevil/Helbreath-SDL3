@@ -1,18 +1,18 @@
 {
   "id": "HB-0412",
   "summary": "Summons: appear without delay, despawn past 2x render distance and after 10 minutes",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-08T15:10:51Z",
-  "updated": "2026-10-08T15:10:51Z",
+  "updated": "2026-10-11T02:39:24Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-08:\n- \"summoning a creature takes a few seconds for it to come into view\" - diagnose and fix the appear delay.\n- \"add a despawn of summons if we are out of render distance from them. Which I would say double the render distance as a rule of thumb, then despawn.\"\n- \"a time limit of 10m per summon when they were summoned.\"\n"
+  "body": "User 2026-10-08:\n- \"summoning a creature takes a few seconds for it to come into view\" - diagnose and fix the appear delay.\n- \"add a despawn of summons if we are out of render distance from them. Which I would say double the render distance as a rule of thumb, then despawn.\"\n- \"a time limit of 10m per summon when they were summoned.\"\n\n2026-10-10: user confirmed fixed in game - done.\n"
 }

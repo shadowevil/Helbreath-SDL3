@@ -1178,6 +1178,146 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_pets(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 4;
+		constexpr int pendant_id = 990'436;    // outside every seeded item id
+		constexpr int summon_row = 990'436;    // outside every seeded item_effects id
+		constexpr std::uint64_t pendant_guid = 990'436;
+		constexpr int pet_id = 5;   // above its tier: summon_pet's values are no min/max band
+		constexpr int pet_tier = 0;
+		constexpr std::uint32_t owner_id = 4071;
+		constexpr std::int64_t owner_character = 40'711;
+		constexpr std::uint32_t watcher_id = 4072;
+		constexpr std::int64_t watcher_character = 40'712;
+		constexpr double now = 140.0;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "pets: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_now_seconds = now;
+		sim.m_clients.reserve(2); // held by reference below
+
+		effect_definition summon;
+		summon.id = summon_row;
+		summon.kind = static_cast<int>(game::item_effect::summon_pet);
+		summon.trigger = static_cast<int>(game::effect_trigger::on_equip);
+		summon.value_min = pet_id;
+		summon.value_max = pet_tier;
+		effect_definition banded = summon;
+		banded.kind = static_cast<int>(game::item_effect::heal);
+		check(!item_service::value_band_inverted(summon) && item_service::value_band_inverted(banded),
+		      "pets: a summon_pet row keeps a pet id above its tier; any other kind's inverted band is a fault");
+		rig.items.self_test_define_effect(summon);
+		item_definition pendant;
+		pendant.id = pendant_id;
+		pendant.equip_position = static_cast<int>(game::equip_position::neck);
+		pendant.effect_ids.front() = summon_row;
+		rig.items.self_test_define(pendant);
+
+		client_session& owner =
+			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x - 1, centre.y);
+		client_session& watcher =
+			sim.self_test_enter_player(watcher_id, watcher_character, field->identity, centre.x + 1, centre.y);
+		net::inventory_item worn;
+		worn.guid = pendant_guid;
+		worn.item_id = static_cast<decltype(worn.item_id)>(pendant_id);
+		worn.location = location_equipped;
+		owner.inventory.push_back(worn);
+		sim.restream_subject(owner_id); // the watcher sees the owner, as a pet's observers must
+
+		// The last pet appearance a session was sent since `mark`; whether it was told `id` vanished.
+		const auto pet_shown = [](client_session& session, std::size_t mark)
+		{
+			std::optional<net::entity_appeared> found;
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				const std::optional<net::entity_appeared> appeared = net::entity_appeared::deserialize(sent);
+				if (appeared.has_value() && appeared->kind == net::entity_kind::pet)
+				{
+					found = appeared;
+				}
+			}
+			return found;
+		};
+		const auto vanished = [](client_session& session, std::size_t mark, std::uint32_t id)
+		{
+			for (const net::message& sent : self_test_queued_messages(session, mark))
+			{
+				const std::optional<net::entity_vanished> gone = net::entity_vanished::deserialize(sent);
+				if (gone.has_value() && gone->object_id == id)
+				{
+					return true;
+				}
+			}
+			return false;
+		};
+
+		// SUMMONED: the worn pendant brings its pet out, to its owner and to whoever sees the owner.
+		std::size_t owner_mark = owner.conn.queued_bytes().size();
+		std::size_t watcher_mark = watcher.conn.queued_bytes().size();
+		owner.pet_stale = true;
+		sim.settle_pets();
+		const std::uint32_t pet_object = owner.pet.object_id;
+		const std::optional<net::entity_appeared> seen = pet_shown(watcher, watcher_mark);
+		check(pet_object != 0 && seen.has_value() && seen->object_id == pet_object && seen->pet_id == pet_id &&
+		          seen->pet_tier == pet_tier && seen->summoner_id == owner_id && seen->display_id == 0 &&
+		          seen->creature_id == 0 && seen->name.empty() && seen->x == owner.entity.tile_x() &&
+		          seen->y == owner.entity.tile_y() && pet_shown(owner, owner_mark).has_value(),
+		      "pets: a worn summon_pet pendant shows its pet to the owner and the watcher, on the owner's tile");
+		check(sim.find_session(pet_object) == nullptr && sim.find_npc(pet_object) == nullptr,
+		      "pets: a pet is neither a player nor a creature, so nothing can target it");
+
+		// UNEQUIPPED through the funnel: it vanishes for both.
+		owner_mark = owner.conn.queued_bytes().size();
+		watcher_mark = watcher.conn.queued_bytes().size();
+		unequip_item(owner, owner.inventory.back(), unequip_cause::requested);
+		sim.settle_pets();
+		check(owner.pet.object_id == 0 && sim.m_pets_out == 0 && vanished(owner, owner_mark, pet_object) &&
+		          vanished(watcher, watcher_mark, pet_object),
+		      "pets: taking the pendant off vanishes the pet for everyone");
+
+		// DEATH and REVIVE: gone with the corpse, back once alive.
+		owner.inventory.back().location = location_equipped;
+		owner.pet_stale = true;
+		sim.settle_pets();
+		const std::uint32_t second_pet = owner.pet.object_id;
+		watcher_mark = watcher.conn.queued_bytes().size();
+		owner.dead = true;
+		owner.pet_stale = true;
+		sim.settle_pets();
+		const bool gone_dead = owner.pet.object_id == 0 && vanished(watcher, watcher_mark, second_pet);
+		watcher_mark = watcher.conn.queued_bytes().size();
+		owner.dead = false;
+		owner.pet_stale = true;
+		sim.settle_pets();
+		check(gone_dead && owner.pet.object_id != 0 && pet_shown(watcher, watcher_mark).has_value(),
+		      "pets: the pet vanishes with its owner's death and returns with the revive");
+
+		// ON THE WIRE: the two appended bytes round-trip, and a non-pet carries no_pet_id.
+		net::entity_appeared appeared;
+		appeared.kind = net::entity_kind::pet;
+		appeared.pet_id = pet_id;
+		appeared.pet_tier = pet_tier;
+		const std::optional<net::entity_appeared> read = net::entity_appeared::deserialize(appeared.serialize());
+		const std::optional<net::entity_appeared> plain =
+			net::entity_appeared::deserialize(net::entity_appeared{}.serialize());
+		check(read.has_value() && read->kind == net::entity_kind::pet && read->pet_id == pet_id &&
+		          read->pet_tier == pet_tier && plain.has_value() && plain->pet_id == net::no_pet_id,
+		      "pets: entity_appeared carries pet_id and pet_tier; a non-pet carries no_pet_id");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_summon_owner_stream(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;

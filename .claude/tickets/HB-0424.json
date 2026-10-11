@@ -1,0 +1,22 @@
+{
+  "id": "HB-0424",
+  "summary": "Critical strikes show their damage number above the head",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "game",
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Critical Strikes now need to have a numerical value shown using the same bold font as the spell name above the players head, but shown in white with the same black backdrop as the spell name.\"\n\nCheck whether the damage event already carries the critical flag and amount; if not, the packet change is agreed with server first."
+}

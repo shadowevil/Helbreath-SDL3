@@ -543,6 +543,8 @@ namespace hb::server
 			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
 			check(world_runtime::self_test_summon_owner_stream(world, maps),
 			      "summon owner: a summon streams its owner's current id; the two wire fields round-trip");
+			check(world_runtime::self_test_pets(world, maps),
+			      "pets: a worn pendant's pet follows its owner's visibility, unequip and death; never a target");
 			check(world_runtime::self_test_summon_logout(world, maps),
 			      "summon logout: the owner leaving lays their summons down dead; no experience, no drop, count released");
 			check(world_runtime::self_test_summon_lifecycle(world, maps),

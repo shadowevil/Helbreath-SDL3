@@ -1,7 +1,7 @@
 {
   "id": "HB-0400",
   "summary": "Tap marker: expanding inward-glowing iso ring",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,11 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-07T21:02:03Z",
-  "updated": "2026-10-07T22:06:54Z",
+  "updated": "2026-10-11T02:37:46Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request (2026-10-07): \"whenever we tap somewhere on the map. I would like to see an isometric inward glowing ring expanding then fading out.\" Settled on a pre-rendered preview: a flat 2:1 ellipse on the ground, brightest at its rim and glowing inward toward the centre, expanding with an ease-out from a small dot and fading over the last part of its life. The user's settings: duration 350 ms, final size 32 px (radius, output pixels at the preview scale), glow depth 35% of the radius; colour not stated - gold (255,226,140) as the default from the preview.\n\n**Done when:** every ground tap on the map shows the ring at the tapped point, matching the preview, and the user confirms it in game.\n\nSource: user request in the PM session, 2026-10-07; preview widget tap_ring_marker_preview.\n\nUser 2026-10-07: colour is white (255,255,255), not gold.\n\nUser 2026-10-07: the ring glows at night (drawn after the lighting pass), is client-side only, and gets an on/off toggle in Graphics settings (default on).\n\n**Test run 2026-10-07 (test agent, Debug):** ring at the tapped tile (journal tile matches), 2:1 shape, timing matches 350 ms (progress 0.937 at 327 ms), white (equal RGB add ~+81), glows at night (drawn after lighting with depth-lit on), Graphics toggle on by default and works, no ring on UI / self / creatures. Unverified: final-frame 32 px size (code gives 16 world px = 32 output px at 2x). Fix pending: tap_ring journal event fires with the toggle off. Awaiting the user's in-game look.\n"
+  "body": "User request (2026-10-07): \"whenever we tap somewhere on the map. I would like to see an isometric inward glowing ring expanding then fading out.\" Settled on a pre-rendered preview: a flat 2:1 ellipse on the ground, brightest at its rim and glowing inward toward the centre, expanding with an ease-out from a small dot and fading over the last part of its life. The user's settings: duration 350 ms, final size 32 px (radius, output pixels at the preview scale), glow depth 35% of the radius; colour not stated - gold (255,226,140) as the default from the preview.\n\n**Done when:** every ground tap on the map shows the ring at the tapped point, matching the preview, and the user confirms it in game.\n\nSource: user request in the PM session, 2026-10-07; preview widget tap_ring_marker_preview.\n\nUser 2026-10-07: colour is white (255,255,255), not gold.\n\nUser 2026-10-07: the ring glows at night (drawn after the lighting pass), is client-side only, and gets an on/off toggle in Graphics settings (default on).\n\n**Test run 2026-10-07 (test agent, Debug):** ring at the tapped tile (journal tile matches), 2:1 shape, timing matches 350 ms (progress 0.937 at 327 ms), white (equal RGB add ~+81), glows at night (drawn after lighting with depth-lit on), Graphics toggle on by default and works, no ring on UI / self / creatures. Unverified: final-frame 32 px size (code gives 16 world px = 32 output px at 2x). Fix pending: tap_ring journal event fires with the toggle off. Awaiting the user's in-game look.\n\n2026-10-10: user confirmed working in game - done.\n"
 }

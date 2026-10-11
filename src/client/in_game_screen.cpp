@@ -282,6 +282,7 @@ namespace hb::client
 		m_camera.end_slide();
 		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
+		m_pets.clear(); // re-sent with their owners on the new map
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
 		m_tap_marker.clear();      // ...and the tap rings on its ground (HB-0400)
@@ -362,6 +363,7 @@ namespace hb::client
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+		m_pets.clear();
 		m_ground_items.clear();
 		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
@@ -1322,6 +1324,8 @@ namespace hb::client
 			m_ghost_capture_timer = ghost_capture_interval_seconds; // next lunge captures immediately on start
 			collapse_oldest();
 		}
+		// pets follow their owners' actions on their own clocks (HB-0437)
+		update_pets(step_seconds);
 		// remote entities run the same clock so their slides and animations stay smooth between updates
 		for (auto& remote : m_remote_entities)
 		{
@@ -1850,6 +1854,7 @@ namespace hb::client
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
+				gather_pet_lights(extra_seconds); // a lit pet's pool under it (HB-0437)
 				// HB-0365: a critical strike's crackle lights the ground under its path, at the bodies' live feet
 				m_critical_static.begin_frame_counts();
 				track_critical_statics(extra_seconds);
@@ -2357,6 +2362,8 @@ namespace hb::client
 						}
 					}
 				}
+				// HB-0438: a pet's summon flash blooms over the lit scene, capped by day
+				draw_pet_flash_blooms(target);
 				// HB-0348: the teleport motes, additively over the lit world so the night cannot dim them
 				if (m_map_ready)
 				{
