@@ -424,6 +424,12 @@ namespace hb::client
 		virtual void push_scale_about(float scale, int pivot_x, int pivot_y) = 0;
 		virtual void pop_scale() = 0;
 
+		// --- UI translation scope ---
+		// Shifts every draw and clip rect by a fractional UI-logical amount until pop_translation, so a whole-pixel
+		// layout can follow a world anchor between UI pixels (say bubbles, HB-0452). Not nestable.
+		virtual void push_translation(float offset_x, float offset_y) = 0;
+		virtual void pop_translation() = 0;
+
 #ifdef DEF_CLAUDE_TESTING
 		// Saves the current frame to a PNG (the agent bridge's hb_screenshot command).
 		virtual bool save_screenshot(const std::filesystem::path& output_path) = 0;
@@ -444,6 +450,26 @@ namespace hb::client
 #endif
 
 		[[nodiscard]] virtual std::string_view get_backend_name() const = 0;
+	};
+
+	// RAII for the UI translation scope: the shift holds for the guard's lifetime, so no return path leaks it.
+	class translation_scope
+	{
+	public:
+		translation_scope(renderer& target, float offset_x, float offset_y)
+			: m_target(target)
+		{
+			m_target.push_translation(offset_x, offset_y);
+		}
+		~translation_scope()
+		{
+			m_target.pop_translation();
+		}
+		translation_scope(const translation_scope&) = delete;
+		translation_scope& operator=(const translation_scope&) = delete;
+
+	private:
+		renderer& m_target;
 	};
 
 } // namespace hb::client

@@ -67,6 +67,8 @@ namespace hb::client
 		static constexpr int say_bubble_foot_offset = 65;
 		// how long one message holds; no height cap (~6 rows cover the 192-byte cap; chat_system.md)
 		static constexpr double say_bubble_seconds = 6.0;
+		// the floor on window pixels per UI pixel, so a degenerate presentation cannot divide the anchor snap by 0
+		static constexpr float min_window_pixels_per_ui_pixel = 0.001f;
 		// messages one speaker may queue: one bubble each, nothing typed overwritten before it is read
 		static constexpr std::size_t say_bubble_queue_limit = 6;
 		// a cast line's hold, 1999's DEF_CHATTIMEOUT_C (2000ms) against speech's 4000ms

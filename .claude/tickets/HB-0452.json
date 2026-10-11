@@ -1,14 +1,14 @@
 {
   "id": "HB-0452",
   "summary": "Chat bubbles jitter while the speaker moves",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-11T13:41:00Z",
-  "updated": "2026-10-11T13:41:00Z",
+  "updated": "2026-10-11T14:42:13Z",
   "links": {
     "commits": [],
     "files": [

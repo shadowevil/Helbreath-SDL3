@@ -151,6 +151,8 @@ namespace hb::client
 		void pop_circle_clip() override;
 		void push_scale_about(float scale, int pivot_x, int pivot_y) override;
 		void pop_scale() override;
+		void push_translation(float offset_x, float offset_y) override;
+		void pop_translation() override;
 
 #ifdef DEF_CLAUDE_TESTING
 		bool save_screenshot(const std::filesystem::path& output_path) override;
@@ -537,6 +539,10 @@ namespace hb::client
 		float m_ui_scale = 1.0f;
 		float m_ui_pivot_x = 0.0f;
 		float m_ui_pivot_y = 0.0f;
+
+		// the UI translation scope (push_translation/pop_translation), applied after the scale; not nestable
+		float m_ui_offset_x = 0.0f;
+		float m_ui_offset_y = 0.0f;
 
 		// the circular-clip scope: a logical-view-sized capture target and a bounds-sized alpha mask; with UI
 		// anti-aliasing on, the capture is output-sized instead, so its art is smoothed at the pixels it shows at

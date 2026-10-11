@@ -2730,10 +2730,25 @@ namespace hb::client
 		m_ui_scale = 1.0f;
 	}
 
+	void sdl_renderer::push_translation(float offset_x, float offset_y)
+	{
+		m_ui_offset_x = offset_x;
+		m_ui_offset_y = offset_y;
+	}
+
+	void sdl_renderer::pop_translation()
+	{
+		m_ui_offset_x = 0.0f;
+		m_ui_offset_y = 0.0f;
+	}
+
 	void sdl_renderer::apply_ui_scale(float& x, float& y, float& w, float& h, bool snap) const
 	{
 		if (!m_ui_scale_active)
 		{
+			// the translation scope shifts a plain draw too
+			x += m_ui_offset_x;
+			y += m_ui_offset_y;
 			return;
 		}
 		// scale about the pivot, so the window stays anchored on its centre
@@ -2758,6 +2773,9 @@ namespace hb::client
 			w = right - left;
 			h = bottom - top;
 		}
+		// after the scale, so the shift is in the presented UI units whatever the dialog scale
+		x += m_ui_offset_x;
+		y += m_ui_offset_y;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
