@@ -511,7 +511,9 @@ namespace hb::server
 			check(world_runtime::self_test_script_modifiers(world, maps),
 			      "script modifiers: the chance then the weights, never an ineligible one, summon_use, one instance");
 			check(world_runtime::self_test_script_flags(world, maps),
-			      "script flags: summon_use picks what a summon runs, boss_mode keeps a woken creature awake");
+			      "script flags: a summon runs its type's scripts, boss_mode keeps a woken creature awake");
+			check(world_runtime::self_test_summon_owner_side(world, maps),
+			      "summon owner side: no script pick, owner hit or held chase makes a summon target its owner's side");
 			// HB-0406: the six creature modifiers.
 			check(world_runtime::self_test_entity_modifiers(world, maps),
 			      "entity modifiers: berserk, warded, armored, poisonous, venomous, explosive; the even split; the exempt");

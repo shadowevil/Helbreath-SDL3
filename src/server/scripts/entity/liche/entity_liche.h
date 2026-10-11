@@ -23,7 +23,7 @@ namespace hb::server::scripts
 	class entity_liche final : public combat_script<entity_liche, liche_settings>
 	{
 	public:
-		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
+		static constexpr script_flags flags = {.boss_mode = true};
 		static constexpr std::string_view script_name = "liche";
 		static constexpr creature_ref creature = {.id = 29, .internal_name = "liche"};
 

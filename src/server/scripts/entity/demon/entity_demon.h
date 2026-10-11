@@ -27,7 +27,7 @@ namespace hb::server::scripts
 	class entity_demon final : public combat_script<entity_demon, demon_settings>
 	{
 	public:
-		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
+		static constexpr script_flags flags = {.boss_mode = true};
 		static constexpr std::string_view script_name = "demon";
 		static constexpr creature_ref creature = {.id = 37, .internal_name = "demon"};
 

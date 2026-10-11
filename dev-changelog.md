@@ -31,6 +31,7 @@
 ### Server (login/world)
 
 **Fixed**
+- Summons never turn on or chase their owner or the owner's other summons by any path, including retaliation against session-less splash, field and status-tick damage (HB-0455).
 - Cast timing gates (HB-0447): `handle_spell_release` drops an aim arriving before the wind-up ends and keeps the cast armed; `handle_spell_arm` drops an arm sent mid-step, ahead of the re-arm cancel; both allow `cast_timing_tolerance_seconds` (0.10 s), and the cast self-tests release after the wind-up and cover both gates.
 - The Berserk entity modifier's default aura is `berserk_aura` (was the spell status `berserk`, which `set_aura` refuses as non-visual), so Berserk creatures spawn glowing again; live `entity_modifier_berserk.json` updated to match (HB-0418).
 - A summon is streamed to its owner and nearby players on the conjuring tick (`restream_subject` after `add_npc`) instead of on its first step (HB-0412).
@@ -104,6 +105,7 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- Summoned creatures run their type's entity and behavior scripts like wild ones; `summon_use` now governs only modifier eligibility (HB-0455).
 - Creatures pick targets with one search over players and creatures, so a summon is a candidate on equal footing (HB-0432).
 - Spell gates follow the safe-mode split: in safe mode a Ctrl cast hits `needs_force_neutral` targets and never `needs_force_friendly`; with safe mode off spells behave as before; `force_held` is snapshotted with the pending cast (HB-0427).
 - `attack_permission::needs_force` splits into `needs_force_friendly` (safe mode off + Ctrl) and `needs_force_neutral` (Ctrl even in safe mode); spell gates unchanged (HB-0427).
@@ -141,8 +143,10 @@
 - The critical strike's ground light covers its whole lit stretch, from the fading front to the travelling one, as a row of soft pools (spaced at most half a radius, even brightness, round ends, 2:1 foreshortened) whose brightness follows only the fade (HB-0397).
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
 - Say bubbles and entity overlays apply the camera sub-pixel scroll shift the world layer composites with, and bubbles round their anchor once so plate and text move together, removing the jitter while speakers move (HB-0452).
+- Say bubbles no longer hop a UI pixel per axis on diagonal walks: the whole-pixel bubble moves by the anchor remainder on the window-pixel grid, within 1 output pixel of its sprite (HB-0452).
 
 **Added**
+- Renderer UI translation scope (`push_translation` / `pop_translation`, RAII `translation_scope`) shifting draws and clip rects by a fractional UI offset after the dialog scale (HB-0452).
 - `puff_trail` `layer` accepts `"over"` to draw puffs after the depth-sorted world; `poison_puffs` uses it with an additive blend, tint [90,170,70], alpha 130 and a rise of a quarter of the host height (HB-0454).
 - Item art recolours through an optional greyscale mask from a dedicated mask atlas (`sprites/item_atlases/03`), luminance-preserving and baked once per frame/mask/colour; views take `ground/pack/equip_tint_mask_frame`; every item draw site resolves through `item_art::resolve`; testing bridge `set_item_tint` / MCP `hb_set_item_tint` (HB-0441).
 - Items with a cache `color_id` draw tinted (usage item); masked potion art as displays 371-373, with separate ground and pack art each on its own tint mask (HB-0450).

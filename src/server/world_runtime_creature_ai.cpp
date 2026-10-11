@@ -309,6 +309,21 @@ namespace hb::server
 		return terms;
 	}
 
+	bool world_runtime::owner_side_of(const npc& subject, std::uint32_t id) const
+	{
+		if (!subject.is_summon() || id == 0)
+		{
+			return false;
+		}
+		if (const client_session* owner = find_session_by_character(subject.summoner_character_id);
+		    owner != nullptr && owner->entity.id() == id)
+		{
+			return true;
+		}
+		const npc* creature = find_npc(id);
+		return creature != nullptr && creature->summoner_character_id == subject.summoner_character_id;
+	}
+
 	bool world_runtime::player_is_prey(const npc& subject, const client_session& candidate,
 	                                   const prey_terms& terms) const
 	{
@@ -599,7 +614,9 @@ namespace hb::server
 		// While chasing, drop a target that is gone or concealed from us, and break off when we strayed too far.
 		if (subject.state == npc::ai_state::chase)
 		{
-			const bool target_ok = target_valid && target_map_id == subject.map_id;
+			// A summon never holds its owner's side, however the target was taken (HB-0455).
+			const bool target_ok =
+				target_valid && target_map_id == subject.map_id && !owner_side_of(subject, subject.target_id);
 			const leash_verdict leashed = judge_leash(chase_anchor, leash, here, {target_x, target_y}, chase.measure);
 			// The give-up (user, 2026-10-01, HB-0278): the terrain offers no path, and no nearer and no strike
 			// attempted for the whole window. A pet leashed to its owner is not asked.
@@ -1081,7 +1098,7 @@ namespace hb::server
 		{
 			tile = hb::shared::game::tile_coord{creature->entity.tile_x(), creature->entity.tile_y()};
 		}
-		if (!tile.has_value())
+		if (!tile.has_value() || owner_side_of(subject, picked))
 		{
 			m_scripts.count_refused_answer(scripts::hook_id::creature_before_engage);
 			return result;

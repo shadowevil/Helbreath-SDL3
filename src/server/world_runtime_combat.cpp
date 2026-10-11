@@ -387,10 +387,10 @@ namespace hb::server
 		}
 
 		// Retaliation (combat_design sect. 10): an untargeted creature that can wander or is aggressive turns on its
-		// attacker; a summon never on its own summoner (their splash lands beside them). A blow that lands on a
-		// leash-pulled creature came from inside its spawn leash, and ends the pull (take_target).
-		const bool struck_by_own_summoner = victim.is_summon() && source.player != nullptr &&
-		                                    source.player->character_id == victim.summoner_character_id;
+		// attacker; a summon never on its summoner's side (their splash lands beside them). Judged by the id, since a
+		// splash, a field or a status tick carries no session (HB-0455). A blow that lands on a leash-pulled creature
+		// came from inside its spawn leash, and ends the pull (take_target).
+		const bool struck_by_own_summoner = owner_side_of(victim, source.id);
 		const bool may_turn = harmful && !killed && source.id != 0 && !struck_by_own_summoner;
 		bool retaliate = may_turn && victim.target_id == 0 && victim.state != npc::ai_state::chase &&
 		                 (victim.wander_radius > 0 || victim.is_aggressive);

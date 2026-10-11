@@ -2095,6 +2095,8 @@ namespace hb::server
 		};
 		// The summoner of a summon, when they are in this world and on its map; nullptr otherwise.
 		[[nodiscard]] client_session* present_owner_of(const npc& subject);
+		// Is this id the summon's own summoner or another summon of theirs? Never a target, by any path (HB-0455).
+		[[nodiscard]] bool owner_side_of(const npc& subject, std::uint32_t id) const;
 		// May it take this player / this creature? Entered, alive and on its map; hostile (or terms.aggressor_id);
 		// not concealed from it; not under arrival grace; not its own summoner; and inside the leash test the
 		// chase-drop asks.
@@ -3210,8 +3212,11 @@ namespace hb::server
 		// The modifier roll: the type's chance, then the weights, over many seeded spawns; an ineligible modifier
 		// never; a summon only summon_use ones; through roll_creature and add_npc, one instance at most.
 		[[nodiscard]] static bool self_test_script_modifiers(hb::shared::db::database& world, map_service& maps);
-		// summon_use decides what a summon runs; a boss_mode creature stays awake where a plain one sleeps.
+		// A summon runs its type's entity and behavior scripts; a boss_mode creature stays awake where a plain one sleeps.
 		[[nodiscard]] static bool self_test_script_flags(hb::shared::db::database& world, map_service& maps);
+		// HB-0455: a summon never targets its owner's side - a script's pick, a hit from the owner (a splash's bare id
+		// too), or a chase already held on them.
+		[[nodiscard]] static bool self_test_summon_owner_side(hb::shared::db::database& world, map_service& maps);
 		// HB-0406: the six creature modifiers - each one's effect, the 50/50 spawn split, who never takes one, the
 		// status call and the Fire Strike death blast.
 		[[nodiscard]] static bool self_test_entity_modifiers(hb::shared::db::database& world, map_service& maps);

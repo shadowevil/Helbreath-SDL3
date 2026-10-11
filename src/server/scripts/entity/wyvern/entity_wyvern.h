@@ -33,7 +33,7 @@ namespace hb::server::scripts
 	class entity_wyvern final : public combat_script<entity_wyvern, wyvern_settings>
 	{
 	public:
-		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
+		static constexpr script_flags flags = {.boss_mode = true};
 		static constexpr std::string_view script_name = "wyvern";
 		static constexpr creature_ref creature = {.id = 47, .internal_name = "wyvern"};
 

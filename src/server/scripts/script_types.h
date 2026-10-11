@@ -59,7 +59,8 @@ namespace hb::server::scripts
 	struct script_flags
 	{
 		bool boss_mode = false;  // once woken, its creature does not fall asleep (entity and behavior scripts)
-		bool summon_use = false; // a summoned copy of the creature runs this script too
+		bool summon_use = false; // a summon may roll this modifier (entity_modifier only; a summon always runs its type's
+		                         // entity and behavior scripts, HB-0455)
 	};
 
 	// A named id a script uses, as its own private static constexpr copy (plan sect. 2c). Both halves are checked

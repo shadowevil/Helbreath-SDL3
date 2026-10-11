@@ -571,8 +571,8 @@ namespace hb::server
 			return made;
 		};
 		sc::script_registry registry;
-		registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_wild_only", flagged(slime_id, {})));
-		registry.add(sc::make_probe(sc::behavior_script_id::probe_first, "probe_pet_too",
+		registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_entity", flagged(slime_id, {})));
+		registry.add(sc::make_probe(sc::behavior_script_id::probe_first, "probe_behavior",
 		                            flagged(slime_id, {.boss_mode = false, .summon_use = true})));
 		registry.add(sc::make_probe(sc::entity_script_id::probe_second, "probe_boss",
 		                            flagged(ant_id, {.boss_mode = true, .summon_use = false})));
@@ -595,10 +595,9 @@ namespace hb::server
 		const npc& summoned_boss = *sim.find_npc(boss_pet_guid);
 		const sc::hook_table* pet_table = sim.m_scripts.creature_table(summoned);
 		const sc::hook_table* wild_table = sim.m_scripts.creature_table(wild);
-		check(pet_table != nullptr && pet_table->instances().size() == 1 &&
-		          pet_table->instances().front().entry->name() == "probe_pet_too" && wild_table != nullptr &&
-		          wild_table->instances().size() == 2 && !summoned_boss.scripted,
-		      "script flags: a summon runs only its summon_use scripts, and none when it has none");
+		check(pet_table != nullptr && pet_table->instances().size() == 2 && wild_table != nullptr &&
+		          wild_table->instances().size() == 2 && summoned_boss.scripted && summoned_boss.boss_mode,
+		      "script flags: a summon runs its type's scripts as a wild one does, summon_use or not (HB-0455)");
 
 		npc& boss_placed = *sim.find_npc(boss_guid);
 		npc& wild_placed = *sim.find_npc(wild_guid);
@@ -610,6 +609,109 @@ namespace hb::server
 		          !creature_activity::may_sleep(boss_placed, later, grace) &&
 		          creature_activity::may_sleep(wild_placed, later, grace),
 		      "script flags: a woken boss_mode creature stays awake where a plain one may sleep");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_summon_owner_side(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace sc = scripts;
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr int slime_id = 1;
+		constexpr std::int64_t owner_character = 3991;
+		constexpr std::int64_t stranger_character = 3992;
+		constexpr std::uint32_t owner_id = 39'910;
+		constexpr std::uint32_t pet_guid = creature_guid_base + 39'911;
+		constexpr std::uint32_t sibling_guid = creature_guid_base + 39'912;
+		constexpr std::uint32_t stranger_pet_guid = creature_guid_base + 39'913;
+		constexpr int owner_gap = 1;
+		constexpr int spot_offset = 2;
+		constexpr int pool_hp = 500;
+		constexpr int graze = 1;
+		constexpr int sight = 8;
+		constexpr double never = 1.0e12;
+		constexpr double now = 70.0;
+
+		sc::probe_journal journal;
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const game::map_data* map = field.has_value() ? maps.map_of(field->identity.id) : nullptr;
+		const bool ready = rig.loaded && map != nullptr && rig.creatures.template_of(slime_id) != nullptr;
+		check(ready, "summon owner side: the catalogs load, a map has clear ground, slime exists");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_now_seconds = now;
+		sim.m_npcs.reserve(3);
+		sim.m_clients.reserve(1); // held by reference below
+
+		// A script that picks the owner and always hits back: the world alone must keep the summon off them.
+		sc::probe_config turncoat;
+		turncoat.creature_ids = {slime_id};
+		turncoat.hooks = sc::hook_bit(sc::hook_id::creature_before_engage) |
+		                 sc::hook_bit(sc::hook_id::creature_before_retaliate);
+		turncoat.retarget_to = owner_id;
+		turncoat.flag_to = true;
+		turncoat.journal = &journal;
+		sc::script_registry registry;
+		registry.add(sc::make_probe(sc::entity_script_id::probe_first, "probe_turncoat", std::move(turncoat)));
+		sim.m_scripts.self_test_replace_registry(std::move(registry));
+
+		client_session& owner =
+			sim.self_test_enter_player(owner_id, owner_character, field->identity, centre.x + owner_gap, centre.y);
+		owner.max_hp = pool_hp;
+		const auto summon_of = [&](std::uint32_t guid, std::int64_t summoner, int x) -> npc&
+		{
+			npc row = self_test_creature(guid, field->identity.id, x, centre.y);
+			row.summoner_character_id = summoner;
+			row.entity.set_faction(game::faction::enemy); // hostile to the owner by faction: only the owner rule spares them
+			row.next_attack_time = never;
+			npc& placed = sim.add_npc(std::move(row), now);
+			placed.is_aggressive = true;
+			placed.wander_radius = sight;
+			placed.aggro_radius = sight;
+			placed.max_hp = pool_hp;
+			placed.current_hp = pool_hp;
+			return placed;
+		};
+		npc& pet = summon_of(pet_guid, owner_character, centre.x);
+		const npc& sibling = summon_of(sibling_guid, owner_character, centre.x - spot_offset);
+		const npc& stranger_pet = summon_of(stranger_pet_guid, stranger_character, centre.x + spot_offset);
+		check(pet.scripted && sim.owner_side_of(pet, owner_id) && sim.owner_side_of(pet, sibling.entity.id()) &&
+		          !sim.owner_side_of(pet, stranger_pet.entity.id()) && !sim.owner_side_of(stranger_pet, owner_id),
+		      "summon owner side: the owner and the owner's other summons are its side, a stranger's summon is not");
+
+		const auto reset = [&pet]()
+		{
+			pet.state = npc::ai_state::wander;
+			pet.target_id = 0;
+			pet.path.clear();
+			pet.path_index = 0;
+		};
+		// A script-picked target: the owner is refused.
+		reset();
+		sim.decide_npc(pet, *map, now);
+		check(pet.target_id != owner_id, "summon owner side: a script's pick of the owner is refused");
+
+		// The owner's splash, field or status tick carries only the id: the summon does not turn on them.
+		reset();
+		static_cast<void>(sim.apply_health_delta(pet, -graze, health_source{nullptr, owner_id}, nullptr, now,
+		                                         damage_delivery::spell));
+		check(pet.target_id != owner_id, "summon owner side: struck by its owner's splash, it never turns on them");
+		reset();
+		static_cast<void>(sim.apply_health_delta(pet, -graze, struck_by(owner), nullptr, now, damage_delivery::melee));
+		check(pet.target_id != owner_id, "summon owner side: struck by its owner directly, it never turns on them");
+
+		// A target already held on the owner's side is dropped at its next decision.
+		reset();
+		take_target(pet, owner_id);
+		sim.decide_npc(pet, *map, now);
+		check(pet.target_id != owner_id, "summon owner side: a chase held on the owner is dropped");
 		return check.ok();
 	}
 

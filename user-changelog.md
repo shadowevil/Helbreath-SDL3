@@ -41,6 +41,7 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- Summoned creatures fight like their wild kin, with the same attacks and spells.
 - The poison clouds around poisonous creatures now glow over the creature instead of hiding behind it.
 - Every map is filled to between half and three quarters of its creature limit, which grows with the map's open ground: quiet maps such as the towns, farms, Tower of Hell and Middleland gain wandering monsters, Middleland adds Orc Mages and more of its rarer monsters, the Druncn City gets its roaming monsters back, and the most crowded maps (the Inferno levels, Procella, the battlefield and some dungeons and hunting zones) thin out.
 - Every map has a creature limit; once it is full no monster spawns there and summoning fails until room frees up.

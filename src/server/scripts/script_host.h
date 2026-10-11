@@ -74,8 +74,8 @@ namespace hb::server::scripts
 		// considers only summon_use modifiers. none when it spawns plain.
 		[[nodiscard]] entity_modifier_id pick_modifier(const npc& rolled, const creature_template& tmpl, bool summon);
 		// Builds a creature's instances as it enters the world: entity script, then its modifier (npc::modifier;
-		// a resumed creature takes the one the state layer saved), then behavior script - a summon skipping any
-		// without summon_use. Sets npc::scripted and npc::boss_mode; no table when nothing applies.
+		// a resumed creature takes the one the state layer saved), then behavior script - a summon
+		// the same as a wild one of its type. Sets npc::scripted and npc::boss_mode; no table when nothing applies.
 		void build_creature(npc& placed, bool resumed);
 		// Tears its instances down as it leaves the world (remove_npc); the text layer drops its lines.
 		void destroy_creature(const npc& leaving);

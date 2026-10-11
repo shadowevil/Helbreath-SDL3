@@ -148,11 +148,11 @@ namespace hb::server::scripts
 
 	script_host::creature_set script_host::resolve_creature(const npc& creature) const
 	{
-		const bool summon = creature.is_summon();
-		const auto usable = [summon](script_entry* entry) -> script_entry*
+		const auto usable = [](script_entry* entry) -> script_entry*
 		{
-			const bool runs = entry != nullptr && !entry->faulted() && (!summon || entry->flags().summon_use);
-			return runs ? entry : nullptr;
+			// A summon runs its type's scripts as the wild one does (HB-0455); the world keeps its owner and allies off
+			// its prey list, so no script decides allegiance.
+			return entry != nullptr && !entry->faulted() ? entry : nullptr;
 		};
 		creature_set set;
 		if (const creature_links* links = m_registry.links_of(creature.creature_id))

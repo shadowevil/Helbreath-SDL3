@@ -23,7 +23,7 @@ namespace hb::server::scripts
 	class entity_tigerworm final : public combat_script<entity_tigerworm, tigerworm_settings>
 	{
 	public:
-		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
+		static constexpr script_flags flags = {.boss_mode = true};
 		static constexpr std::string_view script_name = "tigerworm";
 		static constexpr creature_ref creature = {.id = 46, .internal_name = "tigerworm"};
 

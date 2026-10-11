@@ -19,7 +19,7 @@ namespace hb::server::scripts
 	class entity_hellclaw final : public combat_script<entity_hellclaw, hellclaw_settings>
 	{
 	public:
-		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
+		static constexpr script_flags flags = {.boss_mode = true};
 		static constexpr std::string_view script_name = "hellclaw";
 		static constexpr creature_ref creature = {.id = 45, .internal_name = "hellclaw"};
 
