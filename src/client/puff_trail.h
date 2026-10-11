@@ -45,7 +45,14 @@ namespace hb::client
 		double fade_out_ms = default_fade_out_ms;
 		std::uint8_t alpha = opaque;     // the peak, reached through the hold
 		std::optional<color> tint;       // replaces the effect's own colour-mod when present
-		bool over_entities = true;       // a cloud in the air (draws over bodies) or a decal under them
+		// A decal under bodies (ground), a cloud depth-sorted with them (air), or drawn over every body (over).
+		enum class layer_mode
+		{
+			ground,
+			air,
+			over
+		};
+		layer_mode layer = layer_mode::air;
 		// Where the cloud sits on the spawn point: its bottom edge at the host's feet and growing up from there
 		// (feet), or centred on the ground point (centre).
 		enum class anchor_mode

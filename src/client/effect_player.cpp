@@ -111,7 +111,19 @@ namespace hb::client
 		}
 		if (const auto found = block.find("layer"); found != block.end() && found->is_string())
 		{
-			spec.over_entities = found->get<std::string>() != "ground";
+			const std::string mode = found->get<std::string>();
+			if (mode == "ground")
+			{
+				spec.layer = puff_trail_spec::layer_mode::ground;
+			}
+			else if (mode == "over")
+			{
+				spec.layer = puff_trail_spec::layer_mode::over;
+			}
+			else if (mode != "air")
+			{
+				log::warning("effect '{}' puff_trail layer '{}' is not ground, air or over - air used", id, mode);
+			}
 		}
 		const double scale = std::clamp(spec.size_scale, 0.0, puff_trail_spec::max_size_scale);
 		if (scale != spec.size_scale || scale <= 0.0)

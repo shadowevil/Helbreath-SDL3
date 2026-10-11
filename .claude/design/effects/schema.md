@@ -209,15 +209,17 @@ fades out. The emitter stops when its host loses the status, leaves view or dies
 | `fade_in_ms`, `hold_ms`, `fade_out_ms` | the life of one puff |
 | `alpha` | the peak alpha, 0..255 |
 | `tint` | optional `[r,g,b]`, overriding the record's tint |
-| `layer` | `"air"` (default, over bodies) or `"ground"` (a decal under them) |
+| `layer` | `"air"` (default: depth-sorted with bodies by its tile), `"ground"` (a decal under them) or `"over"` (drawn after the sorted world, so it overlaps every body, its host included) |
 | `anchor` | `"centre"` (default) or `"feet"`: the puff's bottom edge sits at the host's foot point and it grows upward |
 | `anchor_to` | `"position"` (default: the host's interpolated world position at spawn, so a walking host lays a trail) or `"tile"` (the tile centre) |
 | `rise_px` / `rise_host_share` | upward drift over the puff's life, in px (0..512) and/or as a share of the host height (0..2); added together |
 | `scale_start` / `scale_end` | size multipliers at birth and end of life (0..8, default 1 / 1); rise and growth ease out `1-(1-t)^2` |
 
 Scaling is nearest-neighbour. Live puffs are capped at 512 and cleared on a map change. `poison_puffs` (in
-effects.hba) uses `poison_cloud_small`, anchor feet, scale 0.4 to 1.2, rise half the host height, a spawn gap of
-350-550 ms, 900/700/1400 ms for fade in, hold and fade out (3 s), alpha 200 and tint [150,255,130].
+effects.hba) uses `poison_cloud_small`, anchor feet, scale 0.4 to 1.2, rise a quarter of the host height, a spawn gap of
+350-550 ms, 900/700/1400 ms for fade in, hold and fade out (3 s), layer over, alpha 130 and tint [90,170,70]. The
+blend is the record's own `blend` key; poison_puffs is `"add"` (HB-0454), so the tint and alpha are kept low to read
+as a cloud rather than a glare.
 
 ### 6y. `flash` - a sheetless overexposed burst (HB-0438, 2026-10-10)
 

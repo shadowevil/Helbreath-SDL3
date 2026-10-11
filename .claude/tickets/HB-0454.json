@@ -1,0 +1,20 @@
+{
+  "id": "HB-0454",
+  "summary": "Poison cloud from poisonous entities draws over the host, additive",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T13:43:41Z",
+  "updated": "2026-10-11T13:56:39Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/puff_trail.h"
+    ],
+    "tickets": []
+  },
+  "body": "User: the poison cloud a poisonous entity emits (puff_trail) should draw over the entity with an additive blend.\n"
+}

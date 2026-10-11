@@ -353,6 +353,10 @@ namespace hb::client
 			{
 				continue; // the viewer does not know this entity: draw nothing (the line still ages)
 			}
+			// one rounding for the whole block: the plate lands on whole pixels, so the text takes the same
+			// origin and the two move as one piece instead of the text sliding inside its plate (HB-0452)
+			center_x = std::round(center_x);
+			foot_y = std::round(foot_y);
 			// one home over the head, a world distance; a lone block takes it
 			const float home_row_top = foot_y - static_cast<float>(say_bubble_foot_offset) * world_scale;
 			// with both up, the cast line keeps the home and the bubble rises above it by the measured depths

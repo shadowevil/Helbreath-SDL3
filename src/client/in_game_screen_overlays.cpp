@@ -217,8 +217,12 @@ namespace hb::client
 		const world_point foot = entity_render_center(subject, extra_seconds, tile_pixels);
 		// to_screen_x/zoom is a 640-logical x; the world fills the window, so scale it to the UI width to
 		// keep the overlay over the entity in widescreen (identity at 4:3 / letterbox, ui_width == 640)
-		center_x = static_cast<float>(m_camera.to_screen_x(foot.x)) / m_camera_zoom * overlay_scale();
-		foot_y = static_cast<float>(m_camera.to_screen_y(foot.y)) / m_camera_zoom;
+		// the world layer composites shifted back by the camera's sub-pixel remainder (end_world_layer), so the
+		// overlay takes the same shift or it saw-tooths up to a world pixel against its sprite (HB-0452)
+		const double world_x = static_cast<double>(m_camera.to_screen_x(foot.x)) - m_camera.subpixel_x();
+		const double world_y = static_cast<double>(m_camera.to_screen_y(foot.y)) - m_camera.subpixel_y();
+		center_x = static_cast<float>(world_x) / m_camera_zoom * overlay_scale();
+		foot_y = static_cast<float>(world_y) / m_camera_zoom;
 	}
 
 	void in_game_screen::draw_entity_overlays(renderer& target, double extra_seconds)

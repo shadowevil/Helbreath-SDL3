@@ -140,8 +140,10 @@
 - The click that aims a spell no longer becomes a hold-to-walk when the cast clears (replacing HB-0354's held-cast rule), which removed a 164-247 ms (Debug) path search toward the occupied aim tile (HB-0398).
 - The critical strike's ground light covers its whole lit stretch, from the fading front to the travelling one, as a row of soft pools (spaced at most half a radius, even brightness, round ends, 2:1 foreshortened) whose brightness follows only the fade (HB-0397).
 - An effect's ground light pool counts the spell layer's lift (`spawn_height`, or a bolt's launch height) when judging it airborne, so Celebrating Light's fireworks light the ground under them again (lost in fd26f11, 2026-07-30; HB-0397).
+- Say bubbles and entity overlays apply the camera sub-pixel scroll shift the world layer composites with, and bubbles round their anchor once so plate and text move together, removing the jitter while speakers move (HB-0452).
 
 **Added**
+- `puff_trail` `layer` accepts `"over"` to draw puffs after the depth-sorted world; `poison_puffs` uses it with an additive blend, tint [90,170,70], alpha 130 and a rise of a quarter of the host height (HB-0454).
 - Item art recolours through an optional greyscale mask from a dedicated mask atlas (`sprites/item_atlases/03`), luminance-preserving and baked once per frame/mask/colour; views take `ground/pack/equip_tint_mask_frame`; every item draw site resolves through `item_art::resolve`; testing bridge `set_item_tint` / MCP `hb_set_item_tint` (HB-0441).
 - Items with a cache `color_id` draw tinted (usage item); masked potion art as displays 371-373, with separate ground and pack art each on its own tint mask (HB-0450).
 - World 0038 moves the Small Health Potion (item 3) to the masked small potion art (display 371) with the potion-red tint (HB-0450).

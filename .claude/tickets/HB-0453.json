@@ -1,0 +1,18 @@
+{
+  "id": "HB-0453",
+  "summary": "Cannot toggle combat mode while moving",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T13:41:20Z",
+  "updated": "2026-10-11T13:41:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User: the combat mode toggle does nothing while the character is moving; it must work mid-move.\n"
+}

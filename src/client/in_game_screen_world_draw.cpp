@@ -255,10 +255,14 @@ namespace hb::client
 		for (std::size_t p = 0; p < m_puffs.size(); ++p)
 		{
 			const puff& left = m_puffs.at(p);
+			if (left.spec.layer == puff_trail_spec::layer_mode::over)
+			{
+				continue; // drawn after the sorted world, over every body (draw_world_sprites)
+			}
 			draw_item d;
 			d.tile_y = left.tile_y;
 			d.tile_x = left.tile_x;
-			d.tie = left.spec.over_entities ? air_draw_tie : ground_draw_tie;
+			d.tie = left.spec.layer == puff_trail_spec::layer_mode::air ? air_draw_tie : ground_draw_tie;
 			d.puff_index = static_cast<int>(p);
 			items.push_back(d);
 		}
@@ -760,6 +764,17 @@ namespace hb::client
 					target.end_walk_behind();
 				}
 			}
+		}
+		// Puffs on the over layer: past the depth sort, so the cloud overlaps every body (HB-0454).
+		for (std::size_t p = 0; p < m_puffs.size(); ++p)
+		{
+			if (m_puffs.at(p).spec.layer != puff_trail_spec::layer_mode::over)
+			{
+				continue;
+			}
+			draw_item over{};
+			over.puff_index = static_cast<int>(p);
+			draw_status_puff(target, over, extra_seconds);
 		}
 	}
 
