@@ -19,15 +19,71 @@ namespace hb::shared::schema::models
 				table_builder t("accounts");
 				t.integer("id").key().rowid();
 				t.text("name").nocase().unique().max_length(account_name_max_length);
-				t.text("password_hash");
-				t.text("password_salt");
 				// Required, and with no default: an account is created with the address it registered with,
 				// and '' is not an address. Bounded by its wire field (C2a).
 				t.text("email").max_length(account_email_max_length);
+				t.text("password_hash");
+				t.text("password_salt");
+				// Standing: HB-0478. 1 = the account is eligible to act as a GM, so its character role applies; 0 = always treated
+				// as a player. Set in the database, not chosen by the player.
+				t.integer("is_gm_available").defaults("0").flag();
 				// Unix seconds.
 				t.integer("created_at");
 				// Unix seconds, or NULL for an account that has never logged in.
 				t.integer("last_login_at").null();
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0478: a character's chat-command role level, granted only by editing this table in the database (never by
+				// a command). No row = level 0. The value is checked against world roles when the world loads it.
+				table_builder t("character_roles");
+				t.integer("character_id").key();
+				t.integer("role_level").defaults("0").check("role_level >= 0");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0478: the audit trail of every chat command run at role level above 0, success or failure.
+				table_builder t("chat_command_log");
+				// Identity. Server-assigned (minted like an item guid, no AUTO_INCREMENT) so the row and its items go in one unit; also the replay key.
+				t.integer("id").key();
+				// Unix seconds; the insert may leave it out (the default is the server clock, an expression default).
+				t.integer("logged_at").defaults("(UNIX_TIMESTAMP())");
+				// Who. The character row may go; the entry stays, with a NULL character.
+				t.integer("account_id");
+				t.integer("character_id").null();
+				// The character the command was aimed at, or NULL when it had none (or the character is gone).
+				t.integer("target_character_id").null();
+				t.integer("role_level").check("role_level >= 0");
+				// What. command_id is world chat_commands.id with no key: the entry outlives a retired command.
+				t.integer("command_id").check("command_id > 0");
+				t.text("arguments").max_length(chat_command_log_arguments_max_length);
+				t.integer("result_code").check("result_code >= 0");
+				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.references("target_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				t.index("idx_chat_command_log_account_logged_at", {"account_id", "logged_at"});
+				t.index("idx_chat_command_log_character_id", {"character_id"});
+				t.index("idx_chat_command_log_target_character_id", {"target_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0478: what a logged command created, one row per item stack.
+				table_builder t("chat_command_log_items");
+				// Identity.
+				t.integer("id").key().rowid();
+				t.integer("log_id");
+				// The created instance (player_items.guid), with no key: the entry outlives the item.
+				t.integer("player_item_id").null();
+				// What. item_id is the world items.id definition, with no key: the entry outlives a retired item.
+				t.integer("item_id");
+				t.integer("quantity").check("quantity > 0");
+				t.integer("color_id").defaults("0").check("color_id >= 0");
+				t.references("log_id", "chat_command_log", "id", schemata::ReferentialAction::cascade);
+				t.index("idx_chat_command_log_items_log_id", {"log_id"});
 				model.add_table(t.take());
 			}
 
@@ -76,20 +132,30 @@ namespace hb::shared::schema::models
 				t.integer("account_id");
 				t.text("name").nocase().unique().max_length(character_name_max_length);
 				t.integer("sex");
-				t.integer("skin");
+				// appearance_colors ids, from 1 (HB-0442); 0 is never a colour here.
+				t.integer("skin").check("skin > 0");
 				t.integer("hair_style");
-				t.integer("hair_color");
-				t.integer("underwear_color");
+				t.integer("hair_color").check("hair_color > 0");
+				t.integer("underwear_color").check("underwear_color > 0");
 				t.integer("strength");
 				t.integer("vitality");
 				t.integer("dexterity");
 				t.integer("intelligence");
 				t.integer("magic");
 				t.integer("charisma");
+				t.integer("spirit").defaults("10");
+				t.integer("agility").defaults("10");
+				t.integer("unspent_stat_points").defaults("0");
 				t.integer("level").defaults("1");
-				// Unix seconds.
-				t.integer("created_at");
+				t.integer("experience").defaults("0");
+				// The current pools; NULL means "not stored yet" (a character never saved enters at full, derived from
+				// its stats), never a -1.
+				t.integer("cur_hp").null();
+				t.integer("cur_mp").null();
+				t.integer("cur_sp").null();
 				t.integer("hunger").defaults("100");
+				// HB-0424: critical strikes banked; a count, so never negative.
+				t.integer("critical_strikes").defaults("0").check("critical_strikes >= 0");
 				t.integer("faction").defaults("0");
 				// The PvP opt-in, hb::shared::game::engagement: 0 civilian, 1 combatant - an on/off flag, and
 				// .claude/design/combat_design.md documents no third value.
@@ -97,15 +163,8 @@ namespace hb::shared::schema::models
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");
-				// The current pools; NULL means "not stored yet" (a character never saved enters at full, derived from
-				// its stats), never a -1.
-				t.integer("cur_hp").null();
-				t.integer("cur_mp").null();
-				t.integer("cur_sp").null();
-				t.integer("experience").defaults("0");
-				t.integer("spirit").defaults("10");
-				t.integer("agility").defaults("10");
-				t.integer("unspent_stat_points").defaults("0");
+				// Unix seconds.
+				t.integer("created_at");
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_characters_account", {"account_id"});
 				// The parent key of every (character_id, account_id) reference below. A composite foreign key
@@ -123,18 +182,22 @@ namespace hb::shared::schema::models
 				t.integer("character_id").null();
 				// world items(id). NO ACTION: an item somebody owns cannot be deleted from the world (X1).
 				t.integer("item_id");
+				// appearance_colors id for the item's usage; 0 = default art, no tint (HB-0442).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
+				t.integer("usage_count").defaults("0");
+				// NULL = never initialised, which reads as full (the definition's max_durability). Was -1
+				// standing in for that.
+				t.integer("current_durability").null();
 				t.integer("location").defaults("0");
+				// The equip_position a worn piece occupies; 0 = not worn (HB-0466).
+				t.integer("worn_slot").defaults("0").check("worn_slot BETWEEN 0 AND 15");
 				t.integer("pos_x").defaults("0");
 				t.integer("pos_y").defaults("0");
 				t.integer("pos_z").defaults("1");
 				// Unix seconds, both.
 				t.integer("obtained_when");
 				t.integer("last_updated");
-				t.integer("usage_count").defaults("0");
-				// NULL = never initialised, which reads as full (the definition's max_durability). Was -1
-				// standing in for that.
-				t.integer("current_durability").null();
 				t.references_composite({"character_id", "account_id"}, "characters", {"id", "account_id"},
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);

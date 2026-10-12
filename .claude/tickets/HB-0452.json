@@ -1,0 +1,21 @@
+{
+  "id": "HB-0452",
+  "summary": "Chat bubbles jitter while the speaker moves",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T13:41:00Z",
+  "updated": "2026-10-11T14:42:13Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/say_bubbles.cpp",
+      "src/client/in_game_screen_overlays.cpp:190"
+    ],
+    "tickets": []
+  },
+  "body": "User: chat bubbles jitter while the speaker moves; they must slide smoothly with the sprite.\n"
+}

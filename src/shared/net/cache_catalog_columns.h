@@ -70,7 +70,8 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
-			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_type"});
+			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_sub_type", "color_id",
+			 "faction_restriction"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -88,7 +89,30 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index sell_price = position_of(names, "sell_price");
 		static constexpr hb::shared::db::column_index buy_price = position_of(names, "buy_price");
 		static constexpr hb::shared::db::column_index max_durability = position_of(names, "max_durability");
-		static constexpr hb::shared::db::column_index ammo_type = position_of(names, "ammo_type");
+		static constexpr hb::shared::db::column_index ammo_sub_type = position_of(names, "ammo_sub_type");
+		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
+		static constexpr hb::shared::db::column_index faction_restriction = position_of(names, "faction_restriction");
+	};
+
+	struct item_set_definition_columns
+	{
+		static constexpr auto names =
+			std::to_array<std::string_view>({"id", "set_name", "pieces_required", "physical_damage_bonus_pct",
+			                                 "magic_damage_bonus_pct", "bonus_kind"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index set_name = position_of(names, "set_name");
+		static constexpr hb::shared::db::column_index pieces_required = position_of(names, "pieces_required");
+		static constexpr hb::shared::db::column_index physical_damage_bonus_pct =
+			position_of(names, "physical_damage_bonus_pct");
+		static constexpr hb::shared::db::column_index magic_damage_bonus_pct = position_of(names, "magic_damage_bonus_pct");
+		static constexpr hb::shared::db::column_index bonus_kind = position_of(names, "bonus_kind");
+	};
+
+	struct item_set_member_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"set_id", "item_id"});
+		static constexpr hb::shared::db::column_index set_id = position_of(names, "set_id");
+		static constexpr hb::shared::db::column_index item_id = position_of(names, "item_id");
 	};
 
 	struct creature_columns
@@ -121,6 +145,17 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>({"gameobject_id", "dialog_id"});
 		static constexpr hb::shared::db::column_index gameobject_id = position_of(names, "gameobject_id");
 		static constexpr hb::shared::db::column_index dialog_id = position_of(names, "dialog_id");
+	};
+
+	// hb_world appearance_colors (HB-0442): one colour of one usage.
+	struct appearance_color_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"usage", "id", "red", "green", "blue"});
+		static constexpr hb::shared::db::column_index usage = position_of(names, "usage");
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index red = position_of(names, "red");
+		static constexpr hb::shared::db::column_index green = position_of(names, "green");
+		static constexpr hb::shared::db::column_index blue = position_of(names, "blue");
 	};
 
 	// hb_world gameobject_footprints (HB-0321): one blocked tile of an object type, as an offset from its placement.

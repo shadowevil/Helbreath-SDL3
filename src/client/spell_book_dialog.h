@@ -6,12 +6,14 @@
 #include "spell_text.h"    // spell_lock + the element labels
 #include "ui_colors.h"     // ui_colors::element_color - the element palette a row draws from
 #include "ui_controls.h"   // toggle - the study footer's auto-advance checkbox
+#include "ui_layout.h"     // row_list - the book and dev pages' selectable rows
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -96,6 +98,8 @@ namespace hb::client
 		// STUDY MODE: the auto-advance toggle was clicked; the screen persists the choice into game_settings
 		// (magic-shop.md 5c.1, PM amendment 2026-09-15).
 		std::function<void(bool on)> on_set_study_auto_advance;
+		// What is left of a spell's cooldown, 1 just cast down to 0 ready; asked per drawn row (null = no cooldowns).
+		std::function<double(std::uint16_t spell_id)> cooldown_fraction_of;
 	};
 
 	// THE PLAYER'S SPELL BOOK (spells.md 4.25 - 4.29): pages by CIRCLE, eight rows of name, element and mana a page.
@@ -191,10 +195,9 @@ namespace hb::client
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
-		static constexpr color row_hover{255, 255, 255, 38};    // faint wash under the hovered row
-		static constexpr color row_selected{120, 180, 255, 74}; // the armed row stays lit
-
-		static constexpr int requirement_gap = 6; // study mode: air between a row's INT and SPI figures
+		static constexpr int unwrapped_width = 1 << 20; // a one-line run of text that never wraps
+		static constexpr std::string_view unmet_open = "[unmet]"; // an unmet requirement figure, as markup
+		static constexpr std::string_view unmet_close = "[/]";
 
 		// study mode: the auto-advance row above the strip; pad_x matches the strip's own so the two bands
 		// read as one footer.
@@ -231,7 +234,6 @@ namespace hb::client
 
 		// the open circle's rows, rebuilt on a circle change so every pass of a frame agrees on what row 3 is
 		void rebuild_visible();
-		[[nodiscard]] int row_at(int local_y) const; // the visible-row index under a y, or -1
 		void set_circle(int circle);
 		// The row metrics, measured ONCE at open (coding_standards.md sect. 14): font_cache reports LOGICAL
 		// metrics, so the numbers hold at any density.
@@ -247,6 +249,10 @@ namespace hb::client
 		// amendment 2026-09-15) - the footer beside the circle strip it toggles the behaviour of.
 		void layout_study_toggle(const rect& footer);
 		void draw_row_tooltip(renderer& target, screen_context& ctx, const spell_book_entry& entry) const;
+		// A spell's name; while it cools down (`cooldown` 1 -> 0) the shroud ink covers the letters, receding from the
+		// top down so the normal ink shows over a growing slice of them.
+		void draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x, int row_y,
+		                           int name_y, const color& ink, double cooldown) const;
 
 		// STUDY MODE: the dimmed state word ("Known" / "Not for sale") the row tail and its tooltip share; empty
 		// for the priced states, which draw the gold price instead.
@@ -284,9 +290,9 @@ namespace hb::client
 		spell_book_callbacks m_callbacks;
 
 		int m_circle = first_circle;
-		rect m_area{};   // the book page's scrolling list viewport (from layout_page)
-		int m_top_y = 0; // the page's scrolled content top (row i sits at m_top_y + i * m_row_height)
-		int m_hover_row = -1;
+		// the book page's rows (one per visible spell, laid out by layout_page); its hover is the hovered row. The
+		// armed spell is m_selected_index, keyed by spell rather than row, so it survives a circle change.
+		row_list m_book_rows;
 		int m_selected_index = -1; // the armed row, as an index into m_spells (survives a circle change)
 		bool m_studying = false;   // study mode (begin_study); never left in place - the screen re-mints the book
 
@@ -313,11 +319,13 @@ namespace hb::client
 		// dev pages (always members, never conditionally compiled - see the constructor note)
 		std::vector<std::string> m_effect_ids;
 		std::vector<std::string> m_preview_spell_ids;
-		int m_dev_hover_row = -1;
+		row_list m_dev_rows; // the active dev page's rows; the selection lives per page in m_dev_selected_row
 		std::array<int, dev_page_count> m_dev_selected_row{-1, -1}; // per dev page (effects, magic)
 		std::array<rect, dev_button_count> m_dev_button_rects{};
 		int m_dev_hover_button = -1;
 		std::optional<effect_player::blend_mode> m_blend; // nullopt = use the effect's JSON default_blend
+		// each study row's requirement figures, laid out once per spell (render_study_tail runs every frame)
+		mutable std::unordered_map<std::uint16_t, rich_text::paragraph> m_requirement_text;
 	};
 
 } // namespace hb::client

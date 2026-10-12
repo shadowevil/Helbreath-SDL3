@@ -1,0 +1,20 @@
+{
+  "id": "HB-0437",
+  "summary": "Pet class and renderer on the client",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-09T19:25:02Z",
+  "updated": "2026-10-11T02:43:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0434"
+    ]
+  },
+  "body": "Client side of pets: a pet class alongside creatures and the player.\n\nArt is authored in stage `entities.hba` (HB-0434):\n- `data/pets_registry.json`: pet_id 0-5, internal_name `tutelary_angel1..6`, draw_y_offset.\n- `sprites/pets/<internal_name>/00..05`, one sheet per action, all 8 directions: frame = (direction - 1) * frames_per_direction + step (`shared/game/animation.h`). Frames per direction come from the sheet's frame count / 8.\n\n| sheet | action | frames/dir |\n|---|---|---|\n| 00 | default (idle, stand, run) | 4 |\n| 01 | attack | 8 |\n| 02 | dash_attack | 8 |\n| 03 | cast | 16 |\n| 04 | hit | 4 |\n| 05 | dying | 8 |\n\n- A pet class with its own action enum and timing table, as creatures and the player have; it animates on its own clock, not the owner's frame.\n- Drawn at the owner's tile; 1999 draw offsets for reference: anchor + (20, -20), -30 x for directions 1, 2, 7, 8, plus draw_y_offset. Re-tune as needed.\n- Shares tiles with other entities: draw order and click/hit-testing must cope with a pet on an occupied tile (clicking a tile must still reach the owner/monster).\n- Tier aura/effect: PLACEHOLDER (each tier shows a different aura and/or effect).\n- Later, not now: draw the angel on the character equip screen.\n\n**Wire contract:** agreed with the server ticket first (pet flag, pet_id, owner, tier).\n\n2026-10-10: user confirmed in game - invisibility extends to the pet. Flash and swap pending user check.\n\n2026-10-10: user confirmed in game (pets, tiers, rings, star sparkles, night flash, swaps, invisibility) - done.\n"
+}

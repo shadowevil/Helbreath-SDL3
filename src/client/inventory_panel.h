@@ -28,7 +28,8 @@ namespace hb::client
 		std::uint16_t item_type = 0;
 		std::uint16_t item_sub_type = 0;
 		int material_type = 0;
-		int equip_position = 0;
+		int equip_position = 0; // the ITEM's position (a ring is finger)
+		int worn_slot = 0;      // while equipped, the slot it occupies (a ring: right_finger / left_finger); 0 otherwise
 		// the effect slots (item_effects ids, 0 = empty; HB-0388): one tooltip line each, resolved through the cache
 		item_text::effect_slots effect_ids{};
 		// melee damage range for a weapon (0/0 for non-weapons); the tooltip shows "Damage: min-max"
@@ -36,8 +37,11 @@ namespace hb::client
 		int damage_max = 0;
 		int defense = 0; // defense for an armor/clothing item (0 otherwise); the tooltip shows "Defense: N"
 		int sex_restriction = 0; // sex_requirement enum (0 = any); gates equip + shows a "<sex> only" tooltip line
+		int faction_restriction = 0; // game::faction (0 = any); gates equip + shows a "<faction> only" tooltip line
 		// the gameplay definition id (items cache / the wire) that keys cache lookups; 0 = unknown (a cache miss)
 		int item_id = 0;
+		// HB-0475: the tint a worn piece came with on the wire (another player's); 0 = take it from item_id's row
+		std::uint16_t color_id = 0;
 		// per-instance durability (plans/completed/shop-dialog.md 2a): 0/0 = indestructible, 0 of a positive max = broken
 		int current_durability = 0;
 		int max_durability = 0;
@@ -71,6 +75,9 @@ namespace hb::client
 		// one left-aligned stat row at (text_x, y); advances y by the row height
 		static void draw_stat_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
 		                           int stat_h, const color& text_color);
+		// the same for a row authored in lang.json, read as markup; server content keeps draw_stat_line (plain)
+		static void draw_template_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
+		                               int stat_h, const color& text_color);
 
 		static constexpr int divider_thickness = 1; // the rule between the stats and the description
 	};

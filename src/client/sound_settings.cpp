@@ -52,6 +52,7 @@ namespace hb::client
 					clamp_volume(audio.value(stem + "_volume", settings.channel_volume[channel]));
 				settings.channel_muted[channel] = audio.value(stem + "_muted", settings.channel_muted[channel]);
 			}
+			settings.angel_summon_sounds = audio.value("angel_summon_sounds", settings.angel_summon_sounds);
 		}
 		catch (const std::exception& error)
 		{
@@ -72,6 +73,7 @@ namespace hb::client
 			audio[stem + "_volume"] = clamp_volume(settings.channel_volume[channel]);
 			audio[stem + "_muted"] = settings.channel_muted[channel];
 		}
+		audio["angel_summon_sounds"] = settings.angel_summon_sounds;
 
 		// read-modify-write inside save_section, so the "graphics" / "game" sections (and any other) survive
 		return client_config::save_section(config_path, "audio", std::move(audio));

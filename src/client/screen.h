@@ -55,6 +55,7 @@ namespace hb::client
 	inline constexpr int initial_mouse_x = 320;
 	inline constexpr int initial_mouse_y = 240;
 	inline constexpr int unknown_wearer_sex = -1; // menus and character select: no local character yet
+	inline constexpr int unknown_wearer_faction = -1; // the same: no faction to judge an item against
 	inline constexpr int pointer_cursor_frame = 0; // ui_widgets::cursor's default pointer
 
 	// One phase of the loading screen's bulk asset load: a lang.json label shown over the progress bar
@@ -71,7 +72,7 @@ namespace hb::client
 	{
 		sprite_collection& ui_screens;
 		sprite_collection& ui_widgets;
-		sprite_collection& item_atlases; // ground / pack / equip icon sheets
+		sprite_collection& item_atlases; // ground / inventory / equip (+ their tint masks) icon sheets
 		// the static-map object art and its shadows, preloaded once: objects.pak is map-independent
 		sprite_collection& object_sprites;
 		shadow_caster& object_shadows;
@@ -142,12 +143,20 @@ namespace hb::client
 		// draws UI art pre-resampled to its exact pixel size (sharp_resampler.h); a UI sheet a screen loads itself
 		// passes it to sprite_collection::load_sharp_group
 		sharp_resampler& resampler;
+#ifdef DEF_CLAUDE_TESTING
+		// re-applies the Debug tab's item-upscaler pick (HB-0396); may be empty
+		std::function<void()> apply_item_upscaler;
+#endif
 
 		// Per-frame input state the game keeps current.
 		int mouse_x = initial_mouse_x;
 		int mouse_y = initial_mouse_y;
 		// the local player's sex (0 male, 1 female); the item tooltip reds a garment it cannot wear
 		int wearer_sex = unknown_wearer_sex;
+		// the local player's game::faction; the item tooltip reds a faction-locked item of the other side
+		int wearer_faction = unknown_wearer_faction;
+		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)
+		std::vector<int> worn_item_ids;
 		bool shift_down = false;
 		bool ctrl_down = false;
 		bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)
@@ -252,6 +261,18 @@ namespace hb::client
 		[[nodiscard]] virtual agent_identity agent_local_identity() const
 		{
 			return {};
+		}
+
+		// Agent-bridge status request: ASKS THE SERVER to apply a status (a cache internal name, or a numeric id) to
+		// the player or a creature in view, and sets nothing locally. `detail` names what went out, or why not.
+		[[nodiscard]] virtual bool agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                              std::uint32_t target_object_id, std::string& detail)
+		{
+			static_cast<void>(status);
+			static_cast<void>(duration_ms);
+			static_cast<void>(target_object_id);
+			detail = "this screen has no world to ask";
+			return false;
 		}
 
 		// Agent-bridge status preview: paints `internal_name`'s body treatment on the local player until an

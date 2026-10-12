@@ -1,0 +1,20 @@
+{
+  "id": "HB-0457",
+  "summary": "Summons: +25% stats (HP, MP, damage, defense) - on hold",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T20:02:25Z",
+  "updated": "2026-10-11T20:02:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0431"
+    ]
+  },
+  "body": "Split from HB-0431 on 2026-10-11: user said wait on the boost.\n"
+}

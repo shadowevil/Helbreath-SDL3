@@ -1,0 +1,20 @@
+{
+  "id": "HB-0449",
+  "summary": "Reusable data-driven sparkle emitter (not just pets)",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T04:49:07Z",
+  "updated": "2026-10-11T04:49:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0437"
+    ]
+  },
+  "body": "User request 2026-10-10: make the pet sparkle reusable beyond pets. Today the art (effects.hba pet_sparkle, 7-frame twinkle) is generic, but the emitter (spawn rate, drift/rise/fall motion, life, twinkle-over-life, tint toward a colour) is hardwired in in_game_screen_pets.cpp. Turn it into a data-driven effect block (like puff_trail, schema sect. 6x): any effects.json record can carry a sparkle emitter with spawn rate, motion, life, size, tint/tint-toward-subject, layer (drawn after darkness), attached to any host (entity, effect, status). Pets then read their sparkle settings from data with no visual change. Document in .claude/design/effects/schema.md.\n\nUser 2026-10-10: deferred until a second use for sparkles comes up.\n"
+}

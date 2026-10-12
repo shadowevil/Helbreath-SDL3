@@ -84,6 +84,7 @@ namespace hb::client
 			settings.safe_attack = game.value("safe_attack", settings.safe_attack);
 			settings.spell_study_auto_advance =
 				game.value("spell_study_auto_advance", settings.spell_study_auto_advance);
+			settings.status_feed_seconds = game.value("status_feed_seconds", settings.status_feed_seconds);
 		}
 		catch (const std::exception& error)
 		{
@@ -110,6 +111,7 @@ namespace hb::client
 		game["chat_log_height"] = settings.chat_log_height;
 		game["safe_attack"] = settings.safe_attack;
 		game["spell_study_auto_advance"] = settings.spell_study_auto_advance;
+		game["status_feed_seconds"] = settings.status_feed_seconds;
 		return client_config::save_section(config_path, "game", std::move(game));
 	}
 

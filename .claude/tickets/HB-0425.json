@@ -1,0 +1,22 @@
+{
+  "id": "HB-0425",
+  "summary": "Ground item labels: scrim, no overlap, subtle hover, click to walk, tile shadow, stack counts",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "game",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): Ground item names should have a scrim background similar to a Diablo-style layout, and to avoid overlap they adjust based on what is around them. Hovering over the name and clicking moves you to the tile, so a hover effect is desired - \"Keep it subtle.\"\n- \"A very gentle shadow or something on the tile under the dropped item will allow the user to see the items more clearly when an item may contrast against the tile art.\"\n- \"When a stack item is dropped with more than one on the stack, we should show it as '<count> <item>' so dropping gold would be '1000 Gold' or arrows... '1000 Arrows'.\" (check the ground item record carries the count; if not, server change agreed first)"
+}

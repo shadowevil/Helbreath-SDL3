@@ -1,0 +1,18 @@
+{
+  "id": "HB-0464",
+  "summary": "Ammunition matched by sub-type (weapon names the ammo sub-type it fires)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T03:47:31Z",
+  "updated": "2026-10-12T18:57:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11: ammunition is matched by sub-type. A ranged weapon names the ammunition sub-type it fires (arrow = item_sub_type 11); any item_type ammunition (7) item with that sub-type is usable. Ammunition items no longer carry ammo_type; items.ammo_type is replaced by a weapon-only ammo sub-type column. Open: which stack is used when several arrow kinds are in the bag.\n"
+}

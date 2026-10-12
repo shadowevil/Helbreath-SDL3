@@ -1,0 +1,20 @@
+{
+  "id": "HB-0448",
+  "summary": "Sounds tab: section of individual sound toggles, starting with the angel sounds",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T04:40:37Z",
+  "updated": "2026-10-11T05:14:55Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0446"
+    ]
+  },
+  "body": "User request 2026-10-10: add a sound toggle for the angel summon/unsummon sounds (some find the high pitch annoying). Add a new section in the Sounds settings tab for individual sound toggles (\"specific sounds\"), with the angel sounds as its first entry. Setting key named plainly; persisted in client.json; on both settings surfaces if there are two; labels in lang.json.\n\n2026-10-11: built; verified (self-test 2157/2157, in-game where applicable) - done.\n"
+}

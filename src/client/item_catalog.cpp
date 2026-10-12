@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include <array>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <unordered_map>
@@ -43,7 +44,7 @@ namespace hb::client::item_catalog
 				}
 			};
 			take("ground_frame", view.ground_frame);
-			take("pack_frame", view.pack_frame);
+			take("inventory_frame", view.inventory_frame);
 			take("equip_frame", view.equip_frame);
 			return view;
 		}
@@ -80,6 +81,18 @@ namespace hb::client::item_catalog
 		}
 
 	} // namespace
+
+	std::string atlas_sheet_path(std::size_t atlas_sprite)
+	{
+		return std::format("{}/{}", item_atlas_group, atlas_sheet_names.at(atlas_sprite));
+	}
+
+	int gendered_view::frame_in(std::size_t atlas_sprite) const
+	{
+		return atlas_sprite == ground_atlas_sprite ? ground_frame
+		       : atlas_sprite == inventory_atlas_sprite ? inventory_frame
+		                                                : equip_frame;
+	}
 
 	const gendered_view* item_display::view_for(int sex) const
 	{
@@ -137,16 +150,42 @@ namespace hb::client::item_catalog
 
 	bool verify(const asset_archives& archives)
 	{
+		std::array<loaded_sprite, atlas_sheet_names.size()> sheets{};
 		std::array<int, atlas_sprite_count> atlas_frames{};
-		const std::vector<loaded_sprite> atlas = archives.load_group(item_atlas_group);
-		if (atlas.empty())
+		for (std::size_t s = 0; s < sheets.size(); ++s)
 		{
-			log::error("item catalog verify: cannot read atlas group '{}'", item_atlas_group);
-			return false;
+			sheets[s] = archives.load_sprite(atlas_sheet_path(s));
+			if (s < atlas_sprite_count && sheets[s].empty())
+			{
+				log::error("item catalog verify: cannot read atlas sheet '{}'", atlas_sheet_path(s));
+				return false;
+			}
 		}
-		for (std::size_t s = 0; s < atlas.size() && s < atlas_sprite_count; ++s)
+		for (std::size_t s = 0; s < atlas_sprite_count; ++s)
 		{
-			atlas_frames[s] = static_cast<int>(atlas[s].frames.size());
+			atlas_frames[s] = static_cast<int>(sheets[s].frames.size());
+		}
+		// an index-aligned tint mask must match its art frame's size exactly (HB-0441 / HB-0458); a 0x0 mask frame
+		// is a placeholder for an unmasked art frame
+		int misfit_masks = 0;
+		for (std::size_t s = 0; s < atlas_sprite_count; ++s)
+		{
+			const loaded_sprite& masks = sheets[tint_mask_sprite_of(s)];
+			for (std::size_t f = 0; f < masks.frames.size(); ++f)
+			{
+				const hb::shared::sprite_sheet::sprite_frame& mask = masks.frames[f];
+				if (mask.width == 0 && mask.height == 0)
+				{
+					continue;
+				}
+				if (f >= sheets[s].frames.size() || sheets[s].frames[f].width != mask.width ||
+				    sheets[s].frames[f].height != mask.height)
+				{
+					log::warning("item catalog: tint mask frame {} of '{}' does not fit its art frame", f,
+					             atlas_sheet_path(tint_mask_sprite_of(s)));
+					++misfit_masks;
+				}
+			}
 		}
 
 		const catalog_store& data = store();
@@ -177,7 +216,7 @@ namespace hb::client::item_catalog
 				}
 			};
 			in_range("ground", view.ground_frame, atlas_frames[ground_atlas_sprite]);
-			in_range("pack", view.pack_frame, atlas_frames[pack_atlas_sprite]);
+			in_range("inventory", view.inventory_frame, atlas_frames[inventory_atlas_sprite]);
 			in_range("equip", view.equip_frame, atlas_frames[equip_atlas_sprite]);
 		};
 
@@ -209,15 +248,16 @@ namespace hb::client::item_catalog
 			             model);
 		}
 
-		log::info("item catalog ready: {} display(s) ({} model, {} icon-only); atlas ground={} pack={} equip={}",
+		log::info("item catalog ready: {} display(s) ({} model, {} icon-only); atlas ground={} inventory={} equip={}",
 		          data.displays.size(), data.displays.size() - static_cast<std::size_t>(icon_only), icon_only,
-		          atlas_frames[ground_atlas_sprite], atlas_frames[pack_atlas_sprite], atlas_frames[equip_atlas_sprite]);
-		if (out_of_range > 0 || duplicate_ids > 0 || !missing_models.empty())
+		          atlas_frames[ground_atlas_sprite], atlas_frames[inventory_atlas_sprite], atlas_frames[equip_atlas_sprite]);
+		if (out_of_range > 0 || misfit_masks > 0 || duplicate_ids > 0 || !missing_models.empty())
 		{
-			log::warning("item catalog verify: {} out-of-range frame(s), {} duplicate id(s), {} missing model pak(s)",
-			             out_of_range, duplicate_ids, static_cast<int>(missing_models.size()));
+			log::warning("item catalog verify: {} out-of-range frame(s), {} misfit tint mask(s), {} duplicate id(s), "
+			             "{} missing model pak(s)",
+			             out_of_range, misfit_masks, duplicate_ids, static_cast<int>(missing_models.size()));
 		}
-		return out_of_range == 0 && duplicate_ids == 0;
+		return out_of_range == 0 && misfit_masks == 0 && duplicate_ids == 0;
 	}
 
 	const item_display* get(int display_id)
@@ -239,7 +279,7 @@ namespace hb::client::item_catalog
 		{
 			return no_frame;
 		}
-		return equip_view ? view->equip_frame : view->pack_frame;
+		return equip_view ? view->equip_frame : view->inventory_frame;
 	}
 
 	std::size_t size()

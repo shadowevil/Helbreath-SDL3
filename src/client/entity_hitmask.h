@@ -37,6 +37,21 @@ namespace hb::client
 		// A safe default when the art is unavailable.
 		[[nodiscard]] int silhouette_top(const hb::shared::game::entity& subject, bool is_player);
 
+		// The current frame's solid-pixel box relative to the foot anchor (right / bottom exclusive). `valid` is
+		// false when the art is unavailable, and the caller picks its own default.
+		struct silhouette_box
+		{
+			int left = 0;
+			int top = 0;
+			int right = 0;
+			int bottom = 0;
+			bool valid = false;
+		};
+		[[nodiscard]] silhouette_box silhouette_bounds(const hb::shared::game::entity& subject, bool is_player);
+		// One box per body: the union of every frame's silhouette box, measured once when the masks load. It moves
+		// only with the entity, never with the animation (the gm_tag centres on it, HB-0479).
+		[[nodiscard]] silhouette_box body_bounds(const hb::shared::game::entity& subject, bool is_player);
+
 #ifdef DEF_CLAUDE_TESTING
 		// One solid pixel of the current frame, relative to the foot anchor (hit_test's rel_x / rel_y).
 		struct solid_point
@@ -60,18 +75,24 @@ namespace hb::client
 			int pivot_x = 0;
 			int pivot_y = 0;
 			int top_row = 0;                 // first solid row within the frame (for label anchoring)
+			int bottom_row = 0;              // last solid row, and the first / last solid column
+			int left_col = 0;
+			int right_col = 0;
 			std::vector<std::uint8_t> solid; // width*height, 1 = solid (alpha over threshold)
 		};
 		struct kind_masks
 		{
 			std::vector<std::vector<frame_mask>> sheets; // [action sheet index][frame index]
 			bool usable = false;                         // false when the pak is missing / failed to decode
+			silhouette_box body_box;                     // the union of every frame's box (body_bounds)
 		};
 
 		// Creatures occupy the whole u16 display_id range (0 included), so player keys start above it.
 		static constexpr std::uint32_t player_mask_key_base = 0x10000u;
 		// silhouette_top's "above the foot" fallback when no art is available.
 		static constexpr int default_top_offset = -32;
+		// body_bounds unions sheets 0..this: stand_peace, stand_combat, walk_peace, walk_combat (entity_action order)
+		static constexpr std::size_t body_box_last_sheet = 3;
 
 		// Resolving an entity's masks.
 		[[nodiscard]] static std::uint32_t mask_key(const hb::shared::game::entity& subject, bool is_player);

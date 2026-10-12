@@ -1,0 +1,21 @@
+{
+  "id": "HB-0426",
+  "summary": "Safe mode: Home key, and right-click the combat button to toggle",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-09T14:24:23Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Safe mode needs to be moved to the 'home' key and enabled/disabled via right click on the combat button on the action bar.\""
+}

@@ -1,7 +1,6 @@
 #include "text_box.h"
 
 #include "clipboard.h"
-#include "emoji_text.h"
 #include "panel.h"
 #include "ui_colors.h"
 
@@ -62,16 +61,111 @@ namespace hb::client
 		return std::string(m_value.size(), mask_character);
 	}
 
-	bool text_box::emoji_tokens() const
+	bool text_box::live_format() const
 	{
-		// a masked field shows one star per byte; an edit unit wider than a byte would break that count
-		return m_emoji_face != nullptr && !m_masked;
+		// a masked field shows one star per byte, so it never formats; anything with markup or emoji goes through
+		// rich text (an emoji-only box is the same path with nothing to reveal)
+		const rich_text::allowed_syntax allowed = live_syntax();
+		return !m_masked && (allowed.bold || allowed.italic || allowed.underline || allowed.strike ||
+		                     allowed.named_colour || allowed.raw_colour || allowed.emoji);
 	}
 
-	int text_box::measure_display(std::string_view shown) const
+	rich_text::allowed_syntax text_box::live_syntax() const
 	{
-		return emoji_tokens() ? emoji_text::measure(*m_font, *m_emoji_face, shown)
-		                      : m_font->measure_text(shown);
+		// set_emoji_face opts a box in to emoji glyphs on its own; no face: a shortcode stays its letters
+		rich_text::allowed_syntax allowed = m_syntax;
+		allowed.emoji = m_emoji_face != nullptr;
+		return allowed;
+	}
+
+	rich_text::faces text_box::live_faces() const
+	{
+		// no baked bold / italic for a field: both are synthetic styles of its face
+		return rich_text::faces{*m_font, nullptr, nullptr, m_emoji_face};
+	}
+
+	const text_box::live_view& text_box::view() const
+	{
+		if (m_view_value && *m_view_value == m_value && m_view_caret == m_caret && m_view_font == m_font &&
+		    m_view_emoji == m_emoji_face)
+		{
+			return m_view;
+		}
+		m_view = live_view{};
+		const std::vector<rich_text::span> spans = rich_text::parse(m_value, {}, live_syntax());
+		const std::vector<std::size_t> shown = rich_text::revealed_markers(spans, m_value.size(), m_caret);
+
+		// every drawn unit in raw order: the parsed characters, plus the markers the caret reveals
+		struct item
+		{
+			std::size_t begin = 0;
+			std::size_t end = 0;
+			const rich_text::span* style = nullptr; // null = a revealed marker byte
+			std::string_view text;
+		};
+		std::vector<item> items;
+		for (const rich_text::span& part : spans)
+		{
+			if (part.emoji_codepoint != 0)
+			{
+				items.push_back(item{part.sources.front().begin, part.sources.front().end, &part, part.text});
+				continue;
+			}
+			for (std::size_t at = 0; at < part.text.size(); ++at)
+			{
+				items.push_back(item{part.sources[at].begin, part.sources[at].end, &part,
+				                     std::string_view{part.text}.substr(at, 1)});
+			}
+		}
+		for (const std::size_t byte : shown)
+		{
+			items.push_back(item{byte, byte + 1, nullptr, std::string_view{m_value}.substr(byte, 1)});
+		}
+		std::stable_sort(items.begin(), items.end(), [](const item& a, const item& b) { return a.begin < b.begin; });
+
+		// consecutive items of one style draw as one piece, measured by prefix so kerning inside it holds
+		const rich_text::faces face_set = live_faces();
+		int pen = 0;
+		std::size_t at = 0;
+		while (at < items.size())
+		{
+			live_piece piece;
+			piece.marker = items[at].style == nullptr;
+			if (!piece.marker)
+			{
+				piece.style = *items[at].style;
+				piece.style.sources.clear();
+			}
+			piece.style.text.clear();
+			piece.x = pen;
+			const bool glyph = !piece.marker && piece.style.emoji_codepoint != 0;
+			int left = 0;
+			do
+			{
+				piece.style.text += items[at].text;
+				const int right = rich_text::measure_span(piece.style, piece.style.text, face_set);
+				m_view.units.push_back(visible_unit{items[at].begin, items[at].end, pen + left, pen + right});
+				left = right;
+				++at;
+			} while (!glyph && at < items.size() && items[at].style == items[at - 1].style &&
+			         (items[at].style == nullptr || items[at].style->emoji_codepoint == 0));
+			pen += left;
+			m_view.pieces.push_back(std::move(piece));
+		}
+		m_view_value = m_value;
+		m_view_caret = m_caret;
+		m_view_font = m_font;
+		m_view_emoji = m_emoji_face;
+		return m_view;
+	}
+
+	bool text_box::fits(std::string_view candidate) const
+	{
+		if (candidate.size() > m_max_length)
+		{
+			return false;
+		}
+		return m_max_visible == 0 || rich_text::visible_length(candidate, m_syntax) <= m_max_visible;
 	}
 
 	std::size_t text_box::step_back(std::size_t index) const
@@ -80,7 +174,20 @@ namespace hb::client
 		{
 			return 0;
 		}
-		return emoji_tokens() ? emoji_text::previous_edit_index(m_value, index) : index - 1;
+		if (live_format())
+		{
+			// to the start of the visible character before the caret; hidden markers are stepped over with it
+			const std::vector<visible_unit>& units = view().units;
+			for (auto unit = units.rbegin(); unit != units.rend(); ++unit)
+			{
+				if (unit->end <= index)
+				{
+					return unit->begin;
+				}
+			}
+			return 0;
+		}
+		return index - 1;
 	}
 
 	std::size_t text_box::step_forward(std::size_t index) const
@@ -89,26 +196,61 @@ namespace hb::client
 		{
 			return m_value.size();
 		}
-		return emoji_tokens() ? emoji_text::next_edit_index(m_value, index) : index + 1;
+		if (live_format())
+		{
+			for (const visible_unit& unit : view().units)
+			{
+				if (unit.begin >= index)
+				{
+					return unit.end;
+				}
+			}
+			return m_value.size();
+		}
+		return index + 1;
 	}
 
 	int text_box::caret_pixel(std::size_t index) const
 	{
+		if (live_format())
+		{
+			int x = 0;
+			for (const visible_unit& unit : view().units)
+			{
+				if (unit.end > index)
+				{
+					break;
+				}
+				x = unit.right;
+			}
+			return x;
+		}
 		const std::string shown = display_string();
-		return measure_display(std::string_view{shown.data(), std::min(index, shown.size())});
+		return m_font->measure_text(std::string_view{shown.data(), std::min(index, shown.size())});
 	}
 
 	std::size_t text_box::index_from_pixel(int local_x) const
 	{
-		const std::string shown = display_string();
 		const int target = local_x + m_scroll - text_pad_x;
+		if (live_format())
+		{
+			for (const visible_unit& unit : view().units)
+			{
+				if (target < (unit.left + unit.right) / 2)
+				{
+					return unit.begin;
+				}
+			}
+			return m_value.size();
+		}
+		const std::string shown = display_string();
 		int width = 0;
 		std::size_t at = 0;
 		while (at < shown.size())
 		{
 			// by EDIT UNIT, so a click over an emoji lands on its nearer edge, never inside the shortcode
 			const std::size_t next_index = step_forward(at);
-			const int next = measure_display(std::string_view{shown.data(), next_index});
+			const int next = m_font->measure_text(std::string_view{shown.data(), next_index});
 			if (target < (width + next) / 2)
 			{
 				return at;
@@ -152,6 +294,15 @@ namespace hb::client
 			{
 				continue;
 			}
+			if (m_max_visible != 0)
+			{
+				std::string candidate = m_value;
+				candidate.insert(candidate.begin() + static_cast<std::ptrdiff_t>(m_caret), character);
+				if (!fits(candidate))
+				{
+					continue;
+				}
+			}
 			const bool digit = character >= '0' && character <= '9';
 			const bool alphanumeric = (character >= 'a' && character <= 'z') ||
 			                          (character >= 'A' && character <= 'Z') || digit;
@@ -175,8 +326,10 @@ namespace hb::client
 	{
 		begin = std::min(begin, m_value.size());
 		end = std::clamp(end, begin, m_value.size());
-		// the cap counts the bytes that will be SENT, exactly as typing the shortcode by hand would
-		if (m_value.size() - (end - begin) + text.size() > m_max_length)
+		// the caps count what will be SENT, exactly as typing the shortcode by hand would
+		std::string candidate = m_value;
+		candidate.replace(begin, end - begin, text);
+		if (!fits(candidate))
 		{
 			return false;
 		}
@@ -356,6 +509,10 @@ namespace hb::client
 		{
 			erase_selection();
 		}
+		else if (m_caret > 0 && live_format())
+		{
+			erase_live_backward();
+		}
 		else if (m_caret > 0)
 		{
 			// one edit unit: a backspace over an emoji takes the whole ":shortcode:"
@@ -374,12 +531,53 @@ namespace hb::client
 		{
 			erase_selection();
 		}
+		else if (m_caret < m_value.size() && live_format())
+		{
+			erase_live_forward();
+		}
 		else if (m_caret < m_value.size())
 		{
 			m_value.erase(m_caret, step_forward(m_caret) - m_caret);
 		}
 		ensure_caret_visible();
 		reset_blink();
+	}
+
+	void text_box::erase_live_backward()
+	{
+		// the shown character before the caret goes - a revealed marker included, which un-formats its pair; with
+		// none before it, the raw character right before the caret goes
+		const std::vector<visible_unit>& units = view().units;
+		std::size_t from = m_caret - 1;
+		std::size_t to = m_caret;
+		for (auto unit = units.rbegin(); unit != units.rend(); ++unit)
+		{
+			if (unit->end <= m_caret)
+			{
+				from = unit->begin;
+				to = unit->end;
+				break;
+			}
+		}
+		m_value.erase(from, to - from);
+		m_caret -= to - from;
+		m_anchor = m_caret;
+	}
+
+	void text_box::erase_live_forward()
+	{
+		std::size_t from = m_caret;
+		std::size_t to = m_caret + 1;
+		for (const visible_unit& unit : view().units)
+		{
+			if (unit.begin >= m_caret)
+			{
+				from = unit.begin;
+				to = unit.end;
+				break;
+			}
+		}
+		m_value.erase(from, to - from);
 	}
 
 	void text_box::update(double step_seconds)
@@ -424,12 +622,9 @@ namespace hb::client
 			                 selection_color);
 		}
 
-		if (emoji_tokens())
+		if (live_format())
 		{
-			// the mixed run: shadowed text, each authored ":shortcode:" as one colour glyph (emoji_text.h)
-			emoji_text::draw_shadowed_scaled(target, *m_font, *m_emoji_face, shown, static_cast<float>(text_x),
-			                                 static_cast<float>(text_y), emoji_text::unit_scale,
-			                                 m_chromeless ? m_ink : text_color, ui_colors::text_shadow);
+			render_live(target, text_x, text_y);
 		}
 		else if (m_chromeless)
 		{
@@ -449,6 +644,23 @@ namespace hb::client
 		}
 
 		target.pop_clip();
+	}
+
+	void text_box::render_live(renderer& target, int text_x, int text_y) const
+	{
+		// the value as it will read: markers hidden, bold and italic in place (HB-0481)
+		const live_view& shown = view();
+		const rich_text::faces face_set = live_faces();
+		const color ink = m_chromeless ? m_ink : text_color;
+		const color shadow = m_chromeless ? ui_colors::text_shadow : no_shadow;
+		color marker_ink = ink;
+		marker_ink.a = revealed_marker_alpha;
+		for (const live_piece& piece : shown.pieces)
+		{
+			rich_text::draw_span(target, piece.style, piece.style.text, face_set, static_cast<float>(text_x + piece.x),
+			                     static_cast<float>(text_y), piece.marker ? marker_ink : ink,
+			                     piece.marker ? no_shadow : shadow);
+		}
 	}
 
 	//============================================================================

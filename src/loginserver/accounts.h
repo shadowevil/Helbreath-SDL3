@@ -82,6 +82,9 @@ namespace hb::server::login
 		create_character_verdict(std::int64_t account_id,
 		                         const hb::shared::net::character_create_request& request);
 
+		// Whether hb_world appearance_colors holds the look's skin, hair and underwear ids for their usages (HB-0442).
+		[[nodiscard]] bool colors_exist(const hb::shared::game::appearance& look);
+
 		// Input validation - stateless, so private static rather than instance methods.
 		[[nodiscard]] static bool is_valid_name(const std::string& name);
 		[[nodiscard]] static bool is_valid_password(const std::string& password);

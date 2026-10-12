@@ -3,16 +3,25 @@
 #include "active_status.h"
 #include "tile_index.h"
 
+#include "scripts/hook_enums.h"
+
 #include "shared/game/creature.h"
 #include "shared/game/pathfinding.h"
 
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace hb::server
 {
+
+	namespace scripts
+	{
+		// The entity modifiers' id enum (scripts/entity_modifiers.h); none = 0.
+		enum class entity_modifier_id : std::uint16_t;
+	}
 
 	// Guids start here so they never collide with player object ids or static map-object ids
 	// (map_object_id_base). Durable across reboots (gamedata.spawned_creatures) and doubles as the wire id.
@@ -62,14 +71,16 @@ namespace hb::server
 		int creature_id = 0; // -> hb_world creatures template
 		int spawn_id = 0;    // -> hb_world creature_spawns that owns this instance
 
-		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id so a relog
-		// keeps the pet (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
+		// Conjured by a spell (spells.md 4.50 item 7): spawn_id 0, never persisted. Keyed by CHARACTER id, the
+		// durable identity (find_session_by_character); 0 = not a summon (decisions/server-tuning.md).
 		std::int64_t summoner_character_id = 0;
 		// Earliest time this summon may adopt a new inherited target (combat.spells.summon_retarget_delay_ms);
 		// gates inheritance only, not the summon's own aggro or retaliation.
 		double next_inherit_time = 0.0;
-		double expires_at_seconds = 0.0; // monotonic retire time (0 = never); reap_dead_creatures vanishes it
-		                                 // with no death, so no loot and no experience
+		double expires_at_seconds = 0.0; // monotonic dismissal time (0 = never); reap_dead_creatures lays it dead
+		// Set when a summon was dismissed (dismiss_summon) rather than killed: it lies as a corpse, with no loot and no
+		// experience, and the reaping despawns it with this reason instead of corpse_reaped.
+		std::optional<scripts::despawn_reason> dismissed_as;
 
 		// Is this instance a conjured summon? ONE test, so the "was it persisted", "does it follow", "does it
 		// count against the cap" and "may it inherit" questions can never answer differently from each other.
@@ -108,7 +119,7 @@ namespace hb::server
 		int spawn_y = 0;
 		int wander_radius = 6;
 		int aggro_radius = 6; // the template's sight_range, floored for an aggressive creature
-		int attack_radius = 1; // tiles within which it can hit its target; the chase closes only to here
+		int attack_radius = 1; // its swing's reach in tiles, unless a script declares its attacks (HB-0405)
 		int leash_radius = 12;
 		bool is_aggressive = true; // passive creatures (rabbit, cat) never acquire a target on their own
 		// team (faction) and the keeper flag live on `entity` (entity.get_faction()/is_invulnerable()) - the
@@ -148,6 +159,11 @@ namespace hb::server
 		double regen_ready_time = 0.0;   // the earliest time its next tick may land; pushed out as the clock restarts
 		bool regenerating = false;       // a run is under way: from the first tick until full hp or a blow
 		bool regen_pending = false;      // wounded with regen owed: not settled, so it stays awake until full
+		// Mana regeneration (world_runtime::step_creature_mana_regen, HB-0395): its own interval, rolled once at
+		// spawn, its next due time, and its last awake step. Memory only; never keeps a creature awake.
+		double mana_regen_interval_seconds = 0.0;
+		double next_mana_regen_seconds = 0.0;
+		double mana_regen_stepped_seconds = 0.0;
 
 		// death: when current_hp hits 0 the creature enters a brief dying state (plays the dying animation on
 		// observers) before it is removed and its spawn slot frees for a respawn.
@@ -195,6 +211,25 @@ namespace hb::server
 		// Did its last chase search reach the target's tile? Bodies are not terrain, so a crowd never makes this
 		// false (world_runtime::terrain_offers_path). True until a search says otherwise.
 		bool chase_path_reaches = true;
+
+		// Scripts (HB-0395, scripts/script_host.h). The modifier picked as it was rolled (none = plain), built into
+		// its instances at add_npc; whether the script host holds a hook table for it (tested before any lookup,
+		// and left true on a self-test's copy, whose lookup then finds nothing); and boss_mode from its entity or
+		// behavior script, which keeps it awake once woken (creature_activity::may_sleep).
+		scripts::entity_modifier_id modifier{};
+		bool scripted = false;
+		bool boss_mode = false;
+		// HB-0404: when it may next cast a spell an attack carried (attack_option::cooldown_ms), one per
+		// spell. Memory only, dropped at death: a cooldown dies with the creature.
+		struct cast_cooldown
+		{
+			std::int32_t spell_id = 0;
+			double ready_at_seconds = 0.0;
+		};
+		std::vector<cast_cooldown> cast_cooldowns; // empty unless a chosen cast carried a cooldown
+		// HB-0413: its last cast roll missed with no swing holding the gap, so its chase closes to its swings' reach
+		// until an attack is picked. Memory only.
+		bool closing_in = false;
 
 		// Timed states (a freeze, a poison). Server-only, never persisted - a respawned creature comes back
 		// clean, and empty in the common case keeps the status sweep free.

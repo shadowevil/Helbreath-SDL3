@@ -37,6 +37,10 @@ namespace hb::client
 		{
 			return row.sld->handle_event(incoming, changed);
 		}
+		if (row.seg != nullptr)
+		{
+			return row.seg->handle_event(incoming, changed);
+		}
 		return false;
 	}
 
@@ -143,12 +147,10 @@ namespace hb::client
 	int settings_dialog::page_content_height(int page) const
 	{
 		// measured from the catalog rows, so a new setting can never land below the scroll extent
-		if (category_of(page) == settings_catalog::category::sound)
-		{
-			return row_pad + (master_rows + sound_channel_count) * row_h;
-		}
+		// the Sound page's catalog rows start under its generated volume rows
+		const int table_top = category_of(page) == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
 		// the SAME walk layout_rows and render_rows run
-		section_band_walk walk{dialog_sections, row_pad, row_h};
+		section_band_walk walk{dialog_sections, table_top + row_pad, row_h};
 		for (const bound_setting& row : rows_for(page))
 		{
 			walk.next(row.def->section);
@@ -270,7 +272,8 @@ namespace hb::client
 		return m_controls.rows_of(category_of(page));
 	}
 
-	void settings_dialog::layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows)
+	void settings_dialog::layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows,
+	                                  screen_context& ctx)
 	{
 		section_band_walk walk{dialog_sections, top_y + row_pad, row_h};
 		const int control_w = std::min(control_max_w, area.width - label_col);
@@ -293,6 +296,15 @@ namespace hb::client
 			{
 				row.sld->set_bounds(rect{control_x, at.row_y + (row_h - control_h) / 2, control_w, control_h});
 			}
+			else if (row.seg != nullptr)
+			{
+				font& body = ctx.dialog_font_regular;
+				const int label_end = area.x + at.indent + body.measure_text(lang::get(row.def->label)) +
+				                      hint_marker_width(ctx.dialog_font_icon);
+				// segments are buttons, so they measure and draw in the kit button label face
+				row.seg->set_bounds(place_segmented(*row.seg, ctx.dialog_font_label, label_end, area.x + area.width,
+				                                    control_w, at.row_y + (row_h - control_h) / 2, control_h));
+			}
 		}
 	}
 
@@ -314,9 +326,8 @@ namespace hb::client
 			if (at.opens_section)
 			{
 				// set apart as on the front-end page: a different ink, a rule, and the rows indented under it
-				body.draw_text(target, lang::get(row.def->section), area.x, at.heading_y, section_heading_color);
-				const int rule_y = at.heading_y + body.get_line_height() + dialog_sections.rule_gap;
-				target.fill_rect(rect{area.x, rule_y, area.width, section_rule_thickness}, section_rule_color);
+				draw_section_header(target, body, lang::get(row.def->section), area.x, at.heading_y, area.width,
+				                    dialog_sections, section_ink::plain);
 			}
 			const int indent = at.indent;
 			const int y = at.row_y;
@@ -335,6 +346,10 @@ namespace hb::client
 				if (row.drop != nullptr)
 				{
 					row.drop->render_closed(target, kit, body);
+				}
+				else if (row.seg != nullptr)
+				{
+					row.seg->render(target, ctx.dialog_font_label);
 				}
 				else
 				{
@@ -388,14 +403,16 @@ namespace hb::client
 
 	void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
 	{
-		static_cast<void>(ctx);
 		m_top_y = top_y;
 		if (category_of(page) == settings_catalog::category::sound)
 		{
 			layout_sound(area, top_y); // per-channel rows, generated rather than declared
+			// then the specific-sound toggles, from the catalog like any other page
+			m_top_y = top_y + sound_volume_rows_height();
+			layout_rows(area, m_top_y, rows_for(page), ctx);
 			return;
 		}
-		layout_rows(area, top_y, rows_for(page)); // System's read-outs have no controls, so this no-ops
+		layout_rows(area, top_y, rows_for(page), ctx); // System's read-outs have no controls, so this no-ops
 	}
 
 	void settings_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -527,6 +544,12 @@ namespace hb::client
 		{
 			volume_row(m_channel_volume[channel], m_channel_enabled[channel], lang::get(channel_label_ids[channel]));
 		}
+		render_rows(target, area, rows_for(page_sound), ctx);
+	}
+
+	int settings_dialog::sound_volume_rows_height()
+	{
+		return (master_rows + sound_channel_count) * row_h;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -620,9 +643,9 @@ namespace hb::client
 		{
 			return true;
 		}
-		if (page == page_sound)
+		if (page == page_sound && handle_sound_event(incoming, ctx))
 		{
-			return handle_sound_event(incoming, ctx);
+			return true;
 		}
 		// table-driven: the rows do not overlap, so at most one consumes the event; its own write lands it
 		settings_catalog::settings_bundle live = values(ctx);
@@ -851,9 +874,26 @@ namespace hb::client
 		{
 			report_dropdown(out, id, label, *row.drop, viewport);
 		}
+		else if (row.seg != nullptr)
+		{
+			report_segmented(out, id, *row.seg, viewport);
+		}
 		else
 		{
 			report_slider(out, id, label, *row.sld, viewport);
+		}
+	}
+
+	void settings_dialog::report_segmented(std::vector<agent_widget>& out, const std::string& id,
+	                                       const segmented_control& control, const rect& viewport)
+	{
+		// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
+		for (std::size_t i = 0; i < control.options().size(); ++i)
+		{
+			add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, control.options()[i],
+			                 control.segment_rect(i),
+			                 std::string(checkbox_value(static_cast<int>(i) == control.selected())));
+			clip_widget_to(out.back(), viewport);
 		}
 	}
 
@@ -911,12 +951,9 @@ namespace hb::client
 		{
 			report_sound_rows(out, viewport);
 		}
-		else
+		for (const bound_setting& row : rows_for(page))
 		{
-			for (const bound_setting& row : rows_for(page))
-			{
-				report_row(out, row, viewport);
-			}
+			report_row(out, row, viewport);
 		}
 		report_footer(out, ctx);
 	}

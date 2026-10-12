@@ -1,0 +1,20 @@
+{
+  "id": "HB-0484",
+  "summary": "Rich text: __underline__ syntax",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T20:25:36Z",
+  "updated": "2026-10-12T20:50:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0481"
+    ]
+  },
+  "body": "User 2026-10-12: add __underline__ to rich text, alongside **bold** and *italic*. Same strict pairing and \\_ escape rules; allowed in chat input (live-formatted, markers revealed near the caret like bold/italic); visible-length count excludes the markers.\n"
+}

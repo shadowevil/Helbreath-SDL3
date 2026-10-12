@@ -102,6 +102,7 @@ namespace hb::server
 		std::optional<std::int64_t> cur_hp;
 		std::optional<std::int64_t> cur_mp;
 		std::optional<std::int64_t> cur_sp;
+		std::int64_t critical_strikes = 0; // HB-0424; clamped to the level's cap on load
 		std::int64_t experience = 0;
 	};
 
@@ -121,6 +122,7 @@ namespace hb::server
 		std::int64_t item_id = 0;
 		std::int64_t quantity = 0;
 		std::int64_t location = 0;
+		std::int64_t worn_slot = 0; // equip_position occupied while equipped; 0 = not worn (or a pre-column row)
 		std::int64_t pos_x = 0;
 		std::int64_t pos_y = 0;
 		std::int64_t pos_z = 0;
@@ -155,6 +157,10 @@ namespace hb::server
 		std::vector<stored_item> items;
 		std::vector<stored_spell> spells;
 		std::vector<buyback_pool_row> buyback;
+		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
+		// hb_world roles and derives the effective role. A missing character_roles row is level 0.
+		std::int64_t role_level = 0;
+		bool gm_available = false;
 		// The job's own timing, for the reservation's log line.
 		double queued_milliseconds = 0.0;
 		double read_milliseconds = 0.0;

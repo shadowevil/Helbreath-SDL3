@@ -180,7 +180,15 @@ TABLE_ORDER = [
     "aspects",
     "archetype_presets",
     "item_effects",
+    # HB-0441: item and appearance tints, before the items that name a color_id.
+    "appearance_colors",
     "items",
+    "item_set_definitions",
+    "item_sets",
+    # HB-0478: chat command roles, then the commands and their parameters that name a role_level.
+    "roles",
+    "chat_commands",
+    "chat_command_parameters",
     "maps",
     "gameobjects",
     "gameobject_spawns",
@@ -192,6 +200,8 @@ TABLE_ORDER = [
     "map_teleports",
     "creatures",
     "creature_spawns",
+    # HB-0416: a map's creature ceiling, keyed on maps alone.
+    "map_creature_limits",
     # HB-0391: a map's random-spawn rule before its weighted members (members key on the rule's map_id).
     "map_random_spawn_rules",
     "map_random_spawn_members",

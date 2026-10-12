@@ -7,6 +7,9 @@
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/item.h"          // item_set_bonus (the Hero set flourish)
+#include "shared/game/pathfinding.h"    // chebyshev_distance, the server's cast-range rule
+#include "shared/game/spell.h"          // spell_target
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
@@ -39,7 +42,8 @@ namespace hb::client
 	void in_game_screen::arm_spell(const spell_arm& armed)
 	{
 		// A re-arm replaces the arm (spells.md 4.35d); the old arm's cancel echo is expected, not a world cancel.
-		const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 &&
+		// A deferred arm never reached the server, so there is nothing of it to cancel or echo.
+		const bool replacing_server_arm = m_networked && m_cast_spell_row_id != 0 && !m_cast_arm_deferred &&
 		                                  (m_cast_arm != spell_arm_state::none || is_charging_spell());
 		if (replacing_server_arm && armed.spell_id == 0)
 		{
@@ -55,14 +59,83 @@ namespace hb::client
 		m_cast_spell_row_id = armed.spell_id;
 		m_cast_effect_id.clear();
 		m_cast_arm = spell_arm_state::armed;
+		m_cast_begun = false; // this arm's own spell_cast_begin is still to come
+		m_cast_aim_held = false;
+		// A cast starts only on an exact tile (HB-0447): mid-step, the walk ends on the landing tile and the arm waits.
+		m_has_move_goal = false;
+		m_mouse_held = false; // a held walk must not re-path past the landing tile
+		m_path.clear();
+		m_path_index = 0;
+		m_cast_arm_deferred = m_player.move_progress() < 1.0;
+		if (m_cast_arm_deferred)
+		{
+#ifdef DEF_CLAUDE_TESTING
+			journal_record(journal_channel::visual_effect, "spell_arm_deferred", [&](journal_fields& fields)
+			{
+				fields.add("spell", m_cast_spell_id);
+			});
+#endif
+			return;
+		}
 		// Arm with the current facing; the arm request also cancels any previous arm (4.35d).
 		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
+	}
+
+	void in_game_screen::send_deferred_arm()
+	{
+		if (!m_cast_arm_deferred || m_player.move_progress() < 1.0)
+		{
+			return;
+		}
+		m_cast_arm_deferred = false;
+		if (m_has_move_goal || m_player.is_moving())
+		{
+			m_player.start_rest(); // the step has landed: settle on this tile before the wind-up
+		}
+		m_has_move_goal = false;
+		send_spell_arm(m_cast_spell_row_id, static_cast<game::direction>(m_player.facing()));
+	}
+
+	bool in_game_screen::cast_aim_open() const
+	{
+		// A local-only arm or an offline screen has no server wind-up to wait out.
+		if (m_cast_spell_row_id == 0 || !m_networked)
+		{
+			return true;
+		}
+		return m_cast_begun && !is_charging_spell() && !m_cast_arm_deferred;
+	}
+
+	void in_game_screen::aim_held_press_at_ready()
+	{
+		if (!m_cast_aim_held || m_cast_arm != spell_arm_state::armed || !cast_aim_open())
+		{
+			return;
+		}
+		m_cast_aim_held = false;
+		// as if clicked at this moment, on whatever is under the cursor now
+		cast_armed_spell(m_context.mouse_x, m_context.mouse_y);
 	}
 
 	void in_game_screen::cast_armed_spell(int screen_x, int screen_y)
 	{
 		if (m_cast_spell_id.empty())
 		{
+			return;
+		}
+		// No aim before the wind-up is over (HB-0447): the click is ignored; a held press aims at the ready.
+		if (!cast_aim_open())
+		{
+			m_cast_aim_held = true;
+#ifdef DEF_CLAUDE_TESTING
+			journal_cast_click_ignored(screen_x, screen_y, cast_ignored_charging);
+#endif
+			return;
+		}
+		// A destination spell aims at a tile alone, and only a good one is sent (HB-0411).
+		if (const hb::shared::net::spell_cache_row* destination = armed_destination_row(); destination != nullptr)
+		{
+			cast_destination_spell(screen_x, screen_y, *destination);
 			return;
 		}
 		const game::tile_coord cursor_tile = tile_at_screen(screen_x, screen_y);
@@ -124,11 +197,77 @@ namespace hb::client
 		disarm_spell();
 	}
 
+	const hb::shared::net::spell_cache_row* in_game_screen::armed_destination_row() const
+	{
+		if (m_cast_spell_row_id == 0)
+		{
+			return nullptr; // a local-only arm has no cache row and no aim rule
+		}
+		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(m_cast_spell_row_id);
+		const bool destination =
+			row != nullptr && row->target_kind == static_cast<std::uint16_t>(game::spell_target::destination);
+		return destination ? row : nullptr;
+	}
+
+	destination_aim::verdict in_game_screen::destination_verdict(game::tile_coord tile,
+	                                                             const hb::shared::net::spell_cache_row& row) const
+	{
+		if (tile.x == m_player.tile_x() && tile.y == m_player.tile_y())
+		{
+			return destination_aim::verdict::own_tile;
+		}
+		// the server's own rule: Chebyshev distance against the row's cast_range_tiles
+		if (game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y) > row.cast_range_tiles)
+		{
+			return destination_aim::verdict::out_of_range;
+		}
+		if (!m_map.is_passable(tile.x, tile.y))
+		{
+			return destination_aim::verdict::not_walkable;
+		}
+		if (tile_entity_occupied(tile.x, tile.y))
+		{
+			return destination_aim::verdict::occupied;
+		}
+		return destination_aim::verdict::valid;
+	}
+
+	void in_game_screen::cast_destination_spell(int screen_x, int screen_y, const hb::shared::net::spell_cache_row& row)
+	{
+		const game::tile_coord tile = tile_at_screen(screen_x, screen_y);
+		const destination_aim::verdict verdict = destination_verdict(tile, row);
+		if (verdict != destination_aim::verdict::valid)
+		{
+			// a bad tile sends nothing and the cast stays armed (the patch is already red under the cursor)
+#ifdef DEF_CLAUDE_TESTING
+			journal_aim_patch("click_refused", destination_aim::verdict_name(verdict));
+#endif
+			return;
+		}
+		const game::direction dir = game::direction_to(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y);
+		m_player.set_direction(static_cast<std::uint8_t>(dir));
+		// exactly that tile and no target: the entity pick plays no part in a destination
+		send_spell_release(m_cast_spell_row_id, 0, tile.x, tile.y, dir);
+#ifdef DEF_CLAUDE_TESTING
+		journal_cast_aim(0, tile, tile, false);
+#endif
+		m_destination_aim.lock(m_context.target, tile);
+		m_released_destination = tile; // the warp that lands here is our Teleport (begin_warp)
+		m_released_destination_seconds = released_destination_window_seconds;
+#ifdef DEF_CLAUDE_TESTING
+		journal_aim_patch("lock", destination_aim::verdict_name(verdict));
+#endif
+		m_cast_arm = spell_arm_state::released; // a refusal walks it back to armed
+	}
+
 	void in_game_screen::disarm_spell()
 	{
 		m_cast_spell_id.clear();
 		m_cast_spell_row_id = 0;
 		m_cast_arm = spell_arm_state::none;
+		m_cast_begun = false;
+		m_cast_arm_deferred = false;
+		m_cast_aim_held = false;
 		// The local cast is over: the single reset point for the cancel-echo flag.
 		m_cast_cancel_echo_pending = false;
 		if (dialog* book = m_dialogs.find(dialog_id::spell_book); book != nullptr)
@@ -203,12 +342,22 @@ namespace hb::client
 		if (m_cast_arm == spell_arm_state::released)
 		{
 			m_cast_arm = spell_arm_state::armed;
+			m_released_destination.reset(); // refused: no warp is coming for that tile
+			// a destination spell's patch was locked at the click: the refusal sets it tracking again (HB-0411)
+			if (m_destination_aim.locked())
+			{
+				m_destination_aim.unlock();
+#ifdef DEF_CLAUDE_TESTING
+				journal_aim_patch("unlock", "refused");
+#endif
+			}
 		}
 	}
 
 	void in_game_screen::abandon_local_cast()
 	{
 		m_cast_lock_seconds = 0.0; // the LOCAL-only cast hold, if this was a dev-page cast
+		m_released_destination.reset(); // the cast is over without a warp
 		// the wind-up's own output goes with the wind-up: pose, rune circle, charge voice, overhead name
 		end_local_wind_up();
 		m_say.clear_cast(m_player.id());
@@ -317,7 +466,7 @@ namespace hb::client
 		{
 			return; // an arm with no server spell behind it (the dev harness), or an offline screen
 		}
-		// Step 2: may arrive during or after the wind-up; never gated on it.
+		// Step 2: sent only once the wind-up is over (HB-0447).
 		hb::shared::net::spell_release_request release;
 		release.spell_id = spell_id;
 		release.target_id = target_id;
@@ -358,6 +507,7 @@ namespace hb::client
 		announce_cast_name(begin.caster_id, begin.spell_id);
 		if (begin.caster_id == m_player.id())
 		{
+			m_cast_begun = true; // the wind-up is the server's now; an instant cast has none to wait out
 			// Casting draws the weapon (HB-0389): 1999 UseMagic asked for combat mode as the cast began, after its
 			// own checks; the server's begin is that moment. The stance swap leaves the charge pose and arm alone.
 			if (!m_player.is_combat_stance())
@@ -367,7 +517,8 @@ namespace hb::client
 			// Our own cast: the pose, circle, voice and root all start here, paced to the server's cast_ms.
 			if (charge_seconds <= 0.0)
 			{
-				return; // an instant cast has no wind-up to show
+				aim_held_press_at_ready(); // an instant cast is ready at once
+				return;
 			}
 			begin_server_wind_up(charge_seconds, static_cast<hb::shared::game::direction>(begin.direction));
 #ifdef DEF_CLAUDE_TESTING
@@ -425,6 +576,7 @@ namespace hb::client
 			return;
 		}
 		m_cast_lock_seconds = 0.0;
+		m_released_destination.reset(); // a cancelled cast sends no warp
 		end_local_wind_up();
 		// Whose cancel was this? Only the re-arm's echo must not disarm; every other cancel does.
 		// The flag fails safe: a lost one costs a re-pick, and it is reset on every route that ends a cast.
@@ -451,8 +603,25 @@ namespace hb::client
 		caster.charge_seconds_left = 0.0;
 	}
 
+	void in_game_screen::play_set_bonus(std::uint32_t object_id, std::uint8_t set_bonus)
+	{
+		if (set_bonus != static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst))
+		{
+			return; // none (or a bonus this client has no look for) plays nothing
+		}
+		const game::entity* wearer = world_entity_of(object_id);
+		if (wearer == nullptr)
+		{
+			return; // out of view: nobody here sees it
+		}
+		const double feet_x = wearer->tile_x() * tile_pixels + tile_pixels / 2.0;
+		const double feet_y = wearer->tile_y() * tile_pixels + tile_pixels / 2.0;
+		m_effects.spawn_once(hero_item_flameburst_effect, feet_x, feet_y, m_context.target, m_context.archives);
+	}
+
 	void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved)
 	{
+		play_set_bonus(resolved.caster_id, resolved.set_bonus);
 		// the wind-up is over the moment the cast lands, for a remote caster as much as for us
 		if (resolved.caster_id == m_player.id())
 		{
@@ -467,6 +636,15 @@ namespace hb::client
 			end_remote_charge(found->second);
 		}
 		const hb::shared::net::spell_cache_row* row = m_context.content.spell_of(resolved.spell_id);
+		// The server starts the cooldown at this release (and only here); a spell_on_cooldown refusal never restarts it.
+		if (resolved.caster_id == m_player.id() && row != nullptr && row->cooldown_ms > 0)
+		{
+			spell_cooldown& cooldown = m_spell_cooldowns[resolved.spell_id];
+			cooldown.total_seconds = row->cooldown_ms / units::milliseconds_per_second;
+			cooldown.ready_at = std::chrono::steady_clock::now()
+			                    + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+			                        std::chrono::duration<double>(cooldown.total_seconds));
+		}
 		if (row == nullptr || row->display_id.empty())
 		{
 			// the cache does not hold this spell: draw NOTHING rather than guess at a look. The hits and the
@@ -581,11 +759,25 @@ namespace hb::client
 		impact.flinch = false;
 	}
 
-	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source)
+	bool in_game_screen::is_local_side(std::uint32_t object_id) const
 	{
-		// The word is feedback about the TARGET, so it is not gated on the local player being involved.
-		constexpr bool shown_to_every_observer = true;
-		mark_spell_word(impact, evade_word_line, shown_to_every_observer);
+		if (object_id == m_player.id())
+		{
+			return true;
+		}
+		const remote_entity* remote = remote_of(object_id);
+		return remote != nullptr && remote->is_creature && remote->summoned && remote->summoner_id == m_player.id();
+	}
+
+	bool in_game_screen::readout_is_local(std::uint32_t source_id, std::uint32_t target_id) const
+	{
+		// Only our side's blows and the ones it takes read out; a fight between two others shows none (HB-0401).
+		return is_local_side(source_id) || is_local_side(target_id);
+	}
+
+	void in_game_screen::mark_evaded(pending_impact& impact, evade_source source, bool local_is_involved)
+	{
+		mark_spell_word(impact, evade_word_line, local_is_involved);
 		impact.evade = source;
 	}
 
@@ -651,7 +843,7 @@ namespace hb::client
 			break;
 		}
 		// Only a blow the local player dealt or took reads out; the flinch is not gated.
-		const bool local_is_involved = hit.caster_id == m_player.id() || hit.target_id == m_player.id();
+		const bool local_is_involved = readout_is_local(hit.caster_id, hit.target_id);
 		// HB-0354: surviving damage staggers us on the server from now (a heal is a negative amount)
 		if (hit.target_id == m_player.id() && hit.amount > 0 && hit.killed == 0)
 		{
@@ -676,7 +868,7 @@ namespace hb::client
 			mark_spell_word(impact, "spell.hit.immune", local_is_involved);
 			break;
 		case hb::shared::game::spell_hit_result::evaded:
-			mark_evaded(impact, evade_source::spell);
+			mark_evaded(impact, evade_source::spell, local_is_involved);
 			break;
 		case hb::shared::game::spell_hit_result::landed:
 		default:
@@ -827,10 +1019,9 @@ namespace hb::client
 		namespace loc = hb::shared::game::localization;
 		const std::string display_name = m_context.content.localization().resolve(
 			loc::ns_creature, result.target_name, loc::field_name, result.target_name);
-		show_notice_text(std::vformat(lang::get("world.spell_scan_result"),
-		                              std::make_format_args(display_name, result.hp, result.max_hp, result.mp,
-		                                                    result.max_mp)),
-		                 spell_scan_notice_seconds);
+		m_status_feed.push(status_kind::info, "world.spell_scan_result",
+		                   {display_name, std::to_string(result.hp), std::to_string(result.max_hp),
+		                    std::to_string(result.mp), std::to_string(result.max_mp)});
 		hb::log::debug("scan: target {} ({}) hp {}/{} mp {}/{}", result.target_id, result.target_name, result.hp,
 		               result.max_hp, result.mp, result.max_mp);
 	}

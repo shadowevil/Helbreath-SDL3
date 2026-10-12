@@ -4,6 +4,7 @@
 #include "sound_manager.h" // the positional-audio listener rides the camera center
 #include "world_assets.h"
 
+#include "shared/game/item.h" // equip_position: none = the server picks the slot
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
 
@@ -123,7 +124,9 @@ namespace hb::client
 			                      }
 			                      send_inventory_move(guid, x, y, z);
 		                      });
-		inv->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+		// a double-click names no slot: the server chooses
+		inv->set_equip_handler([this](std::uint64_t guid)
+		                       { send_equip(guid, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
 		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
 		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
@@ -137,7 +140,8 @@ namespace hb::client
 		// taking a worn item off (double-click a slot, or drag it to the bag) sends an unequip; dragging a bag
 		// item onto the window equips it; the live look / items / banner / stats are fed each frame from update().
 		sheet->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
-		sheet->set_equip_handler([this](std::uint64_t guid) { send_equip(guid); });
+		sheet->set_equip_handler([this](std::uint64_t guid, std::uint8_t target_slot)
+		                        { send_equip(guid, target_slot); });
 		// the Level-Up button opens the allocate window (the manager mints + wires it via its factory)
 		sheet->set_level_up_handler([this]() { m_dialogs.open(dialog_id::stat_allocate); });
 		// persist the two stat-column category selections across close/open (the dialog is recreated each open): seed

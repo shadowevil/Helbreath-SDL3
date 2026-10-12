@@ -57,7 +57,9 @@ namespace hb::client
 		static constexpr int placeholder_height = 140;
 		static constexpr int placeholder_content_h = 100;
 
-		std::string m_message;                // the composed question (caster name already woven in)
+		std::array<std::string, 1> m_caster_name; // the body template's argument: server content, never parsed
+		rich_text::paragraph m_body;
+		rich_text::paragraph m_countdown;
 		std::function<void(bool)> m_on_answer;
 		std::uint32_t m_caster_id = 0;
 		double m_remaining = 0.0;             // seconds left on the DISPLAY countdown (0 = lapsed / not set)

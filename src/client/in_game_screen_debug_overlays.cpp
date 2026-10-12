@@ -274,6 +274,18 @@ namespace hb::client
 		                                    view_w, view_h, tiles_w, tiles_h),
 		                        readout_x, perf_readout_y + readout_line_height * 2, readout_text_color,
 		                        readout_shadow_color);
+		// HB-0398: the last click-to-move request, so the Debug tab's pathfinder rows can be compared by hand
+		std::string path_line = "path -";
+		if (!m_path_history.empty())
+		{
+			const path_request_record& last = m_path_history.back();
+			path_line = std::format("path {:.2f} ms  nodes {}  scan {}  {}  {}", last.stats.milliseconds,
+			                        last.stats.expanded_nodes, last.stats.scanned_tiles,
+			                        game::path_candidate_name(last.candidate),
+			                        game::reach_verdict_name(last.stats.verdict));
+		}
+		body.draw_text_shadowed(target, path_line, readout_x, perf_readout_y + readout_line_height * 3,
+		                        readout_text_color, readout_shadow_color);
 	}
 
 	void in_game_screen::draw_light_overlay_world(renderer& target)

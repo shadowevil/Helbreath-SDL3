@@ -1,0 +1,18 @@
+{
+  "id": "HB-0455",
+  "summary": "Summons do not run their creature's scripts",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T13:55:34Z",
+  "updated": "2026-10-11T20:00:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User: summoned creatures (hellhound, cyclops, ...) must run the same creature scripts as the wild creature of that type; currently no summon uses creature scripts.\n"
+}

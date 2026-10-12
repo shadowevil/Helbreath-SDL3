@@ -289,7 +289,6 @@ namespace hb::shared::net
 			log::warning("failed to set TCP_NODELAY (winsock error {})", WSAGetLastError());
 		}
 		m_connecting = false;
-		log::info("connected");
 		return connect_status::connected;
 	}
 
@@ -553,7 +552,6 @@ namespace hb::shared::net
 		}
 
 		m_handle = static_cast<std::uintptr_t>(native);
-		log::info("listening on {}:{}", bind_text, port);
 		return true;
 	}
 

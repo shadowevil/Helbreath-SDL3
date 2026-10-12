@@ -13,6 +13,7 @@ namespace hb::client::ui_icons
 	inline constexpr int error_mark = 0xE000; // "error" (error is a common macro name, hence the suffix)
 	inline constexpr int settings = 0xE8B8; // "settings"
 	inline constexpr int check_circle = 0xE86C; // "check_circle"
+	inline constexpr int lock = 0xE897;     // "lock" - a locked entry (skills / mastery list)
 	inline constexpr int close = 0xE5CD;    // "close"
 	inline constexpr int check_box = 0xE834;             // "check_box" - the kit checkbox, ticked
 	inline constexpr int check_box_outline_blank = 0xE835; // "check_box_outline_blank" - the kit checkbox, empty

@@ -1,0 +1,24 @@
+{
+  "id": "HB-0430",
+  "summary": "Summons: '<player>'s <creature>' name, gold 'Summoned Creature' subtitle, summoner-only countdown",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "game",
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-11T20:29:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0412"
+    ]
+  },
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures names need to be '<players name>'s <creature name>' So a summoned orc would be, 'ShadowEvil's Orc'\"\n- \"Summoned creatures also need to be subtitled with 'Summoned Creature' in gold\"\n- \"Summoned creatures also need a countdown displayed for only the summoner\" (10-minute lifetime, HB-0412)\n\nNeeds the client <-> server contract (owner name and expiry to the summoner) agreed first."
+}

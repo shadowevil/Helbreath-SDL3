@@ -22,17 +22,14 @@ namespace hb::client
 	// Named for the ROLE a call site draws (plans/font_overhaul.md), so the file can change under it.
 	enum class font_face
 	{
-		body,
-		body_bold,
 		icons,
 		emoji,
 		title,         // avqest - dialog and panel titles, NPC names
 		fancy,         // black_chancery - the 1999 FONT1 role: spell names, the cast shout
 		combat,        // niramit_bold - floating combat text (1999 SPRFONTS2 types 0 and 1)
 		overlay_small, // gulim, Latin subset - small overlay text (1999 SPRFONTS2 type 2)
-		digits,        // open_sans_bold - gauge digits and the version line (1999 SprNum)
-		general,       // wine tahoma - general UI text (1999 GDI Tahoma); the front-end screens so far
-		general_bold,  // wine tahoma bold - the same role's bold
+		general,       // wine tahoma - all UI and in-game text (1999 GDI Tahoma)
+		general_bold,  // wine tahoma bold - the same role's bold, and the HUD / gauge digits
 	};
 
 	// Which live scale a pinned binding follows; the cache re-bakes it IN PLACE when that scale moves.
@@ -115,7 +112,7 @@ namespace hb::client
 		// One baked size. `baked` is a unique_ptr so a pinned font keeps its address when the table grows.
 		struct entry
 		{
-			font_face face = font_face::body;
+			font_face face = font_face::general;
 			int logical_hundredths = 0; // the LOGICAL glyph height, in hundredths of a logical pixel
 			int device_hundredths = 0;  // logical_hundredths * the total device scale: the cache key proper
 			font_density density = font_density::screen; // which live scale it follows; pinned entries only
@@ -127,18 +124,15 @@ namespace hb::client
 			std::unique_ptr<font> baked;
 		};
 
-		static constexpr std::size_t font_face_count = 11;
-		// The shipped faces, in font_face order. digits shares body_bold's file today: a role, not a file.
+		static constexpr std::size_t font_face_count = 8;
+		// The shipped faces, in font_face order.
 		static constexpr std::array<face_file, font_face_count> face_files{{
-			{"fonts/open_sans.ttf", "open_sans.ttf"},
-			{"fonts/open_sans_bold.ttf", "open_sans_bold.ttf"},
 			{"fonts/material_icons_outlined.ttf", "material_icons_outlined.ttf"},
 			{"fonts/noto_emoji_colr.ttf", "noto_emoji_colr.ttf"},
 			{"fonts/avqest.ttf", "avqest.ttf"},
 			{"fonts/black_chancery.ttf", "black_chancery.ttf"},
 			{"fonts/niramit_bold.ttf", "niramit_bold.ttf"},
 			{"fonts/gulim_latin.ttf", "gulim_latin.ttf"},
-			{"fonts/open_sans_bold.ttf", "open_sans_bold.ttf (digits)"},
 			{"fonts/wine_tahoma.ttf", "wine_tahoma.ttf"},
 			{"fonts/wine_tahoma_bold.ttf", "wine_tahoma_bold.ttf"},
 		}};

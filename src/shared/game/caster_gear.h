@@ -26,13 +26,16 @@ namespace hb::shared::game
 	[[nodiscard]] constexpr casting_hands add_worn_to_hands(casting_hands hands, int equip_position_code,
 	                                                        int item_sub_type_code)
 	{
-		switch (static_cast<equip_position>(equip_position_code))
+		const auto position = static_cast<equip_position>(equip_position_code);
+		if (occupies_both_hands(position))
+		{
+			hands.two_hand_held = true;
+			return hands;
+		}
+		switch (position)
 		{
 		case equip_position::left_hand:
 			hands.left_held = true;
-			break;
-		case equip_position::two_hand:
-			hands.two_hand_held = true;
 			break;
 		case equip_position::right_hand:
 			hands.right_held_non_wand =

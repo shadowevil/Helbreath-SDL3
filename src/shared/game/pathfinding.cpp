@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <unordered_map>
 
@@ -14,18 +13,6 @@ namespace hb::shared::game
 	// find_path's file-local steps: this file implements free functions only.
 	namespace
 	{
-
-		[[nodiscard]] int octile_distance(int x, int y, int goal_x, int goal_y)
-		{
-			// a diagonal step stands in for one step on each of two axes
-			constexpr int axes_per_diagonal = 2;
-
-			const int dx = std::abs(goal_x - x);
-			const int dy = std::abs(goal_y - y);
-			// D*(dx+dy) + (D2 - 2D)*min(dx,dy), with D=10, D2=14
-			return path_cost_orthogonal * (dx + dy) +
-			       (path_cost_diagonal - axes_per_diagonal * path_cost_orthogonal) * std::min(dx, dy);
-		}
 
 		// Pack an in-bounds tile into a 64-bit map key (all keyed tiles are walkable, hence >= 0).
 		[[nodiscard]] std::int64_t pack(int x, int y)

@@ -86,7 +86,9 @@ namespace hb::client
 		font& body = ctx.dialog_font_regular;
 		font& label = ctx.dialog_font_label;
 
-		body.draw_text_centered(target, m_spec.prompt, area.x, area.width, area.y + pad, ui_colors::panel_body);
+		// the prompt is a lang.json template (rich text, laid out once); the names below are server content, plain
+		rich_text::draw_centred(target, m_prompt_text, m_spec.prompt, {}, rich_text::all_syntax, body, 0, area.x,
+		                        area.width, area.y + pad, ui_colors::panel_body);
 
 		const bool boxed = has_item_box();
 		if (boxed)

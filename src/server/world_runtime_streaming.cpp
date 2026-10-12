@@ -3,8 +3,11 @@
 #include "shared/game/relationship.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -29,6 +32,20 @@ namespace hb::server
 	                              std::int64_t subject_map_id, const hb::shared::game::entity& subject,
 	                              const std::string& subject_name, hb::shared::net::entity_kind kind,
 	                              int attack_delay_ms)
+	{
+		const bool already_known =
+			stream_entity_to(observer, subject_id, subject_map_id, subject, subject_name, kind, attack_delay_ms);
+		if (m_pets_out != 0 && kind == hb::shared::net::entity_kind::player)
+		{
+			reconcile_pet_view(observer, subject_id);
+		}
+		return already_known;
+	}
+
+	bool world_runtime::stream_entity_to(client_session& observer, std::uint32_t subject_id,
+	                                     std::int64_t subject_map_id, const hb::shared::game::entity& subject,
+	                                     const std::string& subject_name, hb::shared::net::entity_kind kind,
+	                                     int attack_delay_ms)
 	{
 		// Invisibility is a range test (spells.md 4.50 item 20): a concealed subject is simply out of range, so
 		// there is no wire flag for a modified client to ignore. Hot path: concealed_from early-outs on an empty set.
@@ -55,7 +72,9 @@ namespace hb::server
 			message.name = subject_name;
 			// Identity for the observer's relationship(); engagement and criminal count are player-only.
 			message.faction = static_cast<std::uint8_t>(subject.get_faction());
-			message.invulnerable = subject.is_invulnerable() ? 1 : 0;
+			message.protection = static_cast<std::uint8_t>((
+				subject.is_invulnerable() ? hb::shared::net::entity_protection_keeper : 0) |
+				(subject.is_player_proof() ? hb::shared::net::entity_protection_player_proof : 0));
 			const auto* as_player = dynamic_cast<const hb::shared::game::player*>(&subject);
 			if (as_player != nullptr)
 			{
@@ -69,6 +88,8 @@ namespace hb::server
 				{
 					message.dead = owner->dead ? 1 : 0;
 					message.worn = build_worn(*owner);
+					message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(*owner).persistent_visual);
+					message.gm_mode = owner->gm_mode ? 1 : 0;
 				}
 			}
 			else if (const npc* body = find_npc(subject_id))
@@ -77,6 +98,24 @@ namespace hb::server
 				// Creatures send the template id, never the name: the client localizes it from its creatures cache.
 				message.creature_id = static_cast<std::uint16_t>(body->creature_id);
 				message.name.clear();
+				// Its script subtitle lines (HB-0395), as far as the clients' cache already holds them.
+				message.subtitles = m_script_text.appear_lines(subject_id);
+				// A summon names its owner's current object id, 0 while the owner is offline (HB-0401).
+				if (body->is_summon())
+				{
+					message.summon_flags = hb::shared::net::entity_summon_summoned;
+					const client_session* summoner = find_session_by_character(body->summoner_character_id);
+					message.summoner_id = summoner != nullptr ? summoner->entity.id() : 0;
+					// HB-0430: the owner's name for all; the countdown for the owner alone.
+					if (summoner != nullptr)
+					{
+						message.summoner_name = summoner->name;
+					}
+					if (observer.character_id == body->summoner_character_id)
+					{
+						message.summon_remaining_ms = summon_remaining_ms(*body, m_now_seconds);
+					}
+				}
 			}
 			observer.conn.queue_message(message.serialize());
 			observer.known_ids.push_back(subject_id);
@@ -233,6 +272,18 @@ namespace hb::server
 		}
 	}
 
+	void world_runtime::broadcast_motion_to_observers_of(const hb::shared::net::motion_entry& entry)
+	{
+		for (client_session& observer : m_clients)
+		{
+			// a session never appears in its OWN known_ids, so the subject itself is skipped by the same test
+			if (observer.entered && known_contains(observer.known_ids, entry.object_id))
+			{
+				queue_motion(observer.conn, entry);
+			}
+		}
+	}
+
 	void world_runtime::broadcast_move(client_session& mover)
 	{
 		const std::uint32_t mover_id = mover.entity.id();
@@ -277,10 +328,11 @@ namespace hb::server
 	{
 		// The authoritative pose rests too (stance-aware), so a newcomer streams it in at rest.
 		mover.entity.start_rest();
-		hb::shared::net::entity_stopped message;
-		message.object_id = mover.entity.id();
+		hb::shared::net::motion_entry stop;
+		stop.kind = hb::shared::net::motion_kind::stop;
+		stop.object_id = mover.entity.id();
 		// the mover already knows it stopped (it never predicted a further step), so this is observers only
-		broadcast_to_observers_of(mover.entity.id(), message.serialize(), false);
+		broadcast_motion_to_observers_of(stop);
 	}
 
 	void world_runtime::settle_stopped_players(double now)
@@ -322,9 +374,10 @@ namespace hb::server
 	{
 		// The authoritative pose rests too, so a newcomer streams it in at rest.
 		subject.entity.start_rest();
-		hb::shared::net::entity_stopped message;
-		message.object_id = subject.entity.id();
-		broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+		hb::shared::net::motion_entry stop;
+		stop.kind = hb::shared::net::motion_kind::stop;
+		stop.object_id = subject.entity.id();
+		broadcast_motion_to_observers_of(stop);
 	}
 
 	void world_runtime::announce_enter(client_session& newcomer)
@@ -354,6 +407,11 @@ namespace hb::server
 		stream_teleports(newcomer);
 		stream_ground_items(newcomer);
 		stream_ground_fields(newcomer);
+		// The newcomer's own pet: a session never streams itself, and a warp cleared what it knew.
+		if (newcomer.pet.object_id != 0 && !known_contains(newcomer.known_ids, newcomer.pet.object_id))
+		{
+			show_pet(newcomer, newcomer);
+		}
 #ifdef DEF_CLAUDE_TESTING
 		stream_creature_spawns(newcomer);
 #endif
@@ -465,14 +523,22 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::announce_leave(const client_session& leaver)
+	void world_runtime::announce_leave(const client_session& leaver, hb::shared::game::entity_vanish_reason pet_reason)
 	{
 		const std::uint32_t leaver_id = leaver.entity.id();
 		// A leaver is gone, not concealed: the set only ever holds live concealed entities (hygiene).
 		m_concealed_ids.erase(leaver_id);
 		for (client_session& other : m_clients)
 		{
-			if (&other == &leaver || !other.entered || !known_contains(other.known_ids, leaver_id))
+			if (&other == &leaver || !other.entered)
+			{
+				continue;
+			}
+			if (leaver.pet.object_id != 0)
+			{
+				hide_pet(other, leaver.pet.object_id, pet_reason); // the pet leaves with its owner
+			}
+			if (!known_contains(other.known_ids, leaver_id))
 			{
 				continue;
 			}
@@ -483,11 +549,166 @@ namespace hb::server
 		}
 	}
 
+	world_runtime::pet_out world_runtime::wanted_pet(const client_session& owner) const
+	{
+		namespace game = hb::shared::game;
+		if (!owner.entered || owner.dead)
+		{
+			return {}; // a corpse has no pet out; the revive brings it back
+		}
+		for (const hb::shared::net::inventory_item& item : owner.inventory)
+		{
+			if (item.location != location_equipped)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (def == nullptr)
+			{
+				continue;
+			}
+			for (const int effect_id : def->effect_ids)
+			{
+				const effect_definition* effect = m_items.effect_of(effect_id);
+				if (effect == nullptr || effect->kind != static_cast<int>(game::item_effect::summon_pet) ||
+				    effect->trigger != static_cast<int>(game::effect_trigger::on_equip))
+				{
+					continue;
+				}
+				if (effect->value_min < 0 || effect->value_min >= pet_id_count || effect->value_max < 0 ||
+				    effect->value_max >= pet_tier_count)
+				{
+					log::warning("pet: item_effects row {} names pet {} tier {}, outside pets 0-{} and tiers 0-{} "
+					             "(no pet)",
+					             effect->id, effect->value_min, effect->value_max, pet_id_count - 1,
+					             pet_tier_count - 1);
+					continue;
+				}
+				pet_out wanted;
+				wanted.pet_id = static_cast<std::uint8_t>(effect->value_min);
+				wanted.tier = static_cast<std::uint8_t>(effect->value_max);
+				return wanted; // one pet per player: the first worn pendant's
+			}
+		}
+		return {};
+	}
+
+	void world_runtime::settle_pets()
+	{
+		namespace game = hb::shared::game;
+		for (client_session& owner : m_clients)
+		{
+			if (!owner.pet_stale)
+			{
+				continue;
+			}
+			owner.pet_stale = false;
+			const game::pet_arrival arrival = owner.pet_summoned ? game::pet_arrival::summoned
+			                                                     : game::pet_arrival::already_present;
+			owner.pet_summoned = false;
+			const pet_out wanted = wanted_pet(owner);
+			const bool out = owner.pet.object_id != 0;
+			if (out && wanted.pet_id == owner.pet.pet_id && wanted.tier == owner.pet.tier)
+			{
+				continue; // the same pet stays out
+			}
+			if (out)
+			{
+				despawn_pet(owner);
+			}
+			if (wanted.pet_id != hb::shared::net::no_pet_id)
+			{
+				spawn_pet(owner, wanted, arrival);
+			}
+		}
+	}
+
+	void world_runtime::spawn_pet(client_session& owner, const pet_out& wanted, hb::shared::game::pet_arrival arrival)
+	{
+		owner.pet = wanted;
+		owner.pet.object_id = m_next_object_id++;
+		++m_pets_out;
+		const std::uint32_t owner_id = owner.entity.id();
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && (&observer == &owner || known_contains(observer.known_ids, owner_id)))
+			{
+				show_pet(observer, owner, arrival);
+			}
+		}
+	}
+
+	void world_runtime::despawn_pet(client_session& owner)
+	{
+		// Never a corpse: it simply vanishes for everyone who saw it.
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered)
+			{
+				hide_pet(observer, owner.pet.object_id, hb::shared::game::entity_vanish_reason::removed);
+			}
+		}
+		owner.pet = {};
+		--m_pets_out;
+	}
+
+	void world_runtime::show_pet(client_session& observer, const client_session& owner,
+	                             hb::shared::game::pet_arrival arrival)
+	{
+		hb::shared::net::entity_appeared message;
+		message.kind = hb::shared::net::entity_kind::pet;
+		message.object_id = owner.pet.object_id;
+		message.x = owner.entity.tile_x(); // the owner's tile: the client anchors the pet to its owner from here
+		message.y = owner.entity.tile_y();
+		message.direction = owner.entity.facing();
+		message.faction = static_cast<std::uint8_t>(owner.entity.get_faction());
+		message.summoner_id = owner.entity.id();
+		message.pet_id = owner.pet.pet_id;
+		message.pet_tier = owner.pet.tier;
+		message.pet_arrival = static_cast<std::uint8_t>(arrival);
+		observer.conn.queue_message(message.serialize());
+		observer.known_ids.push_back(owner.pet.object_id);
+	}
+
+	void world_runtime::hide_pet(client_session& observer, std::uint32_t pet_object_id,
+	                             hb::shared::game::entity_vanish_reason reason)
+	{
+		if (!known_contains(observer.known_ids, pet_object_id))
+		{
+			return;
+		}
+		hb::shared::net::entity_vanished message;
+		message.object_id = pet_object_id;
+		message.reason = static_cast<std::uint8_t>(reason);
+		observer.conn.queue_message(message.serialize());
+		std::erase(observer.known_ids, pet_object_id);
+	}
+
+	void world_runtime::reconcile_pet_view(client_session& observer, std::uint32_t owner_id)
+	{
+		const client_session* owner = find_session(owner_id);
+		if (owner == nullptr || owner->pet.object_id == 0)
+		{
+			return;
+		}
+		const bool owner_known = known_contains(observer.known_ids, owner_id);
+		const bool pet_known = known_contains(observer.known_ids, owner->pet.object_id);
+		if (owner_known && !pet_known)
+		{
+			show_pet(observer, *owner);
+		}
+		else if (!owner_known && pet_known)
+		{
+			hide_pet(observer, owner->pet.object_id, hb::shared::game::entity_vanish_reason::left_view);
+		}
+	}
+
 	void world_runtime::broadcast_equipment_change(client_session& player)
 	{
 		hb::shared::net::entity_equipment_updated message;
 		message.object_id = player.entity.id();
 		message.worn = build_worn(player);
+		message.worn_set_visual = static_cast<std::uint8_t>(worn_set_bonus(player).persistent_visual);
 		// Observers only: the changer gets the authoritative inventory_update instead.
 		broadcast_to_observers_of(player.entity.id(), message.serialize(), false);
 	}
@@ -515,12 +736,163 @@ namespace hb::server
 		broadcast_to_observers_of(subject.entity.id(), status.serialize(), true);
 	}
 
+	void world_runtime::broadcast_status(const npc& subject)
+	{
+		hb::shared::net::entity_status_changed status;
+		status.object_id = subject.entity.id();
+		status.faction = static_cast<std::uint8_t>(subject.entity.get_faction());
+		status.dead = subject.dead ? 1 : 0; // the client lays a remote creature down on this flag, as for a kill
+		broadcast_to_observers_of(subject.entity.id(), status.serialize(), false);
+	}
+
 	void world_runtime::broadcast_facing(const client_session& subject)
 	{
-		hb::shared::net::entity_facing_changed message;
-		message.object_id = subject.entity.id();
-		message.direction = subject.entity.facing();
+		hb::shared::net::motion_entry turn;
+		turn.kind = hb::shared::net::motion_kind::turn;
+		turn.object_id = subject.entity.id();
+		turn.direction = subject.entity.facing();
 		// Observers only: the turner already drew its turn, and a refusal is silent since facing gates no mechanic.
-		broadcast_to_observers_of(subject.entity.id(), message.serialize(), false);
+		broadcast_motion_to_observers_of(turn);
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void world_runtime::sample_traffic(double now)
+	{
+		namespace net = hb::shared::net;
+		constexpr std::array motion_ids = {net::message_id::entity_moved, net::message_id::entity_stopped,
+		                                   net::message_id::entity_facing_changed};
+		constexpr std::array subject_halves = {std::uint16_t{0}, net::traffic_key_non_player_bit};
+
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered)
+			{
+				continue;
+			}
+			const net::traffic_tally& tally = session.conn.tally();
+			std::uint64_t motion = 0;
+			std::uint64_t motion_bytes = 0;
+			for (const net::message_id id : motion_ids)
+			{
+				for (const std::uint16_t half : subject_halves)
+				{
+					const net::traffic_line& line = tally.by_key[static_cast<std::uint16_t>(id) | half];
+					motion += line.messages;
+					motion_bytes += line.bytes;
+				}
+			}
+			// HB-0399: bundled motion counts by entry, its bytes by the bundles that carried them
+			motion += tally.batch_entries;
+			motion_bytes += tally.by_key[static_cast<std::uint16_t>(net::message_id::entity_motion_bundle)].bytes;
+			traffic_watch& watch = session.traffic;
+			if (watch.base_seconds == 0.0)
+			{
+				// first tick in the world: what the entry itself sent is not the steady state, so it is left out
+				*watch.base = tally;
+				watch.base_seconds = now;
+			}
+			else
+			{
+				const std::uint64_t this_tick = motion - watch.motion_seen;
+				++watch.motion_per_tick[std::min<std::uint64_t>(this_tick, traffic_motion_buckets - 1)];
+				watch.motion_bytes_max_tick = std::max(watch.motion_bytes_max_tick, motion_bytes - watch.motion_bytes_seen);
+			}
+			watch.motion_seen = motion;
+			watch.motion_bytes_seen = motion_bytes;
+			session.conn.mark_traffic_tick();
+			if (now - watch.base_seconds >= traffic_report_interval_seconds)
+			{
+				report_traffic(session, now);
+			}
+		}
+	}
+
+	void world_runtime::report_traffic(client_session& session, double now)
+	{
+		namespace net = hb::shared::net;
+		constexpr double p50 = 0.50;
+		constexpr double p99 = 0.99;
+
+		traffic_watch& watch = session.traffic;
+		const net::traffic_tally& tally = session.conn.tally();
+		const double window = now - watch.base_seconds;
+
+		struct key_delta
+		{
+			std::size_t key = 0;
+			std::uint64_t messages = 0;
+			std::uint64_t bytes = 0;
+		};
+		std::vector<key_delta> deltas;
+		std::uint64_t total_messages = 0;
+		std::uint64_t total_bytes = 0;
+		for (std::size_t key = 0; key < net::traffic_key_count; ++key)
+		{
+			const std::uint64_t messages = tally.by_key[key].messages - watch.base->by_key[key].messages;
+			if (messages == 0)
+			{
+				continue;
+			}
+			const std::uint64_t bytes = tally.by_key[key].bytes - watch.base->by_key[key].bytes;
+			deltas.push_back({key, messages, bytes});
+			total_messages += messages;
+			total_bytes += bytes;
+		}
+		std::sort(deltas.begin(), deltas.end(),
+		          [](const key_delta& a, const key_delta& b) { return a.bytes > b.bytes; });
+
+		// The per-tick motion distribution: mean, p50, p99 and the largest tick.
+		std::uint64_t ticks = 0;
+		std::uint64_t motion_total = 0;
+		std::size_t largest = 0;
+		for (std::size_t count = 0; count < traffic_motion_buckets; ++count)
+		{
+			ticks += watch.motion_per_tick[count];
+			motion_total += static_cast<std::uint64_t>(count) * watch.motion_per_tick[count];
+			if (watch.motion_per_tick[count] != 0)
+			{
+				largest = count;
+			}
+		}
+		const auto percentile = [&](double fraction)
+		{
+			const auto wanted = static_cast<std::uint64_t>(fraction * static_cast<double>(ticks));
+			std::uint64_t seen = 0;
+			for (std::size_t count = 0; count < traffic_motion_buckets; ++count)
+			{
+				seen += watch.motion_per_tick[count];
+				if (seen > wanted)
+				{
+					return count;
+				}
+			}
+			return largest;
+		};
+
+		std::string keys;
+		for (const key_delta& delta : deltas)
+		{
+			const bool non_player = (delta.key & net::traffic_key_non_player_bit) != 0;
+			keys += std::format(" {:04x}{}={:.1f}/s,{:.0f}B/s", delta.key & ~std::size_t{net::traffic_key_non_player_bit},
+			                    non_player ? "c" : "", static_cast<double>(delta.messages) / window,
+			                    static_cast<double>(delta.bytes) / window);
+		}
+		log::debug("traffic: '{}' on '{}' view {} over {:.1f} s: {:.1f} msg/s {:.0f} B/s framed, {:.1f} sends/s {:.0f} B/s "
+		           "sent, {:.1f} motion runs/s; motion/tick over {} ticks mean {:.2f} p50 {} p99 {} max {}{} "
+		           "(largest tick {} B);{}",
+		           session.name, m_maps.label_of(session.map_id), session.known_ids.size(), window,
+		           static_cast<double>(total_messages) / window, static_cast<double>(total_bytes) / window,
+		           static_cast<double>(tally.sends - watch.base->sends) / window,
+		           static_cast<double>(tally.sent_bytes - watch.base->sent_bytes) / window,
+		           static_cast<double>(tally.motion_runs - watch.base->motion_runs) / window, ticks,
+		           ticks == 0 ? 0.0 : static_cast<double>(motion_total) / static_cast<double>(ticks), percentile(p50),
+		           percentile(p99), largest, largest == traffic_motion_buckets - 1 ? "+" : "",
+		           watch.motion_bytes_max_tick, keys);
+
+		*watch.base = tally;
+		watch.base_seconds = now;
+		watch.motion_per_tick.fill(0);
+		watch.motion_bytes_max_tick = 0;
+	}
+#endif
 } // namespace hb::server

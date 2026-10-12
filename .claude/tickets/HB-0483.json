@@ -1,0 +1,18 @@
+{
+  "id": "HB-0483",
+  "summary": "Rejected login spawn leaves the client stuck on character select with no message or fallback tile",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T20:18:42Z",
+  "updated": "2026-10-12T20:18:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Found 2026-10-12 (HB-0481 verify): a saved position on a blocked tile (cmdhall_1 57,52) logs 'spawn rejected: ... out of bounds or blocked' and the client gets no reply; it sits on character select until timeout. Expected: fall back to the nearest walkable tile (or the map spawn point), log it, and enter the world.\n"
+}

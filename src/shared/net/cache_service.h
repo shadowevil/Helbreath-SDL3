@@ -85,6 +85,8 @@ namespace hb::shared::net
 		// The answer to a client handshake: UNCHANGED when the client's hash matches, else the fresh hash + bytes; a
 		// resource this service does not own answers UNCHANGED/0.
 		[[nodiscard]] cache_sync_response handle(const cache_sync_request& request) const;
+		// The bytes held for an owned structure resource; empty when it is not owned or failed to load.
+		[[nodiscard]] std::span<const std::uint8_t> structure_bytes(cache_resource resource) const;
 
 		// THE SWEEP, IN TWO HALVES (db_off_tick P5): rebuild_all() on the reader thread that owns `world`, then
 		// apply_rebuild_all() on the owning thread; one localization read per locale.
@@ -130,6 +132,12 @@ namespace hb::shared::net
 		// or one `owned` reads from the tables, which would be two sources for one resource.
 		[[nodiscard]] std::optional<cache_update> supply_structure(cache_resource resource,
 		                                                           std::vector<std::uint8_t> bytes);
+		// The localized twin (HB-0395, script_strings): one blob per locale, each stored under its locale; the update
+		// carries push_locale's bytes when any locale's hash moved. Refused (logged) for a structure resource or one
+		// `owned` reads from the tables.
+		[[nodiscard]] std::optional<cache_update> supply_localized(
+			cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
+			const std::string& push_locale);
 
 		// What the loaded entries add up to - DIAGNOSTICS ONLY, so a server that read an unseeded hb_world can say so
 		// (loginserver/app.cpp's cold-start check).

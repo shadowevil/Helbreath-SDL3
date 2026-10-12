@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -27,10 +29,46 @@ namespace hb::server
 		                    [guid](const hb::shared::net::inventory_item& item) { return item.guid == guid; });
 	}
 
-	void world_runtime::erase_inventory_item(client_session& session, std::uint64_t guid)
+	void world_runtime::enlist_inventory_item(client_session& session, const hb::shared::net::inventory_item& item,
+	                                          item_origin origin)
 	{
-		std::erase_if(session.inventory,
-		              [guid](const hb::shared::net::inventory_item& item) { return item.guid == guid; });
+		session.inventory.push_back(item);
+		on_item_arrived(session, session.inventory.back(), origin);
+	}
+
+	void world_runtime::erase_inventory_item(client_session& session, std::uint64_t guid, item_departure cause)
+	{
+		const auto found = find_inventory_item(session, guid);
+		if (found == session.inventory.end())
+		{
+			return;
+		}
+		// Worn as it goes (a dropped or used-up piece): taken off first, so every unequip passes the funnel.
+		if (found->location == location_equipped)
+		{
+			unequip_item(session, *found, unequip_cause::removed);
+		}
+		on_item_departing(session, *found, cause);
+		session.inventory.erase(found);
+	}
+
+	void world_runtime::unload_inventory(client_session& session)
+	{
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			on_item_departing(session, item, item_departure::unloaded);
+		}
+		session.inventory.clear();
+	}
+
+	void world_runtime::unequip_item(client_session& session, hb::shared::net::inventory_item& item,
+	                                 unequip_cause cause)
+	{
+		item.location = location_inventory;
+		item.worn_slot = 0;
+		session.pet_stale = true; // a pendant coming off takes its pet with it (settle_pets)
+		session.pet_summoned = true;
+		on_item_unequipped(session, item, cause);
 	}
 
 	void world_runtime::handle_inventory_move(client_session& session,
@@ -87,7 +125,7 @@ namespace hb::server
 			{
 				continue;
 			}
-			// display_id and slot are definitional, resolved from the item definition for the observers' overlay.
+			// display_id is definitional; the slot is the one the piece occupies (a ring's finger), for the overlay.
 			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
 			if (def == nullptr)
 			{
@@ -95,7 +133,9 @@ namespace hb::server
 			}
 			hb::shared::net::worn_item piece;
 			piece.display_id = static_cast<std::uint16_t>(def->display_id);
-			piece.equip_position = static_cast<std::uint8_t>(def->equip_position);
+			piece.color_id = static_cast<std::uint16_t>(def->color_id);
+			piece.equip_position =
+				item.worn_slot != 0 ? item.worn_slot : static_cast<std::uint8_t>(def->equip_position);
 			worn.push_back(piece);
 		}
 		return worn;
@@ -108,12 +148,17 @@ namespace hb::server
 			return; // a dead player cannot change equipment - only revive
 		}
 		namespace game = hb::shared::game;
-		// the worn SLOT is definitional (no longer on the slimmed inventory_item); resolve it from the item def
+		// the item's equip_position (14 for any ring); the slot it ends up in is resolve_equip_target's
 		const auto equip_slot_of = [&](const hb::shared::net::inventory_item& item) -> std::uint8_t
 		{
 			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
 			return def != nullptr ? static_cast<std::uint8_t>(def->equip_position)
 			                      : static_cast<std::uint8_t>(game::equip_position::none);
+		};
+		// the slot a WORN piece occupies: its recorded slot, else (a row from before worn_slot) its definition's
+		const auto worn_slot_of = [&](const hb::shared::net::inventory_item& item) -> game::equip_position
+		{
+			return static_cast<game::equip_position>(item.worn_slot != 0 ? item.worn_slot : equip_slot_of(item));
 		};
 
 		const auto found = find_inventory_item(session, request.guid);
@@ -130,9 +175,18 @@ namespace hb::server
 			             request.guid);
 			return;
 		}
-		if (found->location == location_equipped)
+		const game::equip_position target =
+			resolve_equip_target(session, *found, static_cast<game::equip_position>(slot), request.target_slot);
+		if (target == game::equip_position::none)
 		{
-			return; // already worn
+			log::warning("equip: character {} item guid {} cannot go in slot {} (rejected)", session.character_id,
+			             request.guid, static_cast<int>(request.target_slot));
+			send_inventory_snapshot(session);
+			return;
+		}
+		if (found->location == location_equipped && worn_slot_of(*found) == target)
+		{
+			return; // already worn there
 		}
 		// Sex gate (e.g. the female-only Skirt): the client blocks it too; this is the authority backstop.
 		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
@@ -143,12 +197,39 @@ namespace hb::server
 			             static_cast<int>(session.entity.look().sex));
 			return;
 		}
+		// Faction gate (HB-0463): another faction's piece is refused and the bag re-sent so the client puts it back.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+		    def != nullptr && !item_serves_faction(session, *def))
+		{
+			log::info("equip: character {} cannot wear item guid {} locked to faction {} (rejected)",
+			          session.character_id, request.guid, def->faction_restriction);
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
+			send_inventory_snapshot(session);
+			return;
+		}
 		// Broken gate (plans/completed/shop-dialog.md): unusable until repaired; the authority backstop.
 		if (found->max_durability > 0 && found->current_durability == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::item_broken);
 			log::info("equip: character {} tried to equip broken item guid {} (rejected)", session.character_id,
 			          request.guid);
+			return;
+		}
+		// item_before_equip (HB-0395): a cancel refuses it, and the bag is sent again so the client puts it back.
+		bool cancel = false;
+		static_cast<void>(fire_hook<scripts::hook_item_before_equip>(
+			held_item{.holder = session, .guid = found->guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_before_equip{.context = context,
+				                                       .player_id = session.entity.id(),
+				                                       .item_guid = found->guid,
+				                                       .item_type_id = static_cast<int>(found->item_id),
+				                                       .cancel = cancel};
+			}));
+		if (cancel)
+		{
+			send_inventory_snapshot(session);
 			return;
 		}
 
@@ -158,36 +239,42 @@ namespace hb::server
 		// A displaced piece flips location only, keeping its preserved bag coords (rewriting them dumped it top-left).
 		const auto return_to_bag = [&](hb::shared::net::inventory_item& item)
 		{
-			item.location = location_inventory;
-			unit.ops.push_back(item_row_update(
-				item.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
+			unequip_item(session, item, unequip_cause::displaced);
+			unit.ops.push_back(item_row_update(item.guid, {{"location", static_cast<std::int64_t>(location_inventory)},
+			                                               {"worn_slot", std::int64_t{0}},
+			                                               {"last_updated", now}}));
 		};
 
-		// Free the destination slot; a two-hand weapon and either hand are mutually exclusive.
+		// Free the destination slot; a both-hands piece clears the hands, a full_body the armor and clothing, and a
+		// robe the pants piece (or pants the robe).
+		const auto sub_type_of = [this](const hb::shared::net::inventory_item& item)
+		{
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			return def != nullptr ? def->item_sub_type : static_cast<int>(game::item_sub_type::none);
+		};
+		const int equipping_sub_type = sub_type_of(*found);
 		for (hb::shared::net::inventory_item& item : session.inventory)
 		{
 			if (item.guid == found->guid || item.location != location_equipped)
 			{
 				continue;
 			}
-			const std::uint8_t occupied = equip_slot_of(item);
-			const bool same_slot = occupied == slot;
-			const bool two_hand_clash = (slot == equip_two_hand &&
-			                             (occupied == equip_left_hand || occupied == equip_right_hand)) ||
-			                            ((slot == equip_left_hand || slot == equip_right_hand) &&
-			                             occupied == equip_two_hand);
-			if (same_slot || two_hand_clash)
+			if (game::worn_pieces_clash(target, equipping_sub_type, worn_slot_of(item), sub_type_of(item)))
 			{
 				return_to_bag(item);
 			}
 		}
 
 		found->location = location_equipped;
-		unit.ops.push_back(item_row_update(
-			request.guid, {{"location", static_cast<std::int64_t>(location_equipped)}, {"last_updated", now}}));
+		found->worn_slot = static_cast<std::uint8_t>(target);
+		unit.ops.push_back(item_row_update(request.guid, {{"location", static_cast<std::int64_t>(location_equipped)},
+		                                                  {"worn_slot", static_cast<std::int64_t>(target)},
+		                                                  {"last_updated", now}}));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
+		session.pet_stale = true; // a pendant going on brings out its pet (settle_pets)
+		session.pet_summoned = true;
 	}
 
 	void world_runtime::handle_unequip(client_session& session, const hb::shared::net::unequip_request& request)
@@ -204,11 +291,12 @@ namespace hb::server
 			return;
 		}
 		// Flip location only: the bag coords survived the equip, so the item returns to the slot it left.
-		found->location = location_inventory;
+		unequip_item(session, *found, unequip_cause::requested);
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_equip);
-		unit.ops.push_back(item_row_update(
-			request.guid, {{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", now}}));
+		unit.ops.push_back(item_row_update(request.guid, {{"location", static_cast<std::int64_t>(location_inventory)},
+		                                                  {"worn_slot", std::int64_t{0}},
+		                                                  {"last_updated", now}}));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers drop the piece from the player's overlay
@@ -253,10 +341,33 @@ namespace hb::server
 			return;
 		}
 
+		// item_before_use (HB-0395): apply_effect false skips the effect; use_up and the cooldown stand as left.
+		bool apply_effect = true;
+		bool use_up = true;
+		int cooldown_ms = effect->cooldown_ms;
+		static_cast<void>(fire_hook<scripts::hook_item_before_use>(
+			held_item{.holder = session, .guid = found->guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_before_use{.context = context,
+				                                     .player_id = session.entity.id(),
+				                                     .item_guid = found->guid,
+				                                     .item_type_id = static_cast<int>(found->item_id),
+				                                     .apply_effect = apply_effect,
+				                                     .use_up = use_up,
+				                                     .cooldown_ms = cooldown_ms};
+			}));
+
 		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		apply_item_effect(session, *effect, now);
-		ready_at = now_ms + std::chrono::milliseconds(effect->cooldown_ms);
-		consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
+		if (apply_effect)
+		{
+			apply_item_effect(session, *effect, now);
+		}
+		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		if (use_up)
+		{
+			consume_item_usage(session, *found, *def, std::chrono::floor<std::chrono::seconds>(now_ms));
+		}
 		send_inventory_snapshot(session);
 	}
 
@@ -271,6 +382,15 @@ namespace hb::server
 		case game::item_effect::satiate_hunger:
 			apply_satiate_item_effect(session, effect);
 			break;
+		case game::item_effect::restore_mana:
+			apply_restore_item_effect(session, session.current_mp, session.max_mp, effect);
+			break;
+		case game::item_effect::restore_stamina:
+			apply_restore_item_effect(session, session.current_sp, session.max_sp, effect);
+			break;
+		case game::item_effect::cure_poison:
+			apply_cure_poison_item_effect(session);
+			break;
 		case game::item_effect::magic_damage_bonus:
 		case game::item_effect::mana_save:
 		case game::item_effect::magic_damage_penalty:
@@ -279,6 +399,42 @@ namespace hb::server
 		default:
 			break;
 		}
+	}
+
+	hb::shared::game::equip_position world_runtime::resolve_equip_target(const client_session& session,
+	                                                                     const hb::shared::net::inventory_item& item,
+	                                                                     hb::shared::game::equip_position item_position,
+	                                                                     std::uint8_t requested_slot) const
+	{
+		namespace game = hb::shared::game;
+		const auto requested = static_cast<game::equip_position>(requested_slot);
+		if (item_position != game::equip_position::finger)
+		{
+			const bool matches = requested == game::equip_position::none || requested == item_position;
+			return matches ? item_position : game::equip_position::none;
+		}
+		if (requested != game::equip_position::none)
+		{
+			return game::fits_slot(item_position, requested) ? requested : game::equip_position::none;
+		}
+		bool right_taken = false;
+		bool left_taken = false;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.guid == item.guid || worn.location != location_equipped)
+			{
+				continue;
+			}
+			right_taken = right_taken || worn.worn_slot == static_cast<std::uint8_t>(game::equip_position::right_finger);
+			left_taken = left_taken || worn.worn_slot == static_cast<std::uint8_t>(game::equip_position::left_finger);
+		}
+		return game::choose_finger_slot(right_taken, left_taken);
+	}
+
+	void world_runtime::apply_cure_poison_item_effect(client_session& session)
+	{
+		// Through the script bridge's removal: the one path that funnels end_statuses and re-broadcasts the list.
+		static_cast<void>(m_script_bridge.clear_status_effect(session.entity.id(), cure_poison_status_name));
 	}
 
 	void world_runtime::apply_heal_item_effect(client_session& session, const effect_definition& effect, double now)
@@ -297,6 +453,41 @@ namespace hb::server
 		send_player_vitals(session);
 	}
 
+	bool world_runtime::item_tints_resolve(std::string& fault) const
+	{
+		namespace net = hb::shared::net;
+		const net::item_catalog_cache catalog =
+			net::parse_items_blob(m_cache.structure_bytes(net::cache_resource::items));
+		const std::vector<net::appearance_color_cache_row> palette =
+			net::parse_appearance_colors_blob(m_cache.structure_bytes(net::cache_resource::appearance_colors));
+		const std::uint8_t item_usage = static_cast<std::uint8_t>(hb::shared::game::appearance_usage::item);
+		for (const net::item_cache_row& item : catalog.items)
+		{
+			if (item.color_id == 0)
+			{
+				continue;
+			}
+			const bool held = std::ranges::any_of(palette, [&item, item_usage](const net::appearance_color_cache_row& row)
+			                                      { return row.usage == item_usage && row.id == item.color_id; });
+			if (!held)
+			{
+				fault = std::format("items: '{}' (id {}) names color_id {}, which appearance_colors has no item row for",
+				                    item.item_name, item.id, item.color_id);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void world_runtime::apply_restore_item_effect(client_session& session, int& pool, int maximum,
+	                                              const effect_definition& effect)
+	{
+		// A flat roll into MP or SP, capped at the pool's max; drinking at full still spends the potion, as heal does.
+		const int amount = std::max(0, m_roll.range(effect.value_min, effect.value_max));
+		pool = std::min(maximum, pool + amount);
+		send_player_vitals(session);
+	}
+
 	void world_runtime::send_player_vitals(client_session& session)
 	{
 		hb::shared::net::vitals_update vitals;
@@ -306,6 +497,11 @@ namespace hb::server
 		vitals.max_sp = session.max_sp;
 		vitals.hunger = session.hunger;
 		vitals.max_hunger = session.max_hunger;
+		const int cap = critical_strike_cap(session.stats.level);
+		vitals.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
+		vitals.max_critical_strikes = static_cast<std::uint8_t>(cap);
+		session.sent_critical_strikes = session.critical_strikes;
+		session.sent_max_critical_strikes = cap;
 		session.conn.queue_message(vitals.serialize());
 	}
 
@@ -336,7 +532,7 @@ namespace hb::server
 		{
 			session.item_usage_counts.erase(guid);
 			unit.ops.push_back(item_row_remove(guid));
-			erase_inventory_item(session, guid);
+			erase_inventory_item(session, guid, item_departure::consumed);
 		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 	}
@@ -565,7 +761,7 @@ namespace hb::server
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                              write_unit& unit)
+	                              write_unit& unit, item_origin origin)
 	{
 		namespace game = hb::shared::game;
 		if (quantity <= 0)
@@ -633,7 +829,7 @@ namespace hb::server
 			bag_item.current_durability =
 				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
 			bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
-			session.inventory.push_back(bag_item);
+			enlist_inventory_item(session, bag_item, origin);
 			remaining -= mint_quantity;
 		}
 		return quantity - remaining;
@@ -692,7 +888,24 @@ namespace hb::server
 		{
 			return; // indestructible, or already broken (a broken item is never worn, but stay safe)
 		}
-		const int worn_to = std::max(0, static_cast<int>(item.current_durability) - amount);
+		// item_on_lose_durability (HB-0395): nothing left to wear wears nothing.
+		int wear = amount;
+		static_cast<void>(fire_hook<scripts::hook_item_on_lose_durability>(
+			held_item{.holder = session, .guid = item.guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_on_lose_durability{.context = context,
+				                                             .player_id = session.entity.id(),
+				                                             .item_guid = item.guid,
+				                                             .item_type_id = static_cast<int>(item.item_id),
+				                                             .base_wear = amount,
+				                                             .wear = wear};
+			}));
+		if (wear <= 0)
+		{
+			return;
+		}
+		const int worn_to = std::max(0, static_cast<int>(item.current_durability) - wear);
 		item.current_durability = static_cast<std::uint16_t>(worn_to);
 		if (worn_to > 0)
 		{
@@ -704,12 +917,22 @@ namespace hb::server
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
 		// Queued at once, both columns in one statement, so a crash never restores a broken piece as worn.
-		item.location = location_inventory;
+		static_cast<void>(fire_hook<scripts::hook_item_after_break>(
+			held_item{.holder = session, .guid = item.guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_after_break{.context = context,
+				                                      .player_id = session.entity.id(),
+				                                      .item_guid = item.guid,
+				                                      .item_type_id = static_cast<int>(item.item_id)};
+			}));
+		unequip_item(session, item, unequip_cause::broken);
 		session.worn_item_guids.erase(item.guid);
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_durability);
 		unit.ops.push_back(item_row_update(item.guid, {{"current_durability", std::int64_t{0}},
 		                                               {"location", static_cast<std::int64_t>(location_inventory)},
+		                                               {"worn_slot", std::int64_t{0}},
 		                                               {"last_updated", now}}));
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_action_notice(session, hb::shared::net::notice_code::item_broken);

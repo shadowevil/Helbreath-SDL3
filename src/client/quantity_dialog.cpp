@@ -88,12 +88,8 @@ namespace hb::client
 	void quantity_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + pad_y;
-		for (const std::string& line : body.wrap_text(m_prompt, area.width))
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + prompt_line_gap;
-		}
+		rich_text::draw_centred(target, m_body, m_prompt, {}, rich_text::all_syntax, body, prompt_line_gap, area.x,
+		                        area.width, area.y + pad_y, ui_colors::panel_body);
 
 		// the -/+ steppers (ui_kit frames, hover-lit) either side of the numeric field
 		sprite& steppers = ctx.ui_widgets[ui_widgets::steppers];

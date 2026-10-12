@@ -46,8 +46,7 @@ namespace hb::client
 		static constexpr int line_gap = 2; // extra px between wrapped lines
 
 		std::function<void()> m_on_close_request;
-		std::vector<std::string> m_lines; // the placeholder, wrapped once in on_open
-		int m_line_step = 0;
+		rich_text::paragraph m_body;      // the placeholder, laid out once in on_open
 		int m_block_height = 0;
 		int m_button_w = 0; // the kit frame's own size, measured once in on_open
 		int m_button_h = 0;

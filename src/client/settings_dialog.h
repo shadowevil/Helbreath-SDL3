@@ -71,7 +71,7 @@ namespace hb::client
 		// The catalog category a tab index maps to (tabs are built from active_categories()).
 		[[nodiscard]] static settings_catalog::category category_of(int page);
 		// Positions a page's rows as a stack, inserting a heading band wherever the section changes.
-		void layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows);
+		void layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows, screen_context& ctx);
 		// Draws them: the section headings, each row's label, and its control.
 		void render_rows(renderer& target, const rect& area, const std::vector<bound_setting>& rows,
 		                 screen_context& ctx);
@@ -87,6 +87,8 @@ namespace hb::client
 
 		// --- the Sound page and the per-page renderers ---
 		void layout_sound(const rect& area, int top_y);
+		// the Sound page's generated volume rows' height: its catalog toggles start below it
+		[[nodiscard]] static int sound_volume_rows_height();
 		// the sound rows' rightmost column for the enabled tick: the checkbox + gap
 		[[nodiscard]] static int mute_column_width();
 		// push the mixer into the sound engine + persist (the generated Sound page names its own applies)
@@ -160,6 +162,8 @@ namespace hb::client
 		                            const dropdown& control, const rect& viewport);
 		static void report_slider(std::vector<agent_widget>& out, std::string id, std::string_view label,
 		                          const slider& control, const rect& viewport);
+		static void report_segmented(std::vector<agent_widget>& out, const std::string& id,
+		                             const segmented_control& control, const rect& viewport);
 		void report_row(std::vector<agent_widget>& out, const bound_setting& row, const rect& viewport) const;
 		void report_sound_rows(std::vector<agent_widget>& out, const rect& viewport) const;
 		void report_footer(std::vector<agent_widget>& out, screen_context& ctx);

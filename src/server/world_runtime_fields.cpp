@@ -117,8 +117,31 @@ namespace hb::server
 		       !castable_in_no_damage_zone;
 	}
 
-	bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool can_target_friendly,
-	                                          bool victim_is_caster,
+	bool world_runtime::spell_may_strike(hb::shared::game::attack_permission permission, bool safe_attack,
+	                                     bool force_held, bool can_target_friendly)
+	{
+		namespace game = hb::shared::game;
+		if (permission == game::attack_permission::forbidden)
+		{
+			return false;
+		}
+		if (!game::needs_force(permission))
+		{
+			return true;
+		}
+		if (!can_target_friendly)
+		{
+			return false;
+		}
+		if (safe_attack)
+		{
+			return permission == game::attack_permission::needs_force_neutral && force_held;
+		}
+		return true; // safe mode off: as before HB-0427, no Ctrl asked
+	}
+
+	bool world_runtime::field_tick_may_strike(bool offensive, bool safe_attack, bool force_held,
+	                                          bool can_target_friendly, bool victim_is_caster,
 	                                          hb::shared::game::attack_permission permission)
 	{
 		namespace game = hb::shared::game;
@@ -134,16 +157,8 @@ namespace hb::server
 		{
 			return true;
 		}
-		// Everyone else as before: safe attack from the release snapshot decides for protectable targets.
-		if (permission == game::attack_permission::forbidden)
-		{
-			return false;
-		}
-		if (permission == game::attack_permission::needs_force && (safe_attack || !can_target_friendly))
-		{
-			return false;
-		}
-		return true;
+		// Everyone else by the spell rule, under the release's snapshotted modes.
+		return spell_may_strike(permission, safe_attack, force_held, can_target_friendly);
 	}
 
 	const world_runtime::ground_field* world_runtime::find_ground_field(std::uint32_t field_id) const
@@ -370,6 +385,7 @@ namespace hb::server
 		field.caster_stats = caster.stats;
 		field.caster_identity = game::identity_of_player(caster.entity);
 		field.safe_attack = caster.cast_safe_attack;
+		field.force_held = caster.cast_force_held;
 		field.offensive = spell.category == static_cast<int>(game::spell_category::offensive);
 		// can_target_self is not snapshotted: a field always reaches its caster (apply_field_cell_tick).
 		field.can_target_friendly = spell.can_target_friendly;
@@ -562,7 +578,7 @@ namespace hb::server
 							                         : game::identity_of_creature(victim_npc->entity),
 							m_combat.pvp);
 					}
-					if (!field_tick_may_strike(field.offensive, field.safe_attack, field.can_target_friendly,
+					if (!field_tick_may_strike(field.offensive, field.safe_attack, field.force_held, field.can_target_friendly,
 					                           victim_is_caster, permission))
 					{
 						continue;
@@ -589,9 +605,13 @@ namespace hb::server
 							static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::apply_status
 								? m_spells.status_of(outcome.status_effect_id)
 								: nullptr;
-						if (victim_npc != nullptr &&
-						    outcome_harms_subject(outcome.kind, rider == nullptr || !rider->positive) &&
-						    strike_evaded(*victim_npc, field.caster_id))
+						const bool harms = outcome_harms_subject(outcome.kind, rider == nullptr || !rider->positive);
+						// A player-proof creature takes no harm from a player's field of any kind (HB-0401).
+						if (victim_npc != nullptr && harms && victim_npc->entity.is_player_proof())
+						{
+							continue;
+						}
+						if (victim_npc != nullptr && harms && strike_evaded(*victim_npc, field.caster_id))
 						{
 							if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::damage || !evade_said)
 							{
@@ -682,10 +702,11 @@ namespace hb::server
 						: health_source{nullptr, field.caster_id});
 		const int hp_before =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
-		const bool killed =
+		const health_outcome landed =
 			victim_player != nullptr
-				? apply_health_delta(*victim_player, -amount, source, nullptr, now)
-				: apply_health_delta(*victim_npc, -amount, source, nullptr, now);
+				? apply_health_delta(*victim_player, -amount, source, nullptr, now, damage_delivery::field)
+				: apply_health_delta(*victim_npc, -amount, source, nullptr, now, damage_delivery::field);
+		const bool killed = landed.killed;
 		const int hp_after =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
 		note_victim(victim_notes, notes_kept, notes_dropped, std::format("{} o{} damage{} rolled {} magic x{:.2f} paid {}{}{} hp "
@@ -714,7 +735,7 @@ namespace hb::server
 		                                                : game::spell_hit_result::landed);
 		hit.killed = killed ? 1 : 0;
 		hit.splash = direct ? 0 : 1;
-		hit.amount = amount;
+		hit.amount = landed.damage; // what the funnel let through: an arriving player's grace shows 0
 		broadcast_spell_hit(hit);
 		return;
 	}
@@ -740,11 +761,11 @@ namespace hb::server
 		const health_source source{caster, field.caster_id};
 		if (victim_player != nullptr)
 		{
-			apply_health_delta(*victim_player, amount, source, nullptr, now);
+			apply_health_delta(*victim_player, amount, source, nullptr, now, damage_delivery::field);
 		}
 		else
 		{
-			apply_health_delta(*victim_npc, amount, source, nullptr, now);
+			apply_health_delta(*victim_npc, amount, source, nullptr, now, damage_delivery::field);
 		}
 		const int hp_after =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
@@ -825,12 +846,13 @@ namespace hb::server
 		// The chain of command (spells.md 4.74): the field's caster, the field, its cast and spell; no session
 		// needed, since the field may outlive them.
 		const status_source source = field_status_source(field);
+		const status_carrier carrier = victim_player != nullptr ? carrier_of(*victim_player) : carrier_of(*victim_npc);
 		const bool applied =
-			apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+			apply_status(carrier, list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
 		// A status runs its whole cycle on a creature, so it is awake from the landing to the expiry.
 		if (victim_npc != nullptr)
 		{
-			wake_creature(*victim_npc, now);
+			wake_creature(*victim_npc, now, scripts::wake_cause::status_landed);
 		}
 		// A harmful status is an attack (spells.md 4.77), as on the cast path; a logged-out caster marks nobody.
 		if (victim_player != nullptr)
@@ -866,7 +888,13 @@ namespace hb::server
 		}
 		std::vector<active_status>& list =
 			victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-		if (erase_status(list, outcome.status_effect_id))
+		const status_carrier carrier = victim_player != nullptr ? carrier_of(*victim_player) : carrier_of(*victim_npc);
+		const int status_effect_id = outcome.status_effect_id;
+		const auto dispel = [status_effect_id](std::vector<active_status>& carried)
+		{
+			return erase_status(carried, status_effect_id);
+		};
+		if (end_statuses(carrier, list, status_end_reason::dispelled_by_field, dispel))
 		{
 			broadcast_status_effects(victim_id, list, now);
 			note_victim(victim_notes, notes_kept, notes_dropped, std::format("{} o{} status {} removed", label, outcome.ordinal,
@@ -899,11 +927,11 @@ namespace hb::server
 			const health_source source{caster, field.caster_id};
 			if (victim_player != nullptr)
 			{
-				apply_health_delta(*victim_player, amount, source, nullptr, now);
+				apply_health_delta(*victim_player, amount, source, nullptr, now, damage_delivery::field);
 			}
 			else
 			{
-				apply_health_delta(*victim_npc, amount, source, nullptr, now);
+				apply_health_delta(*victim_npc, amount, source, nullptr, now, damage_delivery::field);
 			}
 		}
 		else

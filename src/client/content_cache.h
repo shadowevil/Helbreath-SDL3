@@ -1,5 +1,7 @@
 #pragma once
 
+#include "chat_command_input.h"
+
 #include "shared/game/localization.h"
 #include "shared/game/object_footprint.h"
 #include "shared/net/protocol.h"
@@ -7,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <span>
@@ -22,19 +25,24 @@ namespace hb::client
 	// server, world-enter from the world server; one list for both send sites and the startup disk load.
 	namespace cache_resources
 	{
-		inline constexpr std::array<hb::shared::net::cache_resource, 3> char_select = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 4> char_select = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			// loc_map too, for the character cards' map names; world_enter keeps it for a direct-to-world path
-			hb::shared::net::cache_resource::loc_map};
-		inline constexpr std::array<hb::shared::net::cache_resource, 14> world_enter = {
+			hb::shared::net::cache_resource::loc_map,
+			// the appearance palette (HB-0442): the cards and character create draw and pick from it
+			hb::shared::net::cache_resource::appearance_colors};
+		inline constexpr std::array<hb::shared::net::cache_resource, 18> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
 			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
-		inline constexpr std::array<hb::shared::net::cache_resource, 16> all = {
+			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
+			// HB-0478: the caller's own command list and its strings (empty for a player below the role)
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
+		inline constexpr std::array<hb::shared::net::cache_resource, 20> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -42,7 +50,9 @@ namespace hb::client
 			hb::shared::net::cache_resource::gameobject_interactions, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status};
+			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -81,14 +91,17 @@ namespace hb::client
 		[[nodiscard]] hb::shared::net::cache_sync_request build_request(
 			std::string locale, std::span<const hb::shared::net::cache_resource> resources) const;
 
-		// a handshake answer: stores every changed resource and rebuilds the views; true if anything changed
+		// a handshake answer: stores every changed resource and rebuilds the views that read them; true if any changed
 		bool apply(const hb::shared::net::cache_sync_response& response);
-		// a server push of one resource's fresh bytes (the force-push path); true if it changed
+		// a server push of one resource's fresh bytes (the force-push path): bytes equal to those held do nothing,
+		// others rebuild only that resource's view; true if it changed
 		bool apply(const hb::shared::net::cache_update& update);
 
 		[[nodiscard]] const content_localization& localization() const { return m_localization; }
-		// bumped on every derived-view rebuild, so a per-frame consumer re-resolves only after a real change
-		[[nodiscard]] std::uint64_t generation() const { return m_generation; }
+		// the change stamp of the newest of these resources (0 = none held), so a consumer re-derives only after a
+		// change to what it reads: a script string push leaves the footprints, the spell book and the audit alone
+		[[nodiscard]] std::uint64_t generation_of(
+			std::initializer_list<hb::shared::net::cache_resource> resources) const;
 		[[nodiscard]] const std::vector<hb::shared::net::archetype_preset>& archetype_presets() const
 		{
 			return m_presets;
@@ -97,6 +110,8 @@ namespace hb::client
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
 		// the configured item effect an item's slot names (HB-0388), or nullptr: an empty slot or a cache miss
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* item_effect_of(std::uint16_t effect_id) const;
+		// every item set (HB-0465); an item may sit in several, so a tooltip filters by membership
+		[[nodiscard]] const std::vector<hb::shared::net::item_set_cache_row>& item_sets() const { return m_item_sets; }
 		// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 		[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
 		// the cached spell for a hb_world spell id, or nullptr before delivery (the caller draws nothing, never guesses)
@@ -105,10 +120,20 @@ namespace hb::client
 		// nullptr before delivery - the same rule as spell_of
 		[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_of(
 			std::uint16_t status_effect_id) const;
+		// a script string's text for its script_strings id (HB-0395), or nullptr: id 0, or not (yet) delivered - the
+		// caller then draws nothing. The text is already the locale's, the key, or a raw literal (shown as is).
+		[[nodiscard]] const std::string* script_string_of(std::uint16_t string_id) const;
+		// the commands this session may type (HB-0478), already filtered to its role by the server
+		[[nodiscard]] const chat_command_defs& chat_commands() const { return m_chat_commands; }
 		// for the boot audit of tables keyed by status name (statuses.json, status_icon_bar): a misspelled key
 		// is otherwise silently inert
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
 		[[nodiscard]] bool has_status_named(std::string_view internal_name) const;
+#ifdef DEF_CLAUDE_TESTING
+		// the cached status with this internal name, or nullptr (the agent bridge's name -> id resolution)
+		[[nodiscard]] const hb::shared::net::status_effect_cache_row* status_effect_named(
+			std::string_view internal_name) const;
+#endif
 		// NPC dialogue views (decisions/npc-dialogue.md): a creature's ordered offerings (empty = not
 		// interactable), a greeting or node by id (nullptr on a miss), a node's ordered choices
 		[[nodiscard]] const std::vector<hb::shared::net::npc_offering_row>& offerings_of(
@@ -131,18 +156,38 @@ namespace hb::client
 		{
 			std::vector<std::uint8_t> bytes;
 			std::uint64_t hash = 0; // fnv1a of bytes (recomputed on every store, so it always matches the bytes)
+			std::uint64_t changed_at = 0; // the m_generation its view was last rebuilt at
 		};
 
 		// resource storage
-		// store one resource's bytes (memory + disk) and record their freshly computed hash
-		void store(hb::shared::net::cache_resource resource, std::vector<std::uint8_t> bytes);
-		// rebuild the merged localization table + the archetype presets from the current blobs
-		void rebuild_derived();
+		// store one resource's bytes (memory + disk) under their fnv1a `hash`; false, storing nothing, when the
+		// bytes held already hash the same
+		bool store(hb::shared::net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash);
+		// stamp these resources with a new generation and rebuild the views read from them, the merged localization
+		// once however many of its slices changed
+		void rebuild_views(std::span<const hb::shared::net::cache_resource> changed);
+		// one resource's view, from its current blob (empty when none is held)
+		void rebuild_view(hb::shared::net::cache_resource resource);
+		void rebuild_localization();
+		void rebuild_presets();
+		void rebuild_items();
+		void rebuild_creatures();
+		void rebuild_spells();
+		void rebuild_status_effects();
+		void rebuild_script_strings();
+		void rebuild_gameobject_interactions();
+		void rebuild_object_footprints();
+		void rebuild_appearance_colors();
+		void rebuild_npc_dialogue();
+		void rebuild_chat_commands();
+		// the bytes held for a resource, or nullptr
+		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;
 		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
 
 		// resource identity and disk I/O
-		// resource ids >= localized_resource_id_threshold are the per-locale localization slices (protocol.h)
-		[[nodiscard]] static bool is_localized(hb::shared::net::cache_resource resource);
+		// the per-locale key -> text slices (ids >= localized_resource_id_threshold, protocol.h) merged into one
+		// table; script_strings is per locale too but keyed by id, so it is not one of them
+		[[nodiscard]] static bool is_key_text_slice(hb::shared::net::cache_resource resource);
 		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is opaque, see file_id)
 		[[nodiscard]] static std::string_view resource_label(hb::shared::net::cache_resource resource);
 		// the opaque on-disk file name: a GUID-shaped value derived from the resource id, so the folder never
@@ -175,12 +220,16 @@ namespace hb::client
 		content_localization m_localization;
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
+		std::vector<hb::shared::net::item_set_cache_row> m_item_sets; // sorted by set id (HB-0465)
 		// by item_effects id - the rows an item's effect slots name, delivered in the same items blob
 		std::unordered_map<std::uint16_t, hb::shared::net::item_effect_cache_row> m_item_effects;
 		std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
 		std::unordered_map<std::uint16_t, hb::shared::net::spell_cache_row> m_spells;       // by hb_world spell id
 		// by hb_world status_effects id - the resolution table for entity_status_effects' bare integer
 		std::unordered_map<std::uint16_t, hb::shared::net::status_effect_cache_row> m_status_effects;
+		// by script_strings id - what a creature's subtitle lines and a script_text name (HB-0395)
+		std::unordered_map<std::uint16_t, std::string> m_script_strings;
+		chat_command_defs m_chat_commands; // in server order (HB-0478)
 		// NPC dialogue lookups: offerings under their creature id and choices under their node id (each sorted
 		// by sort_order), greetings and nodes by their own id
 		std::unordered_map<std::uint16_t, std::vector<hb::shared::net::npc_offering_row>> m_npc_offerings;
@@ -191,7 +240,7 @@ namespace hb::client
 		std::unordered_map<std::uint32_t, hb::shared::net::gameobject_interaction_cache_row> m_gameobject_interactions;
 		// object footprints by gameobject catalog id (click-to-move routes around them)
 		std::unordered_map<std::uint32_t, std::vector<hb::shared::game::footprint_offset>> m_object_footprints;
-		std::uint64_t m_generation = 0; // bumped on each rebuild_derived (see generation())
+		std::uint64_t m_generation = 0; // bumped on each rebuild_views, the stamp generation_of reports
 	};
 
 } // namespace hb::client

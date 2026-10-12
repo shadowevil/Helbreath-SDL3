@@ -3,6 +3,8 @@
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
 
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string_view>
@@ -13,15 +15,19 @@ namespace hb::shared::util
 {
 
 	// THE ONE SELF-TEST REPORTER for every `--self-test` body, called like the lambda it replaced: check(cond, "what").
-	// The `self-test ok:` / `self-test FAIL:` prefixes are a CONTRACT that world_self_test_verify.ps1 counts.
+	// The `self-test ok:` / `self-test FAIL:` prefixes are a CONTRACT that world_self_test_verify.ps1 counts. A pass is
+	// log-file detail; a failure is reported in full on the terminal. Every check counts toward the process tally that
+	// report_self_test_summary prints.
 	class self_test_checks
 	{
 	public:
 		void operator()(bool condition, std::string_view what)
 		{
+			++s_total;
 			if (condition)
 			{
-				hb::log::info("self-test ok: {}", what);
+				++s_passed;
+				hb::log::debug("self-test ok: {}", what);
 			}
 			else
 			{
@@ -35,9 +41,38 @@ namespace hb::shared::util
 			return m_ok;
 		}
 
+		[[nodiscard]] static std::uint32_t passed()
+		{
+			return s_passed;
+		}
+
+		[[nodiscard]] static std::uint32_t total()
+		{
+			return s_total;
+		}
+
 	private:
+		// Process-wide, atomic because a check may run on a worker thread.
+		inline static std::atomic<std::uint32_t> s_passed = 0;
+		inline static std::atomic<std::uint32_t> s_total = 0;
+
 		bool m_ok = true;
 	};
+
+	// The one terminal line a self-test run leaves: "<subject> PASSED (N/M)" or "<subject> FAILED (N/M passed)".
+	inline void report_self_test_summary(std::string_view subject)
+	{
+		const std::uint32_t passed = self_test_checks::passed();
+		const std::uint32_t total = self_test_checks::total();
+		if (passed == total)
+		{
+			hb::log::info("{} PASSED ({}/{})", subject, passed, total);
+		}
+		else
+		{
+			hb::log::error("{} FAILED ({}/{} passed)", subject, passed, total);
+		}
+	}
 
 	// Writes `text` over `file`: the config files a self-test saves and then reads back.
 	inline void write_test_file(const std::filesystem::path& file, std::string_view text)

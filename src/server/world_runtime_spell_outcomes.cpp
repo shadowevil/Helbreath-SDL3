@@ -41,8 +41,24 @@ namespace hb::server
 		caster.conn.queue_message(result.serialize());
 	}
 
+	bool world_runtime::outcome_needs_player_caster(int kind)
+	{
+		namespace game = hb::shared::game;
+		switch (static_cast<game::outcome_kind>(kind))
+		{
+		case game::outcome_kind::steal_ground_item:
+		case game::outcome_kind::summon:
+		case game::outcome_kind::resurrect:
+		case game::outcome_kind::scan_vitals:
+		case game::outcome_kind::teleport_to_aim:
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	void world_runtime::apply_spell_beat(pending_cast& pending, const scheduled_application& application,
-	                                     client_session& caster, double now)
+	                                     client_session* caster, double now)
 	{
 		namespace game = hb::shared::game;
 
@@ -54,6 +70,14 @@ namespace hb::server
 		{
 			this->note_victim(pending, note);
 		};
+
+		// A theft, a summon, a resurrection or a scan acts for a player: a creature's cast skips it (HB-0395).
+		if (caster == nullptr && outcome_needs_player_caster(outcome.kind))
+		{
+			note_victim(std::format("tile ({},{}) o{} skip {} - no player caster", application.tile_x,
+			                        application.tile_y, outcome.ordinal, outcome_kind_name(outcome.kind)));
+			return;
+		}
 
 		// create_item on the caster or a target entity grants to the bag (below); on a tile or area it places on
 		// the ground, on an EMPTY tile too (1999 Create Food, Game.cpp:19282), so it resolves before the loop.
@@ -117,7 +141,7 @@ namespace hb::server
 		{
 			const std::string tile_label = tile_label_of();
 			std::string detail;
-			const bool took = take_top_ground_item(caster, pending.map_id, application.tile_x,
+			const bool took = take_top_ground_item(*caster, pending.map_id, application.tile_x,
 			                                       application.tile_y, true, detail);
 			note_victim(std::format("{} possession: {}", tile_label, detail));
 			if (took)
@@ -135,7 +159,7 @@ namespace hb::server
 			const std::string tile_label = tile_label_of();
 			std::string summon_note;
 			// The aim is not passed (user, 2026-09-08): the creature lands on a free tile near the SUMMONER.
-			const npc* placed = summon_creature(caster, outcome, pending.map_id, now, summon_note);
+			const npc* placed = summon_creature(*caster, outcome, pending.map_id, now, summon_note);
 			note_victim(std::format("{} summon {}", tile_label, summon_note));
 			if (placed != nullptr)
 			{
@@ -144,7 +168,7 @@ namespace hb::server
 				          "- guid {}, {}/{} summons alive",
 				          caster_id, placed->internal_name, placed->creature_id, m_maps.label_of(pending.map_id),
 				          placed->entity.tile_x(), placed->entity.tile_y(), spell.spell_name, pending.cast_id,
-				          placed->entity.id(), live_summon_count(caster.character_id),
+				          placed->entity.id(), live_summon_count(caster->character_id),
 				          m_combat.spells.summon_max_per_caster);
 			}
 			return;
@@ -165,11 +189,19 @@ namespace hb::server
 				note_victim(std::format("{} resurrect refused on player {}", tile_label, body->entity.id()));
 				return;
 			}
-			offer_resurrection(*body, caster, now);
+			offer_resurrection(*body, *caster, now);
 			note_victim(std::format("{} resurrect OFFERED to player {} ('{}'), {:.0f}s to answer", tile_label,
 			                        body->entity.id(), body->name,
 			                        static_cast<double>(m_combat.spells.resurrect_offer_ms) /
 			                            units::milliseconds_per_second));
+			return;
+		}
+
+		// Teleport (HB-0411) moves the CASTER to the cast's aim, whatever tile this application names: no chance roll,
+		// and a second application of the same cast finds the caster already there and does nothing.
+		if (static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::teleport_to_aim)
+		{
+			resolve_teleport_to_aim_outcome(pending, *caster, tile_label_of());
 			return;
 		}
 
@@ -218,25 +250,40 @@ namespace hb::server
 				continue;
 			}
 
+			// A creature's cast answers to its target rule (HB-0395), a player's to the permission below.
+			if (pending.kind == caster_kind::creature)
+			{
+				if (!creature_cast_reaches(pending, self_harm, victim_player, victim_npc, now))
+				{
+					note_victim(std::format("{} skip target rule {} (harms {})", label,
+					                        pending.target_rule == cast_target_rule::everyone ? "everyone" : "faction",
+					                        self_harm ? 1 : 0));
+					continue;
+				}
+			}
 			// Permission per victim via attack_permission_of, the attacker as snapshotted at the cast. needs_force
 			// is skipped under safe mode or !can_target_friendly (4.58); forbidden always is.
-			if (offensive && victim_id != caster_id)
+			else if (offensive && victim_id != caster_id)
 			{
 				const game::attack_permission permission = game::attack_permission_of(
 					pending.caster_identity,
 					victim_player != nullptr ? game::identity_of_player(victim_player->entity)
 					                         : game::identity_of_creature(victim_npc->entity),
 					m_combat.pvp);
-				if (permission == game::attack_permission::forbidden ||
-				    (permission == game::attack_permission::needs_force &&
-				     (pending.safe_attack || !spell.can_target_friendly)))
+				if (!spell_may_strike(permission, pending.safe_attack, pending.force_held, spell.can_target_friendly))
 				{
 					// the permission value: forbidden and needs_force are two different causes
-					note_victim(std::format("{} skip permission={} (safe_attack {}, can_target_friendly {})",
-					                        label, attack_permission_name(permission),
-					                        pending.safe_attack ? 1 : 0, spell.can_target_friendly ? 1 : 0));
+					note_victim(std::format("{} skip permission={} (safe_attack {}, ctrl {}, can_target_friendly {})",
+					                        label, attack_permission_name(permission), pending.safe_attack ? 1 : 0,
+					                        pending.force_held ? 1 : 0, spell.can_target_friendly ? 1 : 0));
 					continue;
 				}
+			}
+			// A player-proof creature takes no harm from a player's spell of any category (HB-0401).
+			else if (self_harm && victim_npc != nullptr && victim_npc->entity.is_player_proof())
+			{
+				note_victim(std::format("{} skip player-proof", label));
+				continue;
 			}
 
 			// Hit caps (user, 2026-09-07) count DAMAGE only, so they sit above the switch (a refusal must
@@ -296,8 +343,10 @@ namespace hb::server
 				continue;
 			}
 
-			// Per-target chance roll: the 1999 resist check, as data (chance_pct); a failure is a resisted hit.
-			const bool resisted = outcome.chance_pct < outcome_chance_certain_pct &&
+			// Per-target chance roll: the 1999 resist check, as data (chance_pct); a failure is a resisted hit. A
+			// creature's cast has no hit roll until resistance arrives (user, 2026-10-07).
+			const bool resisted = pending.kind == caster_kind::player &&
+			                      outcome.chance_pct < outcome_chance_certain_pct &&
 			                      m_roll.range(1, outcome_chance_certain_pct) > outcome.chance_pct;
 
 			switch (static_cast<game::outcome_kind>(outcome.kind))
@@ -331,7 +380,7 @@ namespace hb::server
 				                         on_logical_tile);
 				break;
 			case game::outcome_kind::scan_vitals:
-				resolve_scan_vitals_outcome(pending, application, caster, spell, victim_player, victim_npc, victim_id, caster_id,
+				resolve_scan_vitals_outcome(pending, application, *caster, spell, victim_player, victim_npc, victim_id, caster_id,
 				                            label, resisted);
 				break;
 			case game::outcome_kind::damage_durability:
@@ -380,7 +429,7 @@ namespace hb::server
 	}
 
 	void world_runtime::resolve_damage_outcome(pending_cast& pending, const scheduled_application& application,
-	                                           client_session& caster, const spell_definition& spell,
+	                                           client_session* caster, const spell_definition& spell,
 	                                           const spell_outcome_def& outcome, client_session* victim_player,
 	                                           npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
 	                                           const std::string& label, bool resisted, double occupancy_share,
@@ -391,9 +440,11 @@ namespace hb::server
 		const int rolled = resisted ? 0 : roll_outcome_magnitude(outcome, pending.caster_stats);
 		// Order: caster output scale (4.50 item 18, times the worn magic damage bonus/penalty, HB-0388) -> splash_pct
 		// (user, 2026-09-07) -> graze -> the victim's protection; splash scales this roll, never re-rolls. Aspects
-		// are the resolve-time copy (0112).
-		const double output_scale = fold_damage_output_factor(
-			catalog_damage_output_scale(m_spells, caster.statuses, spell.aspects), pending.caster_magic_damage_factor);
+		// are the resolve-time copy (0112). A creature's cast has no output scale: its base damage (HB-0395).
+		const double status_scale = caster != nullptr
+		                                ? catalog_damage_output_scale(m_spells, caster->statuses, spell.aspects)
+		                                : hb::shared::game::damage_modifier_factor_normal;
+		const double output_scale = fold_damage_output_factor(status_scale, pending.caster_magic_damage_factor);
 		const int rolled_output = scale_damage_output(rolled, output_scale);
 		const int splashed = application.direct
 			                     ? rolled_output
@@ -410,23 +461,25 @@ namespace hb::server
 		// Experience follows the payload, per application (0084): a splash that is not full payload hands a
 		// source with the id but no session, so aggro works and the kill pays nothing (1999).
 		const health_source source =
-			outcome.grants_experience && takes_full_payload(outcome.splash_damage_pct, application.direct)
-				? struck_by(caster)
+			caster != nullptr && outcome.grants_experience &&
+					takes_full_payload(outcome.splash_damage_pct, application.direct)
+				? struck_by(*caster)
 				: health_source{nullptr, caster_id};
 		// The pool before the blow, so the record states the applied delta, not the roll.
 		const int hp_before =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
-		bool killed = false;
+		health_outcome landed;
 		if (victim_player != nullptr)
 		{
 			// a player victim always gets the caster's session, so a splash kill is still judged
-			killed = apply_health_delta(*victim_player, -amount, health_source{&caster, caster_id},
-			                            nullptr, now);
+			landed = apply_health_delta(*victim_player, -amount, health_source{caster, caster_id}, nullptr, now,
+			                            damage_delivery::spell);
 		}
 		else
 		{
-			killed = apply_health_delta(*victim_npc, -amount, source, nullptr, now);
+			landed = apply_health_delta(*victim_npc, -amount, source, nullptr, now, damage_delivery::spell);
 		}
+		const bool killed = landed.killed;
 		const int hp_after =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
 		// Direct or splash, with the roll before and after the cut, so "why did I take 2" reads left to right.
@@ -459,7 +512,7 @@ namespace hb::server
 		// Direct or splash, for the client's smaller splash number (user, 2026-09-07); from the application,
 		// never inferred from the amount.
 		hit.splash = application.direct ? 0 : 1;
-		hit.amount = amount;
+		hit.amount = landed.damage; // what the funnel let through: an arriving player's grace shows 0
 		broadcast_spell_hit(hit);
 		if (immune)
 		{
@@ -470,7 +523,7 @@ namespace hb::server
 	}
 
 	void world_runtime::resolve_heal_outcome(pending_cast& pending, const scheduled_application& application,
-	                                         client_session& caster, const spell_definition& spell,
+	                                         client_session* caster, const spell_definition& spell,
 	                                         const spell_outcome_def& outcome, client_session* victim_player,
 	                                         npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
 	                                         const std::string& label, bool resisted, double occupancy_share, double now)
@@ -491,11 +544,13 @@ namespace hb::server
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
 		if (victim_player != nullptr)
 		{
-			apply_health_delta(*victim_player, amount, health_source{&caster, caster_id}, nullptr, now);
+			apply_health_delta(*victim_player, amount, health_source{caster, caster_id}, nullptr, now,
+			                   damage_delivery::spell);
 		}
 		else
 		{
-			apply_health_delta(*victim_npc, amount, health_source{&caster, caster_id}, nullptr, now);
+			apply_health_delta(*victim_npc, amount, health_source{caster, caster_id}, nullptr, now,
+			                   damage_delivery::spell);
 		}
 		const int hp_after =
 			victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
@@ -517,7 +572,7 @@ namespace hb::server
 	}
 
 	void world_runtime::resolve_apply_status_outcome(pending_cast& pending, const scheduled_application& application,
-	                                                 client_session& caster, const spell_definition& spell,
+	                                                 client_session* caster, const spell_definition& spell,
 	                                                 const spell_outcome_def& outcome, client_session* victim_player,
 	                                                 npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
 	                                                 const std::string& label, bool resisted, double occupancy_share,
@@ -582,17 +637,18 @@ namespace hb::server
 		const status_effect_definition* rival = live_exclusive_rival(list, *status);
 		// The chain of command (spells.md 4.74): a cast's chain is the caster, the cast and the spell.
 		const status_source source = cast_status_source(pending);
+		const status_carrier carrier = victim_player != nullptr ? carrier_of(*victim_player) : carrier_of(*victim_npc);
 		const bool applied =
-			apply_status(list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
+			apply_status(carrier, list, *status, magnitude, outcome.duration_ms, tick_ms, source, now);
 		// A status runs its whole cycle on a creature, so it is awake from the landing to the expiry.
 		if (victim_npc != nullptr)
 		{
-			wake_creature(*victim_npc, now);
+			wake_creature(*victim_npc, now, scripts::wake_cause::status_landed);
 		}
 		// A harmful status is an attack (spells.md 4.77): marks the caster like damage does. Not for creatures.
 		if (victim_player != nullptr)
 		{
-			note_status_aggression(*victim_player, &caster, source, affliction, applied,
+			note_status_aggression(*victim_player, caster, source, affliction, applied,
 			                       m_combat.criminal.mutual_combat_window_seconds, now);
 		}
 		if (applied)
@@ -626,7 +682,13 @@ namespace hb::server
 		}
 		std::vector<active_status>& list =
 			victim_player != nullptr ? victim_player->statuses : victim_npc->statuses;
-		const bool removed = erase_status(list, outcome.status_effect_id);
+		const status_carrier carrier = victim_player != nullptr ? carrier_of(*victim_player) : carrier_of(*victim_npc);
+		const int status_effect_id = outcome.status_effect_id;
+		const auto dispel = [status_effect_id](std::vector<active_status>& carried)
+		{
+			return erase_status(carried, status_effect_id);
+		};
+		const bool removed = end_statuses(carrier, list, status_end_reason::dispelled_by_spell, dispel);
 		if (removed)
 		{
 			broadcast_status_effects(victim_id, list, now);
@@ -643,7 +705,7 @@ namespace hb::server
 	}
 
 	void world_runtime::resolve_restore_pool_outcome(pending_cast& pending, const scheduled_application& application,
-	                                                 client_session& caster, const spell_definition& spell,
+	                                                 client_session* caster, const spell_definition& spell,
 	                                                 const spell_outcome_def& outcome, client_session* victim_player,
 	                                                 npc* victim_npc, std::uint32_t victim_id, std::uint32_t caster_id,
 	                                                 const std::string& label, bool resisted, bool on_logical_tile,
@@ -674,12 +736,13 @@ namespace hb::server
 				victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
 			if (victim_player != nullptr)
 			{
-				apply_health_delta(*victim_player, amount, health_source{&caster, caster_id}, nullptr,
-				                   now);
+				apply_health_delta(*victim_player, amount, health_source{caster, caster_id}, nullptr, now,
+				                   damage_delivery::spell);
 			}
 			else
 			{
-				apply_health_delta(*victim_npc, amount, health_source{&caster, caster_id}, nullptr, now);
+				apply_health_delta(*victim_npc, amount, health_source{caster, caster_id}, nullptr, now,
+				                   damage_delivery::spell);
 			}
 			const int hp_after =
 				victim_player != nullptr ? victim_player->current_hp : victim_npc->current_hp;
@@ -777,6 +840,40 @@ namespace hb::server
 		                                 from_x, from_y, m_maps.label_of(victim_player->map_id),
 		                                 victim_player->entity.tile_x(), victim_player->entity.tile_y()));
 		return;
+	}
+
+	void world_runtime::resolve_teleport_to_aim_outcome(pending_cast& pending, client_session& caster,
+	                                                    const std::string& label)
+	{
+		// The tile was judged at the release and again at the resolve; this is the last ask, at the beat itself.
+		if (caster.dead || !caster.entered || caster.map_id != pending.map_id)
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - caster is dead or has left the cast's map", label));
+			return;
+		}
+		if (!destination_open(caster, pending.spell, pending.aim_x, pending.aim_y))
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - ({},{}) is no longer a free tile", label,
+			                                 pending.aim_x, pending.aim_y));
+			return;
+		}
+		const int from_x = caster.entity.tile_x();
+		const int from_y = caster.entity.tile_y();
+		map_teleport destination{};
+		destination.dest_map_id = pending.map_id;
+		destination.dest_x = pending.aim_x;
+		destination.dest_y = pending.aim_y;
+		if (!perform_warp(caster, destination, warp_landing::exact))
+		{
+			note_victim(pending, std::format("{} teleport_to_aim skip - the warp refused ({},{})", label, pending.aim_x,
+			                                 pending.aim_y));
+			return;
+		}
+		// A step onto a teleport tile that was still sliding is void: the caster is no longer on it.
+		caster.teleport_pending = false;
+		note_victim(pending, std::format("{} teleport_to_aim '{}' ({},{}) -> ({},{})", label,
+		                                 m_maps.label_of(pending.map_id), from_x, from_y, caster.entity.tile_x(),
+		                                 caster.entity.tile_y()));
 	}
 
 	void world_runtime::resolve_scan_vitals_outcome(pending_cast& pending, const scheduled_application& application,

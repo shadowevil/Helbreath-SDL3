@@ -1,0 +1,20 @@
+{
+  "id": "HB-0485",
+  "summary": "Spell shop/book hover tooltip only shows for the first row; 'learned' notice draws over the list",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T21:18:52Z",
+  "updated": "2026-10-12T21:27:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0481"
+    ]
+  },
+  "body": "User 2026-10-12 (screenshot): in the Wizard Tower spell shop (and likely the spell book), hovering a row only shows the tooltip for the FIRST row; other rows show nothing. Likely the HB-0481 phase 3 paragraph cache (C11/C13/C14: one cached paragraph / hover hint keyed wrongly so only the first is laid out, or hit-test). Also in the same shot: 'You have learned Create Food.' draws as faded green text over the list instead of in the status feed (HB-0480 standard).\n"
+}

@@ -4,11 +4,13 @@
 #include "angles.h"
 #include "asset_ids.h"
 #include "character_select_screen.h"
+#include "item_text.h" // display_name: the feed names items as the tooltip does
 #include "content_box.h" // draw_eight_slice_scaled - the info panel's trim
 #include "content_cache.h"
 #include "dialogs.h"
 #include "entity_renderer.h"
 #include "fireflies.h"
+#include "item_art.h" // color_of_piece - the worn summary's tints (HB-0475)
 #include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
 #include "game_settings.h"
@@ -100,6 +102,7 @@ namespace hb::client
 		apply_camera_zoom(default_camera_zoom); // seat the hard-coded zoom (view size + radii); not a user setting
 		register_dialogs();        // before any open() (load_world_map opens the minimap, capture hooks open more)
 		m_teleport_smoke.load(m_context.archives); // the smoke's tuning (HB-0348); defaults when the entry is absent
+		m_destination_aim.load(m_context.archives); // the aim patch's own smoke, from the same file (HB-0411)
 		m_critical_static.load(m_context.archives); // the critical strike's static (HB-0365); defaults the same way
 		m_dialogs.open(dialog_id::entering); // the "entering the world" popup, shown until we spawn (or entry fails)
 		m_networked = true;        // connected play: predicted steps are validated by the world server
@@ -126,8 +129,24 @@ namespace hb::client
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
 		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 		{ send_chat_request(channel, text); };
+		// HB-0478: "/" lines resolve against the cached command list and go out as commands, never as chat
+		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
+		m_chat.m_resolve_text = [this](const std::string& key)
+		{ return m_context.content.localization().resolve(key, key); };
+		m_chat.m_on_command = [this](std::uint16_t command_id, const std::vector<std::string>& args)
+		{ send_chat_command_request(command_id, args); };
+		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
+		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
+#ifdef DEF_CLAUDE_TESTING
+		chat_command_input::self_test();
+		if (rich_text::self_test()) // HB-0481: the markup rules and the argument-injection guard
+		{
+			hb::log::debug("self-test ok: rich_text");
+		}
+#endif
 		// say never enters the log - it goes over the speaker's head instead, anchored to their entity
 		m_chat.m_on_say = [this](const hb::shared::net::chat_message& line) { m_say.speak(line); };
+		m_chat.m_gm_tag = &m_gm_tag; // HB-0479: the tag before a GM-mode speaker's line
 		// The dead speak on neither channel; a predicate, since death and revive are set in many places.
 		m_chat.m_viewer_dead = [this]() { return m_player_dead; };
 		if (!m_connection.begin(world_host, world_port))
@@ -250,14 +269,18 @@ namespace hb::client
 		// Warm the wind-up clip so its first cast does not pay the decode.
 		m_context.audio.preload(
 			sound_bindings::character(sound_bindings::character_sound::cast, m_player.look().sex));
+		// ...and the damage-number atlases, so the first number of a fight does not bake mid-frame (HB-0398)
+		prewarm_damage_number_fonts();
 		// our own identity, so relationship() against other entities (cursor + nameplate) reads correctly
 		m_player.set_faction(static_cast<game::faction>(spawn.faction));
+		m_context.wearer_faction = static_cast<int>(spawn.faction);
 		m_player.set_engagement(static_cast<game::engagement>(spawn.engagement));
 		m_player.set_criminal_count(spawn.criminal_count);
 		// the chat log needs the same identity: the id/name decide which lines are OURS, and the side
 		// decides whether a faction line carries the traveler's "[Aresden]" / "[Elvine]" tag at all
 		m_chat.set_viewer(m_player.id(), m_character, m_player.get_faction());
 		m_map_damage_allowed = spawn.damage_allowed != 0;
+		m_critical_strike_count = static_cast<int>(spawn.critical_strikes);
 #ifdef DEF_CLAUDE_TESTING
 		const std::string previous_map = m_map_name;
 #endif
@@ -274,9 +297,15 @@ namespace hb::client
 		clear_map_objects();
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
+		m_destination_aim.reset();
+		m_released_destination.reset();
+		m_camera.end_slide();
+		m_spell_cooldowns.clear(); // the server's cooldowns live on the session: a fresh entry starts with none
 		m_remote_entities.clear();
+		m_pets.clear(); // re-sent with their owners on the new map
 		m_critical_static.clear(); // its strikes were between bodies on the map being left
 		m_arrow_shots.clear();     // ...and so were the arrows still in the air
+		m_tap_marker.clear();      // ...and the tap rings on its ground (HB-0400)
 		m_predicted_shots.clear(); // and our draws awaiting their answers
 		// The inventory is character-wide: cleared on entry, never on a warp.
 		m_owned_items.clear();
@@ -346,7 +375,7 @@ namespace hb::client
 #endif
 	}
 
-	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp)
+	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp, bool reload_map)
 	{
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
@@ -354,7 +383,9 @@ namespace hb::client
 		m_teleport_tiles.clear();
 		m_teleport_smoke.invalidate();
 		m_remote_entities.clear();
+		m_pets.clear();
 		m_ground_items.clear();
+		m_tap_marker.clear(); // its rings lay on the map just left (HB-0400)
 		// Queued intents are anchored to guids on the map just left; abandon them (the "talk survives a warp" bug).
 		m_pending_interact_id = 0;
 		set_pending_object_use(0, pending_use_map_left);
@@ -378,9 +409,19 @@ namespace hb::client
 		// Same reasoning for the overhead say lines: every one of them is anchored to an entity on the map
 		// being left, and m_remote_entities has just been emptied out from under them.
 		m_say.clear();
-		// Live spells and effects sit at absolute pixels on the map being left.
-		m_spells.clear();
-		m_effects.clear();
+		// Live spells and effects sit at absolute pixels on the map being left; a same-map warp stays on that map,
+		// so the cast's own art (Teleport's departure) plays out where it began.
+		if (reload_map)
+		{
+			m_spells.clear();
+			m_effects.clear();
+		}
+		m_puffs.clear(); // status puffs sit on tiles of the map being left (HB-0409)
+		// The Teleport aim patch lies on the map being left; a same-map warp (the Teleport itself) keeps its fade.
+		if (reload_map)
+		{
+			m_destination_aim.reset();
+		}
 		// The wind-up is interrupted by the warp; its circle handle is stale, and the voice is stopped.
 		m_server_cast_seconds = 0.0;
 		m_charge_effect = invalid_effect_handle;
@@ -398,6 +439,15 @@ namespace hb::client
 		m_player.set_direction(warp.direction);
 		// The stance-aware stand pose, so a warp keeps a held combat stance.
 		m_player.start_rest();
+		// A Teleport glides the view from where it stood; every other warp is behind black and snaps.
+		if (reload_map)
+		{
+			m_camera.end_slide();
+		}
+		else
+		{
+			m_camera.begin_slide();
+		}
 		// a warp is the resurrection for a dead player: clear the dead state and close the "You have died" window
 		// (the revive server-warps us home). A normal (non-death) teleport clears an already-false flag - harmless.
 		if (m_player_dead)
@@ -419,16 +469,33 @@ namespace hb::client
 		journal_map_changed(previous_map, warp.x, warp.y, "warp");
 #endif
 
-		load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+		// A same-map warp keeps the map, its tiles and its art: only the bodies and the streamed sets restart.
+		if (reload_map)
+		{
+			load_world_map(); // loads m_map + tile atlas + minimap + objects.pak art for the new map
+		}
 		hb::log::info("warped to '{}' at ({},{})", m_map_name, warp.x, warp.y);
+	}
+
+	bool in_game_screen::is_own_teleport(const hb::shared::net::world_warp& warp) const
+	{
+		return warp.map_name == m_map_name && m_released_destination.has_value()
+		       && m_released_destination->x == warp.x && m_released_destination->y == warp.y;
 	}
 
 	void in_game_screen::begin_warp(const hb::shared::net::world_warp& warp)
 	{
 		// Teleport transition: fade out, swap maps at full black (apply_warp), fade in; input locked throughout.
+		// Only our own Teleport (to a tile we just aimed at, on this map) skips the fade and the reload and slides the
+		// camera; a Recall, a revive and a warp that finds a fade already running keep the full transition.
+		const bool in_place = is_own_teleport(warp) && !m_player_dead && m_warp_fade == warp_fade::none;
+		m_released_destination.reset(); // any warp ends the claim, so a later Recall to that tile cannot borrow it
 		m_pending_warp = warp;
-		m_warp_fade = warp_fade::out;
-		m_warp_fade_seconds = 0.0;
+		if (!in_place)
+		{
+			m_warp_fade = warp_fade::out;
+			m_warp_fade_seconds = 0.0;
+		}
 		// A revive is a warp: hold the dying pose through the fade-out and close the death window now.
 		if (m_player_dead)
 		{
@@ -453,6 +520,11 @@ namespace hb::client
 		m_has_move_goal = false;
 		m_mouse_held = false;
 		m_unconfirmed_moves = 0;
+		if (in_place)
+		{
+			// the server restreams the whole AOI behind this warp, in order, so nothing needs buffering
+			apply_warp(warp, false);
+		}
 	}
 
 	void in_game_screen::load_world_map()
@@ -477,6 +549,7 @@ namespace hb::client
 			{
 				m_map = hb::shared::game::load_map(map_path);
 			}
+			build_path_regions();
 
 			// An active holiday re-skins building-interior ground; its overlay loads once and is reused across maps.
 			if (m_active_holiday != hb::shared::game::holiday::none && m_loaded_holiday != m_active_holiday)
@@ -564,10 +637,22 @@ namespace hb::client
 			id = "world.notice.item_gone";
 			break;
 		case hb::shared::net::notice_code::on_cooldown:
+			// an item use just sent names its item; any other cooldown (an object) keeps the general line
+			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
+			    used != nullptr)
+			{
+				const std::string name = item_display_name(used->item_id, used->name);
+				m_status_feed.push(status_kind::warning, "feed.item_not_ready", {name});
+				m_last_use_seconds = 0.0;
+				return;
+			}
 			id = "world.notice.on_cooldown";
 			break;
 		case hb::shared::net::notice_code::item_broken:
 			id = "world.notice.item_broken";
+			break;
+		case hb::shared::net::notice_code::item_wrong_faction:
+			id = "world.notice.item_wrong_faction";
 			break;
 		case hb::shared::net::notice_code::cannot_afford:
 			id = "world.notice.cannot_afford";
@@ -636,19 +721,136 @@ namespace hb::client
 		default:
 			return; // nothing to show
 		}
-		show_local_notice(id);
+		show_local_notice(id, status_kind::warning);
 	}
 
-	void in_game_screen::show_local_notice(std::string_view lang_id)
+	void in_game_screen::show_local_notice(std::string_view lang_id, status_kind kind)
 	{
-		m_notice_text = std::string(lang::get(lang_id));
-		m_notice_seconds = ground_notice_seconds;
+		m_status_feed.push(kind, lang_id);
 	}
 
-	void in_game_screen::show_notice_text(std::string text, double seconds)
+	void in_game_screen::show_notice_text(std::string text, status_kind kind)
 	{
-		m_notice_text = std::move(text);
-		m_notice_seconds = seconds;
+		m_status_feed.push_plain(kind, std::move(text)); // composed or server text: never read as markup
+	}
+
+	void in_game_screen::ease_bar_fill(double& fill, double target, double step_seconds)
+	{
+		if (fill < 0.0)
+		{
+			fill = target; // first frame: snap (no slide-in from empty)
+			return;
+		}
+		fill += (target - fill) * std::min(1.0, step_seconds * vital_fill_ease_rate);
+		if (std::abs(target - fill) < vital_fill_snap_epsilon)
+		{
+			fill = target; // the ease can never close the last ulp on its own
+		}
+	}
+
+	void in_game_screen::update_exp_fill(double step_seconds)
+	{
+		// next == 0 is the cap, drawn full
+		const double real = m_vitals.experience_next > 0
+		    ? std::clamp(static_cast<double>(m_vitals.experience) / static_cast<double>(m_vitals.experience_next), 0.0, 1.0)
+		    : 1.0;
+		if (m_exp_fill < 0.0)
+		{
+			m_exp_pending_wraps = 0; // the first frame snaps; no level gained before it is animated
+		}
+		// a level gained fills the bar to the end first, then restarts from empty, never sliding backward
+		if (m_exp_pending_wraps > 0)
+		{
+			ease_bar_fill(m_exp_fill, 1.0, step_seconds);
+			if (m_exp_fill >= 1.0 - exp_wrap_full_epsilon)
+			{
+				--m_exp_pending_wraps;
+				m_exp_fill = 0.0;
+			}
+			return;
+		}
+		ease_bar_fill(m_exp_fill, real, step_seconds);
+	}
+
+	std::string in_game_screen::item_display_name(int item_id, std::string_view internal_name) const
+	{
+		return item_text::display_name(m_context.content, internal_name, item_id);
+	}
+
+	void in_game_screen::report_pickup(const std::vector<panel_item>& bag_before)
+	{
+		if (m_pending_pickup_item_id == 0)
+		{
+			return;
+		}
+		const auto count_of = [this](const std::vector<panel_item>& bag)
+		{
+			std::int64_t total = 0;
+			for (const panel_item& item : bag)
+			{
+				if (item.item_id == static_cast<int>(m_pending_pickup_item_id))
+				{
+					total += item.quantity;
+				}
+			}
+			return total;
+		};
+		const std::int64_t gained = count_of(m_owned_items) - count_of(bag_before);
+		if (gained <= 0)
+		{
+			return; // a snapshot from something else (a move, an equip): the pickup is still pending
+		}
+		const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
+		m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
+		m_pending_pickup_item_id = 0;
+		m_pending_pickup_seconds = 0.0;
+	}
+
+	void in_game_screen::report_health()
+	{
+		if (m_vitals.max_hp <= 0 || m_player_dead)
+		{
+			return;
+		}
+		const int percent = m_vitals.hp * vital_percent_full / m_vitals.max_hp;
+		if (percent < health_danger_percent && m_health_danger_armed)
+		{
+			m_health_danger_armed = false;
+			m_status_feed.push(status_kind::alert, "feed.health_danger", {std::to_string(health_danger_percent)});
+		}
+		else if (percent >= health_danger_percent)
+		{
+			m_health_danger_armed = true;
+		}
+	}
+
+	void in_game_screen::report_hunger()
+	{
+		if (m_vitals.max_hunger <= 0)
+		{
+			return;
+		}
+		const int percent = m_vitals.hunger * vital_percent_full / m_vitals.max_hunger;
+		// each threshold fires once on the way down and re-arms once hunger climbs back above it
+		if (percent < hunger_warn_starving && m_hunger_starving_armed)
+		{
+			m_hunger_starving_armed = false;
+			m_hunger_low_armed = false; // starving says it all; the milder line does not follow it
+			m_status_feed.push(status_kind::alert, "feed.hunger_starving");
+		}
+		else if (percent < hunger_warn_low && m_hunger_low_armed)
+		{
+			m_hunger_low_armed = false;
+			m_status_feed.push(status_kind::warning, "feed.hunger_low");
+		}
+		if (percent >= hunger_warn_starving)
+		{
+			m_hunger_starving_armed = true;
+		}
+		if (percent >= hunger_warn_low)
+		{
+			m_hunger_low_armed = true;
+		}
 	}
 
 	void in_game_screen::leave_to_menu()
@@ -690,8 +892,9 @@ namespace hb::client
 				summary.worn.clear();
 				for (const panel_item& piece : m_equipped_items)
 				{
-					summary.worn.push_back(hb::shared::net::worn_item{static_cast<std::uint16_t>(piece.display_id),
-					                                                  static_cast<std::uint8_t>(piece.equip_position)});
+					summary.worn.push_back(hb::shared::net::worn_item{
+						static_cast<std::uint16_t>(piece.display_id), static_cast<std::uint8_t>(piece.worn_slot),
+						item_art::color_of_piece(m_context.content, piece.item_id, piece.color_id)});
 				}
 			}
 			return;
@@ -949,8 +1152,10 @@ namespace hb::client
 		}
 #endif
 		m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
+		m_set_shadow_trail.prune(m_ambient_life_seconds);
 		advance_bubble(step_seconds);            // HB-0342: the see-through bubble's fade and box
 		m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from
+		m_puffs.update(m_status_aura_seconds);   // on the same clock, so puffs retire and draw by one reading
 		if (m_map_light == map_environment::map_light::indoor)
 		{
 			m_light.set_time_of_day(light_default_time, 0.0);
@@ -1115,8 +1320,10 @@ namespace hb::client
 				{
 					m_player.start_rest();
 				}
+				aim_held_press_at_ready(); // HB-0447: a press still held picks its tile now
 			}
 		}
+		send_deferred_arm(); // HB-0447: a cast asked for mid-step starts once the step lands
 		// Remote wind-ups run for their server-named cast_ms; this owns only the pose and the state.
 		for (auto& [object_id, remote] : m_remote_entities)
 		{
@@ -1138,19 +1345,32 @@ namespace hb::client
 		}
 		std::erase_if(m_resolved_casts, [](const resolved_cast& cast)
 		{ return cast.age_seconds >= spell_cast_memory_seconds; });
-		// the book's source changed - a spell was learned, or the spells cache was delivered/refreshed
-		if (m_spell_book_dirty || m_context.content.generation() != m_spell_cache_generation)
+		// the book's source changed - a spell was learned, or a resource its rows read was delivered/refreshed
 		{
-			m_spell_cache_generation = m_context.content.generation();
-			refresh_spell_book();
+			using resource = hb::shared::net::cache_resource;
+			const std::uint64_t book_sources = m_context.content.generation_of(
+				{resource::spells, resource::items, resource::creatures, resource::status_effects, resource::loc_spell,
+				 resource::loc_item, resource::loc_creature, resource::loc_status, resource::loc_effect});
+			if (m_spell_book_dirty || book_sources != m_spell_cache_generation)
+			{
+				m_spell_cache_generation = book_sources;
+				refresh_spell_book();
+			}
 		}
 		// the footprint cache arrived or changed under the streamed objects: re-block them from the fresh rows
-		if (m_context.content.generation() != m_footprint_cache_generation)
+		if (m_context.content.generation_of({hb::shared::net::cache_resource::object_footprints}) !=
+		    m_footprint_cache_generation)
 		{
 			refresh_object_footprints();
 		}
 		m_pickup_cooldown_seconds = std::max(0.0, m_pickup_cooldown_seconds - step_seconds); // pickup anti-spam
-		m_notice_seconds = std::max(0.0, m_notice_seconds - step_seconds); // action-rejection notice fade-out
+		m_status_feed.update(step_seconds); // the status lines' ages, slides and fades (HB-0480)
+		m_pending_pickup_seconds = std::max(0.0, m_pending_pickup_seconds - step_seconds);
+		if (m_pending_pickup_seconds <= 0.0)
+		{
+			m_pending_pickup_item_id = 0; // no snapshot proved it in time: the pickup was refused or lost
+		}
+		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
 		// A held button's action follows the cursor; right takes priority when both are down.
 		if (m_right_held)
 		{
@@ -1194,20 +1414,11 @@ namespace hb::client
 			{
 				const double target =
 					max[i] > 0 ? std::clamp(static_cast<double>(cur[i]) / max[i], 0.0, 1.0) : 0.0;
-				if (m_vital_fill[i] < 0.0)
-				{
-					m_vital_fill[i] = target; // first frame: snap (no slide-in from empty)
-				}
-				else
-				{
-					m_vital_fill[i] += (target - m_vital_fill[i]) * std::min(1.0, step_seconds * vital_fill_ease_rate);
-					if (std::abs(target - m_vital_fill[i]) < vital_fill_snap_epsilon)
-					{
-						m_vital_fill[i] = target; // the ease can never close the last ulp on its own
-					}
-				}
+				ease_bar_fill(m_vital_fill[i], target, step_seconds);
 			}
+			update_exp_fill(step_seconds);
 		}
+		report_health(); // every path that moves hp lands here once a frame
 		if (m_swing_busy_seconds > 0.0)
 		{
 			m_swing_busy_seconds = std::max(0.0, m_swing_busy_seconds - step_seconds);
@@ -1263,6 +1474,8 @@ namespace hb::client
 			m_ghost_capture_timer = ghost_capture_interval_seconds; // next lunge captures immediately on start
 			collapse_oldest();
 		}
+		// pets follow their owners' actions on their own clocks (HB-0437)
+		update_pets(step_seconds);
 		// remote entities run the same clock so their slides and animations stay smooth between updates
 		for (auto& remote : m_remote_entities)
 		{
@@ -1321,6 +1534,10 @@ namespace hb::client
 			}
 			else
 			{
+				if (m_pending_attack_type == attack_type_critical && !critical_strike_held())
+				{
+					m_pending_attack_type = attack_type_basic; // HB-0424: the last critical went while walking in
+				}
 				if (!m_player.is_moving() && m_swing_busy_seconds <= 0.0)
 				{
 					// melee reach, or the bow's shared ranged rule (HB-0375)
@@ -1486,8 +1703,9 @@ namespace hb::client
 		}
 		update_damage_numbers(step_seconds); // age + retire the floating combat numbers
 		m_critical_static.advance(step_seconds); // HB-0365: strikes count down to their impact, crackle, retire
-		// The status key audit runs when the content cache generation moves, not at world entry.
-		if (m_status_key_audit_generation != m_context.content.generation())
+		// The status key audit runs when the status catalog arrives or changes, not at world entry.
+		if (m_status_key_audit_generation !=
+		    m_context.content.generation_of({hb::shared::net::cache_resource::status_effects}))
 		{
 			audit_status_key_bindings();
 		}
@@ -1521,6 +1739,14 @@ namespace hb::client
 		if (m_shadow_label_seconds > 0.0)
 		{
 			m_shadow_label_seconds = std::max(0.0, m_shadow_label_seconds - step_seconds);
+		}
+		if (m_released_destination.has_value())
+		{
+			m_released_destination_seconds -= step_seconds;
+			if (m_released_destination_seconds <= 0.0)
+			{
+				m_released_destination.reset(); // its warp never came: the cast was lost to a refusal or a drop
+			}
 		}
 #ifdef DEF_CLAUDE_TESTING
 		// Apply the dev view-state (zoom, free cam, minimap LOD) from game_settings, once per change.
@@ -1604,6 +1830,12 @@ namespace hb::client
 					if (!m_has_move_goal || cursor.x != m_move_goal.x || cursor.y != m_move_goal.y)
 					{
 						issue_move_to(cursor.x, cursor.y);
+					}
+					// HB-0400: a gated press's ring shows with its first walk; later re-paths while held show none
+					if (m_tap_ring_owed && walk_ordered_to(cursor))
+					{
+						m_tap_ring_owed = false;
+						spawn_tap_ring(m_context.mouse_x, m_context.mouse_y);
 					}
 				}
 			}
@@ -1730,6 +1962,16 @@ namespace hb::client
 				// Rain splashes lie at tile level, under the sprites; streaks sort into the sprite pass.
 				m_weather.set_view_origin(m_camera.to_world_x(0), m_camera.to_world_y(0));
 				m_weather.draw_ground_splashes(target);
+				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
+				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
+				// HB-0400: the walk clicks' tap rings glow the same by day and night, so they draw after the lighting
+				// pass, masked by the depth stamp; with no depth compare they lie here, under every sprite, and dim
+				m_tap_marker.set_enabled(m_context.graphics.tap_marker);
+				m_tap_marker.update(frame_seconds);
+				if (m_map_ready && !depth_lit_wanted)
+				{
+					m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), false);
+				}
 				// One depth-sorted pass for objects, entities and effects, over a shadow field laid first.
 				// The light field is built here from values computed once and shared with the light layer.
 				const double sky_keep = 1.0 - m_weather.ambient_gloom();
@@ -1760,10 +2002,13 @@ namespace hb::client
 				{
 					m_teleport_smoke.gather_lights(m_lights, m_camera.origin_x(), m_camera.origin_y(),
 					                               m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().gather_lights(m_lights, m_camera.origin_x(), m_camera.origin_y(),
+					                                        m_camera.view_width(), m_camera.view_height());
 				}
 				// A TREATED BODY'S OWN LIGHT - berserk shining through the night. Declared here with every other
 				// emitter so the light layer below draws it like a lamp (see gather_status_lights).
 				gather_status_lights(extra_seconds);
+				gather_pet_lights(extra_seconds); // a lit pet's pool under it (HB-0437)
 				// HB-0365: a critical strike's crackle lights the ground under its path, at the bodies' live feet
 				m_critical_static.begin_frame_counts();
 				track_critical_statics(extra_seconds);
@@ -1913,8 +2158,7 @@ namespace hb::client
 				lap.split(frame_section::render_bubble);
 				journal_walk_behind(extra_seconds);
 #endif
-				// Gate the depth stamp on the machine capability (depth_lit_available), not only the setting.
-				const bool depth_lit_wanted = m_context.game.debug_depth_lit && target.depth_lit_available();
+				// (depth_lit_wanted is decided at the ground pass above, where the tap rings first need it)
 				// the depth OVERLAY draws the buffer itself, so it needs the pass run even on a backend where
 				// no light could ever consume it - that is the whole point of being able to look at it.
 				if (depth_lit_wanted || m_context.game.debug_depth_overlay)
@@ -1925,6 +2169,12 @@ namespace hb::client
 					{
 						draw_world_depth(target, extra_seconds);
 						target.end_depth_stamp();
+					}
+					// HB-0398: the light shader's states are built with the stamp they read (map entry, or a
+					// resize that recreated it), never by the first lit light of a fight
+					if (depth_lit_wanted)
+					{
+						target.prewarm_depth_lit();
 					}
 				}
 #ifdef DEF_CLAUDE_TESTING
@@ -1938,6 +2188,8 @@ namespace hb::client
 				{
 					m_teleport_smoke.draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
 					                             m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().draw_ground(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                      m_camera.view_width(), m_camera.view_height());
 				}
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_smoke);
@@ -2141,6 +2393,9 @@ namespace hb::client
 					m_teleport_smoke.draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
 					                                 m_camera.view_width(), m_camera.view_height(),
 					                                 masked ? &open : nullptr);
+					m_destination_aim.smoke().draw_light_glow(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                          m_camera.view_width(), m_camera.view_height(),
+					                                          masked ? &open : nullptr);
 					if (masked)
 					{
 						for (const walk_behind_occluder& occluder : m_walk_behind_occluders)
@@ -2168,6 +2423,11 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_strike_static);
 #endif
+				// HB-0400: the tap rings over the lit ground, every sprite pixel covering them through the depth stamp
+				if (m_map_ready && depth_lit_wanted)
+				{
+					m_tap_marker.draw(target, m_camera.origin_x(), m_camera.origin_y(), true);
+				}
 				// The over-expose layer: anything exceeding a pixel's painted colour, added once at the end. Its toggle
 				// also removes the sun/moon shafts, the channel cores and the effect cores, not just the buffer.
 				const bool overexpose = m_context.game.debug_overexpose;
@@ -2256,11 +2516,15 @@ namespace hb::client
 						}
 					}
 				}
+				// HB-0438: a pet's summon flash blooms over the lit scene, capped by day
+				draw_pet_flash_blooms(target);
 				// HB-0348: the teleport motes, additively over the lit world so the night cannot dim them
 				if (m_map_ready)
 				{
 					m_teleport_smoke.draw_motes(target, m_camera.origin_x(), m_camera.origin_y(),
 					                            m_camera.view_width(), m_camera.view_height());
+					m_destination_aim.smoke().draw_motes(target, m_camera.origin_x(), m_camera.origin_y(),
+					                                     m_camera.view_width(), m_camera.view_height());
 				}
 				if (overexpose)
 				{
@@ -2284,6 +2548,7 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 				lap.split(frame_section::render_lights);
 #endif
+				draw_gm_tags(target, extra_seconds); // HB-0479: topmost in the world, under the say bubbles
 				target.end_world_layer(static_cast<float>(m_camera.subpixel_x()),
 				                       static_cast<float>(m_camera.subpixel_y()));
 #ifdef DEF_CLAUDE_TESTING
@@ -2334,20 +2599,6 @@ namespace hb::client
 #endif
 			draw_fps_counter(target); // user-facing FPS read-out (game_settings), independent of the debug overlay
 
-			// a brief action-rejection notice (drop onto a full tile, full bag, not-your-loot, ...), centred
-			// above the HUD; the wire code was mapped to a lang.json line in show_notice
-			if (m_notice_seconds > 0.0 && !m_notice_text.empty())
-			{
-				font& notice_font = m_context.font_regular;
-				constexpr color notice_shadow_color{0, 0, 0, 200};
-				constexpr color notice_text_color{255, 210, 140, 255};
-				const float width = static_cast<float>(notice_font.measure_text(m_notice_text));
-				const float x = (static_cast<float>(target.ui_width()) - width) / 2.0f;
-				notice_font.draw_text_scaled(target, m_notice_text, x + 1.0f, ground_notice_y + 1.0f, 1.0,
-				                             notice_shadow_color);
-				notice_font.draw_text_scaled(target, m_notice_text, x, ground_notice_y, 1.0,
-				                             notice_text_color);
-			}
 
 			// Only the transient shadow-mode label draws here, centred on the window.
 			const int ui_w = m_context.target.ui_width();
@@ -2410,7 +2661,8 @@ namespace hb::client
 				                        t.scale_y);
 
 				// HP / MP horizontal fills, clipped left-to-right to the eased fraction
-				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac)
+				// `overlay`, when set, is laid ADDITIVELY over the fill (the burning bar's orange)
+				const auto draw_hbar = [&](std::size_t frame, int local_y, double frac, const color* overlay)
 				{
 					// Round up so a sliver of health shows; safe because the ease snaps to its target.
 					const int fw = static_cast<int>(std::ceil(std::clamp(frac, 0.0, 1.0) * hud_bar_h_w));
@@ -2418,12 +2670,31 @@ namespace hb::client
 					{
 						return;
 					}
-					target.push_clip(hud_scale_rect(t, rect{hud_x + hud_hp_x, hud_y + local_y, fw, hud_bar_h_h}));
-					blit(frame, hud_x + hud_hp_x, hud_y + local_y);
+					const rect full{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w, hud_bar_h_h};
+					target.push_clip(hud_scale_rect(t, rect{full.x, full.y, fw, hud_bar_h_h}));
+					blit(frame, full.x, full.y);
+					if (overlay != nullptr)
+					{
+						hud.draw_tinted_scaled_additive(target, ui_widgets::hud_health_poisoned, hud_scale_rect(t, full),
+						                                *overlay);
+					}
 					target.pop_clip();
 				};
-				draw_hbar(ui_widgets::hud_health_fill, hud_hp_y, m_vital_fill[0]);
-				draw_hbar(ui_widgets::hud_mana_fill, hud_mp_y, m_vital_fill[1]);
+				// a running poison swaps in the green fill, a burn tints the red one orange; the label names it
+				const hp_bar_status hp_status = current_hp_bar_status();
+				const bool hp_poisoned = hp_status == hp_bar_status::poisoned;
+				const bool hp_burning = hp_status == hp_bar_status::burning;
+				draw_hbar(hp_poisoned ? ui_widgets::hud_health_poisoned : ui_widgets::hud_health_fill, hud_hp_y,
+				          m_vital_fill[0], hp_burning ? &ui_colors::hp_burn_overlay : nullptr);
+				draw_hbar(ui_widgets::hud_mana_fill, hud_mp_y, m_vital_fill[1], nullptr);
+				if (hp_status != hp_bar_status::none)
+				{
+					const std::string label(lang::get(hp_burning ? "world.hp_burning" : "world.hp_poisoned"));
+					const rect label_anchor{hud_x + hud_hp_x + bar_label_left_margin, hud_y + hud_hp_y,
+					                        hud_bar_h_w - bar_label_left_margin, hud_bar_h_h};
+					draw_hud_number(target, t, label_anchor, hud_number_align::left, label, font_face::general_bold, bar_number_px,
+					                hp_burning ? ui_colors::hp_label_burning : ui_colors::hp_label_poisoned, true);
+				}
 
 				// HP / MP value text: the true value, additive and right-aligned at the bar's far right.
 				if (m_context.game.show_stat_values)
@@ -2437,7 +2708,7 @@ namespace hb::client
 						const std::string text = format_stat_value(current, maximum, m_context.game.stat_format);
 						const rect anchor{hud_x + hud_hp_x, hud_y + local_y, hud_bar_h_w - bar_number_right_margin,
 						                  hud_bar_h_h};
-						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::digits,
+						draw_hud_number(target, t, anchor, hud_number_align::right, text, font_face::general_bold,
 						                bar_number_px, bar_number_color, true);
 					};
 					draw_bar_value(hud_hp_y, m_vitals.hp, m_vitals.max_hp);
@@ -2477,9 +2748,13 @@ namespace hb::client
 				const rect stance_face = hud_scale_rect(
 					t, rect{hud_x + hud_stance_face_x, hud_y + hud_stance_y, hud_stance_face_size, hud_stance_face_size});
 				hud.draw_scaled(target, stance_frame, stance_face);
-				if (m_context.alt_down)
+				if (m_context.alt_down && critical_strike_held())
 				{
 					hud.draw_tinted_scaled_screen(target, ui_widgets::hud_stance_critical, stance_face, untinted_color);
+				}
+				if (m_critical_strike_count.has_value() && *m_critical_strike_count > 0)
+				{
+					draw_critical_count(target, hud_scale_rect(t, hud_stance_rect()), *m_critical_strike_count);
 				}
 				if (hud_stance_rect().contains(hover_x, hover_y))
 				{
@@ -2521,9 +2796,7 @@ namespace hb::client
 				}
 
 				// Exp bar: only the fill clips to experience / experience_next; next == 0 is the cap, drawn full.
-				const double exp_fraction = m_vitals.experience_next > 0
-				    ? static_cast<double>(m_vitals.experience) / static_cast<double>(m_vitals.experience_next)
-				    : 1.0;
+				const double exp_fraction = std::max(m_exp_fill, 0.0); // eased in update_exp_fill
 				const int exp_left = hud_x + hud_exp_x;
 				const int layer_y = hud_y + hud_exp_y + hud_exp_layer_dy;
 				blit(ui_widgets::hud_exp_back, exp_left, hud_y + hud_exp_y);
@@ -2546,7 +2819,7 @@ namespace hb::client
 					                                          m_context.game.exp_format);
 					const int gh = static_cast<int>(hud.get_frame(ui_widgets::hud_exp_fill).logical_height());
 					const rect anchor{exp_left, layer_y, hud_exp_w, gh}; // centre on the bar's midline
-					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::digits,
+					draw_hud_number(target, t, anchor, hud_number_align::centred, text, font_face::general_bold,
 					                bar_number_px, bar_number_color, true);
 				}
 
@@ -2558,7 +2831,7 @@ namespace hb::client
 					const std::string text = std::format("{}", m_vitals.level);
 					const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
 					                  badge.logical_height()};
-					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, font_face::digits,
+					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, font_face::general_bold,
 					                hud_level_number_px, level_number_color, true);
 				}
 
@@ -2650,6 +2923,10 @@ namespace hb::client
 				m_dialogs.broker().render_overlay(target, m_context);
 			}
 
+			// the status feed (HB-0480) over every window, the HUD and the bar; modals, tooltips and the cursor
+			// still draw over it
+			m_status_feed.render(target);
+
 			// modal dialogs (a confirm-revert) dim the screen and sit ON TOP of the HUD; the normal dialogs
 			// and the inventory already rendered UNDER the HUD above
 			m_dialogs.render_over_hud(target, m_context);
@@ -2688,5 +2965,29 @@ namespace hb::client
 
 		// Connecting / failed: the entering popup over the dusk backdrop.
 		m_dialogs.render_under_hud(target, m_context);
+	}
+	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
+	{
+		font& body = m_context.font_combat;
+		const std::string text = std::to_string(count);
+		// sized to the frame, so it reads plainly at any bar scale; right-aligned so more digits grow leftward
+		const float glyph_scale = static_cast<float>(frame.height) * hud_critical_count_height_share /
+		                          static_cast<float>(std::max(1, body.get_line_height()));
+		const float frame_scale = static_cast<float>(frame.height) / hud_stance_size;
+		// one bold run (rich_text's synthetic embolden), measured and drawn in the same face set
+		const rich_text::faces face_set{body, nullptr, nullptr, nullptr, glyph_scale};
+		rich_text::span digits{text, rich_text::weight::bold};
+		const float width = static_cast<float>(rich_text::measure_span(digits, digits.text, face_set));
+		const float x = static_cast<float>(frame.x + frame.width) - hud_critical_count_inset * frame_scale - width;
+		// the glyphs' baseline, not the line box, floors on the frame's bottom edge
+		const float y = static_cast<float>(frame.y + frame.height) - hud_critical_count_bottom_inset * frame_scale -
+		                body.get_ascent() * glyph_scale;
+		rich_text::draw_span(target, digits, digits.text, face_set, x, y, ui_colors::critical_count_text,
+		                     ui_colors::text_shadow);
+	}
+
+	bool in_game_screen::critical_strike_held() const
+	{
+		return !m_critical_strike_count.has_value() || *m_critical_strike_count > 0;
 	}
 } // namespace hb::client

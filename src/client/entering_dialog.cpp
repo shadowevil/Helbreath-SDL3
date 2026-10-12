@@ -26,7 +26,6 @@ namespace hb::client
 	void entering_dialog::show_failure(std::string message)
 	{
 		m_message = std::move(message);
-		m_lines_stale = true;
 		m_failed = true;
 		m_button_hover = false;
 	}
@@ -79,19 +78,13 @@ namespace hb::client
 	void entering_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		if (m_lines_stale)
-		{
-			m_lines = body.wrap_text(m_message, area.width);
-			m_lines_stale = false;
-		}
-		const int line_step = body.get_line_height() + line_gap;
-		const int block_height = m_lines.empty() ? 0 : static_cast<int>(m_lines.size()) * line_step - line_gap;
-		int y = area.y + (message_band_height - block_height) / 2; // centred in the message band
-		for (const std::string& line : m_lines)
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += line_step;
-		}
+		const rich_text::block& laid =
+			m_body.layout(m_message, {}, rich_text::all_syntax,
+			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_gap}, area.width);
+		const int block_height = laid.rows.empty() ? 0 : laid.height - line_gap;
+		// centred in the message band
+		rich_text::draw_centred(target, m_body, m_message, {}, rich_text::all_syntax, body, line_gap, area.x,
+		                        area.width, area.y + (message_band_height - block_height) / 2, ui_colors::panel_body);
 		if (!offers_leave())
 		{
 			return; // a wait shows no button until the shared delay has passed

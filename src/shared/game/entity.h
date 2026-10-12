@@ -35,6 +35,21 @@ namespace hb::shared::game
 		combatant = 1, // opted into PvP
 	};
 
+	// WHY A KNOWN ENTITY WENT AWAY (entity_vanished.reason, HB-0446): `removed` lets the client play a departure
+	// (a pet's unsummon sound); `left_view` drops it silently.
+	enum class entity_vanish_reason : std::uint8_t
+	{
+		left_view = 0, // it still exists; it left this observer's interest area (walked off, map change)
+		removed = 1,   // it is gone from the world (a pet unsummoned or logged out with its owner, a creature deleted)
+	};
+
+	// HOW A PET CAME INTO VIEW (entity_appeared.pet_arrival, HB-0446): `summoned` lets the client play the summon.
+	enum class pet_arrival : std::uint8_t
+	{
+		already_present = 0, // it was already out: interest-area entry, map arrival, relog, revive; every non-pet
+		summoned = 1,        // brought out this moment by an equip or a pendant swap that changed the pet or tier
+	};
+
 	// Generic, KIND-AGNOSTIC base for every world entity (identity, tile, facing, the action state machine), shared
 	// by client and server. Nothing ticks itself: every host must call advance(), or every action gate stays shut.
 	class entity
@@ -59,6 +74,9 @@ namespace hb::shared::game
 		// Never damaged (shop/quest keepers) but still targetable and solid; streamed for the friendly cursor
 		bool is_invulnerable() const { return m_invulnerable; }
 		void set_invulnerable(bool value) { m_invulnerable = value; }
+		// No PLAYER may damage it (the neutral guard, HB-0401); creatures still may. Streamed for the cursor.
+		bool is_player_proof() const { return m_player_proof; }
+		void set_player_proof(bool value) { m_player_proof = value; }
 
 		appearance& look() { return m_appearance; }
 		const appearance& look() const { return m_appearance; }
@@ -237,6 +255,7 @@ namespace hb::shared::game
 		std::uint16_t m_display_id = 0; // entity_registry handle (0 = not a registry entity, e.g. a player)
 		faction m_faction = faction::traveler; // team; creatures set theirs from the template, players from the row
 		bool m_invulnerable = false;           // keepers: never damaged (still targetable/solid)
+		bool m_player_proof = false;           // never damaged by a player; creatures still may
 		appearance m_appearance{};
 		std::uint8_t m_direction = static_cast<std::uint8_t>(direction::south); // face the camera by default
 		std::int16_t m_tile_x = 0;

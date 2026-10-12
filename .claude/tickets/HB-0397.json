@@ -1,0 +1,22 @@
+{
+  "id": "HB-0397",
+  "summary": "Celebrating Light does not brighten the ground",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "bug",
+    "rendering",
+    "client"
+  ],
+  "author": "pm",
+  "created": "2026-10-07T17:16:14Z",
+  "updated": "2026-10-07T21:46:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The user reports (2026-10-07) that the Celebrating Light spell does not brighten the ground as it should: the light it casts on the ground/world is missing or too weak compared with what the effect should show. Not yet reproduced or measured.\n\n**Done when:** the cause is found and measured against the 1999 effect, the ground lighting matches it in game, and the user confirms.\n\nSource: user report in the PM session, 2026-10-07.\n\nUser 2026-10-07: this is a regression - our dynamic lighting showed Celebrating Light's ground brightness before (1999 has no dynamic lighting, so the baseline is our own earlier build). When it broke is unknown; the investigation bisects history and the uncommitted dev-12 diff.\n\nUser confirmed 2026-10-07: Celebrating Light's ground pool works well on the 12:40 Debug build (part 1, height-scaled light pools in effect_player light_emitter_for). Part 2 (arrow projected shadow, unlit airborne spell shadow pools) in progress.\n\nUser confirmed 2026-10-07: the arrow's projected shadow works (part 2, 12:53 Debug build). Follow-up opened in the same thread: the critical strike's light pool must follow the strike's whole length, position and distance - investigation dispatched.\n\n**Done (2026-10-07):** user confirmed all three parts in game - Celebrating Light's ground pools, the arrow's projected shadow, and the critical strike's light row (\"Casting fix is tested and good\" session; HB-0397 parts confirmed by the user before the guard brief). Built Debug + Release, self-tests and boot verify pass.\n"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0474",
+  "summary": "Item tint can only brighten: Dark Knights charcoal tint does not darken the art",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T13:12:38Z",
+  "updated": "2026-10-12T18:57:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-12: Dark Knights items (item tint appearance_colors usage 6 id 5 = 40,40,52) do not look dark/black in the inventory or equip views. The item tint appears to only brighten, never darken; it must do both.\n\nFix: the item tint (and the character model tint, if it shares the path) must reach dark targets as well as bright ones - e.g. a luminance-preserving recolor toward the target that can lower brightness, not an additive/screen-only blend. Check icons (ground/inventory/equip atlases + masks) and the worn world sprite.\n"
+}

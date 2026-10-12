@@ -48,7 +48,7 @@ namespace hb::client
 	std::string_view font_cache::face_name(font_face face)
 	{
 		const auto index = static_cast<std::size_t>(face);
-		return face_files[index < face_files.size() ? index : 0].label;
+		return face_files[index < face_files.size() ? index : static_cast<std::size_t>(font_face::general)].label;
 	}
 
 	float font_cache::entry_device_scale(int logical_hundredths, int device_hundredths)
@@ -83,7 +83,7 @@ namespace hb::client
 	const font_cache::face_source& font_cache::source_for(font_face face) const
 	{
 		const auto index = static_cast<std::size_t>(face);
-		return m_faces[index < m_faces.size() ? index : 0];
+		return m_faces[index < m_faces.size() ? index : static_cast<std::size_t>(font_face::general)];
 	}
 
 	font_cache::face_source& font_cache::register_face(font_face face, const asset_archives& archives,
@@ -101,28 +101,25 @@ namespace hb::client
 	{
 		m_faces.assign(font_face_count, face_source{});
 
-		const face_source& body = register_face(font_face::body, archives, face_kind::text);
-		register_face(font_face::body_bold, archives, face_kind::text);
 		register_face(font_face::title, archives, face_kind::text);
 		register_face(font_face::fancy, archives, face_kind::text);
 		register_face(font_face::combat, archives, face_kind::text);
 		register_face(font_face::overlay_small, archives, face_kind::text);
-		register_face(font_face::digits, archives, face_kind::text);
-		register_face(font_face::general, archives, face_kind::text);
+		const face_source& general = register_face(font_face::general, archives, face_kind::text);
 		register_face(font_face::general_bold, archives, face_kind::text);
 
 		face_source& icons = register_face(font_face::icons, archives, face_kind::sparse_icon);
 		const std::span<const int> icon_codepoints = ui_icons::baked_codepoints();
 		icons.codepoints.assign(icon_codepoints.begin(), icon_codepoints.end());
 
-		// No emoji codepoints: the sparse bake rejects an empty list, so the emoji face becomes the body
+		// No emoji codepoints: the sparse bake rejects an empty list, so the emoji face becomes the general
 		// bytes as a TEXT face - every emoji draw is a silent no-op and the client still boots.
 		const std::span<const int> emoji_codepoints = emoji_store::baked_codepoints();
 		if (emoji_codepoints.empty())
 		{
 			face_source& emoji = m_faces[static_cast<std::size_t>(font_face::emoji)];
-			emoji.ttf = body.ttf;
-			emoji.label = std::string(face_name(font_face::body));
+			emoji.ttf = general.ttf;
+			emoji.label = std::string(face_name(font_face::general));
 			emoji.kind = face_kind::text;
 		}
 		else

@@ -12,6 +12,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -102,6 +103,17 @@ namespace hb::client
 		bind_range("field_status_tick_min", "field_status_tick_max",
 		           game::status_tick_range(row.tooltip_field_status_tick, stat_for(row.tooltip_field_status_tick)));
 		return entry;
+	}
+
+	double in_game_screen::spell_cooldown_fraction(std::uint16_t spell_id) const
+	{
+		const auto found = m_spell_cooldowns.find(spell_id);
+		if (found == m_spell_cooldowns.end() || found->second.total_seconds <= 0.0)
+		{
+			return 0.0;
+		}
+		const double left = std::chrono::duration<double>(found->second.ready_at - std::chrono::steady_clock::now()).count();
+		return std::clamp(left / found->second.total_seconds, 0.0, 1.0);
 	}
 
 	bool in_game_screen::wears_item(std::uint16_t item_id) const
@@ -420,7 +432,8 @@ namespace hb::client
 			name = m_context.content.localization().resolve(loc::ns_spell, row->spell_name, loc::field_name,
 			                                                row->spell_name);
 		}
-		show_notice_text(std::vformat(lang::get(line_id), std::make_format_args(name)), ground_notice_seconds);
+		m_status_feed.push(result == game::spell_learn_result::learned ? status_kind::progress : status_kind::warning,
+		                   line_id, {name});
 		if (result == game::spell_learn_result::learned)
 		{
 			// 1999's E23, the success sting - bound as an event in sounds.hba, never named here
@@ -450,6 +463,7 @@ namespace hb::client
 			m_cast_arm = spell_arm_state::none; // an effect and a spell are mutually exclusive arms
 		};
 		callbacks.on_select_spell = [this](const spell_arm& armed) { arm_spell(armed); };
+		callbacks.cooldown_fraction_of = [this](std::uint16_t spell_id) { return spell_cooldown_fraction(spell_id); };
 		callbacks.on_clear = [this]()
 		{
 			m_cast_effect_id.clear();

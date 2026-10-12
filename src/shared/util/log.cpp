@@ -28,6 +28,7 @@ namespace hb
 			// The component whose release a crash report quotes - set by initialize().
 			shared::component built_component = shared::component::server;
 			bool console_colors = false;
+			log::level console_level = log::level::debug;
 
 			// The optional observer (log::set_observer), read under the mutex but INVOKED outside it.
 			log::observer_fn observer = nullptr;
@@ -201,7 +202,7 @@ namespace hb
 			{
 				std::cerr << console_line << '\n';
 			}
-			else
+			else if (entry_level >= state.console_level)
 			{
 				std::cout << console_line << '\n';
 			}
@@ -220,6 +221,13 @@ namespace hb
 		{
 			observer(observer_context, entry_level, message);
 		}
+	}
+
+	void log::set_console_level(level minimum_level)
+	{
+		logger_state& state = get_state();
+		const std::scoped_lock lock(state.mutex);
+		state.console_level = minimum_level;
 	}
 
 	void log::set_observer(observer_fn observer, void* context)

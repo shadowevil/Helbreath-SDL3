@@ -1,7 +1,9 @@
 #include "world_runtime.h"
 
+#include "shared/game/chat_command_parse.h"
 #include "shared/game/spell.h"
 #include "shared/net/timing.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
@@ -102,6 +104,7 @@ namespace hb::server
 		look.hair_style = static_cast<std::uint8_t>(row.hair_style);
 		look.hair_color = static_cast<std::uint8_t>(row.hair_color);
 		look.underwear_color = static_cast<std::uint8_t>(row.underwear_color);
+		settle_appearance_colors(look, row.name);
 		const std::string name = row.name;
 		const auto level = static_cast<std::uint16_t>(row.level);
 
@@ -162,8 +165,15 @@ namespace hb::server
 		session.entity.set_faction(player_faction);
 		session.entity.set_engagement(
 			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
-		// A count, never a flag (was is_criminal until the standards wave).
-		session.entity.set_criminal_count(static_cast<int>(row.criminal_count));
+		// A count, never a flag (was is_criminal until the standards wave). A traveler is never a criminal (user,
+		// 2026-10-07): a stored count on one is dropped, said once, and saved as 0 with the character.
+		const bool traveler = player_faction == hb::shared::game::faction::traveler;
+		if (traveler && row.criminal_count > 0)
+		{
+			log::warning("character {} is a traveler with criminal count {} - a traveler cannot be a criminal, cleared",
+			             claimed->character_id, row.criminal_count);
+		}
+		session.entity.set_criminal_count(traveler ? 0 : static_cast<int>(row.criminal_count));
 		session.stats = stats; // kept for the vitals formulas + the HP-regen dice roll
 		m_held.raise(stats);
 		session.unspent_stat_points = unspent_points;
@@ -196,6 +206,12 @@ namespace hb::server
 			log::info("world enter: character {} reached level {} under the current experience curve",
 			          claimed->character_id, session.stats.level);
 		}
+		// Critical strikes (HB-0424): the stored count clamped to the settled level's cap; the minute clock starts now.
+		const int critical_cap = critical_strike_cap(session.stats.level);
+		session.critical_strikes = std::clamp(static_cast<int>(row.critical_strikes), 0, critical_cap);
+		session.next_critical_strike_seconds = m_now_seconds + critical_strike_regen_seconds;
+		session.sent_critical_strikes = session.critical_strikes;
+		session.sent_max_critical_strikes = critical_cap;
 		session.spawn_x = claimed->spawn.x; // respawn point for now (faction-home town comes later)
 		session.spawn_y = claimed->spawn.y;
 
@@ -223,6 +239,20 @@ namespace hb::server
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = static_cast<std::uint32_t>(item_row.quantity);
 			item.location = static_cast<std::uint8_t>(item_row.location);
+			// Narrowed with a range check: a slot past full_body is no slot, and is settled below as a missing one.
+			const bool slot_in_range = item_row.worn_slot >= 0 &&
+			                           item_row.worn_slot <= static_cast<std::int64_t>(hb::shared::game::equip_position::full_body);
+			item.worn_slot =
+				item.location == location_equipped && slot_in_range ? static_cast<std::uint8_t>(item_row.worn_slot) : 0;
+			if (item.location == location_equipped && item.worn_slot == 0)
+			{
+				// A row worn before worn_slot existed: settle its slot (a ring's free finger) and write it back.
+				const hb::shared::game::equip_position settled = resolve_equip_target(
+					session, item, static_cast<hb::shared::game::equip_position>(def->equip_position), 0);
+				item.worn_slot = static_cast<std::uint8_t>(settled);
+				fixups.ops.push_back(
+					item_row_update(item.guid, {{"worn_slot", static_cast<std::int64_t>(item.worn_slot)}}));
+			}
 			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
 			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
 			item.pos_z = static_cast<std::uint8_t>(item_row.pos_z);
@@ -242,32 +272,55 @@ namespace hb::server
 			durability = std::clamp(durability, 0, def->max_durability);
 			item.current_durability = static_cast<std::uint16_t>(durability);
 			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
-			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
-			// repaired here on load rather than refused by every reader.
-			if (item.location == location_equipped && item.max_durability > 0 && item.current_durability == 0)
-			{
-				item.location = location_inventory;
-				fixups.ops.push_back(item_row_update(
-					item.guid,
-					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
-				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
-				          "load (a broken item is never worn)",
-				          claimed->character_id, item.guid);
-			}
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
 				session.item_usage_counts[item.guid] = usage_count;
 			}
-			session.inventory.push_back(item);
+			enlist_inventory_item(session, item, item_origin::loaded);
+			// A broken item is never worn (user, 2026-09-08). Only the database can hold one equipped, so it is
+			// repaired here on load rather than refused by every reader.
+			hb::shared::net::inventory_item& loaded = session.inventory.back();
+			if (loaded.location == location_equipped && loaded.max_durability > 0 && loaded.current_durability == 0)
+			{
+				unequip_item(session, loaded, unequip_cause::load_fixup);
+				fixups.ops.push_back(item_row_update(
+					loaded.guid,
+					{{"location", static_cast<std::int64_t>(location_inventory)},
+					 {"worn_slot", std::int64_t{0}},
+					 {"last_updated", fixup_stamp}}));
+				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
+				          "load (a broken item is never worn)",
+				          claimed->character_id, loaded.guid);
+			}
 		}
 		session.buyback_pool = std::move(preloaded.buyback);
 
-		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999.
-		session.statuses.clear();
+		// The spell book (spells.md 4.14). Statuses are never persisted, so a relog sheds them, as in 1999 - through
+		// the one removal funnel, as the logout they belong to (HB-0395).
+		static_cast<void>(end_statuses(carrier_of(session), session.statuses, status_end_reason::logout,
+		                               [](std::vector<active_status>& list)
+		                               {
+			                               list.clear();
+			                               return true;
+		                               }));
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
+		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
+		session.gm_available = preloaded.gm_available;
+		session.role_level = hb::shared::game::player_role_level;
+		if (m_chat_commands.is_known_role(preloaded.role_level))
+		{
+			session.role_level = static_cast<std::uint16_t>(preloaded.role_level);
+		}
+		else
+		{
+			log::warning("world: character {} holds role_level {}, which hb_world roles does not define - acting as "
+			             "a player", session.character_id, preloaded.role_level);
+		}
+		// HB-0479: every world enter starts a GM in GM mode
+		session.gm_mode = effective_role(session) >= hb::shared::game::gm_role_level;
 		// the client now loads the map and cannot act: nothing hunts or harms the character until it can
 		begin_arrival_grace(session, m_now_seconds);
 		enqueue_player_unit(session.character_id, std::move(fixups));
@@ -299,6 +352,8 @@ namespace hb::server
 		response.engagement = static_cast<std::uint8_t>(session.entity.get_engagement());
 		response.criminal_count = session.entity.get_criminal_count();
 		response.damage_allowed = m_maps.damage_allowed(claimed->map_id) ? 1 : 0;
+		response.critical_strikes = static_cast<std::uint8_t>(session.critical_strikes);
+		response.max_critical_strikes = static_cast<std::uint8_t>(critical_cap);
 
 		// Pools print as current/maximum: a label that showed only the maxima was misread once (2026-09-06).
 		log::info("player entered: '{}' (object {}) at ({},{}) on '{}' [hp {}/{} mp {}/{} sp {}/{} hunger {}/{}]",
@@ -307,6 +362,27 @@ namespace hb::server
 		          session.max_hp, session.current_mp, session.max_mp, session.current_sp, session.max_sp,
 		          session.hunger, session.max_hunger);
 		return response;
+	}
+
+	void world_runtime::settle_appearance_colors(hb::shared::game::appearance& look,
+	                                             std::string_view character_name) const
+	{
+		namespace net = hb::shared::net;
+		using usage = hb::shared::game::appearance_usage;
+		const std::vector<net::appearance_color_cache_row> palette =
+			net::parse_appearance_colors_blob(m_cache.structure_bytes(net::cache_resource::appearance_colors));
+		const std::array settled = {std::pair{usage::skin, &look.skin}, std::pair{usage::hair, &look.hair_color},
+		                            std::pair{usage::underwear, &look.underwear_color}};
+		for (const auto& [kind, field] : settled)
+		{
+			const std::uint16_t drawn = net::appearance_color_or_first(palette, kind, *field);
+			if (drawn != *field && drawn != 0)
+			{
+				log::warning("appearance: '{}' holds colour {} of usage {}, which appearance_colors lacks - drawn as {}",
+				             character_name, *field, static_cast<int>(kind), drawn);
+				*field = static_cast<std::uint8_t>(drawn);
+			}
+		}
 	}
 
 	bool world_runtime::arrival_grace_active(double grace_until, bool dead, double now)
@@ -444,11 +520,23 @@ namespace hb::server
 			{
 				if (client->entered)
 				{
+					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
 					save_player(*client);    // persist the final position before the session is gone
-					announce_leave(*client); // tell nearby clients this entity is gone
+					announce_leave(*client, hb::shared::game::entity_vanish_reason::removed); // tell nearby clients this entity is gone
+					if (client->pet.object_id != 0)
+					{
+						despawn_pet(*client); // the pet logs out with its owner
+					}
+					unload_inventory(*client); // after the save, which reads the bag
 				}
+				const bool was_entered = client->entered;
 				client->entered = false; // gone: off the tile it held
 				sync_tile(*client);
+				if (was_entered)
+				{
+					// Their summons die on the spot, as a killed creature does (user, 2026-10-08, HB-0412).
+					dismiss_summons_of(client->character_id, scripts::despawn_reason::summon_owner_left, tick_now);
+				}
 				client->conn.close();
 				client = m_clients.erase(client);
 				log::info("client session closed ({} session(s))", m_clients.size());
@@ -585,9 +673,15 @@ namespace hb::server
 		case message_id::chat_send_request:
 			route_timed_request<chat_send_request, &world_runtime::handle_chat>(session, incoming, now);
 			break;
+		case message_id::chat_command_request:
+			route_timed_request<chat_command_request, &world_runtime::handle_chat_command>(session, incoming, now);
+			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
+			break;
+		case message_id::debug_status_request:
+			route_timed_request<debug_status_request, &world_runtime::handle_debug_status>(session, incoming, now);
 			break;
 #endif
 		default:
@@ -597,7 +691,25 @@ namespace hb::server
 
 	void world_runtime::handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request)
 	{
-		session.conn.queue_message(m_cache.handle(request).serialize());
+		hb::shared::net::cache_sync_response response = m_cache.handle(request);
+		// chat_commands (HB-0478) is per session: answered here from the session's role (player before entry)
+		for (hb::shared::net::cache_sync_response::entry& entry : response.resources)
+		{
+			if (entry.resource != static_cast<std::uint16_t>(hb::shared::net::cache_resource::chat_commands))
+			{
+				continue;
+			}
+			std::vector<std::uint8_t> bytes = chat_commands_blob(effective_role(session));
+			entry.server_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(bytes));
+			const auto requested = std::ranges::find_if(request.resources,
+			                                            [&entry](const auto& asked) { return asked.resource == entry.resource; });
+			entry.changed = requested == request.resources.end() || requested->client_hash != entry.server_hash;
+			if (entry.changed)
+			{
+				entry.bytes = std::move(bytes);
+			}
+		}
+		session.conn.queue_message(response.serialize());
 	}
 
 	void world_runtime::handle_server_time(client_session& session,
@@ -608,7 +720,7 @@ namespace hb::server
 			std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
 				.count());
 		response.client_token = request.client_token;
-		session.conn.queue_message(response.serialize());
+		session.conn.queue_overtaking(response.serialize()); // a clock reply names no entity (HB-0399)
 	}
 
 	bool world_runtime::admit_to_world(client_session& session, const hb::shared::net::message& incoming)
@@ -628,6 +740,10 @@ namespace hb::server
 		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
 		announce_enter(session); // exchange appearances with everyone already in range
 		send_entry_snapshot(session);
+		send_chat_commands(session); // HB-0478: the commands at this character's role
+		send_own_gm_mode(session);
+		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
+		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;
 	}
 

@@ -11,10 +11,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <random>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -54,13 +58,23 @@ namespace hb::server
 	void world_runtime::queue_entity_moved(hb::shared::net::connection& conn, std::uint32_t id,
 	                                       const hb::shared::game::entity& subject)
 	{
-		hb::shared::net::entity_moved message;
-		message.object_id = id;
-		message.x = subject.tile_x();
-		message.y = subject.tile_y();
-		message.direction = subject.facing();
-		message.running = subject.is_running() ? 1 : 0;
-		conn.queue_message(message.serialize());
+		hb::shared::net::motion_entry step;
+		step.kind = hb::shared::net::motion_kind::step;
+		step.object_id = id;
+		step.x = subject.tile_x();
+		step.y = subject.tile_y();
+		step.direction = subject.facing();
+		step.running = subject.is_running();
+		queue_motion(conn, step);
+	}
+
+	void world_runtime::queue_motion(hb::shared::net::connection& conn, const hb::shared::net::motion_entry& entry)
+	{
+		namespace net = hb::shared::net;
+		std::array<std::uint8_t, net::max_motion_entry_size> bytes{};
+		const std::size_t size = entry.encode(bytes);
+		conn.append_batch_entry(static_cast<std::uint16_t>(net::message_id::entity_motion_bundle),
+		                        std::span<const std::uint8_t>(bytes.data(), size), net::max_motion_bundle_entries);
 	}
 
 	std::int64_t world_runtime::as_int64(const hb::shared::db::value& column)
@@ -124,6 +138,7 @@ namespace hb::server
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
+		  m_script_tuning(config.scripts), m_summon_tuning(config.summons),
 		  m_shop_rates(config.shop),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
@@ -143,13 +158,21 @@ namespace hb::server
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::loc_item,
 			hb::shared::net::cache_resource::loc_effect,     hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
-			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status};
+			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
+			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
 		static_cast<void>(supply_object_catalog_cache()); // nobody is connected yet: nothing to push
+		load_chat_commands(world);
+		// An item tint the palette lacks would draw wrong on every client: refused at boot (HB-0450).
+		std::string tint_fault;
+		if (!item_tints_resolve(tint_fault))
+		{
+			throw std::runtime_error(tint_fault);
+		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.
 		std::vector<map_identity> loaded = m_maps.loaded_maps();
@@ -168,6 +191,110 @@ namespace hb::server
 		}
 
 		rebuild_level_table();
+
+		// The script layers (HB-0395): text calls reach the sink from the first fire, and the state source is in place
+		// before anything spawns; open_script_files fills it from the files.
+		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
+		m_scripts.set_text_sink(&m_script_text);
+		m_scripts.set_world(&m_script_bridge);
+		m_scripts.set_state_source(&m_script_state);
+		m_script_state.set_walks(script_state_walks());
+	}
+
+	void world_runtime::open_script_files(const std::filesystem::path& scripts_dir)
+	{
+		std::vector<scripts::script_entry*> entries;
+		for (const std::unique_ptr<scripts::script_entry>& entry : m_scripts.registry().entries())
+		{
+			entries.push_back(entry.get());
+		}
+		m_script_settings.open(scripts_dir, entries);
+		m_script_state.open(scripts_dir / scripts::script_state_store::directory_name, entries);
+		// Again, now the files are read: the map and world instances are rebuilt with their saved state, and a filter
+		// that reads its settings sees the file's values (no creature exists yet).
+		m_scripts.set_state_source(&m_script_state);
+		static_cast<void>(m_scripts.relink_creatures(m_npcs));
+		// Always, even empty: the resource is served from boot, before anyone connects.
+		publish_script_strings();
+	}
+
+	scripts::script_state_store::instance_walks world_runtime::script_state_walks()
+	{
+		scripts::script_state_store::instance_walks walks;
+		walks.saved_states = [this](const scripts::script_state_store::state_visitor& visit)
+		{ m_scripts.for_each_saved_state(visit); };
+		walks.instances = [this](const scripts::script_state_store::instance_visitor& visit)
+		{ m_scripts.for_each_instance(visit); };
+		return walks;
+	}
+
+	void world_runtime::poll_script_settings(double now)
+	{
+		if (!m_script_settings.is_open() ||
+		    now - m_last_script_settings_poll_seconds < scripts::script_settings_files::poll_interval_seconds)
+		{
+			return;
+		}
+		m_last_script_settings_poll_seconds = now;
+		const scripts::script_settings_files::poll_result polled = m_script_settings.poll();
+		if (polled.creature_filters_moved)
+		{
+			static_cast<void>(m_scripts.relink_creatures(m_npcs));
+		}
+	}
+
+	void world_runtime::publish_script_strings()
+	{
+		namespace net = hb::shared::net;
+		std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale;
+		for (const std::string& locale : m_cache.locales())
+		{
+			per_locale.emplace_back(locale, m_script_strings.blob(locale));
+		}
+		const std::optional<net::cache_update> update = m_cache.supply_localized(
+			net::cache_resource::script_strings, std::move(per_locale), std::string(net::cache_default_locale));
+		m_script_strings.mark_published();
+		if (update.has_value() && !m_clients.empty())
+		{
+			push_cache_update(*update);
+		}
+	}
+
+	void world_runtime::flush_script_text()
+	{
+		namespace net = hb::shared::net;
+		// The table first: a client holds every id before any message below names it (one push per tick at most).
+		if (m_script_strings.dirty())
+		{
+			publish_script_strings();
+		}
+		if (!m_script_text.has_pending())
+		{
+			return;
+		}
+		for (const scripts::script_text_layer::line_change& change : m_script_text.take_line_changes())
+		{
+			net::entity_subtitle_changed message;
+			message.object_id = change.creature_guid;
+			message.slot = static_cast<std::uint8_t>(change.slot);
+			message.line = m_script_text.line_of(change.creature_guid, change.slot);
+			broadcast_to_observers_of(change.creature_guid, message.serialize(), false);
+		}
+		for (const scripts::script_text_layer::notice& notice : m_script_text.take_notices())
+		{
+			const net::message packed =
+				net::script_text{.string_id = notice.string_id, .audience = static_cast<std::uint8_t>(notice.audience)}
+					.serialize();
+			for (client_session& session : m_clients)
+			{
+				const bool addressed = notice.audience == net::script_text_audience::announce ||
+				                       session.entity.id() == notice.player_id;
+				if (session.entered && addressed)
+				{
+					session.conn.queue_message(packed);
+				}
+			}
+		}
 	}
 
 	void world_runtime::rebuild_level_table()
@@ -182,7 +309,7 @@ namespace hb::server
 		{
 			if (level >= 1 && level < m_leveling.max_level)
 			{
-				hb::log::info("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
+				hb::log::debug("  level {:>3} -> next requires {} exp", level, m_levels.bracket(level));
 			}
 		}
 	}
@@ -207,6 +334,9 @@ namespace hb::server
 		m_creature_tuning = config.creatures;
 		m_player_tuning = config.players;
 		m_chat_tuning = config.chat;
+		m_script_tuning = config.scripts;
+		m_summon_tuning = config.summons;
+		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
 		m_max_players = config.max_players;
 		bool radius_follows_config = true;
 #ifdef DEF_CLAUDE_TESTING
@@ -472,6 +602,10 @@ namespace hb::server
 		std::random_device entropy;
 		const std::uint64_t high_word = entropy();
 		m_roll.seed((high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t mana_high_word = entropy();
+		m_mana_roll.seed((mana_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
+		const std::uint64_t attack_high_word = entropy();
+		m_attack_roll.seed((attack_high_word << std::numeric_limits<std::uint32_t>::digits) | entropy());
 
 		// Build the creature population from hb_world spawns, resuming persisted instances (the NPC gap noted
 		// by the user on 2026-06-14 is closed).
@@ -493,6 +627,7 @@ namespace hb::server
 		m_last_tile_check_seconds = m_last_world_save_seconds;
 #endif
 		m_activity.start_cycle(m_last_world_save_seconds);
+		on_boot_done(m_last_world_save_seconds);
 		bool running = true;
 		while (running)
 		{
@@ -529,6 +664,7 @@ namespace hb::server
 					respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
 					m_last_respawn_seconds = now;
 				}
+				step_world_second(now);
 				regen_players(now);             // slow base HP regen (entity_hp pushes flush in service_clients)
 				// The one status sweep: due ticks, expiries, broadcasts; free while nothing is afflicted.
 				tick_status_effects(now);
@@ -545,6 +681,11 @@ namespace hb::server
 					flush_worn_durability(); // the dirty-item snapshot: a unit per player whose gear wore
 					m_last_durability_flush_seconds = now;
 				}
+				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
+				flush_script_text();
+#ifdef DEF_CLAUDE_TESTING
+				sample_traffic(now);
+#endif
 				m_last_sim_seconds = now;
 				m_phase_sim_seconds = monotonic_seconds() - sim_started;
 				note_boot_window_tick(now, m_phase_sim_seconds);
@@ -599,6 +740,8 @@ namespace hb::server
 
 			// Stops on the 2 ms poll too: a late stop is a visible extra stride (1999's DEF_OBJECTSTOP).
 			settle_stopped_players(now);
+			// Pets follow equip, death and revive on the same poll, so a pendant shows its pet at once.
+			settle_pets();
 
 			// Casts resolve on the 2 ms poll, so the spell lands as the wind-up animation ends.
 			resolve_pending_casts(now);
@@ -622,6 +765,9 @@ namespace hb::server
 			step_creature_saves(now); // creatures go one map per step, only the ones awake since its last step
 			// A changed worldserver.json is swapped in here, between two ticks, never inside one.
 			poll_config_reload(now);
+			// And the script settings files on the same cadence; the state files on theirs (sect. 5a).
+			poll_script_settings(now);
+			m_script_state.step(now, m_script_tuning.state_save_seconds);
 #ifdef DEF_CLAUDE_TESTING
 			// On the live world: a tile-change site that forgot to sync the index shows up here.
 			if (now - m_last_tile_check_seconds >= tile_index_check_interval_seconds)
@@ -650,6 +796,9 @@ namespace hb::server
 
 		log::info("world: shutting down ({} player(s), {} login link(s) open)", m_clients.size(),
 		          m_peers.size());
+		announce_shutdown();
+		// Every script's state, after world_before_shutdown's subscribers ran, landed before the process ends.
+		m_script_state.save_and_drain();
 		save_world(save_trigger_shutdown, true); // every live player position and the creature population, on a clean shutdown
 		enqueue_sky_checkpoint(); // and the clock + per-map weather, so the sky resumes
 		// Everything queued lands before the process ends, or is logged as lost when MySQL is gone (user Q3/Q4).
@@ -657,6 +806,10 @@ namespace hb::server
 		m_cache_reader.stop_and_drain();
 		m_persistence.stop_and_drain();
 		m_chat_log.flush();   // and every buffered moderation record (the destructor flushes too, belt and braces)
+		for (client_session& session : m_clients)
+		{
+			unload_inventory(session); // the save above already read the bags
+		}
 		m_clients.clear();
 		m_peers.clear();
 		m_game_listener.close();

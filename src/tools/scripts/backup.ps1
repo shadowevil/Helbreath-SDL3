@@ -12,16 +12,24 @@
 # manifest.txt lines: "REL|<path>" = pre-change copy saved, "NEW|<path>" = created file
 # (restore deletes it).
 
+# Only Action is positional: under `powershell -File`, "-Files a b" used to bind b to the next
+# positional parameter (NewFiles), so a restore would have deleted it (HB-0486). Stray paths
+# after -Files now land in $ExtraFiles and are backed up too.
+[CmdletBinding(PositionalBinding = $false)]
 param(
-	[Parameter(Mandatory)][ValidateSet('save', 'restore', 'list', 'purge')]
+	[Parameter(Mandatory, Position = 0)][ValidateSet('save', 'restore', 'list', 'purge')]
 	[string]$Action,
 	[string]$Label,
 	[string[]]$Files = @(),
 	[string[]]$NewFiles = @(),
-	[string]$Set
+	[string]$Set,
+	[Parameter(ValueFromRemainingArguments)][string[]]$ExtraFiles = @()
 )
 
 $ErrorActionPreference = 'Stop'
+# "a,b" arrives as one string under -File; split it, and fold in any stray positional paths
+$Files = @(($Files + $ExtraFiles) | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$NewFiles = @($NewFiles | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
 $backupRoot = Join-Path $repoRoot '.claude\.backups'
 

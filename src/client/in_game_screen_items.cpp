@@ -30,6 +30,8 @@ namespace hb::client
 			panel_item entry;
 			entry.display_id = piece.display_id;
 			entry.equip_position = piece.equip_position;
+			entry.worn_slot = piece.equip_position;
+			entry.color_id = piece.color_id;
 			entry.location = static_cast<int>(game::item_location::equipped);
 			items.push_back(entry);
 		}
@@ -48,8 +50,46 @@ namespace hb::client
 		entry.damage_max = static_cast<int>(def.damage_max);
 		entry.defense = static_cast<int>(def.defense);
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
+		entry.faction_restriction = static_cast<int>(def.faction_restriction);
 		entry.sell_price = def.sell_price;
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
+	}
+
+	void in_game_screen::apply_cache_updates(std::span<const hb::shared::net::cache_update> updates)
+	{
+		using resource = hb::shared::net::cache_resource;
+		bool items_changed = false;
+		bool colors_changed = false;
+		for (const hb::shared::net::cache_update& update : updates)
+		{
+			if (!m_context.content.apply(update))
+			{
+				continue;
+			}
+			items_changed = items_changed || update.resource == static_cast<std::uint16_t>(resource::items);
+			colors_changed = colors_changed || update.resource == static_cast<std::uint16_t>(resource::appearance_colors);
+		}
+		if (items_changed)
+		{
+			// bag and worn entries copy their definition at snapshot time; re-read it from the fresh rows
+			for (std::vector<panel_item>* list : {&m_owned_items, &m_equipped_items})
+			{
+				for (panel_item& entry : *list)
+				{
+					if (const auto* def = m_context.content.item_of(static_cast<std::uint16_t>(entry.item_id)))
+					{
+						apply_item_definition(entry, *def);
+					}
+				}
+			}
+			m_spell_book_dirty = true;
+		}
+		if (items_changed || colors_changed)
+		{
+			// tinted variants are keyed by the old tint; drop them so the new colours bake on next draw. Item text,
+			// tooltips, the inventory, Character window and portrait read the cache live each frame.
+			m_context.item_atlases.drop_recolored();
+		}
 	}
 
 	const panel_item* in_game_screen::find_owned_item_by_guid(std::uint64_t guid) const
@@ -93,7 +133,8 @@ namespace hb::client
 			m_dialogs.open(dialog_id::drop_confirm);
 			if (auto* confirm = m_dialogs.find_as<drop_confirm_dialog>(dialog_id::drop_confirm))
 			{
-				confirm->set_message(drop_confirm_message(payload.guid));
+				rich_text::template_text message = drop_confirm_message(payload.guid);
+				confirm->set_message(std::move(message.text), std::move(message.arguments));
 			}
 			return true; // handled: the source clears its drag; the modal decides the item's fate
 		}
@@ -197,17 +238,18 @@ namespace hb::client
 		m_pending_drop_guid = 0;
 	}
 
-	std::string in_game_screen::drop_confirm_message(std::uint64_t guid) const
+	rich_text::template_text in_game_screen::drop_confirm_message(std::uint64_t guid) const
 	{
 		// name the item in the prompt when we can, by the name the tooltip shows (item_text::display_name); the
 		// raw internal name is the fallback. Else a generic prompt.
 		const panel_item* item = find_owned_item_by_guid(guid);
 		if (item != nullptr && !item->name.empty())
 		{
-			std::string display = item_text::display_name(m_context.content, item->name, item->item_id);
-			return std::vformat(lang::get("world.drop_confirm"), std::make_format_args(display));
+			// the name is an argument: server content, inserted as data and never parsed
+			return rich_text::template_text{std::string(lang::get("world.drop_confirm")),
+			                                {item_text::display_name(m_context.content, item->name, item->item_id)}};
 		}
-		return std::string(lang::get("world.drop_confirm_generic"));
+		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}};
 	}
 
 	void in_game_screen::send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z)
@@ -228,7 +270,7 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 	}
 
-	void in_game_screen::send_equip(std::uint64_t guid)
+	void in_game_screen::send_equip(std::uint64_t guid, std::uint8_t target_slot)
 	{
 		if (m_player_dead || !m_networked)
 		{
@@ -242,9 +284,16 @@ namespace hb::client
 				hb::log::info("equip blocked: item '{}' is sex-restricted ({}) - wearer sex {}", item.name,
 				              item.sex_restriction, static_cast<int>(m_player.look().sex));
 				// A local notice: this refusal is decided here and never travels.
-				show_local_notice("world.local_notice.wrong_sex");
+				show_local_notice("world.local_notice.wrong_sex", status_kind::warning);
 				return;
 			}
+		}
+		// Faction gate (HB-0463): the other side's item is refused up front; the server enforces it too.
+		if (const panel_item* item = find_owned_item_by_guid(guid);
+		    item != nullptr && !game::faction_can_use(item->faction_restriction, static_cast<int>(m_player.get_faction())))
+		{
+			show_notice(hb::shared::net::notice_code::item_wrong_faction);
+			return;
 		}
 		// broken gate: a 0-durability item is unusable until repaired (.claude/design/plans/completed/shop-dialog.md) - block it
 		// up front like the sex restriction; the server enforces the same rule as the backstop.
@@ -257,6 +306,7 @@ namespace hb::client
 		}
 		hb::shared::net::equip_request request;
 		request.guid = guid;
+		request.target_slot = target_slot;
 		m_connection.queue(request.serialize());
 		// Interface feedback for OUR OWN equip only - never for a remote player's. entity_equipment_updated
 		// deliberately stays silent: you do not hear what other people put on.
@@ -292,6 +342,8 @@ namespace hb::client
 		hb::shared::net::use_item_request request;
 		request.guid = guid;
 		m_connection.queue(request.serialize());
+		m_last_use_guid = guid; // an on_cooldown reply names this item (HB-0480)
+		m_last_use_seconds = item_use_report_window_seconds;
 		// Consuming plays the character's gulp, for every consumable.
 		if (const panel_item* item = find_owned_item_by_guid(guid);
 		    item != nullptr && item->item_type == static_cast<int>(game::item_type::consumable))

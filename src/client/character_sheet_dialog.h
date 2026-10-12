@@ -6,7 +6,8 @@
 #include "item_drop_target.h" // the doll/equip box accepts a bag item dropped on it (-> equip)
 #include "item_hitmask.h"     // pixel-perfect equip-doll hit-testing
 #include "sprite_collection.h"
-#include "ui_controls.h" // scroll_view, dropdown
+#include "ui_controls.h" // dropdown
+#include "ui_layout.h"   // two_pane - the two stat columns
 
 #include "shared/game/appearance.h"
 
@@ -32,7 +33,11 @@ namespace hb::client
 		void set_look(const hb::shared::game::appearance& look) { m_look = look; }
 		void set_items(std::span<const panel_item> items);
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
-		void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
+		// (guid, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
+		void set_equip_handler(std::function<void(std::uint64_t, std::uint8_t)> handler)
+		{
+			m_on_equip = std::move(handler);
+		}
 
 		// item_drop_target: a bag item dropped on the Character window equips it (the server resolves the slot).
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
@@ -164,6 +169,8 @@ namespace hb::client
 			int draw_y = 0;
 			int order = 0;
 			std::uint64_t guid = 0;
+			int display_id = 0;         // for its tint mask (HB-0441)
+			std::uint16_t color_id = 0; // its tint (HB-0450)
 		};
 		struct slot_rect
 		{
@@ -189,6 +196,7 @@ namespace hb::client
 		static constexpr int layer_undrawn = layer_chest_armor; // an accessory with no doll overlay: the order is moot
 
 		// the doll's sprite_collection slots, and the sex code that picks the female doll
+		static constexpr std::size_t doll_first_slot = 0;
 		static constexpr std::size_t doll_body = 0;
 		static constexpr std::size_t doll_underwear = 1;
 		static constexpr std::size_t doll_hair = 2;
@@ -204,7 +212,6 @@ namespace hb::client
 		static constexpr int box_inset = 5;  // inner padding inside a bordered box
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
-		static constexpr color box_border{96, 88, 74, 255};
 		static constexpr color box_fill{18, 17, 15, 90};
 		static constexpr color status_shadow{16, 16, 18, 255};
 		static constexpr int stat_row_h = 15;
@@ -224,6 +231,7 @@ namespace hb::client
 		static constexpr color slot_border{116, 106, 88, 255};
 		static constexpr color weapon_slot_border{150, 120, 84, 255};
 		static constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
+		static constexpr color slot_blocked_overlay{0, 0, 0, 150};    // a slot a worn body suit replaces
 		// an oversized icon is scaled toward a touch over the slot size (only a thin margin trimmed), never below half
 		static constexpr double slot_fit_factor = 1.15;
 		static constexpr double slot_min_icon_scale = 0.5;
@@ -243,11 +251,11 @@ namespace hb::client
 		static constexpr int stats_col_gap = 8;
 		static constexpr int stats_dropdown_h = 18;
 		static constexpr int stats_row_gap = 4;         // between a column's dropdown and its content
-		static constexpr int stats_viewport_inset = 2;  // the scroll viewport, in from the column's box
+		// the two columns as a kit split: an even share each, the column gap between, the viewport inset
+		static constexpr two_pane_style stats_split{.split_percent = 50, .gutter = stats_col_gap, .viewport_inset = 2};
 		static constexpr int stat_column_pad_x = 6;
 		static constexpr int stat_column_top_pad = 3;
 		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
-		static constexpr color stat_box_fill{28, 26, 23, 235};
 		static constexpr color stat_label_color{188, 180, 160, 255};
 		static constexpr color stat_value_color{238, 234, 224, 255};
 
@@ -298,15 +306,20 @@ namespace hb::client
 		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
 		void ensure_stats_init(); // set the two category dropdowns' option lists once
 		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
-		// The item a slot shows: an exact match, else (One-Handed slot only) a two-handed weapon, as 1999 drew it
+		// The item a slot shows: the piece whose worn slot draws in that cell (see display_cell)
 		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
+		// The sheet cell a worn slot shows in: a two-hander in the main hand, a bow in the left, a body suit on Body
+		[[nodiscard]] static int display_cell(int worn_slot);
+		// True when a worn body suit replaces this cell's slot (every covered slot but Body, which shows the suit)
+		[[nodiscard]] bool cell_blocked_by_suit(int equip_position) const;
+		// The slot cell under a window-local point, or 0 when the point is on no cell
+		[[nodiscard]] int cell_at(int local_x, int local_y) const;
 		void place_slots(const rect& box, const doll_metrics& dm);
 
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
 		void draw_slot(renderer& target, screen_context& ctx, const rect& cell, int equip_position, bool weapon);
-		// draws the selected category's stat rows inside a column's scroll view
-		void draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll, const rect& content_box,
-		                      int category_index);
+		// draws the selected category's stat rows inside one column's pane
+		void draw_stat_column(renderer& target, screen_context& ctx, pane_side side, int category_index);
 
 		sprite_collection m_doll; // equip_doll_{male,female}.pak (body / underwear / hair masks)
 		int m_doll_sex = -1;
@@ -317,7 +330,7 @@ namespace hb::client
 		hb::shared::game::appearance m_look{};
 		std::vector<panel_item> m_items;
 		std::function<void(std::uint64_t)> m_on_unequip;
-		std::function<void(std::uint64_t)> m_on_equip; // a bag item dropped on the window equips it
+		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
 		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
 		bool m_level_up_hover = false;
 		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
@@ -352,15 +365,12 @@ namespace hb::client
 		doll_metrics m_dm{};
 		rect m_equip_box{}; // bordered box wrapping the doll + the equip slots
 		rect m_stats_box{}; // bordered box holding the two stat columns
-		rect m_left_content{};
-		rect m_right_content{};
 
 		// two stat columns: a category dropdown over an independently-scrolling content area (the page never
 		// scrolls). The player sees two categories (sets of stats) at a time, one per column.
 		dropdown m_cat_left;
 		dropdown m_cat_right;
-		scroll_view m_stats_left;
-		scroll_view m_stats_right;
+		two_pane m_stat_panes; // the two columns' bordered boxes, each owning its scroll
 		bool m_stats_init = false;
 		// the starting categories (Attributes, Combat by default) and the callback that reports a switch back
 		int m_initial_cat_left = 0;

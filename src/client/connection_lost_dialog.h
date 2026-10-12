@@ -47,7 +47,7 @@ namespace hb::client
 		void acknowledge(screen_context& ctx);
 
 		std::function<void()> m_on_acknowledge;
-		std::vector<std::string> m_lines; // the message, wrapped once in on_open
+		rich_text::paragraph m_body;      // the message, laid out once in on_open
 		int m_block_height = 0;           // the wrapped message's height, centred in the message band
 		int m_button_w = 0; // the kit frame's own size, measured once in on_open
 		int m_button_h = 0;

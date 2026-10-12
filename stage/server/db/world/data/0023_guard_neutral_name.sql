@@ -1,0 +1,11 @@
+-- release: 0.2.0-alpha
+-- content sha256: 83ec7f6baa2bd687194712e0685f5c75aff9edddfaf0690cf0a9171897a650af
+-- content sha256 (name form): 1df9fec10ecf93b8903c3585c72ca285f9b88fe5ff0e5baed67b0431f367e852
+-- (the world content after this file runs: extract_world_seed.py --hash / --hash-names of a fresh
+-- baseline + every file up to this one)
+-- HB-0401: the neutral town guard (creature 58) is named "Guard". The three guards read "Aresden Guard", "Elvine Guard" and
+-- "Guard": the two faction guards already do, and the neutral one belongs to no town, so its name carries no faction word.
+-- It was seeded as "Neutral Guard", which names a side the creature does not take. Only the enUS text of
+-- creature.guard_neutral.name changes; the key, the creature row and every other locale are untouched (enUS is the only
+-- locale the world holds).
+UPDATE `localization` SET `text` = 'Guard' WHERE `key` = 'creature.guard_neutral.name' AND `locale` = 'enUS';

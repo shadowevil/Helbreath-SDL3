@@ -197,19 +197,11 @@ namespace hb::shared::schema
 
 			const auto started = std::chrono::steady_clock::now();
 			const schemata::MigrateResult result = schemata::migrate(native, migrations, options);
-			for (const std::string& id : result.inert)
-			{
-				log::info("{}: data migration {} recorded without running (a new schema has no rows to carry)",
-				          schema, id);
-			}
-			for (const std::string& id : result.applied)
-			{
-				log::info("{}: applied data migration {}", schema, id);
-			}
 			if (!result.applied.empty())
 			{
-				log::info("{}: {} data migration(s) applied, {} statement(s), in {:.1f}s", schema,
-				          result.applied.size(), result.statements, seconds_since(started));
+				log::info("{}: {} data migration(s) applied ({}..{}), {} statement(s), in {:.1f}s", schema,
+				          result.applied.size(), result.applied.front(), result.applied.back(), result.statements,
+				          seconds_since(started));
 			}
 		}
 
@@ -222,7 +214,8 @@ namespace hb::shared::schema
 
 		// The body of ensure_owned; throws what schemata throws.
 		bool ensure_steps(hb::shared::db::connection& shared, schema_kind kind, const std::string& name,
-		                  const schemata::DirectoryListing& migrations, destructive_policy policy)
+		                  const schemata::DirectoryListing& migrations, destructive_policy policy,
+		                  bool reorder_columns)
 		{
 			schemata::driver::Connection& native = shared.native();
 			const schemata::Model& model = model_for(kind);
@@ -280,6 +273,7 @@ namespace hb::shared::schema
 			options.schema_bindings = bindings;
 			options.schema = name;
 			options.validation = models::model_rules;
+			options.reorder_columns = reorder_columns;
 			if (policy == destructive_policy::allow_dev_only && !fresh)
 			{
 				options.allow_destructive = true;
@@ -287,6 +281,10 @@ namespace hb::shared::schema
 				options.backup_schema = backup_name(name);
 			}
 			const schemata::EnsureResult result = schemata::ensure_schema(native, model, options);
+			for (const std::string& notice : result.diff.notices)
+			{
+				log::warning("{}: {}", name, notice);
+			}
 			if (!result.backup_schema.empty())
 			{
 				const std::vector<const schemata::SchemaOperation*> destructive = result.diff.destructive();
@@ -308,9 +306,13 @@ namespace hb::shared::schema
 			else
 			{
 				log::info("{}: schema brought in line with the model - {} statement(s) applied", name, result.applied);
-				for (const schemata::SchemaOperation& operation : result.diff.operations)
+				// A fresh build's operations are every table of the model; only a heal's list says what changed.
+				if (!fresh)
 				{
-					log::info("{}:   {}", name, operation.description);
+					for (const schemata::SchemaOperation& operation : result.diff.operations)
+					{
+						log::info("{}:   {}", name, operation.description);
+					}
 				}
 			}
 
@@ -329,7 +331,6 @@ namespace hb::shared::schema
 					log::error("{}: cannot stamp the schema for the {} channel", name, channel);
 					return false;
 				}
-				log::info("{}: stamped for the {} channel", name, channel);
 			}
 
 			// 6. seeds and backfills.
@@ -407,7 +408,7 @@ namespace hb::shared::schema
 	} // namespace
 
 	bool ensure_owned(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_root,
-	                  destructive_policy policy)
+	                  destructive_policy policy, bool reorder_columns)
 	{
 		const std::string& name = shared.schema_name(kind);
 		schemata::DirectoryListing migrations;
@@ -417,7 +418,7 @@ namespace hb::shared::schema
 		}
 		try
 		{
-			return ensure_steps(shared, kind, name, migrations, policy);
+			return ensure_steps(shared, kind, name, migrations, policy, reorder_columns);
 		}
 		catch (const schemata::migration_history_error& failure)
 		{
@@ -428,6 +429,73 @@ namespace hb::shared::schema
 			// The model does not validate, the diff wanted something destructive, a statement failed, the
 			// connection went. Schemata's text names the operation or the file.
 			log::error("{}: schema refused: {}", name, failure.what());
+		}
+		return false;
+	}
+
+	bool apply_pending_data_migrations(hb::shared::db::connection& shared, schema_kind kind,
+	                                   const std::filesystem::path& assets_root, std::string& report)
+	{
+		report.clear();
+		const std::string& name = shared.schema_name(kind);
+		schemata::DirectoryListing migrations;
+		if (!collect_data_migrations(assets_root, kind, name, migrations))
+		{
+			report = "restart required: the data migrations cannot be read";
+			return false;
+		}
+		try
+		{
+			// Anything but "only data migrations pending" means a schema pass or a refusal is due: a restart's job.
+			const probe_result state = look(shared, kind, migrations);
+			if (state.state == readiness::ready)
+			{
+				report = "no data migration pending";
+				return true;
+			}
+			if (state.state != readiness::migrations_pending)
+			{
+				report = std::format("restart required: {}", describe(state));
+				return false;
+			}
+			schemata::driver::Connection& native = shared.native();
+			const std::vector<std::string> pending = schemata::pending_migrations(native, migrations.migrations, name);
+			for (const schemata::Migration& migration : migrations.migrations)
+			{
+				if (migration.phase == schemata::MigrationPhase::before_schema &&
+				    std::ranges::find(pending, migration.id) != pending.end())
+				{
+					report = std::format("restart required: {} runs before the schema pass", migration.id);
+					return false;
+				}
+			}
+
+			schemata::MigrateOptions options;
+			options.refuse_missing = true;
+			options.known_ids = migrations.superseded;
+			options.schema = name;
+			options.phase = schemata::MigrationPhase::after_schema;
+			options.applied_by = std::string(hb::shared::version_string(hb::shared::component::sql));
+			options.lock_timeout_seconds = migrate_lock_timeout_seconds;
+			const schemata::MigrateResult result = schemata::migrate(native, migrations.migrations, options);
+			for (const std::string& id : result.applied)
+			{
+				report += report.empty() ? id : std::format(", {}", id);
+			}
+			report = std::format("applied {} data migration(s): {}", result.applied.size(), report);
+			log::info("{}: {}", name, report);
+			return true;
+		}
+		catch (const schemata::migration_history_error& failure)
+		{
+			log_history_refusal(shared, name, failure, migrations);
+			report = std::format("restart required: data migration {} refused - {}", failure.id(),
+			                     refusal_name(failure.kind()));
+		}
+		catch (const std::exception& failure)
+		{
+			log::error("{}: data migration pass failed: {}", name, failure.what());
+			report = std::format("restart required: {}", failure.what());
 		}
 		return false;
 	}
@@ -518,7 +586,6 @@ namespace hb::shared::schema
 			return false;
 		}
 		secondary.attach(kind, model_for(kind));
-		log::info("{}: attached on the '{}' connection (checked, not ensured)", name, secondary.name());
 		return true;
 	}
 

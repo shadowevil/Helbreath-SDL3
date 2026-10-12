@@ -72,6 +72,7 @@ namespace hb::server
 			                     {{"cur_hp", static_cast<std::int64_t>(save_hp)},
 			                      {"cur_mp", static_cast<std::int64_t>(session.current_mp)},
 			                      {"cur_sp", static_cast<std::int64_t>(session.current_sp)},
+			                      {"critical_strikes", static_cast<std::int64_t>(session.critical_strikes)},
 			                      {"hunger", static_cast<std::int64_t>(session.hunger)},
 			                      {"level", static_cast<std::int64_t>(session.stats.level)},
 			                      {"experience", static_cast<std::int64_t>(session.experience)},
@@ -206,6 +207,13 @@ namespace hb::server
 			player.max_of(std::string(player_items_table), std::string(player_items_key));
 		const std::int64_t buyback_max =
 			gamedata.max_of(std::string(buyback_history_table), std::string(buyback_history_key));
+		const std::int64_t command_log_max =
+			player.max_of(std::string(chat_command_log_table), std::string(chat_command_log_key));
+		if (!m_command_log_ids.seed(command_log_max))
+		{
+			log::error("world: could not read the highest chat_command_log id - the world will not serve");
+			return false;
+		}
 		if (!m_item_guids.seed(item_max) || !m_buyback_ids.seed(buyback_max))
 		{
 			log::error("world: could not read the highest player_items guid / buyback_history id - the world cannot "

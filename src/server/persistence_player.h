@@ -22,6 +22,12 @@ namespace hb::server
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
 	inline constexpr std::string_view buyback_history_key = "id";
 	inline constexpr std::string_view ground_items_table = "ground_items";
+	// HB-0478: the role a world enter reads, and the chat command audit the world writes.
+	inline constexpr std::string_view accounts_table = "accounts";
+	inline constexpr std::string_view character_roles_table = "character_roles";
+	inline constexpr std::string_view chat_command_log_table = "chat_command_log";
+	inline constexpr std::string_view chat_command_log_key = "id"; // server-assigned (HB-0479), MAX + 1 at boot
+	inline constexpr std::string_view chat_command_log_items_table = "chat_command_log_items";
 
 	// Row ids the world numbers itself, from MAX + 1 at boot (C6 fallback, user decision Q5: one writer per
 	// table). Never reused within a run, so a replayed or refused unit cannot collide with a later one.

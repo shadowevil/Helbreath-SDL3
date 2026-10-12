@@ -14,6 +14,10 @@
 namespace hb::server
 {
 
+	// The ceiling on every non-player creature living on a map that has no map_creature_limits row (HB-0416): the
+	// user's "about 1k max" per map.
+	inline constexpr int default_map_creature_limit = 1000;
+
 	// A creature gameplay template (hb_world creatures). display_id is the entity_registry art handle
 	// (never the PK), so several templates may reuse one art; stats are rolled per spawned instance.
 	struct creature_template
@@ -55,6 +59,8 @@ namespace hb::server
 		int regen_time = 5000;
 		double regen_percent = 0.01;
 		int regen_tick = 1000;
+		// HB-0395: the chance (0-100) a fresh spawn of this type rolls for an entity modifier; 0 = never modified.
+		int modifier_chance_percent = 0;
 	};
 
 	// Where a creature spawns (hb_world creature_spawns): a home anchor, a spawn/roam rectangle, a
@@ -117,7 +123,17 @@ namespace hb::server
 		void self_test_define_random_spawn(random_spawn_rule rule);
 #endif
 
+		// A map's hard ceiling over every non-player creature on it (hb_world map_creature_limits, HB-0416): its row,
+		// or default_map_creature_limit when it has none.
+		[[nodiscard]] int creature_limit_of(std::int64_t map_id) const;
+#ifdef DEF_CLAUDE_TESTING
+		// Test seam: puts a ceiling in place of the map's own, or adds it.
+		void self_test_define_map_limit(std::int64_t map_id, int limit);
+#endif
+
 		[[nodiscard]] std::size_t template_count() const { return m_templates.size(); }
+		// Every template by id, in no order: the script filter steps walk it (HB-0395).
+		[[nodiscard]] const std::unordered_map<int, creature_template>& templates() const { return m_templates; }
 
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }
@@ -125,10 +141,13 @@ namespace hb::server
 	private:
 		// The map_random_spawn_rules and their members; a rule with no usable member is dropped (a fault).
 		void load_random_spawns(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
+		// The map_creature_limits rows; a row on an unknown map or below 1 is dropped (a fault).
+		void load_map_limits(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
 
 		std::unordered_map<int, creature_template> m_templates; // by creatures.id
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name
 		std::vector<random_spawn_rule> m_random_spawns;
+		std::unordered_map<std::int64_t, int> m_map_limits; // maps.id -> creature_limit; absent = the default
 		load_report m_report;
 	};
 

@@ -365,6 +365,25 @@ namespace hb::server
 			double damage_modifier_factor = hb::shared::game::damage_modifier_factor_normal;
 		};
 		std::vector<damage_modifier> damage_modifiers;
+
+		// A status that only DRAWS (an aura): no gate, no tick, no break, no stat, no group and no damage change.
+		// Polarity (`positive`) and the stack and reapply columns are display and bookkeeping, so they do not count.
+		[[nodiscard]] bool is_visual_only() const
+		{
+			const bool neutral_modifiers = std::ranges::all_of(
+				damage_modifiers, [](const damage_modifier& modifier)
+				{
+					return modifier.protection_pct == hb::shared::game::magic_protection_pct_none &&
+					       modifier.damage_modifier_factor == hb::shared::game::damage_modifier_factor_normal;
+				});
+			const bool gates_nothing = !blocks_move && !blocks_attack && !blocks_cast && !blocks_pickup &&
+			                           !jumbles_chat && !hides_from_enemies && !inverts_movement;
+			const bool breaks_nothing = !breaks_on_damage && !breaks_on_cast && !breaks_on_attack;
+			const bool changes_nothing = default_tick_ms == 0 && defense_bonus == 0 && damage_floor_hp == 0 &&
+			                             exclusive_group == 0 && !persists_through_death &&
+			                             speed_modifier_factor == hb::shared::game::speed_modifier_factor_normal;
+			return neutral_modifiers && gates_nothing && breaks_nothing && changes_nothing;
+		}
 	};
 
 	// Loads the spell and status catalogs from hb_world and answers lookups, read-only after load. Its boot
@@ -410,11 +429,23 @@ namespace hb::server
 		// Pure and public for self_test_outcome_validator.
 		[[nodiscard]] static std::string_view outcome_fault(const spell_outcome_def& outcome);
 
+		// The spell-level pairing (HB-0411): target_kind destination exactly when the set holds a teleport_to_aim
+		// outcome. The fault reason, or empty when sound; load() skips a faulted spell. Pure, public for the self-test.
+		[[nodiscard]] static std::string_view destination_pairing_fault(const spell_definition& spell);
+
 		// Would a `none` row still draw? A cosmetic spell (Celebrating Light's firework, spells.md 4.50 item 4)
 		// needs one that emits a beat, so never make `none` unconditionally illegal.
 		[[nodiscard]] static bool cosmetic_outcome_draws(beat_draw_mode mode) { return mode != beat_draw_mode::none; }
 
 #ifdef DEF_CLAUDE_TESTING
+		// Adds a synthetic spell to this in-memory catalog (HB-0411: the cast tests need a destination spell whatever
+		// the database holds); the rig's catalog is its own, so nothing persists.
+		void self_test_install(spell_definition spell)
+		{
+			m_by_name.emplace(spell.spell_name, spell.id);
+			m_spells.insert_or_assign(spell.id, std::move(spell));
+		}
+
 		// The validator's table over synthetic rows, pinning the conditional `none` rule by name.
 		[[nodiscard]] static bool self_test_outcome_validator();
 

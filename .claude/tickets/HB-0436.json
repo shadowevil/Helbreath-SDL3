@@ -1,0 +1,20 @@
+{
+  "id": "HB-0436",
+  "summary": "Pets on the server: summoned by an equipped pendant, on the owner's tile",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-09T19:25:02Z",
+  "updated": "2026-10-11T02:43:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0434"
+    ]
+  },
+  "body": "Server side of pets: an equippable summon that lives on the map as an entity.\n\n- Equipping a pendant (item effect = summon pet) spawns its pet; unequipping removes it. One pet per player.\n- Default position: the owner's tile. It follows the owner tile for tile.\n- Pets may occupy a tile another entity already holds: they never block and are never blocked (no occupancy claim, pathing ignores them).\n- Visible to everyone: broadcast like any map entity.\n- Despawn on unequip, owner logout, owner death, owner map change (respawn with the owner on arrival).\n- Pet actions the client can show: default (idle/stand/run), attack, dash_attack, cast, hit, dying. Which owner events drive which pet action: to be settled with the client ticket.\n- Tier aura/effect and power: PLACEHOLDER (see the items ticket).\n- Out of scope: looting / possession-casting on nearby items, until the drop system is in place.\n\n**Wire contract (agree with client BEFORE either side is written):** pets have their own id space (`data/pets_registry.json` pet_id 0-5), separate from `entity_registry` display ids. The spawn/state packets must say the entity is a pet, carry the pet_id, the owner, and the tier.\n\n2026-10-10: user confirmed in game (pets, tiers, rings, star sparkles, night flash, swaps, invisibility) - done.\n"
+}

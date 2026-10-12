@@ -1,0 +1,18 @@
+{
+  "id": "HB-0477",
+  "summary": "Hot-reload content cache on data change without server restart",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T13:28:28Z",
+  "updated": "2026-10-12T13:28:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-12: \"We also need to setup a way to reload the cache instead of having to restart the servers everytime for a data value change\". A data-only migration (e.g. a tint colour) currently needs a full server restart and a re-login. Goal: apply the new data and reload the content cache in the running servers, then push the changed cache rows to clients that are already connected.\n"
+}

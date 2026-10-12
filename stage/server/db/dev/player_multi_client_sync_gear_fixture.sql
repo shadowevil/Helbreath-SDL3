@@ -1,3 +1,5 @@
+-- 2026-10-11: item ids remapped to the Item Forge rebuild (world data 0040; old -> new in its header). Prose below
+-- that names old ids or items (wizard_hat, slime_jelly, trousers, long_bow) predates it; the VALUES rows are current.
 -- hb_player DEV FIXTURE - equipment for the eight SyncProbe characters. NOT A MIGRATION.
 -- DEV ONLY. Companion to player_multi_client_sync_fixture.sql, which mints the eight and assigns
 -- their factions (SyncProbe1..3 Aresden, 4..6 Elvine, 7..8 traveler); this arms them. RUN IT SECOND,
@@ -203,14 +205,14 @@ CREATE TEMPORARY TABLE sync_gear (
 	bag_item_id INTEGER NOT NULL   -- kit slot 4, in the bag
 );
 INSERT INTO sync_gear (character_name, account_name, worn_item_id, bag_item_id) VALUES
-	('SyncProbe1', 'syncacc01', 16,  2),  -- wears wizard_hat,    spare wooden_shield
-	('SyncProbe2', 'syncacc02', 15,  5),  -- wears cape,          spare longboots
-	('SyncProbe3', 'syncacc03',  5, 16),  -- wears longboots,     spare wizard_hat
-	('SyncProbe4', 'syncacc04',  2, 15),  -- wears wooden_shield, spare cape
-	('SyncProbe5', 'syncacc05', 16,  5),  -- wears wizard_hat,    spare longboots
-	('SyncProbe6', 'syncacc06', 15,  2),  -- wears cape,          spare wooden_shield
-	('SyncProbe7', 'syncacc07',  5, 15),  -- wears longboots,     spare cape
-	('SyncProbe8', 'syncacc08',  2, 16);  -- wears wooden_shield, spare wizard_hat
+	('SyncProbe1', 'syncacc01', 23,  8),  -- wears hero_cap,    spare wooden_shield
+	('SyncProbe2', 'syncacc02', 20, 37),  -- wears cape,          spare boots
+	('SyncProbe3', 'syncacc03', 37, 23),  -- wears boots,     spare hero_cap
+	('SyncProbe4', 'syncacc04',  8, 20),  -- wears wooden_shield, spare cape
+	('SyncProbe5', 'syncacc05', 23, 37),  -- wears hero_cap,    spare boots
+	('SyncProbe6', 'syncacc06', 20,  8),  -- wears cape,          spare wooden_shield
+	('SyncProbe7', 'syncacc07', 37, 20),  -- wears boots,     spare cape
+	('SyncProbe8', 'syncacc08',  8, 23);  -- wears wooden_shield, spare hero_cap
 
 -- 1. Fail loudly when any of the eight is missing from its own account: the CHECK's name is the
 --    error message, and nothing in hb_player has been written yet.
@@ -253,7 +255,7 @@ INSERT INTO sync_gear_target (character_id, account_id, worn_item_id, bag_item_i
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 1, 1, 1, 125, 93, 1, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
+	SELECT t.account_id, t.character_id, 2, 1, 1, 125, 93, 1, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -261,7 +263,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 6, 1, 1, 141, 93, 2, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
+	SELECT t.account_id, t.character_id, 39, 1, 1, 141, 93, 2, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -269,7 +271,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 7, 1, 1, 157, 93, 3, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
+	SELECT t.account_id, t.character_id, 38, 1, 1, 157, 93, 3, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 
@@ -298,7 +300,7 @@ INSERT INTO player_items
 INSERT INTO player_items
 	(account_id, character_id, item_id, quantity, location, pos_x, pos_y, pos_z,
 	 current_durability, obtained_when, last_updated)
-	SELECT t.account_id, t.character_id, 10, 20, 0, 125, 109, 6, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
+	SELECT t.account_id, t.character_id, 11, 20, 0, 125, 109, 6, NULL, UNIX_TIMESTAMP(), UNIX_TIMESTAMP()
 	FROM sync_gear_target t
 	ORDER BY t.character_id;
 

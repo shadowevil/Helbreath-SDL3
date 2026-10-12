@@ -192,3 +192,57 @@ Related: `.claude/design/plans/spell_rendering.md` (what the renderer must be TO
 contract), `.claude/design/plans/spells.md` sect. 3 (the settled vocabulary: **effect** = visual,
 **outcome** = what a cast does, **status** = a timed state on an entity; this pointer used to name a
 `spell_decisions.md` that is not in the repo).
+
+### 6x. `puff_trail` - a status's visual aura (HB-0409, 2026-10-08)
+
+An effect record with a `puff_trail` block is drawn as a trail of puffs for any entity carrying a status whose
+`status_effects.display_id` names the record. That entity can be a creature, another player or the local player. A
+new aura is therefore an `effects.json` record plus a status row, with no code (user, 2026-10-08: "we might have a
+lot of those"). Each puff stays at the world position where it spawned, plays the record's frame window over its life and
+fades out. The emitter stops when its host loses the status, leaves view or dies.
+
+| key | value |
+|---|---|
+| `size` | `"host"` (default: the host's silhouette bounds) or `"art"` (the art's native size) |
+| `size_scale` | a multiplier, 0..8 |
+| `spawn_ms` | `[min, max]` jittered gap between puffs, or one number for a fixed gap; the first puff starts at a random share of one gap |
+| `fade_in_ms`, `hold_ms`, `fade_out_ms` | the life of one puff |
+| `alpha` | the peak alpha, 0..255 |
+| `tint` | optional `[r,g,b]`, overriding the record's tint |
+| `layer` | `"air"` (default: depth-sorted with bodies by its tile), `"ground"` (a decal under them) or `"over"` (drawn after the sorted world, so it overlaps every body, its host included) |
+| `anchor` | `"centre"` (default) or `"feet"`: the puff's bottom edge sits at the host's foot point and it grows upward |
+| `anchor_to` | `"position"` (default: the host's interpolated world position at spawn, so a walking host lays a trail) or `"tile"` (the tile centre) |
+| `rise_px` / `rise_host_share` | upward drift over the puff's life, in px (0..512) and/or as a share of the host height (0..2); added together |
+| `scale_start` / `scale_end` | size multipliers at birth and end of life (0..8, default 1 / 1); rise and growth ease out `1-(1-t)^2` |
+
+Scaling is nearest-neighbour. Live puffs are capped at 512 and cleared on a map change. `poison_puffs` (in
+effects.hba) uses `poison_cloud_small`, anchor feet, scale 0.4 to 1.2, rise a quarter of the host height, a spawn gap of
+350-550 ms, 900/700/1400 ms for fade in, hold and fade out (3 s), layer over, alpha 130 and tint [90,170,70]. The
+blend is the record's own `blend` key; poison_puffs is `"add"` (HB-0454), so the tint and alpha are kept low to read
+as a cloud rather than a glare.
+
+### 6y. `flash` - a sheetless overexposed burst (HB-0438, 2026-10-10)
+
+An optional `flash` block on any effect record: a burst drawn with no sheet that rises linearly to full, then fades
+linearly to nothing. A flash-only record may omit `sheet`. It is read by whatever names the effect; today that is the
+pet summon (`pet_summon_flash`). Every key is optional and takes its default when missing; negatives clamp to 0, and
+the parser warns (naming the effect) when `rise_ms` and `fade_ms` are both 0.
+
+| key | default | meaning |
+|---|---|---|
+| `rise_ms` / `fade_ms` | 250 / 1350 | time from nothing to full / full back to nothing |
+| `core.tint` | [255,252,240] | colour of the burst over the subject (hides it at the peak), drawn after the darkness pass so it blazes at night |
+| `core.radius` / `core.growth` | 20 px / 15 px/s | starting radius and how fast it widens |
+| `core.passes` | 2 | additive passes, 0..4; 2+ takes the centre past white |
+| `bloom.tint` | subject | area bloom over the lit scene (over-expose pass); omitted or `"subject"` = the subject's own colour (a pet's `pets_registry.json` `color`), else [r,g,b]; [255,240,214] when the subject has none |
+| `bloom.night` / `bloom.day_cap` | 0.45 / 0.18 | bloom peak alpha share at full night / full day; dusk blends |
+| `bloom.radius` | 72 px | wide-axis radius, foreshortened like a ground pool |
+| `light` | on | light-layer emitter; `false` turns it off |
+| `light.tint` / `light.radius` | subject / 112 px | colour (as `bloom.tint`) and wide-axis radius (foreshortened), anchored at the subject's ground point |
+| `light.intensity` / `light.height` | 1.0 / 24 px | strength at full (scaled by the flash level) and source height |
+
+The pet adds 5 px of core growth per tier in code. A sheetless record also lists in the spell-book effect list, where
+its preview draws nothing.
+
+`pet_sparkle` (effects.hba): blend add, 7 frames, 91x13 sheet, pivots centred; the client plays one twinkle over each
+pet spark's life, so `frame_ms` is unused. Hand-baked (the script is gone); the PNG in the archive is the source.

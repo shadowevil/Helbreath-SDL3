@@ -51,12 +51,19 @@ namespace hb::server
 		int action_tick_ms = 300;
 		// HB-0390 (user, 2026-10-07): a fresh spawn simulates this long even unseen, then sleeps out of range.
 		double spawn_active_seconds = 60.0;
-		// HB-0390: after boot every map respawns this long, player or not; then only a map with a player does.
-		double boot_spawn_window_seconds = 60.0;
+		// HB-0390 (user, 2026-10-08): after boot every map respawns this long (3 minutes), player or not;
+		// then only a map with a player does.
+		double boot_spawn_window_seconds = 180.0;
 		double damage_factor = 1.0;        // on every creature's rolled damage, at the swing
 		double health_factor = 1.0;        // on a creature's rolled max HP, when it spawns
 		double respawn_rate_factor = 1.0;  // 2.0 respawns twice as fast: divides a countdown when it starts
 		bool regen_enabled = true;         // the master switch of creature regeneration
+		// HB-0395 (user, 2026-10-07): each creature rolls its mana regen interval in this range once, at spawn, and
+		// each regen restores a roll of this percent range of its max MP, capped.
+		double mana_regen_min_seconds = 5.0;
+		double mana_regen_max_seconds = 10.0;
+		int mana_regen_min_percent = 1;
+		int mana_regen_max_percent = 5;
 
 		[[nodiscard]] bool operator==(const creature_tuning&) const = default;
 	};
@@ -70,6 +77,15 @@ namespace hb::server
 		[[nodiscard]] bool operator==(const player_tuning&) const = default;
 	};
 
+	// worldserver.json "summons" (HB-0412): the lifetime of every conjured creature.
+	struct summon_tuning
+	{
+		// Minutes a summon lasts from the moment it is conjured (user, 2026-10-08: "a time limit of 10m per summon").
+		int lifetime_minutes = 10;
+
+		[[nodiscard]] bool operator==(const summon_tuning&) const = default;
+	};
+
 	// worldserver.json "chat": the per-player token bucket.
 	struct chat_tuning
 	{
@@ -77,6 +93,18 @@ namespace hb::server
 		int rate_burst = 3;               // lines a player may send at once
 
 		[[nodiscard]] bool operator==(const chat_tuning&) const = default;
+	};
+
+	// worldserver.json "scripts" (HB-0395): the script framework's own dials.
+	struct script_tuning
+	{
+		// How often every script's state is written to scripts/metadata (plan creature_scripting sect. 5a).
+		double state_save_seconds = 60.0;
+		// The chance (0-100) any spawn that can take a modifier rolls for one; the rest spawn plain. User, 2026-10-07:
+		// "50% normal". It replaces the per-type creatures.modifier_chance_percent, which nothing reads now.
+		int modifier_chance_percent = 50;
+
+		[[nodiscard]] bool operator==(const script_tuning&) const = default;
 	};
 
 	// Everything worldserver.json tunes that a reload can swap, as the world runtime reads it.
@@ -90,6 +118,8 @@ namespace hb::server
 		creature_tuning creatures;
 		player_tuning players;
 		chat_tuning chat;
+		script_tuning scripts;
+		summon_tuning summons;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
 		std::size_t max_players = 500;
 	};

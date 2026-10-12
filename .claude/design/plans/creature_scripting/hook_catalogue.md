@@ -1,164 +1,164 @@
 # Hook catalogue (HB-0395)
 
-**Decided 2026-10-07:** every MUST and SHOULD hook below is installed and working in phase 1, item and map
-hooks included, with the groundwork they need; COULD hooks wait until asked for.
-
-Drafted 2026-10-07 from a read of the server code (line numbers as of that date, paths under `src/server/`).
+**Built (phase 1 and HB-0405, 2026-10-07):** every MUST and SHOULD hook is installed and fires, under the names
+below; COULD hooks wait until asked for. The definitions are `src/server/scripts/*_hooks.h` (one header per family) and
+the ids `src/server/scripts/hook_id.h`.
 The user's rule: "All hooks should be put in place first before any script takes hold. So we need to clearly identify
 what hooks we want." Tiers: **MUST** (needed by the planned caster, Explosive and Abaddon scripts), **SHOULD**,
-**COULD**. Every `creature_` hook also carries `const hook_context& context`. "1999" = `working/reference/original/
-HGServer/Game.cpp` line.
+**COULD**. Every hook also carries `const hook_context& context`.
 
-## Findings that shape phase 1
+**Hooks are named plainly and do one thing** (user rule, 2026-10-07): "The hooks and general usability of the hooks
+need to be very plainly put" / "It's descriptive enough to tell a story without the user having to maybe guess what it
+means" / "A hook should do one specific thing, and should either pass a struct or plainly named reference/const values
+as variables." A hook's name says the moment it fires, and the creature family reads as a story in order (target
+acquired, attack ready, attack, attack landed, took damage...). One hook covers one moment. Its fields are named for
+what they hold. The naming audit and rename is HB-0405.
+The user's grammar (2026-10-07): hooks are actions, not choices ("the creature never really chose anything, it
+was more of an action"), in three states: "Before it happens, while it's happening, after it happens" -
+`creature_before_<action>` (change or cancel the plan), `creature_on_<action>` (change its numbers; user: "`on_` is
+the most widely used version"), `creature_after_<action>` (react; it carries the outcome). Only the states an action really has exist.
 
-1. **No creature casts today and creatures have no mana tick**, so `creature_spell_cost`, `creature_mana_regen` and
-   `creature_cast_refused` have nothing to fire from until phase 2. Either declare them in phase 1 and wire them in
-   phase 2, or build the mana tick in phase 1 (a behaviour change).
-2. **`take_target` resets the leash anchor and give-up clock** (`world_runtime_creature_ai.cpp:46-60`). A script that
-   re-targets mid-chase through it would re-anchor the leash each time; re-targeting needs a switch that keeps the
-   anchor.
-3. **Most damage numbers are sent before the health funnel runs** (spells `world_runtime_spell_outcomes.cpp:462`,
-   arrows `world_runtime_combat.cpp:879`, status ticks `world_runtime_statuses.cpp:954`); only melee stamps inside it
-   (:358). For `creature_damage_incoming` to change damage, the funnel must return what it applied and those callers
-   show that.
-4. **`creature_spawned` fires in `add_npc`** (`world_runtime_spawns.cpp:879`), not at the first awake decision: every
-   spawn path goes through it (boot resume :287, boot fresh :189, respawn :490, random :648, summon
-   `world_runtime_summons.cpp:367`), and it is before the first appear packet, so a subtitle set there is in it.
+## The rules every hook follows (HB-0405, built 2026-10-07)
 
-## 1. Creature lifecycle
+- **Names.** `<family>_<before|on|after>_<action>`, plus a few past-tense outcomes (`creature_cast_refused`,
+  `creature_attack_dodged`). `before_` may change or cancel the plan, `on_` changes the numbers while it happens,
+  `after_` reacts and carries the outcome. Pure events use `after_` too (`creature_after_spawn`). The struct is
+  `hook_<name>` (`scripts::hook_creature_on_hit`), its id `hook_id::<name>`, and a handler is named
+  `handle_<name without the family>` (`handle_on_hit`).
+- **Flow.** A handler returns `hook_flow::continue_chain` or `hook_flow::end_chain`. `end_chain` only skips the scripts
+  after it in this firing; it never changes what the game does. Every game effect is a named field (`cancel`,
+  `apply_effect`, `use_up`, `retaliate`, the edited number), read after the chain as it stands.
+- **Each hook has its own id.** No two hooks share an id or a struct, so a script subscribed to one never hears
+  another.
+- **Order.** A creature: entity script, then behavior scripts, then the modifiers. A player: the world script, the map
+  of the player's map, then each worn item. An item: that instance's scripts. A map: the world script, then the map's.
+- **Firing.** The game fires through one `fire_hook<T>(subject, ...)` per family; `has_listener<T>(subject)` says
+  whether anything would hear it, so a hook whose inputs cost something to build is skipped cheaply.
+- **Refused answers.** A value the game cannot honour (a target that is not prey, a reach past the creature's sight) is
+  clamped or dropped and counted per hook (`script_host::refused_answers`), never logged per tick.
+- **Stacking.** Every edited number carries its read-only base beside it (`base_damage`, `base_experience`, ...), so a
+  multiplier applies to the base and stacking stays predictable.
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `creature_spawning` (modifiers only) | end of `roll_creature` spawns.cpp:438, before the row is saved; registry-wide loop, not per creature (plan 2c) | `chosen&`, `subtitle&` | winner stops the chain | MUST |
-| `creature_spawned` | `add_npc` spawns.cpp:879 (inputs: spawn kind resumed/fresh/respawn/random/summon) | - | - | MUST |
-| `creature_woke` | `start_awake` creature_ai.cpp:386 (callers pass the cause) | - | - | SHOULD |
-| `creature_despawned` | `remove_npc` spawns.cpp:893 (reason: corpse reaped / summon expired); saves state, tears down instances | - | - | SHOULD |
-| `creature_template_reloaded` | `refresh_creature` content.cpp:417 | - | - | SHOULD |
-| `creature_sleeping` | `sleep_settled_creatures` creature_ai.cpp:439 | - | stay awake | COULD (duplicates `boss_mode`) |
-| `creature_changed_map` | `move_summon_to_owner` summons.cpp:417 | - | - | COULD |
+## Declared attacks (HB-0405, reworked HB-0413 2026-10-08)
 
-## 2. Creature decisions
+A creature's attacks are data, not a hook answer. An entity or behavior script may declare them:
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `creature_choose_target` | **new single point** after creature_ai.cpp:590 (today a chasing creature has no re-target point) | `target_id&` | skip nearest-first | MUST |
-| `creature_choose_action` (replaces choose_cast + choose_attack) | attack gate `tick_npcs` creature_ai.cpp:1008-1039; needs one point first (reach test written per victim kind, capped at melee reach) | `spell_id&` (0 = melee), `target_id&` | no action this beat | MUST |
-| `creature_decide` | `decide_npc` :453, after chase-drop and leash, before acquisition | - | skip acquisition and replan | SHOULD |
-| `creature_target_lost` | `decide_npc` :557-579 (reason, old target, leash pulled) | - | - | SHOULD |
-| `creature_target_taken` | `take_target` :46 (acquired / retaliated / summon engaged) | - | - | COULD |
-| `creature_engage_range` | `decide_npc` :627-636 | `hold_range_tiles&` | - | COULD |
-| `creature_step` | `tick_npcs` :1061-1100 (**hot**) | - | rest this beat | COULD |
-| `creature_wander_goal` | `plan_wander_path` :753 | `goal&` | stay | COULD |
-| `creature_return_to_post` | `return_to_post` :820 | - | - | COULD |
-| `creature_swing_cadence` | `begin_creature_swing` combat.cpp:960 | `rest_seconds&` | - | COULD |
+```cpp
+scripts::attack_list attacks() const; // up to attack_list::capacity (6) attack_option entries
+```
 
-## 3. Creature combat
+An `attack_option` is `{kind (swing | spell), spell_id, reach {min_tiles, max_tiles}, critical, critical_bonus,
+cast_with_swing, cooldown_ms, chance_percent, aim (at_target | exactly | up_to), aim_past_tiles}`. The active entity
+script's declaration wins, else the first active behavior script's; modifiers never declare. With none, the creature has
+one swing out to its template's attack reach. Reaches are soft limits the script chooses: the framework keeps a swing's
+band to 1..`spell_view_range_tiles` (13) and a spell's band to that spell's `cast_range_tiles`, the rule a player's cast
+uses. A creature's `sight_range` governs only acquiring a target (the nearest-prey search); once it has a target, sight
+limits nothing (user, 2026-10-08: "Aggro range is specifically for looking for enemies"). The framework then:
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `creature_hit` | `apply_health_delta(npc&)` combat.cpp:324-348, after HP lands | `retaliate&` | - | MUST |
-| `creature_death` | `kill_creature` combat.cpp:1074, before `mark_dead` | `death_spell_id&` | - | MUST |
-| `creature_damage_incoming` | same funnel :290, after evade, before HP lands (needs finding 3) | `delta&` | - | SHOULD |
-| `creature_damage_outgoing` | **new single point** shared by `creature_attack` :1007 and `creature_attack_creature` :1029 | `damage&` | no blow | SHOULD (MUST if enrage changes damage) |
-| `creature_kill_credited` | combat.cpp:364-374, before `grant_experience` | `experience&` | no award | SHOULD |
-| `creature_healed` | same funnel, restorative branch | - | - | COULD |
-| `creature_evaded` | `strike_evaded` creature_ai.cpp:155 when it returns true | - | - | COULD |
-| `creature_status_applied` | spell_outcomes.cpp:586, fields.cpp:829 | - | - | COULD |
-| `creature_status_ended` | 5 sites today; needs one funnel first | - | - | COULD |
-| `creature_killed_victim` | player and creature funnels when the source is a creature | - | - | COULD |
+- **picks** by the cast-first rule among the attacks it can use now (a swing always; a spell when
+  `script_world::can_cast` says so - mana and cooldown) whose band holds the gap. One roll over 0..99 walks the usable
+  spells in order, each taking `chance_percent` of all attacks (default 100). A roll past them picks one of the swings
+  holding the gap, evenly. If a spell held the gap but the roll missed and no swing holds it, the creature spends the
+  beat and **closes in**: its chase targets its farthest swing reach until an attack is picked;
+- **chases** until it stands at the farthest reach among the attacks it can use now (swings only while closing in), and
+  never drops its target for being past its sight - only past the leash, which is at least that reach;
+- **asks** `creature_before_attack`, handing it the pick to edit or cancel;
+- **acts**: a swing (`critical` lands as attack_type 2, adding the flat critical bonus only when `critical_bonus` is
+  true), a plain cast, or a cast carried by a swing (`cast_with_swing`: the swing's motion with no blow, then the spell).
+  A spell's aim is the target's tile, or `aim_past_tiles` past it on the line caster -> target (`exactly`) or a random
+  0..N past (`up_to`), kept to the map and the cast range. `cooldown_ms` is the framework-held cast cooldown per creature
+  and spell.
 
-## 4. Creature resources
+Entity scripts compose the physical-attack and spellcasting modules (`scripts/entity/attack_modules/`,
+`combat_script.h`); the physical module's `critical_adds_bonus_damage` flag defaults to false.
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `creature_mana_regen` | **new**, the per-creature 5-10 s timer beside creature_ai.cpp:1135 | `amount&` | skip | MUST (finding 1) |
-| `creature_spell_cost` | **new**, in `resolve_creature_cast` (phase 2 split of spell_targeting.cpp:417) | `mana_cost&` | - | MUST (finding 1) |
-| `creature_hp_regen` | `step_creature_regen` spawns.cpp:416, at the heal line only | `amount&` | skip this tick | SHOULD |
-| `creature_cast_refused` | **new**, where a `choose_action` result is refused | - | - | SHOULD (finding 1) |
-| `creature_cast_begin` / `_resolved` | **new**, in `resolve_creature_cast` | - | begin: abort | COULD |
-| `creature_pool_changed` | `apply_pool_delta(npc&)` combat.cpp:417 | - | - | COULD |
+## 1. Creature (21). Heard by the creature's own scripts.
 
-## 5. Item (`item_script`, per item instance)
+| Hook | Fires | A script may change |
+|---|---|---|
+| `creature_after_spawn` | `add_npc`, before the first appear packet; `cause` (`spawn_cause`) | - (a subtitle set here is in the appear) |
+| `creature_after_wake` | `start_awake`; `cause` (`wake_cause`) | - |
+| `creature_after_reload` | its template was hot-reloaded | - |
+| `creature_before_despawn` | `remove_npc`; `reason` | - (its state is saved after) |
+| `creature_before_engage` | each decision, before the nearest-first search; `current_target_id` | `target_id` (must be prey; replaces the search), `cancel` (no search this decision) |
+| `creature_after_engage` | a target was taken; `target_id`, `cause` (`engage_cause`) | - |
+| `creature_before_chase` | the replan; `target_id`, `distance_tiles` | `stop_at_tiles` (clamped to 1..sight), `cancel` (no chase step this decision) |
+| `creature_after_disengage` | a target was dropped; `reason`, `target_id`, `heading_home` | - |
+| `creature_before_attack` | the attack gate, after the pick; `target_id`, `distance_tiles` | `attack` (the picked `attack_option`), `cancel` |
+| `creature_on_cast` | the cast is charged; `spell_id`, `base_mana_cost` | `mana_cost` (not below 0) |
+| `creature_after_cast` | the cast went out; `spell_id`, `aim_tile` | - |
+| `creature_cast_refused` | a picked cast could not go; `spell_id`, `reason` (`cast_refusal`) | - |
+| `creature_on_attack` | its damage, any delivery (swing, arrow, spell, status tick, field), after the victim's armour; `victim`, `victim_id`, `delivery`, `critical`, `base_damage` | `damage` |
+| `creature_after_attack` | its damage landed; `victim`, `victim_id`, `delivery`, `damage`, `killed` | - |
+| `creature_attack_dodged` | its swing was evaded; `victim_id` | - |
+| `creature_on_hit` | damage reaching it, after the attacker's buff; `attacker_id`, `delivery`, `hp_before`, `base_damage` | `damage` |
+| `creature_after_hit` | the damage landed (the killing blow too); `attacker_id`, `delivery`, `damage`, `hp_left`, `killed` | - |
+| `creature_before_retaliate` | it was struck, lives, and may turn on the attacker; `attacker_id` | `retaliate` |
+| `creature_before_death` | `kill_creature`, before `mark_dead`; `killer_id` | `death_spell_id`, `death_spell_hits` (`enemies_only` / `everyone`) |
+| `creature_on_death` | the kill credit, before the award; `killer_id`, `base_experience` | `experience` (0 = no award) |
+| `creature_on_regen` | a creature regen tick at the gain; `pool` (hp / mp), `base_amount` | `amount` (0 = no gain) |
 
-Precondition: items have no per-instance lifecycle yet (created / loaded / destroyed points at login load, `grant_item`
-inventory.cpp:566, `erase_inventory_item` :30, drop, sell).
+## 2. Item (5). Heard by that item instance's scripts.
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `item_use` | `handle_use_item` inventory.cpp:217, before `apply_item_effect` | `consume&`, `cooldown_ms&` | skip default effect | SHOULD |
-| `item_equipping` | `handle_equip` :154 | - | refuse | SHOULD |
-| `item_unequipped` | 4 sites today; needs one funnel first | - | - | SHOULD |
-| `item_durability_loss` | `wear_item` inventory.cpp:689 (already one funnel) | `amount&` | no wear | SHOULD |
-| `item_broken` | `wear_item` :705 | - | - | SHOULD |
-| `item_equipped` | `handle_equip` :185 | - | - | COULD |
-| `item_on_cast` | `worn_cast_gear_of` casting.cpp:116, at resolve only | `mana_save_pct&`, `magic_damage_factor&` | - | COULD |
-| `item_on_hit` / `item_on_struck` | combat.cpp:668 / armour wear calls (**hot**) | `damage&` | - | COULD |
-| `item_dropped` / `item_picked_up` / `item_repaired` | ground_items.cpp:338 / :423 / shops.cpp:591 | `cost&` (repair) | refuse | COULD |
+| Hook | Fires | A script may change |
+|---|---|---|
+| `item_before_equip` | `handle_equip`; `player_id`, `item_guid`, `item_type_id` | `cancel` (refuse the equip) |
+| `item_before_use` | `handle_use_item`, before the effect | `apply_effect`, `use_up`, `cooldown_ms` |
+| `item_on_lose_durability` | `wear_item`; `base_wear` | `wear` (0 = no wear) |
+| `item_after_break` | its durability reached 0 (it is unequipped as broken next) | - |
+| `item_after_unequip` | the one unequip funnel; `reason` (`unequip_reason`) | - |
 
-## 6. Map (`map_script`)
+## 3. Map (2). Heard by the world script, then the map's.
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `map_player_entered` | `perform_warp` movement.cpp:307, `handle_world_enter` sessions.cpp:148 | - | - | SHOULD |
-| `map_player_left` | `perform_warp` :304, disconnect sessions.cpp:446 | - | - | SHOULD |
-| `map_player_entering` | `teleport_allowed` movement.cpp:241 (teleport tiles only today) | - | refuse warp | COULD |
-| `map_spawn_due` | `respawn_spawn` spawns.cpp:706, `respawn_random` :575 | `creature_id&` | skip respawn | COULD |
-| `map_weather_changed` | world_runtime.cpp:570 | - | - | COULD |
-| `map_tick` | **new**, 1 s per occupied map | - | - | COULD |
-| `map_creature_*`, `map_player_moved` | duplicates of creature hooks / every move packet | - | - | drop |
+| Hook | Fires | A script may change |
+|---|---|---|
+| `map_after_player_enter` | login and warp; `reason` (`map_change_reason`) | - |
+| `map_after_player_leave` | warp, logout and shutdown; `reason` | - |
 
-## 7. Global (`global_event_script`)
+## 4. World (3). Heard by the world script.
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `global_boot_done` | world_runtime.cpp:491-495, before the main loop | - | - | SHOULD |
-| `global_shutdown` | world_runtime.cpp:651, before `save_world` | - | - | SHOULD |
-| `global_tick` | **new**, 1 Hz beside the respawn check world_runtime.cpp:527-531 | - | - | SHOULD |
-| `global_day_phase_changed` | **new**: `sky_service::update` needs a boundary output | - | - | COULD |
-| `global_config_reloaded` / `global_content_reloaded` | `apply_config` world_runtime.cpp:190 / `on_content_reloaded` content.cpp:103 | - | - | COULD |
+| Hook | Fires | A script may change |
+|---|---|---|
+| `world_after_boot` | before the main loop | - |
+| `world_every_second` | once a second; `unix_seconds` | - |
+| `world_before_shutdown` | before `save_world` (script state is saved after) | - |
 
-## 8. Player (`player_`, approved 2026-10-07: every MUST and SHOULD; damage buffs after armour)
+## 5. Player (8). Heard by the world script, the player's map, then each worn item.
 
-Players carry no script of their own, so a `player_` hook fires into the **global** table, then the **map** table of
-the player's map, then the **item** tables of the player's equipped items (one null check each when nothing
-subscribed). Stacking buffs multiply, so each hook carries a read-only base value beside the changeable one.
+| Hook | Fires | A script may change |
+|---|---|---|
+| `player_on_attack` | the player's damage, any delivery, after the victim's armour; `victim`, `victim_id`, `delivery`, `base_damage` | `damage` |
+| `player_on_hit` | damage reaching the player, after the attacker's buff and the arrival grace; `attacker_id`, `delivery`, `hp_before`, `base_damage` | `damage` |
+| `player_after_kill` | after the kill's experience is granted; `killed_creature_id`, `killed_creature_type_id` | - |
+| `player_before_death` | before `kill_player` (every player death) | - |
+| `player_on_gain_experience` | `grant_experience`; `source`, `base_experience` | `experience` (0 = nothing granted) |
+| `player_on_gain_gold` | sell and gold pickup; `source`, `base_gold` | `gold` (0 = refused; a raise past the purse is refused) |
+| `player_on_cast` | once at the arm; `spell_id`, `base_mana_cost` | `mana_cost` (stored on the pending cast) |
+| `player_on_regen` | `regen_pool`, at the gain; `pool`, `base_amount` | `amount` (0 = no gain) |
 
-| Hook | Fire point | Ref fields | stop | Tier |
-|---|---|---|---|---|
-| `player_experience_gaining` | `grant_experience` leveling.cpp:58, before `advance_experience` (needs a source input) | `std::uint64_t& amount` | grant nothing | MUST (double experience) |
-| `player_damage_dealing` | both health funnels, combat.cpp:206 and :290, after armour, before HP lands (needs the funnel to return applied damage and a delivery kind) | `int& amount` | - | MUST (damage buff - user ruling 2026-10-07: "After armor") |
-| `player_gold_gaining` | one new helper for sell (shops.cpp:496 -> `grant_gold` :799) and gold pickup (ground_items.cpp:483) | `std::int64_t& amount` | refuse | SHOULD |
-| `player_damage_taking` | `apply_health_delta(client_session&)` combat.cpp:206, after arrival grace, before HP lands | `int& amount` | - | SHOULD |
-| `player_killed_creature` | the kill point combat.cpp:364-375 - one event heard by the creature's table and the global table (merges `creature_kill_credited`) | - | - | SHOULD |
-| `player_died` | combat.cpp:278-285, before `kill_player` (every player death passes here) | - | - | SHOULD |
-| `player_spell_cost` | **one point first**: the cost is worked out at arm (casting.cpp:276) and again at charge (spell_targeting.cpp:488-489); compute it once at arm, store it on the pending cast, fire once | `int& mana_cost` | - | SHOULD |
-| `player_regen` | `regen_pool` leveling.cpp:332-334, at the gain (needs player and pool inputs) | `int& amount` | no gain | SHOULD |
-| `player_loot_rolling` | the kill point - there is no loot system yet (combat.cpp:368) | `double& chance_scale`, `int& extra_rolls` | no drops | **installed with the loot system, not in phase 1** (user, 2026-10-07) |
-| `player_damage_output_scale` | the caster damage scale (before armour) | `double& factor` | - | dropped: buffs apply after armour |
-| `player_revived` | `revive_player` death.cpp:130 and `revive_player_in_place` :286 (no shared tail yet) | `int& hp` | - | COULD |
+The damage order for one blow: the attacker's `*_on_attack`, then the victim's `*_on_hit`, then the HP lands, then
+`creature_after_attack` / `creature_after_hit` / `creature_before_retaliate`.
 
-- **Login and logout** ride on `map_player_entered` / `map_player_left` with a reason field (login, logout, warp), and
-  those two are also delivered to the global table, so no separate `player_` login hooks.
-- **Dropped**: `player_killed_player` (it is `player_died` with a killer field).
-- **Merges**: `player_damage_taking` and `creature_damage_incoming` share one funnel and one struct with a victim kind
-  (order: the attacker's buff, then the victim's reduction); `player_regen` and the creature regen hooks can share one
-  struct; `player_spell_cost` runs after the item mana save (`item_on_cast`).
-- **Gaps**: the killer's session is often missing (status ticks, splash, fields whose caster logged out), so kill and
-  damage hooks look the player up by source id, and a logged-out caster's field gets no buff. Fields and status ticks
-  snapshot the caster's stats when placed, but they still pass the health funnel, so an after-armour buff reaches
-  them too (when the caster is online).
-- A timed event (double experience) needs only `global_tick` to start and end it, `global_boot_done` /
-  `global_shutdown` to save it, and one compare-and-multiply in the hook - nothing per tick.
+## Not built (COULD, waiting until asked for)
 
-## Places with no single fire point yet
+Creature: sleeping, changed map, step, wander goal, return to post, swing cadence, healed, status applied / ended,
+pool changed, cast begin / resolved. Item: equipped, on cast, on hit / struck, dropped / picked up / repaired. Map:
+player entering (refuse a warp), spawn due, weather changed, map tick. World: day phase changed, config / content
+reloaded. Player: revived. With the loot system, not before: `player_on_roll_loot`. Retired by HB-0405:
+`creature_decide` (it changed nothing a script could see), a target redirect at the attack gate, and the shared
+damage and regen ids.
 
-Damage built twice (`creature_attack`, `creature_attack_creature`); the attack-gate reach test per victim kind;
-re-targeting while chasing (and finding 2); delivery kind missing from the health funnel (finding 3); status removal
-(5 sites) and apply (2 sites); item unequip (4 sites) and the item instance lifecycle; player mana cost worked out
-twice (casting.cpp:276, spell_targeting.cpp:488-489).
+## Gaps the hooks inherit
+
+- The killer's session is often missing (status ticks, splash, fields whose caster logged out): kill and damage hooks
+  look the player up by source id, and a logged-out caster's field gets no buff. Fields and status ticks snapshot the
+  caster's stats when placed but still pass the health funnel, so an after-armour buff reaches them while the caster
+  is online.
+- A timed event (double experience) needs only `world_every_second` to start and end it, `world_after_boot` /
+  `world_before_shutdown` to save it, and one compare-and-multiply in `player_on_gain_experience`.
 
 ## Keeping hot paths cheap
 
 No hook table = one null check; a per-instance bitmask of subscribed hooks = one bit test; hook structs on the stack
-with no strings; regen hooks only at the heal line; map and global ticks at 1 Hz; a player `has_scripted_gear` bit so
-per-swing item hooks skip the inventory walk.
+with no strings; regen hooks only at the gain; the world hook at 1 Hz; `has_listener<T>` before building a costly
+input.

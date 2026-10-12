@@ -80,6 +80,7 @@ namespace hb::client
 		[[nodiscard]] bool depth_lit_available() const override;
 		[[nodiscard]] bool begin_depth_lit(float light_row, float row_softness) override;
 		void end_depth_lit() override;
+		void prewarm_depth_lit() override;
 		[[nodiscard]] bool walk_behind_available() const override;
 		[[nodiscard]] bool begin_occluder_stamp() override;
 		void end_occluder_stamp() override;
@@ -104,8 +105,9 @@ namespace hb::client
 #endif
 
 		// textures and draws
-		[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels,
-		                                                      int width, int height, bool smooth = false) override;
+		[[nodiscard]] std::unique_ptr<texture> create_texture(const std::uint8_t* rgba_pixels, int width, int height,
+		                                                      bool smooth = false,
+		                                                      ui_smoothing smoothing = ui_smoothing::never) override;
 		void draw(const texture& source_texture, const rect& source, int dest_x, int dest_y) override;
 		void draw_scaled(const texture& source_texture, const rect& source, const rect& dest) override;
 		void draw_rotated(const texture& source_texture, const rect& source, const rect& dest,
@@ -133,6 +135,7 @@ namespace hb::client
 		void draw_at_pixels(const texture& source_texture, const rect& source, const rect& pixels,
 		                    const color& tint, pixel_blend blend, double angle_degrees) override;
 		[[nodiscard]] std::uint64_t frame_serial() const override { return m_frame_serial; }
+		[[nodiscard]] bool ui_pairs_wanted() const override;
 		void draw_quad(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
 		               const quad_corners& corner_ys, const color& tint) override;
 		void draw_quad_additive(const texture& source_texture, const rect& source, const quad_corners& corner_xs,
@@ -148,6 +151,8 @@ namespace hb::client
 		void pop_circle_clip() override;
 		void push_scale_about(float scale, int pivot_x, int pivot_y) override;
 		void pop_scale() override;
+		void push_translation(float offset_x, float offset_y) override;
+		void pop_translation() override;
 
 #ifdef DEF_CLAUDE_TESTING
 		bool save_screenshot(const std::filesystem::path& output_path) override;
@@ -165,7 +170,7 @@ namespace hb::client
 		class sdl_texture final : public texture
 		{
 		public:
-			explicit sdl_texture(SDL_Texture* native);
+			sdl_texture(SDL_Texture* native, ui_smoothing smoothing);
 			~sdl_texture() override;
 
 			sdl_texture(const sdl_texture&) = delete;
@@ -176,8 +181,14 @@ namespace hb::client
 				return m_native;
 			}
 
+			[[nodiscard]] ui_smoothing smoothing() const
+			{
+				return m_smoothing;
+			}
+
 		private:
 			SDL_Texture* m_native = nullptr;
+			ui_smoothing m_smoothing = ui_smoothing::never;
 		};
 
 		// One window size the resolution chooser offers.
@@ -227,6 +238,15 @@ namespace hb::client
 		static constexpr float ground_dropped = 0.0f; // and this part is discarded
 		static constexpr float smoke_plain = 1.0f;    // the shader's plain flag: the texture as drawn, no noise
 		static constexpr float smoke_noised = 0.0f;   // the field broken up by the noise
+		// the anti-aliasing sampler (HB-0396): one band line, output px plus a share of one texel
+		static constexpr std::uint32_t aa_shader_samplers = 1;            // the sprite at t0
+		static constexpr std::size_t aa_uniform_floats = 4;               // band px, texel share, pair blend, unused
+		static constexpr float aa_percent_per_unit = 100.0f;              // a strength percent over its 0..1 fraction
+		static constexpr float world_aa_base_band = 1.0f;                 // 0% = PIXELART's one-output-px seam
+		static constexpr float ui_aa_full_band = 1.0f;                    // the UI's 100%: a one-output-px seam
+		static constexpr float circle_clear_margin = 1.0f;                // logical px: output edges round outward
+		static constexpr float circle_content_band = 1.0f;                // the disc's content, as its PIXELART blit
+		static constexpr int world_aa_unshaded_linear_from = 50;          // shaderless: from here on, LINEAR
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -316,6 +336,10 @@ namespace hb::client
 		// Grows the open draw-bounds capture by one destination rect; a no-op when none is open.
 		void note_draw_bounds(float x, float y, float width, float height);
 
+		// The cold half of begin_depth_lit: builds `depth_state` (and the shader and sampler it needs) when null;
+		// false, latching m_depth_shader_failed, when this backend cannot.
+		[[nodiscard]] bool ensure_depth_state(SDL_GPURenderState*& depth_state);
+
 		// The warm half of begin_depth_lit: push this light's row to the pool's `depth_state` and bind it.
 		[[nodiscard]] bool set_depth_lit_uniforms(SDL_GPURenderState* depth_state, float light_row, float row_softness);
 
@@ -357,6 +381,18 @@ namespace hb::client
 
 		// (re)computes m_ui_width for the current output, aspect, and fill mode, and applies the UI presentation
 		void apply_ui_present();
+
+		// The anti-aliasing sampler (HB-0396). Its shaders and three states (world, UI, circle) are built once, on the
+		// first strength above 0; a failure latches the feature off and the draws fall back to SDL's own filters.
+		[[nodiscard]] bool ensure_aa_states();
+		// Each state's band, uploaded only when a strength changes, so a state is never re-uniformed mid-frame.
+		void update_aa_uniforms();
+		// Binds the UI state the texture asks for (seam or pair) around one textured draw when UI anti-aliasing is on.
+		[[nodiscard]] bool begin_ui_aa(const sdl_texture& source);
+		void end_ui_aa(bool bound);
+		// pop_circle_clip's composite with UI anti-aliasing on: the output-resolution capture goes back 1:1, the disc
+		// cut per OUTPUT pixel by the shader.
+		void composite_circle_rim(const SDL_FRect& region);
 
 		SDL_Renderer* m_renderer = nullptr;
 		// "gpu (vulkan)": the backend and the API under it, built on first ask (the readout asks every frame)
@@ -411,6 +447,21 @@ namespace hb::client
 		SDL_GPUShader* m_smoke_depth_shader = nullptr;
 		SDL_GPURenderState* m_smoke_depth_state = nullptr;
 		bool m_smoke_depth_failed = false;
+
+		// The anti-aliasing sampler (HB-0396): the plain build serves the world state, -D UI_SEAM the UI seam state,
+		// -D PAIR_BLEND the UI pair state, -D CIRCLE_RIM the circle clip. Strengths are percents (aa_strength_steps).
+		SDL_GPUShader* m_aa_shader = nullptr;
+		SDL_GPUShader* m_aa_ui_shader = nullptr;
+		SDL_GPUShader* m_aa_pair_shader = nullptr;
+		SDL_GPUShader* m_aa_circle_shader = nullptr;
+		SDL_GPURenderState* m_world_aa_state = nullptr;
+		SDL_GPURenderState* m_ui_aa_state = nullptr;
+		SDL_GPURenderState* m_ui_pair_state = nullptr;
+		SDL_GPURenderState* m_circle_aa_state = nullptr;
+		bool m_aa_failed = false;
+		int m_world_aa = 0;
+		int m_ui_aa = 0;
+		bool m_world_aa_shaded = false; // the world composite draws through m_world_aa_state (10..75%)
 
 		// the draw-bounds capture (begin_draw_bounds): the union so far, in draw space
 		bool m_bounds_open = false;
@@ -489,10 +540,18 @@ namespace hb::client
 		float m_ui_pivot_x = 0.0f;
 		float m_ui_pivot_y = 0.0f;
 
-		// the circular-clip scope: a logical-view-sized capture target and a bounds-sized alpha mask
+		// the UI translation scope (push_translation/pop_translation), applied after the scale; not nestable
+		float m_ui_offset_x = 0.0f;
+		float m_ui_offset_y = 0.0f;
+
+		// the circular-clip scope: a logical-view-sized capture target and a bounds-sized alpha mask; with UI
+		// anti-aliasing on, the capture is output-sized instead, so its art is smoothed at the pixels it shows at
 		SDL_Texture* m_circle_compose = nullptr;
 		int m_circle_compose_w = 0;
 		int m_circle_compose_h = 0;
+		bool m_circle_compose_output = false;    // this scope captures at output resolution
+		float m_circle_compose_scale_x = 1.0f;   // its output px per logical px
+		float m_circle_compose_scale_y = 1.0f;
 		SDL_Texture* m_circle_mask = nullptr; // alpha 255 inside the disc, 0 outside
 		int m_circle_mask_w = 0;
 		int m_circle_mask_h = 0;

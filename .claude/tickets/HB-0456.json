@@ -1,0 +1,20 @@
+{
+  "id": "HB-0456",
+  "summary": "Entity sprites hop a world pixel against the screen while walking (bubble follows)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-11T14:41:51Z",
+  "updated": "2026-10-11T14:41:51Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0452"
+    ]
+  },
+  "body": "Deferred by user 2026-10-11 ('good enough for now'). Remaining sub-pixel hop is the SPRITE itself: sprites sit on whole world pixels (lround) in the world target, then the layer shifts by the camera subpixel; at ~1 world px/frame lround flips on a beat and the sprite hops ~1.8 px y / 2.4 px x output against the screen (N 1.76 max/4 jumps, E 1.52/3, W 1.54/3, S 1.18/3, diag 1.51x+1.13y/3 at zoom 1.25). The bubble now tracks the sprite within 1 px, hops included. Options: fix the sprite/camera rounding mismatch at the source, or anchor the bubble to the continuous position.\n"
+}

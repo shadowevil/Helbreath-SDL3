@@ -85,6 +85,10 @@ PM defaults, which the user may change:
   range", so a critical shot uses the ranged reach, not `crit_attack_range`.
 - The critical bonus is `combat.critical_flat_bonus`, added flat after the falloff and never reduced by distance (user,
   2026-10-06: "Keep the crit bonus flat, not reduced by distance").
+- A critical is the ammunition (HB-0461, user 2026-10-11: "With ammo weapons, a critical strike is the 'ammo' - it's a
+  substitute"). With any weapon that has an `ammo_type`, a critical shot spends the held critical in place of an arrow, so
+  it fires with an empty bag; its damage is the weapon's roll after falloff plus the critical bonus, with no arrowhead
+  roll. A normal shot still needs and spends one arrow. In a no-damage zone a critical still spends its charge.
 - A bow wears per shot, as a melee weapon wears per swing.
 - The target's defense still mitigates the shot, as it does for melee.
 - Damage lands with the arrow. User, 2026-10-06: "Delay the damage until the arrow lands which is a fake damage

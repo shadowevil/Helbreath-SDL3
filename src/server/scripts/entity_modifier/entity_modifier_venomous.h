@@ -1,0 +1,46 @@
+#pragma once
+
+#include "server/scripts/entity_modifier/entity_modifier_base.h"
+
+#include <string_view>
+
+// VENOMOUS (HB-0406; 1999 special ability 6, level 40, Game.cpp:54256-54269): a creature whose own melee blows poison the victim they land on. The settings, the chance
+// and the experience bonus are poisoning_modifier's (entity_modifier_base.h).
+
+namespace hb::server::scripts
+{
+
+	struct venomous_settings : poisoning_settings
+	{
+		static constexpr int default_magnitude = 2;      // 2 damage per second for 10 seconds
+		static constexpr int default_bonus_percent = 20;
+
+		venomous_settings() : poisoning_settings(default_magnitude, default_bonus_percent) {}
+
+		[[nodiscard]] static localization_block default_localization()
+		{
+			return modifier_subtitle_text("Venomous");
+		}
+	};
+
+	class entity_modifier_venomous final : public poisoning_modifier
+	{
+	public:
+		static constexpr std::string_view script_name = "venomous";
+		using settings_type = venomous_settings;
+
+		[[nodiscard]] static bool applies_to(const creature_template& creature) { return modifier_may_target(creature); }
+
+		explicit entity_modifier_venomous(const settings_type& settings)
+			: poisoning_modifier(modifier_label_gold, settings)
+		{
+		}
+
+	protected:
+		void subscribe_more(hook_subscriptions& hooks) override;
+
+	private:
+		hook_flow handle_after_attack(hook_creature_after_attack& hook);
+	};
+
+} // namespace hb::server::scripts

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "settings_catalog.h"
-#include "ui_colors.h" // the section-heading ink both surfaces draw with
 #include "ui_controls.h"
+#include "ui_layout.h" // the section heading bands both surfaces lay out
 
 #include <array>
 #include <cstddef>
@@ -26,8 +26,12 @@ namespace hb::client
 		toggle* tog = nullptr;
 		dropdown* drop = nullptr;
 		slider* sld = nullptr;
+		segmented_control* seg = nullptr;
 
-		[[nodiscard]] bool has_control() const { return tog != nullptr || drop != nullptr || sld != nullptr; }
+		[[nodiscard]] bool has_control() const
+		{
+			return tog != nullptr || drop != nullptr || sld != nullptr || seg != nullptr;
+		}
 	};
 
 	// The CONTROLS for every catalog setting, one per row seeded through its read() and handed back by id; a
@@ -59,10 +63,19 @@ namespace hb::client
 			std::unique_ptr<toggle> tog;
 			std::unique_ptr<dropdown> drop;
 			std::unique_ptr<slider> sld;
+			std::unique_ptr<segmented_control> seg;
 		};
 
 		std::array<slot, static_cast<std::size_t>(settings_catalog::setting_id::count)> m_slots;
 	};
+
+	inline constexpr int segmented_label_gap = 10; // a segmented row's label (and hint badge) to its control
+
+	// Where a segmented row's control sits: right-aligned to `right` at its natural width (at least `min_width`),
+	// never reaching back past `label_end` plus a gap - narrower than that, its segments share what room there is.
+	// Measures the control's labels in `label_font` on first use (the static layout is measured once).
+	[[nodiscard]] rect place_segmented(segmented_control& control, font& label_font, int label_end, int right,
+	                                   int min_width, int y, int height);
 
 	// The control's current value in the catalog's shape (what a change writes back).
 	[[nodiscard]] settings_catalog::setting_value control_value(const bound_setting& row);
@@ -75,57 +88,8 @@ namespace hb::client
 	// callbacks the context does not carry are skipped (decisions/ui-window-system.md).
 	void run_applies(screen_context& ctx, settings_catalog::apply_flags flags);
 
-	// --- the section heading bands (its own band, a rule, indented rows) -------------------------------
-	// Each surface passes its own metrics: the two sizes differ today and unifying them is a separate decision.
-	struct section_metrics
-	{
-		int heading_h = 0; // band the heading text + its rule occupy
-		int gap_above = 0; // extra air before a heading that is not the first on the page
-		int rule_gap = 0;  // gap between the heading text and its rule
-		int indent = 0;    // how far a section's rows sit in from its heading
-	};
-
-	// The part both surfaces agree on: a heading in PALE parchment ink over gold rows, two hues so it reads.
-	inline constexpr color section_heading_color = ui_colors::panel_body;
-	inline constexpr color section_rule_color{86, 74, 58, 200}; // a dim warm rule, the heading's underline
-	inline constexpr int section_rule_thickness = 1;
-
-	// The row stack both Settings surfaces lay out, a heading band wherever the section changes; measure,
-	// position and draw all run this one walk so they agree to the pixel.
-	class section_band_walk
-	{
-	public:
-		// `top_y` is where the first row's band begins (a surface adds its own top padding before that);
-		// `row_h` is the fixed height every row of this surface occupies.
-		section_band_walk(const section_metrics& bands, int top_y, int row_h)
-			: m_bands(bands)
-			, m_y(top_y)
-			, m_row_h(row_h)
-		{
-		}
-
-		// Where one row lands.
-		struct placement
-		{
-			bool opens_section = false; // this row is the first of a new section: draw its heading
-			int heading_y = 0;          // top of that heading's band (only meaningful when opens_section)
-			int row_y = 0;              // top of the row itself
-			int indent = 0;             // how far in the row sits (0 while outside any section)
-		};
-
-		// Advances past one row, given the lang id of the section it declares (empty = continue the group).
-		placement next(std::string_view section);
-
-		// The y just past the last row - the content height when the walk started from a surface's padding.
-		[[nodiscard]] int end_y() const { return m_y; }
-
-	private:
-		section_metrics m_bands;
-		int m_y = 0;
-		int m_row_h = 0;
-		std::string_view m_section; // the section the rows are currently under
-		bool m_first_section = true;
-	};
+	// The section heading bands (section_metrics, section_band_walk, draw_section_header) are UI-kit pieces now:
+	// ui_layout.h (HB-0459).
 
 	// How long the cursor must rest on a label before its hint appears. Shared because a hint that appeared
 	// after a different pause on each surface would read as a bug rather than as a delay.

@@ -35,6 +35,7 @@ namespace hb::server
 		constexpr double one_day_seconds = 86400.0;
 		constexpr double one_hour_ms = 3'600'000.0;
 		constexpr double one_day_ms = 86'400'000.0;
+		constexpr double one_day_minutes = 1440.0;
 		constexpr double whole = 1.0;           // a fraction or a chance tops out here
 		constexpr double percent_whole = 100.0; // and a percent here
 		constexpr double amount_high = 1'000'000.0;  // points, damage, counts
@@ -63,6 +64,7 @@ namespace hb::server
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
+		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double ground_lifetime_low_ms = 1000.0;
 		// The soft cap (user, 2026-10-01): what one inventory snapshot frame carries. The wire's u16 is the hard one.
 		constexpr double bag_slots_high = 1800.0;
@@ -312,11 +314,6 @@ namespace hb::server
 			keys.push_back(integer_key("combat.spells.summon_max_per_caster", seeded.spells.summon_max_per_caster, 0.0,
 			                           percent_whole, reload_class::live,
 			                           "Summons one caster may keep alive; 0 turns summoning off."));
-			keys.push_back(for_new(integer_key("combat.spells.summon_default_lifetime_ms",
-			                                   seeded.spells.summon_default_lifetime_ms, 1.0, one_day_ms,
-			                                   reload_class::new_only,
-			                                   "How long a summon lasts when its spell authors no duration.", "ms"),
-			                       "summons conjured after the change"));
 			keys.push_back(integer_key("combat.spells.summon_placement_radius_tiles",
 			                           seeded.spells.summon_placement_radius_tiles, 1.0, view_tiles_high,
 			                           reload_class::live, "How far from the summoner a free tile is looked for.",
@@ -514,6 +511,28 @@ namespace hb::server
 			keys.push_back(switch_key("creatures.regen_enabled", creatures.regen_enabled, reload_class::live,
 			                          "Whether a wounded creature regenerates HP by its template's regen_time, "
 			                          "regen_percent and regen_tick."));
+			keys.push_back(for_new(above(number_key("creatures.mana_regen_min_seconds", creatures.mana_regen_min_seconds,
+			                                        0.0, one_hour_seconds, reload_class::new_only,
+			                                        "The shortest mana regen interval a creature rolls, once, as it "
+			                                        "spawns; at most mana_regen_max_seconds.",
+			                                        "seconds")),
+			                       "creatures spawned after the change"));
+			keys.push_back(for_new(above(number_key("creatures.mana_regen_max_seconds", creatures.mana_regen_max_seconds,
+			                                        0.0, one_hour_seconds, reload_class::new_only,
+			                                        "The longest mana regen interval a creature rolls, once, as it "
+			                                        "spawns.",
+			                                        "seconds")),
+			                       "creatures spawned after the change"));
+			keys.push_back(integer_key("creatures.mana_regen_min_percent", creatures.mana_regen_min_percent, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "The least share of its max MP one creature mana regen restores; at most "
+			                           "mana_regen_max_percent. 0 and 0 = no creature mana regen.",
+			                           "percent"));
+			keys.push_back(integer_key("creatures.mana_regen_max_percent", creatures.mana_regen_max_percent, 0.0,
+			                           percent_whole, reload_class::live,
+			                           "The most share of its max MP one creature mana regen restores, capped at the "
+			                           "maximum.",
+			                           "percent"));
 
 			keys.push_back(for_new(number_key("players.arrival_grace_seconds", player_tuning{}.arrival_grace_seconds, 0.0,
 			                                  one_hour_seconds, reload_class::new_only,
@@ -522,12 +541,32 @@ namespace hb::server
 			                                  "seconds"),
 			                       "players who arrive after the change"));
 
+			keys.push_back(for_new(integer_key("summons.lifetime_minutes", summon_tuning{}.lifetime_minutes, 1.0,
+			                                   one_day_minutes, reload_class::new_only,
+			                                   "How long a summon lasts after it is conjured, whatever its spell "
+			                                   "authors; it is then dismissed.",
+			                                   "minutes"),
+			                       "summons conjured after the change"));
+
 			const chat_tuning chat;
 			keys.push_back(number_key("chat.rate_period_seconds", chat.rate_period_seconds, chat_period_low_seconds,
 			                          one_hour_seconds, reload_class::live,
 			                          "A player earns back one chat line this often.", "seconds"));
 			keys.push_back(integer_key("chat.rate_burst", chat.rate_burst, 1.0, weight_high, reload_class::live,
 			                           "Chat lines a player may send at once before the rate limit bites."));
+
+			keys.push_back(number_key("scripts.state_save_seconds", script_tuning{}.state_save_seconds,
+			                          state_save_low_seconds, one_hour_seconds, reload_class::live,
+			                          "How often every script's state is written to scripts/metadata; a clean "
+			                          "shutdown writes it too.",
+			                          "seconds"));
+			keys.push_back(for_new(integer_key("scripts.modifier_chance_percent", script_tuning{}.modifier_chance_percent,
+			                                   0.0, percent_whole, reload_class::new_only,
+			                                   "The chance, in percent, a creature that can take a modifier spawns "
+			                                   "with one; the rest spawn plain, and the modifiers split the chosen "
+			                                   "share evenly by weight. 0 = no modifiers.",
+			                                   "percent"),
+			                       "creatures that spawn after the change"));
 
 			const hb::shared::game::shop_rates shop;
 			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
@@ -563,6 +602,7 @@ namespace hb::server
 				              "multiply the authored values (1.0 = as authored)."},
 				{"players", "Player rules that are not combat."},
 				{"chat", "The chat rate limit."},
+				{"scripts", "The script framework; each script's own tunables live in scripts/<script>.json."},
 				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
 			};
 		}
@@ -653,6 +693,8 @@ namespace hb::server
 			check_ordered(document, prefix + "amount_min", prefix + "amount_max", faults);
 		}
 		check_ordered(document, "sky.dwell_min_seconds", "sky.dwell_max_seconds", faults);
+		check_ordered(document, "creatures.mana_regen_min_seconds", "creatures.mana_regen_max_seconds", faults);
+		check_ordered(document, "creatures.mana_regen_min_percent", "creatures.mana_regen_max_percent", faults);
 		return faults;
 	}
 
@@ -703,12 +745,21 @@ namespace hb::server
 		tuning.health_factor = creatures.value("health_factor", tuning.health_factor);
 		tuning.respawn_rate_factor = creatures.value("respawn_rate_factor", tuning.respawn_rate_factor);
 		tuning.regen_enabled = creatures.value("regen_enabled", tuning.regen_enabled);
+		tuning.mana_regen_min_seconds = creatures.value("mana_regen_min_seconds", tuning.mana_regen_min_seconds);
+		tuning.mana_regen_max_seconds = creatures.value("mana_regen_max_seconds", tuning.mana_regen_max_seconds);
+		tuning.mana_regen_min_percent = creatures.value("mana_regen_min_percent", tuning.mana_regen_min_percent);
+		tuning.mana_regen_max_percent = creatures.value("mana_regen_max_percent", tuning.mana_regen_max_percent);
 
 		built.players.arrival_grace_seconds =
 			block("players").value("arrival_grace_seconds", built.players.arrival_grace_seconds);
 		const nlohmann::json& chat = block("chat");
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
+		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
+		built.scripts.state_save_seconds =
+			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
+		built.scripts.modifier_chance_percent =
+			block("scripts").value("modifier_chance_percent", built.scripts.modifier_chance_percent);
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;
@@ -907,7 +958,8 @@ namespace hb::server
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
-			       left.players == right.players && left.chat == right.chat && left.shop == right.shop &&
+			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
+			       left.shop == right.shop &&
 			       left.max_players == right.max_players;
 		}
 
@@ -1011,6 +1063,11 @@ namespace hb::server
 		          cross_check_world_config(with("combat.regen.mp.interval_max_ms", below_regen_min)).size() == 1 &&
 		          cross_check_world_config(with("sky.dwell_min_seconds", 1000.0)).size() == 1,
 		      "world config: a minimum above its maximum is a fault");
+		constexpr double above_mana_max_seconds = 11.0;
+		constexpr int above_mana_max_percent = 6;
+		check(cross_check_world_config(with("creatures.mana_regen_min_seconds", above_mana_max_seconds)).size() == 1 &&
+		          cross_check_world_config(with("creatures.mana_regen_min_percent", above_mana_max_percent)).size() == 1,
+		      "world config: a creature mana regen minimum (seconds or percent) above its maximum is a fault");
 		// The total is derived, not a key (user, 2026-10-03): an old file that still names it is warned about only.
 		std::vector<std::string> old_total_faults;
 		std::vector<std::string> old_total_unknown;

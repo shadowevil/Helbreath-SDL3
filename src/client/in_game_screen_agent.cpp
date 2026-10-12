@@ -20,13 +20,16 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <charconv>
 #include <cstdint>
+#include <system_error>
 #include <format>
 #include <iterator> // make_move_iterator: composing the agent widget report out of two ordered halves
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -122,6 +125,11 @@ namespace hb::client
 
 	void in_game_screen::journal_attack_event(const hb::shared::net::attack_event& event)
 	{
+		using hb::shared::net::attack_delivery;
+		const auto delivery = static_cast<attack_delivery>(event.delivery);
+		const std::string_view delivery_name = delivery == attack_delivery::arrow   ? "arrow"
+		                                       : delivery == attack_delivery::spell ? "spell"
+		                                                                            : "melee";
 		journal_record(journal_channel::state_entity, "attack_event", [&](journal_fields& fields)
 		{
 			fields.add("attacker_id", event.attacker_id)
@@ -132,7 +140,7 @@ namespace hb::client
 				.add("evaded", event.hit == hb::shared::net::attack_hit_evaded)
 				.add("killed", event.killed != 0)
 				.add("damage", static_cast<int>(event.damage))
-				.add("arrow", event.delivery == static_cast<std::uint8_t>(hb::shared::net::attack_delivery::arrow))
+				.add("delivery", delivery_name)
 				.add("no_ammo", event.no_ammo);
 		});
 	}
@@ -260,6 +268,23 @@ namespace hb::client
 		});
 	}
 
+	void in_game_screen::journal_aim_patch(std::string_view what, std::string_view detail)
+	{
+		// One row per event with the whole patch state, so a test reads the row and not the screenshot.
+		journal_record(journal_channel::visual_effect, "aim_patch", [&](journal_fields& fields)
+		{
+			fields.add("event", what)
+				.add("detail", detail)
+				.add("spell", m_cast_spell_id)
+				.add("tile_x", m_destination_aim.tile().x)
+				.add("tile_y", m_destination_aim.tile().y)
+				.add("red", m_destination_aim.red())
+				.add("locked", m_destination_aim.locked())
+				.add("fade_remaining_ms", static_cast<std::int64_t>(
+				     m_destination_aim.fade_remaining_seconds() * units::milliseconds_per_second + 0.5));
+		});
+	}
+
 	void in_game_screen::journal_cast_aim(std::uint32_t target_id, game::tile_coord aim,
 	                                      game::tile_coord cursor_tile, bool on_self)
 	{
@@ -310,6 +335,44 @@ namespace hb::client
 		                           {"glows_drawn", m_teleport_smoke.glows_drawn()},
 		                           {"depth_tested", m_teleport_smoke_tested},
 		                           {"repaints", m_teleport_smoke.repaints()}};
+		// HB-0411: the teleport glide (progress 0..1 of its eased clock, 0 when none) and the camera it moves
+		probe["camera_slide"] = {{"active", m_camera.is_sliding()},
+		                         {"progress", m_camera.slide_progress()},
+		                         {"total_ms", static_cast<std::int64_t>(
+		                              m_camera.slide_total_seconds() * units::milliseconds_per_second + 0.5)},
+		                         {"center", {m_camera.center_x(), m_camera.center_y()}},
+		                         {"released_destination", m_released_destination.has_value()}};
+		// HB-0411: every spell cooldown still running - what is left of it, in ms and as the book's shroud fraction
+		nlohmann::json cooldowns = nlohmann::json::array();
+		const auto cooldown_now = std::chrono::steady_clock::now();
+		for (const auto& [spell_id, cooldown] : m_spell_cooldowns)
+		{
+			const double left = std::chrono::duration<double>(cooldown.ready_at - cooldown_now).count();
+			if (left > 0.0)
+			{
+				cooldowns.push_back({{"spell", spell_id},
+				                     {"remaining_ms", static_cast<std::int64_t>(left * units::milliseconds_per_second + 0.5)},
+				                     {"fraction", spell_cooldown_fraction(spell_id)}});
+			}
+		}
+		probe["spell_cooldowns"] = std::move(cooldowns);
+		// HB-0411: the destination spell's aim patch - where it is, whether it reads red, and the click-lock fade
+		probe["aim_patch"] = {{"shown", m_destination_aim.shown()},
+		                      {"tile", {m_destination_aim.tile().x, m_destination_aim.tile().y}},
+		                      {"valid", m_destination_aim.shown() && !m_destination_aim.red()},
+		                      {"red", m_destination_aim.red()},
+		                      {"verdict", destination_aim::verdict_name(m_destination_aim.last_verdict())},
+		                      {"locked", m_destination_aim.locked()},
+		                      {"fade_remaining_ms", static_cast<std::int64_t>(
+		                           m_destination_aim.fade_remaining_seconds() * units::milliseconds_per_second + 0.5)},
+		                      {"opacity", m_destination_aim.smoke().opacity()},
+		                      {"snaps", m_destination_aim.snaps()},
+		                      {"rebuild_us", m_destination_aim.smoke().last_rebuild_microseconds()},
+		                      {"armed_destination", armed_destination_row() != nullptr},
+		                      {"wind_up_begun", m_cast_begun},
+		                      {"motes", m_destination_aim.smoke().mote_count()},
+		                      {"motes_drawn", m_destination_aim.smoke().motes_drawn()},
+		                      {"fields_drawn", m_destination_aim.smoke().groups_drawn()}};
 		// HB-0365: the critical strikes in flight, and what the last frame drew and lit of them
 		probe["critical_static"] = {{"enabled", m_critical_static.enabled()},
 		                            {"strikes", m_critical_static.strike_count()},
@@ -448,7 +511,15 @@ namespace hb::client
 						                                                                    : "neutral";
 						// The plate's two lines as text, so a harness can assert the identity mask.
 						probe["plate_name"] = plate_name_of(*remote);
+						probe["plate_summon_countdown"] = plate_summon_countdown_of(*remote);
 						probe["plate_allegiance"] = plate_allegiance_of(subject, hit.is_player);
+						// the script subtitle lines between them, top to bottom, as drawn (HB-0395)
+						nlohmann::json subtitles = nlohmann::json::array();
+						for (const subtitle_plate_line& line : subtitle_plate_of(*remote).lines)
+						{
+							subtitles.push_back(line.text);
+						}
+						probe["plate_subtitles"] = std::move(subtitles);
 						// what one swing of this entity lasts and what it is doing now: a remote player's swing
 						// is re-timed by world_rules, invisible to a screenshot (HB-0315)
 						probe["action"] = subject.action();
@@ -570,11 +641,29 @@ namespace hb::client
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
 			// the player's pools, flat so a wait_for state condition can read them (HB-0361)
+			// HB-0480: the status feed, oldest first; notice_text stays the newest line, flat for wait_for (null when none)
+			nlohmann::json feed = nlohmann::json::array();
+			for (const status_feed::line_snapshot& line : m_status_feed.snapshot())
+			{
+				feed.push_back({{"kind", status_feed::kind_name(line.kind)}, {"text", line.text}, {"bold", line.bold}, {"rows", line.rows},
+				                {"top", line.top}, {"alpha", line.alpha}});
+			}
+			state["notice_text"] = feed.empty() ? nlohmann::json(nullptr) : feed.back()["text"];
+			state["status_feed"] = std::move(feed);
 			state["hp"] = m_vitals.hp;
 			state["hp_max"] = m_vitals.max_hp;
 			state["mp"] = m_vitals.mp;
 			state["mp_max"] = m_vitals.max_mp;
 			state["armed_spell"] = nlohmann::json::parse(agent_armed_spell_json());
+			state["path"] = nlohmann::json::parse(agent_path_json());
+			// HB-0400: the live tap rings in world px and their life in [0,1]; the count flat for wait_for
+			nlohmann::json rings = nlohmann::json::array();
+			for (const tap_marker::ring& r : m_tap_marker.rings())
+			{
+				rings.push_back({{"world_x", r.at.x}, {"world_y", r.at.y}, {"progress", tap_marker::progress_of(r)}});
+			}
+			state["tap_ring_count"] = rings.size();
+			state["tap_rings"] = std::move(rings);
 		}
 		nlohmann::json windows = nlohmann::json::array();
 		bool modal_open = false;
@@ -612,6 +701,47 @@ namespace hb::client
 		const hb::shared::net::debug_kill_request request;
 		m_connection.queue(request.serialize());
 		hb::log::info("testing kill requested - asking the server to kill the local player");
+		return true;
+	}
+
+	bool in_game_screen::agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+	                                        std::uint32_t target_object_id, std::string& detail)
+	{
+		if (!m_networked || m_phase != phase::entered)
+		{
+			detail = "needs an entered world with a live server connection";
+			return false;
+		}
+		// A numeric argument is an id, anything else an internal name; either must be in the status cache, so a typo
+		// is refused here and never reaches the server as a guess.
+		const hb::shared::net::status_effect_cache_row* row = nullptr;
+		std::uint16_t numeric_id = 0;
+		const auto digits_end = status.data() + status.size();
+		const auto parsed = std::from_chars(status.data(), digits_end, numeric_id);
+		if (!status.empty() && parsed.ec == std::errc{} && parsed.ptr == digits_end)
+		{
+			row = m_context.content.status_effect_of(numeric_id);
+		}
+		else
+		{
+			row = m_context.content.status_effect_named(status);
+		}
+		if (row == nullptr)
+		{
+			detail = std::format("unknown status '{}' - not in the status cache", status);
+			return false;
+		}
+		hb::shared::net::debug_status_request request;
+		request.status_effect_id = row->id;
+		request.duration_ms = duration_ms;
+		request.target_object_id = target_object_id;
+		m_connection.queue(request.serialize());
+		detail = std::format("{} (id {})", row->internal_name, row->id);
+		hb::log::info("testing status requested - '{}' id {} for {} ms on {}", row->internal_name, row->id,
+		              duration_ms,
+		              target_object_id == hb::shared::net::debug_status_request::target_self
+		                  ? std::string("self")
+		                  : std::to_string(target_object_id));
 		return true;
 	}
 
@@ -710,6 +840,19 @@ namespace hb::client
 			return agent_walk_to(request.tile_x, request.tile_y, reply_json, error);
 		case agent_world_command::set_time_of_day:
 			reply_json = agent_set_time_of_day(request.time01);
+			return true;
+		case agent_world_command::inject_message:
+			reply_json = agent_inject_messages(request);
+			return true;
+		case agent_world_command::path_bench:
+			return agent_path_bench(request, reply_json, error);
+		case agent_world_command::feed_push:
+			if (!m_status_feed.push_markup_for_test(request.feed_kind, request.feed_text, request.feed_font))
+			{
+				error = "feed_push kind must be info, loot, warning, alert, progress or world; font body or title";
+				return false;
+			}
+			reply_json = "{}";
 			return true;
 		default:
 			error = "unknown world command";
@@ -877,7 +1020,9 @@ namespace hb::client
 			{"id", m_cast_spell_row_id},
 			{"name", row != nullptr ? row->spell_name : m_cast_spell_id},
 			{"display_id", m_cast_spell_id},
-			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"}};
+			{"state", m_cast_arm == spell_arm_state::released ? "released" : "armed"},
+			{"aim_open", cast_aim_open()},
+			{"deferred", m_cast_arm_deferred}};
 		return armed.dump();
 	}
 
@@ -953,6 +1098,34 @@ namespace hb::client
 			row["dead"] = remote.dead;
 			row["attackable"] = attackable_target(remote);
 			row["interactable"] = npc_interactable(remote);
+			if (remote.is_creature)
+			{
+				// The script subtitle lines (HB-0395): every set slot, with what the plate draws for it - `text` is
+				// null and `drawn` false when the script_strings cache lacks the id; `colour` is the drawn colour.
+				nlohmann::json subtitles = nlohmann::json::array();
+				const subtitle_plate& plate = subtitle_plate_of(remote);
+				for (std::size_t slot = 0; slot < remote.subtitles.size(); ++slot)
+				{
+					const hb::shared::net::subtitle_line& line = remote.subtitles[slot];
+					if (line.subtitle_id == 0)
+					{
+						continue;
+					}
+					const auto drawn = std::ranges::find(plate.lines, static_cast<std::uint8_t>(slot),
+					                                     &subtitle_plate_line::slot);
+					const bool is_drawn = drawn != plate.lines.end();
+					nlohmann::json entry;
+					entry["slot"] = slot;
+					entry["subtitle_id"] = line.subtitle_id;
+					entry["has_colour"] = line.has_colour != 0;
+					entry["drawn"] = is_drawn;
+					entry["text"] = is_drawn ? nlohmann::json(drawn->text) : nlohmann::json(nullptr);
+					const color tint = is_drawn ? drawn->tint : subtitle_tint_of(line);
+					entry["colour"] = {tint.r, tint.g, tint.b};
+					subtitles.push_back(std::move(entry));
+				}
+				row["subtitles"] = std::move(subtitles);
+			}
 			row["on_screen"] = on_screen;
 			const agent_entity_aim aim = agent_aim_at(object_id, remote);
 			row["clickable"] = aim.found;
@@ -1150,6 +1323,16 @@ namespace hb::client
 		return reply.dump();
 	}
 
+	std::string in_game_screen::agent_inject_messages(const agent_world_request& request)
+	{
+		// dispatched on the next pump, behind whatever the socket read in the same frame
+		m_agent_injected.insert(m_agent_injected.end(), request.messages.begin(), request.messages.end());
+		nlohmann::json reply;
+		reply["type"] = request.message_type;
+		reply["queued"] = request.messages.size();
+		return reply.dump();
+	}
+
 	void in_game_screen::agent_walk_ordered()
 	{
 		m_agent_walk_outcome = m_path.empty() ? agent_walk_outcome::no_path : agent_walk_outcome::started;
@@ -1247,6 +1430,126 @@ namespace hb::client
 		// a path walked to its end short of the goal found no way on; a path CLEARED was taken over by an action
 		const std::string_view inferred = m_path.empty() ? std::string_view("interrupted") : std::string_view("blocked");
 		agent_walk_end(m_agent_walk.stop_hint.empty() ? inferred : m_agent_walk.stop_hint);
+	}
+
+	game::path_fixture in_game_screen::agent_path_fixture()
+	{
+		game::path_fixture fixture;
+		fixture.map_name = m_map_name;
+		fixture.width = m_map.width;
+		fixture.height = m_map.height;
+		fixture.passable.resize(static_cast<std::size_t>(std::max(0, m_map.width)) *
+		                        static_cast<std::size_t>(std::max(0, m_map.height)));
+		for (int y = 0; y < m_map.height; ++y)
+		{
+			for (int x = 0; x < m_map.width; ++x)
+			{
+				fixture.passable[m_map.index(x, y)] = m_map.is_passable(x, y) ? 1 : 0;
+			}
+		}
+		for (const std::uint32_t key : m_teleport_tiles)
+		{
+			fixture.teleports.push_back(game::tile_coord{static_cast<int>(key >> tile_key_y_bits),
+			                                             static_cast<int>(key & tile_key_y_mask)});
+		}
+		for (const auto& entry : m_remote_entities)
+		{
+			if (entry.second.sim != nullptr && !entry.second.dead)
+			{
+				fixture.occupants.push_back(game::tile_coord{entry.second.sim->tile_x(), entry.second.sim->tile_y()});
+			}
+		}
+		// the requests are picked on the static shape, from where the player stands
+		refresh_path_regions();
+		const std::unordered_set<std::uint32_t> nobody;
+		const map_passability terrain(m_map, nobody);
+		fixture.cases = game::make_path_bench_cases(terrain, m_path_open_regions,
+		                                            game::tile_coord{m_player.tile_x(), m_player.tile_y()},
+		                                            fixture.occupants, m_map.width, m_map.height);
+		return fixture;
+	}
+
+	bool in_game_screen::agent_path_bench(const agent_world_request& request, std::string& reply_json,
+	                                      std::string& error)
+	{
+		const game::path_fixture fixture = agent_path_fixture();
+		if (fixture.cases.empty())
+		{
+			error = "the player stands on no walkable region: no requests to time";
+			return false;
+		}
+		if (!request.fixture_path.empty() && !game::save_path_fixture(fixture, request.fixture_path))
+		{
+			error = "could not write the fixture to " + request.fixture_path;
+			return false;
+		}
+		const std::vector<game::path_bench_row> rows = game::run_path_bench(fixture, request.bench_repeats);
+		nlohmann::json reply;
+		reply["map"] = fixture.map_name;
+		reply["size"] = {fixture.width, fixture.height};
+		reply["teleports"] = fixture.teleports.size();
+		reply["occupants"] = fixture.occupants.size();
+		reply["repeats"] = request.bench_repeats;
+		reply["fixture"] = request.fixture_path.empty() ? nlohmann::json(nullptr) : nlohmann::json(request.fixture_path);
+		nlohmann::json cases = nlohmann::json::array();
+		for (const game::path_bench_case& entry : fixture.cases)
+		{
+			cases.push_back({{"label", entry.label},
+			                 {"start", {entry.start.x, entry.start.y}},
+			                 {"goal", {entry.goal.x, entry.goal.y}},
+			                 {"goal_occupied", entry.goal_occupied}});
+		}
+		reply["cases"] = std::move(cases);
+		nlohmann::json table = nlohmann::json::array();
+		for (const game::path_bench_row& row : rows)
+		{
+			table.push_back({{"label", row.label},
+			                 {"candidate", game::path_candidate_name(row.candidate)},
+			                 {"reach_check", row.reach_check},
+			                 {"verdict", game::reach_verdict_name(row.stats.verdict)},
+			                 {"first_ms", row.first_ms},
+			                 {"median_ms", row.median_ms},
+			                 {"searches", row.stats.searches},
+			                 {"nodes", row.stats.expanded_nodes},
+			                 {"scanned", row.stats.scanned_tiles},
+			                 {"budget_spent", row.stats.budget_spent},
+			                 {"steps", row.stats.steps},
+			                 {"cost", row.stats.cost},
+			                 {"end", {row.end.x, row.end.y}},
+			                 {"refused", row.refused}});
+		}
+		reply["rows"] = std::move(table);
+		reply["mismatches"] = game::path_bench_mismatches(rows);
+		reply_json = reply.dump();
+		return true;
+	}
+
+	std::string in_game_screen::agent_path_json() const
+	{
+		nlohmann::json path;
+		const int last = static_cast<int>(game::path_candidates.size()) - 1;
+		const int pick = std::clamp(m_context.game.debug_pathfinder, 0, last);
+		path["pathfinder"] = game::path_candidate_name(game::path_candidates[static_cast<std::size_t>(pick)]);
+		path["regions_ms"] = m_path_regions_ms;             // both region maps built at map load
+		path["region_update_ms"] = m_path_region_update_ms; // the last click's take-in of changed tiles
+		nlohmann::json recent = nlohmann::json::array();
+		for (const path_request_record& record : m_path_history)
+		{
+			recent.push_back({{"candidate", game::path_candidate_name(record.candidate)},
+			                  {"verdict", game::reach_verdict_name(record.stats.verdict)},
+			                  {"ms", record.stats.milliseconds},
+			                  {"searches", record.stats.searches},
+			                  {"nodes", record.stats.expanded_nodes},
+			                  {"scanned", record.stats.scanned_tiles},
+			                  {"budget_spent", record.stats.budget_spent},
+			                  {"steps", record.stats.steps},
+			                  {"cost", record.stats.cost},
+			                  {"refused", record.refused},
+			                  {"from", {record.start.x, record.start.y}},
+			                  {"goal", {record.goal.x, record.goal.y}}});
+		}
+		path["recent"] = std::move(recent);
+		return path.dump();
 	}
 #endif
 } // namespace hb::client

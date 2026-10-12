@@ -11,6 +11,7 @@
 #include "renderer.h"
 #include "screen.h" // screen_context
 #include "sound_manager.h"
+#include "rich_text.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
 
@@ -18,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -91,12 +93,13 @@ namespace hb::client
 		dialog::update(step_seconds);
 		// the tooltip dwell: moving to another row restarts the clock, so a tooltip only ever belongs to the
 		// row the cursor has actually settled on
-		if (m_hover_row != m_timed_row)
+		const int hover_row = m_book_rows.hovered();
+		if (hover_row != m_timed_row)
 		{
-			m_timed_row = m_hover_row;
+			m_timed_row = hover_row;
 			m_hover_seconds = 0.0;
 		}
-		else if (m_hover_row >= 0)
+		else if (hover_row >= 0)
 		{
 			m_hover_seconds += step_seconds;
 		}
@@ -104,12 +107,12 @@ namespace hb::client
 
 	void spell_book_dialog::clear_hover()
 	{
-		m_hover_row = -1;
+		m_book_rows.clear_hover();
 		m_hover_circle = -1;
 		m_pressed_circle = -1;
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
-		m_dev_hover_row = -1;
+		m_dev_rows.clear_hover();
 		m_dev_hover_button = -1;
 	}
 
@@ -157,7 +160,7 @@ namespace hb::client
 				}
 			}
 		}
-		m_hover_row = -1;
+		m_book_rows.clear_hover();
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
 		rebuild_visible();
@@ -221,7 +224,8 @@ namespace hb::client
 				m_visible.push_back(i);
 			}
 		}
-		m_hover_row = -1;
+		m_book_rows.set_items(static_cast<int>(m_visible.size())); // live now, not only at the next layout
+		m_book_rows.clear_hover();
 		m_timed_row = -1;
 		m_hover_seconds = 0.0;
 	}
@@ -238,16 +242,6 @@ namespace hb::client
 		rebuild_visible();
 	}
 
-	int spell_book_dialog::row_at(int local_y) const
-	{
-		if (m_row_height <= 0)
-		{
-			return -1;
-		}
-		const int row = (local_y - m_top_y) / m_row_height;
-		return (row >= 0 && row < static_cast<int>(m_visible.size())) ? row : -1;
-	}
-
 	int spell_book_dialog::page_content_height(int page) const
 	{
 #ifdef DEF_CLAUDE_TESTING
@@ -261,10 +255,23 @@ namespace hb::client
 		return static_cast<int>(m_visible.size()) * m_row_height;
 	}
 
-	void spell_book_dialog::layout_page(int /*page*/, const rect& area, int top_y, screen_context& /*ctx*/)
+	void spell_book_dialog::layout_page(int page, const rect& area, int top_y, screen_context& /*ctx*/)
 	{
-		m_area = area; // the scroll viewport (the base already carves the footer out of it)
-		m_top_y = top_y;
+		// `area` is the scroll viewport (the base already carves the footer out of it)
+#ifdef DEF_CLAUDE_TESTING
+		if (page != book_page)
+		{
+			m_dev_rows.set_item_height(dev_row_height);
+			m_dev_rows.set_items(static_cast<int>(dev_page_items(page).size()));
+			m_dev_rows.layout(area, top_y);
+			return;
+		}
+#else
+		static_cast<void>(page);
+#endif
+		m_book_rows.set_item_height(m_row_height);
+		m_book_rows.set_items(static_cast<int>(m_visible.size()));
+		m_book_rows.layout(area, top_y);
 	}
 
 	void spell_book_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -277,21 +284,14 @@ namespace hb::client
 			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
-				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
-				if (row_y + dev_row_height < area.y || row_y > area.y + area.height)
+				const int item = static_cast<int>(i);
+				if (!m_dev_rows.item_visible(item))
 				{
 					continue; // scrolled out of the viewport
 				}
-				const rect row{area.x, row_y, area.width, dev_row_height};
-				if (static_cast<int>(i) == selected)
-				{
-					target.fill_rect(row, row_selected);
-				}
-				else if (static_cast<int>(i) == m_dev_hover_row)
-				{
-					target.fill_rect(row, row_hover);
-				}
-				const int text_y = row_y + (dev_row_height - body.get_line_height()) / 2;
+				const rect row = m_dev_rows.item_rect(item);
+				draw_row_wash(target, row, item == selected ? row_state::selected : m_dev_rows.state_of(item));
+				const int text_y = row.y + (dev_row_height - body.get_line_height()) / 2;
 				body.draw_text(target, items[i], area.x + dev_text_pad_x, text_y, ui_colors::panel_body);
 			}
 			return;
@@ -304,9 +304,9 @@ namespace hb::client
 		// the two faces no pinned binding covers, at the density this draw lands at (font_cache.h: never
 		// store the reference)
 		static_cast<void>(ctx.fonts.at(font_face::fancy, name_face_height, ui_scale));
-		static_cast<void>(ctx.fonts.at(font_face::digits, mana_face_height, ui_scale));
+		static_cast<void>(ctx.fonts.at(font_face::general_bold, mana_face_height, ui_scale));
 		font& name_font = ctx.fonts.at(font_face::fancy, name_face_height, ui_scale);
-		font& mana_font = ctx.fonts.at(font_face::digits, mana_face_height, ui_scale);
+		font& mana_font = ctx.fonts.at(font_face::general_bold, mana_face_height, ui_scale);
 		font& element_font = ctx.dialog_font_label;
 
 		namespace loc = hb::shared::game::localization;
@@ -315,11 +315,13 @@ namespace hb::client
 
 		for (std::size_t i = 0; i < m_visible.size(); ++i)
 		{
-			const int row_y = m_top_y + static_cast<int>(i) * m_row_height;
-			if (row_y + m_row_height < area.y || row_y > area.y + area.height)
+			const int item = static_cast<int>(i);
+			if (!m_book_rows.item_visible(item))
 			{
 				continue; // scrolled out of the viewport
 			}
+			const rect row = m_book_rows.item_rect(item);
+			const int row_y = row.y;
 			const spell_book_entry& entry = m_spells[m_visible[i]];
 			// while studying, the study tail replaces the mana and lock reason on EVERY row (magic-shop.md sect. 5).
 			// DIMMED = nothing to do with it: known or not for sale while studying, locked in the normal book.
@@ -327,22 +329,20 @@ namespace hb::client
 			const bool dimmed = studying ? (entry.study == spell_study_state::known ||
 			                                entry.study == spell_study_state::not_for_sale)
 			                             : entry.lock != spell_text::spell_lock::none;
-			const rect row{area.x, row_y, area.width, m_row_height};
-			if (static_cast<int>(m_visible[i]) == m_selected_index)
-			{
-				target.fill_rect(row, row_selected);
-			}
-			else if (static_cast<int>(i) == m_hover_row)
-			{
-				target.fill_rect(row, row_hover);
-			}
+			// the armed spell is lit by identity (m_selected_index), the hover by row
+			draw_row_wash(target, row,
+			              static_cast<int>(m_visible[i]) == m_selected_index ? row_state::selected
+			                                                                  : m_book_rows.state_of(item));
 
 			// the name is server content, resolved every render with the RAW internal name as the fallback
 			const std::string display_name =
 				strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id);
 			const int name_y = row_y + row_pad_top;
-			name_font.draw_text(target, display_name, area.x + row_pad_x, name_y,
-			                    dimmed ? ui_colors::spell_disabled : ui_colors::panel_body);
+			const double cooldown = (!studying && entry.spell_id != 0 && m_callbacks.cooldown_fraction_of)
+			                            ? m_callbacks.cooldown_fraction_of(entry.spell_id)
+			                            : 0.0;
+			draw_name_with_shroud(target, name_font, display_name, area.x + row_pad_x, row_y, name_y,
+			                      dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, cooldown);
 
 			// the mana cost, right-aligned on the name's line in the numeral face (a studying book draws its state here)
 			if (!studying && entry.mana > 0)
@@ -384,6 +384,27 @@ namespace hb::client
 		}
 	}
 
+	void spell_book_dialog::draw_name_with_shroud(renderer& target, font& name_font, const std::string& text, int x,
+	                                              int row_y, int name_y, const color& ink, double cooldown) const
+	{
+		if (cooldown <= 0.0)
+		{
+			name_font.draw_text(target, text, x, name_y, ink);
+			return;
+		}
+		// the shrouded name whole, then the true ink over the slice the shroud has already receded from (right to left)
+		name_font.draw_text(target, text, x, name_y, ui_colors::spell_cooldown_shroud);
+		const int text_width = name_font.measure_text(text);
+		const int revealed = static_cast<int>(std::lround((1.0 - cooldown) * text_width));
+		if (revealed <= 0)
+		{
+			return;
+		}
+		target.push_clip(rect{x + text_width - revealed, row_y, revealed, m_row_height});
+		name_font.draw_text(target, text, x, name_y, ink);
+		target.pop_clip();
+	}
+
 	std::string_view spell_book_dialog::study_state_label(const spell_book_entry& entry)
 	{
 		switch (entry.study)
@@ -419,38 +440,34 @@ namespace hb::client
 			                 !entry.gold_unmet);
 		}
 
-		// the element line's end: INT then SPI on every row, each its own run so only an unmet figure reddens
+		// the element line's end: INT then SPI on every row as ONE rich-text line, an unmet figure inside [unmet]
 		// (magic-shop.md sect. 5) - on a dimmed known row too, where it says the spell can no longer be cast
-		const auto figure_ink = [dimmed](bool unmet)
+		const auto figure = [](std::string_view id, int value, bool unmet)
 		{
-			return unmet    ? ui_colors::requirement_unmet
-			       : dimmed ? ui_colors::spell_disabled
-			                : ui_colors::panel_body;
+			const std::string text = rich_text::escape(std::vformat(lang::get(id), std::make_format_args(value)));
+			return unmet ? std::string(unmet_open) + text + std::string(unmet_close) : text;
 		};
-		std::string spirit_text;
-		if (entry.required_spirit > 0)
-		{
-			spirit_text = std::vformat(lang::get("spellbook.study.requires_spirit"),
-			                           std::make_format_args(entry.required_spirit));
-		}
-		std::string int_text;
+		std::string figures;
 		if (entry.required_int > 0)
 		{
-			int_text = std::vformat(lang::get("spellbook.study.requires_int"), std::make_format_args(entry.required_int));
+			figures = figure("spellbook.study.requires_int", entry.required_int, entry.int_unmet);
 		}
-		// the element line's own face (the pinned dialog label face), right-aligned from SPI back to INT
-		int x = right;
-		if (!spirit_text.empty())
+		if (entry.required_spirit > 0)
 		{
-			x -= label.measure_text(spirit_text);
-			label.draw_text(target, spirit_text, x, sub_y, figure_ink(entry.spirit_unmet));
-			x -= requirement_gap;
+			figures += figures.empty() ? "" : " ";
+			figures += figure("spellbook.study.requires_spirit", entry.required_spirit, entry.spirit_unmet);
 		}
-		if (!int_text.empty())
+		if (figures.empty())
 		{
-			x -= label.measure_text(int_text);
-			label.draw_text(target, int_text, x, sub_y, figure_ink(entry.int_unmet));
+			return;
 		}
+		// laid out once per spell row (the cache re-lays only when the figures change); right-aligned at `right`
+		const rich_text::faces face_set{label};
+		const rich_text::block& laid =
+			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set, unwrapped_width);
+		const int width = laid.rows.empty() ? 0 : laid.rows.front().width;
+		rich_text::draw(target, laid, face_set, right - width, width, static_cast<float>(sub_y), rich_text::align::left,
+		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, rich_text::no_shadow, 1.0);
 	}
 
 	void spell_book_dialog::open_learn_confirm(const spell_book_entry& entry, screen_context& ctx)
@@ -486,21 +503,11 @@ namespace hb::client
 			const std::size_t slot = dev_slot(page);
 			if (incoming.type == event_type::mouse_move)
 			{
-				m_dev_hover_row = -1;
-				if (m_area.contains(incoming.x, incoming.y))
-				{
-					const int row = (incoming.y - m_top_y) / dev_row_height;
-					if (row >= 0 && row < static_cast<int>(items.size()))
-					{
-						m_dev_hover_row = row;
-					}
-				}
+				m_dev_rows.track_hover(incoming);
 				return false;
 			}
-			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-			    m_area.contains(incoming.x, incoming.y))
 			{
-				const int row = (incoming.y - m_top_y) / dev_row_height;
+				const int row = m_dev_rows.pressed_item(incoming);
 				if (row >= 0 && row < static_cast<int>(items.size()))
 				{
 					m_dev_selected_row.fill(-1);
@@ -538,7 +545,7 @@ namespace hb::client
 		}
 		if (incoming.type == event_type::mouse_move)
 		{
-			m_hover_row = m_area.contains(incoming.x, incoming.y) ? row_at(incoming.y) : -1;
+			m_book_rows.track_hover(incoming);
 			return false;
 		}
 		if (incoming.type == event_type::mouse_button_up && incoming.button == mouse_button::left)
@@ -547,14 +554,8 @@ namespace hb::client
 			m_pressed_circle = -1;
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_area.contains(incoming.x, incoming.y))
+		if (const int row = m_book_rows.pressed_item(incoming); row >= 0)
 		{
-			const int row = row_at(incoming.y);
-			if (row < 0)
-			{
-				return false;
-			}
 			const std::size_t index = m_visible[static_cast<std::size_t>(row)];
 			if (m_studying)
 			{
@@ -804,15 +805,16 @@ namespace hb::client
 
 	void spell_book_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
 	{
-		if (active_page() != book_page || m_hover_row < 0 || m_hover_seconds < tooltip_dwell_seconds)
+		const int hover_row = m_book_rows.hovered();
+		if (active_page() != book_page || hover_row < 0 || m_hover_seconds < tooltip_dwell_seconds)
 		{
 			return;
 		}
-		if (m_hover_row >= static_cast<int>(m_visible.size()))
+		if (hover_row >= static_cast<int>(m_visible.size()))
 		{
 			return;
 		}
-		draw_row_tooltip(target, ctx, m_spells[m_visible[static_cast<std::size_t>(m_hover_row)]]);
+		draw_row_tooltip(target, ctx, m_spells[m_visible[static_cast<std::size_t>(hover_row)]]);
 	}
 
 	void spell_book_dialog::draw_row_tooltip(renderer& target, screen_context& ctx,
@@ -866,10 +868,11 @@ namespace hb::client
 		values.emplace_back("required_spirit", std::to_string(entry.required_spirit));
 		values.emplace_back("element", spell_text::element_name(entry.element));
 		values.insert(values.end(), entry.description_values.begin(), entry.description_values.end());
-		const std::vector<spell_text::description_span> spans = spell_text::weave(display_desc, values);
-		const int desc_wrap_width = static_cast<int>(static_cast<float>(ts::desc_wrap) / ts::spell_desc_scale);
-		const std::vector<std::vector<spell_text::description_span>> lines =
-			spell_text::wrap_spans(spans, desc_wrap_width, spell_text::measure_with(body_font));
+		// the server's sentence escaped, its values in the "value" colour: one rich-text block, laid out once here
+		const rich_text::faces desc_faces{body_font, nullptr, nullptr, nullptr, ts::spell_desc_scale};
+		const rich_text::block desc = rich_text::layout(
+			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax), desc_faces,
+			ts::desc_wrap);
 
 		// STUDY FOOTER: the price or the state word, from the same two calls the row tail uses so they agree; at
 		// the row's unscaled label face, because gold_price::draw always draws at that face
@@ -887,7 +890,7 @@ namespace hb::client
 		const bool has_name = !display_name.empty();
 		const bool has_stats = !mana_str.empty() || !element_str.empty() || !int_str.empty() ||
 		                       !spirit_str.empty() || !item_str.empty() || !hands_str.empty();
-		const bool has_desc = !lines.empty();
+		const bool has_desc = !desc.rows.empty();
 		if (!has_name && !has_stats && !has_desc && !has_footer)
 		{
 			return;
@@ -899,23 +902,17 @@ namespace hb::client
 
 		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
-		const int line_h = ts::scaled_height(body_font, ts::spell_desc_scale);
 
 		int content_w = has_name ? ts::scaled_width(name_font, display_name, ts::spell_name_scale) : 0;
-		content_w = std::max(content_w, ts::scaled_width(stat_font, mana_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, element_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, int_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, spirit_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, item_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, hands_str, ts::spell_stat_scale));
-		for (const std::vector<spell_text::description_span>& line : lines)
+		content_w = std::max(content_w, ts::template_width(stat_font, mana_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, element_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, int_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, spirit_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, item_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, hands_str, ts::spell_stat_scale));
+		for (const rich_text::row& line : desc.rows)
 		{
-			int width = 0;
-			for (const spell_text::description_span& run : line)
-			{
-				width += ts::scaled_width(body_font, run.text, ts::spell_desc_scale);
-			}
-			content_w = std::max(content_w, width);
+			content_w = std::max(content_w, line.width);
 		}
 		content_w = std::max(content_w, footer_w);
 		content_w = std::min(content_w, ts::max_content_width);
@@ -934,7 +931,7 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += divided_gap + static_cast<int>(lines.size()) * line_h;
+			box_h += divided_gap + desc.height;
 		}
 		if (has_footer)
 		{
@@ -973,8 +970,7 @@ namespace hb::client
 				{
 					return;
 				}
-				stat_font.draw_text_scaled(target, text, static_cast<float>(text_x), static_cast<float>(y),
-				                           ts::spell_stat_scale, ink);
+				ts::draw_template(target, stat_font, text, text_x, y, ts::spell_stat_scale, ink);
 				y += stat_h;
 			};
 			stat_row(mana_str, ts::stat_color);
@@ -992,18 +988,9 @@ namespace hb::client
 			y += ts::section_gap;
 			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
 			y += tooltip_divider_thickness + ts::section_gap;
-			for (const std::vector<spell_text::description_span>& line : lines)
-			{
-				float x = static_cast<float>(text_x);
-				for (const spell_text::description_span& run : line)
-				{
-					body_font.draw_text_scaled(target, run.text, x, static_cast<float>(y),
-					                           ts::spell_desc_scale,
-					                           run.emphasis ? ts::desc_value_color : ts::desc_color);
-					x += static_cast<float>(ts::scaled_width(body_font, run.text, ts::spell_desc_scale));
-				}
-				y += line_h;
-			}
+			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
+			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
+			y += desc.height;
 		}
 		if (has_footer)
 		{
@@ -1159,13 +1146,12 @@ namespace hb::client
 			const int selected = m_dev_selected_row[dev_slot(page)];
 			for (std::size_t i = 0; i < items.size(); ++i)
 			{
-				const int row_y = m_top_y + static_cast<int>(i) * dev_row_height;
-				if (row_y + dev_row_height < m_area.y || row_y > m_area.y + m_area.height)
+				if (!m_dev_rows.item_visible(static_cast<int>(i)))
 				{
 					continue;
 				}
 				add_widget_value(out, std::string(row_prefix) + items[i], widget_kind::list_item, items[i],
-				                 rect{m_area.x, row_y, m_area.width, dev_row_height},
+				                 m_dev_rows.item_rect(static_cast<int>(i)),
 				                 std::string(checkbox_value(static_cast<int>(i) == selected)));
 			}
 			const bool blend_allowed = page != magic_page;
@@ -1197,11 +1183,11 @@ namespace hb::client
 		const content_localization& strings = ctx.content.localization();
 		for (std::size_t i = 0; i < m_visible.size(); ++i)
 		{
-			const int row_y = m_top_y + static_cast<int>(i) * m_row_height;
-			if (row_y + m_row_height < m_area.y || row_y > m_area.y + m_area.height)
+			if (!m_book_rows.item_visible(static_cast<int>(i)))
 			{
 				continue;
 			}
+			const rect row = m_book_rows.item_rect(static_cast<int>(i));
 			const spell_book_entry& entry = m_spells[m_visible[i]];
 			if (m_studying)
 			{
@@ -1210,14 +1196,13 @@ namespace hb::client
 				std::string state = agent_study_state(entry);
 				add_widget_value(out, "study_" + entry.id, widget_kind::list_item,
 				                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
-				                 rect{m_area.x, row_y, m_area.width, m_row_height}, std::move(state),
+				                 row, std::move(state),
 				                 entry.study == spell_study_state::learnable);
 				continue;
 			}
 			add_widget_value(out, "spell_" + entry.id, widget_kind::list_item,
 			                 strings.resolve(loc::ns_spell, entry.id, loc::field_name, entry.id),
-			                 rect{m_area.x, row_y, m_area.width, m_row_height},
-			                 std::string(checkbox_value(static_cast<int>(m_visible[i]) == m_selected_index)),
+			                 row, std::string(checkbox_value(static_cast<int>(m_visible[i]) == m_selected_index)),
 			                 entry.lock == spell_text::spell_lock::none);
 		}
 		// the circle strip: ten text controls, reported as tabs because that is what they are - one page each

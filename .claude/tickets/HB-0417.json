@@ -1,0 +1,20 @@
+{
+  "id": "HB-0417",
+  "summary": "Prune stale script state files silently at boot",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-08T19:34:18Z",
+  "updated": "2026-10-08T19:42:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0416"
+    ]
+  },
+  "body": "User 2026-10-08: \"If we have stale modifier files that have no existing entity, delete, no warning.\" / \"That would be an automated code change\".\n\nAt boot, script state (.state.json in bin/server/scripts/metadata) is pruned silently:\n- entries keyed by a durable id with no existing persisted creature are dropped;\n- a modifier state file left with no live entity is deleted;\n- a state file that belongs to no script in the build is deleted (replaces the \"belongs to no script\" warning).\nNo log line for any of it.\n\nDone: built Debug, world self-test PASSED (0 FAIL), boot verify PASS. Pruning lives in script_state_store (remove_orphans at open, prune_unmatched at first write, delete instead of empty write).\n"
+}

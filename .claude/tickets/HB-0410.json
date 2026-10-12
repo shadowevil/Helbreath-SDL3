@@ -1,0 +1,18 @@
+{
+  "id": "HB-0410",
+  "summary": "Cyclops and Hellhound cast Lightning like the guards: crit 1-3 / 1-2 tiles, Lightning out to 6",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T12:30:01Z",
+  "updated": "2026-10-08T12:46:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-08: \"Now the cyclops and helhound mob, they cast similarly to the guard. Both cast lightning and do critical strikes. Except the cyclops has a 3 tile critical strike and a 6 tile lightning range. So 3, then 3 more for lightning. Helhound has something similar but a 2 tile critical strike and a 6 tile lightning cast.\"\n\n- **Cyclops** (creature 19): critical swing at 1-3 tiles; Lightning carried by the swing at 4-6.\n- **Hellhound** (creature 15): critical swing at 1-2 tiles; Lightning carried by the swing at 3-6.\n- **Shared style:** both use the guard's combat style, shared rather than copied.\n"
+}

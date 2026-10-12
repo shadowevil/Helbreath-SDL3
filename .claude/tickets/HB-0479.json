@@ -1,0 +1,20 @@
+{
+  "id": "HB-0479",
+  "summary": "/gm command, GM role 50, gm_tag overlay and GM world chat",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T16:14:15Z",
+  "updated": "2026-10-12T18:58:34Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0478"
+    ]
+  },
+  "body": "User, 2026-10-12: the first chat commands are /gm on|off (toggle when bare), a GM role at level 50, and a gm_tag overlay drawn on the character (at most 15% of its height, additive, chest-centred) that everyone can see. GM-mode chat lines carry the tag. GM-mode world chat reaches everyone, whatever the speaker faction. The contract is in working/.claude-working/pm/hb0479_gm_mode.md.\n"
+}

@@ -15,6 +15,7 @@
 #include "main_menu_screen.h"
 #include "map_environment.h"
 #include "process_memory.h"
+#include "rich_text.h" // the markup's named colours, loaded at boot
 #include "settings_screen.h"
 #include "sound_bindings.h"
 #include "sound_catalog.h"
@@ -57,6 +58,8 @@ namespace hb::client
 		{
 			log::error("emoji set unavailable - the client will render no emoji");
 		}
+		// the markup's named colours (HB-0481); without them [name] tags render as text
+		static_cast<void>(rich_text::load_colours(*m_assets));
 
 		// Bootstrap: fonts and the splash/loading essentials load synchronously for the first frame. The dialog
 		// bindings pin at the EFFECTIVE ui scale, the density the dialogs draw at (faces: stage/client/licenses).
@@ -108,7 +111,7 @@ namespace hb::client
 			// a popup's primary action label is bold (ui-kit.md sect. 14): one twin per kit label density
 			m_font_general_label_bold =
 				&m_fonts->pin(font_face::general_bold, general_label_height, font_density::screen);
-			m_dialog_font_label_bold = &m_fonts->pin(font_face::body_bold, label_text_height, font_density::dialog);
+			m_dialog_font_label_bold = &m_fonts->pin(font_face::general_bold, label_text_height, font_density::dialog);
 			m_font_emoji = &m_fonts->pin(font_face::emoji, emoji_store::emoji_face_height, font_density::screen);
 		}
 		catch (const std::exception& error)
@@ -154,6 +157,9 @@ namespace hb::client
 			                                        *m_sound_manager, sound_cfg, std::move(persist_sound),
 			                                        [this, &sound_cfg]() { m_sound_manager->apply_settings(sound_cfg); }, m_loading_stages,
 			                                        *m_world_assets, m_sharp_resampler});
+#ifdef DEF_CLAUDE_TESTING
+		m_screen_context->apply_item_upscaler = [this]() { apply_item_upscaler(); };
+#endif
 		m_screen_manager.set_context(*m_screen_context);
 
 		build_loading_stages(target);
@@ -195,9 +201,15 @@ namespace hb::client
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_sprites", [this, &target]()
 		{
-			// the item icon sheets (ground / pack / equip) the catalog frame indices index into
-			static_cast<void>(m_item_atlases.load_group(target, *m_assets, item_catalog::item_atlas_group,
-			                                            first_group_slot, crisp_chrome));
+			// the named item icon sheets (ground / inventory / equip, then their tint masks) the catalog frame indices
+			// index into. The inventory icons are 1x pixel art every dialog enlarges by a window- and UI-scale factor,
+			// so they draw pre-resampled through item_icon_filter (HB-0396); the ground icons are world art and the
+			// equip sheet layers on the NEAREST doll
+			static_cast<void>(m_item_atlases.load_pixel_art_group(target, *m_assets, item_catalog::item_atlas_group,
+			                                                      item_catalog::atlas_sheet_names, first_group_slot,
+			                                                      m_sharp_resampler,
+			                                                      item_icon_filter, sharp_item_atlases,
+			                                                      smoothed_item_atlases));
 		}});
 		m_loading_stages.push_back(loading_stage{"loading.step_ready", [this]()
 		{
@@ -300,9 +312,9 @@ namespace hb::client
 	{
 		// The label face is the body face at a smaller size - a size is an argument, not a font. The emoji face
 		// is pinned once in initialize(): it has no dialog-density consumer.
-		return bound_fonts{m_fonts->pin(font_face::body, body_text_height, density),
-		                   m_fonts->pin(font_face::body_bold, body_text_height, density),
-		                   m_fonts->pin(font_face::body, label_text_height, density),
+		return bound_fonts{m_fonts->pin(font_face::general, body_text_height, density),
+		                   m_fonts->pin(font_face::general_bold, body_text_height, density),
+		                   m_fonts->pin(font_face::general, label_text_height, density),
 		                   m_fonts->pin(font_face::icons, icon_height, density),
 		                   m_fonts->pin(font_face::title, title_text_height, density)};
 	}
@@ -318,6 +330,20 @@ namespace hb::client
 		m_fonts->set_device_scale(logical_scale);
 		retarget_dialog_fonts(); // the dialog density is display scale x UI scale, so it moved too
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void helbreath_game::apply_item_upscaler()
+	{
+		static_assert(item_upscaler_choices[default_debug_item_upscaler] == item_icon_filter,
+		              "the Debug tab must open on the filter release builds ship");
+		const int pick = std::clamp(m_screen_context->game.debug_item_upscaler, 0,
+		                            static_cast<int>(item_upscaler_choices.size()) - 1);
+		if (sprite* icons = m_item_atlases.find(first_group_slot + item_catalog::inventory_atlas_sprite))
+		{
+			icons->set_enlarge_filter(item_upscaler_choices[static_cast<std::size_t>(pick)]);
+		}
+	}
+#endif
 
 	void helbreath_game::retarget_dialog_fonts()
 	{
@@ -497,7 +523,8 @@ namespace hb::client
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
 			pivot_reload_group{std::string(ui_screens_group), &m_ui_screens, nullptr},
-			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr},
+			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,
+			                   {item_catalog::atlas_sheet_names.begin(), item_catalog::atlas_sheet_names.end()}},
 		};
 	}
 
@@ -513,6 +540,12 @@ namespace hb::client
 	bool helbreath_game::agent_debug_kill()
 	{
 		return m_screen_manager.current_screen_debug_kill();
+	}
+
+	bool helbreath_game::agent_debug_status(std::string_view status, std::uint32_t duration_ms,
+	                                        std::uint32_t target_object_id, std::string& detail)
+	{
+		return m_screen_manager.current_screen_debug_status(status, duration_ms, target_object_id, detail);
 	}
 
 	bool helbreath_game::agent_preview_status(std::string_view internal_name)

@@ -58,8 +58,35 @@ namespace hb::client
 		m_target = &target;
 	}
 
+	void camera::begin_slide()
+	{
+		if (m_target == nullptr || !m_has_center)
+		{
+			return;
+		}
+		const world_point desired = desired_center(0.0);
+		const double dx = desired.x - m_center_x;
+		const double dy = desired.y - m_center_y;
+		const double snap_threshold = snap_threshold_tiles * m_tile_pixels;
+		if (dx * dx + dy * dy <= snap_threshold * snap_threshold)
+		{
+			return; // a step-sized hop needs no glide
+		}
+		const double distance_tiles = std::sqrt(dx * dx + dy * dy) / m_tile_pixels;
+		m_slide_from_x = m_center_x;
+		m_slide_from_y = m_center_y;
+		m_slide_total_seconds = std::min(slide_max_seconds, slide_base_seconds + slide_seconds_per_tile * distance_tiles);
+		m_slide_elapsed_seconds = 0.0;
+	}
+
+	double camera::slide_progress() const
+	{
+		return is_sliding() ? std::min(1.0, m_slide_elapsed_seconds / m_slide_total_seconds) : 0.0;
+	}
+
 	void camera::set_free_position(double world_x, double world_y)
 	{
+		m_slide_total_seconds = 0.0; // the glide belongs to following
 		m_target = nullptr;
 		m_free_x = world_x;
 		m_free_y = world_y;
@@ -89,10 +116,26 @@ namespace hb::client
 		const world_point desired = desired_center(extra_seconds);
 		if (m_target != nullptr)
 		{
+			m_has_center = true;
+			if (is_sliding())
+			{
+				// a teleport's glide: ease-out from the view left behind toward the live target (it may keep moving)
+				m_slide_elapsed_seconds += frame_seconds;
+				const double progress = slide_progress();
+				const double inverse = 1.0 - progress;
+				const double left_behind = inverse * inverse * inverse; // cubic ease-out: fast start, soft landing
+				m_center_x = desired.x + (m_slide_from_x - desired.x) * left_behind;
+				m_center_y = desired.y + (m_slide_from_y - desired.y) * left_behind;
+				if (progress >= 1.0)
+				{
+					m_slide_total_seconds = 0.0;
+					m_slide_elapsed_seconds = 0.0;
+				}
+				return;
+			}
 			// hard-locked: the player stays dead-centre and only the world slides beneath (the 1999 feel)
 			m_center_x = desired.x;
 			m_center_y = desired.y;
-			m_has_center = true;
 			return;
 		}
 

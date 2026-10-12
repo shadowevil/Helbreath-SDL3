@@ -67,6 +67,11 @@ Messages are a working channel, never a record: anything that must survive the t
   History is Schemata's, in each schema's `__schemata_migrations`, with the release as its note and the
   Build ID as `applied_by` (`.claude/docs/versioning/database_versioning.md`).
 - Keep the header comment explaining WHY the change exists, in the style of the existing files.
+- **Columns are grouped by what they belong to** (user rule, 2026-10-08: "going forward write a rule that columns
+  should be organized by where others like it or are apart of it are together"). A table's columns read in groups -
+  identity and keys, appearance, the stats a player raises, derived values (level, experience, pools), standing,
+  bookkeeping last - and a new column goes INSIDE its group, never appended at the end. The per-table order and how
+  Schemata applies it are HB-0414.
 - The three schemas are separate. A data migration runs against its own schema; consistency across
   them is enforced by the cross-schema foreign keys below (since 2026-09-29), no longer by server code.
 - **Every table has a primary key** (user rule, 2026-09-16). Schemata's `validate()` refuses a

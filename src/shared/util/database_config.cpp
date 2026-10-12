@@ -333,9 +333,9 @@ namespace hb::shared::config
 			log::error("{}: database settings refused: {} - refusing to start", config_file, problem);
 			return std::nullopt;
 		}
-		// the server and user are the connection's own log line
-		log::info("database: schemas {} / {} / {}, ready wait {}s", parsed.schemas.world, parsed.schemas.player,
-		          parsed.schemas.gamedata, parsed.ready_wait.count());
+		// the connection's own line names the server, user and schemas, so only the ready wait is detail here
+		log::debug("database: schemas {} / {} / {}, ready wait {}s", parsed.schemas.world, parsed.schemas.player,
+		           parsed.schemas.gamedata, parsed.ready_wait.count());
 		return parsed;
 	}
 

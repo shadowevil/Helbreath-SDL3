@@ -10,6 +10,43 @@ choice. This section codifies the `/simplify` consolidation pass, which removed 
 duplicated button-draw loops, six per-screen font loads, five copies of the title-plate math,
 and several screen-local color sets. Reusing the kit is now the standard, not an option.
 
+### Status messages
+
+- **General status messages go to the status feed** (user rule, 2026-10-12): every notice, refusal, pickup,
+  progress, cooldown or system status line the client shows is pushed through `status_feed::push(kind, text)`
+  (top-centre, flowing upward, coloured by kind). The chat log carries only chat and chat-command error
+  replies, and no screen draws its own one-off notice line (HB-0480).
+
+### Text formatting (`rich_text.h`, HB-0481)
+
+One syntax for lang.json templates and (later) chat. Each caller passes the parts it allows (`all_syntax`
+for our templates, `no_syntax` for server text); anything not allowed, malformed or unclosed shows as plain
+text and never errors.
+
+| Write | Shows |
+|---|---|
+| `**bold**` | bold (the face's bold, or a synthetic bold) |
+| `*italic*` | italic (synthetic slant until an italic face exists) |
+| `***both***` | bold and italic |
+| `__underline__` | underlined, in the run's colour, under the baseline |
+| `~~strike~~` | struck through mid-glyph, in the run's colour |
+| `[gold]text[/]` | a named colour (gold, parchment, hint, good, bad, warning, alert, loot, world) |
+| `[#ff8000]text[/]` | a hex colour, exactly six digits |
+| `[255,128,0]text[/]` | an r,g,b colour, each 0-255 |
+| `:smile:` | an emoji from emoji.json |
+
+- Colours nest; `[/]` closes the most recent. A tag counts only when it pairs: `[gold]` with no later `[/]`,
+  a lone `[/]`, `[*]`, `[hi]` and `[256,0,0]` stay plain text.
+- Styles are independent flags and combine freely: `**bold *both* bold**`, `*__x__*`, `**~~x~~**`.
+- `*` / `**` / `__` / `~~` open only with text right after and close only with text right before, so `5 * 3`
+  stays plain. Chat (`typed_syntax`) allows all four styles and emoji, never a colour.
+- Escapes: `\[`, `\**`, `\*`, `\__`, `\_`, `\~~`, `\~`, `\:` show the character; `\\` shows a backslash. Unspaced markers inside a
+  word DO format (`5*3*4` italicises the 3), so write `5\*3\*4` for the literal text (user ruling 2026-10-12:
+  escapes, not a word-boundary rule).
+- Template arguments (`{}` / `{0}`) are inserted as plain text and never parsed, so a name cannot inject markup.
+- Code: `rich_text::make(template, args, faces, width)` once (when the text or width changes), then
+  `rich_text::draw(...)` per frame. Draw code never sees markup.
+
 ### Shared draw helpers (`content_box.h`)
 
 - **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.
@@ -28,6 +65,36 @@ and several screen-local color sets. Reusing the kit is now the standard, not an
 - **Title on a content-box plate** -> `draw_content_box_title(...)` centers a title on a
   dialog header's label plate; `draw_standalone_title_plate(...)` draws a floating plate above
   a headerless panel. Do not hand-roll the label-rect + `measure_text` + centering math.
+- **Segmented control** -> `segmented_control` (`ui_controls.h`, HB-0396): one bordered field split into adjacent
+  option buttons, the selected one filled (`segment_selected_fill`), 1px dividers, labels in the kit button face,
+  measured once and clipped to their own segment. A settings row gets it on both Settings surfaces by declaring
+  `kind::segmented` with an options list in `settings_catalog`. The field box itself is the shared
+  `draw_field_box` (also behind dropdowns). The user's spec for strength settings (2026-10-07): "a rectangle with
+  internal buttons for 0%, 10%, 25%, 50%, 75%, 100%".
+
+### Layout pieces (`ui_layout.h`, HB-0459)
+
+- **Section headings** -> `draw_section_header(target, face, text, x, y, width, metrics, section_ink)`: the heading in
+  `ui_colors::section_heading` (pale parchment over gold rows), a 1px `section_rule` under it, `section_metrics` giving
+  the band, gap above, rule gap and row indent. `section_band_walk` places a row stack with a heading wherever the
+  section changes; both Settings surfaces lay out and draw through it (plain ink in-game, `shadowed` on the front end).
+- **Selectable rows** -> `row_list`: items of one height (`set_item_height(h, gap_above)`), optional group headings
+  (`add_header`, drawn with the section-heading style), laid into a scroll viewport with `layout(viewport, top_y,
+  item_width)`. It owns `item_rect` / `item_visible` / `item_at`, hover (`track_hover`), a selected item, optional
+  Up/Down/Home/End keys (`handle_key`) and `draw_washes` (`draw_row_wash` with `ui_colors::row_hover` /
+  `row_selected`). The owner draws item content. Users: the spell book (book + dev pages; the armed spell is keyed by
+  spell, so it passes its own state to `draw_row_wash`) and the shop's Buy / Sell cards (geometry + hover; a card's
+  hover is its border, not a wash).
+- **Two panes** -> `two_pane`: one rect split by `two_pane_style` (`split_percent`, `gutter`, `viewport_inset`) into two
+  bordered boxes (`ui_colors::pane_fill` / `pane_border`), each optionally owning a `scroll_view` (`set_scrollable`,
+  `begin` / `end`, `handle_event`, `update`). The character sheet's two stat columns use it.
+- **Progress bar** -> `measure_progress_bar(row, size, readout_font)` once, then `draw_progress_bar(target, layout,
+  fraction, palette, readout_font, sub_fraction)`. Rounded (radius half the height), drawn from primitives: track,
+  1px rim, a top-to-bottom shaded fill with a faint top highlight, an optional right-aligned `NN%` readout and, on
+  `thick` only, a pale sub-progress line along the bottom. Sizes thin / normal / thick are 2 / 3 / 5 logical px (the
+  3 / 6 / 11 px mockup at the 1440p / UI 150% target, ~0.45 logical per mockup px, floored at 2). `mastery_bar_palette`
+  takes the `ui_colors::mastery_bar_*` shades; another bar passes its own `progress_bar_palette`.
+- **Lock glyph** -> `ui_icons::lock` (Material "lock", 0xE897), baked, for locked list entries.
 
 ### Every popup has a button (user rule, 2026-10-03)
 

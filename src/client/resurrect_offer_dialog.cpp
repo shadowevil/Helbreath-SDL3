@@ -45,8 +45,8 @@ namespace hb::client
 	void resurrect_offer_dialog::set_offer(std::string caster_name, std::uint32_t caster_id,
 	                                       std::uint32_t expires_ms, screen_context& ctx)
 	{
-		// the caster name is substituted raw (server-authored content); the sentence around it is lang.json text
-		m_message = std::vformat(lang::get("world.resurrect_offer_body"), std::make_format_args(caster_name));
+		// the caster name is an argument (server content, inserted as data); the sentence around it is lang.json text
+		m_caster_name[0] = std::move(caster_name);
 		m_caster_id = caster_id;
 		m_remaining = static_cast<double>(expires_ms) / hb::shared::units::milliseconds_per_second;
 		m_answered = false; // a fresh prompt: without this, a still-open reply to a prior offer would arrive dead
@@ -90,19 +90,16 @@ namespace hb::client
 	{
 		font& body = ctx.dialog_font_regular;
 		int y = area.y + content_pad;
-		for (const std::string& line : body.wrap_text(m_message, area.width))
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + message_line_gap;
-		}
+		y += rich_text::draw_centred(target, m_body, lang::get("world.resurrect_offer_body"), m_caster_name,
+		                             rich_text::all_syntax, body, message_line_gap, area.x, area.width, y,
+		                             ui_colors::panel_body);
 
 		// the countdown as one substituted sentence, not a number glued to a label (lets translation reorder it);
 		// ceil so the last whole second reads "1", not "0", for its whole duration
-		const int seconds = std::max(0, static_cast<int>(std::ceil(m_remaining)));
-		body.draw_text_centered(target,
-		                        std::vformat(lang::get("world.resurrect_offer_countdown"),
-		                                     std::make_format_args(seconds)),
-		                        area.x, area.width, y + countdown_gap, ui_colors::gold_label);
+		const std::array<std::string, 1> seconds{std::to_string(std::max(0, static_cast<int>(std::ceil(m_remaining))))};
+		rich_text::draw_centred(target, m_countdown, lang::get("world.resurrect_offer_countdown"), seconds,
+		                        rich_text::all_syntax, body, 0, area.x, area.width, y + countdown_gap,
+		                        ui_colors::gold_label);
 
 		// Yes is the action the offer asks for (bold); No declines
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];

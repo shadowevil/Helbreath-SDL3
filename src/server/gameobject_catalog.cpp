@@ -30,7 +30,7 @@ namespace hb::server
 				++inert;
 			}
 		}
-		log::info("map service: {} interactive gameobject type(s), {} with inert use rules", interactive_count(), inert);
+		log::debug("map service: {} interactive gameobject type(s), {} with inert use rules", interactive_count(), inert);
 		return load_footprints(world);
 	}
 
@@ -61,7 +61,7 @@ namespace hb::server
 			definition.category = static_cast<hb::shared::game::gameobject_category>(category);
 			m_definitions.emplace(gameobject_id, definition);
 		}
-		log::info("map service: {} gameobject type(s) in the catalog", m_definitions.size());
+		log::debug("map service: {} gameobject type(s) in the catalog", m_definitions.size());
 	}
 
 	void gameobject_catalog::load_use_rules(hb::shared::db::database& world)
@@ -187,7 +187,7 @@ namespace hb::server
 			             required_footprint_data);
 			return true;
 		}
-		log::info("map service: {} gameobject type(s) block {} footprint tile(s)", footprint_type_count(), tiles);
+		log::debug("map service: {} gameobject type(s) block {} footprint tile(s)", footprint_type_count(), tiles);
 		return true;
 	}
 

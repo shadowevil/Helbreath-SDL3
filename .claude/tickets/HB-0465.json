@@ -1,0 +1,18 @@
+{
+  "id": "HB-0465",
+  "summary": "Item sets (tall item_sets table) + Hero flameburst set bonus",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T03:50:39Z",
+  "updated": "2026-10-12T18:57:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11: item sets. Tall table item_sets (set_id, item_id), UNIQUE (set_id, item_id): membership strictly by item id, an item may belong to several sets. Set bonus stored per set (bonus effect + pieces required). Hero sets: warrior = helm, chestplate, hauberk, leggings; mage = cap, robe, hauberk, leggings; combat cape does not count; one faction per set. Bonus hero_item_flameburst is VISUAL ONLY: plays on every bow/melee attack and on each successful cast, visible to everyone nearby (status symbol). Needs a new on_attack trigger and a visual effect kind.\n"
+}

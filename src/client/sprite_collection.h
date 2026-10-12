@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -14,6 +15,7 @@ namespace hb::client
 {
 
 	class asset_archives;
+	struct loaded_sprite;
 	class sharp_resampler;
 	class ui_frame_sizes;
 
@@ -39,10 +41,13 @@ namespace hb::client
 		[[nodiscard]] std::size_t slot_count() const { return m_slots.size(); }
 
 		// Loads a pak GROUP ("<prefix>/NN") into slots from first_slot, gaps kept; false if absent. `smooth` is
-		// LINEAR; render_density > 1 marks denser HD art (the ONLY place the HD->logical mapping lives).
+		// LINEAR; render_density > 1 marks denser HD art (the ONLY place the HD->logical mapping lives);
+		// `smoothing` lets UI anti-aliasing smooth pixel art drawn as UI (the portrait doll); `keep_pixels` keeps each
+		// atlas on the CPU so its frames can be recolored (worn equipment, HB-0475).
 		[[nodiscard]] bool load_group(renderer& target, const asset_archives& archives,
 		                              std::string_view prefix, std::size_t first_slot = 0,
-		                              bool smooth = false, float render_density = native_render_density);
+		                              bool smooth = false, float render_density = native_render_density,
+		                              ui_smoothing smoothing = ui_smoothing::never, bool keep_pixels = false);
 
 		// The UI form of load_group (HB-0295): `sizes` (nullable) overrides frames' logical sizes, and every sprite
 		// keeps its atlas on the CPU so `resampler` can draw each frame pre-resampled to its exact pixel size.
@@ -50,16 +55,37 @@ namespace hb::client
 		                                    std::size_t first_slot, float render_density, sharp_resampler& resampler,
 		                                    const ui_frame_sizes* sizes);
 
+		// The pixel-art form (HB-0396) of a group of NAMED sheets (HB-0458): "<prefix>/<sheet_names[i]>" loads into
+		// slot first_slot + i. Native-size 1x art whose `sharp_slots` (group-relative) draw pre-resampled to their
+		// exact pixel size, enlarged by `enlarge`; every other slot draws the ordinary way, NEAREST, and those in
+		// `smoothed_slots` may be smoothed by UI anti-aliasing. Every slot keeps its pixels on the CPU, so its frames
+		// can be recolored (HB-0441). False when any named sheet is absent (the rest still load).
+		[[nodiscard]] bool load_pixel_art_group(renderer& target, const asset_archives& archives,
+		                                        std::string_view prefix, std::span<const std::string_view> sheet_names,
+		                                        std::size_t first_slot,
+		                                        sharp_resampler& resampler, enlarge_filter enlarge,
+		                                        std::span<const std::size_t> sharp_slots,
+		                                        std::span<const std::size_t> smoothed_slots);
+
 		void set(std::size_t index, std::unique_ptr<sprite> loaded);
 		void clear();
 
-	private:
+		// Drops every slot's recolored copies (tint palette or item colours changed).
+		void drop_recolored();
+
 		static constexpr float native_render_density = 1.0f; // the art IS its on-screen size
 
-		// The shared body of both loads; the sharp pair is null for an ordinary group.
-		[[nodiscard]] bool load_slots(renderer& target, const asset_archives& archives, std::string_view prefix,
+	private:
+
+		// The shared body of the loads; the sharp pair is null for an ordinary group. With a resampler, only the
+		// group-relative `sharp_slots` go sharp, or every slot when it is empty. `smoothing` applies to the slots in
+		// `smoothed_slots`, or to every slot when it is empty.
+		[[nodiscard]] bool load_slots(renderer& target, std::vector<loaded_sprite> sprites, std::string_view prefix,
 		                              std::size_t first_slot, bool smooth, float render_density,
-		                              sharp_resampler* resampler, const ui_frame_sizes* sizes);
+		                              sharp_resampler* resampler, const ui_frame_sizes* sizes,
+		                              enlarge_filter enlarge, std::span<const std::size_t> sharp_slots,
+		                              ui_smoothing smoothing, std::span<const std::size_t> smoothed_slots,
+		                              bool keep_pixels);
 
 		// The shared fallback every missing slot resolves to; drawing it is a no-op.
 		[[nodiscard]] static sprite& empty_sprite();

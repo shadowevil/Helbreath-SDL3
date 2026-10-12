@@ -500,13 +500,10 @@ namespace hb::client
 
 	// ------------------------------------------------------------------ dropdown
 
-	void dropdown::draw_field_box(renderer& target, const rect& box, bool hot, const color& fill)
+	void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill)
 	{
-		// form controls (dropdown box + list): a flat dark field with a 1px border
-		constexpr color field_border_hot{150, 128, 92, 255};
-
 		target.fill_rect(box, fill);
-		const color border = hot ? field_border_hot : field_border;
+		const color border = hot ? ui_colors::form_field_border_hot : ui_colors::form_field_border;
 		target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
 		target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
 		target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
@@ -623,8 +620,6 @@ namespace hb::client
 
 	void dropdown::render_popup(renderer& target, sprite& kit, font& label_font) const
 	{
-		constexpr color option_hover_fill{70, 60, 44, 220};
-
 		static_cast<void>(kit);
 		if (!m_open)
 		{
@@ -642,7 +637,7 @@ namespace hb::client
 			{
 				target.fill_rect(rect{row.x + option_hover_inset, row.y, row.width - 2 * option_hover_inset,
 				                      row.height},
-				                 option_hover_fill);
+				                 ui_colors::form_option_hover);
 			}
 			const int text_y = row.y + (row.height - label_font.get_line_height()) / 2;
 			const color ink = (i == m_selected) ? ui_colors::gold_title : ui_colors::panel_body;
@@ -655,7 +650,7 @@ namespace hb::client
 			const int track_x = pr.x + pr.width - track_w - 1;
 			const int thumb_h = std::max(popup_min_thumb_h, pr.height * visible / rows);
 			const int thumb_y = pr.y + (max_scroll() > 0 ? (pr.height - thumb_h) * m_scroll / max_scroll() : 0);
-			target.fill_rect(rect{track_x, pr.y, track_w, pr.height}, field_border);
+			target.fill_rect(rect{track_x, pr.y, track_w, pr.height}, ui_colors::form_field_border);
 			target.fill_rect(rect{track_x, thumb_y, track_w, thumb_h}, caret_color);
 		}
 	}
@@ -722,6 +717,143 @@ namespace hb::client
 	}
 
 	// -------------------------------------------------------------------- toggle
+
+	void segmented_control::set_options(std::vector<std::string> options)
+	{
+		m_options = std::move(options);
+		m_label_widths.clear();
+		set_selected(m_selected);
+	}
+
+	void segmented_control::set_selected(int index)
+	{
+		m_selected = m_options.empty() ? 0 : std::clamp(index, 0, static_cast<int>(m_options.size()) - 1);
+	}
+
+	std::string_view segmented_control::selected_text() const
+	{
+		if (m_options.empty())
+		{
+			return {};
+		}
+		return m_options[static_cast<std::size_t>(m_selected)];
+	}
+
+	void segmented_control::measure(font& label_font)
+	{
+		m_label_widths.clear();
+		for (const std::string& option : m_options)
+		{
+			m_label_widths.push_back(label_font.measure_text(option));
+		}
+	}
+
+	int segmented_control::natural_width() const
+	{
+		int width = 0;
+		for (const int label : m_label_widths)
+		{
+			width += label + segment_label_pad * 2;
+		}
+		return width;
+	}
+
+	rect segmented_control::segment_rect(std::size_t index) const
+	{
+		if (index >= m_options.size() || m_box.width <= 0)
+		{
+			return rect{};
+		}
+		// each segment's share of the bounds follows its label (equal shares before measure); the last one takes
+		// what rounding leaves, so the segments always tile the bounds exactly
+		const bool measured = m_label_widths.size() == m_options.size();
+		const auto share_of = [&](std::size_t i)
+		{
+			return measured ? m_label_widths[i] + segment_label_pad * 2 : 1;
+		};
+		int total = 0;
+		for (std::size_t i = 0; i < m_options.size(); ++i)
+		{
+			total += share_of(i);
+		}
+		int x = m_box.x;
+		for (std::size_t i = 0; i < index; ++i)
+		{
+			x += m_box.width * share_of(i) / total;
+		}
+		const bool last = index + 1 == m_options.size();
+		const int right = last ? m_box.x + m_box.width : x + m_box.width * share_of(index) / total;
+		return rect{x, m_box.y, right - x, m_box.height};
+	}
+
+	void segmented_control::render(renderer& target, font& label_font) const
+	{
+		draw_field_box(target, m_box, m_hover >= 0, ui_colors::dropdown_field_fill);
+		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
+		for (std::size_t i = 0; i < m_options.size(); ++i)
+		{
+			const rect segment = segment_rect(i);
+			// fills stay inside the 1px frame, so the border reads unbroken around the whole control
+			const rect inner{segment.x + divider_width, segment.y + divider_width, segment.width - divider_width,
+			                 segment.height - divider_width * 2};
+			const bool picked = static_cast<int>(i) == m_selected;
+			if (picked)
+			{
+				target.fill_rect(inner, ui_colors::segment_selected_fill);
+			}
+			else if (static_cast<int>(i) == m_hover)
+			{
+				target.fill_rect(inner, ui_colors::form_option_hover);
+			}
+			if (i > 0)
+			{
+				target.fill_rect(rect{segment.x, segment.y, divider_width, segment.height},
+				                 ui_colors::form_field_border);
+			}
+			// the widths measure() cached, so a frame does no text measuring; a control squeezed below its natural
+			// width clips each label to its own segment rather than letting it run into the next
+			const int label_width = i < m_label_widths.size() ? m_label_widths[i] : 0;
+			const int text_x = segment.x + (segment.width - label_width) / 2;
+			const color ink = picked ? ui_colors::gold_title : ui_colors::panel_body;
+			target.push_clip(inner);
+			label_font.draw_text(target, m_options[i], text_x, text_y, ink);
+			target.pop_clip();
+		}
+	}
+
+	bool segmented_control::handle_event(const event& incoming, bool& changed)
+	{
+		changed = false;
+		const auto segment_at = [this](int x, int y)
+		{
+			for (std::size_t i = 0; i < m_options.size(); ++i)
+			{
+				if (segment_rect(i).contains(x, y))
+				{
+					return static_cast<int>(i);
+				}
+			}
+			return -1;
+		};
+		if (incoming.type == event_type::mouse_move)
+		{
+			// hover only lights a segment; the move stays available to the page's hints and later controls
+			m_hover = segment_at(incoming.x, incoming.y);
+			return false;
+		}
+		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
+		{
+			return false;
+		}
+		const int hit = segment_at(incoming.x, incoming.y);
+		if (hit < 0)
+		{
+			return false;
+		}
+		changed = hit != m_selected;
+		m_selected = hit;
+		return true;
+	}
 
 	void toggle::render(renderer& target, font& box_font, font& label_font, std::string_view label,
 	                    const color& label_color) const

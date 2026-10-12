@@ -2,6 +2,7 @@
 
 #include "doll.h"
 #include "overlay.h"
+#include "rich_text.h"
 #include "screen.h"
 #include "server_request.h"
 #include "text_box.h"
@@ -162,7 +163,8 @@ namespace hb::client
 		static constexpr int delete_no_x = delete_yes_x + query_button_width + dialog_button_gap;
 		static constexpr int delete_row_leading = 6;       // extra space under each text row
 		static constexpr int delete_buttons_clearance = 12; // the text block stays this far above the buttons
-		static constexpr int delete_name_gap = 8;           // between the name label and the name
+		// after the name label: the character name (argument {}) in the value colour (text_colors "parchment")
+		static constexpr std::string_view delete_name_markup = " [parchment]{}[/]";
 
 		// the change-password dialog: the account row, three password inputs, guidance lines; Change / Cancel
 		static constexpr int password_panel_w = 322;
@@ -243,6 +245,8 @@ namespace hb::client
 
 		panel_mode m_mode = panel_mode::none;
 		std::string m_delete_name; // the character the query is about
+		std::array<rich_text::paragraph, 2> m_delete_text;   // the name line and the question, laid out once
+		std::array<rich_text::paragraph, 4> m_password_text; // match line, two hints, the warning
 		text_box m_old_password;
 		text_box m_new_password;
 		text_box m_confirm_password;

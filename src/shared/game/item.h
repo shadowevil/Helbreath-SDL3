@@ -18,9 +18,9 @@ namespace hb::shared::game
 		none = 0,
 		head = 1,
 		body = 2,
-		arms = 3,
+		under_armor = 3, // worn under the body piece (hauberks, shirts)
 		pants = 4,
-		leggings = 5,    // boots / leggings
+		feet = 5,        // shoes, boots
 		neck = 6,
 		left_hand = 7,   // shield
 		right_hand = 8,  // one-handed weapon
@@ -28,7 +28,71 @@ namespace hb::shared::game
 		right_finger = 10,
 		left_finger = 11,
 		back = 12,       // cape
+		bow = 13,        // held in the left hand, occupies both hands (HB-0460)
+		finger = 14,     // a ring: an ITEM's position only, worn in right_finger (10) or left_finger (11)
+		full_body = 15,  // a body suit: replaces every armor / clothing slot, keeps neck, fingers and hands
 	};
+
+	// True for a slot an armor or clothing piece covers: what a full_body piece replaces, and is replaced by.
+	[[nodiscard]] constexpr bool covered_by_full_body(equip_position position)
+	{
+		return position == equip_position::head || position == equip_position::body ||
+		       position == equip_position::under_armor || position == equip_position::pants ||
+		       position == equip_position::feet || position == equip_position::back;
+	}
+
+	// The finger a ring goes on when the player names none: the right if free, else the left, else it replaces the right.
+	[[nodiscard]] constexpr equip_position choose_finger_slot(bool right_taken, bool left_taken)
+	{
+		if (right_taken && !left_taken)
+		{
+			return equip_position::left_finger;
+		}
+		return equip_position::right_finger;
+	}
+
+	// Does an item whose position is item_position go into the worn slot worn_slot? A ring fits either finger.
+	[[nodiscard]] constexpr bool fits_slot(equip_position item_position, equip_position worn_slot)
+	{
+		if (item_position == equip_position::finger)
+		{
+			return worn_slot == equip_position::right_finger || worn_slot == equip_position::left_finger;
+		}
+		return item_position != equip_position::none && item_position == worn_slot;
+	}
+
+	// True for a slot that fills both hands: a two-hander or a bow. Neither sits beside a shield or a weapon.
+	[[nodiscard]] constexpr bool occupies_both_hands(equip_position position)
+	{
+		return position == equip_position::two_hand || position == equip_position::bow;
+	}
+
+	// True for a slot that fills a hand at all: either hand alone, or both.
+	[[nodiscard]] constexpr bool occupies_a_hand(equip_position position)
+	{
+		return position == equip_position::left_hand || position == equip_position::right_hand ||
+		       occupies_both_hands(position);
+	}
+
+	// May two items be worn together? Not in the same slot, and a both-hands piece shares the hands with nothing.
+	[[nodiscard]] constexpr bool equip_positions_clash(equip_position first, equip_position second)
+	{
+		if (first == equip_position::none || second == equip_position::none)
+		{
+			return false;
+		}
+		if (first == second)
+		{
+			return true;
+		}
+		if ((first == equip_position::full_body && covered_by_full_body(second)) ||
+		    (second == equip_position::full_body && covered_by_full_body(first)))
+		{
+			return true;
+		}
+		return (occupies_both_hands(first) && occupies_a_hand(second)) ||
+		       (occupies_both_hands(second) && occupies_a_hand(first));
+	}
 
 	// What an item is made of - drives durability / breakage / repair / sound, for equippable and
 	// non-equippable items alike (a potion is glass). Grown as items are added.
@@ -42,6 +106,7 @@ namespace hb::shared::game
 		leather = 5, // boots, light armor
 		meat = 6,    // meat food
 		bread = 7,   // bread food
+		fish = 8,    // fish food
 		// chain, plate, ... added as items need them
 	};
 
@@ -56,6 +121,8 @@ namespace hb::shared::game
 		clothing = 5,   // worn garments (shirts, trousers, footwear); like armor, MAY carry defense
 		resource = 6,   // crafting / drop materials (slime jelly, mushrooms); stacks, not equippable
 		ammunition = 7, // carried in the bag and used up by a ranged weapon (arrows); stacks, not equippable
+		tool = 8,       // a gathering / crafting implement (pickaxe, fishing pole)
+		accessory = 9,  // jewellery worn for its effects (necklaces, rings)
 		// quest, ... added as items need them (food is a CONSUMABLE with sub_type food + a meat/bread material)
 	};
 
@@ -75,17 +142,66 @@ namespace hb::shared::game
 		bow = 10,     // ranged weapon that consumes ammunition (weapon, two-hand slot)
 		arrow = 11,   // bow ammunition (ammunition)
 		wand = 12,    // a caster's weapon: swings like a light melee weapon, saves mana (weapon, right-hand slot)
+		short_sword = 13,    // weapon, right-hand slot
+		long_sword = 14,     // weapon
+		one_handed_axe = 15, // weapon, right-hand slot
+		pickaxe = 16,        // tool (mining)
+		hammer = 17,         // weapon or tool
+		helmet = 18,         // armor, head slot
+		chestplate = 19,     // armor, body slot
+		robe = 20,           // clothing, body slot
+		hauberk = 21,        // armor, under_armor slot
+		shoes = 22,          // clothing, feet slot
+		necklace = 23,       // accessory, neck slot
+		ring = 24,           // accessory, finger
+		fishing_pole = 25,   // tool (fishing)
+		body_suit = 26,      // clothing, full_body
+		fish = 27,           // consumable food or resource; the specific fish is the material
 		// sword, axe, plate, ... added as items need them
 	};
 
-	// What kind of ammunition a ranged weapon consumes, and what kind an ammunition item is (items.ammo_type): on a
-	// ranged weapon it is the ammunition the weapon consumes; on an ammunition item it is the kind of ammunition it is.
-	// A weapon fires an item whose ammo_type matches its own. none = neither (every other item).
-	enum class ammo_type : std::uint8_t
+	// A robe reaches the feet, so it is never worn over a pants piece (user rule, 2026-10-12): true when one of the two
+	// is a robe (by sub-type, in whatever slot) and the other sits in the pants slot.
+	[[nodiscard]] constexpr bool robe_excludes_pants(equip_position first_slot, int first_sub_type,
+	                                                 equip_position second_slot, int second_sub_type)
+	{
+		const int robe = static_cast<int>(item_sub_type::robe);
+		return (first_sub_type == robe && second_slot == equip_position::pants) ||
+		       (second_sub_type == robe && first_slot == equip_position::pants);
+	}
+
+	// May two worn pieces sit together? Their slots must not clash, and a robe never goes with pants. Equipping
+	// one takes off every worn piece this is true for (the server rule; the client predicts with it).
+	[[nodiscard]] constexpr bool worn_pieces_clash(equip_position first_slot, int first_sub_type,
+	                                               equip_position second_slot, int second_sub_type)
+	{
+		return equip_positions_clash(first_slot, second_slot) ||
+		       robe_excludes_pants(first_slot, first_sub_type, second_slot, second_sub_type);
+	}
+
+	// A set's bonus when enough of its pieces are worn (item_set_definitions.bonus_kind, HB-0465). none = no bonus.
+	enum class item_set_bonus : std::uint8_t
 	{
 		none = 0,
-		arrow = 1,
+		hero_item_flameburst = 1, // VISUAL ONLY: the flameburst plays on the wearer at each attack and successful cast
+		dark_knight_shadow = 2,   // VISUAL ONLY, persistent: a smoke trail while moving, a shimmer when still
 	};
+
+	// True for a visual that plays per attack or cast (rides the attack/cast set_bonus flag); a persistent one never.
+	[[nodiscard]] constexpr bool is_per_attack_set_bonus(item_set_bonus bonus)
+	{
+		return bonus == item_set_bonus::hero_item_flameburst;
+	}
+
+	// items.required_faction travels as 0 when NULL: the item serves every faction.
+	inline constexpr int any_faction_restriction = 0;
+
+	// True when a player of `player_faction` (a game::faction value) may obtain or wear an item with this restriction
+	// (HB-0463). Shared so the server rule and the client's up-front block use one predicate.
+	[[nodiscard]] inline bool faction_can_use(int faction_restriction, int player_faction)
+	{
+		return faction_restriction == any_faction_restriction || faction_restriction == player_faction;
+	}
 
 	// Whether a garment is restricted to one sex (items.sex_restriction), numbered appearance sex + 1 so the check is
 	// a compare; any = either.
@@ -118,6 +234,7 @@ namespace hb::shared::game
 		on_item_use = 1,     // using the item from the bag (a potion drunk, a scroll read)
 		on_cast = 2,         // each spell the wearer casts while the item is EQUIPPED (a wand's mana save, its bonus)
 		on_equipped_use = 3, // using the item while it is EQUIPPED; no item carries one and no use path reads it yet
+		on_equip = 4,        // the item being EQUIPPED: active while worn, undone when it comes off (a pendant's pet)
 	};
 
 	// WHAT a configured item effect does (item_effects.kind), STABLE; 0 = nothing. Not the item_effects row id: a row
@@ -130,6 +247,10 @@ namespace hb::shared::game
 		magic_damage_bonus = 3, // on_cast: the wearer's spell damage gains value_min percent (15 = x1.15)
 		mana_save = 4,          // on_cast: the wearer's spells cost value_min percent less (caster_gear.h)
 		magic_damage_penalty = 5, // on_cast: the wearer's spell damage loses value_min percent (10 = x0.90)
+		summon_pet = 6,         // on_equip: the wearer's pet; value_min = pets_registry pet id, value_max = tier
+		restore_mana = 7,       // on_item_use: restore MP by a rolled amount in [value_min, value_max] (HB-0450)
+		restore_stamina = 8,    // on_item_use: restore SP by a rolled amount in [value_min, value_max] (HB-0450)
+		cure_poison = 9,        // on_item_use: removes the poison status (HB-0466)
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -139,7 +260,8 @@ namespace hb::shared::game
 	// Every kind that does something, for the reverse lookup below; append with the enum.
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
-		item_effect::magic_damage_penalty};
+		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
+		item_effect::restore_stamina, item_effect::cure_poison};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -156,6 +278,14 @@ namespace hb::shared::game
 			return "mana_save";
 		case item_effect::magic_damage_penalty:
 			return "magic_damage_penalty";
+		case item_effect::summon_pet:
+			return "summon_pet";
+		case item_effect::restore_mana:
+			return "restore_mana";
+		case item_effect::restore_stamina:
+			return "restore_stamina";
+		case item_effect::cure_poison:
+			return "cure_poison";
 		case item_effect::none:
 			break;
 		}

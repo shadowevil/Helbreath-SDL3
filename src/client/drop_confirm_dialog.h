@@ -18,7 +18,12 @@ namespace hb::client
 	public:
 		explicit drop_confirm_dialog(std::function<void(bool confirmed, bool dont_ask_again)> on_result);
 
-		void set_message(std::string message) { m_message = std::move(message); }
+		// a lang.json template and its arguments (an item name: server content, inserted as data, never parsed)
+		void set_message(std::string message, std::vector<std::string> arguments = {})
+		{
+			m_message = std::move(message);
+			m_arguments = std::move(arguments);
+		}
 		void on_open(screen_context& ctx) override;
 		// no close (X) button - Drop / Cancel (or Escape) are the way out
 		[[nodiscard]] bool shows_close_button() const override { return false; }
@@ -53,6 +58,8 @@ namespace hb::client
 		static constexpr int placeholder_content_h = 100;
 
 		std::string m_message;
+		std::vector<std::string> m_arguments;
+		rich_text::paragraph m_body;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = placeholder_content_h; // fitted in on_open (message + checkbox + buttons); drives page_content_height + size
 		rect m_drop_rect{};

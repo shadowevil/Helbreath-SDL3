@@ -99,11 +99,12 @@ namespace hb::client
 
 	std::vector<settings_screen::setting_row> settings_screen::category_rows(category cat)
 	{
-		// Sound is generated per channel: its labels are runtime lang lookups, so they cannot sit in the catalog
+		std::vector<setting_row> rows;
+		// Sound's volume rows are generated per channel: their labels are runtime lang lookups, so they cannot
+		// sit in the catalog. Its specific-sound toggles follow them as ordinary catalog rows.
 		if (cat == category::sound)
 		{
 			// [label] [slider] [on/off box]: the box is an ENABLED tick (checked = plays), not a mute
-			std::vector<setting_row> rows;
 			rows.push_back({.label = lang::get("settings.sound_master"), .sld = &m_master_volume,
 			                .mute = &m_master_enabled, .hint = "settings.hint_sound_master"});
 			for (int channel = 0; channel < sound_channel_count; ++channel)
@@ -112,12 +113,10 @@ namespace hb::client
 				                .sld = &m_channel_volume[channel], .mute = &m_channel_enabled[channel],
 				                .hint = channel_hint_ids[static_cast<std::size_t>(channel)]});
 			}
-			return rows;
 		}
 
-		// every other page comes from the catalog, in ITS order under ITS headings, so this screen and the
-		// in-game window cannot list different settings
-		std::vector<setting_row> rows;
+		// the catalog rows, in ITS order under ITS headings, so this screen and the in-game window cannot list
+		// different settings
 		for (const bound_setting& bound : m_controls.rows_of(cat))
 		{
 			rows.push_back(setting_row{.def = bound.def,
@@ -125,6 +124,7 @@ namespace hb::client
 			                           .tog = bound.tog,
 			                           .drop = bound.drop,
 			                           .sld = bound.sld,
+			                           .seg = bound.seg,
 			                           .has_preview = bound.def->has_preview,
 			                           .section = bound.def->section,
 			                           .hint = bound.def->hint});
@@ -292,6 +292,14 @@ namespace hb::client
 			{
 				row.sld->set_bounds(rect{control_x, control_y, row_control_w, control_h});
 			}
+			else if (row.seg != nullptr)
+			{
+				const int label_end =
+					row_x + m_context.font_general.measure_text(row.label) + hint_marker_width(m_context.font_icon);
+				// segments are buttons, so they measure and draw in the kit button label face
+				row.seg->set_bounds(place_segmented(*row.seg, m_context.font_general_label, label_end,
+				                                    area.x + area.width, control_w, control_y, control_h));
+			}
 			if (row.mute != nullptr)
 			{
 				// the tick takes the rightmost slot, so it and the slider never share a hit pixel
@@ -339,10 +347,8 @@ namespace hb::client
 			if (at.opens_section)
 			{
 				// the heading in pale parchment (its rows are gold), underlined, so it reads as the group's title
-				body.draw_text_shadowed(target, lang::get(row.section), area.x, at.heading_y,
-				                        section_heading_color, ui_colors::text_shadow);
-				const int rule_y = at.heading_y + body.get_line_height() + screen_sections.rule_gap;
-				target.fill_rect(rect{area.x, rule_y, area.width, section_rule_thickness}, section_rule_color);
+				draw_section_header(target, body, lang::get(row.section), area.x, at.heading_y, area.width,
+				                    screen_sections, section_ink::shadowed);
 			}
 			const int indent = at.indent;
 			const int y = at.row_y;
@@ -352,6 +358,13 @@ namespace hb::client
 			{
 				row.tog->render(target, box_font, body, row.label, ui_colors::gold_label);
 				badge_x = area.x + indent + body.measure_text(row.label);
+			}
+			else if (row.seg != nullptr)
+			{
+				body.draw_text_shadowed(target, row.label, area.x + indent, label_y, ui_colors::gold_label,
+				                        ui_colors::text_shadow);
+				badge_x = area.x + indent + body.measure_text(row.label);
+				row.seg->render(target, m_context.font_general_label);
 			}
 			else if (row.drop != nullptr || row.sld != nullptr)
 			{
@@ -478,6 +491,12 @@ namespace hb::client
 				return true;
 			}
 			if (row.sld != nullptr && row.sld->handle_event(incoming, changed))
+			{
+				if (changed)
+					apply_change(row);
+				return true;
+			}
+			if (row.seg != nullptr && row.seg->handle_event(incoming, changed))
 			{
 				if (changed)
 					apply_change(row);
@@ -1053,6 +1072,16 @@ namespace hb::client
 			{
 				add_widget_value(out, id, widget_kind::slider, row.label, row.sld->bounds(),
 				                 std::format("{}", row.sld->value()));
+			}
+			else if (row.seg != nullptr && intersects(viewport, row.seg->bounds()))
+			{
+				// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
+				for (std::size_t i = 0; i < row.seg->options().size(); ++i)
+				{
+					add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, row.seg->options()[i],
+					                 row.seg->segment_rect(i),
+					                 std::string(checkbox_value(static_cast<int>(i) == row.seg->selected())));
+				}
 			}
 			// the sound rows' on/off tick, and the scale rows' inline Preview button
 			if (row.mute != nullptr && intersects(viewport, row.mute->bounds()))

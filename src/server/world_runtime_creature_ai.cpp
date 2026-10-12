@@ -5,12 +5,15 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,6 +60,22 @@ namespace hb::server
 		subject.chase_best_gap = npc::chase_gap_unmeasured; // the give-up clock starts at its first decision
 		subject.chase_progress_time = 0.0;
 		subject.chase_path_reaches = true; // no search has said otherwise yet
+		subject.closing_in = false;
+	}
+
+	void world_runtime::switch_target(npc& subject, std::uint32_t target_id)
+	{
+		if (subject.state != npc::ai_state::chase || subject.target_id == 0)
+		{
+			take_target(subject, target_id);
+			return;
+		}
+		// The contact point, the give-up clock and the leash state stand; only the plan is thrown away, so the next
+		// decision paths toward the new target.
+		subject.target_id = target_id;
+		subject.path.clear();
+		subject.path_index = 0;
+		subject.chase_planned = false;
 	}
 
 	bool world_runtime::terrain_offers_path(const npc& subject)
@@ -70,7 +89,7 @@ namespace hb::server
 		return !path.empty() && path.back() == goal;
 	}
 
-	void world_runtime::judge_chase_progress(npc& subject, int gap, bool rooted, double now)
+	void world_runtime::judge_chase_progress(npc& subject, int gap, int reach, bool rooted, double now)
 	{
 		const bool judged_before = subject.chase_best_gap != npc::chase_gap_unmeasured;
 		if (rooted && judged_before)
@@ -82,7 +101,7 @@ namespace hb::server
 		subject.chase_best_gap = std::min(subject.chase_best_gap, gap);
 		// In reach it is waiting on its own swing, and with a path it is waiting on the bodies in its way:
 		// neither is being stuck (user, 2026-10-01).
-		if (nearer || gap <= subject.attack_radius || terrain_offers_path(subject))
+		if (nearer || gap <= reach || terrain_offers_path(subject))
 		{
 			subject.chase_progress_time = std::max(subject.chase_progress_time, now);
 		}
@@ -269,7 +288,7 @@ namespace hb::server
 
 	world_runtime::client_session* world_runtime::present_owner_of(const npc& subject)
 	{
-		// By character id, so a relog still finds them; an owner on another map counts as absent.
+		// By character id; an owner on another map counts as absent.
 		client_session* owner = subject.is_summon() ? find_session_by_character(subject.summoner_character_id)
 		                                            : nullptr;
 		return owner != nullptr && owner->map_id == subject.map_id ? owner : nullptr;
@@ -290,6 +309,21 @@ namespace hb::server
 		return terms;
 	}
 
+	bool world_runtime::owner_side_of(const npc& subject, std::uint32_t id) const
+	{
+		if (!subject.is_summon() || id == 0)
+		{
+			return false;
+		}
+		if (const client_session* owner = find_session_by_character(subject.summoner_character_id);
+		    owner != nullptr && owner->entity.id() == id)
+		{
+			return true;
+		}
+		const npc* creature = find_npc(id);
+		return creature != nullptr && creature->summoner_character_id == subject.summoner_character_id;
+	}
+
 	bool world_runtime::player_is_prey(const npc& subject, const client_session& candidate,
 	                                   const prey_terms& terms) const
 	{
@@ -306,7 +340,8 @@ namespace hb::server
 		}
 		// A guard ignores travelers; a summon never hunts its summoner, whom a criminal brand reads as an enemy.
 		const game::combatant_identity identity = game::identity_of_player(candidate.entity);
-		if (game::compute_relationship(terms.self, identity) != game::relationship::enemy ||
+		const bool aggressor = terms.aggressor_id != 0 && candidate.entity.id() == terms.aggressor_id;
+		if ((!aggressor && game::compute_relationship(terms.self, identity) != game::relationship::enemy) ||
 		    (subject.is_summon() && candidate.character_id == subject.summoner_character_id))
 		{
 			return false;
@@ -334,7 +369,8 @@ namespace hb::server
 		}
 		// Only creatures this one is hostile to (a guard -> an enemy monster), and only ones it can see.
 		const game::combatant_identity identity = game::identity_of_creature(candidate.entity);
-		if (game::compute_relationship(terms.self, identity) != game::relationship::enemy ||
+		const bool aggressor = terms.aggressor_id != 0 && candidate.entity.id() == terms.aggressor_id;
+		if ((!aggressor && game::compute_relationship(terms.self, identity) != game::relationship::enemy) ||
 		    concealed_from_viewer(terms.self, subject.entity.id(), candidate.entity.id(), identity))
 		{
 			return false;
@@ -375,15 +411,45 @@ namespace hb::server
 		return found.has_value() ? find_npc(found->id) : nullptr;
 	}
 
-	void world_runtime::wake_creature(npc& subject, double now)
+	world_runtime::found_prey world_runtime::nearest_prey(const npc& subject, int radius, const prey_terms& terms)
+	{
+		const std::optional<tile_index::occupant> found = m_tiles.nearest(
+			subject.map_id, subject.entity.tile_x(), subject.entity.tile_y(), radius, std::nullopt,
+			[this, &subject, &terms](const tile_index::occupant& listed)
+			{
+				if (listed.kind == tile_index::occupant_kind::player)
+				{
+					const client_session* candidate = find_session_by_sequence(listed.order);
+					return candidate != nullptr && player_is_prey(subject, *candidate, terms);
+				}
+				const npc* candidate = find_npc(listed.id);
+				return candidate != nullptr && creature_is_prey(subject, *candidate, terms);
+			});
+		found_prey prey;
+		if (!found.has_value())
+		{
+			return prey;
+		}
+		if (found->kind == tile_index::occupant_kind::player)
+		{
+			prey.player = find_session_by_sequence(found->order);
+		}
+		else
+		{
+			prey.creature = find_npc(found->id);
+		}
+		return prey;
+	}
+
+	void world_runtime::wake_creature(npc& subject, double now, scripts::wake_cause cause)
 	{
 		if (m_activity.wake(subject, now))
 		{
-			start_awake(subject, now);
+			start_awake(subject, now, cause);
 		}
 	}
 
-	void world_runtime::start_awake(npc& subject, double now)
+	void world_runtime::start_awake(npc& subject, double now, scripts::wake_cause cause)
 	{
 		// A crowd woken by one step must not all think on one tick: each first decision falls somewhere in the next
 		// decision interval, out of sight in the margin beyond the view range.
@@ -392,6 +458,9 @@ namespace hb::server
 		subject.next_step_time = std::max(subject.next_step_time, first_decision);
 		// The time asleep is not caught up: a creature woken wounded waits its regen_time first.
 		restart_regen_clock(subject, now);
+		static_cast<void>(fire_hook<scripts::hook_creature_after_wake>(
+			subject, now, [cause](const scripts::hook_context& context)
+			{ return scripts::hook_creature_after_wake{.context = context, .cause = cause}; }));
 	}
 
 	void world_runtime::wake_creatures_near(const client_session& session, double now)
@@ -412,7 +481,7 @@ namespace hb::server
 			if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), subject->entity.tile_x(),
 			                             subject->entity.tile_y()) <= m_npc_activation_radius_tiles)
 			{
-				wake_creature(*subject, now);
+				wake_creature(*subject, now, scripts::wake_cause::player_near);
 			}
 		}
 	}
@@ -533,20 +602,28 @@ namespace hb::server
 		// (HB-0272, HB-0273) - or, for a pet, the pet and its target from the summoner.
 		const chase_leash chase = leash_of(subject, owner);
 		const bool leashed_to_owner = chase.to_owner;
-		const int leash = chase.tiles;
+		// Sight only governs acquiring a target (HB-0413): a target within its farthest declared reach is never beyond
+		// the leash, whatever the leash says.
+		int leash = chase.tiles;
+		if (subject.state == npc::ai_state::chase && !leashed_to_owner && leash != creature_template::chase_unlimited)
+		{
+			leash = std::max(leash, reach_of(subject));
+		}
 		const game::tile_coord chase_anchor = chase.anchor;
 
 		// While chasing, drop a target that is gone or concealed from us, and break off when we strayed too far.
 		if (subject.state == npc::ai_state::chase)
 		{
-			const bool target_ok = target_valid && target_map_id == subject.map_id;
+			// A summon never holds its owner's side, however the target was taken (HB-0455).
+			const bool target_ok =
+				target_valid && target_map_id == subject.map_id && !owner_side_of(subject, subject.target_id);
 			const leash_verdict leashed = judge_leash(chase_anchor, leash, here, {target_x, target_y}, chase.measure);
 			// The give-up (user, 2026-10-01, HB-0278): the terrain offers no path, and no nearer and no strike
 			// attempted for the whole window. A pet leashed to its owner is not asked.
 			if (target_ok)
 			{
 				judge_chase_progress(subject, game::chebyshev_distance(here.x, here.y, target_x, target_y),
-				                     gates_of(subject.statuses).blocks_move, now);
+				                     reach_of(subject), gates_of(subject.statuses).blocks_move, now);
 			}
 			const bool stalled =
 				!leashed_to_owner && chase_stalled(subject, now, m_combat.creature_chase_give_up_seconds);
@@ -556,6 +633,7 @@ namespace hb::server
 				resolve_chase_drop(target_ok, target_concealed, leashed.target_beyond, leashed.we_strayed, stalled);
 			if (drop != chase_drop_reason::keep)
 			{
+				const std::uint32_t lost_target_id = subject.target_id;
 				// A leash pull (user, 2026-10-01): dropped by the leash or by a give-up outside its wander range,
 				// it ignores every target until it is back. A pet heels instead.
 				subject.leash_pulled = drop_pulls_leash(drop, subject, leashed_to_owner);
@@ -576,6 +654,15 @@ namespace hb::server
 				subject.path_index = 0;
 				subject.chase_planned = false;
 				target_valid = false;
+				static_cast<void>(fire_hook<scripts::hook_creature_after_disengage>(
+					subject, now,
+					[&](const scripts::hook_context& context)
+					{
+						return scripts::hook_creature_after_disengage{.context = context,
+						                                              .reason = disengage_reason_of(drop),
+						                                              .target_id = lost_target_id,
+						                                              .heading_home = subject.leash_pulled};
+					}));
 			}
 		}
 
@@ -589,26 +676,41 @@ namespace hb::server
 			subject.evade_logged_ids.clear();
 		}
 
+		// A script's pick of target (HB-0395), for a wanderer and a chaser alike: a switch keeps the leash anchor, and a
+		// pick taken or a cancel skips the nearest-first search below.
+		bool search_skipped = false;
+		const bool may_pick = subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow ||
+		                      subject.state == npc::ai_state::chase;
+		if (subject.scripted && may_pick && may_acquire(subject))
+		{
+			const scripted_target picked = choose_scripted_target(subject, owner, now);
+			search_skipped = picked.skip_search;
+			if (picked.switched_to.has_value())
+			{
+				target_x = picked.switched_to->x;
+				target_y = picked.switched_to->y;
+				target_valid = true;
+			}
+		}
+
 		// Acquire the nearest player or creature in aggro range that passes every filter (HB-0267): hostile,
-		// seen, past its arrival grace, not its summoner and inside the leash test above. A player wins a tie
-		// with a creature. Passive creatures never start a chase; a heeling summon acquires on the same terms.
-		if ((subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow) &&
+		// seen, past its arrival grace, not its summoner and inside the leash test above. One search, both kinds on
+		// equal footing (HB-0432), so a summon is found as a player is. Passive creatures never start a chase; a
+		// heeling summon acquires on the same terms.
+		if (!search_skipped && (subject.state == npc::ai_state::wander || subject.state == npc::ai_state::follow) &&
 		    subject.is_aggressive && may_acquire(subject))
 		{
 			const prey_terms terms = prey_terms_of(subject, owner, now);
-			client_session* prey = timed_nearest_prey_player(subject, subject.aggro_radius, terms);
-			// A creature is taken only when it stands nearer than that player.
-			const int creature_radius =
-				prey != nullptr ? game::chebyshev_distance(prey->entity.tile_x(), prey->entity.tile_y(), here.x,
-				                                           here.y) - 1
-				                : subject.aggro_radius;
-			npc* prey_npc = timed_nearest_prey_creature(subject, creature_radius, terms);
+			const found_prey found = timed_nearest_prey(subject, subject.aggro_radius, terms);
+			client_session* prey = found.player;
+			npc* prey_npc = found.creature;
+			const std::uint32_t before = subject.target_id;
 			if (prey_npc != nullptr)
 			{
 				target_x = prey_npc->entity.tile_x();
 				target_y = prey_npc->entity.tile_y();
 				// hunted from out of every player's range: the prey wakes to fight or flee
-				wake_creature(*prey_npc, now);
+				wake_creature(*prey_npc, now, scripts::wake_cause::hunted_by_creature);
 				take_target(subject, prey_npc->entity.id());
 			}
 			else if (prey != nullptr)
@@ -617,17 +719,27 @@ namespace hb::server
 				target_y = prey->entity.tile_y();
 				take_target(subject, prey->entity.id());
 			}
+			note_engaged(subject, before, scripts::engage_cause::found_by_search, now);
 			if (subject.target_id != 0)
 			{
 				target_valid = true;
 			}
 		}
 
-		// (re)plan the path for the current state
+		// (re)plan the path for the current state; creature_before_chase (HB-0405) may move where it stops, or cancel
+		// this beat's plan (it walks the path it has)
+		bool chase_cancelled = false;
+		int stop_at_tiles = 0;
+		int range = 0;
 		if (subject.state == npc::ai_state::chase && target_valid)
 		{
-			const int range = game::chebyshev_distance(here.x, here.y, target_x, target_y);
-			if (range <= subject.attack_radius)
+			range = game::chebyshev_distance(here.x, here.y, target_x, target_y);
+			stop_at_tiles = reach_of(subject, subject.closing_in);
+			stop_at_tiles = scripted_stop_at(subject, range, stop_at_tiles, chase_cancelled, now);
+		}
+		if (subject.state == npc::ai_state::chase && target_valid && !chase_cancelled)
+		{
+			if (range <= stop_at_tiles)
 			{
 				// within hitting distance: hold position instead of pressing onto the target's tile
 				subject.path.clear();
@@ -672,11 +784,10 @@ namespace hb::server
 		// path is left alone here, and is replaced only by an acquisition above.
 	}
 
-	world_runtime::client_session* world_runtime::timed_nearest_prey_player(const npc& subject, int radius,
-	                                                                        const prey_terms& terms)
+	world_runtime::found_prey world_runtime::timed_nearest_prey(const npc& subject, int radius, const prey_terms& terms)
 	{
 		const double started = monotonic_seconds();
-		client_session* found = nearest_prey_player(subject, radius, terms);
+		const found_prey found = nearest_prey(subject, radius, terms);
 		++m_report_ai.search_calls;
 		m_report_ai.search_seconds += monotonic_seconds() - started;
 		return found;
@@ -690,15 +801,6 @@ namespace hb::server
 		++m_report_ai.search_calls;
 		m_report_ai.search_seconds += monotonic_seconds() - started;
 		return in_range;
-	}
-
-	npc* world_runtime::timed_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms)
-	{
-		const double started = monotonic_seconds();
-		npc* found = nearest_prey_creature(subject, radius, terms);
-		++m_report_ai.search_calls;
-		m_report_ai.search_seconds += monotonic_seconds() - started;
-		return found;
 	}
 
 	std::vector<hb::shared::game::tile_coord> world_runtime::timed_find_path(
@@ -959,6 +1061,388 @@ namespace hb::server
 		return std::max(subject.step_pause, min_step_pause_seconds);
 	}
 
+	world_runtime::scripted_target world_runtime::choose_scripted_target(npc& subject, const client_session* owner,
+	                                                                     double now)
+	{
+		scripted_target result;
+		const std::uint32_t current = subject.target_id;
+		std::uint32_t picked = current;
+		bool cancel = false;
+		static_cast<void>(fire_hook<scripts::hook_creature_before_engage>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_before_engage{
+					.context = context, .current_target_id = current, .target_id = picked, .cancel = cancel};
+			}));
+		if (cancel)
+		{
+			result.skip_search = true;
+			return result;
+		}
+		// 0 or the same target changes nothing: a script cannot drop a chase (the drop rules own that).
+		if (picked == current || picked == 0)
+		{
+			return result;
+		}
+		// A pick is kept only if it passes the prey rules the search would have asked.
+		const prey_terms terms = prey_terms_of(subject, owner, now);
+		std::optional<hb::shared::game::tile_coord> tile;
+		if (const client_session* player = find_session(picked);
+		    player != nullptr && player_is_prey(subject, *player, terms))
+		{
+			tile = hb::shared::game::tile_coord{player->entity.tile_x(), player->entity.tile_y()};
+		}
+		else if (const npc* creature = find_npc(picked);
+		         creature != nullptr && creature != &subject && creature_is_prey(subject, *creature, terms))
+		{
+			tile = hb::shared::game::tile_coord{creature->entity.tile_x(), creature->entity.tile_y()};
+		}
+		if (!tile.has_value() || owner_side_of(subject, picked))
+		{
+			m_scripts.count_refused_answer(scripts::hook_id::creature_before_engage);
+			return result;
+		}
+		switch_target(subject, picked);
+		note_engaged(subject, current, scripts::engage_cause::picked_by_script, now);
+		result.skip_search = true;
+		result.switched_to = tile;
+		return result;
+	}
+
+	void world_runtime::note_engaged(const npc& subject, std::uint32_t before, scripts::engage_cause cause, double now)
+	{
+		const std::uint32_t taken = subject.target_id;
+		if (taken == 0 || taken == before)
+		{
+			return;
+		}
+		static_cast<void>(fire_hook<scripts::hook_creature_after_engage>(
+			subject, now, [taken, cause](const scripts::hook_context& context)
+			{ return scripts::hook_creature_after_engage{.context = context, .target_id = taken, .cause = cause}; }));
+	}
+
+	int world_runtime::scripted_stop_at(const npc& subject, int range, int stop_at_tiles, bool& cancel, double now)
+	{
+		int stop_at = stop_at_tiles;
+		static_cast<void>(fire_hook<scripts::hook_creature_before_chase>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_before_chase{.context = context,
+				                                           .target_id = subject.target_id,
+				                                           .distance_tiles = range,
+				                                           .stop_at_tiles = stop_at,
+				                                           .cancel = cancel};
+			}));
+		const scripts::reach_band clamped = clamped_reach({.max_tiles = stop_at});
+		if (clamped.max_tiles != stop_at)
+		{
+			m_scripts.count_refused_answer(scripts::hook_id::creature_before_chase);
+		}
+		return clamped.max_tiles;
+	}
+
+	world_runtime::creature_victim world_runtime::creature_victim_of(const npc& subject, double now)
+	{
+		const std::uint32_t target_id = subject.target_id;
+		creature_victim victim;
+		if (client_session* player = find_session(target_id))
+		{
+			// a player target must be settled on its tile and past its arrival grace, and a dead one is no longer struck
+			victim.player = player;
+			victim.tile = {player->entity.tile_x(), player->entity.tile_y()};
+			victim.ready = !player->dead && player->map_id == subject.map_id && now >= player->settled_at_seconds &&
+			               !arrival_protected(*player, now);
+			return victim;
+		}
+		if (npc* creature = find_npc(target_id); creature != nullptr && !creature->dead)
+		{
+			// a CREATURE target's "settled" is its own glide-end (next_step_time - step_pause)
+			victim.creature = creature;
+			victim.tile = {creature->entity.tile_x(), creature->entity.tile_y()};
+			victim.ready = creature->map_id == subject.map_id && now >= creature->next_step_time - creature->step_pause;
+		}
+		return victim;
+	}
+
+	scripts::attack_list world_runtime::attacks_of(const npc& subject)
+	{
+		if (std::optional<scripts::attack_list> declared = m_scripts.declared_attacks(subject))
+		{
+			return *declared;
+		}
+		return {scripts::attack_option{.kind = scripts::attack_kind::swing,
+		                               .reach = {.max_tiles = std::max(scripts::reach_band::adjacent_tiles,
+		                                                               subject.attack_radius)}}};
+	}
+
+	bool world_runtime::attack_usable(const npc& subject, const scripts::attack_option& attack) const
+	{
+		return attack.kind == scripts::attack_kind::swing || m_script_bridge.can_cast(subject.entity.id(), attack.spell_id);
+	}
+
+	scripts::reach_band world_runtime::clamped_reach(scripts::reach_band reach)
+	{
+		constexpr int floor = scripts::reach_band::adjacent_tiles;
+		constexpr int ceiling = hb::shared::game::spell_view_range_tiles;
+		const int max_tiles = std::clamp(reach.max_tiles, floor, ceiling);
+		return {.min_tiles = std::clamp(reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
+	}
+
+	scripts::reach_band world_runtime::attack_band(const scripts::attack_option& attack) const
+	{
+		if (attack.kind == scripts::attack_kind::swing)
+		{
+			return clamped_reach(attack.reach);
+		}
+		const spell_definition* spell = m_spells.definition_of(attack.spell_id);
+		const int floor = scripts::reach_band::adjacent_tiles;
+		const int ceiling = spell != nullptr ? spell->cast_range_tiles : hb::shared::game::spell_view_range_tiles;
+		const int max_tiles = std::clamp(attack.reach.max_tiles, floor, std::max(floor, ceiling));
+		return {.min_tiles = std::clamp(attack.reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
+	}
+
+	world_runtime::attack_pick world_runtime::pick_attack(const npc& subject, const scripts::attack_list& attacks,
+	                                                      int gap)
+	{
+		constexpr int roll_low = 0;
+		constexpr int roll_high = scripts::attack_option::certain_percent - 1;
+		std::array<const scripts::attack_option*, scripts::attack_list::capacity> spells{};
+		std::array<const scripts::attack_option*, scripts::attack_list::capacity> swings{};
+		std::size_t spell_count = 0;
+		std::size_t swing_count = 0;
+		for (const scripts::attack_option& attack : attacks.options())
+		{
+			if (!attack_band(attack).holds(gap) || !attack_usable(subject, attack))
+			{
+				continue;
+			}
+			if (attack.kind == scripts::attack_kind::spell)
+			{
+				spells[spell_count++] = &attack;
+			}
+			else
+			{
+				swings[swing_count++] = &attack;
+			}
+		}
+		int roll = m_attack_roll.range(roll_low, roll_high);
+#ifdef DEF_CLAUDE_TESTING
+		roll = m_forced_attack_roll.value_or(roll);
+#endif
+		int share_end = 0;
+		for (std::size_t index = 0; index < spell_count; ++index)
+		{
+			share_end += spells[index]->chance_percent;
+			if (roll < share_end)
+			{
+				return {.attack = spells[index]};
+			}
+		}
+		if (swing_count == 0)
+		{
+			return {.cast_missed = spell_count > 0};
+		}
+		return {.attack = swings[static_cast<std::size_t>(m_attack_roll.range(0, static_cast<int>(swing_count) - 1))]};
+	}
+
+	hb::shared::game::tile_coord world_runtime::tile_past(hb::shared::game::tile_coord caster,
+	                                                      hb::shared::game::tile_coord target, int tiles_past)
+	{
+		const int dx = target.x - caster.x;
+		const int dy = target.y - caster.y;
+		const int major = std::max(std::abs(dx), std::abs(dy));
+		if (major == 0 || tiles_past <= 0)
+		{
+			return target;
+		}
+		const double scale = static_cast<double>(tiles_past) / static_cast<double>(major);
+		return {target.x + static_cast<int>(std::lround(dx * scale)), target.y + static_cast<int>(std::lround(dy * scale))};
+	}
+
+	hb::shared::game::tile_coord world_runtime::spell_aim_tile(const npc& subject, const spell_definition& spell,
+	                                                           const scripts::attack_option& attack,
+	                                                           hb::shared::game::tile_coord victim_tile)
+	{
+		int tiles_past = 0;
+		if (attack.aim == scripts::aim_past_mode::exactly)
+		{
+			tiles_past = attack.aim_past_tiles;
+		}
+		else if (attack.aim == scripts::aim_past_mode::up_to)
+		{
+			tiles_past = m_attack_roll.range(0, attack.aim_past_tiles);
+		}
+		const hb::shared::game::tile_coord caster{subject.entity.tile_x(), subject.entity.tile_y()};
+		const hb::shared::game::tile_coord aim = tile_past(caster, victim_tile, tiles_past);
+		const auto map = m_map_data_by_id.find(subject.map_id);
+		const bool on_map = map == m_map_data_by_id.end() || map->second->in_bounds(aim.x, aim.y);
+		const bool in_range = hb::shared::game::chebyshev_distance(caster.x, caster.y, aim.x, aim.y) <=
+		                      spell.cast_range_tiles;
+		return on_map && in_range ? aim : victim_tile;
+	}
+
+	int world_runtime::reach_of(const npc& subject, bool swings_only)
+	{
+		int farthest = 0;
+		const scripts::attack_list attacks = attacks_of(subject); // held: its options() view dies with a temporary
+		for (const scripts::attack_option& attack : attacks.options())
+		{
+			const bool counted = !swings_only || attack.kind == scripts::attack_kind::swing;
+			if (counted && attack_usable(subject, attack))
+			{
+				farthest = std::max(farthest, attack_band(attack).max_tiles);
+			}
+		}
+		return std::max(farthest, scripts::reach_band::adjacent_tiles);
+	}
+
+	void world_runtime::run_attack_gate(npc& subject, double now)
+	{
+		// the attacker must be fully on its tile (not mid-glide) before it may act
+		const bool settled = now >= subject.next_step_time - subject.step_pause;
+		const creature_victim victim = creature_victim_of(subject, now);
+		if (!settled || !victim.ready)
+		{
+			return;
+		}
+		const int gap = hb::shared::game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(),
+		                                                     victim.tile.x, victim.tile.y);
+		const scripts::attack_list attacks = attacks_of(subject);
+		const attack_pick picked = pick_attack(subject, attacks, gap);
+		subject.closing_in = picked.cast_missed;
+		if (picked.attack == nullptr)
+		{
+			if (picked.cast_missed)
+			{
+				charge_attack_cadence(subject, now); // the beat is spent; the chase now closes to its swings
+			}
+			return;
+		}
+		scripts::attack_option attack = *picked.attack;
+		bool cancel = false;
+		static_cast<void>(fire_hook<scripts::hook_creature_before_attack>(
+			subject, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_creature_before_attack{.context = context,
+				                                            .target_id = subject.target_id,
+				                                            .distance_tiles = gap,
+				                                            .attack = attack,
+				                                            .cancel = cancel};
+			}));
+		if (!cancel)
+		{
+			use_attack(subject, victim, gap, attack, attacks, now);
+		}
+	}
+
+	void world_runtime::use_attack(npc& subject, const creature_victim& victim, int gap,
+	                               const scripts::attack_option& attack, const scripts::attack_list& attacks, double now)
+	{
+		const scripts::attack_option* swing = &attack;
+		if (attack.kind == scripts::attack_kind::spell)
+		{
+			const std::optional<scripts::cast_refusal> refused =
+				cast_chosen_spell(subject, attack, victim, now);
+			settle_cast_cooldown(subject, attack.spell_id, refused, attack.cooldown_ms, now);
+			if (!refused.has_value())
+			{
+				return;
+			}
+			refuse_creature_cast(subject, attack.spell_id, *refused, scripts::hook_id::creature_before_attack, now);
+			if (attack.cast_with_swing)
+			{
+				return; // the swing was the cast's motion: refused, it is no action this beat
+			}
+			// A plain cast refused: its first swing whose reach holds the gap goes instead.
+			const std::span<const scripts::attack_option> options = attacks.options();
+			const auto fallback = std::find_if(options.begin(), options.end(),
+			                                   [&](const scripts::attack_option& option)
+			                                   {
+				                                   return option.kind == scripts::attack_kind::swing &&
+				                                          attack_band(option).holds(gap);
+			                                   });
+			if (fallback == options.end())
+			{
+				return;
+			}
+			swing = &*fallback;
+		}
+		const scripts::reach_band reach = attack_band(*swing);
+		const bool clamped = reach.max_tiles != swing->reach.max_tiles || reach.min_tiles != swing->reach.min_tiles;
+		if (clamped || !reach.holds(gap))
+		{
+			m_scripts.count_refused_answer(scripts::hook_id::creature_before_attack);
+		}
+		if (reach.holds(gap))
+		{
+			creature_strike(subject, victim, now, swing->critical ? attack_type_critical : attack_type_basic,
+			                swing->critical_bonus);
+		}
+	}
+
+	std::optional<scripts::cast_refusal> world_runtime::cast_chosen_spell(npc& subject,
+	                                                                      const scripts::attack_option& attack,
+	                                                                      const creature_victim& victim, double now)
+	{
+		const spell_definition* spell = m_spells.definition_of(attack.spell_id);
+		if (spell == nullptr)
+		{
+			return scripts::cast_refusal::unknown_spell;
+		}
+		// One action per beat: the cast takes the swing's cadence and turns it to face its mark.
+		const hb::shared::game::entity& mark = victim.player != nullptr
+		                                           ? static_cast<const hb::shared::game::entity&>(victim.player->entity)
+		                                           : victim.creature->entity;
+		const hb::shared::game::tile_coord aim = spell_aim_tile(subject, *spell, attack, victim.tile);
+		return try_creature_cast(subject, *spell, aim.x, aim.y, cast_target_rule::faction, now,
+		                         creature_cast_swing{.mark = &mark, .shown = attack.cast_with_swing});
+	}
+
+	void world_runtime::refuse_creature_cast(npc& subject, std::int32_t spell_id, scripts::cast_refusal reason,
+	                                         scripts::hook_id chosen_by, double now)
+	{
+		m_scripts.count_refused_answer(chosen_by);
+		static_cast<void>(fire_hook<scripts::hook_creature_cast_refused>(
+			subject, now, [spell_id, reason](const scripts::hook_context& context)
+			{ return scripts::hook_creature_cast_refused{.context = context, .spell_id = spell_id, .reason = reason}; }));
+	}
+
+	bool world_runtime::cast_cooling_down(const npc& caster, std::int32_t spell_id, double now)
+	{
+		const auto running = std::find_if(caster.cast_cooldowns.begin(), caster.cast_cooldowns.end(),
+		                                  [spell_id](const npc::cast_cooldown& cooldown)
+		                                  { return cooldown.spell_id == spell_id; });
+		return running != caster.cast_cooldowns.end() && now < running->ready_at_seconds;
+	}
+
+	void world_runtime::start_cast_cooldown(npc& caster, std::int32_t spell_id, int cooldown_ms, double now)
+	{
+		std::erase_if(caster.cast_cooldowns,
+		              [spell_id](const npc::cast_cooldown& cooldown) { return cooldown.spell_id == spell_id; });
+		if (cooldown_ms <= 0)
+		{
+			return;
+		}
+		caster.cast_cooldowns.push_back(npc::cast_cooldown{
+			.spell_id = spell_id,
+			.ready_at_seconds = now + static_cast<double>(cooldown_ms) / hb::shared::units::milliseconds_per_second});
+	}
+
+	void world_runtime::settle_cast_cooldown(npc& caster, std::int32_t spell_id,
+	                                         std::optional<scripts::cast_refusal> refused, int cooldown_ms, double now)
+	{
+		const bool went_out = !refused.has_value();
+		const bool out_of_range = refused == scripts::cast_refusal::out_of_range;
+		const bool none_running = !cast_cooling_down(caster, spell_id, now);
+		if (went_out || (out_of_range && none_running))
+		{
+			start_cast_cooldown(caster, spell_id, cooldown_ms, now);
+		}
+	}
+
 	void world_runtime::tick_npcs(double now)
 	{
 		namespace game = hb::shared::game;
@@ -1004,38 +1488,11 @@ namespace hb::server
 			const status_gates npc_gates = gates_of(subject.statuses);
 			const double pace = npc_gates.speed_scale;
 
-			// Melee on its own attack cadence, separate from stepping, against a target within attack_radius.
+			// Its attack on its own cadence, separate from stepping: one gate for either kind of target.
 			if (!flinching && !npc_gates.blocks_attack && subject.state == npc::ai_state::chase &&
 			    subject.target_id != 0 && now >= subject.next_attack_time)
 			{
-				// the attacker must be fully on its tile (not mid-glide) before it may strike
-				const bool creature_settled = now >= subject.next_step_time - subject.step_pause;
-				const auto in_reach = [&](int tx, int ty)
-				{
-					return game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(), tx, ty) <=
-					       subject.attack_radius;
-				};
-				if (client_session* victim = find_session(subject.target_id))
-				{
-					// a player target must be settled on its tile, and a dead one is no longer struck
-					if (!victim->dead && victim->map_id == subject.map_id && creature_settled &&
-					    now >= victim->settled_at_seconds &&
-					    in_reach(victim->entity.tile_x(), victim->entity.tile_y()))
-					{
-						creature_attack(subject, *victim, now);
-					}
-				}
-				else if (npc* victim_npc = find_npc(subject.target_id);
-				         victim_npc != nullptr && !victim_npc->dead)
-				{
-					// a CREATURE target's "settled" is its own glide-end (next_step_time - step_pause)
-					const bool victim_settled = now >= victim_npc->next_step_time - victim_npc->step_pause;
-					if (victim_npc->map_id == subject.map_id && creature_settled && victim_settled &&
-					    in_reach(victim_npc->entity.tile_x(), victim_npc->entity.tile_y()))
-					{
-						creature_attack_creature(subject, *victim_npc, now);
-					}
-				}
+				run_attack_gate(subject, now);
 			}
 
 			// The glide has ended and it rests on the tile: tell observers once so the remote leaves its walk. Not

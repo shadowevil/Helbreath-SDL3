@@ -627,13 +627,13 @@ namespace hb::client
 		                      - (2 * line_h - delete_row_leading))
 		                         / 2;
 		const int row2_y = row1_y + line_h;
-		const int name_total = body.measure_text(name_label) + delete_name_gap + body.measure_text(m_delete_name);
-		const int name_x = area.x + (area.width - name_total) / 2;
-		body.draw_text(target, name_label, name_x, row1_y, dialog_label);
-		body.draw_text(target, m_delete_name, name_x + body.measure_text(name_label) + delete_name_gap, row1_y,
-		               dialog_value);
-		body.draw_text(target, question, area.x + (area.width - body.measure_text(question)) / 2, row2_y,
-		               dialog_label);
+		// label then the name in the value colour, as ONE line: the name is an argument (data, never parsed)
+		const std::string name_line = rich_text::escape(name_label) + std::string(delete_name_markup);
+		const std::array<std::string, 1> name_argument{m_delete_name};
+		rich_text::draw_centred(target, m_delete_text[0], name_line, name_argument, rich_text::all_syntax, body, 0,
+		                        area.x, area.width, row1_y, dialog_label);
+		rich_text::draw_centred(target, m_delete_text[1], question, {}, rich_text::all_syntax, body, 0, area.x,
+		                        area.width, row2_y, dialog_label);
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		const std::array<int, 2> btn_xs{delete_yes_x, delete_no_x};
@@ -674,20 +674,22 @@ namespace hb::client
 		m_password_boxes.render(target);
 
 		// live feedback and directions between the form and the buttons
-		const auto draw_centered = [&](std::string_view text, int y, const color& text_color)
+		// each line a lang.json template, centred on the form's axis and laid out once (HB-0481)
+		const auto draw_centered = [&](rich_text::paragraph& cache, std::string_view text, int y, const color& ink)
 		{
-			body.draw_text(target, text, password_text_center_x - body.measure_text(text) / 2, y,
-			               text_color);
+			rich_text::draw_centred(target, cache, text, {}, rich_text::all_syntax, body, 0,
+			                        password_text_center_x - area.width / 2, area.width, y, ink);
 		};
 		if (!m_new_password.get_value().empty() || !m_confirm_password.get_value().empty())
 		{
 			const bool match = m_new_password.get_value() == m_confirm_password.get_value();
-			draw_centered(lang::get(match ? "charselect.password_match" : "charselect.password_nomatch"),
+			draw_centered(m_password_text[0],
+			              lang::get(match ? "charselect.password_match" : "charselect.password_nomatch"),
 			              password_match_y, match ? dialog_good : dialog_bad);
 		}
-		draw_centered(lang::get("charselect.password_hint1"), password_hint1_y, dialog_label);
-		draw_centered(lang::get("charselect.password_hint2"), password_hint2_y, dialog_label);
-		draw_centered(lang::get("charselect.password_warning"), password_warning_y, dialog_bad);
+		draw_centered(m_password_text[1], lang::get("charselect.password_hint1"), password_hint1_y, dialog_label);
+		draw_centered(m_password_text[2], lang::get("charselect.password_hint2"), password_hint2_y, dialog_label);
+		draw_centered(m_password_text[3], lang::get("charselect.password_warning"), password_warning_y, dialog_bad);
 
 		sprite& buttons = m_context.ui_widgets[ui_widgets::buttons];
 		const std::array<int, 2> btn_xs{password_change_x, password_cancel_x};
@@ -731,7 +733,8 @@ namespace hb::client
 				const item_catalog::item_display* display = item_catalog::get(piece.display_id);
 				if (display != nullptr && !display->model.empty())
 				{
-					worn.push_back(equipped_visual{display->model, piece.equip_position});
+					worn.push_back(
+						equipped_visual{display->model, piece.equip_position, piece.display_id, piece.color_id});
 				}
 			}
 			const auto action = static_cast<std::uint8_t>(character.action());

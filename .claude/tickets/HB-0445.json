@@ -1,0 +1,20 @@
+{
+  "id": "HB-0445",
+  "summary": "Pets snap to their new spot instead of floating there",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T03:46:48Z",
+  "updated": "2026-10-11T04:42:29Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0437"
+    ]
+  },
+  "body": "User report 2026-10-10 (screenshots: facing north, then west): the pet snaps instantly to its new offset from the owner when the owner turns or moves, instead of gliding there. A pure facing change should not teleport the pet: either it stays put or it floats smoothly to the new spot. Expected: pet position eases toward its target offset (floaty follow), on turn and on walk.\n\n2026-10-10: user confirmed turn and teleport in game - done.\n"
+}

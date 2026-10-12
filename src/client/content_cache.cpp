@@ -1,9 +1,12 @@
 #include "content_cache.h"
 
+#include "appearance_colors.h"
+
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <fstream>
 #include <iterator>
@@ -53,9 +56,10 @@ namespace hb::client
 		return m_directory / (file_id(resource) + std::string(cache_file_extension));
 	}
 
-	bool content_cache::is_localized(net::cache_resource resource)
+	bool content_cache::is_key_text_slice(net::cache_resource resource)
 	{
-		return static_cast<std::uint16_t>(resource) >= localized_resource_id_threshold;
+		return static_cast<std::uint16_t>(resource) >= localized_resource_id_threshold &&
+		       resource != net::cache_resource::script_strings && resource != net::cache_resource::chat_commands;
 	}
 
 	std::string_view content_cache::resource_label(net::cache_resource resource)
@@ -94,6 +98,14 @@ namespace hb::client
 			return "loc_spell";
 		case net::cache_resource::loc_status:
 			return "loc_status";
+		case net::cache_resource::script_strings:
+			return "script_strings";
+		case net::cache_resource::chat_commands:
+			return "chat_commands";
+		case net::cache_resource::loc_chat_command:
+			return "loc_chat_command";
+		case net::cache_resource::appearance_colors:
+			return "appearance_colors";
 		default:
 			return "unknown";
 		}
@@ -132,18 +144,24 @@ namespace hb::client
 		return stream.good();
 	}
 
-	void content_cache::store(net::cache_resource resource, std::vector<std::uint8_t> bytes)
+	bool content_cache::store(net::cache_resource resource, std::vector<std::uint8_t> bytes, std::uint64_t hash)
 	{
-		const std::uint64_t hash = hb::shared::util::fnv1a_64(bytes);
+		const auto held = m_blobs.find(resource);
+		if (held != m_blobs.end() && held->second.hash == hash)
+		{
+			return false; // the same bytes again: nothing to write and no view to rebuild
+		}
 		if (!write_file(path_of(resource), bytes))
 		{
 			hb::log::warning("cache: failed to write '{}' - it will re-fetch next session", resource_label(resource));
 		}
-		m_blobs[resource] = blob{std::move(bytes), hash};
+		m_blobs[resource] = blob{std::move(bytes), hash, 0};
+		return true;
 	}
 
 	void content_cache::load(std::span<const net::cache_resource> resources)
 	{
+		std::vector<net::cache_resource> loaded;
 		for (const net::cache_resource resource : resources)
 		{
 			std::optional<std::vector<std::uint8_t>> bytes = read_file(path_of(resource));
@@ -152,9 +170,10 @@ namespace hb::client
 				continue; // nothing cached yet for this resource; the handshake will fetch it
 			}
 			const std::uint64_t hash = hb::shared::util::fnv1a_64(*bytes);
-			m_blobs[resource] = blob{std::move(*bytes), hash};
+			m_blobs[resource] = blob{std::move(*bytes), hash, 0};
+			loaded.push_back(resource);
 		}
-		rebuild_derived();
+		rebuild_views(loaded);
 		hb::log::info("cache: loaded {} resource(s) from '{}' ({} string(s), {} preset(s), {} item(s), {} "
 		              "creature(s), {} spell(s), {} status(es))",
 		              m_blobs.size(), m_directory.string(), m_localization.size(), m_presets.size(),
@@ -180,7 +199,7 @@ namespace hb::client
 
 	bool content_cache::apply(const net::cache_sync_response& response)
 	{
-		bool changed = false;
+		std::vector<net::cache_resource> changed;
 		for (const net::cache_sync_response::entry& entry : response.resources)
 		{
 			if (!entry.changed)
@@ -188,172 +207,330 @@ namespace hb::client
 				continue; // the client's copy is already current
 			}
 			const net::cache_resource resource = static_cast<net::cache_resource>(entry.resource);
-			store(resource, entry.bytes);
-			changed = true;
+			if (!store(resource, entry.bytes, hb::shared::util::fnv1a_64(entry.bytes)))
+			{
+				continue;
+			}
+			changed.push_back(resource);
 			hb::log::info("cache: refreshed '{}' ({} byte(s), hash {:016x})", resource_label(resource),
 			              entry.bytes.size(), entry.server_hash);
 		}
-		if (changed)
-		{
-			rebuild_derived();
-		}
-		return changed;
+		rebuild_views(changed);
+		return !changed.empty();
 	}
 
 	bool content_cache::apply(const net::cache_update& update)
 	{
 		const net::cache_resource resource = static_cast<net::cache_resource>(update.resource);
-		store(resource, update.bytes);
-		rebuild_derived();
-		hb::log::info("cache: applied pushed update for '{}' ({} byte(s), hash {:016x})", resource_label(resource),
-		              update.bytes.size(), update.server_hash);
+		const std::uint64_t hash = hb::shared::util::fnv1a_64(update.bytes);
+		if (hash != update.server_hash)
+		{
+			// the bytes are kept (they are what arrived); the next handshake offers their hash and re-fetches
+			hb::log::warning("cache: pushed '{}' hashes {:016x} but the server sent {:016x}", resource_label(resource),
+			                 hash, update.server_hash);
+		}
+		if (!store(resource, update.bytes, hash))
+		{
+			return false;
+		}
+		const std::array<net::cache_resource, 1> changed{resource};
+		rebuild_views(changed);
 		return true;
 	}
 
-	void content_cache::rebuild_derived()
+	void content_cache::rebuild_views(std::span<const net::cache_resource> changed)
 	{
-		++m_generation; // let per-frame consumers detect a real change (see generation())
+		if (changed.empty())
+		{
+			return;
+		}
+		++m_generation; // the stamp generation_of reports for every resource below
+		bool localization_changed = false;
+		for (const net::cache_resource resource : changed)
+		{
+			m_blobs[resource].changed_at = m_generation;
+			if (is_key_text_slice(resource))
+			{
+				localization_changed = true; // merged once below, however many slices changed
+				continue;
+			}
+			rebuild_view(resource);
+		}
+		if (localization_changed)
+		{
+			rebuild_localization();
+		}
+	}
 
+	void content_cache::rebuild_view(net::cache_resource resource)
+	{
+		switch (resource)
+		{
+		case net::cache_resource::archetype_presets:
+			rebuild_presets();
+			break;
+		case net::cache_resource::items:
+			rebuild_items();
+			break;
+		case net::cache_resource::creatures:
+			rebuild_creatures();
+			break;
+		case net::cache_resource::spells:
+			rebuild_spells();
+			break;
+		case net::cache_resource::status_effects:
+			rebuild_status_effects();
+			break;
+		case net::cache_resource::script_strings:
+			rebuild_script_strings();
+			break;
+		case net::cache_resource::gameobject_interactions:
+			rebuild_gameobject_interactions();
+			break;
+		case net::cache_resource::object_footprints:
+			rebuild_object_footprints();
+			break;
+		case net::cache_resource::appearance_colors:
+			rebuild_appearance_colors();
+			break;
+		case net::cache_resource::npc_dialogue:
+			rebuild_npc_dialogue();
+			break;
+		case net::cache_resource::chat_commands:
+			rebuild_chat_commands();
+			break;
+		default:
+			break; // a localization slice (merged by rebuild_localization) or a resource with no view
+		}
+	}
+
+	const std::vector<std::uint8_t>* content_cache::bytes_of(net::cache_resource resource) const
+	{
+		const auto found = m_blobs.find(resource);
+		return found != m_blobs.end() ? &found->second.bytes : nullptr;
+	}
+
+	void content_cache::rebuild_localization()
+	{
 		// merge every loc_* resource's rows into one localization table
 		std::vector<net::localization_row> rows;
 		for (const auto& [resource, held] : m_blobs)
 		{
-			if (!is_localized(resource))
+			if (!is_key_text_slice(resource))
 			{
 				continue;
 			}
 			std::vector<net::localization_row> parsed = net::parse_localization_blob(held.bytes);
-			rows.insert(rows.end(), std::make_move_iterator(parsed.begin()),
-			            std::make_move_iterator(parsed.end()));
+			rows.insert(rows.end(), std::make_move_iterator(parsed.begin()), std::make_move_iterator(parsed.end()));
 		}
 		m_localization.reset(std::move(rows));
+	}
 
+	void content_cache::rebuild_presets()
+	{
 		// the archetype presets (structure resource)
 		m_presets.clear();
-		const auto presets = m_blobs.find(net::cache_resource::archetype_presets);
-		if (presets != m_blobs.end())
+		if (const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::archetype_presets))
 		{
-			m_presets = net::parse_archetype_blob(presets->second.bytes);
+			m_presets = net::parse_archetype_blob(*bytes);
 		}
+	}
 
+	void content_cache::rebuild_items()
+	{
 		// the item definitions, keyed by item id (the client resolves an owned/ground item from its item_id), and the
 		// item effects their slots name, by effect id - one blob, so a slot never names an effect it lacks
 		m_items.clear();
 		m_item_effects.clear();
-		const auto items = m_blobs.find(net::cache_resource::items);
-		if (items != m_blobs.end())
+		m_item_sets.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::items);
+		if (bytes == nullptr)
 		{
-			net::item_catalog_cache catalog = net::parse_items_blob(items->second.bytes);
-			for (const net::item_effect_cache_row& effect : catalog.effects)
-			{
-				m_item_effects.emplace(effect.id, effect);
-			}
-			for (net::item_cache_row& row : catalog.items)
-			{
-				const std::uint16_t id = row.id;
-				m_items.emplace(id, std::move(row));
-			}
+			return;
 		}
+		net::item_catalog_cache catalog = net::parse_items_blob(*bytes);
+		for (const net::item_effect_cache_row& effect : catalog.effects)
+		{
+			m_item_effects.emplace(effect.id, effect);
+		}
+		for (net::item_cache_row& row : catalog.items)
+		{
+			const std::uint16_t id = row.id;
+			m_items.emplace(id, std::move(row));
+		}
+		m_item_sets = std::move(catalog.sets);
+	}
 
+	void content_cache::rebuild_creatures()
+	{
 		// the creature templates, keyed by template id (the client resolves a streamed creature from its id)
 		m_creatures.clear();
-		const auto creatures = m_blobs.find(net::cache_resource::creatures);
-		if (creatures != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::creatures);
+		if (bytes == nullptr)
 		{
-			for (net::creature_cache_row& row : net::parse_creatures_blob(creatures->second.bytes))
-			{
-				const std::uint16_t id = row.id;
-				m_creatures.emplace(id, std::move(row));
-			}
+			return;
 		}
+		for (net::creature_cache_row& row : net::parse_creatures_blob(*bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_creatures.emplace(id, std::move(row));
+		}
+	}
 
+	void content_cache::rebuild_spells()
+	{
 		// the spell definitions, keyed by hb_world spell id (the wire carries the id and nothing else)
 		m_spells.clear();
-		const auto spells = m_blobs.find(net::cache_resource::spells);
-		if (spells != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::spells);
+		if (bytes == nullptr)
 		{
-			for (net::spell_cache_row& row : net::parse_spells_blob(spells->second.bytes))
-			{
-				const std::uint16_t id = row.id;
-				m_spells.emplace(id, std::move(row));
-			}
+			return;
 		}
+		for (net::spell_cache_row& row : net::parse_spells_blob(*bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_spells.emplace(id, std::move(row));
+		}
+	}
 
+	void content_cache::rebuild_status_effects()
+	{
 		// the status catalog, keyed by hb_world status_effects id: the only way to name, tint or aura a status (4.39)
 		m_status_effects.clear();
-		const auto statuses = m_blobs.find(net::cache_resource::status_effects);
-		if (statuses != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::status_effects);
+		if (bytes == nullptr)
 		{
-			for (net::status_effect_cache_row& row : net::parse_status_effects_blob(statuses->second.bytes))
-			{
-				const std::uint16_t id = row.id;
-				m_status_effects.emplace(id, std::move(row));
-			}
+			return;
 		}
+		for (net::status_effect_cache_row& row : net::parse_status_effects_blob(*bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_status_effects.emplace(id, std::move(row));
+		}
+	}
 
+	void content_cache::rebuild_chat_commands()
+	{
+		// the typeable commands for this session's role; an empty blob leaves "/" with nothing to resolve
+		m_chat_commands.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::chat_commands);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		if (auto parsed = hb::shared::game::parse_chat_commands_blob(*bytes))
+		{
+			m_chat_commands = std::move(*parsed);
+		}
+	}
+
+	void content_cache::rebuild_script_strings()
+	{
+		// the script strings, keyed by their server-assigned id (HB-0395): a subtitle line or script_text names one
+		m_script_strings.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::script_strings);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		for (net::script_string_row& row : net::parse_script_strings_blob(*bytes))
+		{
+			const std::uint16_t id = row.id;
+			m_script_strings.insert_or_assign(id, std::move(row.text));
+		}
+	}
+
+	void content_cache::rebuild_gameobject_interactions()
+	{
 		// the click-to-use object types, keyed by gameobject catalog id (object_appeared.gameobject_id)
 		m_gameobject_interactions.clear();
-		const auto interactions = m_blobs.find(net::cache_resource::gameobject_interactions);
-		if (interactions != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::gameobject_interactions);
+		if (bytes == nullptr)
 		{
-			for (const net::gameobject_interaction_cache_row& row :
-			     net::parse_gameobject_interactions_blob(interactions->second.bytes))
-			{
-				m_gameobject_interactions.emplace(row.gameobject_id, row);
-			}
+			return;
 		}
+		for (const net::gameobject_interaction_cache_row& row : net::parse_gameobject_interactions_blob(*bytes))
+		{
+			m_gameobject_interactions.emplace(row.gameobject_id, row);
+		}
+	}
 
+	void content_cache::rebuild_appearance_colors()
+	{
+		// the palette every appearance tint resolves through (HB-0442); empty bytes leave it untinted
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::appearance_colors);
+		appearance::set_palette(bytes != nullptr ? net::parse_appearance_colors_blob(*bytes)
+		                                         : std::vector<net::appearance_color_cache_row>{});
+	}
+
+	void content_cache::rebuild_object_footprints()
+	{
 		// the object footprints, keyed by gameobject catalog id: the tiles a placement of that type blocks
 		m_object_footprints.clear();
-		const auto footprints = m_blobs.find(net::cache_resource::object_footprints);
-		if (footprints != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::object_footprints);
+		if (bytes == nullptr)
 		{
-			for (net::object_footprint_cache_row& row : net::parse_object_footprints_blob(footprints->second.bytes))
-			{
-				const std::uint32_t id = row.gameobject_id;
-				m_object_footprints.insert_or_assign(id, std::move(row.tiles));
-			}
+			return;
 		}
+		for (net::object_footprint_cache_row& row : net::parse_object_footprints_blob(*bytes))
+		{
+			const std::uint32_t id = row.gameobject_id;
+			m_object_footprints.insert_or_assign(id, std::move(row.tiles));
+		}
+	}
 
+	void content_cache::rebuild_npc_dialogue()
+	{
 		// the NPC dialogue views; offerings and choices re-sort from id order to their authored sort_order
 		m_npc_offerings.clear();
 		m_npc_greeting_by_id.clear();
 		m_talk_nodes.clear();
 		m_talk_choices.clear();
-		const auto dialogue = m_blobs.find(net::cache_resource::npc_dialogue);
-		if (dialogue != m_blobs.end())
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::npc_dialogue);
+		if (bytes == nullptr)
 		{
-			net::npc_dialogue_cache parsed = net::parse_npc_dialogue_blob(dialogue->second.bytes);
-			for (net::npc_offering_row& row : parsed.offerings)
-			{
-				m_npc_offerings[row.creature_id].push_back(row);
-			}
-			for (auto& [creature_id, offerings] : m_npc_offerings)
-			{
-				std::sort(offerings.begin(), offerings.end(), by_sort_order<net::npc_offering_row>);
-			}
-			for (net::npc_greeting_row& row : parsed.greetings)
-			{
-				m_npc_greeting_by_id.emplace(row.id, std::move(row));
-			}
-			for (net::npc_talk_node_row& row : parsed.nodes)
-			{
-				const std::uint32_t id = row.id;
-				m_talk_nodes.emplace(id, std::move(row));
-			}
-			for (net::npc_talk_choice_row& row : parsed.choices)
-			{
-				m_talk_choices[row.node_id].push_back(std::move(row));
-			}
-			for (auto& [node_id, choices] : m_talk_choices)
-			{
-				std::sort(choices.begin(), choices.end(), by_sort_order<net::npc_talk_choice_row>);
-			}
-			// confirms the dialogue structure was parsed, not just stored, on every rebuild
-			hb::log::info("cache: npc dialogue parsed ({} offering(s), {} greeting(s), {} node(s), {} choice(s))",
-			              parsed.offerings.size(), parsed.greetings.size(), parsed.nodes.size(),
-			              parsed.choices.size());
+			return;
 		}
+		net::npc_dialogue_cache parsed = net::parse_npc_dialogue_blob(*bytes);
+		for (net::npc_offering_row& row : parsed.offerings)
+		{
+			m_npc_offerings[row.creature_id].push_back(row);
+		}
+		for (auto& [creature_id, offerings] : m_npc_offerings)
+		{
+			std::sort(offerings.begin(), offerings.end(), by_sort_order<net::npc_offering_row>);
+		}
+		for (net::npc_greeting_row& row : parsed.greetings)
+		{
+			m_npc_greeting_by_id.emplace(row.id, std::move(row));
+		}
+		for (net::npc_talk_node_row& row : parsed.nodes)
+		{
+			const std::uint32_t id = row.id;
+			m_talk_nodes.emplace(id, std::move(row));
+		}
+		for (net::npc_talk_choice_row& row : parsed.choices)
+		{
+			m_talk_choices[row.node_id].push_back(std::move(row));
+		}
+		for (auto& [node_id, choices] : m_talk_choices)
+		{
+			std::sort(choices.begin(), choices.end(), by_sort_order<net::npc_talk_choice_row>);
+		}
+	}
+
+	std::uint64_t content_cache::generation_of(std::initializer_list<net::cache_resource> resources) const
+	{
+		std::uint64_t newest = 0;
+		for (const net::cache_resource resource : resources)
+		{
+			const auto found = m_blobs.find(resource);
+			if (found != m_blobs.end())
+			{
+				newest = std::max(newest, found->second.changed_at);
+			}
+		}
+		return newest;
 	}
 
 	const hb::shared::net::item_cache_row* content_cache::item_of(std::uint16_t item_id) const
@@ -387,6 +564,12 @@ namespace hb::client
 		return found != m_status_effects.end() ? &found->second : nullptr;
 	}
 
+	const std::string* content_cache::script_string_of(std::uint16_t string_id) const
+	{
+		const auto found = m_script_strings.find(string_id);
+		return found != m_script_strings.end() ? &found->second : nullptr;
+	}
+
 	bool content_cache::has_status_named(std::string_view internal_name) const
 	{
 		// a linear scan on purpose: a handful of rows, once per rebuild, not worth a second index
@@ -394,6 +577,17 @@ namespace hb::client
 		                   [internal_name](const auto& entry)
 		                   { return entry.second.internal_name == internal_name; });
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	const hb::shared::net::status_effect_cache_row* content_cache::status_effect_named(
+		std::string_view internal_name) const
+	{
+		const auto found = std::find_if(m_status_effects.begin(), m_status_effects.end(),
+		                                [internal_name](const auto& entry)
+		                                { return entry.second.internal_name == internal_name; });
+		return found != m_status_effects.end() ? &found->second : nullptr;
+	}
+#endif
 
 	const std::vector<hb::shared::net::npc_offering_row>& content_cache::offerings_of(
 		std::uint16_t creature_id) const

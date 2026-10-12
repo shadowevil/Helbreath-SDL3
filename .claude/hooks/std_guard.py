@@ -5,7 +5,8 @@ S1q/S1n (the database layer builds no SQL text and calls no native client: lean 
 A1c/A1b/A1d (art scaling is nearest neighbour or a sharp resample: client linear sampling, Python resizes) and
 P1d/P1k (every popup has a button: a src/client popup with no kit-button call, a keystroke-prompt lang key) and
 P2h/P2m/P2p/P2o (every popup sits dead centre of the window: a view-height placement, hand-rolled centring math, a
-normal-tier popup with no is_popup() override, an is_popup() opt-out).
+normal-tier popup with no is_popup() override, an is_popup() opt-out) and
+F1f/F1p/F1s/F1r/F1u/F1e/F1d (the Visual Studio filter layout of a .vcxproj.filters: sub-families in sub-filters, entry points at the root).
 
 Hits go to build/hooks/hits.jsonl. Only an id in hooklib/policy.py ENFORCE ({"W2", "W3"}) denies, by
 printing one PreToolUse decision merging every rule's reason; any error allows the call.
@@ -26,12 +27,13 @@ def main():
         from hooklib import runner
         from rules.write import cpp
         from rules.write import a1_sharp_scaling
+        from rules.write import f1_vs_filters
         from rules.write import p1_popup_buttons
         from rules.write import p2_popup_centre
         from rules.write import s1_schemata_gap
         from rules.write import w3_outside_root
         runner.main(ACTIONS_FOR_TOOL, {"write": (cpp, w3_outside_root, s1_schemata_gap, a1_sharp_scaling,
-                                      p1_popup_buttons, p2_popup_centre)})
+                                      p1_popup_buttons, p2_popup_centre, f1_vs_filters)})
     except SystemExit:
         raise
     except BaseException:

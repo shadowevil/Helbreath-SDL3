@@ -50,7 +50,7 @@ namespace hb::server
 	                                                                     bool defensive, bool defends_enabled,
 	                                                                     double now, double next_inherit_time)
 	{
-		// Whose summon, by character (survives a relog); 0 on either side matches nobody.
+		// Whose summon, by character; 0 on either side matches nobody.
 		if (summon_owner_character == 0 || engager_character == 0 ||
 		    summon_owner_character != engager_character)
 		{
@@ -150,7 +150,9 @@ namespace hb::server
 			{
 				continue;
 			}
+			const std::uint32_t before = summon.target_id;
 			take_target(summon, target_id);
+			note_engaged(summon, before, scripts::engage_cause::summoner_order, now);
 			summon.next_decision_time = now; // plan toward it on this tick, not on the next half-second
 			summon.next_inherit_time = now + floor_seconds;
 		}
@@ -270,19 +272,30 @@ namespace hb::server
 		return find_free_tile_near(x, y, radius, is_free, out_x, out_y);
 	}
 
+	bool world_runtime::spell_summons(const spell_definition& spell)
+	{
+		namespace game = hb::shared::game;
+
+		// Found by walking its outcomes (the authority, as for the ward gate).
+		return std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
+		                   [](const spell_outcome_def& outcome)
+		                   {
+			                   return static_cast<game::outcome_kind>(outcome.kind) == game::outcome_kind::summon;
+		                   });
+	}
+
+	bool world_runtime::summon_map_full(const client_session& caster, const spell_definition& spell) const
+	{
+		return spell_summons(spell) && map_room(caster.map_id) <= 0;
+	}
+
 	bool world_runtime::summon_placement_blocked(const client_session& caster,
 	                                             const spell_definition& spell) const
 	{
 		namespace game = hb::shared::game;
 
-		// Only a spell that summons is judged, found by walking its outcomes (the authority, as for the ward gate).
-		const bool summons = std::any_of(spell.outcomes.begin(), spell.outcomes.end(),
-		                                 [](const spell_outcome_def& outcome)
-		                                 {
-			                                 return static_cast<game::outcome_kind>(outcome.kind) ==
-			                                        game::outcome_kind::summon;
-		                                 });
-		if (!summons)
+		// Only a spell that summons is judged.
+		if (!spell_summons(spell))
 		{
 			return false;
 		}
@@ -327,6 +340,14 @@ namespace hb::server
 			note = std::format("skip - '{}' is not a loaded map", m_maps.label_of(map_id));
 			return nullptr;
 		}
+		if (map_room(map_id) <= 0)
+		{
+			// Every creature counts toward the map's limit (HB-0416); the release gate refuses this first, but the
+			// map can fill during the wind-up.
+			note = std::format("skip - '{}' holds its creature limit of {}", m_maps.label_of(map_id),
+			                   m_creatures.creature_limit_of(map_id));
+			return nullptr;
+		}
 		// Placed on a free tile near the summoner, never the aim tile (user, 2026-09-08): passable (not merely
 		// walkable - no lake) and unoccupied by any body, the summoner included (see decisions/server-tuning.md).
 		int x = 0;
@@ -351,24 +372,68 @@ namespace hb::server
 		conjured.creature_id = tmpl->id;
 		conjured.map_id = map_id;
 		conjured.facing = creature_spawn_def::spawn_facing_random;
-		npc instance = roll_creature(conjured, *tmpl, x, y);
+		npc instance = roll_creature(conjured, *tmpl, x, y, spawn_kind::summon);
 		// The caster's faction (1999, Game.cpp:19271), or it would attack its summoner; ownership is separate.
 		instance.entity.set_faction(caster.entity.get_faction());
-		// Owned by character id, never object id, so a relog keeps the pet and its cap (user, 2026-09-08).
+		// Owned by character id, never object id: the durable identity the cap counts by (user, 2026-09-08).
 		instance.summoner_character_id = caster.character_id;
 		// It heels from arrival; decide_npc re-derives the state every tick.
 		instance.state = npc::ai_state::follow;
-		// duration_ms 0 means the default lifetime, never forever (see decisions/server-tuning.md).
-		const int lifetime_ms = outcome.duration_ms > 0 ? outcome.duration_ms
-		                                                : m_combat.spells.summon_default_lifetime_ms;
-		const double lifetime = static_cast<double>(lifetime_ms) / units::milliseconds_per_second;
+		// Every summon lasts summons.lifetime_minutes from now, whatever its row authors (user, 2026-10-08).
+		const double lifetime = static_cast<double>(m_summon_tuning.lifetime_minutes) * units::seconds_per_minute;
 		instance.expires_at_seconds = now + lifetime;
 		// Never persisted, or every reboot would restore it (see decisions/server-tuning.md, summoner_character_id).
-		npc* placed = &add_npc(std::move(instance), now);
+		npc* placed = &add_npc(std::move(instance), now, spawn_kind::summon);
+		// Shown on the conjuring tick: add_npc streams nobody, and a still summoner would otherwise wait for the
+		// summon's first step to announce it (HB-0412).
+		restream_subject(placed->entity.id());
 		// The note records where it actually landed.
 		note = std::format("'{}' guid {} at ({},{}) for {:.0f}s ({} of {} alive)", placed->internal_name,
 		                   placed->entity.id(), x, y, lifetime, alive + 1, summon_cap);
 		return placed;
+	}
+
+	std::uint32_t world_runtime::summon_remaining_ms(const npc& summon, double now)
+	{
+		if (summon.expires_at_seconds <= now)
+		{
+			return 0;
+		}
+		const double remaining_ms = (summon.expires_at_seconds - now) * units::milliseconds_per_second;
+		return static_cast<std::uint32_t>(std::min(remaining_ms,
+		                                           static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
+	}
+
+	void world_runtime::dismiss_summon(npc& summon, scripts::despawn_reason reason, double now)
+	{
+		if (summon.dead)
+		{
+			return;
+		}
+		// Not a kill: no creature_before_death (so no death spell), and the callers that pay for a kill (experience,
+		// creature_on_death, player_after_kill) are never reached. It lies as a corpse, and the reaping despawns it.
+		summon.dismissed_as = reason;
+		lay_creature_dead(summon, now);
+		broadcast_status(summon); // observers see it die, as for a killed creature
+	}
+
+	void world_runtime::dismiss_summons_of(std::int64_t owner_character_id, scripts::despawn_reason reason,
+	                                       double now)
+	{
+		if (owner_character_id == 0)
+		{
+			return;
+		}
+		// Copied first: laying one dead edits the rosters this walks.
+		const std::vector<std::uint32_t> candidates = m_activity.summons();
+		for (const std::uint32_t id : candidates)
+		{
+			npc* summon = find_npc(id);
+			if (summon != nullptr && summon->summoner_character_id == owner_character_id)
+			{
+				dismiss_summon(*summon, reason, now);
+			}
+		}
 	}
 
 	void world_runtime::bring_summons(const client_session& owner, double now)

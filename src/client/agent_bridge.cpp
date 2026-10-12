@@ -7,15 +7,20 @@
 #include "frame_timing.h"
 #include "events.h"
 #include "game.h"
+#include "item_art.h" // set_item_tint
 #include "renderer.h"
 
+#include "shared/net/protocol.h" // inject_message builds real server messages
+#include "shared/util/hash.h"    // ...and stamps an injected cache resource with its true hash
 #include "shared/util/log.h"
+#include "shared/util/units.h" // a raw inject's little-endian message id
 #include "shared/util/version.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -687,6 +692,9 @@ namespace hb::client
 		case command::kill_player:
 			run_kill_player(active_game, result, error);
 			break;
+		case command::set_status:
+			run_set_status(args, active_game, result, error);
+			break;
 		case command::preview_status:
 			run_preview_status(args, active_game, result, error);
 			break;
@@ -702,6 +710,9 @@ namespace hb::client
 		case command::set_audio:
 			run_set_audio(args, active_game, result, error);
 			break;
+		case command::set_item_tint:
+			run_set_item_tint(args, result, error);
+			break;
 		case command::journal_drain:
 			run_journal_drain(args, result, error);
 			break;
@@ -715,6 +726,9 @@ namespace hb::client
 		case command::tile_to_screen:
 		case command::walk_to:
 		case command::set_time_of_day:
+		case command::inject_message:
+		case command::path_bench:
+		case command::feed_push:
 			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
@@ -1009,6 +1023,96 @@ namespace hb::client
 		}
 	}
 
+	void agent_bridge::run_set_status(const json& args, game& active_game, json& result, std::string& error)
+	{
+		// `status` is a name or an id, so it is read raw: a JSON number is an id, a string a name (or digits, an id).
+		std::string status;
+		if (const auto found = args.find("status"); found != args.end() && found->is_number_integer())
+		{
+			status = std::to_string(found->get<long long>());
+		}
+		else if (!read_arg(args, "status", std::string{}, status, error))
+		{
+			return;
+		}
+		if (status.empty())
+		{
+			error = "set_status requires 'status' (an internal name or an id)";
+			return;
+		}
+		double seconds = 0.0; // 0 = until cleared
+		if (const auto found = args.find("seconds"); found != args.end() && !found->is_null())
+		{
+			if (!found->is_number() || found->get<double>() < 0.0)
+			{
+				error = "seconds must be a number >= 0 (0 = until cleared)";
+				return;
+			}
+			seconds = found->get<double>();
+		}
+		std::optional<int> target_id;
+		if (!read_optional_int(args, "target_id", target_id, error))
+		{
+			return;
+		}
+		if (target_id.has_value() && *target_id < 0)
+		{
+			error = "target_id must be a non-negative object id (omit it for the played character)";
+			return;
+		}
+		constexpr double milliseconds_per_second = 1000.0;
+		const auto duration_ms = static_cast<std::uint32_t>(std::lround(seconds * milliseconds_per_second));
+		const auto target = static_cast<std::uint32_t>(target_id.value_or(0));
+		std::string detail;
+		if (active_game.agent_debug_status(status, duration_ms, target, detail))
+		{
+			// only the request left; the status reaches the screen on the server's ordinary messages
+			result["sent"] = true;
+			result["status"] = detail;
+			result["duration_ms"] = duration_ms;
+			result["target_id"] = target;
+		}
+		else
+		{
+			error = "set_status: " + detail;
+		}
+	}
+
+	void agent_bridge::run_set_item_tint(const json& args, json& result, std::string& error)
+	{
+		std::optional<int> display_id;
+		if (!read_optional_int(args, "display_id", display_id, error))
+		{
+			return;
+		}
+		const int target = display_id.value_or(item_art::any_display);
+		const auto rgb = args.find("rgb");
+		if (rgb != args.end() && rgb->is_string() && rgb->get<std::string>() == "off")
+		{
+			item_art::force_tint(target, std::nullopt);
+			result["display_id"] = target;
+			result["tint"] = "off";
+			return;
+		}
+		constexpr std::size_t rgb_channels = 3;
+		constexpr int channel_max = 255;
+		const bool valid = rgb != args.end() && rgb->is_array() && rgb->size() == rgb_channels &&
+		                   std::ranges::all_of(*rgb, [](const json& c)
+		                   {
+			                   return c.is_number_integer() && c.get<int>() >= 0 && c.get<int>() <= channel_max;
+		                   });
+		if (!valid)
+		{
+			error = "set_item_tint needs 'rgb': [r, g, b] (each 0..255) or \"off\"";
+			return;
+		}
+		const color tint{static_cast<std::uint8_t>((*rgb)[0].get<int>()), static_cast<std::uint8_t>((*rgb)[1].get<int>()),
+		                 static_cast<std::uint8_t>((*rgb)[2].get<int>())};
+		item_art::force_tint(target, tint);
+		result["display_id"] = target;
+		result["tint"] = *rgb;
+	}
+
 	void agent_bridge::run_preview_status(const json& args, game& active_game, json& result, std::string& error)
 	{
 		std::string status;
@@ -1214,6 +1318,21 @@ namespace hb::client
 		return true;
 	}
 
+	bool agent_bridge::read_path_bench(const json& args, agent_world_request& out, std::string& error)
+	{
+		if (!read_arg(args, "fixture", std::string{}, out.fixture_path, error) ||
+		    !read_arg(args, "repeats", default_path_bench_repeats, out.bench_repeats, error))
+		{
+			return false;
+		}
+		if (out.bench_repeats < 1 || out.bench_repeats > max_path_bench_repeats)
+		{
+			error = std::format("repeats must be 1..{}", max_path_bench_repeats);
+			return false;
+		}
+		return true;
+	}
+
 	bool agent_bridge::read_world_request(const json& args, command which, agent_world_request& out, std::string& error)
 	{
 		switch (which)
@@ -1233,10 +1352,206 @@ namespace hb::client
 		case command::set_time_of_day:
 			out.command = agent_world_command::set_time_of_day;
 			return read_time_of_day(args, out, error);
+		case command::inject_message:
+			out.command = agent_world_command::inject_message;
+			return read_injected_messages(args, out, error);
+		case command::path_bench:
+			out.command = agent_world_command::path_bench;
+			return read_path_bench(args, out, error);
+		case command::feed_push:
+			// feed_push {text, kind?, font?}: the text is parsed as a template with every syntax allowed (HB-0481)
+			out.command = agent_world_command::feed_push;
+			return read_arg(args, "text", std::string{}, out.feed_text, error) &&
+			       read_arg(args, "kind", std::string{"info"}, out.feed_kind, error) &&
+			       read_arg(args, "font", std::string{"body"}, out.feed_font, error);
 		default:
 			error = "not a world command";
 			return false;
 		}
+	}
+
+	bool agent_bridge::read_required_bounded(const json& args, std::string_view key, std::uint32_t max,
+	                                         std::uint32_t& out, std::string& error)
+	{
+		const auto found = args.find(key);
+		if (found == args.end() || found->is_null())
+		{
+			error = std::format("needs '{}'", key);
+			return false;
+		}
+		if (!found->is_number_integer() || found->get<std::int64_t>() < 0 || found->get<std::int64_t>() > max)
+		{
+			error = std::format("{} must be a whole number 0..{}", key, max);
+			return false;
+		}
+		out = static_cast<std::uint32_t>(found->get<std::int64_t>());
+		return true;
+	}
+
+	bool agent_bridge::read_injected_messages(const json& args, agent_world_request& out, std::string& error)
+	{
+		if (!read_arg(args, "type", std::string{}, out.message_type, error))
+		{
+			return false;
+		}
+		if (out.message_type == inject_type_script_strings)
+		{
+			return read_injected_script_strings(args, out, error);
+		}
+		if (out.message_type == inject_type_subtitle_changed)
+		{
+			return read_injected_subtitle(args, out, error);
+		}
+		if (out.message_type == inject_type_script_text)
+		{
+			return read_injected_script_text(args, out, error);
+		}
+		if (out.message_type == inject_type_raw)
+		{
+			return read_injected_raw(args, out, error);
+		}
+		error = std::format("inject_message type must be {}, {}, {} or {}", inject_type_script_strings,
+		                    inject_type_subtitle_changed, inject_type_script_text, inject_type_raw);
+		return false;
+	}
+
+	bool agent_bridge::read_injected_raw(const json& args, agent_world_request& out, std::string& error)
+	{
+		std::uint32_t id = 0;
+		std::string hex;
+		if (!read_required_bounded(args, "id", std::numeric_limits<std::uint16_t>::max(), id, error) ||
+		    !read_arg(args, "payload", std::string{}, hex, error))
+		{
+			return false;
+		}
+		if (hex.size() % hex_digits_per_byte != 0 || hex.size() / hex_digits_per_byte > max_inject_raw_bytes)
+		{
+			error = std::format("payload must be hex, two digits a byte, at most {} bytes", max_inject_raw_bytes);
+			return false;
+		}
+		// the wire's own framing: the u16 message id, little-endian, then the body
+		hb::shared::net::message raw;
+		raw.payload.reserve(hb::shared::net::message_id_size + hex.size() / hex_digits_per_byte);
+		raw.payload.push_back(static_cast<std::uint8_t>(id & std::numeric_limits<std::uint8_t>::max()));
+		raw.payload.push_back(static_cast<std::uint8_t>(id >> hb::shared::units::bits_per_byte));
+		for (std::size_t at = 0; at < hex.size(); at += hex_digits_per_byte)
+		{
+			const char* first = hex.data() + at;
+			const char* last = first + hex_digits_per_byte;
+			std::uint32_t value = 0;
+			const auto [stopped, failure] = std::from_chars(first, last, value, hex_base);
+			if (failure != std::errc{} || stopped != last)
+			{
+				error = std::format("payload is not hex at character {}", at);
+				return false;
+			}
+			raw.payload.push_back(static_cast<std::uint8_t>(value));
+		}
+		out.messages.push_back(std::move(raw));
+		return true;
+	}
+
+	bool agent_bridge::read_injected_script_strings(const json& args, agent_world_request& out, std::string& error)
+	{
+		using hb::shared::net::script_string_row;
+		const auto found = args.find("rows");
+		if (found == args.end() || !found->is_array())
+		{
+			error = "script_strings needs 'rows': [{id, text}, ...] (the WHOLE table, as the server sends it)";
+			return false;
+		}
+		std::vector<script_string_row> rows;
+		for (const json& entry : *found)
+		{
+			if (!entry.is_object())
+			{
+				error = "each row must be an object {id, text}";
+				return false;
+			}
+			std::uint32_t id = 0;
+			script_string_row row;
+			if (!read_required_bounded(entry, "id", std::numeric_limits<std::uint16_t>::max(), id, error) ||
+			    !read_arg(entry, "text", std::string{}, row.text, error))
+			{
+				return false;
+			}
+			row.id = static_cast<std::uint16_t>(id);
+			rows.push_back(std::move(row));
+		}
+		// the blob is sorted by id, as the server serializes it
+		std::ranges::sort(rows, {}, &script_string_row::id);
+		hb::shared::net::cache_update update;
+		update.resource = static_cast<std::uint16_t>(hb::shared::net::cache_resource::script_strings);
+		update.bytes = hb::shared::net::serialize_script_strings_blob(rows);
+		update.server_hash = hb::shared::util::fnv1a_64(update.bytes);
+		out.messages.push_back(update.serialize());
+		return true;
+	}
+
+	bool agent_bridge::read_injected_subtitle(const json& args, agent_world_request& out, std::string& error)
+	{
+		std::uint32_t object_id = 0;
+		std::uint32_t slot = 0;
+		std::uint32_t subtitle_id = 0;
+		if (!read_required_bounded(args, "object_id", std::numeric_limits<std::uint32_t>::max(), object_id, error) ||
+		    !read_required_bounded(args, "slot", std::numeric_limits<std::uint8_t>::max(), slot, error) ||
+		    !read_required_bounded(args, "subtitle_id", std::numeric_limits<std::uint16_t>::max(), subtitle_id, error))
+		{
+			return false;
+		}
+		hb::shared::net::entity_subtitle_changed changed;
+		changed.object_id = object_id;
+		changed.slot = static_cast<std::uint8_t>(slot);
+		changed.line.subtitle_id = static_cast<std::uint16_t>(subtitle_id);
+		const auto colour = args.find("colour");
+		if (colour != args.end() && !colour->is_null())
+		{
+			if (!colour->is_array() || colour->size() != inject_colour_channels)
+			{
+				error = "colour must be [r, g, b] (omit it for the default gold)";
+				return false;
+			}
+			std::array<std::uint32_t, inject_colour_channels> channel{};
+			for (std::size_t index = 0; index < inject_colour_channels; ++index)
+			{
+				const json& value = (*colour)[index];
+				if (!value.is_number_integer() || value.get<std::int64_t>() < 0 ||
+				    value.get<std::int64_t>() > std::numeric_limits<std::uint8_t>::max())
+				{
+					error = "each colour channel must be a whole number 0..255";
+					return false;
+				}
+				channel[index] = static_cast<std::uint32_t>(value.get<std::int64_t>());
+			}
+			changed.line.has_colour = 1;
+			changed.line.r = static_cast<std::uint8_t>(channel[0]);
+			changed.line.g = static_cast<std::uint8_t>(channel[1]);
+			changed.line.b = static_cast<std::uint8_t>(channel[2]);
+		}
+		out.messages.push_back(changed.serialize());
+		return true;
+	}
+
+	bool agent_bridge::read_injected_script_text(const json& args, agent_world_request& out, std::string& error)
+	{
+		std::uint32_t string_id = 0;
+		std::string audience;
+		if (!read_required_bounded(args, "string_id", std::numeric_limits<std::uint16_t>::max(), string_id, error) ||
+		    !read_arg(args, "audience", std::string(inject_audience_names[0]), audience, error))
+		{
+			return false;
+		}
+		const auto named = std::ranges::find(inject_audience_names, audience);
+		if (named == inject_audience_names.end())
+		{
+			error = "audience must be notify or announce";
+			return false;
+		}
+		hb::shared::net::script_text line;
+		line.string_id = static_cast<std::uint16_t>(string_id);
+		line.audience = static_cast<std::uint8_t>(named - inject_audience_names.begin());
+		out.messages.push_back(line.serialize());
+		return true;
 	}
 
 	void agent_bridge::run_world(const json& args, command which, game& active_game, json& result, std::string& error)

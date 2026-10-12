@@ -1,18 +1,18 @@
 {
   "id": "HB-0388",
   "summary": "Add the magic wands: mana save, magic damage, and the Resurrection Wand spell gate",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-07T11:23:10Z",
-  "updated": "2026-10-07T11:23:10Z",
+  "updated": "2026-10-11T02:04:54Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Add the magic wands (user request, 2026-10-07). Each wand has a mana save level; Berserk and Kloness wands add magic damage; the Resurrection Wand gates the Resurrection spell.\n\n| Item | Mana save | Extra magic damage | Model (display) |\n|---|---|---|---|\n| Magic Wand MS.0 | 0% | - | magicwand (91) |\n| Magic Wand MS.5 | 5% | - | magicwand (91) |\n| Magic Wand MS.10 | 10% | - | magicwand (91) |\n| Magic Wand MS.20 | 20% | - | magicwand (91) |\n| Magic Wand MS.35 | 35% | - | magicwand_35 (92) |\n| Berserk Wand MS.0 | 0% | 15% | berserkwand (284) |\n| Berserk Wand MS.10 | 10% | 15% | berserkwand (284) |\n| Berserk Wand MS.20 | 20% | 15% | berserkwand (284) |\n| Kloness Wand MS.0 | 0% | 10% | klonesswand (285) |\n| Kloness Wand MS.10 | 10% | 10% | klonesswand (285) |\n| Kloness Wand MS.20 | 20% | 10% | klonesswand (285) |\n| Resurrection Wand | 30% | - | resurwand (286) |\n\nUser: \"Resurrection Wand => 30% mana save, enables use of resurrection spell (spell now becomes gated by this item equipped, so a new column on spells for item required, 0 = no item required, N = item id required)\".\n\nOwners: sql (columns, items, localization), server (mana save, magic damage, the spell gate, self-tests). Client tooltip / spellbook follow-up to be scoped from the server's report.\n"
+  "body": "Add the magic wands (user request, 2026-10-07). Each wand has a mana save level; Berserk and Kloness wands add magic damage; the Resurrection Wand gates the Resurrection spell.\n\n| Item | Mana save | Extra magic damage | Model (display) |\n|---|---|---|---|\n| Magic Wand MS.0 | 0% | - | magicwand (91) |\n| Magic Wand MS.5 | 5% | - | magicwand (91) |\n| Magic Wand MS.10 | 10% | - | magicwand (91) |\n| Magic Wand MS.20 | 20% | - | magicwand (91) |\n| Magic Wand MS.35 | 35% | - | magicwand_35 (92) |\n| Berserk Wand MS.0 | 0% | 15% | berserkwand (284) |\n| Berserk Wand MS.10 | 10% | 15% | berserkwand (284) |\n| Berserk Wand MS.20 | 20% | 15% | berserkwand (284) |\n| Kloness Wand MS.0 | 0% | 10% | klonesswand (285) |\n| Kloness Wand MS.10 | 10% | 10% | klonesswand (285) |\n| Kloness Wand MS.20 | 20% | 10% | klonesswand (285) |\n| Resurrection Wand | 30% | - | resurwand (286) |\n\nUser: \"Resurrection Wand => 30% mana save, enables use of resurrection spell (spell now becomes gated by this item equipped, so a new column on spells for item required, 0 = no item required, N = item id required)\".\n\nOwners: sql (columns, items, localization), server (mana save, magic damage, the spell gate, self-tests). Client tooltip / spellbook follow-up to be scoped from the server's report.\n\n## Status review (2026-10-10)\n\nServer and data shipped on dev-11: 0017 seeds the 12 wands (items 19-30); spell_service.cpp reads spells.required_item_id. A client tooltip/spellbook follow-up was 'to be scoped' and is not done - file it separately if wanted.\n"
 }

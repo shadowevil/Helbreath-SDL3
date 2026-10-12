@@ -87,6 +87,7 @@ namespace hb::shared::schema
 		std::filesystem::path assets_dir;
 		destructive_policy policy = destructive_policy::refuse;
 		bool world_only = false; // world --self-test: ensure world, attach nothing else
+		bool reorder_columns = false; // --reorder-columns: rebuild tables to move live columns into model order (HB-0414)
 	};
 
 	// World server: ensure world -> wait player (owner "the login server") -> ensure gamedata. Attaches the
@@ -96,6 +97,12 @@ namespace hb::shared::schema
 	// Login server: wait world (owner "the world server") -> ensure player -> wait gamedata. Attaches the
 	// views. False after logging on any failure; nothing throws out of it.
 	[[nodiscard]] bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options);
+
+	// Applies the data migrations on disk not yet recorded, while the server runs: each in its own transaction, never a
+	// model diff, never a destructive change. False with report "restart required: <why>" when a schema pass is due, a file
+	// runs before the schema pass, or a recorded file changed; true with the applied ids listed otherwise.
+	[[nodiscard]] bool apply_pending_data_migrations(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
+	                                                 const std::filesystem::path& assets_root, std::string& report);
 
 	// A SECOND connection of a process whose first already ensured (db_off_tick C1): attaches all three WITHOUT ensuring,
 	// after read-only stamp and fingerprint checks; call it on the thread that owns `secondary`.

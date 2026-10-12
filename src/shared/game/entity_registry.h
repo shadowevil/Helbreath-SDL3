@@ -63,7 +63,7 @@ namespace hb::shared::game
 		std::unordered_map<std::string, std::uint16_t, string_hash, std::equal_to<>> m_by_name;
 	};
 
-	// Constructs the entity for a display_id: its dedicated class where one exists (amphis), else a plain creature
+	// Constructs the entity for a display_id: a plain creature carrying that display_id
 	[[nodiscard]] std::unique_ptr<entity> make_entity(const entity_registry& registry,
 	                                                  std::uint16_t display_id);
 

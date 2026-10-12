@@ -193,6 +193,15 @@ namespace hb::server
 		// Step 1 of 2 (spells.md 4.32): the five aimless gates. A player-reachable refusal answers with a notice,
 		// an anti-cheat one is dropped silently; mana is spent at resolution, and a refusal arms nothing.
 
+		// 0. Never mid-step (HB-0447): the client holds a cast until its step lands, so an arm still sliding between
+		//    tiles is not an honest client's. Dropped silently, before the re-arm cancel, so it changes nothing.
+		if (now < session.settled_at_seconds - cast_timing_tolerance_seconds)
+		{
+			log::debug("arm dropped: player {} is mid-step ({:.3f}s before settled)", session.entity.id(),
+			           session.settled_at_seconds - now);
+			return;
+		}
+
 		// A re-arm replaces the arm (spells.md 4.35d), cancelled before every gate: the client has already moved on.
 		cancel_cast(session, std::nullopt, now);
 
@@ -272,8 +281,22 @@ namespace hb::server
 			return;
 		}
 
-		// 5. mana, less the worn mana save: checked here, spent at resolution.
-		if (session.current_mp < cast_mana_cost(session, *spell))
+		// 5. mana, less the worn mana save, then player_on_cast: worked out once, here (HB-0395), and charged at
+		//    resolution; never below 0.
+		const int base_cost = cast_mana_cost(session, *spell);
+		int mana_cost = base_cost;
+		static_cast<void>(fire_hook<scripts::hook_player_on_cast>(
+			session, now,
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_player_on_cast{.context = context,
+				                                    .player_id = session.entity.id(),
+				                                    .spell_id = spell->id,
+				                                    .base_mana_cost = base_cost,
+				                                    .mana_cost = mana_cost};
+			}));
+		mana_cost = std::max(0, mana_cost);
+		if (session.current_mp < mana_cost)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);
 			return;
@@ -283,6 +306,7 @@ namespace hb::server
 		session.cast_armed = true;
 		session.cast_released = false;
 		session.cast_spell_id = spell->id;
+		session.cast_mana_cost = mana_cost;
 		session.cast_target_id = 0; // no aim yet - it arrives on spell_release_request
 		session.cast_tile_x = session.entity.tile_x();
 		session.cast_tile_y = session.entity.tile_y();
@@ -295,7 +319,7 @@ namespace hb::server
 
 		// The wind-up breaks a concealment (user, 2026-09-08; see decisions/world-self-test.md): after the aimless
 		// gates, before spell_cast_begin, so an enemy is shown the caster before the rune circle.
-		if (break_statuses_on_cast(session.statuses))
+		if (break_statuses_on_cast(carrier_of(session), session.statuses))
 		{
 			log::debug("statuses: player {} broke a status by winding up '{}'", session.entity.id(),
 			           spell->spell_name);
@@ -352,6 +376,8 @@ namespace hb::server
 			return "steal_ground_item";
 		case hb::shared::game::outcome_kind::damage_durability:
 			return "damage_durability";
+		case hb::shared::game::outcome_kind::teleport_to_aim:
+			return "teleport_to_aim";
 		}
 		return "unknown";
 	}
@@ -440,12 +466,32 @@ namespace hb::server
 		{
 		case hb::shared::game::attack_permission::allowed:
 			return "allowed";
-		case hb::shared::game::attack_permission::needs_force:
-			return "needs_force";
+		case hb::shared::game::attack_permission::needs_force_friendly:
+			return "needs_force_friendly";
+		case hb::shared::game::attack_permission::needs_force_neutral:
+			return "needs_force_neutral";
 		case hb::shared::game::attack_permission::forbidden:
 			return "forbidden";
 		}
 		return "unknown";
+	}
+
+	bool world_runtime::destination_open(const client_session& caster, const spell_definition& spell, int x, int y) const
+	{
+		namespace game = hb::shared::game;
+
+		// Through walls is fine (user, HB-0411): no line of sight, only reach and a standable, free tile.
+		const game::map_data* map = m_maps.map_of(caster.map_id);
+		if (map == nullptr || game::chebyshev_distance(caster.entity.tile_x(), caster.entity.tile_y(), x, y) > spell.cast_range_tiles)
+		{
+			return false;
+		}
+		if (x == caster.entity.tile_x() && y == caster.entity.tile_y())
+		{
+			return false;
+		}
+		// A corpse does not occupy (tile_occupied lists living bodies only).
+		return map->is_passable(x, y) && !tile_occupied(caster.map_id, x, y, caster.entity.id());
 	}
 
 	void world_runtime::handle_spell_release(client_session& session,
@@ -472,6 +518,14 @@ namespace hb::server
 		{
 			log::debug("release dropped: player {} released spell {} but armed {}", session.entity.id(),
 			           request.spell_id, session.cast_spell_id);
+			return;
+		}
+		// No aim during the wind-up (HB-0447): the client opens targeting only once it is wound up, so an earlier
+		// release is dropped silently and the cast stays armed for the honest one.
+		if (now < session.cast_resolve_seconds - cast_timing_tolerance_seconds)
+		{
+			log::debug("release dropped: player {} aimed {:.3f}s before cast {} was wound up", session.entity.id(),
+			           session.cast_resolve_seconds - now, session.cast_id);
 			return;
 		}
 		const spell_definition* spell = m_spells.definition_of(session.cast_spell_id);
@@ -512,6 +566,7 @@ namespace hb::server
 
 		// Safe attack mode, sampled at the release (the cast's swing; spells.md 4.58) and snapshot onto the cast.
 		const bool safe_attack = hb::shared::net::attack_modes_safe(request.attack_modes);
+		const bool force_held = hb::shared::net::attack_modes_force(request.attack_modes);
 
 		// 6. The aim: an in-bounds tile within range - deliberately not walkable (user, 2026-09-06): a spell may
 		//    land on water or a wall.
@@ -643,15 +698,13 @@ namespace hb::server
 				m_combat.pvp);
 			// Refused when either the player's safe mode or the spell's can_target_friendly protects the
 			// target (spells.md 4.58), outright like melee, holding the arm.
-			if (permission == game::attack_permission::forbidden ||
-			    (permission == game::attack_permission::needs_force &&
-			     (safe_attack || !spell->can_target_friendly)))
+			if (!spell_may_strike(permission, safe_attack, force_held, spell->can_target_friendly))
 			{
 				log::debug("release refused: player {} may not aim '{}' at {} {} - permission={} "
-				           "(safe_attack {}, can_target_friendly {})",
+				           "(safe_attack {}, ctrl {}, can_target_friendly {})",
 				           session.entity.id(), spell->spell_name, target_player != nullptr ? "player" : "npc",
 				           request.target_id, attack_permission_name(permission), safe_attack ? 1 : 0,
-				           spell->can_target_friendly ? 1 : 0);
+				           force_held ? 1 : 0, spell->can_target_friendly ? 1 : 0);
 				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 				return;
 			}
@@ -678,13 +731,24 @@ namespace hb::server
 		//     the mana first, Game.cpp:19327).
 		{
 			std::string blocked_by;
-			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, now, blocked_by))
+			if (exclusive_ward_blocked(session, *spell, aim_x, aim_y, safe_attack, force_held, now, blocked_by))
 			{
 				log::debug("release refused: player {} cannot cast '{}' - {}", session.entity.id(),
 				           spell->spell_name, blocked_by);
 				send_action_notice(session, hb::shared::net::notice_code::already_protected);
 				return;
 			}
+		}
+
+		// 8c2. A map at its creature limit (HB-0416): every creature counts, so a summon is refused before the cost.
+		//      no_valid_target is the nearest existing code; the player sees the same walk-back as a boxed-in cast.
+		if (summon_map_full(session, *spell))
+		{
+			log::debug("release refused: player {} cannot cast '{}' - map {} holds its creature limit of {}",
+			           session.entity.id(), spell->spell_name, m_maps.label_of(session.map_id),
+			           m_creatures.creature_limit_of(session.map_id));
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
 		}
 
 		// 8d. No free tile for a summon (user, 2026-09-08): refused before the cost; summon_creature re-checks.
@@ -694,6 +758,17 @@ namespace hb::server
 			log::debug("release refused: player {} cannot cast '{}' - no free tile within {} of ({}, {})",
 			           session.entity.id(), spell->spell_name, m_combat.spells.summon_placement_radius_tiles,
 			           session.entity.tile_x(), session.entity.tile_y());
+			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+			return;
+		}
+
+		// 8e. Teleport (HB-0411): the aimed tile must be one the caster can stand on - their own tile, a wall, water or a
+		//     living body refuses the click, holding the arm. no_valid_target is the code that walks the client back.
+		if (spell->target_kind == static_cast<int>(game::spell_target::destination) &&
+		    !destination_open(session, *spell, aim_x, aim_y))
+		{
+			log::debug("release refused: player {} aimed '{}' at ({}, {}) - not a free tile to stand on",
+			           session.entity.id(), spell->spell_name, aim_x, aim_y);
 			send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
 			return;
 		}
@@ -718,6 +793,7 @@ namespace hb::server
 		session.cast_tile_y = aim_y;
 		// The safe mode it was released under, carried rather than re-read a wind-up later.
 		session.cast_safe_attack = safe_attack;
+		session.cast_force_held = force_held;
 		// Face the aim (a self-cast keeps its facing).
 		if (aim_x != session.entity.tile_x() || aim_y != session.entity.tile_y())
 		{
@@ -743,6 +819,7 @@ namespace hb::server
 		session.cast_spell_id = 0;
 		session.cast_target_id = 0;
 		session.cast_id = 0;
+		session.cast_mana_cost = 0;
 		// Any cancel, by any route, starts the post-action move hold (HB-0354).
 		hold_movement_after(session, now);
 		return true;
@@ -811,6 +888,17 @@ namespace hb::server
 				cancel_cast(session, hb::shared::net::notice_code::item_required, now);
 				continue;
 			}
+			// Teleport's tile re-asked where the mana is paid (HB-0411): someone may have stepped onto it during the
+			// wind-up. Un-released and held armed, nothing spent, as the release gate would have.
+			if (spell->target_kind == static_cast<int>(hb::shared::game::spell_target::destination) &&
+			    !destination_open(session, *spell, session.cast_tile_x, session.cast_tile_y))
+			{
+				log::debug("cast un-released: player {} - ({}, {}) is no longer a free tile for '{}'",
+				           session.entity.id(), session.cast_tile_x, session.cast_tile_y, spell->spell_name);
+				session.cast_released = false;
+				send_action_notice(session, hb::shared::net::notice_code::no_valid_target);
+				continue;
+			}
 			session.cast_armed = false;
 			session.cast_released = false;
 			// Resolved at this poll, the moment spell_cast_resolved goes out: the hold's cast anchor (HB-0354).
@@ -823,7 +911,15 @@ namespace hb::server
 
 	void world_runtime::advance_pending_casts(double now)
 	{
-		// Indexed, not ranged: an index survives a reallocation where a reference would not.
+		// A beat can start a cast of its own (a creature's death blast) whose scheduling calls back in. This pass
+		// reaches that cast through its loop below, and only the outermost pass retires casts, so no cast it is
+		// applying moves or goes (HB-0407).
+		if (m_advancing_casts)
+		{
+			return;
+		}
+		m_advancing_casts = true;
+		// Indexed, with the casts in a deque: a cast pushed mid-beat leaves the one being applied where it stands.
 		for (std::size_t index = 0; index < m_pending_casts.size(); ++index)
 		{
 			pending_cast& pending = m_pending_casts[index];
@@ -834,15 +930,20 @@ namespace hb::server
 				{
 					break; // sorted by offset, so the first one that is not due ends the drain
 				}
-				// The caster is found by id per beat, never held: dead or warped, the beats land on the cast's map;
-				// gone, the rest is abandoned, since a null caster cannot be branded for a kill.
-				client_session* caster = find_session(pending.caster_id);
-				if (caster == nullptr)
+				// A player caster is found by id per beat, never held: dead or warped, the beats land on the cast's
+				// map; gone, the rest is abandoned, since a null caster cannot be branded for a kill. A creature's
+				// cast has no session and lands whatever befalls its caster (a death blast, HB-0395).
+				client_session* caster = nullptr;
+				if (pending.kind == caster_kind::player)
 				{
-					pending.abandoned = true;
-					break;
+					caster = find_session(pending.caster_id);
+					if (caster == nullptr)
+					{
+						pending.abandoned = true;
+						break;
+					}
 				}
-				apply_spell_beat(pending, application, *caster, now);
+				apply_spell_beat(pending, application, caster, now);
 				++pending.next;
 			}
 		}
@@ -879,5 +980,6 @@ namespace hb::server
 		}
 		std::erase_if(m_pending_casts, [](const pending_cast& pending)
 		              { return pending.abandoned || pending.next >= pending.applications.size(); });
+		m_advancing_casts = false;
 	}
 } // namespace hb::server

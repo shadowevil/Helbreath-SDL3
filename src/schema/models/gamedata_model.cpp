@@ -22,9 +22,9 @@ namespace hb::shared::schema::models
 				t.integer("character_id");
 				t.integer("item_id");
 				t.integer("quantity").defaults("1");
-				t.integer("sale_value");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
+				t.integer("sale_value");
 				// Unix seconds.
 				t.integer("sold_at");
 				// Removing the character, account or item removes the sale (X4-X6); the composite key ties the redundant
@@ -50,16 +50,16 @@ namespace hb::shared::schema::models
 				t.integer("y");
 				t.integer("z").defaults("0");
 				t.integer("quantity").defaults("1");
-				// The character whose drop this is and who alone may pick it up until owner_protect_until, or
-				// NULL for an item anyone may take. Replaces owner_id, where 0 stood in for "nobody".
-				t.integer("owner_character_id").null();
-				// Unix seconds, all three. owner_protect_until is NULL exactly when there is no owner.
-				t.integer("dropped_at");
-				t.integer("despawn_at");
-				t.integer("owner_protect_until").null();
 				t.integer("usage_count").defaults("0");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
+				// The character whose drop this is and who alone may pick it up until owner_protect_until, or
+				// NULL for an item anyone may take. Replaces owner_id, where 0 stood in for "nobody".
+				t.integer("owner_character_id").null();
+				// Unix seconds, as are the two below. NULL exactly when there is no owner.
+				t.integer("owner_protect_until").null();
+				t.integer("dropped_at");
+				t.integer("despawn_at");
 				t.table_check("ck_ground_items_owner_has_protection",
 				              "(owner_character_id IS NULL) = (owner_protect_until IS NULL)");
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);

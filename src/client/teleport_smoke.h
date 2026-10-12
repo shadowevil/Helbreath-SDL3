@@ -5,12 +5,15 @@
 #include "shared/game/pathfinding.h" // tile_coord
 #include "shared/game/tile_geometry.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace hb::client
@@ -59,12 +62,61 @@ namespace hb::client
 		static constexpr std::string_view data_entry = "data/teleport_smoke.json";
 
 		// Reads the tuning. A missing or broken file keeps the defaults and logs why; it never fails the caller.
-		void load(const asset_archives& archives);
+		// With a `section` (HB-0411: "aim_patch"), that object in the same file then overrides the keys it names.
+		void load(const asset_archives& archives, std::string_view section = {});
+
+		// The mist's colour (motes, blooms, lights, glow; the haze mixes it toward mist) and a 0..1 multiplier on
+		// every alpha and light it draws - the aim patch's red and its fade-out (HB-0411).
+		void set_tint(const color& tint)
+		{
+			m_tuning.tint = tint;
+		}
+
+		[[nodiscard]] const color& tint() const
+		{
+			return m_tuning.tint;
+		}
+
+		// A number / an [r, g, b] from a tuning object, or the value untouched when absent; a wrong type keeps it and
+		// says so. Public so the aim patch reads its own keys from the same file the same way.
+		static void read_number(const nlohmann::json& document, std::string_view key, double& value);
+		static void read_color(const nlohmann::json& document, std::string_view key, color& value);
+
+		// The named section's object from the last load (null when none), for keys only its owner understands.
+		[[nodiscard]] const nlohmann::json& section() const
+		{
+			return m_section;
+		}
+
+		// For a patch that is always one tile and moves about (the aim patch): a rebuild that only moves that tile
+		// slides the baked fields to it instead of baking again. Every position then shows the same organic outline.
+		void set_translate_single_tile(bool translate)
+		{
+			m_translate_single_tile = translate;
+		}
+
+		void set_opacity(double opacity)
+		{
+			m_opacity = std::clamp(opacity, 0.0, 1.0);
+		}
 
 		// The teleport set changed: the fields rebuild on the next draw.
 		void invalidate()
 		{
 			m_dirty = true;
+		}
+
+		// Drops every tile and mote at once, with no renderer needed (the aim patch hiding, HB-0411).
+		// A single-tile translating patch parks its baked field instead, for the next show to slide into place.
+		void clear()
+		{
+			if (m_translate_single_tile && m_groups.size() == 1)
+			{
+				m_parked = std::move(m_groups);
+			}
+			m_groups.clear();
+			m_motes.clear();
+			m_dirty = false;
 		}
 
 		[[nodiscard]] bool needs_rebuild() const
@@ -106,6 +158,17 @@ namespace hb::client
 		[[nodiscard]] bool enabled() const
 		{
 			return m_tuning.enabled;
+		}
+
+		[[nodiscard]] double opacity() const
+		{
+			return m_opacity;
+		}
+
+		// microseconds the last rebuild took, the per-snap cost of the aim patch (HB-0411)
+		[[nodiscard]] double last_rebuild_microseconds() const
+		{
+			return m_last_rebuild_microseconds;
 		}
 
 		[[nodiscard]] std::size_t group_count() const
@@ -206,6 +269,8 @@ namespace hb::client
 			int world_y = 0;
 			int texels_wide = 0;
 			int texels_high = 0;
+			int bake_shift_x = 0;            // tiles the group has been slid from where its fields were baked (the
+			int bake_shift_y = 0;            // noise is sampled there, so a slid group keeps its outline)
 			std::unique_ptr<texture> haze;   // alpha = the haze's density
 			std::unique_ptr<texture> glow;   // alpha = the glow's density (spills further)
 			std::vector<front_fields> fronts; // per distinct front tile set, baked on first use (at most max_fronts)
@@ -352,6 +417,13 @@ namespace hb::client
 		static constexpr double mote_core_plateau = 0.45;      // the core is a solid point with a short skirt
 		static constexpr double mote_bloom_falloff_power = 2.0; // the bloom fades softer at its rim than the glow
 
+		// A mote whose tile is gone goes with it (swap-remove: the order of motes means nothing).
+		void drop_orphan_motes();
+		// Reads every tuning key present in `document` over the current values.
+		void read_tuning(const nlohmann::json& document);
+		// Clamps a (possibly hand-edited) tuning into its safe ranges.
+		void clamp_tuning();
+
 		// How far a tile's patch reaches from its centre, at the wider of the two spills, in tiles.
 		[[nodiscard]] double patch_reach_tiles() const;
 		// The tiles grouped by patch overlap (union-find on centre distance).
@@ -409,6 +481,7 @@ namespace hb::client
 
 		tuning m_tuning{};
 		std::vector<field_group> m_groups;
+		std::vector<field_group> m_parked;         // the translating patch's field while it is hidden
 		std::vector<visible_field> m_visible;      // this draw's culled groups; kept so a frame allocates nothing
 		std::vector<std::uint32_t> m_front_keys;   // one group's tiles in front of one object; likewise kept
 		std::vector<mote> m_motes;                 // reserved to the cap at load: swap-removed, never reallocated
@@ -416,6 +489,10 @@ namespace hb::client
 		std::unique_ptr<texture> m_mote_core;      // the bright point, likewise
 		std::unique_ptr<texture> m_mote_bloom;     // the ground bloom, likewise
 		bool m_dirty = true;
+		bool m_translate_single_tile = false;
+		nlohmann::json m_section;               // the last load's named section, or null
+		double m_opacity = 1.0;                  // multiplies every alpha and light (HB-0411's fade)
+		double m_last_rebuild_microseconds = 0.0;
 		double m_clock_seconds = 0.0;  // the shader-less fallback's breathing clock, wrapped to its period
 		noise_drift m_haze_drift{};
 		noise_drift m_glow_drift{};

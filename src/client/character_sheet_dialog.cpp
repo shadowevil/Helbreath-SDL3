@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button (the Level-Up footer button)
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
 #include "item_ui_constants.h" // doll_anchor_offset - the on-doll overlay anchors, shared with the portrait
@@ -42,11 +43,12 @@ namespace hb::client
 		{
 		case ep::pants:
 			return layer_leggings;
-		case ep::arms:
+		case ep::under_armor:
 			return layer_shirt;
-		case ep::leggings:
+		case ep::feet:
 			return layer_feet;
 		case ep::body:
+		case ep::full_body:
 			return layer_chest_armor;
 		case ep::head:
 			return layer_helm;
@@ -56,6 +58,7 @@ namespace hb::client
 		case ep::two_hand:
 			return layer_main_hand;
 		case ep::left_hand:
+		case ep::bow:
 			return layer_off_hand;
 		default:
 			return layer_undrawn;
@@ -164,12 +167,12 @@ namespace hb::client
 			return "item.equip.head";
 		case ep::body:
 			return "item.equip.body";
-		case ep::arms:
-			return "item.equip.arms";
+		case ep::under_armor:
+			return "item.equip.under_armor";
 		case ep::pants:
 			return "item.equip.pants";
-		case ep::leggings:
-			return "item.equip.leggings";
+		case ep::feet:
+			return "item.equip.feet";
 		case ep::neck:
 			return "item.equip.neck";
 		case ep::back:
@@ -178,6 +181,8 @@ namespace hb::client
 			return "item.equip.right_hand";
 		case ep::two_hand:
 			return "item.equip.two_hand";
+		case ep::bow:
+			return "item.equip.bow";
 		case ep::left_hand:
 			return "item.equip.left_hand";
 		case ep::right_finger:
@@ -224,6 +229,9 @@ namespace hb::client
 		  m_doll("sheet_doll")
 	{
 		set_size(panel_width, panel_height);
+		m_stat_panes.set_style(stats_split);
+		m_stat_panes.set_scrollable(pane_side::left, true);
+		m_stat_panes.set_scrollable(pane_side::right, true);
 	}
 
 	void character_sheet_dialog::set_items(std::span<const panel_item> items)
@@ -264,32 +272,69 @@ namespace hb::client
 			return;
 		}
 		m_doll.clear();
+		// UI anti-aliasing may smooth the doll, as it does the equip sheet it wears
 		static_cast<void>(m_doll.load_group(
-			ctx.target, ctx.archives, std::format("sprites/equip_doll_{}", sex == sex_female ? "female" : "male")));
+			ctx.target, ctx.archives, std::format("sprites/equip_doll_{}", sex == sex_female ? "female" : "male"),
+			doll_first_slot, false, sprite_collection::native_render_density, ui_smoothing::allowed));
 		m_doll_sex = sex;
+	}
+
+	int character_sheet_dialog::display_cell(int worn_slot)
+	{
+		switch (static_cast<game::equip_position>(worn_slot))
+		{
+		case game::equip_position::bow:
+			return static_cast<int>(game::equip_position::left_hand);
+		case game::equip_position::two_hand:
+			return static_cast<int>(game::equip_position::right_hand);
+		case game::equip_position::full_body:
+			return static_cast<int>(game::equip_position::body);
+		default:
+			return worn_slot;
+		}
 	}
 
 	const panel_item* character_sheet_dialog::equipped_in(int equip_position) const
 	{
-		// 1999 had no two-hand slot: a two-hander sat in the main-hand spot and the off-hand stayed empty
-		const bool main_hand = equip_position == static_cast<int>(game::equip_position::right_hand);
-		const panel_item* two_hander = nullptr;
 		for (const panel_item& item : m_items)
 		{
-			if (item.location != static_cast<int>(game::item_location::equipped))
-			{
-				continue;
-			}
-			if (item.equip_position == equip_position)
+			if (item.location == static_cast<int>(game::item_location::equipped) &&
+			    display_cell(item.worn_slot) == equip_position)
 			{
 				return &item;
 			}
-			if (main_hand && item.equip_position == static_cast<int>(game::equip_position::two_hand))
+		}
+		return nullptr;
+	}
+
+	bool character_sheet_dialog::cell_blocked_by_suit(int equip_position) const
+	{
+		const auto cell = static_cast<game::equip_position>(equip_position);
+		if (cell == game::equip_position::body || !game::covered_by_full_body(cell))
+		{
+			return false;
+		}
+		for (const panel_item& item : m_items)
+		{
+			if (item.location == static_cast<int>(game::item_location::equipped) &&
+			    item.worn_slot == static_cast<int>(game::equip_position::full_body))
 			{
-				two_hander = &item;
+				return true;
 			}
 		}
-		return two_hander;
+		return false;
+	}
+
+	int character_sheet_dialog::cell_at(int local_x, int local_y) const
+	{
+		for (const slot_rect& s : m_slot_rects)
+		{
+			if (s.area.contains(local_x, local_y))
+			{
+				return s.equip_position;
+			}
+		}
+		return 0;
 	}
 
 	int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y,
@@ -301,7 +346,7 @@ namespace hb::client
 		}
 		int off_x = 0;
 		int off_y = 0;
-		if (!doll_anchor_offset(item.equip_position, sex, off_x, off_y))
+		if (!doll_anchor_offset(item.worn_slot, sex, off_x, off_y))
 		{
 			return -1;
 		}
@@ -319,7 +364,7 @@ namespace hb::client
 	{
 		// the front-most worn piece whose OPAQUE on-doll art is under the point (a box test let the cape's
 		// cutout swallow clicks meant for the armour showing through it)
-		m_equip_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group, item_catalog::equip_atlas_sprite);
+		m_equip_masks.ensure_loaded(ctx.archives, item_catalog::equip_atlas_sprite);
 		const int sex = m_look.sex % game::appearance_sex_count;
 		std::uint64_t hit = 0;
 		int best_order = -1;
@@ -338,7 +383,7 @@ namespace hb::client
 				continue;
 			}
 			// the highest layer is on top; >= keeps the later item on a tie, as draw_doll's stable_sort does
-			if (const int order = equip_layer_order(item.equip_position); order >= best_order)
+			if (const int order = equip_layer_order(item.worn_slot); order >= best_order)
 			{
 				best_order = order;
 				hit = item.guid;
@@ -375,9 +420,9 @@ namespace hb::client
 		}
 		const int sex = m_look.sex % game::appearance_sex_count;
 		// the PACK icon floats
-		const int pack_frame =
+		const int inventory_frame =
 			worn != nullptr ? item_catalog::frame_for(worn->display_id, sex, false) : item_catalog::no_frame;
-		if (worn == nullptr || pack_frame == item_catalog::no_frame)
+		if (worn == nullptr || inventory_frame == item_catalog::no_frame)
 		{
 			m_armed_guid = 0;
 			return;
@@ -385,14 +430,15 @@ namespace hb::client
 		drag_payload payload;
 		payload.guid = worn->guid;
 		payload.display_id = worn->display_id;
-		payload.pack_frame = pack_frame;
+		payload.item_id = worn->item_id;
+		payload.inventory_frame = inventory_frame;
 		payload.equip_position = worn->equip_position;
 		payload.source_kind = drag_source_kind::equip_slot;
 		payload.source_dialog_id = id();
 		// centre the icon on the cursor: the broker draws at cursor - grab and draw adds the pivot, so the grab
 		// offset includes the pivot
 		const hb::shared::sprite_sheet::sprite_frame f =
-			ctx.item_atlases[item_catalog::pack_atlas_sprite].get_frame(static_cast<std::size_t>(pack_frame));
+			ctx.item_atlases[item_catalog::inventory_atlas_sprite].get_frame(static_cast<std::size_t>(inventory_frame));
 		begin_item_drag(payload, f.logical_width() / 2 + f.pivot_x, f.logical_height() / 2 + f.pivot_y);
 		m_drag_guid = guid;
 		m_armed_guid = 0;
@@ -405,21 +451,39 @@ namespace hb::client
 		m_armed_guid = 0;
 	}
 
-	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/) const
+	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int local_x, int local_y) const
 	{
 		// only an equippable BAG item equips here; an equip-slot drag (an unequip) is not for us
-		return payload.source_kind == drag_source_kind::bag_slot && payload.equip_position != 0;
-	}
-
-	bool character_sheet_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
-	                                         screen_context& /*ctx*/)
-	{
-		if (m_on_equip)
+		if (payload.source_kind != drag_source_kind::bag_slot || payload.equip_position == 0)
 		{
-			m_on_equip(payload.guid); // the server resolves the slot from the item definition + resnapshots
+			return false;
+		}
+		// off the cells the window takes it anywhere; on a cell, only one the item goes into
+		const int cell = cell_at(local_x, local_y);
+		if (cell == 0)
+		{
 			return true;
 		}
-		return false;
+		const auto item_position = static_cast<game::equip_position>(payload.equip_position);
+		return game::fits_slot(item_position, static_cast<game::equip_position>(cell)) ||
+		       display_cell(payload.equip_position) == cell;
+	}
+
+	bool character_sheet_dialog::accept_drop(const drag_payload& payload, int local_x, int local_y,
+	                                         screen_context& /*ctx*/)
+	{
+		if (!m_on_equip || !can_accept_drop(payload, local_x, local_y))
+		{
+			return false;
+		}
+		// a ring dropped on a finger names that finger; anything else lets the server resolve the slot
+		std::uint8_t target_slot = 0;
+		if (static_cast<game::equip_position>(payload.equip_position) == game::equip_position::finger)
+		{
+			target_slot = static_cast<std::uint8_t>(cell_at(local_x, local_y));
+		}
+		m_on_equip(payload.guid, target_slot);
+		return true;
 	}
 
 	character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer& target, screen_context& ctx,
@@ -449,17 +513,20 @@ namespace hb::client
 			{
 				continue;
 			}
-			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.equip_position), item.guid});
+			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.worn_slot), item.guid, item.display_id,
+			                    item_art::color_of_piece(ctx.content, item.item_id, item.color_id)});
 		}
 		std::stable_sort(overlays.begin(), overlays.end(),
 		                 [](const doll_overlay& a, const doll_overlay& b) { return a.order < b.order; });
-		sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
 		for (const doll_overlay& o : overlays)
 		{
-			equip.draw(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y);
+			const item_art::frame_ref art =
+				item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, o.display_id, o.frame,
+				                  o.color_id);
+			art.art->draw(target, art.frame, o.draw_x, o.draw_y);
 			if (o.guid == m_hover_worn_guid)
 			{
-				equip.draw_tinted_additive(target, static_cast<std::size_t>(o.frame), o.draw_x, o.draw_y,
+				art.art->draw_tinted_additive(target, art.frame, o.draw_x, o.draw_y,
 				                           ui_colors::item_hover_highlight);
 			}
 		}
@@ -482,10 +549,10 @@ namespace hb::client
 		const int right_x = box.x + box.width - box_inset - slot_size;
 		const int col_top = box.y + box_inset;
 
-		const std::array<ep, equip_left_col_count> left_col{ep::head, ep::body /*chest*/, ep::arms /*shirt*/,
-		                                                    ep::pants /*leggings*/, ep::leggings /*boots*/};
+		const std::array<ep, equip_left_col_count> left_col{ep::head, ep::body /*chest*/, ep::under_armor /*shirt*/,
+		                                                    ep::pants /*leggings*/, ep::feet /*boots*/};
 		const std::array<ep, equip_right_col_count> right_col{ep::neck /*necklace*/, ep::back /*cape*/,
-		                                                      ep::right_finger, ep::left_finger};
+		                                                      ep::left_finger, ep::right_finger};
 
 		int n = 0;
 		for (int i = 0; i < equip_left_col_count; ++i)
@@ -503,10 +570,11 @@ namespace hb::client
 		const int center_x = box.x + box.width / 2;
 		const int total = weapon_slot_count * slot_size + weapon_slot_gap;
 		const int wx = center_x - total / 2;
+		// left hand (off-hand, shield, bow) first, then the right-hand weapon
 		m_slot_rects[static_cast<std::size_t>(n++)] = {rect{wx, weapon_y, slot_size, slot_size},
-		                                               static_cast<int>(ep::right_hand), true};
+		                                               static_cast<int>(ep::left_hand), true};
 		m_slot_rects[static_cast<std::size_t>(n++)] = {
-			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::left_hand),
+			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::right_hand),
 			true};
 	}
 
@@ -540,6 +608,11 @@ namespace hb::client
 	{
 		target.fill_rect(cell, slot_fill);
 		draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
+		if (cell_blocked_by_suit(equip_position))
+		{
+			target.fill_rect(cell, slot_blocked_overlay); // a worn body suit replaces this slot
+			return;
+		}
 		const panel_item* worn = equipped_in(equip_position);
 		if (worn == nullptr || worn->guid == m_drag_guid)
 		{
@@ -551,8 +624,11 @@ namespace hb::client
 		{
 			return;
 		}
-		sprite& icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(static_cast<std::size_t>(frame));
+		const item_art::frame_ref art =
+			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, worn->display_id, frame,
+			                  item_art::color_of_piece(ctx.content, worn->item_id, worn->color_id));
+		sprite& icons = *art.art;
+		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(art.frame);
 		const int cx = cell.x + cell.width / 2;
 		const int cy = cell.y + cell.height / 2;
 		const int icon_w = f.logical_width();
@@ -563,10 +639,10 @@ namespace hb::client
 			// already fits the slot: draw at native size, centred (pivot-correct), with the hover brighten
 			const int icon_x = cx - icon_w / 2 - f.pivot_x;
 			const int icon_y = cy - icon_h / 2 - f.pivot_y;
-			icons.draw(target, static_cast<std::size_t>(frame), icon_x, icon_y);
+			icons.draw(target, art.frame, icon_x, icon_y);
 			if (worn->guid == m_hover_worn_guid)
 			{
-				icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), icon_x, icon_y,
+				icons.draw_tinted_additive(target, art.frame, icon_x, icon_y,
 				                           ui_colors::item_hover_highlight);
 			}
 			return;
@@ -580,16 +656,15 @@ namespace hb::client
 		// clip 1px INSIDE the slot border on every side, so a slightly-oversized icon is trimmed to the inner well
 		// and never bleeds onto the border line.
 		target.push_clip(rect{cell.x + 1, cell.y + 1, cell.width - 2, cell.height - 2});
-		icons.draw_scaled(target, static_cast<std::size_t>(frame), dest);
+		icons.draw_scaled(target, art.frame, dest);
 		target.pop_clip();
 	}
 
-	void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& ctx, scroll_view& scroll,
-	                                              const rect& content_box, int category_index)
+	void character_sheet_dialog::draw_stat_column(renderer& target, screen_context& ctx, pane_side side,
+	                                              int category_index)
 	{
 		const std::vector<stat_category> cats = all_categories(m_stats, m_items);
-		target.fill_rect(content_box, stat_box_fill);
-		draw_outline(target, content_box, box_border);
+		m_stat_panes.draw_box(target, side);
 		if (category_index < 0 || category_index >= static_cast<int>(cats.size()))
 		{
 			return;
@@ -597,16 +672,16 @@ namespace hb::client
 		const stat_category& cat = cats[static_cast<std::size_t>(category_index)];
 		font& f = ctx.dialog_font_label;
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		scroll.begin(target);
-		const rect cr = scroll.content_rect();
-		int y = cr.y - scroll.scroll_offset() + stat_column_top_pad;
+		m_stat_panes.begin(target, side);
+		const rect cr = m_stat_panes.content_rect(side);
+		int y = cr.y - m_stat_panes.scroll(side).scroll_offset() + stat_column_top_pad;
 		for (const stat_row& row : cat.rows)
 		{
 			draw_stat_line(target, f, cr.x + stat_column_pad_x, cr.x + cr.width - stat_column_pad_x, y, row.label,
 			               row.value);
 			y += stat_row_h;
 		}
-		scroll.end(target, kit);
+		m_stat_panes.end(target, side, kit);
 	}
 
 	int character_sheet_dialog::page_content_height(int /*page*/) const
@@ -694,26 +769,21 @@ namespace hb::client
 		m_stats_box.y = m_equip_box.y + m_equip_box.height + box_gap;
 		m_stats_box.height = std::max(0, (area.y + area.height) - m_stats_box.y - box_margin);
 
-		const int col_w = (m_stats_box.width - 2 * stats_pad - stats_col_gap) / 2;
-		const int left_x = m_stats_box.x + stats_pad;
-		const int right_x = left_x + col_w + stats_col_gap;
+		// each column: a category dropdown over its pane, the two panes split by the kit's two_pane
 		const int top = m_stats_box.y + stats_pad;
-		m_cat_left.set_bounds(rect{left_x, top, col_w, stats_dropdown_h});
-		m_cat_right.set_bounds(rect{right_x, top, col_w, stats_dropdown_h});
-
 		const int content_y = top + stats_dropdown_h + stats_row_gap;
 		const int content_h = std::max(0, (m_stats_box.y + m_stats_box.height - stats_pad) - content_y);
-		m_left_content = rect{left_x, content_y, col_w, content_h};
-		m_right_content = rect{right_x, content_y, col_w, content_h};
-		const int inset = stats_viewport_inset;
-		m_stats_left.set_viewport(rect{m_left_content.x + inset, m_left_content.y + inset,
-		                               m_left_content.width - 2 * inset, m_left_content.height - 2 * inset});
-		m_stats_right.set_viewport(rect{m_right_content.x + inset, m_right_content.y + inset,
-		                                m_right_content.width - 2 * inset, m_right_content.height - 2 * inset});
+		m_stat_panes.layout(rect{m_stats_box.x + stats_pad, content_y, m_stats_box.width - 2 * stats_pad, content_h});
+		const rect& left = m_stat_panes.box(pane_side::left);
+		const rect& right = m_stat_panes.box(pane_side::right);
+		m_cat_left.set_bounds(rect{left.x, top, left.width, stats_dropdown_h});
+		m_cat_right.set_bounds(rect{right.x, top, right.width, stats_dropdown_h});
+
 		const std::vector<stat_category> cats = all_categories(m_stats, m_items);
-		m_stats_left.set_content_height(category_content_height(cats[static_cast<std::size_t>(m_cat_left.selected())]));
-		m_stats_right.set_content_height(
-			category_content_height(cats[static_cast<std::size_t>(m_cat_right.selected())]));
+		m_stat_panes.set_content_height(
+			pane_side::left, category_content_height(cats[static_cast<std::size_t>(m_cat_left.selected())]));
+		m_stat_panes.set_content_height(
+			pane_side::right, category_content_height(cats[static_cast<std::size_t>(m_cat_right.selected())]));
 	}
 
 	void character_sheet_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -722,7 +792,7 @@ namespace hb::client
 
 		// equipment box (doll + slots)
 		target.fill_rect(m_equip_box, box_fill);
-		draw_outline(target, m_equip_box, box_border);
+		draw_outline(target, m_equip_box, ui_colors::pane_border);
 		draw_doll(target, ctx, m_doll_anchor_x, m_doll_anchor_y);
 		for (std::size_t i = 0; i < m_slot_rects.size(); ++i)
 		{
@@ -736,9 +806,9 @@ namespace hb::client
 
 		// stats box: two columns - a category dropdown over a scrolling content area each
 		target.fill_rect(m_stats_box, box_fill);
-		draw_outline(target, m_stats_box, box_border);
-		draw_stat_column(target, ctx, m_stats_left, m_left_content, m_cat_left.selected());
-		draw_stat_column(target, ctx, m_stats_right, m_right_content, m_cat_right.selected());
+		draw_outline(target, m_stats_box, ui_colors::pane_border);
+		draw_stat_column(target, ctx, pane_side::left, m_cat_left.selected());
+		draw_stat_column(target, ctx, pane_side::right, m_cat_right.selected());
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& f = ctx.dialog_font_label;
 		m_cat_left.render_closed(target, kit, f);
@@ -897,7 +967,7 @@ namespace hb::client
 		}
 
 		// each content column owns its scroll
-		if (is_mouse_event(incoming) && (m_stats_left.handle_event(incoming) || m_stats_right.handle_event(incoming)))
+		if (is_mouse_event(incoming) && m_stat_panes.handle_event(incoming))
 		{
 			return true;
 		}
@@ -942,8 +1012,7 @@ namespace hb::client
 	void character_sheet_dialog::update(double step_seconds)
 	{
 		closable_dialog::update(step_seconds);
-		m_stats_left.update(step_seconds);
-		m_stats_right.update(step_seconds);
+		m_stat_panes.update(step_seconds);
 		if (m_double_click_timer > 0.0)
 		{
 			m_double_click_timer = std::max(0.0, m_double_click_timer - step_seconds);
@@ -967,8 +1036,7 @@ namespace hb::client
 			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name, worn->item_id)
 			                                 : std::string{},
 			                 cell.area,
-			                 std::string(lang::get(slot_lang_id(worn != nullptr ? worn->equip_position
-			                                                                    : cell.equip_position))),
+			                 std::string(lang::get(slot_lang_id(cell.equip_position))),
 			                 worn != nullptr);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);

@@ -88,6 +88,7 @@ from rules.dispatch import w5_agent_spawns_agent  # noqa: E402
 from rules.execute import g1_working_untracked  # noqa: E402
 from rules.execute import w1_dev_servers  # noqa: E402
 from rules.write import a1_sharp_scaling  # noqa: E402
+from rules.write import f1_vs_filters  # noqa: E402
 from rules.write import p1_popup_buttons  # noqa: E402
 from rules.write import p2_popup_centre  # noqa: E402
 from rules.write import cpp  # noqa: E402 - importing it registers the C++ rules in cpp_source.RULES
@@ -96,7 +97,7 @@ from rules.write import w3_outside_root  # noqa: E402
 
 MSG = {**cpp.MSG, **w1_dev_servers.MSG, **g1_working_untracked.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
        **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG, **a1_sharp_scaling.MSG,
-       **p1_popup_buttons.MSG, **p2_popup_centre.MSG}
+       **p1_popup_buttons.MSG, **p2_popup_centre.MSG, **f1_vs_filters.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
@@ -168,6 +169,7 @@ def main():
     ap.add_argument("--since", help="YYYY-MM-DD")
     ap.add_argument("--project-root", default=os.environ.get("CLAUDE_PROJECT_DIR") or output_repo(),
                     help="this project's root, for G1 (default CLAUDE_PROJECT_DIR)")
+    ap.add_argument("--filters-snapshot", help="a directory of <project>.vcxproj.filters files F1 reads for a shell command (default: the project root on disk)")
     ap.add_argument("--show", help="print hits for this rule id")
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--sample", type=int, help="print a random sample of this many hits")
@@ -206,6 +208,8 @@ def main():
     p1_shown = []
     p2_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
     p2_shown = []
+    f1_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "shell": 0})
+    f1_shown = []
     for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
         name = block.get("name")
@@ -278,6 +282,17 @@ def main():
                     if args.show == rid:
                         for ln, text in found:
                             p2_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit":
+                f1_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                for rel, rid, found, _whole in f1_vs_filters.evaluate_tool(f1_event, offline=True):
+                    agg = f1_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    if args.show == rid:
+                        for ln, text in found:
+                            f1_shown.append((ts, rel, name, ln + 1, text))
             w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
             t0 = time.perf_counter()
             w3_hits = w3_outside_root.evaluate_tool(w3ev)
@@ -297,6 +312,18 @@ def main():
                 if args.show == "W1":
                     w1_shown.append((ts, session, name, action, cmd))
             if cmd:
+                if f1_vs_filters.FILTERS_SUFFIX in cmd:
+                    f1_event = dict(event, project_dir=g1_project_root(cwd, os.path.normpath(args.project_root)))
+                    if args.filters_snapshot:
+                        f1_event["filters_snapshot_dir"] = args.filters_snapshot
+                    for rid, text in f1_vs_filters.evaluate_shell(f1_event):
+                        agg = f1_by[rid]
+                        agg["calls"] += 1
+                        agg["lines"] += 1
+                        agg["files"].add(session)
+                        agg["shell"] += 1
+                        if args.show == rid:
+                            f1_shown.append((ts, session[:12], name, 0, text))
                 for rid, text in a1_sharp_scaling.evaluate_shell(event):
                     agg = a1_by[rid]
                     agg["calls"] += 1
@@ -355,6 +382,11 @@ def main():
         agg = p1_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
               % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
+    for rid in f1_vs_filters.MSG:
+        agg = f1_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "shell": 0})
+        print("%-5s %6d calls (%d Edit, %d Write, %d shell) %6d lines %6d files  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["shell"], agg["lines"], len(agg["files"]),
+                 ascii(MSG[rid][:50])))
     for rid in p2_popup_centre.MSG:
         agg = p2_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
@@ -379,7 +411,7 @@ def main():
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
     if args.show and args.show not in ("W1", "W2", "W3", "W5", "G1"):
-        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown
+        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown + f1_shown
         rows = list(all_hits)
         if args.sample:
             random.Random(args.seed).shuffle(rows)

@@ -18,12 +18,17 @@ namespace hb::server
 	public:
 		// Every map gets one save step per cycle, so a crash costs an active creature at most this much.
 		static constexpr double save_cycle_seconds = 300.0;
+		// active_status::expires_at's sentinel for indefinite (world_runtime::status_indefinite_expiry).
+		static constexpr double indefinite_expiry = 0.0;
 
 		// --- rules ---
-		// No target, home, not walking or staggered, no timed status left and no regeneration owed.
+		// Whether a live status still has work to do: a deadline to expire at or a tick to pay. An indefinite quiet
+		// one (an aura) has none.
+		[[nodiscard]] static bool needs_sweep(const active_status& live);
+		// No target, home, not walking or staggered, no status with work left and no regeneration owed.
 		[[nodiscard]] static bool is_settled(const npc& subject, double now);
 		// Settled, past its fresh-spawn window (npc::active_until_seconds) and out of every player's range for the
-		// whole grace (creatures.sleep_grace_seconds); a summon never sleeps.
+		// whole grace (creatures.sleep_grace_seconds); a summon never sleeps, nor a woken boss_mode creature.
 		[[nodiscard]] static bool may_sleep(const npc& subject, double now, double sleep_grace_seconds);
 		// The wait between two map steps: the cycle shared out over the live maps.
 		[[nodiscard]] static double step_interval_seconds(std::size_t map_count);

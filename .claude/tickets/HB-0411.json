@@ -1,0 +1,21 @@
+{
+  "id": "HB-0411",
+  "summary": "Teleport spell: cast to the aimed tile with a misty aim preview",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T14:08:07Z",
+  "updated": "2026-10-08T15:12:54Z",
+  "links": {
+    "commits": [
+      "a7ca6fa",
+      "8b03b50"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-08: a Teleport spell that moves the caster to the aimed tile.\n\nRulings (user, 2026-10-08):\n- Range: 13 tiles (spell_view_range_tiles), same map. \"13 tiles is fine as a restriction\". Walls in between are fine (no line of sight).\n- Destination: a walkable, unoccupied tile.\n- Aim preview: the misty teleport-tile effect (teleport_smoke) on the mouse tile, snapping per tile, shown only once the wind-up has finished.\n- Bad tile: the mist shows red and the cast is not sent; the wound-up cast persists until cancelled, hit, or a successful cast.\n- On the click the mist stops tracking the mouse, stays on the chosen tile and fades 1.5 s after the click.\n- Only the caster sees the mist.\n- Stats: \"Teleport\", circle 3, 100 mana, 100 Int required, Recall's wind-up and cast art.\n- Anyone who knows the spell may cast it (no caster-kind gate).\n\nDone 2026-10-08: user hand-tested Teleport (aim mist, red tiles, lock + fade, cooldown, Recall fade kept) and the follow-ups (Teleport camera glide, spell book cooldown shroud): \"everything is good\". Commits a7ca6fa, 8b03b50.\n"
+}

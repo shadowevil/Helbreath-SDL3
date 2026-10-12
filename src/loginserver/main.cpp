@@ -9,6 +9,7 @@
 int main(int argc, char** argv)
 {
 	hb::log::initialize("loginserver", hb::shared::component::server);
+	hb::log::set_console_level(hb::log::level::info);
 	try
 	{
 		// argv's char** stops at the C runtime boundary; run() takes views of it

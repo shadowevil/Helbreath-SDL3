@@ -2,6 +2,7 @@
 
 #include "events.h"
 #include "renderer.h"
+#include "rich_text.h"
 
 #include "shared/util/claude_testing.h"
 
@@ -65,6 +66,7 @@ namespace hb::client
 		static constexpr int content_gap = 5;         // air between the frame's border slice and the button
 		static constexpr int button_body_gap = 4;     // air between the body block and the button row
 		static constexpr int line_gap = 3;
+		[[nodiscard]] rich_text::faces body_faces() const;
 		static constexpr int label_header_style = 2;  // content_box header 2: the label plate carrying the title
 
 		// The busy state's animated dots.
@@ -89,7 +91,7 @@ namespace hb::client
 		int m_header_rise = 0;   // how far the header's art reaches above the panel, measured once
 		state m_state = state::hidden;
 		std::string m_title;
-		std::vector<std::string> m_lines; // the body, wrapped once when shown
+		rich_text::block m_body; // the body as rich text (a lang.json template), laid out once when shown
 		std::function<void()> m_action;   // the message's dismiss, or the wait's cancel
 		double m_elapsed = 0.0;
 	};

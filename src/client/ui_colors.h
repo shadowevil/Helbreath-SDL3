@@ -14,6 +14,8 @@ namespace hb::client::ui_colors
 
 	// ORIGINAL: the universal GDI text shadow (Game.cpp::PutString, cBGtype 1).
 	inline constexpr color text_shadow{5, 5, 5, 255};
+	// HB-0424: the critical-strike count on the stance button - white over text_shadow, the cast name's backdrop
+	inline constexpr color critical_count_text{255, 255, 255, 255};
 
 	// REMAKE: light body text for the stone panel (the original drew plain black, no shadow).
 	inline constexpr color panel_body{244, 238, 222, 255};
@@ -38,6 +40,13 @@ namespace hb::client::ui_colors
 	// list is opaque, so busy content under the popup never bleeds through its text (HB-0215).
 	inline constexpr color dropdown_field_fill{18, 16, 14, 215};
 	inline constexpr color dropdown_popup_fill{18, 16, 14, 255};
+	// REMAKE: the form fields' 1px border (dropdown, segmented control), brighter while hot, and the warm wash under
+	// a hovered option or segment.
+	inline constexpr color form_field_border{96, 82, 60, 255};
+	inline constexpr color form_field_border_hot{150, 128, 92, 255};
+	inline constexpr color form_option_hover{70, 60, 44, 220};
+	// REMAKE: the segmented control's selected segment (HB-0396), a lit version of the hover wash.
+	inline constexpr color segment_selected_fill{112, 90, 56, 235};
 
 	// REMAKE: the big map panel's rim parchment, filled under the map where a narrow map leaves the open area bare.
 	inline constexpr color bigmap_backing{137, 112, 77, 255};
@@ -65,13 +74,28 @@ namespace hb::client::ui_colors
 	// shapes the add, so the outline and soft edges stay exactly the art's.
 	inline constexpr color object_hover_brighten{255, 255, 255, 64};
 
+	// REMAKE (HB-0400): the tap marker's ring on the ground at a walk click, drawn additively (user, 2026-10-07: white).
+	// Its alpha is the ring's fade, set per frame; the value here is only the hue.
+	inline constexpr color tap_marker_ring{255, 255, 255, 255};
+
 	// REMAKE: the red modulation a broken item's icon draws with (0 durability of a positive max).
 	// See .claude/design/plans/completed/shop-dialog.md, phase 2a.
 	inline constexpr color item_broken_tint{255, 96, 84, 255};
 
+	// REMAKE (HB-0408): the HP bar while a poison or burn runs. Poison swaps in the green fill frame; a burn lays that
+	// green frame ADDITIVELY over the red fill (the alpha scales the add) so red + green reads orange. The labels are
+	// additive glows in a lighter shade of each state.
+	inline constexpr color hp_burn_overlay{255, 255, 255, 180};
+	inline constexpr color hp_label_poisoned{190, 255, 170, 255};
+	inline constexpr color hp_label_burning{255, 214, 150, 255};
+
 	// REMAKE: the one red for "a requirement the player fails" - a restriction violated, a broken item, a
 	// stat too low, can't afford, zero durability. Shared by the item tooltip, the spell book and the shop.
 	inline constexpr color requirement_unmet{224, 96, 84, 255};
+
+	// an item-set bonus row: lit while the set is complete on the wearer, dim until then
+	inline constexpr color set_bonus_active = dialog_good;
+	inline constexpr color set_bonus_inactive = checkbox_ink_disabled;
 
 	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). Faction is one red for both
 	// sides (told apart by tag text), with a saturation lift for your own lines.
@@ -167,6 +191,9 @@ namespace hb::client::ui_colors
 
 	// REMAKE: a known spell whose INT has since been lost (spells.md 4.17): grey, its element hue kept faint.
 	inline constexpr color spell_disabled{124, 117, 105, 255};
+	// REMAKE: the shroud over a spell's name in the book while it cools down; it recedes top to bottom until the
+	// name is back in its normal ink.
+	inline constexpr color spell_cooldown_shroud{66, 60, 52, 255};
 	// How far a disabled row's element color is pulled toward spell_disabled (0 = full hue, 1 = flat grey).
 	// 0.55 was picked against Lightning, the palest element (see decisions/ui-palette.md).
 	inline constexpr double spell_disabled_element_mix = 0.55;
@@ -174,6 +201,41 @@ namespace hb::client::ui_colors
 	// REMAKE: the status row's countdown pie (content_box's fill_pie_sweep) - a darkening veil over time
 	// already spent, so the icon underneath stays readable for its whole life.
 	inline constexpr color status_pie_veil{8, 6, 4, 168};
+
+	// ORIGINAL: a creature's script subtitle line set without a colour (HB-0395) - the gold 1999 drew ability text in
+	// under an NPC's name (Game.cpp DrawNpcName, :29161).
+	inline constexpr color subtitle_default_gold{240, 240, 70, 255};
+
+	// REMAKE (HB-0459): the UI kit's layout pieces (ui_layout.h).
+	// A section heading in PALE parchment ink over gold rows, two hues so it reads, underlined by a dim warm rule.
+	inline constexpr color section_heading = panel_body;
+	inline constexpr color section_rule{86, 74, 58, 200};
+	// A selectable row's wash: faint under the hovered row, lit under the selected one.
+	inline constexpr color row_hover{255, 255, 255, 38};
+	inline constexpr color row_selected{120, 180, 255, 74};
+	// A bordered pane (two_pane): a dark well and a warm 1px border.
+	inline constexpr color pane_fill{28, 26, 23, 235};
+	inline constexpr color pane_border{96, 88, 74, 255};
+
+	// REMAKE (HB-0459): the mastery progress bar - a near-black rounded track with a dim rim, a Forest-jade fill shaded
+	// top to bottom under a faint highlight, and a pale line for the progress toward the next point. Other bars supply
+	// their own progress_bar_palette (ui_layout.h) and keep the track.
+	inline constexpr color mastery_bar_track{11, 12, 12, 255};          // #0b0c0c
+	inline constexpr color mastery_bar_rim{64, 60, 52, 255};            // dim warm 1px rim
+	inline constexpr color mastery_bar_fill_top{79, 154, 61, 255};      // #4f9a3d
+	inline constexpr color mastery_bar_fill_bottom{36, 86, 27, 255};    // #24561b
+	inline constexpr color mastery_bar_highlight{255, 255, 255, 46};    // the fill's faint top line
+	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
+	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
+
+	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow
+	inline constexpr color status_feed_info = panel_body;              // something the player did or that happened
+	inline constexpr color status_feed_loot = gold_title;              // an item or gold gained
+	inline constexpr color status_feed_warning{255, 210, 140, 255};    // a refused action (the retired notice line's amber)
+	inline constexpr color status_feed_alert{232, 84, 72, 255};        // red: the player is in danger
+	inline constexpr color status_feed_progress = dialog_good;         // a level, a point, a step forward
+	inline constexpr color status_feed_world = element_lightning;      // a line from the world, not about the player
+	inline constexpr color status_feed_shadow{0, 0, 0, 200};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)

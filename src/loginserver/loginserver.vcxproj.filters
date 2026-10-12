@@ -15,9 +15,7 @@
     <ClCompile Include="accounts.cpp">
       <Filter>helbreath</Filter>
     </ClCompile>
-    <ClCompile Include="app.cpp">
-      <Filter>application</Filter>
-    </ClCompile>
+    <ClCompile Include="app.cpp" />
     <ClCompile Include="cache_reader.cpp">
       <Filter>engine</Filter>
     </ClCompile>
@@ -33,9 +31,7 @@
     <ClInclude Include="accounts.h">
       <Filter>helbreath</Filter>
     </ClInclude>
-    <ClInclude Include="app.h">
-      <Filter>application</Filter>
-    </ClInclude>
+    <ClInclude Include="app.h" />
     <ClInclude Include="cache_reader.h">
       <Filter>engine</Filter>
     </ClInclude>

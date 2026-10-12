@@ -37,7 +37,7 @@ namespace hb::shared::game
 	}};
 
 	// A generic world creature (monster / npc) with a stable display_id for its art; one needing its own logic
-	// derives from creature (see amphis.h) or entity.
+	// derives from creature or entity.
 	class creature : public entity
 	{
 	public:

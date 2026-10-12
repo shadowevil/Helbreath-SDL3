@@ -427,6 +427,25 @@ class fake_bridge(threading.Thread):
             return {"id": rid, "ok": True, "result": {
                 "sky_time_override": None if t01 == "off" else t01, "sky_time01": 0.1 if t01 == "off" else t01,
                 "map_light": "cycle"}}
+        if cmd == "path_bench":
+            args = request.get("args") or {}
+            return {"id": rid, "ok": True, "result": {
+                "map": "default", "size": [128, 128], "teleports": 4, "occupants": 2,
+                "repeats": args.get("repeats", 3), "fixture": args.get("fixture"),
+                "cases": [{"label": "occupied", "start": [10, 10], "goal": [18, 10], "goal_occupied": True}],
+                "rows": [{"label": "occupied", "candidate": "astar_hashed", "reach_check": False,
+                          "verdict": "not_checked", "first_ms": 240.0, "median_ms": 230.0, "searches": 2,
+                          "nodes": 20000, "scanned": 0, "budget_spent": True, "steps": 7, "cost": 70,
+                          "end": [17, 10], "refused": False},
+                         {"label": "occupied", "candidate": "jump_point", "reach_check": True,
+                          "verdict": "goal_occupied", "first_ms": 0.4, "median_ms": 0.2, "searches": 1,
+                          "nodes": 3, "scanned": 40, "budget_spent": False, "steps": 7, "cost": 70,
+                          "end": [17, 10], "refused": False}],
+                "mismatches": []}}
+        if cmd == "inject_message":
+            args = request.get("args") or {}
+            return {"id": rid, "ok": True, "result": {"type": args.get("type"),
+                                                      "queued": len(args.get("rows") or [None])}}
         if cmd == "click":
             return {"id": rid, "ok": True, "result": {"consumed_by": {"kind": "window", "owner": "inventory"}}}
         if cmd == "mouse_down":
@@ -486,7 +505,7 @@ check("advertises resources with subscribe",
 
 tools = {tool["name"] for tool in rpc("tools/list")["result"]["tools"]}
 for expected in ("hb_journal_drain", "hb_journal_config", "hb_wait_for", "hb_stream",
-                 "hb_subscribe", "hb_batch"):
+                 "hb_subscribe", "hb_batch", "hb_path_bench", "hb_inject"):
     check("tool {} is listed".format(expected), expected in tools, sorted(tools))
 
 resources = rpc("resources/list")["result"]["resources"]
@@ -831,6 +850,33 @@ off_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 
 check("'off' returns to the server clock", "OFF" in off_day["result"]["content"][0]["text"], off_day)
 bad_day = rpc("tools/call", {"name": "hb_set_time_of_day", "arguments": {"t01": 2}})
 check("an out-of-range time is refused before the wire", bad_day["result"].get("isError") is True, bad_day)
+
+bench = rpc("tools/call", {"name": "hb_path_bench", "arguments": {
+    "fixture": "working/.claude-working/client/smoke.fixture", "repeats": 2}})
+bench_wire = [r for r in bridge.seen if r["cmd"] == "path_bench"][-1]["args"]
+check("hb_path_bench tabulates the rows and reports the correctness check", not bench["result"].get("isError")
+      and "jump_point" in bench["result"]["content"][0]["text"]
+      and "correctness: every candidate matches" in bench["result"]["content"][0]["text"], bench)
+check("hb_path_bench sends the fixture as an absolute path and the repeats", os.path.isabs(bench_wire.get("fixture", ""))
+      and bench_wire.get("repeats") == 2, bench_wire)
+outside = rpc("tools/call", {"name": "hb_path_bench", "arguments": {"fixture": "C:/Windows/Temp/x.fixture"}})
+check("a fixture outside the repo is refused before the wire", outside["result"].get("isError") is True, outside)
+many = rpc("tools/call", {"name": "hb_path_bench", "arguments": {"repeats": 99}})
+check("hb_path_bench repeats past the client's cap is refused", many["result"].get("isError") is True, many)
+injected = rpc("tools/call", {"name": "hb_inject", "arguments": {
+    "type": "script_strings", "rows": [{"id": 1, "text": "hello"}]}})
+inject_wire = [r for r in bridge.seen if r["cmd"] == "inject_message"][-1]["args"]
+check("hb_inject passes its arguments straight through and reports what was queued",
+      not injected["result"].get("isError") and "1 message(s) queued" in injected["result"]["content"][0]["text"]
+      and inject_wire == {"type": "script_strings", "rows": [{"id": 1, "text": "hello"}]}, (injected, inject_wire))
+raw_injected = rpc("tools/call", {"name": "hb_inject", "arguments": {"type": "raw", "id": 512, "payload": "0000ff"}})
+raw_wire = [r for r in bridge.seen if r["cmd"] == "inject_message"][-1]["args"]
+check("hb_inject raw passes its id and hex payload straight through",
+      not raw_injected["result"].get("isError") and raw_wire == {"type": "raw", "id": 512, "payload": "0000ff"},
+      (raw_injected, raw_wire))
+bad_inject = rpc("tools/call", {"name": "hb_inject", "arguments": {"type": "nonsense"}})
+check("hb_inject with an unknown type is refused before the wire", bad_inject["result"].get("isError") is True,
+      bad_inject)
 
 look = rpc("tools/call", {"name": "hb_batch", "arguments": {"steps": [
     {"tool": "hb_entities", "arguments": {"max": 2}},

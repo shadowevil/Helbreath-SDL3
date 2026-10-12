@@ -36,13 +36,6 @@ BAR = "=" * 78
 # than as a separate file (stb's canonical text lives at the end of each header).
 MANIFEST = [
     {
-        "title": "Open Sans (Regular, Bold, Italic, BoldItalic, SemiBold, SemiBoldItalic, Light, LightItalic)",
-        "url": "https://github.com/googlefonts/opensans",
-        "licence": "SIL Open Font License 1.1",
-        "source": "fonts/open-sans-OFL.txt",
-        "note": "Shipped as data/general.hba -> fonts/open_sans*.ttf, unmodified.",
-    },
-    {
         "title": "Material Icons Outlined",
         "url": "https://github.com/google/material-design-icons",
         "licence": "Apache License 2.0",

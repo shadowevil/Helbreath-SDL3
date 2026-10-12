@@ -1,6 +1,7 @@
 #include "portrait.h"
 
 #include "appearance_colors.h"
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_ui_constants.h" // slot_anchor / doll_anchors / doll_anchor_offset (shared with the doll)
 #include "player_renderer.h"   // player_female_sex
@@ -26,14 +27,17 @@ namespace hb::client
 		{
 			if (!m_female_loaded)
 			{
-				static_cast<void>(m_doll_female.load_group(ctx.target, ctx.archives, doll_group_female));
+				static_cast<void>(m_doll_female.load_group(ctx.target, ctx.archives, doll_group_female, doll_first_slot,
+				                                           false, sprite_collection::native_render_density,
+				                                           ui_smoothing::allowed));
 				m_female_loaded = true;
 			}
 			return m_doll_female;
 		}
 		if (!m_male_loaded)
 		{
-			static_cast<void>(m_doll_male.load_group(ctx.target, ctx.archives, doll_group_male));
+			static_cast<void>(m_doll_male.load_group(ctx.target, ctx.archives, doll_group_male, doll_first_slot, false,
+			                                         sprite_collection::native_render_density, ui_smoothing::allowed));
 			m_male_loaded = true;
 		}
 		return m_doll_male;
@@ -89,7 +93,7 @@ namespace hb::client
 			}
 			for (const panel_item& item : worn)
 			{
-				if (item.location != static_cast<int>(game::item_location::equipped) || item.equip_position != slot)
+				if (item.location != static_cast<int>(game::item_location::equipped) || item.worn_slot != slot)
 				{
 					continue;
 				}
@@ -99,8 +103,12 @@ namespace hb::client
 					continue;
 				}
 				const hb::shared::sprite_sheet::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
-				equip.draw_scaled(target, static_cast<std::size_t>(frame),
-				                  place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
+				const item_art::frame_ref art =
+					item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, item.display_id,
+					                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
+				art.art->draw_scaled(
+					target, art.frame,
+					place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
 			}
 		};
 
@@ -110,8 +118,9 @@ namespace hb::client
 		doll[underwear_layer].draw_tinted_scaled(target, 0, place(underwear), tints.underwear);
 		doll[hair_layer].draw_tinted_scaled(target, static_cast<std::size_t>(hair), place(hair_frame), tints.hair);
 		// the cape last: its art bakes a body-shaped hole; lower-body pieces fall below the crop and clip away
+		draw_slot(static_cast<int>(game::equip_position::under_armor)); // shirt / hauberk, under the armor
 		draw_slot(static_cast<int>(game::equip_position::body)); // chest armor
-		draw_slot(static_cast<int>(game::equip_position::arms)); // shirt
+		draw_slot(static_cast<int>(game::equip_position::full_body)); // body suit
 		draw_slot(static_cast<int>(game::equip_position::head)); // helm / hat
 		draw_slot(static_cast<int>(game::equip_position::back)); // cape - over the armor (its cutout shows the figure)
 		target.pop_circle_clip();

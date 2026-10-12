@@ -57,8 +57,7 @@ namespace hb::client
 
 		std::function<void()> m_on_leave;
 		std::string m_message;
-		std::vector<std::string> m_lines; // m_message wrapped; re-wrapped only when the message changes
-		bool m_lines_stale = true;
+		rich_text::paragraph m_body; // m_message laid out; again only when the message changes
 		bool m_failed = false;
 		bool m_left = false;      // one way back only: the screen is already on its way out
 		double m_elapsed = 0.0;   // since the popup opened, against the shared waiting delay

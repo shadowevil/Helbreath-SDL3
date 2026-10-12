@@ -1,10 +1,12 @@
 #include "sprite.h"
 
 #include "cover_fit.h"
+#include "tint_recolor.h"
 
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <utility>
@@ -36,29 +38,130 @@ namespace hb::client
 	}
 
 	void sprite::enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
-	                          sharp_resampler& resampler)
+	                          sharp_resampler& resampler, enlarge_filter enlarge)
 	{
 		m_atlas_pixels = std::move(atlas_rgba);
 		m_atlas_width = atlas_width;
 		m_atlas_height = atlas_height;
 		m_resampler = &resampler;
+		m_enlarge = enlarge;
 		m_sharp_cache.clear();
 		m_sharp_cache_bytes = 0;
+		m_pair_tickets.clear();
+	}
+
+	void sprite::drop_recolored()
+	{
+		m_recolored.clear();
+	}
+
+	void sprite::keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+	                               ui_smoothing smoothing)
+	{
+		m_atlas_pixels = std::move(atlas_rgba);
+		m_atlas_width = atlas_width;
+		m_atlas_height = atlas_height;
+		m_smoothing = smoothing;
+		m_recolored.clear();
+	}
+
+	sprite* sprite::recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
+	                          const color& tint)
+	{
+		const std::uint64_t mask_id = static_cast<std::uint64_t>(mask_frame + 1); // no_mask -> 0
+		const std::uint64_t key = ((static_cast<std::uint64_t>(frame_index) & recolor_key_field_mask)
+		                           << recolor_key_frame_shift) |
+		                          ((mask_id & recolor_key_field_mask) << recolor_key_mask_shift) |
+		                          (static_cast<std::uint64_t>(tint.r) << red_shift) |
+		                          (static_cast<std::uint64_t>(tint.g) << green_shift) | tint.b;
+		if (const auto found = m_recolored.find(key); found != m_recolored.end())
+		{
+			return found->second.get();
+		}
+		std::unique_ptr<sprite>& slot = m_recolored[key]; // stays nullptr when the bake cannot be made
+		const hb::shared::sprite_sheet::sprite_frame* frame = resolve_frame(frame_index);
+		if (frame == nullptr || m_atlas_pixels.empty())
+		{
+			return nullptr;
+		}
+		rect mask_rect{};
+		if (mask_frame != no_mask)
+		{
+			if (mask_frame < 0 || static_cast<std::size_t>(mask_frame) >= masks.m_frames.size() ||
+			    masks.m_atlas_pixels.empty())
+			{
+				log::warning("sprite '{}': tint mask {} is not in '{}' - drawing frame {} plain", m_name, mask_frame,
+				             masks.m_name, frame_index);
+				return nullptr;
+			}
+			const hb::shared::sprite_sheet::sprite_frame& mask = masks.m_frames[static_cast<std::size_t>(mask_frame)];
+			mask_rect = rect{mask.x, mask.y, mask.width, mask.height};
+		}
+		const auto started = std::chrono::steady_clock::now();
+		const tint_recolor::atlas_view atlas{m_atlas_pixels, m_atlas_width, m_atlas_height};
+		const tint_recolor::atlas_view mask_atlas{masks.m_atlas_pixels, masks.m_atlas_width, masks.m_atlas_height};
+		std::vector<std::uint8_t> pixels = tint_recolor::recolor_frame(
+			atlas, rect{frame->x, frame->y, frame->width, frame->height}, mask_atlas, mask_rect, tint);
+		if (pixels.empty())
+		{
+			log::warning("sprite '{}': frame {} cannot be recolored through mask {} (outside the atlas or a size "
+			             "mismatch) - drawing it plain",
+			             m_name, frame_index, mask_frame);
+			return nullptr;
+		}
+		std::unique_ptr<texture> sheet =
+			target.create_texture(pixels.data(), frame->width, frame->height, false, m_smoothing);
+		hb::shared::sprite_sheet::sprite_frame single = *frame;
+		single.x = 0;
+		single.y = 0;
+		slot = std::make_unique<sprite>(std::format("{}#{}~{}", m_name, frame_index, mask_frame), std::move(sheet),
+		                                std::vector<hb::shared::sprite_sheet::sprite_frame>{single});
+		if (m_resampler != nullptr)
+		{
+			slot->enable_sharp(std::move(pixels), frame->width, frame->height, *m_resampler, m_enlarge);
+		}
+		const double spent_ms =
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+		if (spent_ms > recolor_report_ms)
+		{
+			log::warning("sprite '{}': recoloring frame {} ({}x{}) cost {:.2f} ms", m_name, frame_index,
+			             frame->width, frame->height, spent_ms);
+		}
+		return slot.get();
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void sprite::set_enlarge_filter(enlarge_filter enlarge)
+	{
+		if (enlarge == m_enlarge)
+		{
+			return;
+		}
+		m_enlarge = enlarge;
+		m_sharp_cache.clear();
+		m_sharp_cache_bytes = 0;
+		m_pair_tickets.clear();
+	}
+#endif
+
+	std::uint64_t sprite::sharp_key(std::size_t frame_index, std::uint8_t flags, int width, int height)
+	{
+		constexpr std::uint64_t size_mask = (std::uint64_t{1} << sharp_key_size_bits) - 1;
+		return (static_cast<std::uint64_t>(frame_index) << sharp_key_frame_shift) |
+		       (static_cast<std::uint64_t>(flags) << sharp_key_flag_shift) |
+		       ((static_cast<std::uint64_t>(height) & size_mask) << sharp_key_size_bits) |
+		       (static_cast<std::uint64_t>(width) & size_mask);
 	}
 
 	const texture* sprite::sharp_texture(renderer& target, std::size_t frame_index,
 	                                     const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region,
 	                                     int width, int height, std::uint8_t flags)
 	{
-		constexpr std::uint64_t size_mask = (std::uint64_t{1} << sharp_key_size_bits) - 1;
 		if (m_resampler == nullptr || width <= 0 || height <= 0 || region.width <= 0 || region.height <= 0)
 		{
 			return nullptr;
 		}
-		const std::uint64_t key = (static_cast<std::uint64_t>(frame_index) << sharp_key_frame_shift) |
-		                          (static_cast<std::uint64_t>(flags) << sharp_key_flag_shift) |
-		                          ((static_cast<std::uint64_t>(height) & size_mask) << sharp_key_size_bits) |
-		                          (static_cast<std::uint64_t>(width) & size_mask);
+		const std::uint64_t key = sharp_key(frame_index, flags, width, height);
 		const std::uint64_t now = target.frame_serial();
 		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
 		{
@@ -71,12 +174,67 @@ namespace hb::client
 			source, width, height,
 			(flags & sharp_premultiplied) != 0 ? alpha_model::premultiplied : alpha_model::straight,
 			(flags & sharp_wrap_x) != 0 ? edge_mode::wrap : edge_mode::clamp,
-			(flags & sharp_wrap_y) != 0 ? edge_mode::wrap : edge_mode::clamp,
+			(flags & sharp_wrap_y) != 0 ? edge_mode::wrap : edge_mode::clamp, m_enlarge,
 			std::format("{}#{}", m_name, frame_index));
 		sharp_entry entry;
-		// a rotated blit filters only the turn (the size is already exact); every other draw is NEAREST 1:1
-		entry.pixels = target.create_texture(pixels.data(), width, height, (flags & sharp_rotated) != 0);
+		// a rotated blit filters only the turn (the size is already exact); every other draw is NEAREST 1:1, which
+		// UI anti-aliasing leaves alone - it smooths a UI frame through its pair (paired_texture)
+		const bool rotated = (flags & sharp_rotated) != 0;
+		entry.pixels = target.create_texture(pixels.data(), width, height, rotated, ui_smoothing::never);
 		entry.bytes = pixels.size();
+		entry.first_frame = now;
+		entry.last_frame = now;
+		m_sharp_cache_bytes += entry.bytes;
+		const texture* made = entry.pixels.get();
+		m_sharp_cache.insert_or_assign(key, std::move(entry));
+		trim_sharp_cache(now);
+		return made;
+	}
+
+	const texture* sprite::paired_texture(renderer& target, std::size_t frame_index,
+	                                      const hb::shared::sprite_sheet::sprite_frame& frame, int width, int height)
+	{
+		const std::uint64_t key = sharp_key(frame_index, sharp_paired, width, height);
+		const std::uint64_t now = target.frame_serial();
+		if (const auto hit = m_sharp_cache.find(key); hit != m_sharp_cache.end())
+		{
+			hit->second.last_frame = now;
+			return hit->second.pixels.get();
+		}
+		const auto plain = m_sharp_cache.find(sharp_key(frame_index, 0, width, height));
+		const auto pending = m_pair_tickets.find(key);
+		if (pending == m_pair_tickets.end())
+		{
+			if (plain != m_sharp_cache.end() && now >= plain->second.first_frame + pair_settle_frames)
+			{
+				const resample_source source{m_atlas_pixels.data(), m_atlas_width, frame.x, frame.y, frame.width,
+				                             frame.height};
+				m_pair_tickets.emplace(key, m_resampler->request_pair(source, width, height, m_enlarge,
+				                                                      std::format("{}#{}", m_name, frame_index)));
+			}
+			return nullptr;
+		}
+		std::vector<std::uint8_t> pixels;
+		const pair_status status = m_resampler->poll_pair(pending->second, pixels);
+		if (status == pair_status::baking)
+		{
+			return nullptr;
+		}
+		m_pair_tickets.erase(pending);
+		if (status != pair_status::ready)
+		{
+			return nullptr; // dropped before it was collected: the next settled draw asks again
+		}
+		// the pair's left half is the plain bake, so the plain entry goes: two bakes' memory, never three
+		if (plain != m_sharp_cache.end())
+		{
+			m_sharp_cache_bytes -= plain->second.bytes;
+			m_sharp_cache.erase(plain);
+		}
+		sharp_entry entry;
+		entry.pixels = target.create_texture(pixels.data(), width * pair_halves, height, false, ui_smoothing::paired);
+		entry.bytes = pixels.size();
+		entry.first_frame = now;
 		entry.last_frame = now;
 		m_sharp_cache_bytes += entry.bytes;
 		const texture* made = entry.pixels.get();
@@ -122,8 +280,21 @@ namespace hb::client
 		{
 			return false;
 		}
-		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height}, pixels.width,
-		                                               pixels.height, flags);
+		// UI anti-aliasing smooths an enlarged plain alpha draw through its pair, once baked (HB-0396)
+		const bool pairable = flags == 0 && angle_degrees == 0.0 && blend == pixel_blend::alpha &&
+		                      (pixels.width > frame->width || pixels.height > frame->height) &&
+		                      target.ui_pairs_wanted();
+		if (pairable)
+		{
+			if (const texture* paired = paired_texture(target, frame_index, *frame, pixels.width, pixels.height))
+			{
+				target.draw_at_pixels(*paired, rect{0, 0, pixels.width, pixels.height}, pixels, tint, blend,
+				                      angle_degrees);
+				return true;
+			}
+		}
+		const texture* resampled = sharp_texture(target, frame_index, *frame, rect{0, 0, frame->width, frame->height},
+		                                         pixels.width, pixels.height, flags);
 		if (resampled != nullptr)
 		{
 			target.draw_at_pixels(*resampled, rect{0, 0, pixels.width, pixels.height}, pixels, tint, blend,

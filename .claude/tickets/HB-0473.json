@@ -1,0 +1,20 @@
+{
+  "id": "HB-0473",
+  "summary": "Inventory: items placed past the bag edge are clipped and unclickable; clamp into the panel with a 3% margin",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T06:07:19Z",
+  "updated": "2026-10-12T13:23:42Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/inventory_dialog.cpp"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-12: \"the inventory should not clip the items that flow out. However it should constrain the items in a 3% margin\".\n\nFound in testing: bag items stored with pos_y past the panel (a dev grant fanned 58 items) draw below the bag's bottom edge (e.g. item 57 at pos 141,269 drew y 337-355 vs panel bottom 334) and cannot be clicked: inventory_dialog::handle_mouse_down requires m_panel.contains.\n\nFix:\n- Any item position (loaded, dropped, moved, server-placed) is clamped so the item's art stays inside the bag panel with a 3% inset margin on each side (margin = 3% of the panel's width/height).\n- Items are never clipped or unreachable; an out-of-range stored position is pulled in on load and the corrected position is saved.\n- Server placement (next_bag_slot fan) and drag-drop use the same shared bounds.\n"
+}

@@ -68,6 +68,7 @@ namespace hb::client
 
 		std::function<void(bool, int)> m_on_result;
 		std::string m_prompt;
+		rich_text::paragraph m_body;
 		std::string m_confirm_label;
 		int m_max = 1;
 		int m_content_h = placeholder_content_h; // computed in on_open to fit the rows; drives page_content_height + the panel size

@@ -9,6 +9,7 @@
 
 #include <schemata/model/model.h>
 #include <schemata/schema/snapshot.h>
+#include <schemata/sql/ddl.h>
 
 namespace schemata {
 
@@ -39,6 +40,16 @@ enum class OperationKind {
     /// Set a table's default collation to the model's, MySQL family only.
     /// See `Model::default_collation`.
     alter_table_collation,
+
+    /// Move columns already in the table into the model's order: one `ALTER
+    /// TABLE ... MODIFY COLUMN ... AFTER`, MySQL family only. SQLite rebuilds
+    /// the table instead. Never destructive: the columns keep their rows.
+    ///
+    /// Proposed on its own only where MariaDB can make it without copying the
+    /// table, asked for at `ALGORITHM=INSTANT` (see
+    /// `SchemaOperation::notice_if_refused`), and otherwise only when
+    /// `DiffOptions::reorder_columns` asks for it. See that option.
+    reorder_columns,
 };
 
 [[nodiscard]] std::string_view to_string(OperationKind kind) noexcept;
@@ -169,11 +180,38 @@ struct SchemaOperation {
     /// transaction.
     std::vector<RowProbe> probes{};
     Severity              severity_when_clean = Severity::additive;
+
+    /// True when a server that refuses the statement leaves the operation
+    /// undone rather than failing the run: a column reorder asked of MariaDB
+    /// at `ALGORITHM=INSTANT`, which the server refuses (1845, 1846) where it
+    /// could only do it by copying the table. `ensure_schema()` then moves the
+    /// operation into `SchemaDiff::notices`, with the server's reason, and
+    /// goes on: the order of the columns is never worth a failed deploy.
+    bool notice_if_refused = false;
+
+    /// What a `reorder_columns` operation moves, in order: each column and the
+    /// one it goes after. Empty for every other kind.
+    ///
+    /// `diff_schema()` writes each column's definition as the model has it.
+    /// `ensure_schema()` writes it again from the live table before it runs --
+    /// as `SHOW CREATE TABLE` prints the column, so a default, a COMMENT or
+    /// INVISIBLE the model does not say survives the move -- for every column
+    /// nothing else in the run redefines. A column whose live clause cannot be
+    /// read is left where it is, with a notice saying so.
+    std::vector<ColumnMove> column_moves{};
 };
 
 struct SchemaDiff {
     std::vector<SchemaOperation> operations;
 
+    /// What differs and is not drift: columns in another order than the
+    /// model declares them, which this run does not change. Informational --
+    /// `empty()`, `has_destructive()` and `verify_schema()` ignore them, and
+    /// `report()` lists them after the operations. See
+    /// `DiffOptions::reorder_columns`.
+    std::vector<std::string> notices;
+
+    /// No operation. A diff holding only notices is empty: the schema matches.
     [[nodiscard]] bool empty() const noexcept { return operations.empty(); }
 
     [[nodiscard]] bool has_destructive() const noexcept;
@@ -184,7 +222,8 @@ struct SchemaDiff {
     /// Every statement, in application order.
     [[nodiscard]] std::vector<std::string> statements() const;
 
-    /// A human-readable account of the drift, for `verify_schema()`.
+    /// A human-readable account of the drift, for `verify_schema()`, with the
+    /// notices after it.
     [[nodiscard]] std::string report() const;
 };
 
@@ -254,6 +293,41 @@ struct DiffOptions {
     /// drift. Set this when healing out-of-band changes is the point --
     /// `verify_schema()` always reads and is unaffected.
     bool ignore_fingerprint = false;
+
+    /// Move columns already in a table into the order the model declares
+    /// them, where that takes rebuilding the table.
+    ///
+    /// The model's declaration order is the order wanted, and a new column is
+    /// always added at its place in it (`ADD COLUMN ... AFTER`, or `FIRST`) on
+    /// MySQL and MariaDB, which both do that without copying the table. SQLite
+    /// cannot place one, and adds it last.
+    ///
+    /// Columns already there in another order -- added last by a release
+    /// before rc.18, or by SQLite, or moved in the model -- are a notice
+    /// (`SchemaDiff::notices`), never drift: `verify_schema()` passes, and
+    /// nothing counts as destructive. Where they are moved:
+    ///
+    ///   - MariaDB moves them in place (`ALGORITHM=INSTANT`) without being
+    ///     asked, on the first run that reads the schema -- one whose model
+    ///     changed, or with `ignore_fingerprint` -- not at every start. Where
+    ///     it would have to copy the table it refuses, and the move stays a
+    ///     notice.
+    ///   - MySQL rebuilds the table to move a column, and SQLite always does;
+    ///     both only with this set.
+    ///
+    /// A move changes the column's place and nothing else: on the MySQL family
+    /// the column is redefined from the live table's own clause, and a SQLite
+    /// rebuild made for the move alone keeps each column's live default. See
+    /// `SchemaOperation::column_moves`. The rebuild is never destructive for the
+    ///     move itself -- the rows are copied whole -- though a SQLite rebuild
+    ///     is for whatever else it would lose (see `diff_schema()`).
+    ///
+    /// Off by default: on a large table a rebuild is minutes of work, and a
+    /// column's place is not worth that by surprise. Set, the run reads the
+    /// live schema even when the fingerprint matches, as `ignore_fingerprint`
+    /// does -- the columns were out of order under that fingerprint too -- so
+    /// set it for the run that should move them, not for every start.
+    bool reorder_columns = false;
 
     /// How long to wait for another process that is already changing this
     /// schema, on the engines that have an advisory lock.
@@ -402,6 +476,16 @@ struct DiffOptions {
 /// WITHOUT ROWID, STRICT. A rebuild that would lose any of them is
 /// `destructive` whatever its reasons were, and its description names each
 /// one.
+///
+/// A CHECK is compared as the model writes it and the snapshot holds it, each
+/// reduced to a canonical form, and replaced where one under the model's name
+/// says another rule. `ensure_schema()` and `verify_schema()` also ask the
+/// server how it prints a rule that reads as redefined, and compare that
+/// (`SnapshotTable::canonical_checks`). A caller going through the public
+/// `read_schema()` and then this gets no such print: a spelling the
+/// normaliser does not know the server's print of -- MariaDB's `LENGTH`,
+/// MySQL's `CAST` -- reads as a redefined CHECK and is proposed for
+/// replacement.
 [[nodiscard]] SchemaDiff diff_schema(const Model&          desired,
                                      const SchemaSnapshot& actual,
                                      Dialect               dialect,

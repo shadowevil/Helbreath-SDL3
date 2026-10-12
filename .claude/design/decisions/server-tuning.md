@@ -48,7 +48,7 @@ operator's view: `.claude/docs/environment.md` sect. 3.
   `experience.creature_defense_softness` 50, `level_up_full_heal` true; `chat.rate_period_seconds` 2, `rate_burst` 3;
   `sim_report_seconds` 60 (retired 2026-10-07 with the sim report line).
 - **HB-0390 keys (2026-10-07):** `creatures.spawn_active_seconds` 60 (a fresh spawn stays awake this long unseen;
-  new creatures only) and `creatures.boot_spawn_window_seconds` 60 (every map respawns and every creature is awake
+  new creatures only) and `creatures.boot_spawn_window_seconds` 180 (3 minutes since 2026-10-08, user: "60s is not enough for boot up"; every map respawns and every creature is awake
   for this long after boot; needs a restart). Why: `creature-spawning.md`, the HB-0390 entry.
 - **Three global creature factors** (user, 2026-10-01), 1.0 = as authored: `creatures.damage_factor` multiplies the
   roll at the swing (live); `creatures.health_factor` multiplies the max HP a creature rolls as it spawns (new
@@ -211,12 +211,17 @@ balance dial, and the second is why it is data: 1999 capped followers at Magery/
 gets is a POWER question, and only "not unbounded" is the safety one. This is the single value that
 becomes a lookup on the day skills land. 0 disables summoning outright, which is a legitimate setting.
 
-### spell_tuning::summon_default_lifetime_ms (`src/server/combat_config.h`)
+### summon_tuning::lifetime_minutes, user quote 2026-10-08 (`src/server/world_config.h`, `summons.lifetime_minutes`)
 
-A summon whose spell_outcomes row authors no duration_ms lasts THIS long. 0 on the row means "the
-author did not say", never "forever": a permanent conjured monster is the accumulation the cap above
-exists to prevent. Generous on purpose - long enough to fight beside, short enough that a logged-out
-player leaves nothing behind for more than a minute. Must be positive.
+"a time limit of 10m per summon when they were summoned" (HB-0412). Every summon lasts this long from its
+conjuring, whatever its spell_outcomes row authors in duration_ms (the seeded rows say 5 minutes and are no
+longer read for this). Default 10, range 1 to 1440, applies to summons conjured after a change. It replaced
+`spell_tuning::summon_default_lifetime_ms`, retired 2026-10-08.
+
+A summon is also dismissed when its online summoner is on another map or farther than
+`summon_abandon_radius_tiles` (2 x the streaming radius, `world_runtime.h`; user 2026-10-08: "double the render
+distance as a rule of thumb, then despawn"), checked once a second. A logged-out summoner's summon stays until
+its lifetime ends, so a relog keeps it.
 
 ### spell_tuning::summon_placement_radius_tiles, user quote 2026-09-08 (`src/server/combat_config.h`)
 

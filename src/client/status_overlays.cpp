@@ -42,6 +42,7 @@ namespace hb::client
 			constexpr double max_light_lift = 240.0;
 			constexpr double min_light_flicker_ms = 100.0;
 			constexpr double max_light_flicker_ms = 10000.0;
+			constexpr double max_light_fit_body = 4.0; // four half-boxes out: past this the pool is no longer the body's
 
 			const tuning_origin origin{statuses_source, name, "light"};
 			status_light light;
@@ -62,6 +63,7 @@ namespace hb::client
 			double flicker_ms = light.flicker_seconds * units::milliseconds_per_second;
 			read_ranged(block, "flicker_ms", min_light_flicker_ms, max_light_flicker_ms, flicker_ms, origin);
 			light.flicker_seconds = flicker_ms / units::milliseconds_per_second;
+			read_ranged(block, "fit_body", 0.0, max_light_fit_body, light.fit_body, origin);
 			light.enabled = light.intensity > 0.0 && light.radius >= min_light_radius;
 			return light;
 		}

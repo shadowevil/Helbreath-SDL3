@@ -1,6 +1,8 @@
 # Creature scripting: per-creature scripts and shared behaviours (HB-0395)
 
-Status: designed, awaiting the user's approval. Nothing is built.
+Status: phase 1 is built - every MUST and SHOULD hook, the framework, creature mana and casting - and the first
+scripts ship (the guards' declared attacks, the faction enforcer). The hooks were renamed to the before / on /
+after grammar by HB-0405; the built hook list is `creature_scripting/hook_catalogue.md`.
 
 ## The user's direction (2026-10-07)
 
@@ -97,20 +99,21 @@ Status: designed, awaiting the user's approval. Nothing is built.
 - **What changes live and what needs a rebuild**: settings files (numbers, weights, localization) reload live on the
   2-4 s poll; `modifier_chance_percent` reloads with the `creatures` content reload; a script's
   logic, a new script or a new hook is C++ and needs a rebuild and a restart.
-- Naming: `script`, `entity_script`, `behavior_script`; hooks are `creature_<event>` structs. Nothing is called a bare
+- Naming: `script`, `entity_script`, `behavior_script`; hooks are `hook_<family>_<before|on|after>_<action>` structs
+  (HB-0405). Nothing is called a bare
   `behaviour`, since `spell_definition::behaviour` already means a spell resolver.
 
 ## 1. Hook catalogue (phase 1)
 
-The full catalogue for review - creature, item, map and global, tiered MUST / SHOULD / COULD, with fire points
-and the places that need one fire point first - is `creature_scripting/hook_catalogue.md`. The table below is the
-original creature subset.
+The hooks as built - creature, item, map, world and player, with where each fires and what a script may change - are
+`creature_scripting/hook_catalogue.md`.
 
 Each hook is a plain struct. `const` fields are inputs; `&` fields are what the subscriber may change. **Phase 1 installs
-every MUST and SHOULD hook in the catalogue - creature, item, map, global and player - and each one works** (user,
-2026-10-07). The MUST set: `creature_spawned` (in `add_npc`), `creature_choose_target`, `creature_choose_action` (one
-hook for melee or spell; spell 0 = melee), `creature_hit`, `creature_death`, `creature_mana_regen`,
-`creature_spell_cost`. Modifier selection at spawn is not a hook (section 2c).
+every MUST and SHOULD hook in the catalogue - creature, item, map, world and player - and each one works** (user,
+2026-10-07). The MUST set: `creature_after_spawn` (in `add_npc`), `creature_before_engage`, `creature_before_attack`
+(the attack the framework picked from the creature's declared attacks - HB-0405), `creature_after_hit`,
+`creature_before_death`, `creature_on_regen`, `creature_on_cast`. Modifier selection at spawn is not a hook (section
+2c).
 
 **Groundwork phase 1 must do first** (from the catalogue's findings): one fire point where today's logic is written
 twice (creature damage, the attack-gate reach test, status removal, item unequip); a target switch that keeps the
@@ -139,66 +142,79 @@ damage reduction stats.
 **Class hierarchy (user, 2026-10-07).** In house snake_case:
 
 ```cpp
-class script                              // base: subscribe(), settings and state contracts, name and id
+class script                              // base: initialize(), settings and state contracts, name and id
 class entity_script : public script       // its filter matches exactly one creature type
 class behavior_script : public script     // its filter matches many; one registered entry per config
 class entity_modifier_script : public script // Explosive, Berserk...; picked per spawn by weight (section 2c)
 // later, same framework (user, 2026-10-07):
 class item_script : public script         // one item type; its hooks fire per item instance
 class map_script : public script          // one map
-class global_event_script : public script // events tied to no entity, e.g. a timed world buff; uses player_ hooks
+class world_script : public script       // events tied to no entity, e.g. a timed world buff; world_ and player_ hooks
 ```
 
 A concrete script derives from one of the derived classes, never from `script` directly. The registry holds one
 **factory** per id; when a creature spawns, the factory builds that creature's instance and the instance subscribes
-into the creature's hook table:
+into the creature's hook table from `initialize` (user, 2026-10-07: renamed from `subscribe`, which read like the constructor):
 
 ```cpp
 class behavior_caster final : public behavior_script
 {
 public:
-	void subscribe(hook_subscriptions& hooks) override
+	void initialize(hook_subscriptions& hooks) override
 	{
-		hooks.subscribe<creature_choose_action>(this, &behavior_caster::on_choose_action);
-		hooks.subscribe<creature_spell_cost>(this, &behavior_caster::on_spell_cost);
+		hooks.subscribe<hook_creature_before_attack>(this, &behavior_caster::handle_before_attack);
+		hooks.subscribe<hook_creature_on_cast>(this, &behavior_caster::handle_on_cast);
 	}
+	attack_list attacks() const;              // its spells and its swing, as data (HB-0405)
 private:
-	hook_flow on_choose_action(creature_choose_action& hook);
-	hook_flow on_spell_cost(creature_spell_cost& hook); // e.g. hook.mana_cost /= 2
+	hook_flow handle_before_attack(hook_creature_before_attack& hook); // edit or cancel the picked attack
+	hook_flow handle_on_cast(hook_creature_on_cast& hook);             // e.g. hook.mana_cost = hook.base_mana_cost / 2
 
 	const caster_config& m_config;            // shared, from the registered entry
-	std::int64_t m_cast_pause_until_ms = 0;   // this creature's own state
 };
 ```
 
 A hook as the game code defines and fires it:
 
 ```cpp
-struct creature_spell_cost
+struct hook_creature_on_cast
 {
+	static constexpr hook_family family = hook_family::creature;
+	static constexpr hook_id id = hook_id::creature_on_cast;
 	const hook_context& context;  // the creature's view and world queries
-	std::int32_t spell_id = 0;
-	std::int32_t& mana_cost;      // starts at the spell's cost; charged as it stands after the last subscriber
+	const std::int32_t spell_id = 0;
+	const int base_mana_cost = 0; // the spell's cost, for a multiplier that should not stack
+	int& mana_cost;               // charged as it stands after the last subscriber
 };
 
-std::int32_t mana_cost = spell.mana_cost;
-creature.hooks().fire(creature_spell_cost{context, spell.id, mana_cost}); // this creature, this action
-charge_creature_mana(creature, mana_cost);
+int mana_cost = spell.mana_cost;
+static_cast<void>(fire_hook<scripts::hook_creature_on_cast>(creature, now,
+	[&](const scripts::hook_context& context)
+	{
+		return scripts::hook_creature_on_cast{.context = context, .spell_id = spell.id,
+		                                      .base_mana_cost = spell.mana_cost, .mana_cost = mana_cost};
+	}));
+charge_creature_mana(creature, std::max(0, mana_cost));
 ```
 
-- **Return value.** A subscriber returns `hook_flow::proceed` or `hook_flow::stop`. `stop` ends the chain: no later
-  subscriber runs, and for the hooks marked in section 1 the default code is skipped too. Either way the reference
-  fields as they stand are final.
+- **Return value.** A subscriber returns `hook_flow::continue_chain` or `hook_flow::end_chain` (HB-0405). `end_chain`
+  only skips the scripts after it in this firing; it never changes what the game does. Every game effect is a named
+  field (`cancel`, `apply_effect`, `use_up`, `retaliate`, the edited number), read after the chain as it stands.
 - **Order.** The entity script's subscriber, then the behavior script's, then the default code. One subscription per
   script per hook.
-- **The default code stays where it is.** `fire` returns whether the chain was stopped, and the existing body runs
-  after it unchanged, so phase 1 moves no AI code.
+- **The default code stays where it is.** The game reads the hook's fields after the chain and the existing body runs
+  with them, so phase 1 moved no AI code. A creature's attacks are the exception: they are declared data
+  (`attack_list attacks() const`, HB-0405), picked by the framework by the gap, and the chase stops at the farthest
+  one it can use.
 - **Fast path.** A creature with no scripts has no hook table, and firing is one null check; a table with no
   subscriber for this hook is one lookup. Firing allocates nothing; instances and their subscriptions are built once
   at spawn and destroyed with the creature.
-- **Context.** `hook_context` holds a read-only `creature_view` (guid, template, tile, hp/mp, state, target,
-  statuses, `subtitle_id`, `now`) and a `const creature_world&` query interface (`target_of`, `nearest_prey` through
-  the existing prey filters, `distance`, the shared `roll`, `spell`). The instance's own members are its state.
+- **Context.** `hook_context` holds the clock (`clock_seconds`, `clock_ms`), a read-only `creature_view` for a
+  creature hook (`self()`: id, type id, map, tile, hp / mp and their max, awake, dead, summon, survives reboot,
+  target, statuses, its template), the script's own lines and notices (`set_subtitle`, `clear_subtitle`,
+  `tell_player`, `tell_everyone`), and a `script_world&` query interface (`roll_percent`, `roll_between`,
+  `distance_tiles`, `weakest_prey` / `nearest_prey` through the existing prey filters, `is_player`, `can_cast`). The
+  instance's own members are its state.
 - **A script that throws is disabled** (user, 2026-10-07): the framework calls each subscriber inside a try/catch (free
   unless something throws); an exception disables that script with one message naming it and the fault, the same as a
   bad settings file. A crash or an endless loop cannot be caught - an accepted gap - but a subscriber that runs over a
@@ -230,18 +246,18 @@ color set by the script"):
 
 ```
 Slime
-Explosive   <- the modifier's line, in its colour
 Enraged     <- the entity script's line, in its colour
+Explosive   <- the modifier's line, in its colour
 Enemy
 ```
 
 - A creature runs at most three scripts (entity, modifier, behavior), so at most three lines, stacked in that order.
 - **Colour is optional** (user, 2026-10-07): a line set without a colour draws in the original 1999 gold (the 1999
-  client drew ability text in RGB 240, 240, 70 - `Client/Game.cpp` `DrawNpcName` ~:29149), added to `ui_colors.h` as
+  client drew ability text in RGB 240, 240, 70 - `Client/Game.cpp` `DrawNpcName`, :29161), added to `ui_colors.h` as
   the named default. The default is the client's: a line with no colour carries a "no colour" flag on the wire, not
   the gold value.
 - A script sets or clears its own line through `hook_context::set_subtitle(key, colour)` (colour optional), usually at
-  `creature_spawned`, and may change it at any time (for example `Enraged` below 50% HP). It cannot touch another
+  `creature_after_spawn`, and may change it at any time (for example `Enraged` below 50% HP). It cannot touch another
   script's line.
 - **The text lives in the script's own settings file**, under a `localization` block keyed by locale then string key
   (user, 2026-10-07). The server reads it with the settings and ships every script's localization through the cache;
@@ -325,11 +341,11 @@ framework's job, not a subscriber chain: the modifiers never see each other.
   the script's own named map ids; no map column. Only modifiers passing both share the weighted pick. Summons consider
   only modifiers that set `summon_use`.
 - **Once applied**, the modifier is a per-creature instance like any script: it subscribes to that creature's hooks
-  (Explosive to `creature_death` for its blast, Berserk to `creature_damage_outgoing` and `creature_swing_cadence`) and sets
+  (Explosive to `creature_before_death` for its blast, Berserk to `creature_on_attack` and a cadence hook not built yet) and sets
   the subtitle (`Explosive`, `Berserk`) from its own settings localization, so the first appear packet already
   carries it.
 - **Order with the other scripts**: entity script, then the modifier, then the behavior script, then the default code.
-- **Fire point**: `creature_spawning` fires at the **end of `roll_creature`** (`world_runtime_spawns.cpp:438`), which
+- **Pick point**: the modifier pick (`accepts_spawn`, then the weights) runs at the **end of `roll_creature`** (`world_runtime_spawns.cpp:438`), which
   every new creature goes through (boot fresh :187, respawn :487, random :646, summon `world_runtime_summons.cpp:354`).
   It cannot wait for `add_npc`: boot fresh and respawn save the creature's row before `add_npc`. At that point the
   creature is a local value - not listed, not on a tile, not awake - and no appear packet has gone out, so a subtitle
@@ -345,7 +361,7 @@ framework's job, not a subscriber chain: the modifiers never see each other.
   Random spawns and summons are never saved and roll again each boot (as in 1999). A respawn rolls fresh.
 - **Modifiers act through hooks, not by writing stats**: a `creatures` reload re-applies the template and clamps the
   creature's stats (`world_runtime_content.cpp:417-422`), which would wipe a direct stat change. Berserk changes damage
-  through `creature_damage_outgoing` and its cadence through `creature_swing_cadence`.
+  through `creature_on_attack`; its cadence needs a COULD hook (`creature_swing_cadence`) built first.
 - **1999 precedent** (`working/reference/original/HGServer/Game.cpp`): only mob generators rolled, once per creature,
   with a chance set per creature type (`iProbSA`, 5-35%, most at 20%) and then an even pick within that type's
   ability group (`_cGetSpecialAbility` :40837, a 2004 community table). One ability per creature: Clairvoyant,
@@ -367,6 +383,11 @@ framework's job, not a subscriber chain: the modifiers never see each other.
 - One aggregate header per type (`scripts/entity_scripts.h`, `scripts/behavior_scripts.h`,
   `scripts/entity_modifiers.h`, ...), each declaring one `register_all(...)` written as a plain list (no
   self-registration, no static-init-order trap). Ripping a script out is deleting its files and its line there.
+- **Script files are scoped by type** (user, 2026-10-07: "I would also like to scope scripts by type i.e. behavior,
+  and entity/<entityname>/*(cpp/h)"): `scripts/behavior/<script>.*`, `scripts/entity/<entityname>/*` (one folder
+  per creature family sharing a script base - the three guards live in `scripts/entity/guard/`), and later
+  `scripts/modifier/`, `scripts/item/`, `scripts/map/`, `scripts/world/`. The VS filters mirror the folders,
+  one sub-filter per type and per entity even when it holds a single unit.
 - `script_registry` is owned by `world_runtime` and filled once at boot. It owns one entry per id: the shared logic's
   config, its settings, its filter step and a factory. A duplicate id or name throws at boot.
 - **Linking is the filter steps**: at boot and after a `creatures` reload the registry runs every filter step and
@@ -409,17 +430,19 @@ caster's spell would vanish).
 ## 5. Per-script JSON settings
 
 - Source: `src/server/scripts/` (the framework at its root; `entity/`, `behavior/`, later `item/`, `map/`,
-  `global_event/`). Runtime: `bin/server/scripts/` for settings, `bin/server/scripts/metadata/` for state.
+  `world/`). Runtime: `bin/server/scripts/` for settings, `bin/server/scripts/metadata/` for state.
 - Directory: `bin/server/scripts/`. File name: **`<script_type>_<name>.json`**. The script supplies `name()`; the
-  framework prepends its type (`entity`, `behavior`, later `item`, `map`, `global_event`), so `entity_abaddon.json`,
+  framework prepends its type (`entity`, `behavior`, later `item`, `map`, `world`), so `entity_abaddon.json`,
   `behavior_caster_orc_mage.json`. Names are unique within a type.
 - Settings belong to the script, not the instance: every creature running it reads the same settings.
-- **Each script owns its JSON shape** and parses and validates it itself through `load_settings(const nlohmann::json&)
-  -> bool`, building its runtime settings from the code defaults plus the keys the file holds. A missing key means the
-  code default.
-- **Each script writes its own file**: when its file is missing at boot, the script serializes its defaults through
-  `write_default_settings() -> nlohmann::json` (with a `//` comment per value, as `worldserver.json` has) and the
-  framework writes it. An existing file is never rewritten.
+- **A script declares a settings struct; the framework populates it or fails** (HB-0403, user 2026-10-07: "Some
+  auto-magic such as defining a struct which gets populated by the framework or fails"). The struct's member
+  initializers are the defaults, its `fields` table names each key, member and bounds (`script_setting_fields.h`:
+  `whole_number`, `whole_number_list`), and an optional `check(fault)` holds a rule across fields. The framework reads
+  onto a fresh `settings_type{}` (a missing key keeps its default), writes and resets from the same table, and no
+  script writes a reader, a writer or a defaults function.
+- **A missing file** is written by the framework from `settings_type{}`, with a header comment naming the script. An
+  existing file is never rewritten.
 - The framework finds and reads the files (comments allowed, the server config's reader), polls them on the config's
   cycle (2-4 s), and applies all-or-nothing. A change takes effect on the creature's next hook.
 - **A bad file** (user, 2026-10-07): the framework renames it to `<script_type>_<name>.json.bad`, overwriting any
@@ -455,8 +478,8 @@ caster's spell would vanish).
   (`creatures.mana_regen_min_percent` 1, `creatures.mana_regen_max_percent` 5), capped at max.
 - The sim tick checks the due timestamps beside the existing HP regen, only for awake creatures; a creature waking
   from sleep resumes its timer rather than catching up.
-- The roll passes through `creature_mana_regen`, so a script can change it.
-- A creature cast is charged through `creature_spell_cost`, so a script can override any spell's cost (user,
+- The roll passes through `creature_on_regen`, so a script can change it.
+- A creature cast is charged through `creature_on_cast`, so a script can override any spell's cost (user,
   2026-10-07).
 
 ## 7. Threading and budget
@@ -468,14 +491,14 @@ caster's spell would vanish).
 - Decision hooks fire at most once per `npc_decision_interval_seconds` (0.5 s); cast and attack hooks only when the
   attack cadence allows; at most 2 prey queries per subscriber call.
 - Each fire is timed into `creature_ai_cost`; the bench measures Debug and Release. **Decision and combat hooks never
-  fire while a creature is asleep** (a hit wakes it first). **Lifecycle hooks fire regardless**: `creature_spawned`
-  (in `add_npc`, so a boot fires it for the whole population, asleep), `creature_despawned`,
-  `creature_template_reloaded`.
+  fire while a creature is asleep** (a hit wakes it first). **Lifecycle hooks fire regardless**: `creature_after_spawn`
+  (in `add_npc`, so a boot fires it for the whole population, asleep), `creature_before_despawn`,
+  `creature_after_reload`.
 
 ## 8. Testing (all `DEF_CLAUDE_TESTING`)
 
-- Pure subscriber tests against a fake `creature_world` and a seeded roll.
-- A chain test with probe scripts in a reserved id range: order, `proceed` vs `stop`, reference edits seen by the next
+- Pure subscriber tests against a fake `script_world` and a seeded roll.
+- A chain test with probe scripts in a reserved id range: order, `continue_chain` vs `end_chain`, reference edits seen by the next
   subscriber and by the game, nothing fired while asleep, the fast path.
 - Registry test: unique ids and names, every enum registered, every code spell id present.
 - Faults: a probe subscriber that throws disables only its script, with one message; two behavior scripts on one
@@ -489,7 +512,7 @@ caster's spell would vanish).
 - JSON: a script writes its default file under the `<script_type>_<name>` name, reads it back identically, refuses a
   bad file at boot (`.bad`, warning, defaults), disables the script on a bad live save and re-enables it on the next
   good one, and picks up a change on the poll.
-- Mana: each creature's interval sits in 5-10 s and stays put, each regen inside 1-5% and the cap; a `creature_spell_cost` override is what gets charged.
+- Mana: each creature's interval sits in 5-10 s and stays put, each regen inside 1-5% and the cap; a `creature_on_cast` override is what gets charged.
 - Modifiers: over many seeded spawns a creature's chance decides how many get one and the weights split them
   (chance 20, weights 100/100/25 -> 8.9/8.9/2.2%), never two at once; an ineligible
   creature never gets one; a persisted creature restores its modifier through a reboot.
@@ -503,25 +526,25 @@ caster's spell would vanish).
 ## 9. Phases
 
 1. **Hook installation** (server, sql, client) - every MUST and SHOULD hook in the catalogue, creature, item, map,
-   global and player (the loot hook waits for the loot system), **installed and working** (user, 2026-10-07):
+   world and player (the loot hook waits for the loot system), **installed and working** (user, 2026-10-07):
    - the groundwork: one fire point where logic is written twice today, the leash-keeping target switch, the health
      funnel returning applied damage, the item instance lifecycle and one unequip funnel;
    - creature mana regen (a behaviour change, accepted) and the caster-free spell core with `resolve_creature_cast`,
-     so `creature_spell_cost` and the cast path have real fire points;
+     so `creature_on_cast` and the cast path have real fire points;
    - the framework: `script` and its derived types, the two flags, the registry and filter-step linking, per-creature
      instances, settings, localization and state files, `bin/server/scripts/` gitignored;
    - `creatures.modifier_chance_percent` seeded from the 1999 per-type values; the subtitle lines on the wire and the
      nameplate;
-   - acceptance: every hook proven by test-only probe scripts (fires, order, `stop`, reference edits), every existing
+   - acceptance: every hook proven by test-only probe scripts (fires, order, `end_chain`, reference edits), every existing
      self-test passing, and the AI bench within noise in Debug and Release.
 
    **No real script ships until phase 1 is thoroughly tested** (user, 2026-10-07).
 2. **First caster** (server, client): `behavior_caster` with orc mage and liche entries and their settings files. The
    client must show a creature as a spell's caster (packet contract first).
 3. **First per-creature scripts and modifiers** (server): the `Explosive` modifier (its blast through
-   `creature_death`, its subtitle line); Abaddon (`boss_mode`) subscribing to `creature_hit` (enrage below 50% HP,
-   line `Enraged`) and `creature_choose_target` (lowest-HP target every 6 s), with its caster behavior casting.
+   `creature_before_death`, its subtitle line); Abaddon (`boss_mode`) subscribing to `creature_after_hit` (enrage below 50% HP,
+   line `Enraged`) and `creature_before_engage` (lowest-HP target every 6 s), with its caster behavior casting.
 
 ## 10. Open questions for the user
 
-None open. Waiting on the user's approval to start phase 1.
+None open. Phase 1 is built; HB-0405 settled the hook names and the declared attacks.

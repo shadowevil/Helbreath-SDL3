@@ -4,6 +4,7 @@
 #include "drag_payload.h"     // drag_payload + drag_source_kind (the Sell tab's drop gate)
 #include "inventory_panel.h"  // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the Sell tab opts INTO receiving a dropped bag item (-> sell)
+#include "ui_layout.h"        // row_list - the Buy and Sell card lists
 
 #include "shared/game/shop.h" // the shared economy rules (buy-back markup, repair formula, pool cap)
 #include "shared/util/claude_testing.h"
@@ -328,10 +329,9 @@ namespace hb::client
 		std::vector<int> m_filter_subtype_codes;   // item_sub_type per Sub-type-dropdown option past "All"
 
 		// geometry computed in layout_page / the footer (render + event passes share it so hit rects match the art)
-		std::vector<rect> m_stock_rows; // displayed Buy cards (one per filtered ware)
-		std::vector<rect> m_sold_rows;  // displayed Sell cards
+		row_list m_stock_rows; // displayed Buy cards (one per filtered ware); its hover is the hovered card
+		row_list m_sold_rows;  // displayed Sell cards
 		// the visible content band from layout_page, so the widget report clips its rows to the viewport
-		rect m_content_area{};
 		rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 
 		int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)

@@ -1,9 +1,9 @@
-#include "effect_player.h"
+﻿#include "effect_player.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "asset_archives.h"
 #include "camera.h"
-#include "light_source.h" // light_ground_iso_ratio - a pool on the ground foreshortens with it
+#include "light_source.h" // light_ground_iso_ratio + the lifted-pool rule a ground pool follows
 #include "client_config.h"
 #include "renderer.h"
 
@@ -25,6 +25,180 @@
 namespace hb::client
 {
 	namespace units = hb::shared::units;
+
+	// One effects.json `puff_trail` block, every value type-guarded and clamped: a bad number degrades the
+	// puff and says which effect, it never escapes load().
+	static puff_trail_spec parse_puff_trail(const std::string& id, const nlohmann::json& block)
+	{
+		puff_trail_spec spec;
+		const auto number = [&](const char* key, double& out)
+		{
+			if (const auto found = block.find(key); found != block.end() && found->is_number())
+			{
+				out = found->get<double>();
+			}
+		};
+		if (const auto found = block.find("size"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "art")
+			{
+				spec.size = puff_trail_spec::size_mode::art;
+			}
+			else if (mode != "host")
+			{
+				log::warning("effect '{}' puff_trail size '{}' is not host or art - host used", id, mode);
+			}
+		}
+		number("size_scale", spec.size_scale);
+		number("rise_px", spec.rise_px);
+		number("rise_host_share", spec.rise_host_share);
+		number("scale_start", spec.scale_start);
+		number("scale_end", spec.scale_end);
+		if (const auto found = block.find("anchor"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "feet")
+			{
+				spec.anchor = puff_trail_spec::anchor_mode::feet;
+			}
+			else if (mode != "centre")
+			{
+				log::warning("effect '{}' puff_trail anchor '{}' is not feet or centre - centre used", id, mode);
+			}
+		}
+		if (const auto found = block.find("anchor_to"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "tile")
+			{
+				spec.anchor_to = puff_trail_spec::anchor_to_mode::tile;
+			}
+			else if (mode != "position")
+			{
+				log::warning("effect '{}' puff_trail anchor_to '{}' is not position or tile - position used", id,
+				             mode);
+			}
+		}
+		spec.rise_px = std::clamp(spec.rise_px, 0.0, puff_trail_spec::max_rise_px);
+		spec.rise_host_share = std::clamp(spec.rise_host_share, 0.0, puff_trail_spec::max_rise_host_share);
+		spec.scale_start = std::clamp(spec.scale_start, 0.0, puff_trail_spec::max_size_scale);
+		spec.scale_end = std::clamp(spec.scale_end, 0.0, puff_trail_spec::max_size_scale);
+		number("fade_in_ms", spec.fade_in_ms);
+		number("hold_ms", spec.hold_ms);
+		number("fade_out_ms", spec.fade_out_ms);
+		if (const auto found = block.find("spawn_ms"); found != block.end() && found->is_array() &&
+		                                                found->size() >= 2 && (*found)[0].is_number() &&
+		                                                (*found)[1].is_number())
+		{
+			spec.spawn_min_ms = (*found)[0].get<double>();
+			spec.spawn_max_ms = (*found)[1].get<double>();
+		}
+		else if (found != block.end() && found->is_number())
+		{
+			spec.spawn_min_ms = found->get<double>();
+			spec.spawn_max_ms = spec.spawn_min_ms;
+		}
+		if (const auto found = block.find("alpha"); found != block.end() && found->is_number())
+		{
+			spec.alpha = static_cast<std::uint8_t>(std::clamp(found->get<int>(), 0, static_cast<int>(puff_trail_spec::opaque)));
+		}
+		if (const auto found = block.find("tint");
+		    found != block.end() && found->is_array() && found->size() >= effect_player::rgb_channel_count)
+		{
+			spec.tint = color{(*found)[0].get<std::uint8_t>(), (*found)[1].get<std::uint8_t>(),
+			                  (*found)[2].get<std::uint8_t>(), effect_player::opaque_alpha};
+		}
+		if (const auto found = block.find("layer"); found != block.end() && found->is_string())
+		{
+			const std::string mode = found->get<std::string>();
+			if (mode == "ground")
+			{
+				spec.layer = puff_trail_spec::layer_mode::ground;
+			}
+			else if (mode == "over")
+			{
+				spec.layer = puff_trail_spec::layer_mode::over;
+			}
+			else if (mode != "air")
+			{
+				log::warning("effect '{}' puff_trail layer '{}' is not ground, air or over - air used", id, mode);
+			}
+		}
+		const double scale = std::clamp(spec.size_scale, 0.0, puff_trail_spec::max_size_scale);
+		if (scale != spec.size_scale || scale <= 0.0)
+		{
+			log::warning("effect '{}' puff_trail size_scale {} is outside (0, {}] - clamped", id, spec.size_scale,
+			             puff_trail_spec::max_size_scale);
+			spec.size_scale = scale > 0.0 ? scale : puff_trail_spec{}.size_scale; // zero would draw nothing
+		}
+		return spec;
+	}
+
+	// One effects.json `flash` block (HB-0438): every key optional, type-guarded and clamped, defaults from flash_spec.
+	static flash_spec parse_flash(const std::string& id, const nlohmann::json& block)
+	{
+		flash_spec spec;
+		const auto number = [](const nlohmann::json& from, const char* key, double& out)
+		{
+			if (const auto found = from.find(key); found != from.end() && found->is_number())
+			{
+				out = std::max(0.0, found->get<double>());
+			}
+		};
+		// true when the block names a fixed colour; omitted or "subject" leaves the subject's colour in charge
+		const auto rgb = [](const nlohmann::json& from, color& out)
+		{
+			if (const auto found = from.find("tint");
+			    found != from.end() && found->is_array() && found->size() >= effect_player::rgb_channel_count)
+			{
+				out = color{(*found)[0].get<std::uint8_t>(), (*found)[1].get<std::uint8_t>(),
+				            (*found)[2].get<std::uint8_t>(), effect_player::opaque_alpha};
+				return true;
+			}
+			return false;
+		};
+		number(block, "rise_ms", spec.rise_ms);
+		number(block, "fade_ms", spec.fade_ms);
+		if (const auto core = block.find("core"); core != block.end() && core->is_object())
+		{
+			rgb(*core, spec.core_tint);
+			number(*core, "radius", spec.core_radius);
+			number(*core, "growth", spec.core_growth);
+			if (const auto passes = core->find("passes"); passes != core->end() && passes->is_number_integer())
+			{
+				spec.core_passes = std::clamp(passes->get<int>(), 0, flash_spec::max_core_passes);
+			}
+		}
+		if (const auto bloom = block.find("bloom"); bloom != block.end() && bloom->is_object())
+		{
+			spec.bloom_subject_tint = !rgb(*bloom, spec.bloom_tint);
+			number(*bloom, "night", spec.bloom_night);
+			number(*bloom, "day_cap", spec.bloom_day_cap);
+			number(*bloom, "radius", spec.bloom_radius);
+			spec.bloom_night = std::min(spec.bloom_night, 1.0);
+			spec.bloom_day_cap = std::min(spec.bloom_day_cap, 1.0);
+		}
+		if (const auto light = block.find("light"); light != block.end())
+		{
+			if (light->is_boolean())
+			{
+				spec.light = light->get<bool>();
+			}
+			else if (light->is_object())
+			{
+				spec.light_subject_tint = !rgb(*light, spec.light_tint);
+				number(*light, "radius", spec.light_radius);
+				number(*light, "intensity", spec.light_intensity);
+				number(*light, "height", spec.light_height);
+			}
+		}
+		if (spec.rise_ms + spec.fade_ms <= 0.0)
+		{
+			log::warning("effect '{}' flash has no rise and no fade - it never shows", id);
+		}
+		return spec;
+	}
 
 	bool effect_player::load(asset_archives& archives)
 	{
@@ -69,6 +243,16 @@ namespace hb::client
 			if (const auto opt = record.find("one_per_tile"); opt != record.end() && opt->is_boolean())
 			{
 				def.one_per_tile = opt->get<bool>();
+			}
+			// THE PUFF TRAIL: a display kind - a status naming this effect leaves fading puffs of its art.
+			if (const auto trail = record.find("puff_trail"); trail != record.end() && trail->is_object())
+			{
+				def.puff_trail = parse_puff_trail(id, *trail);
+			}
+			// THE FLASH: an overexposed burst with no sheet (HB-0438), read by whoever names this effect.
+			if (const auto flash = record.find("flash"); flash != record.end() && flash->is_object())
+			{
+				def.flash = parse_flash(id, *flash);
 			}
 			// THE LIGHT BLOCK (.claude/design/effects/effect-light.md): a bare threshold, an object, or false.
 			if (const auto light = record.find("light"); light != record.end())
@@ -631,7 +815,7 @@ namespace hb::client
 		// THE GLOW: the weight map drawn at growing size about its centre, weights 1/(k+1) normalised to
 		// spill_total; growth is foreshortened 2:1 on the ground, circular for an airborne source.
 		const double base_height = resolved.height > 0.0 ? resolved.height : art.light.height_pixels;
-		const double airborne = std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
+		const double airborne = lifted_pool_airborne(base_height);
 		const auto vertical_rate =
 			static_cast<float>(light_ground_iso_ratio + (1.0 - light_ground_iso_ratio) * airborne);
 		double weight_total = 0.0;
@@ -724,16 +908,17 @@ namespace hb::client
 		out.height = base_height + elevation;
 		out.depth_tile_y = static_cast<int>(std::floor(world_y / hb::shared::game::tile_pixels));
 		out.depth_tile_x = static_cast<int>(std::floor(world_x / hb::shared::game::tile_pixels));
+		// THE POOL IS A SOFT UNDERLAY for AIRBORNE art only: art on the floor already lights it, so the share
+		// fades out with the height - the art's own plus the layer's lift, which is where the art is drawn.
+		const double lift = std::max(0.0, elevation);
+		const double airborne = lifted_pool_airborne(base_height + lift);
+		// A lifted source's pool grows in share and reach with the lift (HB-0397); an unlifted one is unchanged.
+		const double pool_share = lifted_pool_share(lift);
 		out.shape = light_shape::radial;
-		out.radius = derived.radius_pixels;
+		out.radius = derived.radius_pixels + lifted_pool_reach(lift);
 		out.radius_y = out.radius * light_ground_iso_ratio; // it lies on the ground like any other pool
 		out.tint = resolved.tint.value_or(derived.tint);
-		// THE POOL IS A SOFT UNDERLAY for AIRBORNE art only: art on the floor already lights it, so the share
-		// fades out with the derived height.
-		const double airborne =
-			std::clamp(base_height / effect_pool_airborne_height, 0.0, 1.0);
-		out.intensity =
-			static_cast<float>(level * resolved.gain * effect_pool_underlay_share * airborne);
+		out.intensity = static_cast<float>(level * resolved.gain * pool_share * airborne);
 		out.hard_edged = false;
 		out.produces_shadows = resolved.produces_shadows;
 		// no visible source: the effect is drawn additively and already is the flare
@@ -935,6 +1120,57 @@ namespace hb::client
 		return true;
 	}
 
+	const flash_spec* effect_player::flash_of(std::string_view id) const
+	{
+		const auto found = m_defs.find(std::string(id));
+		if (found == m_defs.end() || !found->second.flash.has_value())
+		{
+			return nullptr;
+		}
+		return &*found->second.flash;
+	}
+
+	const puff_trail_spec* effect_player::puff_trail_of(std::string_view id) const
+	{
+		const auto found = m_defs.find(std::string(id));
+		if (found == m_defs.end() || !found->second.puff_trail.has_value())
+		{
+			return nullptr;
+		}
+		return &*found->second.puff_trail;
+	}
+
+	void effect_player::draw_frame_scaled(renderer& target, const camera& view, std::string_view id,
+	                                      int frame_index, double world_x, double world_y, double scale,
+	                                      blend_mode blend, const std::optional<color>& tint_override,
+	                                      std::uint8_t alpha) const
+	{
+		const auto it = m_art.find(std::string(id));
+		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
+		{
+			return; // not preloaded
+		}
+		const loaded_effect& art = it->second;
+		const color base = tint_override.value_or(art.tint);
+		const color full{base.r, base.g, base.b, alpha};
+		const int total = static_cast<int>(art.frames.size());
+		const hb::shared::sprite_sheet::sprite_frame& f =
+			art.frames[static_cast<std::size_t>(std::clamp(frame_index, 0, total - 1))];
+		const rect source{f.x, f.y, f.width, f.height};
+		const float dest_w = static_cast<float>(f.width * scale);
+		const float dest_h = static_cast<float>(f.height * scale);
+		const float dest_x = static_cast<float>(view.to_screen_x(world_x)) - dest_w / 2.0f;
+		const float dest_y = static_cast<float>(view.to_screen_y(world_y)) - dest_h / 2.0f;
+		if (blend == blend_mode::additive)
+		{
+			target.draw_tinted_scaled_additive(*art.tex, source, dest_x, dest_y, dest_w, dest_h, full);
+		}
+		else
+		{
+			target.draw_tinted_scaled(*art.tex, source, dest_x, dest_y, dest_w, dest_h, full);
+		}
+	}
+
 	void effect_player::draw_frame(renderer& target, const camera& view, std::string_view id, int frame_index,
 	                               double world_x, double world_y, blend_mode blend,
 	                               const std::optional<color>& tint_override, std::uint8_t alpha) const
@@ -945,6 +1181,36 @@ namespace hb::client
 			return; // not preloaded - the spell must preload the effects it composes
 		}
 		draw_one(target, view, it->second, frame_index, world_x, world_y, blend, tint_override, alpha);
+	}
+
+	void effect_player::draw_frame_mirrored(renderer& target, const camera& view, std::string_view id,
+	                                        int frame_index, double world_x, double world_y, blend_mode blend,
+	                                        const std::optional<color>& tint_override, std::uint8_t alpha) const
+	{
+		const auto it = m_art.find(std::string(id));
+		if (it == m_art.end() || it->second.tex == nullptr || it->second.frames.empty())
+		{
+			return;
+		}
+		const loaded_effect& art = it->second;
+		const color base = tint_override.value_or(art.tint);
+		const color full{base.r, base.g, base.b, alpha};
+		const int index = std::clamp(frame_index, 0, static_cast<int>(art.frames.size()) - 1);
+		const hb::shared::sprite_sheet::sprite_frame& f = art.frames[static_cast<std::size_t>(index)];
+		const rect source{f.x, f.y, f.width, f.height};
+		// the frame's left edge mirrors to anchor - pivot - width; the quad's x corners swap to flip the texels
+		const float left = static_cast<float>(view.to_screen_x(world_x) - f.pivot_x - f.width);
+		const float top = static_cast<float>(view.to_screen_y(world_y) + f.pivot_y);
+		const float right = left + static_cast<float>(f.width);
+		const float bottom = top + static_cast<float>(f.height);
+		const quad_corners xs{right, left, left, right};
+		const quad_corners ys{top, top, bottom, bottom};
+		if (blend == blend_mode::additive)
+		{
+			target.draw_quad_additive(*art.tex, source, xs, ys, full);
+			return;
+		}
+		target.draw_quad(*art.tex, source, xs, ys, full);
 	}
 
 } // namespace hb::client

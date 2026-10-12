@@ -4,6 +4,7 @@
 #include "font.h"
 #include "font_cache.h"        // the glyph-atlas size cache: the post-scaled stack badge takes its atlas here
 #include "graphics_settings.h" // effective_ui_scale (the dialog scope the badge is drawn inside)
+#include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number (the stack count) + display_name (the name a slot row reports)
 #include "item_ui_constants.h"
@@ -77,9 +78,88 @@ namespace hb::client
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
 
-	void inventory_dialog::layout_page(int /*page*/, const rect& /*area*/, int /*top_y*/, screen_context& /*ctx*/)
+	void inventory_dialog::layout_page(int /*page*/, const rect& /*area*/, int /*top_y*/, screen_context& ctx)
 	{
-		// nothing to lay out: on_open sizes the chest and the items free-float at panel-relative coords
+		// on_open sizes the chest and the items free-float at panel-relative coords; every pass (render and event)
+		// first pulls any out-of-range resting item back inside the margin, so it is always visible and clickable
+		m_item_masks.ensure_loaded(ctx.archives);
+		clamp_resting_items();
+	}
+
+	void inventory_dialog::item_art_bounds(const panel_item& item, int& left, int& top, int& right, int& bottom) const
+	{
+		left = 0;
+		top = 0;
+		right = missing_icon_size;
+		bottom = missing_icon_size;
+		const int frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
+		if (frame >= 0)
+		{
+			int content_left = 0, content_top = 0, content_right = 0, content_bottom = 0;
+			if (m_item_masks.content_bounds(frame, content_left, content_top, content_right, content_bottom))
+			{
+				left = content_left;
+				top = content_top;
+				right = content_right;
+				bottom = content_bottom;
+			}
+		}
+	}
+
+	void inventory_dialog::clamp_to_panel(const panel_item& item, int& pos_x, int& pos_y) const
+	{
+		int left = 0, top = 0, right = 0, bottom = 0;
+		item_art_bounds(item, left, top, right, bottom);
+		const int margin_x = static_cast<int>(static_cast<float>(m_panel.width) * item_margin_fraction);
+		const int margin_y = static_cast<int>(static_cast<float>(m_panel.height) * item_margin_fraction);
+		// the far edge first, then the near edge, so art larger than the inset area pins to the top-left margin
+		pos_x = std::min(pos_x, m_panel.width - margin_x - right);
+		pos_x = std::max(pos_x, margin_x - left);
+		pos_y = std::min(pos_y, m_panel.height - margin_y - bottom);
+		pos_y = std::max(pos_y, margin_y - top);
+	}
+
+	void inventory_dialog::clamp_resting_items()
+	{
+		if (m_panel.width <= 0 || m_panel.height <= 0)
+		{
+			return;
+		}
+		for (panel_item& item : m_items)
+		{
+			if (item.guid == m_drag_guid)
+			{
+				continue; // a held item tracks the cursor freely; it is clamped on release
+			}
+			int pos_x = item.pos_x;
+			int pos_y = item.pos_y;
+			clamp_to_panel(item, pos_x, pos_y);
+			if (pos_x == item.pos_x && pos_y == item.pos_y)
+			{
+				continue;
+			}
+			item.pos_x = pos_x;
+			item.pos_y = pos_y;
+			const auto sent = std::find_if(m_sent_corrections.begin(), m_sent_corrections.end(),
+			                               [&](const sent_correction& c) { return c.guid == item.guid; });
+			if (sent != m_sent_corrections.end() && sent->pos_x == pos_x && sent->pos_y == pos_y)
+			{
+				continue; // already asked the server to save this; the owner's copy catches up on its reply
+			}
+			if (sent != m_sent_corrections.end())
+			{
+				sent->pos_x = pos_x;
+				sent->pos_y = pos_y;
+			}
+			else
+			{
+				m_sent_corrections.push_back(sent_correction{item.guid, pos_x, pos_y});
+			}
+			if (m_on_move)
+			{
+				m_on_move(item.guid, pos_x, pos_y, item.pos_z);
+			}
+		}
 	}
 
 	void inventory_dialog::render_background(renderer& target, screen_context& ctx)
@@ -100,19 +180,23 @@ namespace hb::client
 			target.fill_rect(rect{x, y, missing_icon_size, missing_icon_size}, missing_icon_color);
 			return;
 		}
-		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
+		// the icon, or its recolor when the item has a tint (HB-0441)
+		const item_art::frame_ref art =
+			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
+			                  frame, item_art::color_of_item(ctx.content, item.item_id));
+		sprite& inventory_icons = *art.art;
 		if (item.max_durability > 0 && item.current_durability == 0)
 		{
 			// broken: the icon reads red until a blacksmith repairs it (equip/use are blocked meanwhile)
-			pack_icons.draw_tinted(target, static_cast<std::size_t>(frame), x, y, ui_colors::item_broken_tint);
+			inventory_icons.draw_tinted(target, art.frame, x, y, ui_colors::item_broken_tint);
 		}
 		else
 		{
-			pack_icons.draw(target, static_cast<std::size_t>(frame), x, y);
+			inventory_icons.draw(target, art.frame, x, y);
 		}
 		if (highlighted)
 		{
-			pack_icons.draw_tinted_additive(target, static_cast<std::size_t>(frame), x, y,
+			inventory_icons.draw_tinted_additive(target, art.frame, x, y,
 			                                ui_colors::item_hover_highlight);
 		}
 	}
@@ -126,14 +210,14 @@ namespace hb::client
 		}
 		const int x = m_panel.x + item.pos_x;
 		const int y = m_panel.y + item.pos_y;
-		sprite& pack_icons = ctx.item_atlases[item_catalog::pack_atlas_sprite];
-		const hb::shared::sprite_sheet::sprite_frame f = pack_icons.get_frame(static_cast<std::size_t>(frame));
+		sprite& inventory_icons = ctx.item_atlases[item_catalog::inventory_atlas_sprite];
+		const hb::shared::sprite_sheet::sprite_frame f = inventory_icons.get_frame(static_cast<std::size_t>(frame));
 		const int icon_w = f.design_width != 0 ? f.design_width : f.width;
 		const int icon_h = f.design_height != 0 ? f.design_height : f.height;
 		const std::string count = item_text::grouped_number(item.quantity); // 100000 -> "100,000" (gold, big stacks)
 		// drawn inside the dialog's UI scale AND post-scaled, so the atlas density is their PRODUCT (fonts-and-text.md);
 		// the shadowed helper is unscaled, so the drop shadow is hand-drawn
-		font& count_font = ctx.fonts.at(font_face::body, ctx.font_label.get_pixel_height(),
+		font& count_font = ctx.fonts.at(font_face::general, ctx.font_label.get_pixel_height(),
 		                                effective_ui_scale(ctx.graphics.ui_scale) * stack_count_font_scale);
 		const float text_w = static_cast<float>(count_font.measure_text(count)) * stack_count_font_scale;
 		// measured against the opaque art, not the design box, which can pad past or fall short of it (hit-testing.md)
@@ -167,7 +251,7 @@ namespace hb::client
 	void inventory_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
 	{
 		// the masks place the stack counts: load once per pass, not per stacked item
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		// back-to-front (low pos_z first); the dragged item is skipped - the broker draws it unclipped
 		std::vector<std::size_t> order;
 		order.reserve(m_items.size());
@@ -259,7 +343,7 @@ namespace hb::client
 		{
 			return 0;
 		}
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		std::vector<std::size_t> order(m_items.size());
 		std::iota(order.begin(), order.end(), static_cast<std::size_t>(0));
 		std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b)
@@ -332,7 +416,7 @@ namespace hb::client
 			request_close();
 			return true;
 		}
-		if (incoming.button != mouse_button::left || !m_panel.contains(incoming.x, incoming.y))
+		if (incoming.button != mouse_button::left)
 		{
 			return false;
 		}
@@ -427,7 +511,8 @@ namespace hb::client
 		drag_payload payload;
 		payload.guid = grabbed->guid;
 		payload.display_id = grabbed->display_id;
-		payload.pack_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
+		payload.item_id = grabbed->item_id;
+		payload.inventory_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
 		payload.equip_position = grabbed->equip_position;
 		payload.source_kind = drag_source_kind::bag_slot;
 		payload.source_dialog_id = id();
@@ -436,9 +521,8 @@ namespace hb::client
 
 	void inventory_dialog::refresh_hover(const event& incoming, screen_context& ctx)
 	{
-		m_hover_guid = m_panel.contains(incoming.x, incoming.y)
-		                   ? item_at(incoming.x - m_panel.x, incoming.y - m_panel.y, ctx)
-		                   : 0;
+		// the item's own rect decides, so art overflowing the panel edge still hovers
+		m_hover_guid = item_at(incoming.x - m_panel.x, incoming.y - m_panel.y, ctx);
 	}
 
 	bool inventory_dialog::handle_mouse_move(const event& incoming, screen_context& ctx)
@@ -490,6 +574,7 @@ namespace hb::client
 			}
 			if (on_panel && (m_item_moved || m_item_raised))
 			{
+				clamp_to_panel(item, item.pos_x, item.pos_y); // a drop near the edge lands inside the margin
 				if (m_on_move)
 				{
 					m_on_move(item.guid, item.pos_x, item.pos_y, item.pos_z); // reposition in the bag
@@ -525,7 +610,7 @@ namespace hb::client
 	{
 		// the bag has no fixed grid: each carried item floats at its own position, so one slot row per item, in the
 		// order the owner fed them (the slot index), bounded by the opaque art a click's pick resolves against
-		m_item_masks.ensure_loaded(ctx.archives, item_catalog::item_atlas_group);
+		m_item_masks.ensure_loaded(ctx.archives);
 		for (std::size_t i = 0; i < m_items.size(); ++i)
 		{
 			const panel_item& item = m_items[i];

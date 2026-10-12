@@ -33,6 +33,16 @@ namespace hb::shared::game
 		return !(a == b);
 	}
 
+	// The pathfinder's admissible heuristic: the cheapest 8-way step cost between two tiles on an open grid.
+	[[nodiscard]] constexpr int octile_distance(int x, int y, int goal_x, int goal_y)
+	{
+		const int dx = x > goal_x ? x - goal_x : goal_x - x;
+		const int dy = y > goal_y ? y - goal_y : goal_y - y;
+		const int diagonal_steps = dx < dy ? dx : dy;
+		const int straight_steps = (dx > dy ? dx : dy) - diagonal_steps;
+		return path_cost_diagonal * diagonal_steps + path_cost_orthogonal * straight_steps;
+	}
+
 	// Chebyshev (king-move) distance between two tiles; the server's AOI and leash ranges are squares of it
 	[[nodiscard]] constexpr int chebyshev_distance(int ax, int ay, int bx, int by)
 	{

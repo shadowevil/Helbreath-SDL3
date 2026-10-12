@@ -25,6 +25,7 @@ namespace hb::server
 		// Dead where it fell until a revive or a disconnect; the pose goes to dying for later observers.
 		session.dead = true;
 		sync_tile(session); // a corpse holds no tile
+		session.pet_stale = true; // the pet goes with the death and returns with the revive
 		session.current_hp = 0;
 		session.teleport_pending = false; // a pending teleport is void once dead
 		session.moving_streamed = false;  // no stop for the last step: the corpse holds the dying pose instead
@@ -32,11 +33,7 @@ namespace hb::server
 		// flagged persists_through_death survive (spells.md 4.79). The one place a player's death sheds them.
 		cancel_cast(session, hb::shared::net::notice_code::cast_interrupted, now);
 		end_object_dialog(session, hb::shared::net::object_dialog_end_reason::player_state, true);
-		const auto status_of = [this](int status_effect_id)
-		{
-			return m_spells.status_of(status_effect_id);
-		};
-		if (shed_statuses_at_death(session.statuses, status_of))
+		if (end_statuses_at_death(carrier_of(session), session.statuses))
 		{
 			broadcast_status_effects(session.entity.id(), session.statuses, now);
 		}
@@ -79,7 +76,7 @@ namespace hb::server
 		// Logged, or a death with nothing nearby is unexplainable.
 		log::debug("testing kill honoured for player {} ('{}') on request - no attacker, {} hp removed",
 		           session.entity.id(), session.name, damage);
-		apply_health_delta(session, -damage, health_source{}, &event, now);
+		apply_health_delta(session, -damage, health_source{}, &event, now, damage_delivery::other);
 	}
 #endif
 
@@ -152,6 +149,7 @@ namespace hb::server
 		session.resurrect_offer_expires_seconds = 0.0;
 		session.resurrect_offer_caster_name.clear();
 
+		session.pet_stale = true; // alive again: the worn pendant's pet comes back
 		broadcast_entity_hp(session); // perform_warp does not touch hp
 		// Alive again, to every observer: the warp only re-streams those at the destination.
 		broadcast_status(session);

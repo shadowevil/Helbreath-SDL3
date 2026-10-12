@@ -230,6 +230,14 @@ namespace hb::client
 			m_spells.world_sprite_anchor(spell, world_x, world_y);
 			return true;
 		}
+		if (item.arrow_index >= 0)
+		{
+			// an arrow casts from the ground point under it; its height displaces the shadow at the draw
+			const world_point ground = arrow_position(m_arrow_shots[static_cast<std::size_t>(item.arrow_index)]).ground;
+			world_x = ground.x;
+			world_y = ground.y;
+			return true;
+		}
 		if (item.object != nullptr)
 		{
 			if (!object_casts_shadow(item.object->display_id))
@@ -328,7 +336,7 @@ namespace hb::client
 		// No shadows, occludable, not weather-dimmed, soft; centred up the body but compared at the foot row.
 		constexpr double flicker_phase_per_id = 0.37;
 		// A retired corpse's fade reaches the pool, so the light dissolves with the body (spells.md 4.79).
-		const auto push_status_light = [&](const game::entity& subject, const status_overlay_fade& fade,
+		const auto push_status_light = [&](const game::entity& subject, bool is_player, const status_overlay_fade& fade,
 		                                   std::uint8_t corpse_alpha)
 		{
 			const status_light& light = fade.light;
@@ -340,12 +348,23 @@ namespace hb::client
 			light_emitter emitter;
 			emitter.world_x = foot.x;
 			emitter.world_y = foot.y - light.lift;
+			emitter.radius = light.radius;
+			emitter.radius_y = light.radius_y;
+			// a fitted pool sits on the body's own box, so it never reaches above a small creature's head
+			if (light.fit_body > 0.0)
+			{
+				const entity_hitmask::silhouette_box body = m_hitmask.silhouette_bounds(subject, is_player);
+				if (body.valid)
+				{
+					emitter.world_y = foot.y + (body.top + body.bottom) / 2.0;
+					emitter.radius = (body.right - body.left) / 2.0 * light.fit_body;
+					emitter.radius_y = (body.bottom - body.top) / 2.0 * light.fit_body;
+				}
+			}
 			emitter.depth_row_override = foot.y / tile_pixels;
 			emitter.depth_tile_y = subject.tile_y();
 			emitter.depth_tile_x = subject.tile_x();
 			emitter.shape = light_shape::radial;
-			emitter.radius = light.radius;
-			emitter.radius_y = light.radius_y;
 			emitter.tint = light.tint;
 			emitter.intensity = static_cast<float>(light.intensity * static_cast<double>(fade.level) *
 			                                       (static_cast<double>(corpse_alpha) / entity_opaque_alpha));
@@ -367,13 +386,14 @@ namespace hb::client
 			if (remote.second.sim != nullptr)
 			{
 				const std::uint8_t corpse_alpha = corpse_alpha_of(remote.second.fade_elapsed);
-				push_status_light(*remote.second.sim, remote.second.status_fade, corpse_alpha);
-				push_status_light(*remote.second.sim, remote.second.status_veil_fade, corpse_alpha);
+				const bool is_player = !remote.second.is_creature;
+				push_status_light(*remote.second.sim, is_player, remote.second.status_fade, corpse_alpha);
+				push_status_light(*remote.second.sim, is_player, remote.second.status_veil_fade, corpse_alpha);
 			}
 		}
 		// the local body is never a retired corpse - it holds its dying pose until the revive warp
-		push_status_light(m_player, m_player_status_fade, entity_opaque_alpha);
-		push_status_light(m_player, m_player_status_veil_fade, entity_opaque_alpha);
+		push_status_light(m_player, true, m_player_status_fade, entity_opaque_alpha);
+		push_status_light(m_player, true, m_player_status_veil_fade, entity_opaque_alpha);
 	}
 
 	void in_game_screen::gather_firefly_lights(double extra_seconds)
@@ -457,6 +477,12 @@ namespace hb::client
 			return;
 		}
 		constexpr color unshadowed = untinted_color;
+		if (source == celestial_shadow_source)
+		{
+			// under the casters, so each one stamped below is never darkened by a pool it stands in
+			draw_airborne_shadow_pools(target);
+			draw_pet_shadow_pools(target);
+		}
 		for (const draw_item& item : m_draw_items)
 		{
 			// Interleaved in depth order as the original: each caster's band, then its footprint stamped back to white.
@@ -477,6 +503,46 @@ namespace hb::client
 				stamp_caster_silhouette(target, item, extra_seconds, {}, unshadowed);
 			}
 		}
+	}
+
+	void in_game_screen::draw_airborne_shadow_pools(renderer& target)
+	{
+		spell_player::airborne_body body;
+		for (std::size_t index = 0; index < m_spells.world_sprite_count(); ++index)
+		{
+			if (m_spells.world_sprite_airborne_unlit(index, body))
+			{
+				draw_airborne_shadow_pool(target, body);
+			}
+		}
+	}
+
+	void in_game_screen::draw_airborne_shadow_pool(renderer& target, const spell_player::airborne_body& body)
+	{
+		if (m_soft_glow == nullptr || body.lift <= 0.0 || body.half_width <= 0.0)
+		{
+			return;
+		}
+		// the sky's strength here, so it fades with the day like every other celestial shadow
+		const double sky = std::clamp(static_cast<double>(m_light.projection_at(body.ground.x, body.ground.y).strength),
+		                              0.0, 1.0);
+		const double radius_x = body.half_width + body.lift * airborne_shadow_reach_per_lift;
+		const double spread = body.half_width / radius_x; // area-conserving: twice as wide, a quarter as dark
+		const double opacity = shadow_darkness * sky * airborne_shadow_peak * spread * spread;
+		if (opacity < airborne_shadow_min_opacity)
+		{
+			return;
+		}
+		// a round contact shade lying on the ground, foreshortened like every pool
+		const double radius_y = radius_x * light_ground_iso_ratio;
+		const double centre_x = m_camera.to_screen_x(body.ground.x);
+		const double centre_y = m_camera.to_screen_y(body.ground.y);
+		const auto alpha = static_cast<std::uint8_t>(std::clamp<std::int32_t>(
+			static_cast<std::int32_t>(std::lround(opacity * channel_max)), 0, channel_max));
+		const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
+		target.draw_tinted_scaled(*m_soft_glow, glow_source, static_cast<float>(centre_x - radius_x),
+		                          static_cast<float>(centre_y - radius_y), static_cast<float>(radius_x * 2.0),
+		                          static_cast<float>(radius_y * 2.0), color{0, 0, 0, alpha});
 	}
 
 	// Whether any caster on screen is claimed by this light; a lamp with nobody under it needs no mask.
@@ -508,6 +574,10 @@ namespace hb::client
 			{
 				m_spells.draw_world_shadow(static_cast<std::size_t>(item.spell_index), target, m_camera,
 				                           item.shadow_cast);
+			}
+			else if (item.arrow_index >= 0)
+			{
+				draw_arrow_shadow(target, m_arrow_shots[static_cast<std::size_t>(item.arrow_index)], item.shadow_cast);
 			}
 			else if (item.object != nullptr)
 			{

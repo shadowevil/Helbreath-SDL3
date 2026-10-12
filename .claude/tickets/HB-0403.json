@@ -1,0 +1,23 @@
+{
+  "id": "HB-0403",
+  "summary": "Script settings: the framework reads bounded keys from a declared field table (retire per-script read_bounded)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-08T01:37:43Z",
+  "updated": "2026-10-08T01:58:49Z",
+  "links": {
+    "commits": [
+      "276d361"
+    ],
+    "files": [
+      "src/server/scripts/script_binding.h",
+      "src/server/scripts/entity/guard/guard_combat.cpp:11"
+    ],
+    "tickets": []
+  },
+  "body": "User 2026-10-07, on guard_combat::read_bounded: \"Can we hide that behavior inside the framework and maybe streamline it better? It doesn't seem Entity specific\" / \"Specifically the `read_bounded` call\".\n\nToday three scripts hand-write the same reader: guard_combat (read_bounded per key), behavior_faction_enforcer (a list of bounded codes), probe_tunable (its own loop), each with a matching hand-written write_settings and default_settings.\n\nPlan: the framework reads and writes settings from a declared field table (key, struct member, low, high). Defaults come from the settings struct's own initializers. An optional check_settings carries any cross-field rule. The guard's silent cast_max_tiles clamp becomes a fault there. The per-script read_settings, write_settings and default_settings are retired. Key names are unchanged.\n"
+}

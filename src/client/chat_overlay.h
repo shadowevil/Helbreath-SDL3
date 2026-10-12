@@ -1,6 +1,8 @@
 #pragma once
 
+#include "chat_command_input.h"
 #include "events.h"
+#include "gm_tag_art.h"
 #include "screen.h" // screen_context (fonts, the live settings) + the event vocabulary
 #include "text_box.h"
 
@@ -8,6 +10,7 @@
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -38,13 +41,31 @@ namespace hb::client
 		void reject(hb::shared::net::chat_reject reason);
 		// Who is reading: id and name mark the viewer's OWN lines; a factioned side hides the traveler's tag.
 		void set_viewer(std::uint32_t entity_id, std::string name, hb::shared::game::faction side);
+		// HB-0479: the viewer is in GM mode - the faction channel opens whatever the side (the server's rule too)
+		void set_viewer_gm(bool gm_mode);
 
 		// --- wire out ---
 
 		// The input line's send. The invoker is already consumed - `text` is what goes on the wire.
 		std::function<void(hb::shared::net::chat_channel channel, const std::string& text)> m_on_send;
+		// HB-0478 command mode. The cached command list for this session (nullptr = none held), the localized
+		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
+		std::function<const chat_command_defs*()> m_commands;
+		std::function<std::string(const std::string& key)> m_resolve_text;
+		std::function<void(std::uint16_t command_id, const std::vector<std::string>& args)> m_on_command;
+		// the unknown-invoker notice code, and the codes whose {0} is a name_key to localize
+
+
+		// The server's answer to a command: a local system line from chatcmd.notice.<code>, {0}..{3} = args.
+		// An ok goes to m_on_status (the status feed, HB-0480); an error stays in the log.
+		void receive_command_result(std::uint16_t code, const std::vector<std::string>& args);
+		// Where a command's ok reply goes; unset = into the log like an error.
+		std::function<void(std::string text)> m_on_status;
+
 		// A say line, which never reaches the log. Unset = say is dropped.
 		std::function<void(const hb::shared::net::chat_message& line)> m_on_say;
+		// HB-0479: the gm_tag art drawn before a GM-mode speaker's line (nullable: no tag drawn)
+		gm_tag_art* m_gm_tag = nullptr;
 		// Is the viewer DEAD? A predicate, because death and revive are set in several places in the world
 		// screen and a pushed flag that missed one would be worse than none. Unset = alive.
 		std::function<bool()> m_viewer_dead;
@@ -65,6 +86,7 @@ namespace hb::client
 		// geometry, in UI logical space (ui_width() x 480, never device px or a hardcoded 640)
 		//========================================================================
 
+		static constexpr double full_alpha = 1.0; // a row's ink already carries its fade
 		static constexpr int chat_anchor_x = 6;
 		static constexpr int chat_anchor_y = 6;
 		static constexpr int chat_log_default_width = 375;
@@ -120,8 +142,8 @@ namespace hb::client
 		// square: a radius on something 14 px tall reads as a smudge rather than a rounded box
 		static constexpr int chat_pill_radius = 0;
 		static constexpr int chat_input_height = 14;
-		// between the chip's box and the field box (the field adds its own text inset inside that)
-		static constexpr int chat_chip_gap = 5;
+		// clear space between the chip's right edge and where the typed text and caret start
+		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
 		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
@@ -239,6 +261,29 @@ namespace hb::client
 		static constexpr std::string_view id_side_aresden = "world.faction.aresden";
 		static constexpr std::string_view id_side_elvine = "world.faction.elvine";
 		static constexpr std::string_view id_chip_say = "chat.chip.say";
+		static constexpr std::string_view id_chip_command = "chat.chip.command";
+		// HB-0478: chatcmd.notice.<code> is the template per wire code
+		static constexpr std::string_view id_command_notice_prefix = "chatcmd.notice.";
+		static constexpr std::uint16_t command_code_ok = 0;       // chat_command_notice::ok
+		// HB-0479: an ok whose arguments[0] carries this prefix names its own loc key in place of chatcmd.notice.0
+		static constexpr std::string_view command_key_prefix = "chatcmd.";
+		static constexpr std::uint16_t command_code_unknown = 1;  // chat_command_notice::unknown_command
+		static constexpr std::uint16_t command_code_missing = 2;  // chat_command_notice::missing_argument
+		static constexpr std::uint16_t command_code_bad_value = 3; // chat_command_notice::bad_value
+		static constexpr std::size_t command_notice_max_args = 4;
+		// HB-0479: the gap between the gm_tag and the line it leads
+		static constexpr int gm_tag_gap = 2;
+		// the chat gm_tag stands this share of the text height, centred on the row (user, 2026-10-12: 25% smaller,
+		// twice - 0.75 x 0.75)
+		static constexpr float gm_tag_height_share = 0.5625f;
+		[[nodiscard]] static int gm_tag_height(int line_height)
+		{
+			return static_cast<int>(std::lround(static_cast<float>(line_height) * gm_tag_height_share));
+		}
+		// the command panel: the picker's rows, a column gap before the description, at most this many rows
+		static constexpr int command_wheel_pixels = 24; // one wheel notch on the command panel
+		static constexpr int command_row_pad_y = 2; // above and below a row's text: command rows carry no icon
+		static constexpr int command_description_indent = 10; // the description sits under the syntax, indented
 		static constexpr std::string_view id_chip_faction = "chat.chip.faction";
 		static constexpr std::string_view id_chip_blocked = "chat.chip.faction_blocked";
 		static constexpr std::string_view id_chip_dead = "chat.chip.dead";
@@ -272,6 +317,8 @@ namespace hb::client
 			hb::shared::game::faction speaker_side = hb::shared::game::faction::traveler;
 			std::string text;
 			bool own = false; // spoken by the viewer: the saturation-lifted shade
+			bool speaker_gm = false; // HB-0479: sent in GM mode - the gm_tag leads the first row
+			int gm_tag_width = 0;    // its drawn width at the face measured in rewrap (0 = none); measured ONCE
 			// A SERVER NOTICE (a chat_rejected reason): ages and scrolls like chat, but takes no tag,
 			// speaker or channel colour.
 			bool notice = false;
@@ -280,7 +327,8 @@ namespace hb::client
 			hb::shared::net::chat_reject notice_reason = hb::shared::net::chat_reject::rate_limited;
 			int notice_repeats = 1;
 			double age_seconds = 0.0;      // since it arrived - drives the fade out of the overlay
-			std::vector<std::string> rows; // the composed tag + text, wrapped to the column; measured ONCE
+			// the composed tag + text as rich text, wrapped to the column; measured ONCE (HB-0481)
+			rich_text::block laid;
 		};
 
 		// One drawable row: its message and which wrapped row of it. Rebuilt when the store or column moves.
@@ -309,7 +357,7 @@ namespace hb::client
 			rect input{};  // the input row (chip + field)
 			rect chip{};   // the channel chip's outlined box inside that row (y placed per frame)
 			rect field{};  // the text_box bounds inside the input row
-			int chip_column = 0; // reserved for the WIDEST channel chip BOX, so the field never moves
+			int chip_column = 0; // the CURRENT channel chip's box width, measured when its label changes
 			int visible_rows = chat_visible_rows_default;
 			// the scrollbar's parts, floored to whole DEVICE pixels for the live scale (see pixel_floor)
 			int scroll_clear = chat_scroll_clear;
@@ -333,10 +381,30 @@ namespace hb::client
 		void note_channel(std::string_view reason) const;
 		// A typed character offered to the invoker table and the escape first; true = fully handled here.
 		bool handle_invoker_text(char typed);
+		// a typed line in command mode: resolve the invoker, answer an unknown one locally, send the rest
+		void submit_command(const std::string& typed);
+		// a local system line (a notice that is not a chat_reject)
+		void append_system_line(std::string text);
+		// a command reply's line: an ok to m_on_status when wired, anything else to the log
+		void deliver_command_line(std::uint16_t code, std::string text);
+		// HB-0479 command panel: rebuilt and measured only when the typed line, the list or the scale moves
+		void refresh_command_panel(const chat_faces& face_set);
+		// "/invoker <param> [optional]": the syntax line of one command (brackets mark the optional ones)
+		[[nodiscard]] std::string command_syntax(const hb::shared::game::chat_command_def& entry) const;
+		[[nodiscard]] std::string resolve_key(const std::string& key) const;
+		// Up/Down/Tab while the panel lists matches; true = consumed
+		bool handle_command_key(key_code key);
+		// keeps the selected row inside the view; the wheel scrolls by pixels
+		void reveal_command_row(int index);
+		void scroll_command_panel(int wheel);
+		[[nodiscard]] int command_view_height() const;
+		void draw_command_panel(renderer& target, const chat_faces& face_set);
 		// the keystroke after a leading backslash, which decides what it meant
 		bool resolve_escape(char typed);
 		bool arm_escape(char typed);
 		[[nodiscard]] bool viewer_has_side() const;
+		// a side, or GM mode (HB-0479): may this viewer speak on the faction channel?
+		[[nodiscard]] bool viewer_may_speak_faction() const;
 		// the dead speak on neither channel, so the client refuses up front rather than start a cooldown
 		[[nodiscard]] bool viewer_is_dead() const;
 		// journal and log text for a channel, never shown
@@ -347,7 +415,8 @@ namespace hb::client
 		//========================================================================
 
 		// "[Elvine] [Corwin]: text" for a traveler, "[Corwin]: text" for a factioned viewer.
-		[[nodiscard]] std::string compose(const chat_line& line) const;
+		[[nodiscard]] std::vector<rich_text::span> compose(const chat_line& line) const;
+		[[nodiscard]] static rich_text::faces rich_faces(const chat_faces& face_set);
 		void rewrap(chat_line& line, const chat_faces& faces);
 		void rebuild_rows();
 		// The one path every arriving line takes: wrap, push, trim to the cap, and hold a scrolled reader.
@@ -452,7 +521,8 @@ namespace hb::client
 
 		// Measure and seat the pill and input row BEFORE drawing: the scrim must know where the block ends.
 		void place_pill(const chat_faces& face_set);
-		void place_input();
+		void place_input(const chat_faces& face_set);
+		void measure_chip(const chat_faces& face_set);
 		// The log box, and while the input is open everything down to its hairline, as ONE rect.
 		[[nodiscard]] rect scrim_area() const;
 
@@ -465,9 +535,19 @@ namespace hb::client
 		[[nodiscard]] channel_chip current_chip() const;
 		void draw_chip(renderer& target, font& chip_face, const channel_chip& chip);
 		void draw_picker(renderer& target, const chat_faces& faces);
+		// The dropdown frame the emoji picker and the command panel share: `rows` rows under the input line,
+		// the log's width; fills and outlines it and returns the panel.
+		rect draw_dropdown_frame(renderer& target, int content_height) const;
+		// the selected row's wash inside a dropdown panel
+		void draw_dropdown_selection(renderer& target, const rect& panel, int row_y, int row_height) const;
 		void draw_picker_row(renderer& target, const chat_faces& face_set, const std::string& shortcode,
 		                     int codepoint, int row_y, bool selected) const;
 		void draw_picker_scrollbar(renderer& target, int rows) const;
+		// The dropdowns' one scrollbar: a faint track and a gold scrubber for `offset` into `total`, `visible` of
+		// it shown. Any unit - the emoji list counts rows, the command list pixels (its rows vary in height).
+		void draw_dropdown_scrollbar(renderer& target, const rect& track, int visible, int total, int offset) const;
+		// the track rect at the right of a dropdown panel, `height` tall
+		[[nodiscard]] rect dropdown_track(const rect& panel, int height) const;
 		[[nodiscard]] static int scrubber_height(int track_height, int visible_rows, int total_rows);
 
 		//========================================================================
@@ -520,6 +600,10 @@ namespace hb::client
 		bool m_dragging_scrubber = false;
 
 		bool m_input_open = false;
+		// '/' was consumed at position zero: Enter resolves the line as a command, never as chat
+		bool m_command_mode = false;
+		// the invoker as typed on the last command we sent: the server's unknown_command reply carries no arguments
+		std::string m_last_command_invoker;
 		// LATCHED, not derived from the text: the invoker never reaches the field. Reset to say on open.
 		hb::shared::net::chat_channel m_channel = hb::shared::net::chat_channel::say;
 		// consecutive discrete backspaces on the empty faction line; any other input resets it
@@ -529,6 +613,7 @@ namespace hb::client
 		bool m_escape_pending = false;
 		double m_cooldown_seconds = 0.0;
 		text_box m_field;
+		std::string m_chip_word; // the label chip_column was measured for; empty forces a re-measure
 		rect m_field_bounds{}; // what m_field was last seated at - set_bounds resets its horizontal scroll
 
 		// The log's LOGICAL size from the grip, persisted to client.json and applied at boot whatever
@@ -548,6 +633,24 @@ namespace hb::client
 		float m_scale = 1.0f;
 		float m_font_scale = 1.0f;
 		double m_scale_settle_seconds = 0.0;
+
+		// --- the command panel (HB-0479): one row per match, or the resolved command and its parameters ---
+		struct command_row
+		{
+			std::string syntax;                    // "/gm [on|off]" or a parameter's "<name>" / "[name]"
+			rich_text::block description;          // from the loc cache, laid out to the panel ONCE
+			std::string invoker;                   // a match row's invoker (Tab completes it); empty on a parameter row
+			int top = 0;                           // from the content top, in px
+			int height = 0;                        // syntax line + description lines + padding
+		};
+		std::vector<command_row> m_command_rows;
+		bool m_command_resolved = false; // rows are the resolved command's header + parameters
+		int m_command_selected = 0;      // the highlighted match (never on a resolved list)
+		int m_command_content_height = 0; // every row stacked, measured with the rows
+		int m_command_scroll = 0;        // px from the content top to the view top
+		std::string m_command_key;       // what the rows were built from; a different key rebuilds them
+		rect m_command_panel{};          // measured in render, hit-tested on the next event
+		bool m_viewer_gm = false;        // HB-0479: set_viewer_gm
 
 		// --- the emoji picker ---
 		bool m_picker_open = false;

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0478",
+  "summary": "Chat command system: roles, command data, manager (infrastructure before any command)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T14:08:08Z",
+  "updated": "2026-10-12T18:58:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0477"
+    ]
+  },
+  "body": "User design, 2026-10-12.\n\n- All commands live on the server. The server caches the command list and the parameter definitions, and sends them to clients.\n- Role-level security:\n  - roles table (world): id, role_level, name_key. player = 0 (the default), admin = 100 (option b: the top level, not -1).\n  - character_roles (player): one role per character.\n  - accounts.is_gm_available: 0/1, default 0. Unless it is 1, the character is treated as a player.\n- chat_commands (world): id, invoker, role_level, description_key, dev_only.\n- chat_command_parameters (world): command_id, position, name_key, value_kind, is_optional, role_level, description_key. A parameter can be gated by role level (for example the optional tint on /createitem).\n- A player can use every command up to their role level. The client receives only the commands and parameters it may use.\n- Strings sent by the server are localization keys, delivered through the cache.\n- Each chat command is its own .cpp file. A lean chat command manager, modelled on the hook/script system, hooks the chat stream:\n  - every line starting with / is consumed, never broadcast;\n  - the reply goes to the caller only, as a success or failure notice code plus arguments;\n  - ordinary chat passes through untouched.\n- An audit log of admin commands.\n- Phase 1 is the infrastructure only: no commands. Commands such as /reload content (HB-0477) and /createitem come after.\n"
+}

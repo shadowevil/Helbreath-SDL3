@@ -201,20 +201,23 @@ namespace hb::server::login
 
 			// Dressed-doll gear: player_items (equipped) gives item ids, world items resolves each to a display_id.
 			const hb::shared::db::row_set equipped = m_player_db.select_rows(
-				"player_items", {"item_id"},
+				"player_items", {"item_id", "worn_slot"},
 				{{"character_id", char_id},
 				 {"location", static_cast<std::int64_t>(hb::shared::game::item_location::equipped)}},
 				static_cast<int>(hb::shared::net::max_worn_items));
 			for (const hb::shared::db::row_set::row_view eq : equipped)
 			{
 				const std::int64_t item_id = eq.int64(equipped.column("item_id"));
+				const std::int64_t worn_slot = eq.int64(equipped.column("worn_slot")); // a ring's finger; 0 = derive
 				const hb::shared::db::row_set defs =
-					m_world_db.select_rows("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1);
+					m_world_db.select_rows("items", {"display_id", "color_id", "equip_position"}, {{"id", item_id}}, 1);
 				for (const hb::shared::db::row_set::row_view def : defs)
 				{
 					hb::shared::net::worn_item piece;
 					piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
-					piece.equip_position = static_cast<std::uint8_t>(def.int64(defs.column("equip_position")));
+					piece.color_id = static_cast<std::uint16_t>(def.int64(defs.column("color_id")));
+					piece.equip_position = static_cast<std::uint8_t>(
+						worn_slot != 0 ? worn_slot : def.int64(defs.column("equip_position")));
 					entry.worn.push_back(piece);
 				}
 			}
@@ -262,6 +265,23 @@ namespace hb::server::login
 		return response;
 	}
 
+	bool account_service::colors_exist(const hb::shared::game::appearance& look)
+	{
+		using usage = hb::shared::game::appearance_usage;
+		const std::array picked = {std::pair{usage::skin, look.skin}, std::pair{usage::hair, look.hair_color},
+		                           std::pair{usage::underwear, look.underwear_color}};
+		for (const auto& [kind, id] : picked)
+		{
+			const std::int64_t found = m_world_db.count(
+				"appearance_colors", {{"usage", static_cast<std::int64_t>(kind)}, {"id", static_cast<std::int64_t>(id)}});
+			if (found != 1)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	hb::shared::net::character_create_result
 	account_service::create_character_verdict(std::int64_t account_id,
 	                                          const hb::shared::net::character_create_request& request)
@@ -279,7 +299,7 @@ namespace hb::server::login
 			                 stat >= hb::shared::net::character_stat_base &&
 			                 stat <= hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
 		}
-		if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) ||
+		if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) || !colors_exist(request.look) ||
 		    !stats_in_range || stat_sum != hb::shared::net::character_stat_creation_sum)
 		{
 			log::info("character create rejected (invalid input): '{}'", request.name);

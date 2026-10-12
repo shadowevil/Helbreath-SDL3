@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -137,10 +138,30 @@ namespace hb::client
 		void draw_text_scaled_shadowed(renderer& target, std::string_view text, float x, float y, float scale,
 		                               const color& text_color, const color& shadow_color);
 
-		// The shadowed draw EMBOLDENED: the whole shadow twice (base, then one output pixel right), then the
-		// text twice the same way, shadows first so no shadow pass lands on a text pass.
-		void draw_text_scaled_emboldened(renderer& target, std::string_view text, float x, float y, float scale,
-		                                 const color& text_color, const color& shadow_color);
+		// A synthetic style for a face that lacks the real one (HB-0481/HB-0484), baked from the OUTLINES so it is
+		// anti-aliased like the regular face: `embolden` widens every glyph by one stroke, `slant` shears the outline
+		// (x shifts by slant per px above mid-ascent). Each style is its own atlas, baked on first use.
+		struct synthetic_style
+		{
+			bool embolden = false;
+			float slant = 0.0f;
+		};
+		// The shadowed draw in a synthetic style, from that style's atlas (baked here on first use).
+		void draw_text_styled(renderer& target, std::string_view text, float x, float y, float scale,
+		                      const color& text_color, const color& shadow_color, synthetic_style style);
+		// A text rule across `width` logical px of a run drawn at (x, y): an underline a stroke under the baseline, or a
+		// strike through the middle of the x-height. One stroke thick at any size, snapped to window pixels like the
+		// glyphs, and shifted with the oblique glyphs by `slant`. A face without a solid texel (icon, emoji) draws
+		// nothing.
+		enum class rule_kind : std::uint8_t
+		{
+			underline,
+			strike,
+		};
+		void draw_rule(renderer& target, rule_kind kind, float x, float y, float width, float scale,
+		               const color& rule_color, float slant);
+		// measure_text in a style: an emboldened glyph advances one stroke further; a slant leans, it never advances.
+		[[nodiscard]] int measure_text_styled(std::string_view text, synthetic_style style) const;
 
 		// Centers one line inside [left, left + width).
 		void draw_text_centered(renderer& target, std::string_view text, int left, int width, int y,
@@ -184,13 +205,20 @@ namespace hb::client
 			return m_line_height;
 		}
 
+		// The logical distance from a line's top to its baseline, where glyphs without descenders end.
+		[[nodiscard]] float get_ascent() const
+		{
+			return m_ascent;
+		}
+
 		// The logical glyph height this font was baked at (the constructor's pixel_height).
 		[[nodiscard]] float get_pixel_height() const
 		{
 			return m_pixel_height;
 		}
 
-		// The atlas's RGBA byte size, 0 before any bake - what font_cache reports a bake cost.
+		// The regular atlas's RGBA byte size, 0 before any bake - what font_cache reports a bake cost. A style atlas
+		// reports its own cost when it is baked.
 		[[nodiscard]] std::size_t atlas_bytes() const
 		{
 			return m_atlas_bytes;
@@ -221,6 +249,14 @@ namespace hb::client
 		static constexpr int glyph_count = 95; // ASCII 32..126
 		static constexpr int ttf_face_index = 0; // the first face in the TTF file
 
+		// One style's baked glyphs (bold, italic, bold italic), drawn instead of the regular set.
+		struct glyph_set
+		{
+			std::unique_ptr<texture> atlas;
+			std::array<glyph, glyph_count> glyphs{};
+			rect solid_source{};
+		};
+
 		// text atlas sizing: good up to a ~40px bake over 95 glyphs, grown proportionally above that
 		static constexpr int base_atlas_width = 512;
 		static constexpr int base_atlas_height = 256;
@@ -234,11 +270,30 @@ namespace hb::client
 		static constexpr int icon_atlas_padding = 1; // stbtt_PackBegin's inter-glyph padding
 		static constexpr int icon_pack_ranges = 1;   // the one explicit-codepoint range
 		static constexpr int emoji_glyph_gutter = 1; // transparent px so a NEAREST sample never picks a neighbour
+		// every glyph atlas samples NEAREST; the UI anti-aliasing (HB-0396) may still ease one drawn off its bake size
+		static constexpr bool atlas_sampled_linear = false;
 
 		// the three-pass drop shadow's reach, in logical pixels
 		static constexpr float shadow_offset_pixels = 1.0f;
-		// an emboldened draw repeats its passes this many OUTPUT pixels to the right
-		static constexpr float embolden_output_pixels = 1.0f;
+		// a solid block baked under the glyphs for rules; its centre texel is sampled, so NEAREST never meets an edge
+		static constexpr int solid_block_side = 3;
+		// a stroke (a rule's thickness, a bold glyph's widening) is this share of the pixel height, in whole px,
+		// never under one
+		static constexpr float stroke_height_share = 1.0f / 16.0f;
+		static constexpr float min_stroke_pixels = 1.0f;
+		// the rendered stroke in whole window px (a rule's thickness)
+		[[nodiscard]] float stroke_window(float font_to_window) const;
+		// the baked stroke in whole atlas px (a bold glyph's widening)
+		[[nodiscard]] int stroke_atlas() const;
+		// the synthetic slant shears about this share of the ascent above the baseline, so the lean splits evenly
+		// between the gaps either side of a slanted word
+		static constexpr float slant_pivot_share = 0.5f;
+		// the style bake: stb's own curve flatness, a transparent gutter between glyphs, the style slots
+		static constexpr float outline_flatness_pixels = 0.35f;
+		static constexpr int style_glyph_gutter = 1;
+		static constexpr std::size_t style_slots = 3; // bold, italic, bold italic
+		// a style bake slower than this reports its cost (a derived bake reports only when costly)
+		static constexpr double costly_style_bake_ms = 33.0;
 
 		// pixel values
 		static constexpr std::uint8_t channel_max = 255;
@@ -263,12 +318,18 @@ namespace hb::client
 
 		// The glyph walk every draw_text* shares: positions in DEVICE pixels off one shared baseline, so a
 		// line snaps crisp. (x, y) is the text top-left in logical units.
+		// `style` draws from a style's atlas instead of the regular one.
 		void draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
-		                    const color& text_color, bool additive);
+		                    const color& text_color, bool additive, const glyph_set* style = nullptr);
 
 		// The original's three shadow passes (Game.cpp::PutString, cBGtype 1), one logical pixel at any scale.
 		void draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
-		                        const color& shadow_color);
+		                        const color& shadow_color, const glyph_set* style = nullptr);
+
+		// The style's atlas, baked on first use; nullptr for the regular style or a face that cannot bake one.
+		[[nodiscard]] const glyph_set* style_set(renderer& target, synthetic_style style);
+		// Bakes a style from the outlines at the regular atlas's density: sheared by `slant`, widened when `bold`.
+		[[nodiscard]] std::unique_ptr<glyph_set> bake_style(renderer& target, bool bold, float slant) const;
 
 		// Bakes (or re-bakes) at pixel_height * device_scale: glyph sources in atlas pixels, metrics logical.
 		void bake_truetype(renderer& target, float pixel_height, float device_scale);
@@ -294,6 +355,8 @@ namespace hb::client
 		std::vector<glyph> m_sparse_glyphs;
 		sparse_face m_sparse_face = sparse_face::icon; // which rasterizer built m_sparse_glyphs
 		float m_ascent = 0.0f;
+		float m_x_height = 0.0f;  // logical height of a lowercase 'x' above the baseline (the strike's middle)
+		rect m_solid_source{};    // a solid texel in the atlas, for rules; empty when there is none
 		int m_line_height = 0;
 		float m_atlas_scale = 1.0f; // atlas pixels per logical pixel (the device scale baked at)
 		// the TTF bytes, kept resident for re-bakes at a new device scale
@@ -301,6 +364,10 @@ namespace hb::client
 		std::string m_ttf_label; // face name for load logs (the archive entry name)
 		float m_pixel_height = 0.0f;
 		std::size_t m_atlas_bytes = 0; // the committed atlas's RGBA byte size - see atlas_bytes()
+		// the style atlases, baked on first use and dropped on a re-bake; the slant each was attempted at (empty =
+		// never tried, so a failed bake is not retried every frame)
+		std::array<std::unique_ptr<glyph_set>, style_slots> m_styles;
+		std::array<std::optional<float>, style_slots> m_style_slants{};
 	};
 
 } // namespace hb::client

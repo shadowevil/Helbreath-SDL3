@@ -1,0 +1,20 @@
+{
+  "id": "HB-0438",
+  "summary": "Summon flash: overexposed light that fades to reveal the pet",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-09T19:25:02Z",
+  "updated": "2026-10-11T02:43:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0434"
+    ]
+  },
+  "body": "Summon flash: when a pet appears (pendant equipped), an overexposed flash of light blooms where the pet will stand; as it fades the pet is there, drawn normally.\n\n- Played on spawn from the equip, seen by everyone who sees the pet.\n- The pet is hidden under the flash's peak and revealed as it fades.\n- Author as an effect (effects.json / effects schema), not hard-coded; read `.claude/design/effects/schema.md` first.\n\n2026-10-10: user confirmed in game (pets, tiers, rings, star sparkles, night flash, swaps, invisibility) - done.\n"
+}

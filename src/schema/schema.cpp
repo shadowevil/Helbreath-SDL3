@@ -156,7 +156,7 @@ namespace hb::shared::schema
 		{
 			return false;
 		}
-		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy))
+		if (!ensure_owned(shared, schema_kind::world, options.assets_dir, options.policy, options.reorder_columns))
 		{
 			return false;
 		}
@@ -165,7 +165,7 @@ namespace hb::shared::schema
 			return true;
 		}
 		return wait_for(shared, schema_kind::player, options.assets_dir, login_server_owner) &&
-		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy);
+		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns);
 	}
 
 	bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options)
@@ -175,7 +175,7 @@ namespace hb::shared::schema
 			return false;
 		}
 		return wait_for(shared, schema_kind::world, options.assets_dir, world_server_owner) &&
-		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy) &&
+		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns) &&
 		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner);
 	}
 

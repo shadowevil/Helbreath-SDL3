@@ -3,8 +3,11 @@
 #include "events.h"
 #include "font.h"
 #include "renderer.h"
+#include "rich_text.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,11 +55,34 @@ namespace hb::client
 			m_font = &text_font;
 		}
 
-		// Opts in to emoji tokens: a ":shortcode:" draws as one glyph and edits as one unit, while the value
-		// stays ASCII so max_length counts sent bytes. nullptr (the default) turns it off; pass it each frame.
+		// Opts in to emoji: a ":shortcode:" draws as one glyph and edits as one unit (rich text, emoji only unless
+		// set_syntax allows more), while the value stays ASCII so max_length counts sent bytes. nullptr (the
+		// default) turns it off; pass it each frame.
 		void set_emoji_face(font* emoji_face)
 		{
 			m_emoji_face = emoji_face;
+		}
+
+		// The markup this box's text carries (HB-0481), set where the box is made. Off (no_syntax, the default):
+		// the text is plain and never stripped or altered. On: the field formats LIVE - a span's markers hide, and
+		// show dimmed (editable) while the caret is in or beside it - and wherever the value is drawn it parses with
+		// this subset.
+		void set_syntax(rich_text::allowed_syntax allowed)
+		{
+			m_syntax = allowed;
+			m_view_value.reset();
+		}
+
+		// A cap on VISIBLE characters (rich_text::visible_length under the box's syntax) on top of max_length's
+		// byte cap; typing stops at whichever comes first. 0 = none.
+		void set_visible_limit(std::size_t limit)
+		{
+			m_max_visible = limit;
+		}
+
+		[[nodiscard]] rich_text::allowed_syntax syntax() const
+		{
+			return m_syntax;
 		}
 
 		[[nodiscard]] bool is_active() const
@@ -103,9 +129,11 @@ namespace hb::client
 		// places the caret from a mouse click and starts a drag selection
 		void begin_mouse_selection(int x);
 
+	public:
+		static constexpr int text_pad_x = 4; // the text origin's inset inside the bounds
+
 	private:
 		static constexpr std::size_t default_max_length = 64;
-		static constexpr int text_pad_x = 4;
 		static constexpr int border_width = 1;
 		static constexpr int selection_inset = 1; // inside the border
 		static constexpr int caret_inset = 2;     // inside the border
@@ -122,16 +150,44 @@ namespace hb::client
 		static constexpr color text_color{230, 230, 230, 255};
 		static constexpr color selection_color{84, 112, 168, 170};
 		static constexpr color caret_color{230, 196, 120, 255};
+		static constexpr color no_shadow{0, 0, 0, 0}; // the boxed look draws its text unshadowed
+		static constexpr std::uint8_t revealed_marker_alpha = 120; // a shown marker is dimmed, so it reads as markup
 
 		[[nodiscard]] static bool is_printable_ascii(char character);
 
 		// Display and measurement.
 		[[nodiscard]] std::string display_string() const;
-		// The width of a prefix of the displayed string - emoji-aware when the token mode is on.
-		[[nodiscard]] int measure_display(std::string_view shown) const;
-		// Opted in AND not masked: a password shows stars, not glyphs.
-		[[nodiscard]] bool emoji_tokens() const;
 		[[nodiscard]] int caret_pixel(std::size_t index) const;
+
+		// Live formatting: on, and not masked (a password shows stars).
+		[[nodiscard]] bool live_format() const;
+		// What the live field draws: the parsed spans, and every visible character's raw range and x extent.
+		struct visible_unit
+		{
+			std::size_t begin = 0; // raw byte range it was typed as (an escape includes its backslash)
+			std::size_t end = 0;
+			int left = 0;
+			int right = 0;
+		};
+		// one drawn piece: styled text, or a revealed marker run (plain, dimmed)
+		struct live_piece
+		{
+			rich_text::span style; // its text is the piece's text
+			int x = 0;
+			bool marker = false;
+		};
+		struct live_view
+		{
+			std::vector<live_piece> pieces;
+			std::vector<visible_unit> units; // revealed marker bytes included: the caret steps over them
+		};
+		// rebuilt only when the value, the caret, the faces or the syntax change
+		[[nodiscard]] const live_view& view() const;
+		[[nodiscard]] rich_text::faces live_faces() const;
+		[[nodiscard]] rich_text::allowed_syntax live_syntax() const;
+		// would `candidate` fit both caps?
+		[[nodiscard]] bool fits(std::string_view candidate) const;
+		void render_live(renderer& target, int text_x, int text_y) const;
 		[[nodiscard]] std::size_t index_from_pixel(int local_x) const;
 
 		// Caret and selection. step_back / step_forward move one EDIT UNIT: a whole adjacent emoji token,
@@ -149,6 +205,8 @@ namespace hb::client
 		void insert_text(std::string_view text);
 		void erase_backward();
 		void erase_forward();
+		void erase_live_backward(); // one visible character; the markers around it stay
+		void erase_live_forward();
 
 		// Key handling.
 		void on_key_down(const event& incoming);
@@ -162,11 +220,18 @@ namespace hb::client
 		font* m_font = nullptr;            // never null after construction; a pointer so set_font can re-seat it
 		font* m_emoji_face = nullptr;      // non-null = emoji token mode (see set_emoji_face)
 		bool m_masked = false;
+		rich_text::allowed_syntax m_syntax = rich_text::no_syntax;
 		bool m_alphanumeric_only = false;
 		bool m_digits_only = false;
 		bool m_chromeless = false;         // no field fill, no border - see set_chromeless
 		color m_ink = text_color;          // the chromeless text colour (ignored in the boxed look)
 		std::size_t m_max_length = default_max_length;
+		std::size_t m_max_visible = 0;
+		mutable std::optional<std::string> m_view_value; // the value m_view was built for (empty = stale)
+		mutable const font* m_view_font = nullptr;
+		mutable const font* m_view_emoji = nullptr;
+		mutable std::size_t m_view_caret = 0;
+		mutable live_view m_view;
 
 		std::string m_value;
 		std::size_t m_caret = 0;

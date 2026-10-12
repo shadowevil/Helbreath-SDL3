@@ -6,17 +6,24 @@
 namespace hb::server
 {
 
+	bool creature_activity::needs_sweep(const active_status& live)
+	{
+		// An indefinite status that never ticks (an aura) has nothing to run: expiry and ticks are the only work.
+		return live.expires_at > indefinite_expiry || live.tick_interval > 0.0;
+	}
+
 	bool creature_activity::is_settled(const npc& subject, double now)
 	{
 		const bool idle = subject.target_id == 0 && subject.state == npc::ai_state::wander;
 		const bool standing = subject.path_index >= subject.path.size() && !subject.moving_streamed &&
 		                      now >= subject.flinch_until;
-		return !subject.dead && idle && standing && subject.statuses.empty() && !subject.regen_pending;
+		return !subject.dead && idle && standing && !std::ranges::any_of(subject.statuses, needs_sweep) &&
+		       !subject.regen_pending;
 	}
 
 	bool creature_activity::may_sleep(const npc& subject, double now, double sleep_grace_seconds)
 	{
-		return subject.awake && !subject.is_summon() && is_settled(subject, now) &&
+		return subject.awake && !subject.is_summon() && !subject.boss_mode && is_settled(subject, now) &&
 		       now >= subject.active_until_seconds && now - subject.last_player_near_seconds >= sleep_grace_seconds;
 	}
 

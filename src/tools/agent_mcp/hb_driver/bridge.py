@@ -21,6 +21,8 @@ import agent_mcp  # noqa: E402  (shares bridge_client with the MCP server)
 
 default_host = agent_mcp.BRIDGE_HOST
 command_timeout_s = agent_mcp.BRIDGE_TIMEOUT_SECONDS
+# path_bench holds the client's frame for every timed run (HB-0398).
+path_bench_timeout_s = agent_mcp.PATH_BENCH_TIMEOUT_SECONDS
 # The client clamps a wait to this; asking for more would be silently shortened.
 wait_max_ms = agent_mcp.WAIT_FOR_MAX_MS
 wait_slack_s = agent_mcp.WAIT_FOR_SLACK_SECONDS
@@ -205,6 +207,18 @@ class session:
 		"""set_audio {master_muted?, master?, music?, effects?, persist?}; no args reads back. Returns
 		{master_muted, master, music, effects, persisted}."""
 		return self.call("set_audio", {key: value for key, value in args.items() if value is not None})
+
+	def path_bench(self, fixture=None, repeats=None):
+		"""path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; `fixture` is an
+		ABSOLUTE path the client also saves the timed map to. Returns {map, cases, rows, mismatches, ...}. A bench
+		holds the client's frame for every run, so it gets a long deadline."""
+		args = {key: value for key, value in (("fixture", fixture), ("repeats", repeats)) if value is not None}
+		return self.call("path_bench", args, timeout_s=path_bench_timeout_s)
+
+	def inject(self, **args):
+		"""inject_message {type, ...} (HB-0395): server messages built by the client's own serializers, dispatched as
+		if the world socket read them. Returns {type, queued}."""
+		return self.call("inject_message", {key: value for key, value in args.items() if value is not None})
 
 	def click(self, x, y, space=None, right=False, shift=False, ctrl=False):
 		args = {"x": int(x), "y": int(y), "right": right, "shift": shift, "ctrl": ctrl}

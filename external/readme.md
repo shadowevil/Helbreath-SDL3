@@ -28,11 +28,11 @@ so keep it honest - it is the difference between a complete notices file and a f
 | nlohmann_json | single header (vendored)  | MIT                      | client   | `nlohmann_json/include/nlohmann/json.hpp` |
 | hba           | prebuilt (our own lib)    | ours; links **zstd** (BSD-3-Clause) | client | `hba/include/hba/*.h`, `hba/lib/x64/<config>/hba.lib + zstd.lib` |
 | schemata      | prebuilt (our own lib)    | ours; links nothing third-party | server | `schemata/include/schemata/**`, `schemata/lib/x64/<config>/sch_core[d].lib + sch_mysql[d].lib` |
-| fonts         | font files (data, inside `general.hba`) | OFL 1.1 (Open Sans, Noto Emoji, Niramit, Gulim), Apache-2.0 (Material Icons), LGPL-2.1+ (Wine Tahoma), public domain (Black Chancery), freeware (AvQest) | client | `fonts/*.ttf` sources + one licence text per face; table in `fonts/readme.md` |
+| fonts         | font files (data, inside `general.hba`) | OFL 1.1 (Noto Emoji, Niramit, Gulim), Apache-2.0 (Material Icons), LGPL-2.1+ (Wine Tahoma), public domain (Black Chancery), freeware (AvQest) | client | `fonts/*.ttf` sources + one licence text per face; table in `fonts/readme.md` |
 | mysql         | prebuilt (Oracle, 8.4.8)  | GPL-2.0 + Universal FOSS Exception; bundles OpenSSL 3 (Apache-2.0) | server | `mysql/include/*.h`, `mysql/lib/x64/libmysql.lib + libmysql.dll + libssl-3-x64.dll + libcrypto-3-x64.dll` |
 
 `schemata` is our own library from a separate repository, vendored prebuilt exactly as `hba` is, and
-pinned to tag `v0.1.0-rc.16`. One thing about it differs from every other row here:
+pinned to tag `v0.1.0-rc.18`. One thing about it differs from every other row here:
 
 - **One backend is vendored, MySQL** (SQLite was discarded in MySQL plan P6, 2026-09-30). Schemata picks
   its backend at LINK time, not with a preprocessor switch. `sch_mariadb` is

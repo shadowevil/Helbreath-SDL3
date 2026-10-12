@@ -53,6 +53,8 @@ bin/client/client.json
 # (HB-0262; user, 2026-10-01: local dev tweaks move to an untracked local override file). The tracked
 # files hold every key at its default; a tuning session or a test tweak lives here and never dirties the tree.
 bin/server/*.local.json
+# bin/server/scripts/ holds each script's settings file and metadata/ its saved state - kept locally (user, 2026-10-07, HB-0395)
+bin/server/scripts/
 
 # hb::log writes <app>.log into the WORKING DIRECTORY, so running a tools exe from the repo root
 # drops its log at root - which the root-hygiene rule forbids (.claude/design/decisions.md). Ignore those

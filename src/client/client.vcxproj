@@ -59,6 +59,7 @@
     <ClCompile Include="packet_journal.cpp" />
     <ClCompile Include="process_memory.cpp" />
     <ClCompile Include="ambient_director.cpp" />
+    <ClCompile Include="appearance_colors.cpp" />
     <ClCompile Include="application.cpp" />
     <ClCompile Include="asset_archives.cpp" />
     <!-- Audio: miniaudio implementation TU (isolated - large and slow to compile). -->
@@ -85,6 +86,7 @@
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_sheet_dialog.cpp" />
+    <ClCompile Include="chat_command_input.cpp" />
     <ClCompile Include="chat_overlay.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
@@ -110,10 +112,11 @@
     <ClCompile Include="graphics_settings.cpp" />
     <ClCompile Include="inventory_panel.cpp" />
     <ClCompile Include="inventory_dialog.cpp" />
+    <ClCompile Include="item_art.cpp" />
     <ClCompile Include="item_catalog.cpp" />
+    <ClCompile Include="tint_recolor.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="emoji_store.cpp" />
-    <ClCompile Include="emoji_text.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
@@ -123,6 +126,7 @@
     <ClCompile Include="bolt_geometry.cpp" />
     <ClCompile Include="static_electricity.cpp" />
     <ClCompile Include="critical_static.cpp" />
+    <ClCompile Include="set_shadow_trail.cpp" />
     <ClCompile Include="tuning_json.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
@@ -131,6 +135,7 @@
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
+    <ClCompile Include="pet.cpp" />
     <ClCompile Include="pivot_reload.cpp" />
     <ClCompile Include="text_box.cpp" />
     <ClCompile Include="helbreath_game.cpp" />
@@ -150,6 +155,7 @@
     <ClCompile Include="in_game_screen_objects.cpp" />
     <ClCompile Include="in_game_screen_occlusion.cpp" />
     <ClCompile Include="in_game_screen_overlays.cpp" />
+    <ClCompile Include="in_game_screen_pets.cpp" />
     <ClCompile Include="in_game_screen_shop.cpp" />
     <ClCompile Include="in_game_screen_spell_book.cpp" />
     <ClCompile Include="in_game_screen_spells.cpp" />
@@ -166,11 +172,15 @@
     <ClCompile Include="ogg_decode.cpp" />
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
+    <ClCompile Include="gm_tag_art.cpp" />
     <ClCompile Include="say_bubbles.cpp" />
+    <ClCompile Include="rich_text.cpp" />
+    <ClCompile Include="status_feed.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
     <ClCompile Include="status_icon_bar.cpp" />
+    <ClCompile Include="puff_trail.cpp" />
     <ClCompile Include="status_overlays.cpp" />
     <ClCompile Include="splash_screen.cpp" />
     <ClCompile Include="sprite.cpp" />
@@ -188,15 +198,19 @@
     <ClCompile Include="stat_allocate_dialog.cpp" />
     <ClCompile Include="settings_screen.cpp" />
     <ClCompile Include="sprite_collection.cpp" />
+    <ClCompile Include="pixel_art_upscaler.cpp" />
     <ClCompile Include="sharp_resampler.cpp" />
     <ClCompile Include="ui_frame_sizes.cpp" />
     <ClCompile Include="tile_atlas.cpp" />
     <ClCompile Include="tile_sheet_cache.cpp" />
     <ClCompile Include="ui_controls.cpp" />
     <ClCompile Include="ui_icons.cpp" />
+    <ClCompile Include="ui_layout.cpp" />
     <ClCompile Include="tile_sheet_set.cpp" />
     <ClCompile Include="tile_variant.cpp" />
     <ClCompile Include="teleport_smoke.cpp" />
+    <ClCompile Include="destination_aim.cpp" />
+    <ClCompile Include="tap_marker.cpp" />
     <ClCompile Include="world_connection.cpp" />
     <ClCompile Include="stb_implementation.cpp">
       <!-- third-party single-header implementations; relaxed warnings here, never via
@@ -233,6 +247,7 @@
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />
     <ClInclude Include="dialogs.h" />
+    <ClInclude Include="chat_command_input.h" />
     <ClInclude Include="chat_overlay.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
@@ -258,13 +273,14 @@
     <ClInclude Include="exit_screen.h" />
     <ClInclude Include="inventory_panel.h" />
     <ClInclude Include="inventory_dialog.h" />
+    <ClInclude Include="item_art.h" />
     <ClInclude Include="item_catalog.h" />
+    <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />
     <ClInclude Include="item_text.h" />
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
     <ClInclude Include="emoji_store.h" />
-    <ClInclude Include="emoji_text.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_display_ids.h" />
@@ -275,6 +291,7 @@
     <ClInclude Include="bolt_geometry.h" />
     <ClInclude Include="static_electricity.h" />
     <ClInclude Include="critical_static.h" />
+    <ClInclude Include="set_shadow_trail.h" />
     <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="spell_text.h" />
@@ -283,6 +300,7 @@
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
+    <ClInclude Include="pet.h" />
     <ClInclude Include="pivot_reload.h" />
     <ClInclude Include="text_box.h" />
     <ClInclude Include="resurrect_offer_dialog.h" />
@@ -295,6 +313,7 @@
     <ClInclude Include="ui_colors.h" />
     <ClInclude Include="ui_controls.h" />
     <ClInclude Include="ui_icons.h" />
+    <ClInclude Include="ui_layout.h" />
     <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />
     <ClInclude Include="doll.h" />
@@ -315,6 +334,7 @@
     <ClInclude Include="light_field.h" />
     <ClInclude Include="light_shaders.h" />
     <ClInclude Include="smoke_shader.h" />
+    <ClInclude Include="aa_shaders.h" />
     <ClInclude Include="light_source.h" />
     <ClInclude Include="loading_screen.h" />
     <ClInclude Include="login_screen.h" />
@@ -328,11 +348,16 @@
     <ClInclude Include="renderer.h" />
     <ClInclude Include="screen.h" />
     <ClInclude Include="screen_manager.h" />
+    <ClInclude Include="gm_tag_art.h" />
     <ClInclude Include="say_bubbles.h" />
+    <ClInclude Include="rich_text.h" />
+    <ClInclude Include="status_feed.h" />
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />
     <ClInclude Include="status_icon_bar.h" />
+    <ClInclude Include="flash_spec.h" />
+    <ClInclude Include="puff_trail.h" />
     <ClInclude Include="status_overlays.h" />
     <ClInclude Include="settings_catalog.h" />
     <ClInclude Include="settings_controls.h" />
@@ -343,6 +368,7 @@
     <ClInclude Include="splash_screen.h" />
     <ClInclude Include="sprite.h" />
     <ClInclude Include="sprite_collection.h" />
+    <ClInclude Include="pixel_art_upscaler.h" />
     <ClInclude Include="sharp_resampler.h" />
     <ClInclude Include="ui_frame_sizes.h" />
     <ClInclude Include="stb_config.h" />
@@ -351,6 +377,8 @@
     <ClInclude Include="tile_sheet_set.h" />
     <ClInclude Include="tile_variant.h" />
     <ClInclude Include="teleport_smoke.h" />
+    <ClInclude Include="destination_aim.h" />
+    <ClInclude Include="tap_marker.h" />
     <ClInclude Include="window.h" />
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />

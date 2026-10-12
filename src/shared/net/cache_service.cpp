@@ -72,7 +72,15 @@ namespace hb::shared::net
 		// resource ids from first_localized_cache_resource on are the per-locale localization slices (protocol.h)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
 		{
-			return static_cast<std::uint16_t>(resource) >= first_localized_cache_resource;
+			// chat_commands (19) is a per-session STRUCTURE resource the world answers itself (HB-0478)
+			return static_cast<std::uint16_t>(resource) >= first_localized_cache_resource &&
+			       resource != cache_resource::chat_commands;
+		}
+
+		// the namespace a loc_* resource takes beside namespace_of's: loc_chat_command serves 'chatcmd' AND 'role'
+		[[nodiscard]] std::string_view second_namespace_of(cache_resource resource)
+		{
+			return resource == cache_resource::loc_chat_command ? std::string_view("role") : std::string_view();
 		}
 
 		// the localization key NAMESPACE a loc_* resource serves (the segment before its keys' first '.'); empty for a
@@ -97,6 +105,8 @@ namespace hb::shared::net
 				return "spell";
 			case cache_resource::loc_status:
 				return "status_effect";
+			case cache_resource::loc_chat_command:
+				return "chatcmd";
 			case cache_resource::archetype_presets:
 			default:
 				return {};
@@ -230,7 +240,9 @@ namespace hb::shared::net
 				row.sell_price = static_cast<std::int32_t>(cell_int(record, columns::sell_price));
 				row.buy_price = static_cast<std::int32_t>(cell_int(record, columns::buy_price));
 				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
-				row.ammo_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_type));
+				row.ammo_sub_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_sub_type));
+				row.color_id = static_cast<std::uint16_t>(cell_int(record, columns::color_id));
+				row.faction_restriction = static_cast<std::uint8_t>(cell_int(record, columns::faction_restriction));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&
@@ -241,6 +253,38 @@ namespace hb::shared::net
 				catalog.items.push_back(std::move(row));
 				return true;
 			});
+			// the item SETS (HB-0465): definitions, then the tall membership rows folded onto them
+			using set_columns = item_set_definition_columns;
+			world.for_each("item_set_definitions", column_list(set_columns::names), {}, [&catalog](const live_row& record)
+			{
+				item_set_cache_row row;
+				row.id = static_cast<std::uint16_t>(cell_int(record, set_columns::id));
+				row.set_name = cell_text(record, set_columns::set_name);
+				row.pieces_required = static_cast<std::uint8_t>(cell_int(record, set_columns::pieces_required));
+				row.physical_damage_bonus_pct =
+					static_cast<std::uint8_t>(cell_int(record, set_columns::physical_damage_bonus_pct));
+				row.magic_damage_bonus_pct = static_cast<std::uint8_t>(cell_int(record, set_columns::magic_damage_bonus_pct));
+				row.bonus_kind = static_cast<std::uint8_t>(cell_int(record, set_columns::bonus_kind));
+				catalog.sets.push_back(std::move(row));
+				return true;
+			});
+			std::sort(catalog.sets.begin(), catalog.sets.end(), by_id{});
+			using member_columns = item_set_member_columns;
+			world.for_each("item_sets", column_list(member_columns::names), {}, [&catalog](const live_row& record)
+			{
+				const auto set_id = static_cast<std::uint16_t>(cell_int(record, member_columns::set_id));
+				const auto found = std::lower_bound(catalog.sets.begin(), catalog.sets.end(), set_id,
+				                                    [](const item_set_cache_row& set, std::uint16_t id) { return set.id < id; });
+				if (found != catalog.sets.end() && found->id == set_id)
+				{
+					found->item_ids.push_back(static_cast<std::uint16_t>(cell_int(record, member_columns::item_id)));
+				}
+				return true;
+			});
+			for (item_set_cache_row& set : catalog.sets)
+			{
+				std::sort(set.item_ids.begin(), set.item_ids.end());
+			}
 			std::sort(catalog.effects.begin(), catalog.effects.end(), by_id{});
 			std::sort(catalog.items.begin(), catalog.items.end(), by_id{});
 			return catalog;
@@ -770,6 +814,41 @@ namespace hb::shared::net
 			return rows;
 		}
 
+		// Every appearance colour (HB-0442), sorted by (usage, id). A row outside the wire's ranges is left out and logged;
+		// the table's CHECKs make that unreachable.
+		[[nodiscard]] std::vector<appearance_color_cache_row> load_appearance_colors(cache_catalog_reader& world)
+		{
+			using columns = appearance_color_columns;
+			constexpr std::int64_t channel_max = 255;
+			std::vector<appearance_color_cache_row> rows;
+			world.for_each("appearance_colors", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t usage = cell_int(record, columns::usage);
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t red = cell_int(record, columns::red);
+				const std::int64_t green = cell_int(record, columns::green);
+				const std::int64_t blue = cell_int(record, columns::blue);
+				const auto channel_ok = [](std::int64_t value) { return value >= 0 && value <= channel_max; };
+				if (usage <= 0 || usage > std::numeric_limits<std::uint8_t>::max() || id <= 0 ||
+				    id > std::numeric_limits<std::uint16_t>::max() || !channel_ok(red) || !channel_ok(green) ||
+				    !channel_ok(blue))
+				{
+					log::warning("cache: appearance colour usage {} id {} is outside the wire's ranges - skipped", usage,
+					             id);
+					return true;
+				}
+				rows.push_back(appearance_color_cache_row{.usage = static_cast<std::uint8_t>(usage),
+				                                          .id = static_cast<std::uint16_t>(id),
+				                                          .red = static_cast<std::uint8_t>(red),
+				                                          .green = static_cast<std::uint8_t>(green),
+				                                          .blue = static_cast<std::uint8_t>(blue)});
+				return true;
+			});
+			std::ranges::sort(rows, [](const appearance_color_cache_row& a, const appearance_color_cache_row& b)
+			                  { return a.usage != b.usage ? a.usage < b.usage : a.id < b.id; });
+			return rows;
+		}
+
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world,
@@ -793,6 +872,8 @@ namespace hb::shared::net
 				return serialize_gameobject_interactions_blob(load_gameobject_interactions(world));
 			case cache_resource::object_footprints:
 				return serialize_object_footprints_blob(load_object_footprints(world));
+			case cache_resource::appearance_colors:
+				return serialize_appearance_colors_blob(load_appearance_colors(world));
 			default:
 				return {};
 			}
@@ -876,6 +957,13 @@ namespace hb::shared::net
 		return bytes;
 	}
 
+	std::span<const std::uint8_t> cache_service::structure_bytes(cache_resource resource) const
+	{
+		const auto found = m_entries.find({resource, std::string()});
+		return found != m_entries.end() ? std::span<const std::uint8_t>(found->second.bytes)
+		                                 : std::span<const std::uint8_t>();
+	}
+
 	cache_sync_response cache_service::handle(const cache_sync_request& request) const
 	{
 		cache_sync_response response;
@@ -939,8 +1027,19 @@ namespace hb::shared::net
 			{
 				const localization_by_namespace& grouped = localization[locale];
 				const auto rows = grouped.find(name_space);
-				built.entries.emplace_back(
-					locale, make_entry(serialize_localization_blob(rows != grouped.end() ? rows->second : no_rows)));
+				const auto second_rows = grouped.find(std::string(second_namespace_of(resource)));
+				if (second_rows == grouped.end())
+				{
+					built.entries.emplace_back(
+						locale, make_entry(serialize_localization_blob(rows != grouped.end() ? rows->second : no_rows)));
+					continue;
+				}
+				// two namespaces in one blob, still sorted by key so the hash is stable
+				std::vector<localization_row> merged = rows != grouped.end() ? rows->second : no_rows;
+				merged.insert(merged.end(), second_rows->second.begin(), second_rows->second.end());
+				std::sort(merged.begin(), merged.end(),
+				          [](const localization_row& a, const localization_row& b) { return a.key < b.key; });
+				built.entries.emplace_back(locale, make_entry(serialize_localization_blob(merged)));
 			}
 			rebuilt.resources.push_back(std::move(built));
 		}
@@ -977,6 +1076,26 @@ namespace hb::shared::net
 		supplied.resource = resource;
 		supplied.entries.emplace_back(std::string(), make_entry(std::move(bytes)));
 		return apply_rebuild(std::move(supplied), std::string());
+	}
+
+	std::optional<cache_update> cache_service::supply_localized(
+		cache_resource resource, std::vector<std::pair<std::string, std::vector<std::uint8_t>>> per_locale,
+		const std::string& push_locale)
+	{
+		if (!is_localized(resource) || std::find(m_owned.begin(), m_owned.end(), resource) != m_owned.end())
+		{
+			log::error("cache: resource {} cannot be supplied per locale - it is a structure resource or read from "
+			           "hb_world by this service",
+			           static_cast<std::uint16_t>(resource));
+			return std::nullopt;
+		}
+		rebuilt_resource supplied;
+		supplied.resource = resource;
+		for (auto& [locale, bytes] : per_locale)
+		{
+			supplied.entries.emplace_back(std::move(locale), make_entry(std::move(bytes)));
+		}
+		return apply_rebuild(std::move(supplied), push_locale);
 	}
 
 	std::optional<cache_update> cache_service::apply_rebuild(rebuilt_resource rebuilt, const std::string& push_locale)

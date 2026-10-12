@@ -76,8 +76,30 @@ namespace hb::client
 
 		// Sharp mode (the UI sheets, HB-0295): keeps the atlas on the CPU and draws every frame pre-resampled to its
 		// exact on-screen pixel size, cached until the size changes; draws fall back to the GPU path otherwise.
+		// `enlarge` picks the non-whole-number enlargement: smooth for painted art, sharp bilinear for pixel art.
 		void enable_sharp(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
-		                  sharp_resampler& resampler);
+		                  sharp_resampler& resampler, enlarge_filter enlarge = enlarge_filter::catmull_rom);
+
+		// HB-0441: keeps the atlas on the CPU without sharp mode, so frames can be recolored (a sharp sprite already
+		// keeps it). `smoothing` is what the sheet's own texture was made with, for the recolored copies.
+		// Drops every recolored copy (a tint palette changed); they re-bake on next use.
+		void drop_recolored();
+
+		void keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
+		                       ui_smoothing smoothing);
+
+		// HB-0441: the frame recolored toward `tint` through `mask_frame` of the mask atlas `masks` (no_mask = every
+		// opaque pixel), as a cached one-frame sprite drawn as frame 0 with the same pivot and logical size; nullptr
+		// when either atlas is not kept on the CPU or the frames do not fit (the caller then draws the plain frame).
+		[[nodiscard]] sprite* recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
+		                                const color& tint);
+		static constexpr int no_mask = -1;
+
+#ifdef DEF_CLAUDE_TESTING
+		// The Debug tab's item-upscaler switch (HB-0396): a new enlarge filter drops every cached size, so the next
+		// draw of each frame resamples it the new way.
+		void set_enlarge_filter(enlarge_filter enlarge);
+#endif
 
 		[[nodiscard]] bool is_empty() const
 		{
@@ -109,7 +131,8 @@ namespace hb::client
 		{
 			std::unique_ptr<texture> pixels;
 			std::size_t bytes = 0;
-			std::uint64_t last_frame = 0; // renderer::frame_serial() when last drawn
+			std::uint64_t first_frame = 0; // renderer::frame_serial() when made
+			std::uint64_t last_frame = 0;  // renderer::frame_serial() when last drawn
 		};
 
 		// cache-key flags: how a frame was resampled besides its size
@@ -118,6 +141,7 @@ namespace hb::client
 		static constexpr std::uint8_t sharp_wrap_y = 4;        // a tile repeating vertically
 		static constexpr std::uint8_t sharp_rotated = 8;       // sampled LINEAR by a rotated blit (the marker)
 		static constexpr std::uint8_t sharp_cover = 16;        // a cover-fit crop of the frame (the backdrops)
+		static constexpr std::uint8_t sharp_paired = 32;       // a UI anti-aliasing pair: plain and xBR side by side
 		static constexpr std::uint8_t sharp_nearest_turn = 0;  // no flag: a rotated blit samples NEAREST (the arrow)
 
 		// The frame's frame-local `region` resampled to `width` x `height` (cached), or nullptr when sharp mode is
@@ -125,6 +149,10 @@ namespace hb::client
 		const texture* sharp_texture(renderer& target, std::size_t frame_index,
 		                             const hb::shared::sprite_sheet::sprite_frame& frame, const rect& region, int width,
 		                             int height, std::uint8_t flags);
+		// The frame's UI anti-aliasing pair at `width` x `height` (HB-0396), or nullptr while it is not baked yet: a
+		// size drawn for pair_settle_frames asks the pair worker for it, and later draws collect it.
+		const texture* paired_texture(renderer& target, std::size_t frame_index,
+		                              const hb::shared::sprite_sheet::sprite_frame& frame, int width, int height);
 		// Draws the frame into the UI-logical rect through the sharp path; false = not available, draw normally.
 		bool draw_sharp(renderer& target, std::size_t frame_index, float x, float y, float width, float height,
 		                const color& tint, pixel_blend blend, std::uint8_t flags = 0, double angle_degrees = 0.0);
@@ -143,6 +171,14 @@ namespace hb::client
 		static constexpr int sharp_key_size_bits = 16; // each cached width / height fits in 16 bits
 		static constexpr int sharp_key_flag_shift = 32;
 		static constexpr int sharp_key_frame_shift = 40;
+		// a pair texture holds the plain bake (left) and the xBR bake (right) at the same size
+		static constexpr int pair_halves = 2;
+		// a size drawn this many frames running is settled: a resize or a scale drag never queues a pair bake for
+		// each size it passes through
+		static constexpr std::uint64_t pair_settle_frames = 30;
+
+		[[nodiscard]] static std::uint64_t sharp_key(std::size_t frame_index, std::uint8_t flags, int width,
+		                                             int height);
 
 		std::string m_name{empty_sprite_name};
 		std::unique_ptr<texture> m_sheet;
@@ -154,8 +190,21 @@ namespace hb::client
 		int m_atlas_width = 0;
 		int m_atlas_height = 0;
 		sharp_resampler* m_resampler = nullptr; // non-owning; the game owns it for the process
+		enlarge_filter m_enlarge = enlarge_filter::catmull_rom;
 		std::unordered_map<std::uint64_t, sharp_entry> m_sharp_cache;
 		std::size_t m_sharp_cache_bytes = 0;
+		std::unordered_map<std::uint64_t, std::uint64_t> m_pair_tickets; // pair cache key -> the resampler's ticket
+
+		// HB-0441 recolors, keyed by (frame, mask, tint rgb); a bad request is cached as nullptr so it is tried once
+		std::unordered_map<std::uint64_t, std::unique_ptr<sprite>> m_recolored;
+		ui_smoothing m_smoothing = ui_smoothing::never;
+		static constexpr int recolor_key_frame_shift = 44;
+		static constexpr int recolor_key_mask_shift = 24;
+		static constexpr std::uint64_t recolor_key_field_mask = (std::uint64_t{1} << 20) - 1; // 20-bit frame ids
+		static constexpr int red_shift = 16;
+		static constexpr int green_shift = 8;
+		// a recolor bake slower than this is reported (a derived bake reports its cost only when costly)
+		static constexpr double recolor_report_ms = 2.0;
 	};
 
 } // namespace hb::client

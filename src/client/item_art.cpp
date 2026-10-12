@@ -1,0 +1,97 @@
+#include "item_art.h"
+
+#include "appearance_colors.h"
+#include "content_cache.h"
+#include "item_catalog.h"
+
+#include <unordered_map>
+
+namespace hb::client::item_art
+{
+#ifdef DEF_CLAUDE_TESTING
+	// A free-function API, so the testing override has no class to live in; the anonymous namespace is its only
+	// encapsulation (as item_catalog's store).
+	namespace
+	{
+		std::unordered_map<int, color>& forced_tints()
+		{
+			static std::unordered_map<int, color> tints;
+			return tints;
+		}
+	} // namespace
+
+	void force_tint(int display_id, std::optional<color> tint)
+	{
+		if (tint.has_value())
+		{
+			forced_tints()[display_id] = *tint;
+		}
+		else
+		{
+			forced_tints().erase(display_id);
+		}
+	}
+#endif
+
+	std::uint16_t color_of_item(const content_cache& content, int item_id)
+	{
+		const hb::shared::net::item_cache_row* def =
+			item_id > 0 ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
+		return def != nullptr ? def->color_id : 0;
+	}
+
+	std::uint16_t color_of_piece(const content_cache& content, int item_id, std::uint16_t wire_color_id)
+	{
+		return wire_color_id != 0 ? wire_color_id : color_of_item(content, item_id);
+	}
+
+	std::optional<color> tint_for(int display_id, std::uint16_t color_id)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		const std::unordered_map<int, color>& tints = forced_tints();
+		if (const auto own = tints.find(display_id); own != tints.end())
+		{
+			return own->second;
+		}
+		if (const auto every = tints.find(any_display); every != tints.end())
+		{
+			return every->second;
+		}
+#else
+		static_cast<void>(display_id);
+#endif
+		if (color_id == 0)
+		{
+			return std::nullopt;
+		}
+		return appearance::color_of(hb::shared::game::appearance_usage::item, color_id);
+	}
+
+	frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite, int display_id,
+	                  int frame, std::uint16_t color_id)
+	{
+		sprite& atlas = atlases[atlas_sprite];
+		const frame_ref plain{&atlas, static_cast<std::size_t>(frame)};
+		const std::optional<color> tint = tint_for(display_id, color_id);
+		if (!tint.has_value() || frame < 0)
+		{
+			return plain;
+		}
+		// HB-0458: the mask is the same frame index of the art sheet's mask sheet, when it has one of the frame's size
+		sprite* masks = atlases.find(item_catalog::tint_mask_sprite_of(atlas_sprite));
+		int mask = sprite::no_mask;
+		if (masks != nullptr && static_cast<std::size_t>(frame) < masks->get_frame_count())
+		{
+			const hb::shared::sprite_sheet::sprite_frame art_frame = atlas.get_frame(static_cast<std::size_t>(frame));
+			const hb::shared::sprite_sheet::sprite_frame mask_frame = masks->get_frame(static_cast<std::size_t>(frame));
+			if (mask_frame.width != 0 && mask_frame.width == art_frame.width && mask_frame.height == art_frame.height)
+			{
+				mask = frame;
+			}
+		}
+		sprite* tinted = atlas.recolored(target, static_cast<std::size_t>(frame),
+		                                 masks != nullptr ? *masks : atlas, mask, *tint);
+		return tinted != nullptr ? frame_ref{tinted, 0} : plain;
+	}
+
+} // namespace hb::client::item_art

@@ -25,6 +25,7 @@
 #include "shared/util/units.h"
 #include "shared/util/version.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -771,13 +772,13 @@ namespace hb::server::login
 	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath Login Server {}", hb::shared::version_string(hb::shared::component::server));
-		log::info("source state: {} ({})", hb::shared::commit_sha(),
-		          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+		log::debug("source state: {} ({})", hb::shared::commit_sha(),
+		           hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 		// The world server must run the same hb_schema build; the inter-server hello compares this.
-		log::info("hb_schema {}", schema_library_hash());
+		log::debug("hb_schema {}", schema_library_hash());
 
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, for the player schema
 		// this server ensures; hb_schema copies the schema before applying anything (schema/schema.h).
@@ -789,6 +790,10 @@ namespace hb::server::login
 				allow_destructive_schema = true;
 			}
 		}
+
+		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
+		const bool reorder_columns =
+			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
 
 		// "--run-seconds <n>": exit after n seconds (agent/test automation)
 		// "--write-default-config <file>": write the commented loginserver.json, with a fresh pepper, and exit.
@@ -841,6 +846,7 @@ namespace hb::server::login
 			log::error("char-select cache cold-start self-test failed - refusing to start");
 			return 1;
 		}
+		hb::shared::util::report_self_test_summary("login self-test");
 #endif
 
 		// loginserver.json, then loginserver.local.json over it (untracked, optional), checked whole against the
@@ -881,6 +887,11 @@ namespace hb::server::login
 		schema_options.assets_dir = assets_dir;
 		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
 		                                                 : hb::shared::schema::destructive_policy::refuse;
+		schema_options.reorder_columns = reorder_columns;
+		if (reorder_columns)
+		{
+			log::info("--reorder-columns: this boot reorders columns of hb_player to the declared order");
+		}
 		if (allow_destructive_schema)
 		{
 			log::warning("--allow-destructive-schema: this boot may apply player schema changes that lose data "
@@ -901,9 +912,11 @@ namespace hb::server::login
 		hb::shared::net::cache_service login_cache;
 		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
 		// screen can show localized map names; the strings live in the same hb_world localization table.
+		// appearance_colors (HB-0442) too: character create draws and picks from the palette before any world.
 		const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
 		                          hb::shared::net::cache_resource::loc_archetype,
-		                          hb::shared::net::cache_resource::loc_map};
+		                          hb::shared::net::cache_resource::loc_map,
+		                          hb::shared::net::cache_resource::appearance_colors};
 		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{

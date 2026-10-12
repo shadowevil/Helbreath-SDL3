@@ -1,0 +1,18 @@
+{
+  "id": "HB-0462",
+  "summary": "sell_price: -1 = not sellable, 0 = sells for nothing",
+  "status": "wont_do",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T22:54:40Z",
+  "updated": "2026-10-11T22:54:51Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11: sell_price -1 = cannot be sold to shops; 0 = valid (shop takes it for 0 gold) so free items stay possible. Matches buy_price -1 = not sold. Existing rows with sell_price 0 move to -1 by world migration.\n"
+}

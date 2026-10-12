@@ -11,6 +11,7 @@ self-test cases. Split out of the one-file `hb_hooks.py` on 2026-09-29 as a pure
 messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output byte-identical.
 
     .claude/hooks/
+      audit_filters.py    offline CLI: the whole-file filter audit (sect. 32), not a hook
       std_guard.py        PreToolUse Write|Edit|MultiEdit|NotebookEdit  -> action write
       shell_guard.py      PreToolUse Bash|PowerShell                    -> actions execute, delete, write
       agent_guard.py      PreToolUse Agent|Task                         -> action dispatch
@@ -26,7 +27,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
                           A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
-                          P2m, P2p, P2o); cpp/ - one module per
+                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -59,6 +60,7 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 29 | P1d, P1k | `rules/write/p1_popup_buttons.py` |
 | 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
 | 31 | G1 | `rules/execute/g1_working_untracked.py` |
+| 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | `rules/write/f1_vs_filters.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -231,14 +233,15 @@ rule's own words.
 - Whether a given one is justified is a judgment call, so this stays log-only: a count to watch, not a
   gate.
 
-## 9. Visual Studio filters (class d)
+## 9. Visual Studio filters (class d; the checkable part is sect. 32)
 
 "The only files that should not be filtered are the entry point file" (project-organization.md sect. 16).
 
 - Nothing in a C++ write shows it. Checker: every `.vcxproj` has a `.vcxproj.filters`, and every
   `ClCompile`/`ClInclude` except `main.cpp` has a `<Filter>` rooted in helbreath, engine, window or
   application.
-- Today: 7 projects, 0 filters files.
+- Today: every project carries a filters file. The family, sub-filter and entry-point layout is sect. 32 (F1f F1p F1s
+  F1r F1u F1e F1d); what stays here as class d is a filter NAME saying what its files do.
 
 ## 10. no large switches - C10r, C10b (class c)
 
@@ -1738,6 +1741,131 @@ User, 2026-10-06: "all of working should be untracked by git". Recorded in `.git
   `git add -A -- . ':!bin/server/worldserver.json'` appears repeatedly; unforced, it is safe now that `working/` is
   ignored, and G1 correctly stays quiet on it. Every other rule's replay line is identical to live. Per call (30,091):
   median 0.001 ms; the 2,813 git calls median 0.20 ms, p95 0.64 ms, max 4.96 ms.
+
+## 32. Visual Studio filters: sub-families, no needless filters, entry points at the root - F1f, F1p, F1s, F1r, F1u, F1e, F1d (class c, log-only)
+
+User, 2026-10-07: "I want that to be a requirement for subfamilies"; "Make sure the filters look good and organized. I
+don't want filters for no reason."; "the main.cpp can live outside of the filter, since that's the entry point. As well as
+the specific application class entry point". Recorded in `coding_standards/project-organization.md` sect. 16 and
+CLAUDE.md. Supersedes sect. 9's "nothing in a C++ write shows it": the filters live in a `.vcxproj.filters`, which is
+text, so a write to it can be judged.
+
+- **Classification.** (c) partly checkable. Checkable: where an item is filed (families, entry points) and the shape of
+  the filter tree (a sub-filter with one unit, an empty filter, two alike). Not checkable: whether a filter's NAME says
+  what its files do, and whether two differently named sub-filters share a purpose (a review question); and a
+  family with no shared word in its names (a folder-less purpose family such as the dialogs when they are not named
+  `*_dialog`) is invisible to a name test. A hook is the wrong tool for the whole invariant, see "Where it belongs" below.
+- **Not built, and why: a check on the `.vcxproj` side** ("a ClCompile/ClInclude added with no `<Filter>` entry in the
+  filters file"). It depends on the order of two writes. In the recorded history the project file is written FIRST in
+  8 of the 9 add-a-file edits (handoff_probe, map_timing, load_probe, loginserver, shared 2026-09-30, shared 2026-10-06,
+  server 2026-10-07 and the hb_schema pair as two Writes; shared 2026-10-04 is the one filters-first), usually 1-3 seconds
+  apart. A per-write check would fire on the first of nearly every correct pair. The same fact is checked whole by
+  `--audit` (below), where order does not matter.
+- **Families** (all counted per top-level filter: `helbreath`, `engine`, `window`, `application`; a unit is a `.cpp`
+  and its `.h`, the same stem): F1f two or more units in one physical folder (the `Include` path's directory; a folder
+  is a purpose by itself); F1p a first word (`world_*`) or first two words (`world_runtime_*`) shared by stems; F1s a
+  last word (`*_service`, `*_dialog`) shared by stems. The bare word counts for a prefix (`sprite` + `sprite_collection`
+  is a family, as the PM's 2-unit bar says).
+  **A prefix or suffix is a purpose only while its members point at one place** (review fix 2026-10-07: the first
+  version flagged `game.h` beside `game_settings` and three `world_runtime*` files beside 30 `world_*` units filed across
+  about fifteen sub-filters, all four false). The word is a family when (a) its already-filed members span at most ONE
+  sub-filter and two stems (three for a suffix, which is weaker evidence) sit flat, or (b) at least one stem sits flat
+  and the single sub-filter holding the filed members is named for the word (`alike_key`: last segment, lower case, a
+  plural `s` dropped, against the word or its last part). Filed members spread over two or more sub-filters mean the word
+  is not a purpose, and nothing is reported (the two-word prefix is tried too, so `world_runtime_*` can still be a family
+  when `world_*` is not). The label says how the members are filed: `prefix world_* (2 flat, 3 filed in 1 sub-filters)`.
+  A flat member of any family is reported; a member in two families is reported once, folder before prefix before
+  suffix. Members already in a sub-filter are not reported. An entry point and an external `$(...)` include are not
+  counted.
+- **Layout rules** (whole-file only: an Edit snippet or a shell command does not show the declarations):
+  F1r - `main`, `app`, `helbreath_game` (the entry points, user 2026-10-07) have no `<Filter>`, every other item has one;
+  F1u - a sub-filter, counting its files and everything below it, holds one unit; F1e - a declared filter holds none
+  (a top-level one included, so a server whose only `application` file is `app` is told to drop `application`);
+  F1d - two sub-filters of one top-level filter with the same last segment after lower-casing and dropping a plural `s`
+  (`dialog` / `dialogs`, or `engine\ui` / `engine\x\ui`); it is reported at the member that changed, so a new
+  `helbreath\dialog` beside an old `helbreath\dialogs` fires, and an untouched pair stays quiet.
+  Limits, by design or known: F1d keys on the LAST segment only (`a\x\ui` and `a\ui` are alike, `a\ui` and `a\ui2` are
+  not); F1u counts units as (directory, stem), so two `a.cpp` from different folders are two units; F1e fires between a
+  declare-first edit and its follow-up that files the first item (a declaration with no file yet), which is the order of two
+  writes again; an item filed in a filter that is never DECLARED is not reported (a possible F1x later: VS shows it
+  oddly); and an `Include="""x"""` (PowerShell's doubled quote) in a command is not read by the shell path.
+- **Judged on what the write changes.** The file after the write is read (a Write: its content; an Edit/MultiEdit: the
+  file on disk with the edits applied; no file on disk or an edit that does not apply: the snippet alone, for the family
+  rules and F1r only). A finding counts when its item's filter was added or changed, or its filter is newly declared or
+  its contents changed; an old violation the write does not touch stays quiet. Waiver: `<!-- family-ok: <why> -->` on
+  the item's line, or on the line above the item or the `<Filter Include>` declaration; XML comments are not parsed
+  as items.
+- **Shell commands** (`evaluate_shell`, F1f/F1p/F1s only): the dominant way a filters file is edited is a Python or
+  PowerShell heredoc (54 of the 67 recorded edits: 13 are Write/Edit calls, 54 are commands). The module reads the
+  `<ClCompile|ClInclude Include="x"> ... <Filter>y</Filter>` blocks a command spells out (quotes escaped with `\` or a
+  backtick, `\r\n` as text, `\\` doubled, a `" + $nl + "` join between tag and filter; a name that is not a plain file
+  name, such as a template hole `scripts\{c}`, is skipped), lays them over the on-disk filters file of the one project
+  the command names (looked up as `src/<name>/<name>.vcxproj.filters` or `src/tools/<name>/...`), and reports the added
+  or re-filed ones that land flat in a family. Invisible by design: a generator that computes its text, `sed`, a
+  command naming two filters files (judged on the blocks alone), and a heredoc that builds the XML from variables.
+- **Where it belongs: a check that reads the files, not a hook on the writer.** `--audit` is that check:
+
+      python -I -S .claude/hooks/audit_filters.py [project root]
+
+  (a thin CLI over `f1_vs_filters.audit()`; it prints with non-ASCII escaped, so a cp1252 console cannot crash it.) It
+  walks `src/**/*.vcxproj.filters`, prints every finding of all seven rules (`F1r` also covers a vcxproj item the
+  filters file does not list), exits 1 when there are any, and exits 2, never 0, when it could not judge: a filters
+  file that is unreadable, over 2 MB or over the 1,000,000-character cap, a project file it could not read, or no
+  filters file at all under `src/`. Exit 0 means every file was read and none had a finding; so a verify script, an MSBuild pre-build `Exec`, or a
+  git pre-commit hook can run it and see the final state whatever wrote it (a script, sed, Visual Studio's own
+  "Add filter", a merge). Recommended order: (1) a git pre-commit hook or the verify scripts running `--audit` (a
+  repository/tooling change, so it needs the user's approval and its own review, like sect. 31's pre-commit sketch);
+  (2) this hook as the early warning at the write, which names the fix. Not wired anywhere by this stage.
+- **Log-only, never in `ENFORCE`.** Recommended: do NOT enforce yet. Enforcing the family rules means every `.cpp`
+  added to the server needs a declared sub-filter with a fresh GUID first, which agents will write by hand or by
+  script, and the heuristics (first word, last word) will meet names they misjudge; the live files are mid-migration
+  (the pre-migration snapshots in `stage_vs/snap` hold 165 findings: F1f 76, F1p 69, F1s 14, F1r 6 - the same count before and after the review fix, so nothing real was lost; the live tree after the migration, committed as 34d579b, audits clean: 0 violations, 0 errors). A week of live traffic after the sub-filter migration lands, a read of the hit log,
+  and the `family-ok` waiver in use for any false positive would be the evidence to decide on.
+- **Scope: project, not global.** The filter names (`helbreath`, `engine`, `window`, `application`), the entry
+  stems (`app`, `helbreath_game`) and the layout belong to this project. The parsing, the family test and the `--audit`
+  are generic (the constants are at the top), so a global hook would be a copy with those changed; this could be a
+  global hook for another C++ project, but the user's rule is stated for this one.
+- **Wiring.** `std_guard.py` (action `write`, Write/Edit/MultiEdit; the module judges only `src/**/*.vcxproj.filters`)
+  and `shell_guard.py` (action `write`, Bash/PowerShell; only commands naming a `.vcxproj.filters` and containing a
+  `<Filter>` block), one line each in their rule tables; no `settings.json` change. `selftest.py` collects it;
+  `replay.py` replays it (`--show F1f` ... `--show F1d`; `--filters-snapshot <dir>` gives the shell cases a directory of
+  `<project>.vcxproj.filters` files to lay the blocks over, default the project root on disk).
+- **Self-test: 172 cases** (87 tool-table, 14 shell-table run under both shells, the rest are the disk path, the
+  entries, the log/deny checks, the audit, hostile input): 3-15 must-fire and 2-10 must-not-fire per id; a `.cpp`+`.h`
+  is one unit; entry points; external includes; an unclosed comment; a waiver; an old violation untouched; sub-filtered;
+  a word spread over two sub-filters, one sub-filter named or not named for the word, the two-word prefix; F1d at the
+  changed member, once per pair; a filter that exists only through its items; non-string `content` and edit strings;
+  the audit's exit 0 / 1 / 2 (no `src/`, no filters file, a file over 2 MB, over the character cap, an unreadable project
+  file, a non-ASCII path); the Edit, MultiEdit and snippet paths; CRLF files; Windows and MSYS paths; `working/`,
+  `build/`, `external/` and non-filters files skipped; malformed events; log row, no deny while log-only, a deny when
+  `F1p` is passed in `enforce`, none of the seven in the real `ENFORCE`; 20,000 items, 50,000 unclosed tags and comments,
+  an over-cap file and an over-cap command each under 1.0 s. Whole collector: 1868 cases (1696 + 172), 0 failures,
+  `std_guard.py`, `shell_guard.py` and `agent_guard.py` alike. Mutation-checked: 19 mutations in the first round (3 left
+  alive, each given a case) and 17 in the review round (`stage_vs/mutate_f1.py`, `mutate_r2.py`; 3 left alive - the
+  "existed" test, the label count and the pair dedupe - each given a case); all are killed.
+- **Measurement.** Transcript replay (`replay.py --pre-move`, 8,431 Write/Edit/MultiEdit and 37,362 shell calls; the
+  shell cases use a snapshot of the filters files as the on-disk file): F1f 9 hit lines in 9 calls (6 Edit, 3 shell), F1p 7 lines in 6 calls (1 Edit
+  call with 2 lines, 5 shell; unchanged by the review fix); F1s, F1r, F1u, F1e, F1d 0. (Later runs show 8 more F1p shell lines dated 2026-10-08:
+  this stage's own end-to-end test commands, excluded.) Hand-checked: all 16 are true under the rule - `util\ascii.h` and
+  `util\units.h` flat in `engine` beside the other `util` files, `game\object_footprint`, `ranged_attack`, `mana_save` and
+  `path_candidates` flat in `helbreath` beside the `game` folder's other 25-30 units, and the `world_runtime_*` adds -
+  though all of them predate the 2026-10-07 rule, so they show the rule's workload, not mistakes made after it. One false
+  positive existed in the first run, a command with a template hole (`scripts\{c}`), and is fixed: a name that is not a
+  plain file name is skipped (the 2 lines are gone, a case holds it). The transcripts hold no write to a filters file
+  that the layout rules (F1r/F1u/F1e/F1d) would flag: those 13 tool calls were small adds, and the 4 whole-file Writes
+  (hb_schema and three tools projects) are clean. Git history (every
+  commit that touched a filters file, judged against its parent with the same `judge()`; an upper bound per change,
+  since a commit aggregates writes; `working/.claude-working/hooks/stage_vs/measure_history.py`): 46 commit/file pairs over 8 filters files: F1f 84 findings in 8 pairs, F1p 67 in 11, F1s 16 in 2,
+  F1r 6 in 3 (`app` and `helbreath_game` filed in a filter), F1e 2 in 2 (`application` declared and empty once
+  `app` is read as an entry point), F1u 0, F1d 0. Hand-checked a random 12 per id: all true under the rule; the borderline
+  ones are `game_settings.h` (prefix `game_*`, 2 units: `game.h` + `game_settings`) and two-unit prefixes
+  (`creature_*`, `spell_*`), which the 2-unit bar makes families by design. The F1u / F1d zeros are a gap in the
+  evidence, not proof: no recorded file had a sub-filter of one unit or two alike, so those three rely on their cases
+  and mutation checks. The pre-migration snapshots (every finding, no old text; the review fix changes none of these): client F1p 24,
+  F1s 4, F1r 2; loginserver F1r 2; server F1p 45, F1s 10, F1r 2; shared F1f 76; the tools projects and hb_schema clean.
+  History now covers 9 filters files and 51 commit/file pairs (the migration commit and `path_bench` joined); counts per id are
+  unchanged except that the migrated HEAD itself is clean.
+  Per call, one 29 KB client file judges in about 3 ms; a hook call adds one interpreter start, as every module does.
 
 ## install, 2026-09-28
 

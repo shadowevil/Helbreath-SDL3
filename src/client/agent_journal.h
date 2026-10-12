@@ -55,7 +55,7 @@ namespace hb::client
 		                  // impact_folded (a cast's impact sound landing with an identical one, sounded once),
 		                  // music_start / music_stop (the track id and a reason)
 		visual_damage,    // damage_number, evade_word
-		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat
+		visual_effect,    // effect_start, spell_start, spell_shot, cast_beat, tap_ring (a walk click's ground ring)
 		render_bubble,    // bubble_changed: the see-through bubble around the local player (HB-0342)
 		perf_frame,       // frame_spike: a frame past the 60 Hz budget with its section breakdown (HB-0349); turning it
 		                  // off and on again opens a new frame-time measurement window

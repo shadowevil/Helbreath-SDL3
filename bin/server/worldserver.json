@@ -175,8 +175,6 @@
     "spells": {
       // Summons one caster may keep alive; 0 turns summoning off. Range: 0 to 100. [live]
       "summon_max_per_caster": 3,
-      // How long a summon lasts when its spell authors no duration. Unit: ms. Range: 1 to 86400000. [applies to new only: summons conjured after the change]
-      "summon_default_lifetime_ms": 60000,
       // How far from the summoner a free tile is looked for. Unit: tiles. Range: 1 to 30. [live]
       "summon_placement_radius_tiles": 3,
       // How close a summon heels to its summoner. Unit: tiles. Range: 0 to 30. [live]
@@ -301,7 +299,7 @@
     // How long a freshly spawned creature moves about with no player in range before it freezes. Unit: seconds. Range: 0 to 3600. [applies to new only: creatures spawned after the change]
     "spawn_active_seconds": 60.0,
     // How long after boot every map respawns its creatures, a player on it or not; after it only a map with a player respawns. Unit: seconds. Range: 0 to 3600. [needs a restart]
-    "boot_spawn_window_seconds": 60.0,
+    "boot_spawn_window_seconds": 180.0,
     // Multiplies every creature's rolled damage at the swing; 1.0 = as authored, 2.0 = double. Range: 0 to 1000. [live]
     "damage_factor": 1.0,
     // Multiplies a creature's rolled max HP; 1.0 = as authored. Range: 0.01 to 1000. [applies to new only: creatures spawned after the change]
@@ -309,7 +307,15 @@
     // How fast spawns refill; 1.0 = as authored, 2.0 = twice as fast (half the delay). Range: 0.01 to 1000. [applies to new only: respawn countdowns started after the change]
     "respawn_rate_factor": 1.0,
     // Whether a wounded creature regenerates HP by its template's regen_time, regen_percent and regen_tick. [live]
-    "regen_enabled": true
+    "regen_enabled": true,
+    // The shortest mana regen interval a creature rolls, once, as it spawns; at most mana_regen_max_seconds. Unit: seconds. Range: above 0, up to 3600. [applies to new only: creatures spawned after the change]
+    "mana_regen_min_seconds": 5.0,
+    // The longest mana regen interval a creature rolls, once, as it spawns. Unit: seconds. Range: above 0, up to 3600. [applies to new only: creatures spawned after the change]
+    "mana_regen_max_seconds": 10.0,
+    // The least share of its max MP one creature mana regen restores; at most mana_regen_max_percent. 0 and 0 = no creature mana regen. Unit: percent. Range: 0 to 100. [live]
+    "mana_regen_min_percent": 1,
+    // The most share of its max MP one creature mana regen restores, capped at the maximum. Unit: percent. Range: 0 to 100. [live]
+    "mana_regen_max_percent": 5
   },
   // Player rules that are not combat.
   "players": {
@@ -322,6 +328,11 @@
     "rate_period_seconds": 2.0,
     // Chat lines a player may send at once before the rate limit bites. Range: 1 to 1000. [live]
     "rate_burst": 3
+  },
+  // The script framework; each script's own tunables live in scripts/<script>.json.
+  "scripts": {
+    // How often every script's state is written to scripts/metadata; a clean shutdown writes it too. Unit: seconds. Range: 5 to 3600. [live]
+    "state_save_seconds": 60.0
   },
   // Shop prices the item rows do not carry; the client is sent the same numbers.
   "shop": {

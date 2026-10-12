@@ -1,0 +1,25 @@
+{
+  "id": "HB-0401",
+  "summary": "First entity script: guards always crit, Lightning past 4 tiles",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [
+    "feature",
+    "server",
+    "client",
+    "game"
+  ],
+  "author": "pm",
+  "created": "2026-10-07T21:26:51Z",
+  "updated": "2026-10-07T23:42:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0395"
+    ]
+  },
+  "body": "User request (2026-10-07), the first real entity script after phase 1 is thoroughly tested: \"The guards, they need to always critical strike (no sound other than their normal attack sound). And they cast the Lightning spell for longer than their range of critical attacks. Which is 4 tiles.\"\n\nReading: guards (guard_aresden 56, guard_elvine 57, guard_neutral 58; towers excluded) land every melee/reach attack as a critical strike, with only their normal attack sound (no critical sound); their critical-strike reach is 4 tiles; a target beyond 4 tiles (within their sight) gets the Lightning spell (spells.id 18 'lightning', circle 4, mana 44, range 13) cast at it from the guard's own mana. Entity scripts are one creature type each, so this is three thin entity scripts over one shared guard base (PM call while the user is away; no duplicated code).\n\n**Done when:** in game, guards always critical within 4 tiles with the normal attack sound only, cast Lightning beyond 4 tiles while they have mana, the self-tests prove both, and the user confirms.\n\nSource: user request in the PM session, 2026-10-07.\n\nUser 2026-10-07 addition: guards are aggressive toward enemies, players and NPCs alike - a behavior script (aggression, linked to the three guard types) plus the entity scripts (always crit within 4 tiles, Lightning beyond).\n\nUser 2026-10-07: same-faction players -> guards are defensive (attack only when attacked by that player); neutral guards ('Guard') attack only NPCs; town guards must be the town's faction, with three entries 'Elvine Guard', 'Aresden Guard', 'Guard' (neutral) - data audit by server, migration by sql to follow.\n\nUser 2026-10-07: 'Behavior script should be generic for it's cause. EntityScript can be specific.' Framework gap found and approved for fixing first: creature_choose_action gains critical + reach_tiles, creature_damage_outgoing gains critical. PM calls pending user confirmation: guard critical keeps the silent critical-static crackle; Lightning cast_pause_ms default 3000; criminal players stay enemies per shared faction rules; neutral guards never initiate on players (do they defend when hit?).\n\n**User rulings 2026-10-07 (after the in-game test):**\n- \"The lightning should be the attack (using the same animation) for farther than 4 tiles away up to 6 tiles. For tiles 4 and under, the basic attack with the critical strike effect and bonus is the default.\" -> melee crit <= 4, Lightning 5..6 (setting cast_max_tiles 6), close in past 6; a creature's cast plays its attack action.\n- \"There is a guard swing attack I think - It might be a standard melee attack. So might not be a guard specific sound.\" -> bind 1999's guard attack sound (likely the standard melee swing).\n- \"The spell should be set to spare the casters faction if the target is not of the same faction and did not attack first. Otherwise it should be free game in aggro range\" -> PM reading: per victim, a same-faction victim is spared unless it struck the caster first; an aggressor is free game (target and splash) within aggro range; innocent same-faction bystanders stay spared.\n\n**User rulings 2026-10-07 (cont.):**\n- \"Neutral guards are only in the beginning zone, so no. They should also not be attackable by players.\" -> neutral guard never answers players, and players cannot harm it by any means (refused at the permission verdict, not by invulnerable data).\n- \"Travelers cannot be criminals. To be a criminal you must be part of a faction.\" -> server must never make a traveler criminal; the traveler-before-criminal order in relationship.cpp stays.\n\n**User 2026-10-07 18:3x:** \"It looks like it works for NPC's\" (guards vs creatures on the 18:28 build). Player-side checks (enemy/same-faction, neutral guard player-proof) still to confirm.\n\n**Done 2026-10-07:** user: \"All aspects work of the guard script\" (18:28 build: critical within 4 with swing sound and animation, Lightning swing at 5-6, close-in past 6, same-faction retaliation, neutral guard player-proof, readouts). Self-tests critical_reach / guard_scripts / faction_enforcer / peace_rules pass; boot verify passes. Follow-on in the same change set, built and self-tested, awaiting a client deploy: summon_flags/summoner_id on entity_appeared and readouts for the player's summons.\n"
+}

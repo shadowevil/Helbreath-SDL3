@@ -1,0 +1,18 @@
+{
+  "id": "HB-0459",
+  "summary": "UI kit: section headers, selectable list rows, two-pane layout, lock glyph",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T20:50:50Z",
+  "updated": "2026-10-11T22:49:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11, for the skill/mastery dialog: adopt into the UI kit (1) the Settings section header style, (2) selectable list rows with hover + selected highlight (shared widget replacing spell book / shop copies), (3) a two-pane layout helper, (4) a lock glyph from the icon font. Progress bars wait on a design pick.\n"
+}

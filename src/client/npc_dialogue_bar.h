@@ -1,6 +1,7 @@
 #pragma once
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
+#include "rich_text.h"
 #include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
 #include "ui_colors.h" // role_color, frame_bronze, frame_dark
@@ -89,12 +90,15 @@ namespace hb::client
 			int name_y = 0;
 			int msg_y = 0;
 			int msg_w = 0;
-			std::vector<std::string> lines; // the full message, pre-wrapped to msg_w
+			rich_text::block body; // the full message as rich text (authored: all_syntax), laid out once to msg_w
 			std::vector<bar_button> buttons;
 		};
 
 		// re-resolves every displayed string and the buttons, on a state change or a live cache push
 		void refresh_content();
+		// the cache stamp of what the bar reads (the NPC, its dialogue and their text): a push of anything else
+		// leaves the bar alone
+		[[nodiscard]] std::uint64_t content_revision() const;
 		[[nodiscard]] std::vector<bar_button> resolve_button_specs() const; // the offerings or choices, then Leave
 		// true when the current node is the entry node of one of this NPC's talk offerings
 		[[nodiscard]] bool at_talk_root() const;
@@ -107,6 +111,8 @@ namespace hb::client
 		void return_to_menu(); // the talk root's Back: the offering menu again, same rolled greeting
 		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
 		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);
+		// the dialogue body's faces: regular, synthetic bold / italic, the emoji atlas
+		[[nodiscard]] rich_text::faces body_faces() const;
 		bool handle_release(const event& incoming);
 		void activate(const bar_button& button); // fire the clicked button's action
 		// the index of the bottom-row button under (x,y), or -1 - shared by hover / press / release hit-testing
@@ -209,7 +215,7 @@ namespace hb::client
 		int m_layout_width = 0;
 		int m_layout_anchor = 0;
 
-		// the content-cache generation the strings were resolved against; update() re-resolves when it advances
+		// the content_revision the strings were resolved against; update() re-resolves when it advances
 		std::uint64_t m_last_content_generation = 0;
 	};
 

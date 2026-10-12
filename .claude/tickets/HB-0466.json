@@ -1,0 +1,18 @@
+{
+  "id": "HB-0466",
+  "summary": "New item codes from Item Forge (slots, types, sub-types, fish, cure_poison)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T03:52:08Z",
+  "updated": "2026-10-12T18:57:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11, from Item Forge authoring. New/renamed item codes (append-only, values stable):\n- equip_position: 3 arms -> under_armor (hauberks, shirts; label only); 5 leggings -> feet (label only); 14 finger (a ring fits either finger slot 10 or 11); 15 full_body (body suit: equipping it unequips every armor/clothing piece, keeps neck, rings, weapons, shield).\n- item_type: 8 tool, 9 accessory.\n- item_sub_type: 13 short_sword, 14 long_sword, 15 one_handed_axe, 16 pickaxe, 17 hammer, 18 helmet, 19 chestplate, 20 robe, 21 hauberk, 22 shoes, 23 necklace, 24 ring, 25 fishing_pole, 26 body_suit, 27 fish.\n- material_type: 8 fish.\n- item_effect kind: 9 cure_poison (on_item_use: removes the poison status).\n- appearance_colors usage 6 (item): new id 4 = cure-poison green (42,129,50) (#2a8132).\n"
+}

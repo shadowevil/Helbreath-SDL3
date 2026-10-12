@@ -1,10 +1,13 @@
 #include "shared/net/connection.h"
 
+#include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 
 namespace hb::shared::net
 {
@@ -15,6 +18,53 @@ namespace hb::shared::net
 	}
 
 	void connection::queue_message(const message& outgoing)
+	{
+		close_batch();
+		frame(outgoing);
+	}
+
+	void connection::queue_overtaking(const message& outgoing)
+	{
+		frame(outgoing);
+	}
+
+	void connection::append_batch_entry(std::uint16_t batch_id, std::span<const std::uint8_t> entry,
+	                                    std::size_t max_entries)
+	{
+		const std::size_t cap = std::clamp<std::size_t>(max_entries, 1, max_batch_entries);
+		if (m_batch_count != 0 && (m_batch_id != batch_id || m_batch_count >= cap))
+		{
+			close_batch();
+		}
+		m_batch_id = batch_id;
+		++m_batch_count;
+		m_batch_entries.insert(m_batch_entries.end(), entry.begin(), entry.end());
+#ifdef DEF_CLAUDE_TESTING
+		if (m_tally != nullptr)
+		{
+			++m_tally->batch_entries;
+		}
+#endif
+	}
+
+	void connection::close_batch()
+	{
+		if (m_batch_count == 0)
+		{
+			return;
+		}
+		message batch;
+		batch.payload.reserve(message_id_size + sizeof(std::uint8_t) + m_batch_entries.size());
+		batch.payload.push_back(static_cast<std::uint8_t>(m_batch_id & 0xff));
+		batch.payload.push_back(static_cast<std::uint8_t>(m_batch_id >> units::bits_per_byte));
+		batch.payload.push_back(static_cast<std::uint8_t>(m_batch_count));
+		batch.payload.insert(batch.payload.end(), m_batch_entries.begin(), m_batch_entries.end());
+		m_batch_count = 0;
+		m_batch_entries.clear();
+		frame(batch);
+	}
+
+	void connection::frame(const message& outgoing)
 	{
 		if (outgoing.payload.size() > max_payload_size)
 		{
@@ -29,10 +79,66 @@ namespace hb::shared::net
 		m_outbound.push_back(protocol_version);
 		m_outbound.push_back(frame_flags_none);
 		m_outbound.insert(m_outbound.end(), outgoing.payload.begin(), outgoing.payload.end());
+#ifdef DEF_CLAUDE_TESTING
+		tally_outbound(outgoing);
+#endif
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void connection::tally_outbound(const message& outgoing)
+	{
+		// the entity messages whose payload leads, after the id, with the subject's (or attacker's) object id
+		constexpr std::array subject_led_ids = {message_id::entity_moved, message_id::entity_stopped,
+		                                        message_id::entity_vanished, message_id::entity_facing_changed,
+		                                        message_id::entity_hp, message_id::entity_status_changed,
+		                                        message_id::attack_event, message_id::ranged_impact};
+		constexpr std::size_t subject_id_size = sizeof(std::uint32_t);
+
+		const std::optional<message_id> id = peek_message_id(outgoing);
+		if (m_tally == nullptr || !id.has_value())
+		{
+			return;
+		}
+		const auto raw = static_cast<std::uint16_t>(*id);
+		std::uint16_t key = raw < traffic_key_non_player_bit ? raw : traffic_key_overflow;
+		const bool subject_led = std::find(subject_led_ids.begin(), subject_led_ids.end(), *id) != subject_led_ids.end();
+		if (subject_led && outgoing.payload.size() >= message_id_size + subject_id_size)
+		{
+			std::uint32_t subject = 0;
+			for (std::size_t i = 0; i < subject_id_size; ++i)
+			{
+				subject |= static_cast<std::uint32_t>(outgoing.payload[message_id_size + i]) << (i * units::bits_per_byte);
+			}
+			if (subject >= player_object_id_ceiling)
+			{
+				key |= traffic_key_non_player_bit;
+			}
+		}
+		traffic_line& line = m_tally->by_key[key];
+		++line.messages;
+		line.bytes += outgoing.payload.size() + frame_header_size;
+
+		constexpr std::array motion_ids = {message_id::entity_moved, message_id::entity_stopped,
+		                                   message_id::entity_facing_changed, message_id::entity_motion_bundle};
+		constexpr std::array overtaking_ids = {message_id::move_confirm, message_id::move_reject,
+		                                       message_id::server_time_response};
+		if (std::find(overtaking_ids.begin(), overtaking_ids.end(), *id) != overtaking_ids.end())
+		{
+			return;
+		}
+		const bool motion = std::find(motion_ids.begin(), motion_ids.end(), *id) != motion_ids.end();
+		if (motion && !m_tally->last_was_motion)
+		{
+			++m_tally->motion_runs;
+		}
+		m_tally->last_was_motion = motion;
+	}
+#endif
 
 	bool connection::flush()
 	{
+		// a batch never waits past the send it could ride: motion leaves in the pass it was produced in
+		close_batch();
 		if (!m_socket.is_open())
 		{
 			return false;
@@ -51,6 +157,13 @@ namespace hb::shared::net
 		switch (sent.result)
 		{
 		case socket_result::ok:
+#ifdef DEF_CLAUDE_TESTING
+			if (sent.bytes > 0 && m_tally != nullptr)
+			{
+				++m_tally->sends;
+				m_tally->sent_bytes += sent.bytes;
+			}
+#endif
 			m_outbound.erase(m_outbound.begin(),
 			                 m_outbound.begin() + static_cast<std::ptrdiff_t>(sent.bytes));
 			return true;
@@ -158,6 +271,8 @@ namespace hb::shared::net
 		m_socket.close();
 		m_outbound.clear();
 		m_inbound.clear();
+		m_batch_count = 0;
+		m_batch_entries.clear();
 	}
 
 } // namespace hb::shared::net

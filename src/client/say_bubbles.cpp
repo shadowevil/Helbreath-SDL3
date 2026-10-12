@@ -1,7 +1,6 @@
 #include "say_bubbles.h"
 
 #include "content_box.h"        // fill_rounded_rect / stroke_rounded_rect_open_bottom - the kit's chrome
-#include "emoji_text.h"
 #include "font.h"
 #include "font_cache.h"        // font_face - the face a world-scaled atlas is resolved from
 #include "graphics_settings.h" // min_world_text_scale - the world-text rule's own floor
@@ -127,7 +126,7 @@ namespace hb::client
 	{
 		// rasterized at the size it lands on rather than minified; five zoom steps mint at most five sizes a face
 		const font& measured = face_for(cast);
-		return m_context.fonts.at(cast ? font_face::combat : font_face::body, measured.get_pixel_height(),
+		return m_context.fonts.at(cast ? font_face::combat : font_face::general, measured.get_pixel_height(),
 		                          glyph_scale);
 	}
 
@@ -136,17 +135,32 @@ namespace hb::client
 		font& face = face_for(cast);
 		// the bubbles draw outside every scale scope, so the pinned emoji binding is the right atlas
 		font& emoji_face = m_context.font_emoji;
-		// emoji-aware, so a ":shortcode:" wraps and centres on the glyph it draws as
-		std::vector<std::string> wrapped =
-			emoji_text::wrap_hanging(face, emoji_face, text, say_bubble_max_width, say_bubble_max_width);
+		// HB-0481: speech is a player's typed text (bold, italic, emoji); a cast names a server spell, so it is
+		// never parsed and every run of it is bold
+		std::vector<rich_text::span> spans =
+			rich_text::parse(text, {}, cast ? rich_text::no_syntax : rich_text::typed_syntax);
+		if (cast)
+		{
+			for (rich_text::span& part : spans)
+			{
+				part.face = rich_text::weight::bold;
+			}
+		}
+		// laid out ONCE here, so drawing a row is a subtraction rather than a measure per frame
+		rich_text::block laid =
+			rich_text::layout(spans, rich_text::faces{face, nullptr, nullptr, &emoji_face}, say_bubble_max_width);
 
 		std::vector<say_row> rows;
-		rows.reserve(wrapped.size());
-		for (std::string& line : wrapped)
+		rows.reserve(laid.rows.size());
+		for (rich_text::row& line : laid.rows)
 		{
-			// widths are taken ONCE here, so drawing a row is a subtraction rather than a measure per frame
-			const int width = emoji_text::measure(face, emoji_face, line);
-			rows.push_back(say_row{std::move(line), width});
+			std::string plain;
+			for (const rich_text::run& part : line.runs)
+			{
+				plain += part.text;
+			}
+			const int width = line.width;
+			rows.push_back(say_row{std::move(plain), std::move(line), width});
 		}
 		return rows;
 	}
@@ -353,6 +367,15 @@ namespace hb::client
 			{
 				continue; // the viewer does not know this entity: draw nothing (the line still ages)
 			}
+			// The block lays out on whole UI pixels (plate and text as one piece), then the whole piece shifts by
+			// the anchor's remainder on the window-pixel grid: the sprite glides between UI pixels, so a whole-pixel
+			// bubble hopped a UI pixel on frames its sprite barely moved, on each axis apart (HB-0452).
+			const float to_window = std::max(target.logical_scale(), min_window_pixels_per_ui_pixel);
+			const float window_x = std::round(center_x * to_window) / to_window;
+			const float window_y = std::round(foot_y * to_window) / to_window;
+			center_x = std::round(window_x);
+			foot_y = std::round(window_y);
+			const translation_scope shift(target, window_x - center_x, window_y - foot_y);
 			// one home over the head, a world distance; a lone block takes it
 			const float home_row_top = foot_y - static_cast<float>(say_bubble_foot_offset) * world_scale;
 			// with both up, the cast line keeps the home and the bubble rises above it by the measured depths
@@ -414,13 +437,11 @@ namespace hb::client
 		for (int index = 0; index < row_count; ++index)
 		{
 			const say_row& row = rows[static_cast<std::size_t>(index)];
-			// the original's three-offset shadow, kept on the plate too; an emoji glyph takes neither (emoji_text.h)
-			emoji_text::draw_shadowed_scaled(target, face, emoji_face, row.text,
-			                                 center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
-			                                 top + static_cast<float>(index) * row_pitch, glyph_scale,
-			                                 text_color, ui_colors::text_shadow,
-			                                 cast ? emoji_text::text_weight::emboldened
-			                                      : emoji_text::text_weight::normal);
+			// the original's three-offset shadow, kept on the plate too; an emoji glyph takes neither (rich_text.h)
+			rich_text::draw_runs(target, row.runs, rich_text::faces{face, nullptr, nullptr, &emoji_face, glyph_scale},
+			                     center_x - static_cast<float>(row.width) * glyph_scale / 2.0f,
+			                     top + static_cast<float>(index) * row_pitch, text_color, ui_colors::text_shadow,
+			                     full_alpha, glyph_scale);
 		}
 	}
 

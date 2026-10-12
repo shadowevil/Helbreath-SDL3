@@ -45,6 +45,7 @@ namespace hb::server
 			parsed.cur_hp = stored.nullable_integer("cur_hp");
 			parsed.cur_mp = stored.nullable_integer("cur_mp");
 			parsed.cur_sp = stored.nullable_integer("cur_sp");
+			parsed.critical_strikes = stored.integer("critical_strikes");
 			parsed.experience = stored.integer("experience");
 			return parsed;
 		}
@@ -56,6 +57,7 @@ namespace hb::server
 			parsed.item_id = stored.integer("item_id");
 			parsed.quantity = stored.integer("quantity");
 			parsed.location = stored.integer("location");
+			parsed.worn_slot = stored.integer("worn_slot");
 			parsed.pos_x = stored.integer("pos_x");
 			parsed.pos_y = stored.integer("pos_y");
 			parsed.pos_z = stored.integer("pos_z");
@@ -88,7 +90,8 @@ namespace hb::server
 				schema_kind::player, std::string(characters_table),
 				{"account_id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength",
 				 "vitality", "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level",
-				 "hunger", "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "experience"},
+				 "hunger", "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
+				 "experience"},
 				{{"id", character_id}});
 			if (!character.has_value())
 			{
@@ -122,7 +125,7 @@ namespace hb::server
 			}
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
-			                                 {"guid", "item_id", "quantity", "location", "pos_x", "pos_y", "pos_z",
+			                                 {"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
 			                                  "current_durability", "usage_count"},
 			                                 by_character);
 			if (!items.has_value())
@@ -158,6 +161,28 @@ namespace hb::server
 			for (const row_set::row_view stored : *buyback)
 			{
 				loaded.buyback.push_back(parse_buyback(strict_row(*buyback, stored)));
+			}
+
+			// HB-0478: the role, read last so it never gates the character's own reads. No row = player.
+			const auto account = source.select(schema_kind::player, std::string(accounts_table), {"is_gm_available"},
+			                                   {{"id", account_id}});
+			if (!account.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!account->empty())
+			{
+				loaded.gm_available = strict_row(*account, (*account)[0]).integer("is_gm_available") != 0;
+			}
+			const auto role = source.select(schema_kind::player, std::string(character_roles_table), {"role_level"},
+			                                by_character);
+			if (!role.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			if (!role->empty())
+			{
+				loaded.role_level = strict_row(*role, (*role)[0]).integer("role_level");
 			}
 			return stored_character_status::loaded;
 		}

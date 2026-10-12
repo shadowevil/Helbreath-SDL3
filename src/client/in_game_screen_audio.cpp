@@ -76,9 +76,8 @@ namespace hb::client
 		}
 		for (const panel_item& piece : *worn)
 		{
-			const bool is_weapon_slot =
-				piece.equip_position == static_cast<int>(game::equip_position::right_hand) ||
-				piece.equip_position == static_cast<int>(game::equip_position::two_hand);
+			const auto slot = static_cast<game::equip_position>(piece.equip_position);
+			const bool is_weapon_slot = slot == game::equip_position::right_hand || game::occupies_both_hands(slot);
 			if (!is_weapon_slot)
 			{
 				continue;
@@ -93,31 +92,38 @@ namespace hb::client
 		return sound_bindings::weapon_class::none; // unarmed: no swing, only the hand-attack impact
 	}
 
+	void in_game_screen::play_swing_sound(const hb::shared::net::attack_event& event, const game::entity* attacker,
+	                                      const remote_entity* attacker_remote)
+	{
+		// A creature attacking plays its voice, a player its weapon swing, whether or not it lands.
+		if (attacker == nullptr)
+		{
+			return;
+		}
+		if (attacker_remote != nullptr && attacker_remote->is_creature)
+		{
+			play_creature_sound(*attacker_remote, sound_bindings::creature_sound::attack);
+		}
+		else if (event.stance != stance_peace)
+		{
+			// Peace stance has no swing to hear; gated on the event's stance, not on `hit`.
+			play_sound_at(*attacker, sound_bindings::weapon_swing(weapon_class_of(event.attacker_id)));
+			// a critical adds the attacker's exertion voice OVER the swing (the original layered it
+			// the same way) rather than replacing it
+			if (event.attack_type == attack_type_critical)
+			{
+				play_sound_at(*attacker, sound_bindings::character(
+					sound_bindings::character_sound::critical, attacker->look().sex));
+			}
+		}
+	}
+
 	void in_game_screen::play_attack_sounds(const hb::shared::net::attack_event& event,
 	                                        const game::entity* attacker, const game::entity* target,
 	                                        const remote_entity* attacker_remote,
 	                                        const remote_entity* target_remote)
 	{
-		// A creature attacking plays its voice, a player its weapon swing, whether or not it lands.
-		if (attacker != nullptr)
-		{
-			if (attacker_remote != nullptr && attacker_remote->is_creature)
-			{
-				play_creature_sound(*attacker_remote, sound_bindings::creature_sound::attack);
-			}
-			else if (event.stance != stance_peace)
-			{
-				// Peace stance has no swing to hear; gated on the event's stance, not on `hit`.
-				play_sound_at(*attacker, sound_bindings::weapon_swing(weapon_class_of(event.attacker_id)));
-				// a critical adds the attacker's exertion voice OVER the swing (the original layered it
-				// the same way) rather than replacing it
-				if (event.attack_type == attack_type_critical)
-				{
-					play_sound_at(*attacker, sound_bindings::character(
-						sound_bindings::character_sound::critical, attacker->look().sex));
-				}
-			}
-		}
+		play_swing_sound(event, attacker, attacker_remote);
 		if (event.hit != hb::shared::net::attack_hit_landed || target == nullptr)
 		{
 			return; // a miss or an evade has no impact and no pain

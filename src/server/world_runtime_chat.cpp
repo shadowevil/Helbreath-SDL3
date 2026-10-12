@@ -1,5 +1,7 @@
 #include "world_runtime.h"
 
+#include "shared/game/chat_command_parse.h"
+#include "shared/game/rich_text_parse.h"
 #include "shared/util/ascii.h"
 #include "shared/util/log.h"
 
@@ -33,10 +35,13 @@ namespace hb::server
 			reject_chat(session, channel_byte, request.text, chat_reject_reason::bad_channel);
 			return;
 		}
-		if (request.text.size() > net::chat_text_size)
+		// HB-0481: the wire allows markers on top of the visible cap; the cap itself counts visible characters
+		const std::size_t visible_chars =
+			hb::shared::game::rich_text::visible_length(request.text, hb::shared::game::rich_text::typed_syntax);
+		if (request.text.size() > net::chat_wire_text_size || visible_chars > net::chat_text_size)
 		{
-			log::debug("chat dropped from '{}': {} bytes over the {}-byte cap", session.name,
-			           request.text.size(), net::chat_text_size);
+			log::debug("chat dropped from '{}': {} bytes / {} visible over the {} / {} caps", session.name,
+			           request.text.size(), visible_chars, net::chat_wire_text_size, net::chat_text_size);
 			reject_chat(session, channel_byte, request.text, chat_reject_reason::too_long);
 			return;
 		}
@@ -45,6 +50,13 @@ namespace hb::server
 		{
 			log::debug("chat dropped from '{}': nothing left after trimming", session.name);
 			reject_chat(session, channel_byte, request.text, chat_reject_reason::empty);
+			return;
+		}
+		if (trimmed.front() == hb::shared::game::chat_command_prefix)
+		{
+			// A command line is never broadcast, whatever follows the '/' (HB-0478).
+			log::debug("chat dropped from '{}': a '/' line is a command, not chat", session.name);
+			reject_chat(session, channel_byte, request.text, chat_reject_reason::command_as_chat);
 			return;
 		}
 		for (const char raw : trimmed)
@@ -67,7 +79,8 @@ namespace hb::server
 			return;
 		}
 		const game::faction side = session.entity.get_faction();
-		if (request.channel == net::chat_channel::faction && side == game::faction::traveler)
+		// HB-0479: a speaker in GM mode may use the faction channel whatever their side, and everyone hears it
+		if (request.channel == net::chat_channel::faction && side == game::faction::traveler && !session.gm_mode)
 		{
 			// a traveler reads both faction channels and speaks on neither; the client already says so
 			log::debug("chat dropped from '{}': a traveler may not speak on the faction channel", session.name);
@@ -87,6 +100,7 @@ namespace hb::server
 		line.speaker_name = session.name;      // RAW: server-authored content is never localized on the wire
 		line.channel = request.channel;
 		line.speaker_side = static_cast<std::uint8_t>(side);
+		line.speaker_gm = session.gm_mode ? 1 : 0;
 		line.text = std::string(trimmed); // shortcodes stay unresolved - substitution is a client render step
 		const int recipients = broadcast_chat(session, line);
 		// Logged after the broadcast for the real reach; the text is the trimmed line that went out.
@@ -128,6 +142,9 @@ namespace hb::server
 			break;
 		case chat_reject_reason::dead:
 			notice.reason = net::chat_reject::dead;
+			break;
+		case chat_reject_reason::command_as_chat:
+			notice.reason = net::chat_reject::command_as_chat;
 			break;
 		case chat_reject_reason::accepted:
 		default:
@@ -194,9 +211,10 @@ namespace hb::server
 			}
 			else
 			{
-				// faction: server-wide; the speaker's side hears it, and a traveler reads both sides
+				// faction: server-wide; the speaker's side hears it, and a traveler reads both sides. A GM in GM mode
+				// speaks to everyone (HB-0479).
 				const hb::shared::game::faction side = observer.entity.get_faction();
-				hears = side == speaker_side || side == hb::shared::game::faction::traveler;
+				hears = speaker.gm_mode || side == speaker_side || side == hb::shared::game::faction::traveler;
 			}
 			if (hears)
 			{

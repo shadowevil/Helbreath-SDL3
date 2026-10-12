@@ -1,7 +1,8 @@
 """PreToolUse Bash|PowerShell. A typed command line can execute, delete and write, so the call runs
 rules/execute/ (W1, the dev servers are the PM's; G1, nothing under working/ is staged - both log-only), rules/delete/ (W2, delete by fully
 qualified path only) and rules/write/ (W3, every write - redirects, copies, moves, deletes - stays inside the
-project root; A1, an inline Python script that resizes art with a soft filter - log-only), in that order.
+project root; A1, an inline Python script that resizes art with a soft filter; F1f/F1p/F1s, a script that files a family
+member flat in a .vcxproj.filters - both log-only), in that order.
 
 Hits go to build/hooks/hits.jsonl. Only an id in hooklib/policy.py ENFORCE ({"W2", "W3"}) denies, by
 printing one PreToolUse decision merging every rule's reason; any error allows the call.
@@ -23,9 +24,10 @@ def main():
         from rules.delete import w2_literal_delete_paths
         from rules.execute import g1_working_untracked, w1_dev_servers
         from rules.write import a1_sharp_scaling
+        from rules.write import f1_vs_filters
         from rules.write import w3_outside_root
         runner.main(ACTIONS_FOR_TOOL, {"execute": (w1_dev_servers, g1_working_untracked), "delete": (w2_literal_delete_paths,),
-                                       "write": (w3_outside_root, a1_sharp_scaling)})
+                                       "write": (w3_outside_root, a1_sharp_scaling, f1_vs_filters)})
     except SystemExit:
         raise
     except BaseException:

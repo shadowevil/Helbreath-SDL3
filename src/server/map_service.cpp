@@ -81,6 +81,9 @@ namespace hb::server
 		}
 
 		const bool serve_placements = has_id_form_content(world);
+		const std::size_t active_count = static_cast<std::size_t>(std::ranges::count_if(
+			map_rows, [&](const hb::shared::db::row_set::row_view row) { return as_int(row.cell(map_active_at)) != 0; }));
+		log::info("map service: loading {} map(s), {} disabled", active_count, m_name_by_id.size() - active_count);
 		for (const hb::shared::db::row_set::row_view map_row : map_rows)
 		{
 			if (as_int(map_row.cell(map_active_at)) == 0)
@@ -157,10 +160,10 @@ namespace hb::server
 				}
 			}
 
-			log::info("map service: active map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s), "
-			          "{} blocking object(s) over {} footprint tile(s))",
-			          name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
-			          entry.teleports.size(), footprints.blocking_placements, footprints.tiles);
+			log::debug("map service: map '{}' loaded ({}x{}, {} spawn point(s), {} object(s), {} teleport(s), "
+			           "{} blocking object(s) over {} footprint tile(s))",
+			           name, entry.data.width, entry.data.height, entry.initial_points.size(), entry.objects.size(),
+			           entry.teleports.size(), footprints.blocking_placements, footprints.tiles);
 			m_active.emplace(name, std::move(entry));
 		}
 
@@ -168,7 +171,7 @@ namespace hb::server
 
 		// A mismatch returned above, so every map that reached m_active verified.
 		log::debug("map service: content hash verified for {} map(s)", m_active.size());
-		log::info("map service: {} active map(s) of {} in the catalog", m_active.size(), m_name_by_id.size());
+		log::info("map service: {} of {} map(s) loaded", m_active.size(), active_count);
 		return true;
 	}
 

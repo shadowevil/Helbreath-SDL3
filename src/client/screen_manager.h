@@ -121,6 +121,18 @@ namespace hb::client
 			return m_current != nullptr && m_current->agent_debug_kill();
 		}
 
+		// Agent bridge: ask the active screen for a testing status (see screen::agent_debug_status).
+		[[nodiscard]] bool current_screen_debug_status(std::string_view status, std::uint32_t duration_ms,
+		                                               std::uint32_t target_object_id, std::string& detail)
+		{
+			if (m_current == nullptr)
+			{
+				detail = "no active screen";
+				return false;
+			}
+			return m_current->agent_debug_status(status, duration_ms, target_object_id, detail);
+		}
+
 		// Agent bridge: preview a status's body treatment on the local player (see screen::agent_preview_status).
 		[[nodiscard]] bool current_screen_preview_status(std::string_view internal_name)
 		{

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0461",
+  "summary": "Ammo weapons: a critical strike is the ammo (spends the critical, not an arrow)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T22:50:46Z",
+  "updated": "2026-10-12T18:58:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0460"
+    ]
+  },
+  "body": "User 2026-10-11: a critical strike made with a bow does not consume an arrow; a normal bow attack does. Every bow shot, critical included, must use one arrow (and a critical with no arrows should behave like a normal shot with none).\n"
+}

@@ -60,6 +60,8 @@ namespace hb::server
 		// A dead player speaks on neither channel (plans/completed/chat_system.md). Appended, not slotted
 		// beside traveler_faction, so no existing value renumbers.
 		dead,
+		// A line starting with '/' (HB-0478): a command travels as chat_command_request, never as chat.
+		command_as_chat,
 	};
 
 	struct chat_log_config

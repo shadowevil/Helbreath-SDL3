@@ -67,7 +67,7 @@ namespace hb::shared::game
 			m_by_name.emplace(header.internal_name, std::move(record));
 		}
 
-		log::info("map repository: {} maps in {}", m_by_name.size(), directory.string());
+		log::debug("map repository: {} maps in {}", m_by_name.size(), directory.string());
 	}
 
 	bool map_repository::contains(std::string_view internal_name) const

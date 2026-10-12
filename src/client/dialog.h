@@ -5,6 +5,7 @@
 #include "drag_broker.h" // drag_payload + drag_broker (owned by the manager; sources forward through it)
 #include "events.h"
 #include "renderer.h"
+#include "rich_text.h" // dialog bodies are rich text, laid out once (HB-0481)
 #include "ui_controls.h"
 
 #include <cstdint>
@@ -172,6 +173,9 @@ namespace hb::client
 		// Whether the base draws the content-box close button (deferred, after the contents, so the scrollbar
 		// passes behind it). A window that draws its OWN background and has no X overrides this to false.
 		[[nodiscard]] virtual bool draws_content_box_chrome() const { return true; }
+		// Whether the body is scissored to the scroll viewport. A never-scrolling window whose art may overflow its
+		// panel (the bag's free-floating items) overrides this to false.
+		[[nodiscard]] virtual bool clips_page_contents() const { return true; }
 		// Called after a window-drag (moving the panel) releases. Default no-op; the minimap overrides it to
 		// snap to the nearest corner. m_panel already holds the dropped position.
 		virtual void on_window_drag_end() {}
@@ -404,6 +408,8 @@ namespace hb::client
 		static constexpr int countdown_top_gap = 4; // gap between the message block and the countdown line
 
 		std::string m_message;
+		rich_text::paragraph m_body;
+		rich_text::paragraph m_countdown;
 		double m_remaining = 0.0;
 		std::function<void()> m_on_keep;
 		std::function<void()> m_on_revert;

@@ -169,9 +169,9 @@ namespace hb::server
 				break;
 			}
 			const item_definition* def = m_items.definition_of(listing.item_id);
-			if (def == nullptr || def->buy_price < 0)
+			if (def == nullptr || def->buy_price < 0 || !item_serves_faction(session, *def))
 			{
-				continue; // unknown or unbuyable listing: never offered
+				continue; // unknown, unbuyable or another faction's (HB-0463) listing: never offered
 			}
 			hb::shared::net::shop_stock_row row;
 			row.item_id = static_cast<std::uint32_t>(listing.item_id);
@@ -371,6 +371,11 @@ namespace hb::server
 		{
 			return; // not stocked here / not buyable
 		}
+		if (!item_serves_faction(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction); // never listed: forged
+			return;
+		}
 		// Clamped, never refused for asking too much: at most one full stack per purchase, one at a time for anything
 		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376).
 		const std::int64_t asked = static_cast<std::int64_t>(request.quantity);
@@ -396,7 +401,8 @@ namespace hb::server
 		{
 			return; // cannot happen after the check above; charged before granting, so a miss grants nothing
 		}
-		const int granted = grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit);
+		const int granted =
+			grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit, item_origin::bought);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		log::info("shop audit: '{}' (character {}) BOUGHT {}x '{}' for {} gold at shop {}", session.name,
@@ -470,7 +476,7 @@ namespace hb::server
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
 		// The stack change, the buy-back row and the gold are one atomic unit (db_off_tick 3d).
 		write_unit unit = atomic_unit(unit_shop_sell);
-		keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now, unit);
+		keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now, unit, item_departure::sold);
 
 		// track the sale for buy-back while the pool has room; a sale past the cap still sells, it is just
 		// no longer recoverable (the client shows the pool full)
@@ -493,7 +499,7 @@ namespace hb::server
 			                                               {"sold_at", row.sold_at}}));
 			session.buyback_pool.push_back(row);
 		}
-		grant_gold(session, credit, unit);
+		grant_gold(session, credit, gold_source::sale, unit);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
@@ -540,6 +546,11 @@ namespace hb::server
 			// this is defence in depth, and a sale is never destroyed for it.
 			return;
 		}
+		if (!item_serves_faction(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
+			return; // another faction's piece (HB-0463); the row stays in the pool
+		}
 		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
 		// the rest stays in the pool row.
 		const int taken = bag_intake_of(session, *def, quantity).accepted;
@@ -567,7 +578,7 @@ namespace hb::server
 			return; // cannot happen after the check above; charged first, so a miss grants nothing
 		}
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
-		                               unix_time::now_unix_seconds(), unit);
+		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;
@@ -792,32 +803,40 @@ namespace hb::server
 				}
 				continue;
 			}
-			erase_inventory_item(session, step.guid);
+			erase_inventory_item(session, step.guid, item_departure::spent);
 		}
 	}
 
-	void world_runtime::grant_gold(client_session& session, std::int64_t amount, write_unit& unit)
+	std::int64_t world_runtime::grant_gold(client_session& session, std::int64_t amount, gold_source source,
+	                                       write_unit& unit)
 	{
 		namespace game = hb::shared::game;
 		if (amount <= 0)
 		{
-			return;
+			return 0;
 		}
 		const item_definition* def = m_items.definition_of(game::gold_item_id);
 		if (def == nullptr)
 		{
-			log::error("shop: gold item definition (id {}) missing - {} gold not granted", game::gold_item_id,
-			           amount);
-			return;
+			log::error("gold: gold item definition (id {}) missing - {} gold not granted", game::gold_item_id, amount);
+			return 0;
 		}
-		// currency never wears; callers ask gold_fits first, so a short grant is a fault worth saying
-		const int granted =
-			grant_item(session, *def, static_cast<int>(amount), 0, m_item_guids, unix_time::now_unix_seconds(), unit);
-		if (granted < amount)
+		// player_gold_gaining may change it, or refuse it (0).
+		const std::int64_t gained = on_gold_gaining(session, amount, source);
+		if (gained <= 0)
 		{
-			log::error("shop: '{}' (character {}) was granted {} of {} gold - the purse cap was not asked first",
-			           session.name, session.character_id, granted, amount);
+			return 0;
 		}
+		// A new stack arrives as what paid it; currency never wears.
+		const item_origin origin = source == gold_source::pickup ? item_origin::picked_up : item_origin::sale_proceeds;
+		const int granted = grant_item(session, *def, static_cast<int>(gained), 0, m_item_guids,
+		                               unix_time::now_unix_seconds(), unit, origin);
+		if (granted < gained)
+		{
+			log::error("gold: '{}' (character {}) was granted {} of {} gold - the purse cap was not asked first",
+			           session.name, session.character_id, granted, gained);
+		}
+		return granted;
 	}
 
 	bool world_runtime::gold_fits(const client_session& session, std::int64_t amount) const

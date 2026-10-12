@@ -38,6 +38,15 @@ namespace hb::shared::schema::models
 	inline constexpr int account_email_max_length = static_cast<int>(hb::shared::net::account_email_size);
 	inline constexpr int character_name_max_length = static_cast<int>(hb::shared::net::character_name_size);
 
+	// world: chat commands (HB-0478); localization keys and the invoker word.
+	inline constexpr int role_name_key_max_length = 64;
+	inline constexpr int chat_command_invoker_max_length = 32;
+	inline constexpr int chat_command_name_key_max_length = 64;
+	inline constexpr int chat_command_description_key_max_length = 96;
+
+	// player: chat_command_log.arguments, the joined argument values (HB-0478).
+	inline constexpr int chat_command_log_arguments_max_length = 255;
+
 	// world: a map's internal name is the .map file's fixed field less its NUL: 31 characters.
 	inline constexpr int map_internal_name_max_length = static_cast<int>(hb::shared::game::map_internal_name_size) - 1;
 

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0460",
+  "summary": "equip_position: dedicated bow slot code (13)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-11T20:59:17Z",
+  "updated": "2026-10-11T22:51:21Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0385"
+    ]
+  },
+  "body": "User 2026-10-11: bows get their own equip_position code (append 13 = bow). Rules: occupies both hands like two_hand (no shield, no other weapon); art held in the left hand. Existing long_bow (item 17) moves from 9 to 13 by world migration. Item Forge enum gets the value.\n"
+}

@@ -1,6 +1,8 @@
 #include "world_runtime.h"
 
+#include "schema/schema.h"
 #include "shared/net/cache_service.h"
+#include "shared/net/connection.h"
 #include "shared/net/protocol.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -9,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,11 +28,19 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
-	void world_runtime::refresh_cache(std::string_view reason)
+	void world_runtime::request_content_reload(std::string_view issuer)
+	{
+		log::info("content: reload requested by {} - new data migrations first, then a cache sweep", issuer);
+		refresh_cache(cache_sweep_trigger_manual, true);
+	}
+
+	void world_runtime::refresh_cache(std::string_view reason, bool apply_data_migrations)
 	{
 		if (m_cache_sweep_in_flight)
 		{
-			m_cache_sweep_follow_up = std::string(reason); // at most one waits: a stalled reader gathers no pile
+			// at most one waits: a stalled reader gathers no pile; a waiting manual request keeps its migrations
+			m_cache_sweep_follow_up = std::string(reason);
+			m_cache_sweep_follow_up_migrates = m_cache_sweep_follow_up_migrates || apply_data_migrations;
 			return;
 		}
 		// The owned set is read and hashed on the reader thread, never the tick (db_off_tick 1.4) or the writer
@@ -38,9 +49,14 @@ namespace hb::server
 		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),
 			[this, owned = m_cache.owned(), locales = m_cache.locales(), serving = m_content_fingerprints,
-			 trigger = std::string(reason)](hb::shared::db::connection& connection) -> persistence_completion
+			 trigger = std::string(reason), migrate = apply_data_migrations,
+			 assets_dir = m_assets_dir](hb::shared::db::connection& connection) -> persistence_completion
 			{
 				using hb::shared::net::cache_service;
+				if (migrate)
+				{
+					apply_new_data_migrations(connection, assets_dir);
+				}
 				cache_service::rebuilt_set rebuilt; // untrusted until a rebuild returns
 				content_build content;              // and so is this
 				try
@@ -73,6 +89,67 @@ namespace hb::server
 		          m_clients.size());
 	}
 
+	void world_runtime::push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates)
+	{
+		using hb::shared::net::cache_update_batch;
+		if (updates.size() == 1)
+		{
+			push_cache_update(updates.front());
+			return;
+		}
+		// One batch per payload's worth: an entry that alone overflows still rides as its own batch.
+		std::vector<cache_update_batch> batches;
+		std::size_t batch_bytes = 0;
+		for (const hb::shared::net::cache_update& update : updates)
+		{
+			const std::size_t entry_bytes = cache_update_batch::entry_fixed_size + update.bytes.size();
+			if (batches.empty() ||
+			    (!batches.back().updates.empty() && batch_bytes + entry_bytes > hb::shared::net::max_payload_size))
+			{
+				batches.emplace_back();
+				batch_bytes = cache_update_batch::header_size;
+			}
+			batches.back().updates.push_back(update);
+			batch_bytes += entry_bytes;
+		}
+		for (const cache_update_batch& batch : batches)
+		{
+			const hb::shared::net::message serialized = batch.serialize();
+			for (client_session& client : m_clients)
+			{
+				client.conn.queue_message(serialized);
+			}
+		}
+		if (!updates.empty())
+		{
+			log::info("cache: pushed {} resource(s) in {} batch(es) to {} client(s)", updates.size(), batches.size(),
+			          m_clients.size());
+		}
+	}
+
+	void world_runtime::apply_new_data_migrations(hb::shared::db::connection& connection,
+	                                              const std::filesystem::path& assets_dir)
+	{
+		// On the cache reader: the call may wait on the migrate lock, and it needs a connection with no open
+		// transaction, which a reader job between reads has.
+		for (const hb::shared::db::schema_kind kind :
+		     {hb::shared::db::schema_kind::world, hb::shared::db::schema_kind::gamedata})
+		{
+			std::string report;
+			const bool applied =
+				hb::shared::schema::apply_pending_data_migrations(connection, kind, assets_dir, report);
+			const std::string_view label = kind == hb::shared::db::schema_kind::world ? "hb_world" : "hb_gamedata";
+			if (applied)
+			{
+				log::info("content: {} data migrations - {}", label, report);
+			}
+			else
+			{
+				log::warning("content: {} data migrations not applied - {}", label, report);
+			}
+		}
+	}
+
 	void world_runtime::apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
 	                                      const std::string& reason)
 	{
@@ -82,10 +159,17 @@ namespace hb::server
 		                        m_shops, m_spell_shops, m_maps,   m_content_fingerprints};
 		sweep_hooks hooks;
 		hooks.swapped = [this](content_group group) { on_content_reloaded(group); };
-		hooks.push = [this](const hb::shared::net::cache_update& update) { push_cache_update(update); };
+		std::vector<hb::shared::net::cache_update> changed;
+		hooks.push = [&changed](const hb::shared::net::cache_update& update) { changed.push_back(update); };
 		const sweep_result result =
 			content_reload::apply(std::move(content), std::move(rebuilt), serving, m_cache,
 			                      std::string(hb::shared::net::cache_default_locale), hooks);
+		push_cache_updates(changed);
+		if (reason == cache_sweep_trigger_manual)
+		{
+			log::info("content: manual reload done - {} group(s) reloaded, {} refused, {} cache resource(s) pushed{}",
+			          result.reloaded, result.refused, result.pushed, result.dropped ? " (sweep dropped)" : "");
+		}
 		if (result.dropped)
 		{
 			log::warning("cache: {} sweep dropped - a catalog read failed on the reader (logged above); nothing "
@@ -95,8 +179,10 @@ namespace hb::server
 		if (m_cache_sweep_follow_up.has_value())
 		{
 			const std::string follow_up = std::move(*m_cache_sweep_follow_up);
+			const bool migrates = m_cache_sweep_follow_up_migrates;
 			m_cache_sweep_follow_up.reset();
-			refresh_cache(follow_up);
+			m_cache_sweep_follow_up_migrates = false;
+			refresh_cache(follow_up, migrates);
 		}
 	}
 
@@ -107,13 +193,25 @@ namespace hb::server
 		case content_group::items:
 			refresh_ground_items();
 			refresh_inventories();
+			relink_item_scripts(); // the item filter steps again (HB-0395)
 			close_npc_windows({.item_shops = true}); // an open shop shows the old prices
 			break;
 		case content_group::creatures:
 			refresh_live_creatures();
+			static_cast<void>(m_scripts.relink_creatures(m_npcs)); // the filter steps again (HB-0395)
+			for (const npc& creature : m_npcs)
+			{
+				if (!creature.dead)
+				{
+					static_cast<void>(fire_hook<scripts::hook_creature_after_reload>(
+						creature, m_now_seconds, [](const scripts::hook_context& context)
+						{ return scripts::hook_creature_after_reload{.context = context}; }));
+				}
+			}
 			break;
 		case content_group::spells:
 			prune_known_spells();
+			m_scripts.recheck_spells(); // a script naming a spell that is gone faults (HB-0395)
 			close_npc_windows({.spell_shops = true}); // an open spell shop shows the old learn costs
 			break;
 		case content_group::dialogue:
@@ -175,10 +273,7 @@ namespace hb::server
 		}
 		// 3. THE CLIENTS' CACHE: the footprints and use ranges they plan with are now the ones the server applies.
 		const std::vector<hb::shared::net::cache_update> updates = supply_object_catalog_cache();
-		for (const hb::shared::net::cache_update& update : updates)
-		{
-			push_cache_update(update);
-		}
+		push_cache_updates(updates);
 		log::info("content: object catalog applied - {} map region set(s) rebuilt, {} placement(s) shown again with "
 		          "new art, {} cache resource(s) pushed",
 		          swap.blocking_changed_map_ids.size(), shown_again, updates.size());

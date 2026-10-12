@@ -114,6 +114,8 @@ namespace hb::client
 			m_hud_pressed_action = -1;
 			m_left_held = false;
 			m_mouse_held = false;
+			m_cast_aim_held = false; // HB-0447: a press let go before the ready aims nothing
+			m_tap_ring_owed = false; // HB-0400: a gated press released before it walked shows no ring
 			m_pickup_held = false; // releasing ends a hold-to-pickup
 			// releasing the button ends a hold-to-attack sequence. A swing already queued (m_pending_attack_id)
 			// still fires once, so even a quick click lands exactly one swing.
@@ -199,7 +201,8 @@ namespace hb::client
 			}
 			// A client-local notice: the toggle is the client's own.
 			show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
-			                                             : "world.local_notice.safe_attack_off");
+			                                             : "world.local_notice.safe_attack_off",
+			                  status_kind::info);
 			hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::state_player, "safe_attack_changed",
@@ -354,11 +357,10 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 		{
 			// A spell-book cast consumes the click (user directive: no move while casting); this is the aim click,
-			// never gated on the wind-up. The button still counts as held: kept down through the cast, it moves the
-			// player once the post-action hold has passed (HB-0354).
+			// ignored until the wind-up is over (HB-0447). AIM NEVER WALKS (user, HB-0398): the press is the spell's, so it does not
+			// arm the held-button follow; the player walks only after releasing and pressing again.
 			if (!m_cast_spell_id.empty())
 			{
-				m_left_held = true;
 				if (m_cast_arm == spell_arm_state::released)
 				{
 #ifdef DEF_CLAUDE_TESTING
@@ -443,13 +445,20 @@ namespace hb::client
 			if (const move_gate gate = movement_gate(); gate != move_gate::none)
 			{
 				m_repath_timer_seconds = repath_interval_seconds;
+				m_tap_ring_owed = true; // HB-0400: the held follow's first walk shows this press's ring
 #ifdef DEF_CLAUDE_TESTING
 				journal_move_gated(gate, "click");
 #endif
 				return;
 			}
 			m_repath_timer_seconds = 0.0;
+			m_tap_ring_owed = false;
 			issue_move_to(target.x, target.y);
+			// HB-0400: a walk click shows its ring where it landed; a stop, a refusal or a lock shows none
+			if (walk_ordered_to(target))
+			{
+				spawn_tap_ring(incoming.x, incoming.y);
+			}
 		}
 		// (a release's held flags were cleared at the top of handle_event, before any window could take it)
 		// Right button: a stationary attack on a creature; on ground, stop while moving or face the cursor.

@@ -1,8 +1,10 @@
 # Script examples (HB-0395), one per script type
 
-Illustrative only: nothing here is built, and every id, spell number and value is made up. The framework names
-(`hook_flow`, `script_flags`, `creature_ref`, the hook structs) follow the plan (`../creature_scripting.md`) and the
-hook catalogue (`hook_catalogue.md`); the real signatures are settled in phase 1.
+Illustrative scripts against the built framework: the framework names (`hook_flow`, `script_flags`, `creature_ref`,
+`attack_list`, the `hook_` structs, `hook_context`, `script_world`) are the real ones (`src/server/scripts/`, hook list
+`hook_catalogue.md`), while these scripts, and every id, spell number and value in them, are made up. The shipped
+scripts to read beside them are the guards' and the roster's declared attacks (`scripts/entity/attack_modules/`, `scripts/entity/roster/`) and the faction
+enforcer (`scripts/behavior/behavior_faction_enforcer.*`).
 
 ## The shape every script shares
 
@@ -14,11 +16,12 @@ entity, which subscribes into that entity's own hook table.
 | Piece | Who calls it | When |
 |---|---|---|
 | `script_name` | framework | names the settings and state files: `<script_type>_<script_name>.json` |
-| `targets(...)` (static) | registry | once at boot and after a content reload; builds the lookup by id |
-| `accepts(...)` (modifiers) | framework | per spawn, before the weighted pick |
-| `read_settings` / `default_settings` (static) | framework | at boot, on a changed file (2-4 s poll), and to write a missing file |
-| `subscribe(...)` | factory | once, when the instance is built for an entity |
-| `on_<hook>(...)` | game code firing the hook | per entity, per action |
+| `applies_to(...)` (static) | registry | once at boot and after a content reload; builds the lookup by id |
+| `accepts_spawn(...)` (modifiers, optional) | framework | per spawn, before the weighted pick |
+| `attacks()` (entity, behavior, optional) | framework | at the attack gate and the chase: the declared attacks |
+| `settings_type` (a struct with `fields`) | framework | read at boot and on a changed file (2-4 s poll); written from `settings_type{}` when missing |
+| `initialize(...)` | factory | once, after the constructor, when the instance is built for an entity |
+| `handle_<hook without its family>(...)` | game code firing the hook | per entity, per action |
 | `save_state` / `load_state` | framework | periodically, at shutdown, and at boot for a saved entity |
 
 House rules apply as in all our code: snake_case, tabs, Allman braces, the true path on its own line, every literal a
@@ -34,15 +37,21 @@ the weakest player in reach every few seconds. It keeps "enraged" through a rebo
 
 ```cpp
 #pragma once
-#include "scripts/entity_script.h"
+#include "server/scripts/script_api.h"
 
 namespace hb::server::scripts
 {
+	// The initializers are the defaults; `fields` is every key the framework reads and writes.
 	struct abaddon_settings
 	{
-		int enrage_below_percent = 0;
-		int enraged_damage_percent = 0;
-		int retarget_seconds = 0;
+		int enrage_below_percent = default_enrage_below_percent;
+		int enraged_damage_percent = default_enraged_damage_percent;
+		int retarget_seconds = default_retarget_seconds;
+
+		static constexpr auto fields = std::tuple{
+			whole_number("enrage_below_percent", &abaddon_settings::enrage_below_percent, 1, 99),
+			whole_number("enraged_damage_percent", &abaddon_settings::enraged_damage_percent, 100, 500),
+			whole_number("retarget_seconds", &abaddon_settings::retarget_seconds, 1, 60)};
 	};
 
 	class entity_abaddon final : public entity_script
@@ -52,26 +61,20 @@ namespace hb::server::scripts
 		static constexpr script_flags flags = {.boss_mode = true, .summon_use = false};
 
 		// Shared side: which creature, and the tunables.
-		static bool targets(const creature_template& creature)
+		using settings_type = abaddon_settings;
+		static bool applies_to(const creature_template& creature)
 		{
 			return creature.id == abaddon.id;
 		}
-		static abaddon_settings default_settings()
-		{
-			return {.enrage_below_percent = default_enrage_below_percent,
-				.enraged_damage_percent = default_enraged_damage_percent,
-				.retarget_seconds = default_retarget_seconds};
-		}
-		static bool read_settings(const nlohmann::json& document, abaddon_settings& settings, std::string& fault);
 
 		// Instance side: this Abaddon.
 		explicit entity_abaddon(const abaddon_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
-			hooks.subscribe<creature_spawned>(this, &entity_abaddon::on_spawned);
-			hooks.subscribe<creature_hit>(this, &entity_abaddon::on_hit);
-			hooks.subscribe<creature_choose_target>(this, &entity_abaddon::on_choose_target);
-			hooks.subscribe<creature_damage_outgoing>(this, &entity_abaddon::on_damage_outgoing);
+			hooks.subscribe<hook_creature_after_spawn>(this, &entity_abaddon::handle_after_spawn);
+			hooks.subscribe<hook_creature_after_hit>(this, &entity_abaddon::handle_after_hit);
+			hooks.subscribe<hook_creature_before_engage>(this, &entity_abaddon::handle_before_engage);
+			hooks.subscribe<hook_creature_on_attack>(this, &entity_abaddon::handle_on_attack);
 		}
 		nlohmann::json save_state() const override
 		{
@@ -88,10 +91,10 @@ namespace hb::server::scripts
 		static constexpr std::int64_t milliseconds_per_second = 1000;
 		static constexpr subtitle_colour enraged_red = {.r = 230, .g = 40, .b = 40};
 
-		hook_flow on_spawned(creature_spawned& hook);
-		hook_flow on_hit(creature_hit& hook);
-		hook_flow on_choose_target(creature_choose_target& hook);
-		hook_flow on_damage_outgoing(creature_damage_outgoing& hook);
+		hook_flow handle_after_spawn(hook_creature_after_spawn& hook);
+		hook_flow handle_after_hit(hook_creature_after_hit& hook);
+		hook_flow handle_before_engage(hook_creature_before_engage& hook);
+		hook_flow handle_on_attack(hook_creature_on_attack& hook);
 
 		const abaddon_settings& m_settings;
 		bool m_enraged = false;
@@ -101,50 +104,50 @@ namespace hb::server::scripts
 ```
 
 ```cpp
-hook_flow entity_abaddon::on_spawned(creature_spawned& hook)
+hook_flow entity_abaddon::handle_after_spawn(hook_creature_after_spawn& hook)
 {
 	if (m_enraged) // restored from the state file after a reboot
 	{
 		hook.context.set_subtitle("enraged", enraged_red);
 	}
-	return hook_flow::proceed;
+	return hook_flow::continue_chain;
 }
 
-hook_flow entity_abaddon::on_hit(creature_hit& hook)
+hook_flow entity_abaddon::handle_after_hit(hook_creature_after_hit& hook)
 {
-	const bool below_threshold = hook.hp_after * percent_whole < hook.context.view().hp_max * m_settings.enrage_below_percent;
-	if (!m_enraged && below_threshold)
+	const bool below_threshold = hook.hp_left * percent_whole < hook.context.self().hp_max() * m_settings.enrage_below_percent;
+	if (!hook.killed && !m_enraged && below_threshold)
 	{
 		m_enraged = true;
 		hook.context.set_subtitle("enraged", enraged_red);
 	}
-	return hook_flow::proceed; // default retaliation still runs
+	return hook_flow::continue_chain; // the retaliation is creature_before_retaliate's, untouched
 }
 
-hook_flow entity_abaddon::on_choose_target(creature_choose_target& hook)
+hook_flow entity_abaddon::handle_before_engage(hook_creature_before_engage& hook)
 {
-	const std::int64_t now_ms = hook.context.now_ms();
+	const std::int64_t now_ms = hook.context.clock_ms();
 	if (now_ms < m_next_retarget_ms)
 	{
-		return hook_flow::proceed;
+		return hook_flow::continue_chain;
 	}
 	m_next_retarget_ms = now_ms + m_settings.retarget_seconds * milliseconds_per_second;
-	const std::optional<std::uint32_t> weakest = hook.context.world().weakest_prey_player();
+	const std::optional<std::uint32_t> weakest =
+		hook.context.world().weakest_prey(hook.context.self().id(), prey_scope::players);
 	if (weakest)
 	{
-		hook.target_id = *weakest; // validated by the game; a leash-keeping switch, not take_target
-		return hook_flow::stop;
+		hook.target_id = *weakest; // must be prey; replaces the nearest-first search, and keeps the leash anchor
 	}
-	return hook_flow::proceed;
+	return hook_flow::continue_chain;
 }
 
-hook_flow entity_abaddon::on_damage_outgoing(creature_damage_outgoing& hook)
+hook_flow entity_abaddon::handle_on_attack(hook_creature_on_attack& hook)
 {
 	if (m_enraged)
 	{
 		hook.damage = hook.damage * m_settings.enraged_damage_percent / percent_whole;
 	}
-	return hook_flow::proceed;
+	return hook_flow::continue_chain;
 }
 ```
 
@@ -154,7 +157,7 @@ hook_flow entity_abaddon::on_damage_outgoing(creature_damage_outgoing& hook)
 // entity_abaddon - Abaddon's boss behaviour. Delete a key to return to the code default.
 {
 	"enrage_below_percent": 50,     // 1-99: enrages when HP falls below this share
-	"enraged_damage_percent": 130,  // 100-500: melee damage while enraged
+	"enraged_damage_percent": 130,  // 100-500: its damage while enraged, any delivery
 	"retarget_seconds": 6,          // 1-60: how often it switches to the weakest player
 	"localization": {
 		"enUS": { "enraged": "Enraged" }
@@ -189,7 +192,7 @@ namespace hb::server::scripts
 	{
 		int cast_chance_percent = 0;
 		int cast_pause_ms = 0;
-		std::vector<caster_spell> ladder; // first affordable, in-range spell wins (1999 ladder)
+		std::vector<caster_spell> ladder; // first usable, in-range spell wins (1999 ladder); at most 3
 	};
 
 	class behavior_caster final : public behavior_script
@@ -203,23 +206,37 @@ namespace hb::server::scripts
 			caster_settings defaults;
 		};
 
-		static bool targets(const entry& caster, const creature_template& creature)
+		static bool applies_to(const entry& caster, const creature_template& creature)
 		{
 			return std::ranges::any_of(caster.creatures, [&](const creature_ref& listed) { return listed.id == creature.id; });
 		}
-		static bool read_settings(const nlohmann::json& document, caster_settings& settings, std::string& fault);
+		using settings_type = caster_settings;
 
 		explicit behavior_caster(const caster_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
-			hooks.subscribe<creature_choose_action>(this, &behavior_caster::on_choose_action);
+			hooks.subscribe<hook_creature_before_attack>(this, &behavior_caster::handle_before_attack);
+		}
+		// The declaration: the ladder's spells, then its own swing. The framework picks the first it can use now
+		// (mana, the cast pause) whose reach holds the gap, and the chase stops at the farthest of those.
+		attack_list attacks() const
+		{
+			attack_list attacks;
+			for (const caster_spell& spell : m_settings.ladder)
+			{
+				attacks.add({.kind = attack_kind::spell,
+				             .spell_id = spell.spell_id,
+				             .reach = {.min_tiles = spell.min_range_tiles, .max_tiles = spell.max_range_tiles},
+				             .cooldown_ms = m_settings.cast_pause_ms});
+			}
+			attacks.add({.kind = attack_kind::swing});
+			return attacks;
 		}
 
 	private:
-		hook_flow on_choose_action(creature_choose_action& hook);
+		hook_flow handle_before_attack(hook_creature_before_attack& hook);
 
 		const caster_settings& m_settings;
-		std::int64_t m_pause_until_ms = 0;
 	};
 
 	// behavior_scripts.h - the registration list.
@@ -229,26 +246,14 @@ namespace hb::server::scripts
 ```
 
 ```cpp
-hook_flow behavior_caster::on_choose_action(creature_choose_action& hook)
+// The 1999 one-in-two: a cast that loses the roll is no action this beat (the next beat picks again).
+hook_flow behavior_caster::handle_before_attack(hook_creature_before_attack& hook)
 {
-	const creature_view& self = hook.context.view();
-	const std::int64_t now_ms = hook.context.now_ms();
-	if (now_ms < m_pause_until_ms || !hook.context.world().roll_percent(m_settings.cast_chance_percent))
+	if (hook.attack.kind == attack_kind::spell && !hook.context.world().roll_percent(m_settings.cast_chance_percent))
 	{
-		return hook_flow::proceed; // the default melee decides
+		hook.cancel = true;
 	}
-	const int distance = hook.context.world().distance_to(hook.target_id);
-	for (const caster_spell& spell : m_settings.ladder)
-	{
-		const bool in_range = distance >= spell.min_range_tiles && distance <= spell.max_range_tiles;
-		if (in_range && hook.context.world().can_afford(spell.spell_id))
-		{
-			hook.spell_id = spell.spell_id; // charged through creature_spell_cost, hits by faction
-			m_pause_until_ms = now_ms + m_settings.cast_pause_ms;
-			return hook_flow::stop;
-		}
-	}
-	return hook_flow::proceed;
+	return hook_flow::continue_chain; // a cast is charged through creature_on_cast and hits by faction
 }
 ```
 
@@ -290,21 +295,21 @@ namespace hb::server::scripts
 		static constexpr std::string_view script_name = "explosive";
 		static constexpr script_flags flags = {.boss_mode = false, .summon_use = false};
 
-		static bool targets(const creature_template& creature)
+		static bool applies_to(const creature_template& creature)
 		{
 			return creature.faction == enemy_faction && creature.is_aggressive && creature.id != abaddon.id;
 		}
-		static bool accepts(const creature_view& creature)
+		static bool accepts_spawn(const creature_view& creature)
 		{
-			return creature.map_id != aresden.id && creature.map_id != elvine.id;
+			return creature.map_id() != aresden.id && creature.map_id() != elvine.id;
 		}
-		static bool read_settings(const nlohmann::json& document, explosive_settings& settings, std::string& fault);
+		using settings_type = explosive_settings;
 
 		explicit modifier_explosive(const explosive_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
-			hooks.subscribe<creature_spawned>(this, &modifier_explosive::on_spawned);
-			hooks.subscribe<creature_death>(this, &modifier_explosive::on_death);
+			hooks.subscribe<hook_creature_after_spawn>(this, &modifier_explosive::handle_after_spawn);
+			hooks.subscribe<hook_creature_before_death>(this, &modifier_explosive::handle_before_death);
 		}
 
 	private:
@@ -313,16 +318,16 @@ namespace hb::server::scripts
 		static constexpr map_ref aresden = {.id = 1, .internal_name = "aresden"};
 		static constexpr map_ref elvine = {.id = 2, .internal_name = "elvine"};
 
-		hook_flow on_spawned(creature_spawned& hook)
+		hook_flow handle_after_spawn(hook_creature_after_spawn& hook)
 		{
 			hook.context.set_subtitle("explosive"); // no colour: the client draws the 1999 gold
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
-		hook_flow on_death(creature_death& hook)
+		hook_flow handle_before_death(hook_creature_before_death& hook)
 		{
 			hook.death_spell_id = m_settings.blast_spell_id;
-			hook.target_rule = cast_target_rule::everyone; // the explosion hits every entity
-			return hook_flow::proceed;
+			hook.death_spell_hits = spell_hits::everyone; // the explosion hits every entity
+			return hook_flow::continue_chain;
 		}
 
 		const explosive_settings& m_settings;
@@ -372,18 +377,18 @@ namespace hb::server::scripts
 	public:
 		static constexpr std::string_view script_name = "soul_blade";
 
-		static bool targets(const item_template& item)
+		static bool applies_to(const item_definition& item)
 		{
 			return item.id == soul_blade.id;
 		}
-		static bool read_settings(const nlohmann::json& document, soul_blade_settings& settings, std::string& fault);
+		using settings_type = soul_blade_settings;
 
 		explicit item_soul_blade(const soul_blade_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
 			// Player hooks reach the item tables of the items the player has equipped.
-			hooks.subscribe<player_killed_creature>(this, &item_soul_blade::on_kill);
-			hooks.subscribe<player_damage_dealing>(this, &item_soul_blade::on_damage_dealing);
+			hooks.subscribe<hook_player_after_kill>(this, &item_soul_blade::handle_after_kill);
+			hooks.subscribe<hook_player_on_attack>(this, &item_soul_blade::handle_on_attack);
 		}
 		nlohmann::json save_state() const override
 		{
@@ -395,17 +400,17 @@ namespace hb::server::scripts
 		static constexpr item_ref soul_blade = {.id = 120, .internal_name = "soul_blade"};
 		static constexpr int percent_whole = 100;
 
-		hook_flow on_kill(player_killed_creature& hook)
+		hook_flow handle_after_kill(hook_player_after_kill& hook)
 		{
 			++m_kills;
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
-		hook_flow on_damage_dealing(player_damage_dealing& hook)
+		hook_flow handle_on_attack(hook_player_on_attack& hook)
 		{
 			const int steps = m_kills / m_settings.kills_per_step;
 			const int bonus = std::min(steps * m_settings.percent_per_step, m_settings.max_bonus_percent);
-			hook.amount = hook.amount * (percent_whole + bonus) / percent_whole; // after armour
-			return hook_flow::proceed;
+			hook.damage += hook.base_damage * bonus / percent_whole; // after armour; stacks on the base
+			return hook_flow::continue_chain;
 		}
 
 		const soul_blade_settings& m_settings;
@@ -446,36 +451,36 @@ namespace hb::server::scripts
 	public:
 		static constexpr std::string_view script_name = "training_grounds";
 
-		static bool targets(const map_definition& map)
+		static bool applies_to(const map_identity& map)
 		{
 			return map.id == training_grounds.id;
 		}
 
-		void subscribe(hook_subscriptions& hooks) override
+		void initialize(hook_subscriptions& hooks) override
 		{
-			hooks.subscribe<map_player_entered>(this, &map_training_grounds::on_entered);
-			hooks.subscribe<player_damage_taking>(this, &map_training_grounds::on_damage_taking);
-			hooks.subscribe<player_experience_gaining>(this, &map_training_grounds::on_experience);
+			hooks.subscribe<hook_map_after_player_enter>(this, &map_training_grounds::handle_after_player_enter);
+			hooks.subscribe<hook_player_on_hit>(this, &map_training_grounds::handle_on_hit);
+			hooks.subscribe<hook_player_on_gain_experience>(this, &map_training_grounds::handle_on_gain_experience);
 		}
 
 	private:
 		static constexpr map_ref training_grounds = {.id = 40, .internal_name = "training_grounds"};
 		static constexpr int minimum_hp = 1;
 
-		hook_flow on_entered(map_player_entered& hook)
+		hook_flow handle_after_player_enter(hook_map_after_player_enter& hook)
 		{
-			hook.context.notify(hook.player_id, "welcome"); // text from this script's localization
-			return hook_flow::proceed;
+			hook.context.tell_player(hook.player_id, "welcome"); // text from this script's localization
+			return hook_flow::continue_chain;
 		}
-		hook_flow on_damage_taking(player_damage_taking& hook)
+		hook_flow handle_on_hit(hook_player_on_hit& hook)
 		{
-			hook.amount = std::min(hook.amount, hook.victim_hp - minimum_hp);
-			return hook_flow::proceed;
+			hook.damage = std::min(hook.damage, hook.hp_before - minimum_hp);
+			return hook_flow::continue_chain;
 		}
-		hook_flow on_experience(player_experience_gaining& hook)
+		hook_flow handle_on_gain_experience(hook_player_on_gain_experience& hook)
 		{
-			hook.amount = 0;
-			return hook_flow::stop;
+			hook.experience = 0;
+			return hook_flow::end_chain; // the worn items after it need not hear a grant of 0
 		}
 	};
 }
@@ -493,7 +498,7 @@ namespace hb::server::scripts
 
 ---
 
-## 6. Global event script - Double Experience Weekend (no entity)
+## 6. World script - Double Experience Weekend (no entity)
 
 Turns itself on and off from a schedule in its settings file; while on, every player's experience gain is doubled.
 It announces the start and end once, and remembers whether it already announced across a reboot.
@@ -507,17 +512,17 @@ namespace hb::server::scripts
 		std::vector<weekly_window> windows; // day and hour ranges, server time
 	};
 
-	class global_double_experience final : public global_event_script
+	class world_double_experience final : public world_script
 	{
 	public:
 		static constexpr std::string_view script_name = "double_experience";
-		static bool read_settings(const nlohmann::json& document, double_experience_settings& settings, std::string& fault);
+		using settings_type = double_experience_settings;
 
-		explicit global_double_experience(const double_experience_settings& settings) : m_settings(settings) {}
-		void subscribe(hook_subscriptions& hooks) override
+		explicit world_double_experience(const double_experience_settings& settings) : m_settings(settings) {}
+		void initialize(hook_subscriptions& hooks) override
 		{
-			hooks.subscribe<global_tick>(this, &global_double_experience::on_tick);
-			hooks.subscribe<player_experience_gaining>(this, &global_double_experience::on_experience);
+			hooks.subscribe<hook_world_every_second>(this, &world_double_experience::handle_every_second);
+			hooks.subscribe<hook_player_on_gain_experience>(this, &world_double_experience::handle_on_gain_experience);
 		}
 		nlohmann::json save_state() const override
 		{
@@ -528,23 +533,23 @@ namespace hb::server::scripts
 	private:
 		static constexpr int percent_whole = 100;
 
-		hook_flow on_tick(global_tick& hook) // 1 Hz
+		hook_flow handle_every_second(hook_world_every_second& hook)
 		{
-			const bool should_be_active = in_any_window(m_settings.windows, hook.server_time);
+			const bool should_be_active = in_any_window(m_settings.windows, hook.unix_seconds);
 			if (should_be_active != m_active)
 			{
 				m_active = should_be_active;
-				hook.context.announce(m_active ? "started" : "ended");
+				hook.context.tell_everyone(m_active ? "started" : "ended");
 			}
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
-		hook_flow on_experience(player_experience_gaining& hook)
+		hook_flow handle_on_gain_experience(hook_player_on_gain_experience& hook)
 		{
 			if (m_active)
 			{
-				hook.amount = hook.amount * m_settings.multiplier_percent / percent_whole;
+				hook.experience += hook.base_experience * (m_settings.multiplier_percent - percent_whole) / percent_whole;
 			}
-			return hook_flow::proceed;
+			return hook_flow::continue_chain;
 		}
 
 		const double_experience_settings& m_settings;
@@ -553,10 +558,10 @@ namespace hb::server::scripts
 }
 ```
 
-`bin/server/scripts/global_event_double_experience.json`:
+`bin/server/scripts/world_double_experience.json`:
 
 ```jsonc
-// global_event_double_experience - a weekly experience event.
+// world_double_experience - a weekly experience event.
 {
 	"multiplier_percent": 200,
 	"windows": [
@@ -571,7 +576,7 @@ namespace hb::server::scripts
 }
 ```
 
-`bin/server/scripts/metadata/global_event_double_experience.state.json`:
+`bin/server/scripts/metadata/world_double_experience.state.json`:
 
 ```json
 { "shared": { "active": true } }
@@ -581,10 +586,11 @@ namespace hb::server::scripts
 
 ## What the examples surfaced
 
-- Hooks needed beyond the catalogue's MUST and SHOULD set: none, but the framework needs a few context helpers -
-  `notify` (one player), `announce` (everyone), `weakest_prey_player`, `can_afford`, `roll_percent`, `distance_to`.
-  Each is a phase 1 item.
-- Item and map scripts filter on `item_template` / `map_definition`, so `item_ref` and `map_ref` join `creature_ref`
+- Hooks needed beyond the catalogue's MUST and SHOULD set: none. The context helpers they use are built:
+  `hook_context::tell_player` / `tell_everyone` / `set_subtitle` / `clock_ms`, and `script_world::weakest_prey`,
+  `nearest_prey`, `can_cast` (spell set, mana and its cooldown over), `roll_percent`, `roll_between`,
+  `distance_tiles`, `is_player`.
+- Item and map scripts filter on `item_definition` / `map_identity`, so `item_ref` and `map_ref` join `creature_ref`
   as framework types.
-- A global event script has no entity, so its state is `shared` only; entity, item and map scripts keep per-instance
+- A world script has no entity, so its state is `shared` only; entity, item and map scripts keep per-instance
   entries keyed by guid or id.

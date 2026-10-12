@@ -10,6 +10,10 @@
 #include "world_config.h"
 #include "world_runtime.h"
 
+#include "scripts/script_settings.h"
+
+#include "scripts/all_scripts.h"
+
 #include "schema/schema.h"
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
@@ -44,6 +48,23 @@ namespace hb::server
 	namespace
 	{
 
+		// --list-script-targets: the register lists linked against the loaded catalogs, one line each; false when a
+		// link fault was found.
+		bool print_script_targets(const creature_service& creatures, const item_service& items, const map_service& maps)
+		{
+			scripts::script_registry registry;
+			scripts::register_all(registry);
+			const std::vector<map_identity> loaded_maps = maps.loaded_maps();
+			registry.link_maps(loaded_maps);
+			registry.link_items(items);
+			registry.link_creatures(creatures);
+			for (const std::string& line : registry.target_report(creatures, items, loaded_maps))
+			{
+				log::info("script targets: {}", line);
+			}
+			return registry.link_faults().empty();
+		}
+
 #ifdef DEF_CLAUDE_TESTING
 		// An auto-increment catalog key starts at 1, so 0 is never a gameobjects row.
 		constexpr std::int64_t unknown_gameobject_id = 0;
@@ -53,6 +74,9 @@ namespace hb::server
 		bool run_self_test(map_service& maps, const spell_service& spells, hb::shared::db::database& world,
 		                   hb::shared::db::connection& database_connection)
 		{
+			// The fixtures below boot whole services dozens of times; their load summaries are log-file detail here,
+			// so the terminal shows warnings, errors and the one summary line.
+			log::set_console_level(log::level::warning);
 			hb::shared::util::self_test_checks check;
 
 			using namespace hb::shared::game;
@@ -230,6 +254,13 @@ namespace hb::server
 			      "catalog reload: re-applied footprints, re-resolved art, and the placement refusals");
 			check(maps.self_test_footprints_applied(world),
 			      "object footprints: the loaded world blocks each placement's footprint and serves resource 7 to match");
+			// HB-0399: entity motion rides one bundle per send, in the order it happened.
+			check(world_runtime::self_test_motion_bundle_wire(),
+			      "motion bundle wire: layout, round trip and every strict refusal");
+			check(world_runtime::self_test_motion_batch_rules(),
+			      "motion batch: the 128 cap in one send, ordinary messages close it first, move answers overtake");
+			check(world_runtime::self_test_motion_ordering(world, maps),
+			      "motion order: appear, step, swing, vanish in order; a player's step waits for no tick");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
@@ -310,12 +341,19 @@ namespace hb::server
 			check(world_runtime::self_test_gear_casts(world, maps),
 			      "gear casts: the item gate at arm, release and resolve, the save paid, the hand rule, the bonus on a "
 			      "hit and a potion through its slot");
+			check(world_runtime::self_test_item_slot_codes(world, maps),
+			      "item slots: two rings and the third's replacement, the full-body suit both ways, cure poison");
+			check(world_runtime::self_test_teleport_casts(world, maps),
+			      "teleport casts: an exact landing, and the refusals (own tile, occupied, impassable, out of range, "
+			      "taken during the wind-up) holding the arm and sparing the mana");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
 			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and
 			// the wire, then real shots on the world: the arrow spent at the click, the damage landing with the arrow.
 			check(world_runtime::self_test_ranged_falloff_and_reach(),
 			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the 12x9 box, the delay and the wire");
+			check(world_runtime::self_test_item_faction_ammo_sets(world, maps),
+			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest guid), hero set bonus");
 			check(world_runtime::self_test_ranged_shot(world, maps),
 			      "ranged shot: one arrow spent from the first stack, the damage at the delay, a long critical, no "
 			      "ammo, the Ctrl gate, peace as a melee swing, and an arrow wasted on the dead");
@@ -361,8 +399,11 @@ namespace hb::server
 			// four slots, and a use reads the first on_item_use row.
 			check(item_service::self_test_shared_name_text(), "item text binds to every item sharing its name");
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
+			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
+			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
+			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
 			      "database transaction guard: statements refused after a failed begin");
@@ -436,6 +477,96 @@ namespace hb::server
 			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
+			// HB-0395 groundwork (server-B): the fire points and creature mana.
+			check(world_runtime::self_test_item_fire_points(world, maps),
+			      "item fire points: every arrival, departure, unequip and gold gain passes its point with its cause");
+			check(world_runtime::self_test_spawn_kinds(world, maps),
+			      "spawn kinds: every spawn path rolls and spawns with its own kind");
+			check(world_runtime::self_test_map_creature_limit(world, maps),
+			      "map creature limit: the count follows every kind; at the limit a fixed respawn, a random group and a "
+			      "summon are refused, below it they proceed; no row takes the default 1000");
+			check(world_runtime::self_test_creature_mana_regen(world, maps),
+			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
+			check(world_runtime::self_test_gm_mode(world, maps),
+			      "gm mode: wire, enter notice, /gm, observer broadcast, world chat to all, audit detail");
+			check(world_runtime::self_test_map_and_world_points(world, maps),
+			      "map points: login, warp, logout and shutdown once each; world_every_second once a second");
+			// HB-0395 groundwork (server-A): the health, damage, attack, target, status, cost and creature-cast points.
+			check(world_runtime::self_test_health_funnel_outcome(world, maps),
+			      "health funnel: returns the damage applied; spell, arrow and field show it, grace showing 0");
+			check(world_runtime::self_test_creature_damage_point(world, maps),
+			      "creature damage: one outgoing point for a player victim and a creature victim");
+			check(world_runtime::self_test_attack_gate_reach(world, maps),
+			      "attack gate: one reach decision strikes either victim at reach and neither past it");
+			check(world_runtime::self_test_target_switch_keeps_leash(),
+			      "target switch: the leash anchor and the give-up clock stand");
+			check(world_runtime::self_test_status_end_funnel(world, maps),
+			      "status end: expiry, every break, death and both dispels pass the funnel; apply names its carrier");
+			check(world_runtime::self_test_arm_time_spell_cost(world, maps),
+			      "arm-time cost: worked out at the arm, charged from it at the resolve, forgotten on a cancel");
+			check(world_runtime::self_test_creature_cast_target_rule(world, maps),
+			      "creature cast: faction spares its own side, everyone does not, keepers never; paid from its mana");
+			check(world_runtime::self_test_creature_cast_outlives_caster(world, maps),
+			      "dying caster: the blast lands after the caster dies and after its body is gone");
+			// HB-0395 wave 2 (server-B2): the script settings, strings, text and state files.
+			check(scripts::self_test_script_files(std::filesystem::current_path()),
+			      "script files: settings written, partial, bad at boot and live; string ids; subtitle slots; state round "
+			      "trips, random spawns, a broken file and a resumed modifier");
+			// HB-0395 wave 2 (server-A2): the script framework on probe scripts.
+			check(world_runtime::self_test_script_hook_chain(world, maps),
+			      "script chain: order across a creature's slots and a player's tables, end_chain, edits, faults, teardown");
+			check(world_runtime::self_test_script_registry(world, maps),
+			      "script registry: unique ids and names, cardinality faults, named ids, settings, relink");
+			check(world_runtime::self_test_script_modifiers(world, maps),
+			      "script modifiers: the chance then the weights, never an ineligible one, summon_use, one instance");
+			check(world_runtime::self_test_script_flags(world, maps),
+			      "script flags: a summon runs its type's scripts, boss_mode keeps a woken creature awake");
+			check(world_runtime::self_test_summon_owner_side(world, maps),
+			      "summon owner side: no script pick, owner hit or held chase makes a summon target its owner's side");
+			// HB-0406: the six creature modifiers.
+			check(world_runtime::self_test_entity_modifiers(world, maps),
+			      "entity modifiers: berserk, warded, armored, poisonous, venomous, explosive; the even split; the exempt");
+			// HB-0395 wave 3: every catalogue hook at its fire point, on probe scripts.
+			check(world_runtime::self_test_script_hooks_creature_life(world, maps),
+			      "script hooks: after spawn, wake and reload, on_regen for both pools, before_despawn, at their points");
+			check(world_runtime::self_test_script_hooks_creature_decisions(world, maps),
+			      "script hooks: engage, chase, disengage, before_attack, on_attack for a swing and a spell, cast, refusal");
+			check(world_runtime::self_test_script_hooks_combat(world, maps),
+			      "script hooks: on_hit per kind, attacker first, after_hit, retaliate, kill credit, death spell, end_chain");
+			check(world_runtime::self_test_script_hooks_player(world, maps),
+			      "script hooks: player chain order, gold, cast cost, regen, item cancels, map and world hooks");
+			check(world_runtime::self_test_script_hooks_inert_and_gaps(world, maps),
+			      "script hooks: an inert subscriber changes nothing; subtitle, items reload and spell checks");
+			// HB-0401 / HB-0405: declared attacks, then the guards' scripts.
+			check(world_runtime::self_test_declared_attacks(world, maps),
+			      "declared attacks: picked by the gap, the chase stops at the farthest usable, a critical's bonus lands");
+			check(world_runtime::self_test_guard_scripts(world, maps),
+			      "guard scripts: linked to the three guards alone; critical within 4, a Lightning swing at 50% across 1-6");
+			check(world_runtime::self_test_beast_scripts(world, maps),
+			      "beast scripts: cyclops critical to 3 and Lightning to 6, hellhound critical to 2 and Lightning to 6, at 50%");
+			// HB-0413: the combat modules and creature entity scripts.
+			check(world_runtime::self_test_combat_modules(world, maps),
+			      "combat modules: the cast-first odds, the bonus flag, the aim past the target, the wyvern's adjacent swing");
+			check(world_runtime::self_test_creature_entity_scripts(world, maps),
+			      "creature entity scripts: each of the 23 creatures runs its own entity script; boss_mode on the six bosses");
+			check(world_runtime::self_test_unicorn(world, maps),
+			      "unicorn: neutral until struck by a player or a creature, fights back, neutral again after");
+			check(world_runtime::self_test_creature_cast_cooldown(world, maps),
+			      "cast cooldown: can_cast asks spell, mana and cooldown; a cast out or out of range starts it");
+			check(world_runtime::self_test_peace_rules(world, maps),
+			      "peace rules: no player may harm the neutral guard; a traveler is never a criminal");
+			check(world_runtime::self_test_summon_owner_stream(world, maps),
+			      "summon owner: a summon streams its owner's current id; the two wire fields round-trip");
+			check(world_runtime::self_test_pets(world, maps),
+			      "pets: a worn pendant's pet follows its owner's visibility, unequip and death; never a target");
+			check(world_runtime::self_test_summon_logout(world, maps),
+			      "summon logout: the owner leaving lays their summons down dead; no experience, no drop, count released");
+			check(world_runtime::self_test_summon_lifecycle(world, maps),
+			      "summon lifecycle: appears on the conjuring tick; lasts the setting; dismissed past 2x the radius "
+			      "or on another map");
+			check(world_runtime::self_test_faction_enforcer(world, maps),
+			      "faction enforcer: the nearest enemy of either kind, a same-faction player only once struck, neutral "
+			      "guards on creatures alone");
 
 			// The three models must stay MySQL-ready (plan P3): each message is one reason validate(mysql) refused.
 			const std::vector<std::string> mysql_problems = hb::shared::schema::mysql_model_problems();
@@ -445,7 +576,9 @@ namespace hb::server
 			}
 			check(mysql_problems.empty(), "database models validate for the MySQL dialect");
 
-			log::info("world self-test {}", check.ok() ? "PASSED" : "FAILED");
+			// world_self_test_verify.ps1 matches "world self-test PASSED" in the log.
+			log::set_console_level(log::level::info);
+			hb::shared::util::report_self_test_summary("world self-test");
 			return check.ok();
 		}
 #endif
@@ -455,13 +588,13 @@ namespace hb::server
 	int run(const std::vector<std::string_view>& arguments)
 	{
 		log::info("Helbreath World Server {}", hb::shared::version_string(hb::shared::component::server));
-		log::info("source state: {} ({})", hb::shared::commit_sha(),
-		          hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
+		log::debug("source state: {} ({})", hb::shared::commit_sha(),
+		           hb::shared::source_clean() ? "clean" : "dirty working tree, build id is a fingerprint");
 		// The databases are versioned apart from the servers (.claude/docs/versioning/release_versioning.md),
 		// so the release the shipped migrations belong to is worth stating alongside.
 		log::info("database release {}", hb::shared::release_version(hb::shared::component::sql));
 		// The login server must run the same hb_schema build; the inter-server hello compares this.
-		log::info("hb_schema {}", schema_library_hash());
+		log::debug("hb_schema {}", schema_library_hash());
 
 		// An OPERATOR flag (parsed in every build, not a test hook): honoured in DEV only, and hb_schema copies
 		// each schema before applying anything (schema/schema.h, destructive_policy).
@@ -473,6 +606,15 @@ namespace hb::server
 				allow_destructive_schema = true;
 			}
 		}
+
+		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
+		const bool reorder_columns =
+			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
+
+		// "--list-script-targets": every script's filter step over the catalogs, printed per script and per creature
+		// type, then exit (plan creature_scripting 2c). An OPERATOR flag: a scripter checks a filter with no server.
+		const bool list_script_targets =
+			std::find(arguments.begin(), arguments.end(), "--list-script-targets") != arguments.end();
 
 		// "--write-default-config <file>": write the commented worldserver.json (every key at its default) and exit.
 		// An OPERATOR flag: it is how the tracked bin/server/worldserver.json is regenerated after a key is added.
@@ -555,7 +697,12 @@ namespace hb::server
 		schema_options.assets_dir = assets_dir;
 		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
 		                                                 : hb::shared::schema::destructive_policy::refuse;
-		schema_options.world_only = self_test;
+		schema_options.world_only = self_test || list_script_targets;
+		schema_options.reorder_columns = reorder_columns;
+		if (reorder_columns)
+		{
+			log::info("--reorder-columns: this boot reorders columns of hb_world and hb_gamedata to the declared order");
+		}
 		if (allow_destructive_schema)
 		{
 			log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
@@ -638,12 +785,17 @@ namespace hb::server
 		                                      hb::shared::game::default_spawn_direction);
 		if (spawn.has_value())
 		{
-			log::info("starting map '{}' initial spawn ({},{}) dir {} is valid",
-			          hb::shared::game::starting_map_name, spawn->x, spawn->y, spawn->direction);
+			log::debug("starting map '{}' initial spawn ({},{}) dir {} is valid", hb::shared::game::starting_map_name,
+			           spawn->x, spawn->y, spawn->direction);
 		}
 		else
 		{
 			log::warning("starting map '{}' has no valid initial spawn", hb::shared::game::starting_map_name);
+		}
+
+		if (list_script_targets)
+		{
+			return print_script_targets(creatures, items, maps) ? 0 : 1;
 		}
 
 		// A self-test boot attached world alone (world_only), so it stops before anything needs player or gamedata.
@@ -715,7 +867,6 @@ namespace hb::server
 			config.value("interserver_port", hb::shared::net::world_interserver_port);
 		const auto game_port = config.at("port").get<std::uint16_t>();
 		const auto bind_address = config.at("bind_address").get<std::string>();
-		log::info("game server configured: {}:{}", bind_address, game_port);
 
 		// Every tunable the runtime reads, built from the checked document; a reload builds the same thing again.
 		const world_config tuning = build_world_config(config);
@@ -735,7 +886,7 @@ namespace hb::server
 				references.emplace(map.id, dests.front());
 			}
 		}
-		log::info("sky: {} building map(s) inherit weather from a reference", references.size());
+		log::debug("sky: {} building map(s) inherit weather from a reference", references.size());
 		sky.load(gamedata, loaded_maps, references);
 
 		// plans/completed/chat_system.md phase 8. Constructed here so it outlives the runtime and its
@@ -745,9 +896,12 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, tuning, interserver_port, game_port, bind_address);
 		runtime.set_content_fingerprints(loaded_at);
+		runtime.set_assets_dir(assets_dir); // request_content_reload reads new data migrations here (HB-0477)
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);
+		// The script files (HB-0395): settings in <assets>/scripts, state in <assets>/scripts/metadata, before run() spawns.
+		runtime.open_script_files(assets_dir / scripts::script_settings_files::directory_name);
 #ifdef DEF_CLAUDE_TESTING
 		runtime.set_resave_every_creature(resave_creatures);
 		if (npc_activation_radius > 0)

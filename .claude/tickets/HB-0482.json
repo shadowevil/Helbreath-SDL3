@@ -1,0 +1,20 @@
+{
+  "id": "HB-0482",
+  "summary": "Finish the Tahoma switch in game; retire Open Sans",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T19:12:53Z",
+  "updated": "2026-10-12T21:16:18Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0481"
+    ]
+  },
+  "body": "User, 2026-10-12: finish the move to Tahoma in game. Every in-game text that draws in Open Sans (font_face::body, body_bold, digits) moves to wine_tahoma / wine_tahoma_bold: chat, tooltips, labels and nameplates, say bubbles, shop, inventory counts, status icon bar, HUD digits. Open Sans is retired once nothing reads it (retire-unused rule). Italic then uses the synthetic slant (HB-0481), since Tahoma has no italic. Starts after HB-0481 phase 1 lands, because both touch chat_overlay and the tooltip and font paths.\n\nUser, 2026-10-12: start only after HB-0481 rich text is 100% finished (all phases), not just phase 1.\n"
+}

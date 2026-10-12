@@ -1,4 +1,5 @@
 #include "schema/models/models.h"
+#include "shared/game/appearance.h"
 #include "shared/game/entity.h"
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
@@ -54,6 +55,43 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0478: one row per chat command; the server maps the id to its class (chat_command_id).
+				table_builder t("chat_commands");
+				// Identity. Authored ids, never reused: the server's chat_command_id enum holds them.
+				t.integer("id").key().check("id > 0");
+				// The word typed after '/', lower case.
+				t.text("invoker").unique().max_length(chat_command_invoker_max_length).check("invoker = lower(invoker)");
+				// Gate: the lowest role level that may run it (roles.role_level).
+				t.integer("role_level");
+				// Text: localization key of the description.
+				t.text("description_key").max_length(chat_command_description_key_max_length);
+				t.references("role_level", "roles", "role_level", schemata::ReferentialAction::no_action);
+				t.index("idx_chat_commands_role_level", {"role_level"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0478: a command's parameters, in typed order.
+				table_builder t("chat_command_parameters");
+				// Identity.
+				t.integer("command_id").key();
+				t.integer("position").key().check("position >= 0");
+				// Shape. value_kind: 1 int, 2 uint, 3 text_word, 4 text_rest, 5 player_name, 6 item_ref, 7 creature_ref,
+				// 8 map_ref, 9 bool (hb::shared::game::chat_command_value_kind).
+				t.integer("value_kind").check("value_kind BETWEEN 1 AND 9");
+				t.integer("is_optional").defaults("0").flag();
+				// Gate: the lowest role level that may supply this parameter; 0 = anyone who may run the command.
+				t.integer("role_level").defaults("0");
+				// Text: localization keys.
+				t.text("name_key").max_length(chat_command_name_key_max_length);
+				t.text("description_key").max_length(chat_command_description_key_max_length);
+				t.references("command_id", "chat_commands", "id", schemata::ReferentialAction::cascade);
+				t.references("role_level", "roles", "role_level", schemata::ReferentialAction::no_action);
+				t.index("idx_chat_command_parameters_role_level", {"role_level"});
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("creature_spawns");
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
@@ -103,6 +141,9 @@ namespace hb::shared::schema::models
 				t.integer("is_aggressive").defaults("0").flag();
 				t.integer("faction").defaults("1");
 				t.integer("invulnerable").defaults("0").flag();
+				t.integer("interactable").defaults("0").flag();
+				// HB-0395: chance (percent) a spawn of this type rolls for an entity modifier; 0 = never modified.
+				t.integer("modifier_chance_percent").defaults("0").check("modifier_chance_percent BETWEEN 0 AND 100");
 				t.integer("move_delay_ms").defaults("500");
 				// HB-0394: one walk step (one tile) in ms, from the 1999 client's move animation; 0 = the shared default.
 				t.integer("walk_ms").defaults("0").check("walk_ms >= 0");
@@ -110,7 +151,6 @@ namespace hb::shared::schema::models
 				t.integer("regen_time").defaults("5000");
 				t.real("regen_percent").defaults("0.01");
 				t.integer("regen_tick").defaults("1000");
-				t.integer("interactable").defaults("0").flag();
 				model.add_table(t.take());
 			}
 
@@ -205,19 +245,81 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::magic_damage_penalty)));
-				// The 0017 range, before magic_damage_penalty (HB-0388).
+				                                    static_cast<int>(game::item_effect::cure_poison)));
+				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::magic_damage_penalty)));
+				// The range before restore_mana / restore_stamina (HB-0450).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::summon_pet)));
+				// The range before cure_poison (HB-0466).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::restore_stamina)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
 				                       static_cast<int>(game::effect_trigger::on_item_use),
-				                       static_cast<int>(game::effect_trigger::on_equipped_use)));
+				                       static_cast<int>(game::effect_trigger::on_equip)));
+				// The range before on_equip (HB-0436).
+				t.retire_check(std::format("trigger_type BETWEEN {} AND {}",
+				                           static_cast<int>(game::effect_trigger::on_item_use),
+				                           static_cast<int>(game::effect_trigger::on_equipped_use)));
 				t.integer("value_min").defaults("0");
 				t.integer("value_max").defaults("0");
 				t.integer("cooldown_ms").defaults("0");
-				t.table_check("ck_item_effects_value_range", "value_max >= value_min");
+				// summon_pet stores pet_id in value_min and tier in value_max, not a range, so only the other kinds keep max >= min
+				// (HB-0436); this replaces ck_item_effects_value_range, retired by name.
+				t.retire_check("ck_item_effects_value_range");
+				t.table_check("ck_item_effects_value_range_or_pet",
+				              std::format("kind = {} OR value_max >= value_min",
+				                          static_cast<int>(game::item_effect::summon_pet)));
+				model.add_table(t.take());
+			}
+
+			{
+				// Every authored colour, per usage (HB-0442). id 0 is never a row: a stored 0 means "default, no tint".
+				// How a usage applies its colour (multiply, luminance tint) is code, not a column.
+				table_builder t("appearance_colors");
+				t.integer("usage").key().check(std::format("`usage` BETWEEN {} AND {}",
+				                                            static_cast<int>(game::appearance_usage_first),
+				                                            static_cast<int>(game::appearance_usage_last)));
+				t.integer("id").key().check("id > 0");
+				t.integer("red").check("red BETWEEN 0 AND 255");
+				t.integer("green").check("green BETWEEN 0 AND 255");
+				t.integer("blue").check("blue BETWEEN 0 AND 255");
+				model.add_table(t.take());
+			}
+
+			{
+				// An item set (HB-0465): wearing pieces_required of its members grants bonus_kind, a game::item_set_bonus
+				// (shared/game/item.h). Display name: localization item.set.<set_name>.name.
+				table_builder t("item_set_definitions");
+				t.integer("id").key();
+				t.text("set_name").unique().max_length(authored_name_max_length);
+				t.integer("pieces_required").check("pieces_required >= 1");
+				// Percent added to the wearer's physical (melee + bow) / spell damage while the set is complete (10 = x1.10).
+				t.integer("physical_damage_bonus_pct").defaults("0").check("physical_damage_bonus_pct BETWEEN 0 AND 100");
+				t.integer("magic_damage_bonus_pct").defaults("0").check("magic_damage_bonus_pct BETWEEN 0 AND 100");
+				t.integer("bonus_kind").check(std::format("bonus_kind BETWEEN {} AND {}",
+				                                          static_cast<int>(game::item_set_bonus::none),
+				                                          static_cast<int>(game::item_set_bonus::dark_knight_shadow)));
+				// The range before dark_knight_shadow (2026-10-12).
+				t.retire_check(std::format("bonus_kind BETWEEN {} AND {}",
+				                           static_cast<int>(game::item_set_bonus::none),
+				                           static_cast<int>(game::item_set_bonus::hero_item_flameburst)));
+				model.add_table(t.take());
+			}
+
+			{
+				// Set membership, by item id; an item may belong to several sets (HB-0465).
+				table_builder t("item_sets");
+				t.integer("set_id").key();
+				t.integer("item_id").key();
+				t.references("set_id", "item_set_definitions", "id", schemata::ReferentialAction::cascade);
+				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_item_sets_item_id", {"item_id"});
 				model.add_table(t.take());
 			}
 
@@ -226,10 +328,18 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.text("item_name");
 				t.integer("display_id");
+				// 1 = a player may recolour this piece (player_items.color_id); HB-0442.
+				t.integer("recolor").defaults("0").flag();
+				// The item's own fixed tint: an appearance_colors id of usage `item`; 0 = the art as drawn (HB-0450). Not a
+				// foreign key: 0 is a real state no row can hold, and the usage is implied. The server refuses boot on a bad id.
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("equip_position").defaults("0");
 				t.integer("material_type").defaults("0");
 				t.integer("item_type").defaults("0");
 				t.integer("item_sub_type").defaults("0");
+				// On a ranged weapon, the item_sub_type of the ammunition it fires (any item_type ammunition item of that
+				// sub-type); 0 = not a ranged weapon, a real state (HB-0464).
+				t.integer("ammo_sub_type").defaults("0").check("ammo_sub_type >= 0");
 				t.integer("is_equippable").defaults("0").flag();
 				// -1 = UNLIMITED (gold), a real state; otherwise 1..32767, the client cache's int16 (HB-0282).
 				t.integer("max_stack").defaults("1").check("max_stack = -1 OR max_stack BETWEEN 1 AND 32767");
@@ -240,17 +350,21 @@ namespace hb::shared::schema::models
 				t.integer("effect_id3").defaults("0").check("effect_id3 >= 0");
 				t.integer("effect_id4").defaults("0").check("effect_id4 >= 0");
 				t.integer("max_usage").defaults("0");
+				t.integer("max_durability").defaults("0");
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
 				t.integer("sex_restriction").defaults("0");
+				// The only game::faction that may obtain or equip it (aresden, elvine); 0 = any faction (HB-0463).
+				t.integer("faction_restriction")
+					.defaults("0")
+					.check(std::format("faction_restriction IN (0, {}, {})", static_cast<int>(game::faction::aresden),
+				                       static_cast<int>(game::faction::elvine)));
 				t.integer("sell_price").defaults("100");
 				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price.
 				t.integer("buy_price").defaults("-1");
-				t.integer("max_durability").defaults("0");
-				// game::ammo_type (shared/game/item.h): 0 none. On a ranged weapon the ammunition it consumes, on an
-				// ammunition item the kind it is; 0 is the real state "uses / is none", so NOT NULL.
-				t.integer("ammo_type").defaults("0");
+				t.table_check("ck_items_ammo_on_weapons_only",
+				              std::format("ammo_sub_type = 0 OR item_type = {}", static_cast<int>(game::item_type::weapon)));
 				t.table_check("ck_items_effect_slot2_after_slot1", "effect_id2 = 0 OR effect_id1 <> 0");
 				t.table_check("ck_items_effect_slot3_after_slot2", "effect_id3 = 0 OR effect_id2 <> 0");
 				t.table_check("ck_items_effect_slot4_after_slot3", "effect_id4 = 0 OR effect_id3 <> 0");
@@ -262,6 +376,17 @@ namespace hb::shared::schema::models
 				t.text("key").key().max_length(localization_key_max_length);
 				t.text("locale").key().max_length(localization_locale_max_length);
 				t.text("text");
+				model.add_table(t.take());
+			}
+
+			{
+				// A map's creature ceiling (HB-0416): every non-player creature on the map counts toward it - fixed,
+				// random, followers, summons, scripted - and a spawn that would pass it is refused. No row, the server's
+				// default ceiling.
+				table_builder t("map_creature_limits");
+				t.integer("map_id").key();
+				t.integer("creature_limit").check("creature_limit >= 1");
+				t.references("map_id", "maps", "id", schemata::ReferentialAction::cascade);
 				model.add_table(t.take());
 			}
 
@@ -403,6 +528,19 @@ namespace hb::shared::schema::models
 			// HB-0391: multi-creature spawns became map_random_spawn_rules / map_random_spawn_members.
 			model.retire_table("creature_spawn_members");
 			model.add_table(database_environment_table());
+
+			{
+				// HB-0478: the chat-command roles. A role is a numeric level; a command and a parameter name the lowest level
+				// that may use them. Granted only by editing player.character_roles in the database, never by a command.
+				table_builder t("roles");
+				// Authored ids, written explicitly.
+				t.integer("id").key().check("id > 0");
+				// 0 = player, 100 = admin; the gap leaves room for levels between. Unique: it is what the two tables below point at.
+				t.integer("role_level").unique().check("role_level >= 0");
+				// Localization key of the role's name (role.player, role.admin).
+				t.text("name_key").max_length(role_name_key_max_length);
+				model.add_table(t.take());
+			}
 
 			{
 				table_builder t("shop_items");
@@ -548,6 +686,9 @@ namespace hb::shared::schema::models
 				t.integer("category").defaults("1").check("category BETWEEN 0 AND 2");
 				t.integer("required_int").defaults("0").check("required_int >= 0");
 				t.integer("required_level").defaults("0").check("required_level >= 0");
+				t.integer("required_spirit").defaults("0").check("required_spirit >= 0");
+				// HB-0388: an item that must be EQUIPPED to cast it, or NULL for none (as gameobject_use_rules).
+				t.integer("required_item_id").null();
 				t.integer("mana_cost").defaults("0").check("mana_cost >= 0");
 				t.integer("circle").defaults("0").check("circle BETWEEN 0 AND 9");
 				t.integer("learnable").defaults("1").flag();
@@ -569,19 +710,16 @@ namespace hb::shared::schema::models
 					.defaults("0")
 					.check("max_hits_per_target_per_tick >= 0");
 				t.integer("max_hits_per_target_total").defaults("0").check("max_hits_per_target_total >= 0");
+				t.integer("max_hits_per_target_per_strike")
+					.defaults("0")
+					.check("max_hits_per_target_per_strike >= 0");
+				t.integer("beat_step_ms").defaults("40").check("beat_step_ms >= 0");
 				t.integer("retarget_each_tick").defaults("1").flag();
 				t.integer("can_target_self").defaults("0").flag();
 				t.integer("can_target_friendly").defaults("0").flag();
 				t.integer("can_target_enemy").defaults("1").flag();
 				t.integer("requires_wand").defaults("1").flag();
-				t.integer("beat_step_ms").defaults("40").check("beat_step_ms >= 0");
-				t.integer("max_hits_per_target_per_strike")
-					.defaults("0")
-					.check("max_hits_per_target_per_strike >= 0");
 				t.integer("castable_in_no_damage_zone").defaults("0").flag();
-				t.integer("required_spirit").defaults("0").check("required_spirit >= 0");
-				// HB-0388: an item that must be EQUIPPED to cast it, or NULL for none (as gameobject_use_rules).
-				t.integer("required_item_id").null();
 				t.references("outcome_set_id", "spell_outcome_sets", "id", schemata::ReferentialAction::no_action);
 				t.references("required_item_id", "items", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_spells_outcome_set_id", {"outcome_set_id"});
@@ -607,32 +745,32 @@ namespace hb::shared::schema::models
 					.unique()
 					.max_length(authored_name_max_length)
 					.check("internal_name = lower(internal_name)");
+				// The client display catalog's look for the status, or NULL for none - never '' standing in for it.
+				t.text("display_id").null().check("display_id <> ''");
 				t.integer("positive").defaults("0").flag();
 				t.integer("exclusive_group").defaults("0");
 				t.integer("max_stacks").defaults("1").check("max_stacks >= 1");
+				t.integer("reapply_policy").defaults("0").check("reapply_policy BETWEEN 0 AND 4");
 				t.integer("default_tick_ms").defaults("0").check("default_tick_ms >= 0");
+				t.integer("persists_through_death").defaults("0").flag();
 				t.integer("blocks_move").defaults("0").flag();
 				t.integer("blocks_attack").defaults("0").flag();
 				t.integer("blocks_cast").defaults("0").flag();
 				t.integer("blocks_pickup").defaults("0").flag();
+				t.integer("breaks_on_damage").defaults("0").flag();
+				t.integer("breaks_on_cast").defaults("0").flag();
+				t.integer("breaks_on_attack").defaults("0").flag();
 				t.integer("speed_scale_pct").defaults("100").check("speed_scale_pct > 0");
+				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
 				t.integer("damage_floor_hp").defaults("0").check("damage_floor_hp >= 0");
 				t.integer("defense_bonus").defaults("0");
 				t.integer("magic_damage_pct").defaults("100").check("magic_damage_pct >= 0");
-				// The client display catalog's look for the status, or NULL for none - never '' standing in for it.
-				t.text("display_id").null().check("display_id <> ''");
-				t.real("speed_modifier_factor").defaults("1.0").check("speed_modifier_factor > 0");
-				t.integer("breaks_on_damage").defaults("0").flag();
 				t.integer("cast_success_modifier_pct").defaults("0");
 				t.integer("jumbles_chat").defaults("0").flag();
 				t.integer("hides_from_enemies").defaults("0").flag();
 				t.integer("inverts_movement").defaults("0").flag();
 				t.integer("disguises_factions").defaults("0").flag();
-				t.integer("breaks_on_cast").defaults("0").flag();
-				t.integer("breaks_on_attack").defaults("0").flag();
 				t.integer("masks_identity").defaults("0").flag();
-				t.integer("persists_through_death").defaults("0").flag();
-				t.integer("reapply_policy").defaults("0").check("reapply_policy BETWEEN 0 AND 4");
 				model.add_table(t.take());
 			}
 

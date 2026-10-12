@@ -141,9 +141,9 @@ namespace hb::server
 			return false;
 		}
 		m_last_metrics = std::chrono::steady_clock::now();
-		log::info("{}: worker started (linger {} ms, anchor {}, up to {} statement(s) per transaction)",
-		          m_settings.name, m_settings.flush_linger.count(), linger_anchor_name(m_settings.anchor),
-		          m_settings.max_ops_per_transaction);
+		log::debug("{}: worker started (linger {} ms, anchor {}, up to {} statement(s) per transaction)",
+		           m_settings.name, m_settings.flush_linger.count(), linger_anchor_name(m_settings.anchor),
+		           m_settings.max_ops_per_transaction);
 		return true;
 	}
 

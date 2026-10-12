@@ -94,10 +94,10 @@ namespace hb::client
 		// THE LIGHT ("light" block), through the frame's light list, so it shows only where the scene is darkened
 		bool light_enabled = true;               // "enabled": false keeps the strike unlit at night
 		color light_color{150, 190, 255, 255};   // "color" [r,g,b] 0..255
-		double light_strength = 0.6;             // "strength" 0..4: the pool's peak; above 1 spends extra passes
-		double light_radius = 56.0;              // "radius" 4..480 world px, the wide (screen x) axis
-		double light_radius_y = 28.0;            // "radius_y" 4..480 world px, the foreshortened axis
-		double light_position = 0.75;            // "position" 0..1: where along attacker -> target the pool sits
+		double light_strength = 0.6;             // "strength" 0..4: the lit strip's peak; above 1 spends extra passes
+		// "half_width" 4..480 world px: how far the light reaches either side of the line, a round pool's radius
+		// (foreshortened 2:1 on the ground like every pool), grown by the line's height as any lifted pool is
+		double light_half_width = 28.0;
 		double light_flicker = 0.35;             // "flicker" 0..1: how far it dips at each crackle dwell
 	};
 
@@ -169,7 +169,8 @@ namespace hb::client
 			return m_strikes;
 		}
 
-		// Each landed strike's light pool, declared to the frame's light list.
+		// Each landed strike's light, declared to the frame's light list: a row of soft pools along the ground under
+		// the lit stretch of its line (HB-0397), from the fading front to the travelling one, evenly bright.
 		void gather_lights(light_controller& lights);
 
 		// One strike's sparks and specks, additively over the lit world. `depth` holds the stamp's rows at the two
@@ -228,6 +229,28 @@ namespace hb::client
 		static constexpr double min_light_dwell_seconds = 1.0 / 60.0;
 		// the sparks burn at their authored peak; the sweeping front, not a uniform strength, is what fades them
 		static constexpr double full_strength = 1.0;
+		// the light's lit stretch ends at the MIDDLE of each front's soft edge, where the sparks are half lit
+		static constexpr double front_centre_share = 0.5;
+		// a cost bound on one strike's pools: past it the spacing widens, and the even-brightness share follows
+		static constexpr int max_light_pools = 64;
+
+		// The line the field burns along: its two ends in the air, the share of it before the field begins (clear
+		// of the attacker) and the field's length in tiles.
+		struct field_line
+		{
+			world_point from_point{};
+			world_point to_point{};
+			double start = 0.0;
+			double field_tiles = 0.0;
+		};
+		// The two fronts in FIELD units (0 = the field's start, 1 = the target): GO's leading edge and FADE's.
+		struct field_fronts
+		{
+			double grow_front = 0.0;
+			double grow_width = 0.0;
+			double sweep_front = 0.0;
+			double sweep_width = 0.0;
+		};
 
 		// GO's length for this strike: its ride-along override, else the tuning's.
 		[[nodiscard]] double travel_seconds_of(const strike& subject) const
@@ -242,8 +265,10 @@ namespace hb::client
 		// How far through GO, and through FADE, the strike is: each 0 before its phase, 1 once past it.
 		[[nodiscard]] double travel_progress(const strike& subject) const;
 		[[nodiscard]] double fade_progress(const strike& subject) const;
-		// The LIGHT's strength now: rising across GO, 1 through FLASH, falling to 0 across FADE.
-		[[nodiscard]] double envelope(const strike& subject) const;
+		// The strike's line now; false when it has no length to burn along.
+		[[nodiscard]] bool field_line_of(const strike& subject, field_line& out) const;
+		// Where the fronts stand now on a field `field_tiles` long.
+		[[nodiscard]] field_fronts fronts_of(const strike& subject, double field_tiles) const;
 		// How many of a block's arcs a field `field_tiles` long burns: its density, up to the block's cap.
 		[[nodiscard]] static int arcs_for(double density, double field_tiles, int cap);
 		// The ground point a fraction `along` of the way from the attacker's foot to the target's.

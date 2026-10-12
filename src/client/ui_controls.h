@@ -38,6 +38,10 @@ namespace hb::client
 	    ui_widgets::thumb_a_l,  ui_widgets::thumb_a_c, ui_widgets::thumb_a_r,
 	    ui_widgets::thumb_a_bl, ui_widgets::thumb_a_b, ui_widgets::thumb_a_br};
 
+	// A flat dark form field in `fill` with a 1px border, brighter while `hot` (the dropdown's box and list, the
+	// segmented control's frame).
+	void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill);
+
 	// A vertically scrolling viewport with the baked 9-patch scrollbar in a right-hand gutter. The owner
 	// draws content between begin()/end(), shifted up by scroll_offset(), and forwards events.
 	class scroll_view
@@ -187,12 +191,9 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const; // how many options the open popup shows at once (the rest scroll)
 		[[nodiscard]] int max_scroll() const;    // the largest valid m_scroll for the current option count
 
-		// a flat dark field in `fill` with a 1px border (the closed box and the open list)
-		static void draw_field_box(renderer& target, const rect& box, bool hot, const color& fill);
 		// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
 		static void draw_caret(renderer& target, const rect& box);
 
-		static constexpr color field_border{96, 82, 60, 255};
 		static constexpr color caret_color{182, 160, 120, 255};
 		static constexpr int field_text_pad = 7;
 		static constexpr int option_height = 18;
@@ -208,6 +209,43 @@ namespace hb::client
 		int m_hover = -1;
 		int m_scroll = 0;                        // first visible option when the list scrolls
 		int m_max_visible = default_max_visible; // set_visible_count overrides
+	};
+
+	// A segmented control (HB-0396): one bordered field split into adjacent segments, one per option, the selected
+	// one highlighted. Segments are sized to their labels and share out the bounds. A click picks a segment.
+	class segmented_control
+	{
+	public:
+		void set_options(std::vector<std::string> options);
+		[[nodiscard]] const std::vector<std::string>& options() const { return m_options; }
+		void set_selected(int index); // clamped into the options
+		[[nodiscard]] int selected() const { return m_selected; }
+		[[nodiscard]] std::string_view selected_text() const;
+
+		// Measures the labels in the face this control draws with; call once the options and the face are known.
+		void measure(font& label_font);
+		[[nodiscard]] bool measured() const { return !m_options.empty() && m_label_widths.size() == m_options.size(); }
+		// the width that seats every label with its padding (0 before measure)
+		[[nodiscard]] int natural_width() const;
+
+		void set_bounds(const rect& box) { m_box = box; }
+		[[nodiscard]] const rect& bounds() const { return m_box; }
+		// one segment's hit rect inside the bounds; empty when out of range
+		[[nodiscard]] rect segment_rect(std::size_t index) const;
+
+		void render(renderer& target, font& label_font) const;
+		// A left click on a segment selects it. Returns consumed; sets `changed` when the selection moved.
+		bool handle_event(const event& incoming, bool& changed);
+
+	private:
+		static constexpr int segment_label_pad = 5; // air each side of a segment's label
+		static constexpr int divider_width = 1;     // the border line between two segments
+
+		std::vector<std::string> m_options;
+		std::vector<int> m_label_widths; // measure()'s result, one per option
+		int m_selected = 0;
+		int m_hover = -1;
+		rect m_box{};
 	};
 
 	// A horizontal slider from the baked 9-slice scrollbar art, snapping to min..max by step, with the

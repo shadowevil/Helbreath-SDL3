@@ -2,6 +2,8 @@
 
 #include "graphics_settings.h" // default_camera_zoom (the debug camera-zoom default)
 
+#include "shared/util/claude_testing.h"
+
 #include <cstdint>
 #include <filesystem>
 
@@ -60,6 +62,14 @@ namespace hb::client
 	// minimap_zoom::mid as an int, so this struct does not pull in the minimap's renderer headers
 	constexpr int default_minimap_zoom = 1;
 
+#ifdef DEF_CLAUDE_TESTING
+	// item_upscaler_choices' index of sharp_unsharp, the filter release builds ship, so this struct does not pull
+	// in the resampler (helbreath_game asserts the two agree)
+	constexpr int default_debug_item_upscaler = 2;
+	// path_candidates' index of astar_hashed, the search release builds ship (the movement code asserts the two agree)
+	constexpr int default_debug_pathfinder = 0;
+#endif
+
 	// How the Alt key reveals ground-item name labels (the Settings Game-tab dropdown).
 	enum class ground_names_mode : std::uint8_t
 	{
@@ -98,6 +108,9 @@ namespace hb::client
 		// study auto-advances to the next learnable circle when one runs out (plans/completed/magic-shop.md 5c.1)
 		bool spell_study_auto_advance = true;
 
+		// HB-0480: how long a status feed line stays before it fades out
+		double status_feed_seconds = 4.0;
+
 		// --- dev-only view-state, never persisted: the Debug tab and the keys both drive these ---
 		bool debug_perf = false;     // the on-screen performance overlay (draw cost + tile count)
 		bool debug_grid = false;     // the tile-boundary lattice (key g)
@@ -120,6 +133,13 @@ namespace hb::client
 		bool debug_cloud_occlusion = true;
 		// A/B for the ambient model (decisions/shadows/ambient-layer.md); Debug builds read it in the light pass
 		bool debug_legacy_ambient = false;
+
+#ifdef DEF_CLAUDE_TESTING
+		// which item upscaler the dialogs' inventory icons use, an index into item_upscaler_choices (HB-0396)
+		int debug_item_upscaler = default_debug_item_upscaler;
+		// which search plans click-to-move, an index into path_candidates (HB-0398)
+		int debug_pathfinder = default_debug_pathfinder;
+#endif
 
 		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.
 		bool run_toggle = false;

@@ -3,6 +3,7 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <format>
 
@@ -237,6 +238,7 @@ namespace hb::shared::net
 			{
 				writer.write_u16(worn[i].display_id);
 				writer.write_u8(worn[i].equip_position);
+				writer.write_u16(worn[i].color_id);
 			}
 		}
 
@@ -250,8 +252,28 @@ namespace hb::shared::net
 				worn_item piece;
 				piece.display_id = reader.read_u16();
 				piece.equip_position = reader.read_u8();
+				piece.color_id = reader.read_u16();
 				worn.push_back(piece);
 			}
+		}
+
+		// One script subtitle line, 6 bytes (HB-0395): shared by entity_appeared and entity_subtitle_changed.
+		void write_subtitle_line(payload_writer& writer, const subtitle_line& line)
+		{
+			writer.write_u16(line.subtitle_id);
+			writer.write_u8(line.has_colour);
+			writer.write_u8(line.r);
+			writer.write_u8(line.g);
+			writer.write_u8(line.b);
+		}
+
+		void read_subtitle_line(payload_reader& reader, subtitle_line& line)
+		{
+			line.subtitle_id = reader.read_u16();
+			line.has_colour = reader.read_u8();
+			line.r = reader.read_u8();
+			line.g = reader.read_u8();
+			line.b = reader.read_u8();
 		}
 
 		void write_character_list(payload_writer& writer, const std::vector<character_summary>& characters)
@@ -294,6 +316,7 @@ namespace hb::shared::net
 			writer.write_u32(item.item_id);
 			writer.write_u32(item.quantity);
 			writer.write_u8(item.location);
+			writer.write_u8(item.worn_slot);
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
 			writer.write_u8(item.pos_z);
@@ -307,6 +330,7 @@ namespace hb::shared::net
 			item.item_id = reader.read_u32();
 			item.quantity = reader.read_u32();
 			item.location = reader.read_u8();
+			item.worn_slot = reader.read_u8();
 			item.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			item.pos_y = static_cast<std::int16_t>(reader.read_u16());
 			item.pos_z = reader.read_u8();
@@ -675,6 +699,8 @@ namespace hb::shared::net
 		writer.write_u8(engagement);
 		writer.write_i32(criminal_count);
 		writer.write_u8(damage_allowed);
+		writer.write_u8(critical_strikes); // appended (HB-0424)
+		writer.write_u8(max_critical_strikes);
 		return writer.take();
 	}
 
@@ -710,6 +736,8 @@ namespace hb::shared::net
 			response.engagement = reader.read_u8();
 			response.criminal_count = reader.read_i32();
 			response.damage_allowed = reader.read_u8();
+			response.critical_strikes = reader.read_u8();
+			response.max_critical_strikes = reader.read_u8();
 		});
 	}
 
@@ -1278,6 +1306,106 @@ namespace hb::shared::net
 		});
 	}
 
+	//----------------------------------------------------------------------------
+	// chat commands (HB-0478)
+	//----------------------------------------------------------------------------
+
+	namespace
+	{
+		// u8 count, then per argument u8 length + bytes; each over-long argument is truncated to `max_size`.
+		void write_short_strings(payload_writer& writer, const std::vector<std::string>& values, std::size_t max_count,
+		                         std::size_t max_size)
+		{
+			const std::size_t count = std::min(values.size(), max_count);
+			writer.write_u8(static_cast<std::uint8_t>(count));
+			for (std::size_t at = 0; at < count; ++at)
+			{
+				const std::size_t size = std::min(values[at].size(), max_size);
+				writer.write_u8(static_cast<std::uint8_t>(size));
+				for (std::size_t byte = 0; byte < size; ++byte)
+				{
+					writer.write_u8(static_cast<std::uint8_t>(values[at][byte]));
+				}
+			}
+		}
+
+		// The reader half; false on a count over `max_count` (the reader's own validity covers a short payload).
+		[[nodiscard]] bool read_short_strings(payload_reader& reader, std::vector<std::string>& values,
+		                                      std::size_t max_count)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count > max_count)
+			{
+				return false;
+			}
+			for (std::size_t at = 0; at < count && reader.is_valid(); ++at)
+			{
+				const std::size_t size = reader.read_u8();
+				if (size > reader.remaining())
+				{
+					return false;
+				}
+				std::string value(size, char{});
+				for (std::size_t byte = 0; byte < size; ++byte)
+				{
+					value[byte] = static_cast<char>(reader.read_u8());
+				}
+				values.push_back(std::move(value));
+			}
+			return true;
+		}
+	} // namespace
+
+	message chat_command_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(command_id);
+		write_short_strings(writer, arguments, max_arguments, max_argument_size);
+		return writer.take();
+	}
+
+	std::optional<chat_command_request> chat_command_request::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<chat_command_request> request =
+			read_message<chat_command_request>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			value.command_id = reader.read_u16();
+			well_formed = read_short_strings(reader, value.arguments, max_arguments) && reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return request;
+	}
+
+	message chat_command_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(command_id);
+		writer.write_u16(static_cast<std::uint16_t>(code));
+		write_short_strings(writer, arguments, max_arguments, max_argument_size);
+		return writer.take();
+	}
+
+	std::optional<chat_command_result> chat_command_result::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<chat_command_result> result =
+			read_message<chat_command_result>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			value.command_id = reader.read_u16();
+			value.code = static_cast<chat_command_notice>(reader.read_u16());
+			well_formed = read_short_strings(reader, value.arguments, max_arguments) && reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return result;
+	}
+
 	message debug_kill_request::serialize() const
 	{
 		payload_writer writer(id);
@@ -1288,6 +1416,27 @@ namespace hb::shared::net
 	{
 		return read_message<debug_kill_request>(received, [](payload_reader&, auto&) {});
 	}
+
+#ifdef DEF_CLAUDE_TESTING
+	message debug_status_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(status_effect_id);
+		writer.write_u32(duration_ms);
+		writer.write_u32(target_object_id);
+		return writer.take();
+	}
+
+	std::optional<debug_status_request> debug_status_request::deserialize(const message& received)
+	{
+		return read_message<debug_status_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.status_effect_id = reader.read_u16();
+			request.duration_ms = reader.read_u32();
+			request.target_object_id = reader.read_u32();
+		});
+	}
+#endif // DEF_CLAUDE_TESTING
 
 	//----------------------------------------------------------------------------
 	// spells (.claude/design/plans/spells.md 4.32)
@@ -1415,6 +1564,7 @@ namespace hb::shared::net
 			writer.write_u8(beats[i].variant);
 			writer.write_u32(beats[i].target_id);
 		}
+		writer.write_u8(set_bonus); // appended (HB-0465)
 		return writer.take();
 	}
 
@@ -1442,6 +1592,7 @@ namespace hb::shared::net
 				beat.target_id = reader.read_u32();
 				value.beats.push_back(beat);
 			}
+			value.set_bonus = reader.read_u8();
 		});
 	}
 
@@ -1720,6 +1871,7 @@ namespace hb::shared::net
 		writer.write_u8(static_cast<std::uint8_t>(channel));
 		writer.write_u8(speaker_side);
 		writer.write_string(text);
+		writer.write_u8(speaker_gm); // appended (HB-0479)
 		return writer.take();
 	}
 
@@ -1732,6 +1884,7 @@ namespace hb::shared::net
 			line.channel = static_cast<chat_channel>(reader.read_u8());
 			line.speaker_side = reader.read_u8();
 			line.text = reader.read_string();
+			line.speaker_gm = reader.read_u8();
 		});
 	}
 
@@ -1850,7 +2003,27 @@ namespace hb::shared::net
 			writer.write_i32(row.sell_price);
 			writer.write_i32(row.buy_price);
 			writer.write_u16(row.max_durability);
-			writer.write_u8(row.ammo_type);
+			writer.write_u8(row.ammo_sub_type);
+			writer.write_u16(row.color_id); // appended (HB-0450)
+			writer.write_u8(row.faction_restriction); // appended (HB-0463)
+		}
+		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(set_count));
+		for (std::size_t i = 0; i < set_count; ++i)
+		{
+			const item_set_cache_row& row = catalog.sets[i];
+			writer.write_u16(row.id);
+			writer.write_string(row.set_name);
+			writer.write_u8(row.pieces_required);
+			writer.write_u8(row.physical_damage_bonus_pct);
+			writer.write_u8(row.magic_damage_bonus_pct);
+			writer.write_u8(row.bonus_kind);
+			const std::size_t piece_count = std::min<std::size_t>(row.item_ids.size(), max_item_set_pieces);
+			writer.write_u8(static_cast<std::uint8_t>(piece_count));
+			for (std::size_t piece = 0; piece < piece_count; ++piece)
+			{
+				writer.write_u16(row.item_ids[piece]);
+			}
 		}
 		return writer.take_bytes();
 	}
@@ -1895,8 +2068,29 @@ namespace hb::shared::net
 			row.sell_price = reader.read_i32();
 			row.buy_price = reader.read_i32();
 			row.max_durability = reader.read_u16();
-			row.ammo_type = reader.read_u8();
+			row.ammo_sub_type = reader.read_u8();
+			row.color_id = reader.read_u16();
+			row.faction_restriction = reader.read_u8();
 			catalog.items.push_back(std::move(row));
+		}
+		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		catalog.sets.reserve(set_count);
+		for (std::size_t i = 0; i < set_count; ++i)
+		{
+			item_set_cache_row row;
+			row.id = reader.read_u16();
+			row.set_name = reader.read_string();
+			row.pieces_required = reader.read_u8();
+			row.physical_damage_bonus_pct = reader.read_u8();
+			row.magic_damage_bonus_pct = reader.read_u8();
+			row.bonus_kind = reader.read_u8();
+			const std::size_t piece_count = reader.read_u8();
+			row.item_ids.reserve(piece_count);
+			for (std::size_t piece = 0; piece < piece_count; ++piece)
+			{
+				row.item_ids.push_back(reader.read_u16());
+			}
+			catalog.sets.push_back(std::move(row));
 		}
 		if (!reader.is_valid())
 		{
@@ -2254,6 +2448,68 @@ namespace hb::shared::net
 		return writer.take_bytes();
 	}
 
+	std::vector<std::uint8_t> serialize_appearance_colors_blob(const std::vector<appearance_color_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u8(rows[i].usage);
+			writer.write_u16(rows[i].id);
+			writer.write_u8(rows[i].red);
+			writer.write_u8(rows[i].green);
+			writer.write_u8(rows[i].blue);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<appearance_color_cache_row> parse_appearance_colors_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<appearance_color_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			appearance_color_cache_row row;
+			row.usage = reader.read_u8();
+			row.id = reader.read_u16();
+			row.red = reader.read_u8();
+			row.green = reader.read_u8();
+			row.blue = reader.read_u8();
+			rows.push_back(row);
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> every colour falls back until the next fetch
+		}
+		return rows;
+	}
+
+	std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
+	                                        hb::shared::game::appearance_usage usage, std::uint16_t id)
+	{
+		const std::uint8_t wanted = static_cast<std::uint8_t>(usage);
+		std::uint16_t first = 0;
+		for (const appearance_color_cache_row& row : palette)
+		{
+			if (row.usage != wanted)
+			{
+				continue;
+			}
+			if (row.id == id)
+			{
+				return id;
+			}
+			if (first == 0 || row.id < first)
+			{
+				first = row.id;
+			}
+		}
+		return first;
+	}
+
 	std::vector<object_footprint_cache_row> parse_object_footprints_blob(std::span<const std::uint8_t> bytes)
 	{
 		std::vector<object_footprint_cache_row> rows;
@@ -2277,6 +2533,39 @@ namespace hb::shared::net
 		if (!reader.is_valid())
 		{
 			return {}; // corrupt blob -> nothing blocks by footprint client-side until the next fetch (the server still does)
+		}
+		return rows;
+	}
+
+	std::vector<std::uint8_t> serialize_script_strings_blob(const std::vector<script_string_row>& rows)
+	{
+		payload_writer writer; // framing-free: these bytes are hashed + stored, not a message
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u16(rows[i].id);
+			writer.write_string(rows[i].text);
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<script_string_row> parse_script_strings_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<script_string_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			script_string_row row;
+			row.id = reader.read_u16();
+			row.text = reader.read_string();
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // a corrupt blob draws no script line until the next fetch
 		}
 		return rows;
 	}
@@ -2371,6 +2660,40 @@ namespace hb::shared::net
 		});
 	}
 
+	message cache_update_batch::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(static_cast<std::uint16_t>(updates.size()));
+		for (const cache_update& update : updates)
+		{
+			writer.write_u16(update.resource);
+			writer.write_u64(update.server_hash);
+			writer.write_blob(update.bytes);
+		}
+		return writer.take();
+	}
+
+	std::optional<cache_update_batch> cache_update_batch::deserialize(const message& received)
+	{
+		return read_message<cache_update_batch>(received, [](payload_reader& reader, auto& batch)
+		{
+			const std::size_t count = reader.read_u16();
+			batch.updates.reserve(std::min(count, max_cache_resources));
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				cache_update update;
+				update.resource = reader.read_u16();
+				update.server_hash = reader.read_u64();
+				update.bytes = reader.read_blob();
+				if (!reader.is_valid())
+				{
+					break; // a count past the payload's end: the batch is refused whole
+				}
+				batch.updates.push_back(std::move(update));
+			}
+		});
+	}
+
 	message server_time_response::serialize() const
 	{
 		payload_writer writer(id);
@@ -2441,10 +2764,23 @@ namespace hb::shared::net
 		writer.write_fixed_string(name, character_name_size);
 		writer.write_u8(faction);
 		writer.write_u8(engagement);
-		writer.write_u8(invulnerable);
+		writer.write_u8(protection);
 		writer.write_i32(criminal_count);
 		writer.write_u8(dead);
-		write_worn(writer, worn); // appended last: the worn overlay set (players; empty for creatures)
+		write_worn(writer, worn); // the worn overlay set (players; empty for creatures)
+		for (const subtitle_line& line : subtitles) // appended (HB-0395): the creature's script lines
+		{
+			write_subtitle_line(writer, line);
+		}
+		writer.write_u8(summon_flags); // appended last (HB-0401): its summoner
+		writer.write_u32(summoner_id);
+		writer.write_u8(pet_id); // appended (HB-0436): the pet identity
+		writer.write_u8(pet_tier);
+		writer.write_u8(pet_arrival); // appended (HB-0446): summoned this moment, or already out
+		writer.write_fixed_string(summoner_name, character_name_size); // appended (HB-0430): the summon's owner
+		writer.write_u32(summon_remaining_ms);
+		writer.write_u8(worn_set_visual); // appended (HB-0465): the persistent set visual
+		writer.write_u8(gm_mode);         // appended (HB-0479)
 		return writer.take();
 	}
 
@@ -2464,10 +2800,76 @@ namespace hb::shared::net
 			value.name = reader.read_fixed_string(character_name_size);
 			value.faction = reader.read_u8();
 			value.engagement = reader.read_u8();
-			value.invulnerable = reader.read_u8();
+			value.protection = reader.read_u8();
 			value.criminal_count = reader.read_i32();
 			value.dead = reader.read_u8();
 			read_worn(reader, value.worn);
+			for (subtitle_line& line : value.subtitles)
+			{
+				read_subtitle_line(reader, line);
+			}
+			value.summon_flags = reader.read_u8();
+			value.summoner_id = reader.read_u32();
+			value.pet_id = reader.read_u8();
+			value.pet_tier = reader.read_u8();
+			value.pet_arrival = reader.read_u8();
+			value.summoner_name = reader.read_fixed_string(character_name_size);
+			value.summon_remaining_ms = reader.read_u32();
+			value.worn_set_visual = reader.read_u8();
+			value.gm_mode = reader.read_u8();
+		});
+	}
+
+	message entity_gm_mode_changed::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u8(gm_mode);
+		return writer.take();
+	}
+
+	std::optional<entity_gm_mode_changed> entity_gm_mode_changed::deserialize(const message& received)
+	{
+		return read_message<entity_gm_mode_changed>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.gm_mode = reader.read_u8();
+		});
+	}
+
+	message entity_subtitle_changed::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(object_id);
+		writer.write_u8(slot);
+		write_subtitle_line(writer, line);
+		return writer.take();
+	}
+
+	std::optional<entity_subtitle_changed> entity_subtitle_changed::deserialize(const message& received)
+	{
+		return read_message<entity_subtitle_changed>(received, [](payload_reader& reader, auto& value)
+		{
+			value.object_id = reader.read_u32();
+			value.slot = reader.read_u8();
+			read_subtitle_line(reader, value.line);
+		});
+	}
+
+	message script_text::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(string_id);
+		writer.write_u8(audience);
+		return writer.take();
+	}
+
+	std::optional<script_text> script_text::deserialize(const message& received)
+	{
+		return read_message<script_text>(received, [](payload_reader& reader, auto& value)
+		{
+			value.string_id = reader.read_u16();
+			value.audience = reader.read_u8();
 		});
 	}
 
@@ -2476,6 +2878,7 @@ namespace hb::shared::net
 		payload_writer writer(id);
 		writer.write_u32(object_id);
 		write_worn(writer, worn);
+		writer.write_u8(worn_set_visual); // appended (HB-0465)
 		return writer.take();
 	}
 
@@ -2485,6 +2888,7 @@ namespace hb::shared::net
 		{
 			value.object_id = reader.read_u32();
 			read_worn(reader, value.worn);
+			value.worn_set_visual = reader.read_u8();
 		});
 	}
 
@@ -2515,6 +2919,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u32(object_id);
+		writer.write_u8(reason);
 		return writer.take();
 	}
 
@@ -2523,6 +2928,7 @@ namespace hb::shared::net
 		return read_message<entity_vanished>(received, [](payload_reader& reader, auto& value)
 		{
 			value.object_id = reader.read_u32();
+			value.reason = reader.read_u8();
 		});
 	}
 
@@ -2539,6 +2945,93 @@ namespace hb::shared::net
 		{
 			value.object_id = reader.read_u32();
 		});
+	}
+
+	std::size_t motion_entry::encode(std::array<std::uint8_t, max_motion_entry_size>& out) const
+	{
+		std::uint8_t op = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kind) & motion_op_kind_mask);
+		if (kind == motion_kind::step && running)
+		{
+			op |= motion_op_running_bit;
+		}
+		if (kind != motion_kind::stop)
+		{
+			op |= static_cast<std::uint8_t>((direction & motion_op_direction_mask) << motion_op_direction_shift);
+		}
+		std::size_t at = 0;
+		out[at++] = op;
+		for (std::size_t i = 0; i < sizeof(object_id); ++i)
+		{
+			out[at++] = static_cast<std::uint8_t>(object_id >> (i * units::bits_per_byte));
+		}
+		if (kind == motion_kind::step)
+		{
+			for (const std::int16_t tile : {x, y})
+			{
+				const auto raw = static_cast<std::uint16_t>(tile);
+				out[at++] = static_cast<std::uint8_t>(raw);
+				out[at++] = static_cast<std::uint8_t>(raw >> units::bits_per_byte);
+			}
+		}
+		return at;
+	}
+
+	message entity_motion_bundle::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_motion_bundle_entries);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		std::array<std::uint8_t, max_motion_entry_size> bytes{};
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const std::size_t size = entries[i].encode(bytes);
+			for (std::size_t b = 0; b < size; ++b)
+			{
+				writer.write_u8(bytes[b]);
+			}
+		}
+		return writer.take();
+	}
+
+	std::optional<entity_motion_bundle> entity_motion_bundle::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u8();
+		if (!reader.is_valid() || count == 0 || count > max_motion_bundle_entries)
+		{
+			return std::nullopt;
+		}
+		entity_motion_bundle bundle;
+		bundle.entries.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const std::uint8_t op = reader.read_u8();
+			const std::uint8_t kind = op & motion_op_kind_mask;
+			if ((op & motion_op_reserved_mask) != 0 || kind == motion_kind_reserved)
+			{
+				return std::nullopt;
+			}
+			motion_entry entry;
+			entry.kind = static_cast<motion_kind>(kind);
+			entry.object_id = reader.read_u32();
+			entry.direction = static_cast<std::uint8_t>((op >> motion_op_direction_shift) & motion_op_direction_mask);
+			if (entry.kind == motion_kind::step)
+			{
+				entry.running = (op & motion_op_running_bit) != 0;
+				entry.x = static_cast<std::int16_t>(reader.read_u16());
+				entry.y = static_cast<std::int16_t>(reader.read_u16());
+			}
+			bundle.entries.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt; // short, or trailing bytes past the last entry
+		}
+		return bundle;
 	}
 
 	message attack_request::serialize() const
@@ -2574,6 +3067,7 @@ namespace hb::shared::net
 		writer.write_i32(damage);
 		writer.write_u8(delivery);
 		writer.write_u8(no_ammo ? 1 : 0);
+		writer.write_u8(set_bonus); // appended (HB-0465)
 		return writer.take();
 	}
 
@@ -2590,6 +3084,7 @@ namespace hb::shared::net
 			value.damage = reader.read_i32();
 			value.delivery = reader.read_u8();
 			value.no_ammo = reader.read_u8() != 0;
+			value.set_bonus = reader.read_u8();
 		});
 	}
 
@@ -2679,6 +3174,8 @@ namespace hb::shared::net
 		writer.write_i32(max_sp);
 		writer.write_i32(hunger);
 		writer.write_i32(max_hunger);
+		writer.write_u8(critical_strikes); // appended (HB-0424)
+		writer.write_u8(max_critical_strikes);
 		return writer.take();
 	}
 
@@ -2692,6 +3189,8 @@ namespace hb::shared::net
 			value.max_sp = reader.read_i32();
 			value.hunger = reader.read_i32();
 			value.max_hunger = reader.read_i32();
+			value.critical_strikes = reader.read_u8();
+			value.max_critical_strikes = reader.read_u8();
 		});
 	}
 
@@ -2838,13 +3337,17 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u64(guid);
+		writer.write_u8(target_slot);
 		return writer.take();
 	}
 
 	std::optional<equip_request> equip_request::deserialize(const message& received)
 	{
 		return read_message<equip_request>(received, [](payload_reader& reader, auto& value)
-		{ value.guid = reader.read_u64(); });
+		{
+			value.guid = reader.read_u64();
+			value.target_slot = reader.read_u8();
+		});
 	}
 
 	message unequip_request::serialize() const

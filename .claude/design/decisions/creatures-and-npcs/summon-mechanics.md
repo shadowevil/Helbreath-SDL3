@@ -3,10 +3,17 @@
 _Split out of `.claude/design/decisions/creatures-and-npcs.md` to keep lookups cheap; this is still part of the
 decisions ledger - update it here when this decision evolves. Index: `.claude/design/decisions.md`. The
 canonical combat plan is `.claude/design/combat_design.md`; the TUNABLE dials this mechanism reads
-(`summon_max_per_caster`, `summon_default_lifetime_ms`, `summon_placement_radius_tiles`,
+(`summon_max_per_caster`, `summons.lifetime_minutes`, `summon_placement_radius_tiles`,
 `summon_follow_distance_tiles`, `summon_leash_tiles`, `summon_retarget_delay_ms`,
 `summon_defends_summoner`) and their rulings are in `server-tuning.md`; the assertion that a summon
 never spawns on its own summoner's tile is `world-self-test.md`._
+
+**Superseded 2026-10-08 (HB-0412, user: "logging out should clear summons. They should look like they died"):** a
+summoner's logout or disconnect now lays every summon dead on the spot (`dismiss_summons_of`, despawn reason
+`summon_owner_left`; not a kill - no death spell, experience, loot or kill hooks). Nothing survives a relog, so the
+relog re-adoption and "holds across a relog" text below (lines on the relog exploit, re-adoption and a relogged caster
+commanding pets) describes retired behaviour; ownership stays keyed on the character id for the per-caster cap.
+Summons also last `summons.lifetime_minutes` and are dismissed past twice the streaming radius or on another map.
 
 _Moved verbatim (condensed) from `world_runtime.cpp` comments by the 2026-09-28 short-comments sweep; the
 code keeps a one-line summary. This file is the implementation-level "why" behind Summon Creature (#31,
@@ -200,9 +207,9 @@ engagement gate together._
   `init_npc_from_template` path every other creature uses - identical stat rolls, pacing derivation, and
   facing roll. Its spawn id is 0 (belongs to no spawn - nothing counts it against a cap, and
   `respawn_creatures` will never try to replace it) and its facing is -1 (the monster default, random).
-- **The lifetime comes from the outcome's own `duration_ms`** - the same column `apply_status` reads for
-  how long ITS state lasts, read here for how long the creature lasts instead. Why 0 means "unset" rather
-  than "forever" is `server-tuning.md`'s ("summon_default_lifetime_ms").
+- **The lifetime is the `summons.lifetime_minutes` setting** (default 10, user 2026-10-08, HB-0412), the same for
+  every summon; the outcome's `duration_ms` is no longer read for it. A summon is also dismissed when its online
+  summoner is on another map or past twice the streaming radius (`server-tuning.md`, "summon_tuning::lifetime_minutes").
 - **A summon is deliberately NEVER persisted** (`persist_new_creature` is not called for it) - a summon
   written to `gamedata.spawned_creatures` would be restored by every reboot for the rest of the world's
   life, with nothing left to cap or remove it. `reap_dead_creatures` treats an expired summon and a finished

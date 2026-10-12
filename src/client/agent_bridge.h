@@ -68,6 +68,7 @@ namespace hb::client
 			text,
 			set_text,
 			kill_player,
+			set_status,
 			preview_status,
 			widgets,
 			widget_click,
@@ -81,6 +82,10 @@ namespace hb::client
 			walk_to,
 			set_time_of_day,
 			set_audio,
+			inject_message,
+			path_bench,
+			set_item_tint,
+			feed_push,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -98,6 +103,7 @@ namespace hb::client
 			{"text", command::text},
 			{"set_text", command::set_text},
 			{"kill_player", command::kill_player},
+			{"set_status", command::set_status},
 			{"preview_status", command::preview_status},
 			{"widgets", command::widgets},
 			{"widget_click", command::widget_click},
@@ -111,6 +117,10 @@ namespace hb::client
 			{"walk_to", command::walk_to},
 			{"set_time_of_day", command::set_time_of_day},
 			{"set_audio", command::set_audio},
+			{"inject_message", command::inject_message},
+			{"path_bench", command::path_bench},
+			{"set_item_tint", command::set_item_tint},
+			{"feed_push", command::feed_push},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h).
@@ -155,6 +165,25 @@ namespace hb::client
 		// The sky clock's range: t01 runs [0, 1) and wraps.
 		static constexpr double time_of_day_min = 0.0;
 		static constexpr double time_of_day_max = 1.0;
+
+		// inject_message's `type` names (HB-0395) - a wire contract with the MCP bridge, like the command names.
+		static constexpr std::string_view inject_type_script_strings = "script_strings";
+		static constexpr std::string_view inject_type_subtitle_changed = "entity_subtitle_changed";
+		static constexpr std::string_view inject_type_script_text = "script_text";
+		static constexpr std::string_view inject_type_raw = "raw";
+		// raw's payload is hex, two digits a byte; the cap keeps one injection inside a sane message size
+		static constexpr std::size_t hex_digits_per_byte = 2;
+		static constexpr int hex_base = 16;
+		static constexpr std::size_t max_inject_raw_bytes = 65535;
+		// script_text's `audience` words, in script_text_audience order (notify = 0, announce = 1).
+		static constexpr std::array<std::string_view, 2> inject_audience_names{"notify", "announce"};
+		// A subtitle `colour` is [r, g, b].
+		static constexpr std::size_t inject_colour_channels = 3;
+
+		// path_bench's timed runs per request (HB-0398): the first is cold, the rest give the warm median. A bench
+		// holds one frame for every run, so the cap keeps a Debug client inside the world server's patience.
+		static constexpr int default_path_bench_repeats = 3;
+		static constexpr int max_path_bench_repeats = 20;
 
 		// A journal run collapses into one counted row from this length; a run of one is a lone event.
 		static constexpr std::size_t min_coalesced_run = 2;
@@ -288,6 +317,9 @@ namespace hb::client
 		// Asks the SERVER to kill the played character (net::debug_kill_request); nothing is set locally.
 		static void run_kill_player(game& active_game, json& result, std::string& error);
 		// A local RENDER preview of a status's body treatment (statuses.json), held until "" - not a status.
+		// Asks the SERVER to put a status on the player or a creature in view (net::debug_status_request); the name
+		// resolves through the client's status cache and an unknown one is refused.
+		static void run_set_status(const json& args, game& active_game, json& result, std::string& error);
 		static void run_preview_status(const json& args, game& active_game, json& result, std::string& error);
 		// The active screen's controls (dialogs first), in the logical click space, with the view size.
 		static void run_widgets(game& active_game, renderer& target, json& result);
@@ -297,6 +329,9 @@ namespace hb::client
 		// set_audio {master_muted?, master?, music?, effects?, persist?}: the mixer, live on any screen; saved to
 		// client.json only with persist:true. No mixer argument = a read-back.
 		static void run_set_audio(const json& args, game& active_game, json& result, std::string& error);
+		// set_item_tint {display_id?, rgb: [r, g, b] | "off"} (HB-0441): forces an item display's tint (every
+		// display when display_id is omitted) until "off", so the recolor can be seen before items carry colours.
+		static void run_set_item_tint(const json& args, json& result, std::string& error);
 		// A held-modifier latch OR-ed over the hardware: false releases it, omitted keeps it.
 		static void run_modifiers(const json& args, game& active_game, json& result, std::string& error);
 
@@ -308,6 +343,27 @@ namespace hb::client
 		                                             std::string& error);
 		[[nodiscard]] static bool read_entities_filter(const json& args, agent_world_request& out, std::string& error);
 		[[nodiscard]] static bool read_time_of_day(const json& args, agent_world_request& out, std::string& error);
+		// path_bench {fixture?, repeats?} (HB-0398): the pathfinder candidates timed on the live map; ixture (an
+		// absolute path) also saves what was timed, for the path_bench tool to replay in any configuration.
+		[[nodiscard]] static bool read_path_bench(const json& args, agent_world_request& out, std::string& error);
+		// inject_message {type, ...}: builds the server message(s) with the real protocol serializers (HB-0395).
+		// script_strings {rows: [{id, text}]} -> cache_update(script_strings) replacing the whole table, as the server's;
+		// entity_subtitle_changed {object_id, slot, subtitle_id, colour?: [r,g,b]} (no colour = the default gold);
+		// script_text {string_id, audience: "notify" | "announce"};
+		// raw {id, payload?: "hex"} -> message id `id` (u16) then the payload bytes as given, unchecked, so a
+		// malformed message (a bad count, a trailing byte) reaches the same pump and parser a real one does.
+		[[nodiscard]] static bool read_injected_messages(const json& args, agent_world_request& out,
+		                                                 std::string& error);
+		[[nodiscard]] static bool read_injected_script_strings(const json& args, agent_world_request& out,
+		                                                       std::string& error);
+		[[nodiscard]] static bool read_injected_subtitle(const json& args, agent_world_request& out,
+		                                                 std::string& error);
+		[[nodiscard]] static bool read_injected_script_text(const json& args, agent_world_request& out,
+		                                                    std::string& error);
+		[[nodiscard]] static bool read_injected_raw(const json& args, agent_world_request& out, std::string& error);
+		// A REQUIRED whole number in [0, max]; the error names the key and the range.
+		[[nodiscard]] static bool read_required_bounded(const json& args, std::string_view key, std::uint32_t max,
+		                                                std::uint32_t& out, std::string& error);
 
 		// The journal commands: the CONSUMING pager the MCP pump runs on, the non-consuming event-log read
 		// (newest first), and channel / capacity config.

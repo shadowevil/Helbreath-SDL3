@@ -104,7 +104,7 @@ namespace hb::client
 			return;
 		}
 		const content_cache& content = m_context.content;
-		m_last_content_generation = content.generation(); // strings below are resolved against this revision
+		m_last_content_generation = content_revision(); // strings below are resolved against this revision
 		const content_localization& strings = content.localization();
 
 		// name + role resolve through loc_creature ('creature.<internal>.name/.role'); the raw internal
@@ -142,7 +142,8 @@ namespace hb::client
 		// per-update refresh; a NEW body (state change or live localization push) re-arms the typewriter
 		if (body_text != m_body_text)
 		{
-			m_typewriter.begin(body_text);
+			// authored dialogue may be formatted (all_syntax); the reveal counts what reads, never the markup
+			m_typewriter.begin(rich_text::visible_units(rich_text::parse(body_text, {}, rich_text::all_syntax)));
 			m_caret_seconds = 0.0;
 			m_layout_dirty = true;
 		}
@@ -166,6 +167,11 @@ namespace hb::client
 		}
 	}
 
+	rich_text::faces npc_dialogue_bar::body_faces() const
+	{
+		return rich_text::faces{m_context.font_regular, nullptr, nullptr, &m_context.font_emoji};
+	}
+
 	std::string_view npc_dialogue_bar::offering_label_id(hb::shared::game::offering_kind kind)
 	{
 		// hidden kinds (quest) wait for their slices rather than show dead buttons; repair is a shop flag now
@@ -180,6 +186,13 @@ namespace hb::client
 		default:
 			return {};
 		}
+	}
+
+	std::uint64_t npc_dialogue_bar::content_revision() const
+	{
+		using resource = hb::shared::net::cache_resource;
+		return m_context.content.generation_of(
+			{resource::creatures, resource::npc_dialogue, resource::loc_creature, resource::loc_dialogue});
 	}
 
 	std::vector<npc_dialogue_bar::bar_button> npc_dialogue_bar::resolve_button_specs() const
@@ -309,7 +322,8 @@ namespace hb::client
 		layout.msg_w = interior_right - layout.text_x;
 
 		font& body = m_context.font_regular;
-		layout.lines = body.wrap_text(m_body_text, layout.msg_w);
+		layout.body = rich_text::layout(rich_text::parse(m_body_text, {}, rich_text::all_syntax), body_faces(),
+		                                layout.msg_w);
 		const int name_h = m_context.font_title.get_line_height();
 		const int line_h = body.get_line_height();
 
@@ -343,7 +357,7 @@ namespace hb::client
 		}
 
 		// the interior grows to hold whichever is taller: the medallion or name + dialogue + buttons
-		const int text_block_h = name_h + bar_name_gap + static_cast<int>(layout.lines.size()) * line_h
+		const int text_block_h = name_h + bar_name_gap + static_cast<int>(layout.body.rows.size()) * line_h
 		                         + bar_text_button_gap + btn_h_max;
 		const int medallion_row_h = med_h + 2 * portrait_frame_px;
 		const int content_h = std::max(medallion_row_h, text_block_h);
@@ -464,7 +478,7 @@ namespace hb::client
 		m_typewriter.update(step_seconds);
 		m_caret_seconds += step_seconds;
 		// re-resolve only when a live cache push bumped the generation, not every frame
-		if (m_context.content.generation() != m_last_content_generation)
+		if (content_revision() != m_last_content_generation)
 		{
 			refresh_content();
 		}
@@ -535,25 +549,12 @@ namespace hb::client
 		// parks at the end, blinking slowly throughout
 		font& body = m_context.font_regular;
 		const int line_h = body.get_line_height();
-		std::size_t reveal_budget = m_typewriter.visible_count();
-		int caret_x = m_layout.text_x;
-		int caret_y = m_layout.msg_y;
-		int msg_y = m_layout.msg_y;
-		for (const std::string& line : m_layout.lines)
-		{
-			if (reveal_budget == 0)
-			{
-				break;
-			}
-			const std::size_t shown = std::min(reveal_budget, line.size());
-			const std::string_view visible(line.data(), shown);
-			body.draw_text_shadowed(target, visible, m_layout.text_x, msg_y, ui_colors::panel_body,
-			                        ui_colors::text_shadow);
-			caret_x = m_layout.text_x + body.measure_text(visible) + portrait_frame_px;
-			caret_y = msg_y;
-			reveal_budget -= shown;
-			msg_y += line_h;
-		}
+		const rich_text::reveal_head head =
+			rich_text::draw_revealed(target, m_layout.body, body_faces(), static_cast<float>(m_layout.text_x),
+			                         static_cast<float>(m_layout.msg_y), ui_colors::panel_body, ui_colors::text_shadow,
+			                         m_typewriter.visible_count());
+		const int caret_x = static_cast<int>(head.x) + (m_typewriter.visible_count() > 0 ? portrait_frame_px : 0);
+		const int caret_y = static_cast<int>(head.y);
 		const int caret_ms = static_cast<int>(m_caret_seconds * hb::shared::units::milliseconds_per_second);
 		const bool caret_on = (caret_ms % (2 * caret_blink_ms)) < caret_blink_ms;
 		if (caret_on)

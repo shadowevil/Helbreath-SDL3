@@ -25,7 +25,7 @@ namespace hb::client::settings_catalog
 	{
 		graphics,
 		game,
-		sound, // generated per channel, not table-driven (see the note above)
+		sound, // the volume rows are generated per channel; the specific-sound toggles below them are table rows
 		system,
 		debug,
 	};
@@ -36,6 +36,7 @@ namespace hb::client::settings_catalog
 		toggle,
 		dropdown,
 		slider,
+		segmented, // one bordered field of adjacent option buttons; its options come from options_for, like a dropdown
 		info,
 	};
 
@@ -51,10 +52,12 @@ namespace hb::client::settings_catalog
 		ui_scale,
 		bar_scale,
 		cursor_scale,
-		antialiasing,
+		world_antialiasing,
+		ui_antialiasing,
 		shadows,
 		tree_sway,
 		invisibility_ripple,
+		tap_marker,
 
 		// --- game ---
 		show_stat_values,
@@ -67,6 +70,9 @@ namespace hb::client::settings_catalog
 		chat_resizable,
 		dont_warn_drop,
 		dont_warn_sell,
+
+		// --- sound: specific-sound toggles, under the generated volume rows ---
+		angel_summon_sounds,
 
 		// --- system read-outs (no control; resolved live at render) ---
 		info_local_time,
@@ -94,6 +100,8 @@ namespace hb::client::settings_catalog
 		debug_overexpose,
 		debug_cloud_occlusion,
 		debug_legacy_ambient,
+		debug_item_upscaler,
+		debug_pathfinder,
 
 		count,
 	};
@@ -184,6 +192,7 @@ namespace hb::client::settings_catalog
 		reapply_audio = 1 << 4,    // push the mixer values into the sound engine so playing voices adopt them
 		rebake_fonts = 1 << 5,     // re-bake the dialog fonts at the new UI scale
 		resize_window = 1 << 6,    // resize / re-mode the real window (a display-mode change)
+		rebake_item_icons = 1 << 7, // re-apply the Debug tab's item-upscaler pick to the icon sheet (HB-0396)
 	};
 
 	[[nodiscard]] constexpr apply_flags operator|(apply_flags left, apply_flags right)
@@ -224,11 +233,11 @@ namespace hb::client::settings_catalog
 		bool has_preview = false;
 	};
 
-	// a category's entries in display order, grouped by section; empty for sound and, in release, debug
+	// a category's entries in display order, grouped by section; sound lists only its toggles, release no debug
 	[[nodiscard]] std::span<const entry> entries_of(category which);
 
-	// a dropdown's option lang ids; the index IS the value, so never reorder without the matching preset table.
-	// Empty for a non-dropdown or a runtime-built list.
+	// a dropdown's or segmented row's option lang ids; the index IS the value, so never reorder without the matching
+	// preset table. Empty for any other row or a runtime-built list.
 	[[nodiscard]] std::span<const std::string_view> options_for(setting_id which);
 
 	// a dropdown's option text: the runtime list when the row has one, else options_for through lang

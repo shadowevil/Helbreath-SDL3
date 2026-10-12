@@ -51,12 +51,8 @@ namespace hb::client
 	void drop_confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = area.y + content_top_pad;
-		for (const std::string& line : body.wrap_text(m_message, area.width))
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + message_line_gap;
-		}
+		rich_text::draw_centred(target, m_body, m_message, m_arguments, rich_text::all_syntax, body, message_line_gap,
+		                        area.x, area.width, area.y + content_top_pad, ui_colors::panel_body);
 
 		// the "Don't ask again" checkbox: the kit checkbox (shared with the settings toggles), label right
 		const int box_y = m_checkbox_rect.y + (m_checkbox_rect.height - checkbox_size) / 2;
