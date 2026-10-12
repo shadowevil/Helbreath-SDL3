@@ -59,6 +59,9 @@ namespace hb::client
 		// The body always; the worn gear too when `worn` is non-empty (see entity_renderer::draw_silhouette).
 		void draw_silhouette(const hb::shared::game::entity& subject, std::span<const equipped_visual> worn,
 		                     int x, int y, const color& tint, tint_blend blend) override;
+		void draw_pose_silhouette(const hb::shared::game::appearance& look, std::uint8_t action, std::size_t frame,
+		                          std::span<const equipped_visual> worn, int x, int y, const color& tint,
+		                          tint_blend blend) override;
 
 		// --- the self-composite trio (entity_renderer) ---
 		// Each layer and piece re-drawn additively right after it is drawn; hair included, unlike the silhouette.

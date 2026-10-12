@@ -858,7 +858,7 @@ namespace hb::client
 			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
 			// the logical height stays the pinned face's, so the measurements below are still logical units
 			const std::string_view text = lang::get("shop.sell_overlay");
-			font& big = ctx.fonts.at(font_face::body_bold, ctx.dialog_font_bold.get_pixel_height(),
+			font& big = ctx.fonts.at(font_face::general_bold, ctx.dialog_font_bold.get_pixel_height(),
 			                         effective_ui_scale(ctx.graphics.ui_scale) * sell_overlay_text_scale);
 			const int tw = static_cast<int>(static_cast<float>(big.measure_text(text)) * sell_overlay_text_scale);
 			const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * sell_overlay_text_scale);

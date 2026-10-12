@@ -1,0 +1,20 @@
+{
+  "id": "HB-0468",
+  "summary": "Derive the currency item from data instead of a hardcoded gold_item_id",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T04:27:37Z",
+  "updated": "2026-10-12T04:27:37Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/shared/game/shop.h"
+    ],
+    "tickets": []
+  },
+  "body": "Gold is a hardcoded id (src/shared/game/shop.h gold_item_id), used by shop buy/sell, ground-item merging, the gold grant and the client shop dialog. Renumbering items (0040: 12 -> 1) forced a code change.\n\nProposal: derive currency from data. Either a shop/price row names its currency item (buy requirement), or the server resolves the item with item_type currency at load and fails boot if none or ambiguous. Client gets the currency id from the item cache, not a constant.\n\nUser question 2026-10-11: should currency be derived from the buy requirement?\n"
+}

@@ -9,6 +9,8 @@ Exception (user decision, HB-0442, 2026-10-10): `0001_appearance_ids_from_one.sq
 (a `before_schema` shift of the appearance indices to appearance_colors ids) instead of a drop and rebuild. It ships no
 rows; a new schema records it without running.
 
+Second: `0002_chat_command_roles.sql` (HB-0478) records the chat-command role tables (`character_roles`, `chat_command_log`, `accounts.is_gm_available`); it ships no rows and holds one no-op statement.
+
 **While the project is in development those contents are DISPOSABLE** (user rule, 2026-09-16:
 "anything in the user-space is temporary, so can be lost"). A change to the model is deployed by
 dropping the schema and letting the login server build it fresh - not by a migration here, and not by

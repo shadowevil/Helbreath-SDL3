@@ -7,6 +7,7 @@
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
+#include "shared/game/item.h"          // item_set_bonus (the Hero set flourish)
 #include "shared/game/pathfinding.h"    // chebyshev_distance, the server's cast-range rule
 #include "shared/game/spell.h"          // spell_target
 #include "shared/game/tile_geometry.h"
@@ -602,8 +603,25 @@ namespace hb::client
 		caster.charge_seconds_left = 0.0;
 	}
 
+	void in_game_screen::play_set_bonus(std::uint32_t object_id, std::uint8_t set_bonus)
+	{
+		if (set_bonus != static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst))
+		{
+			return; // none (or a bonus this client has no look for) plays nothing
+		}
+		const game::entity* wearer = world_entity_of(object_id);
+		if (wearer == nullptr)
+		{
+			return; // out of view: nobody here sees it
+		}
+		const double feet_x = wearer->tile_x() * tile_pixels + tile_pixels / 2.0;
+		const double feet_y = wearer->tile_y() * tile_pixels + tile_pixels / 2.0;
+		m_effects.spawn_once(hero_item_flameburst_effect, feet_x, feet_y, m_context.target, m_context.archives);
+	}
+
 	void in_game_screen::handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved)
 	{
+		play_set_bonus(resolved.caster_id, resolved.set_bonus);
 		// the wind-up is over the moment the cast lands, for a remote caster as much as for us
 		if (resolved.caster_id == m_player.id())
 		{
@@ -1001,10 +1019,9 @@ namespace hb::client
 		namespace loc = hb::shared::game::localization;
 		const std::string display_name = m_context.content.localization().resolve(
 			loc::ns_creature, result.target_name, loc::field_name, result.target_name);
-		show_notice_text(std::vformat(lang::get("world.spell_scan_result"),
-		                              std::make_format_args(display_name, result.hp, result.max_hp, result.mp,
-		                                                    result.max_mp)),
-		                 spell_scan_notice_seconds);
+		m_status_feed.push(status_kind::info, "world.spell_scan_result",
+		                   {display_name, std::to_string(result.hp), std::to_string(result.max_hp),
+		                    std::to_string(result.mp), std::to_string(result.max_mp)});
 		hb::log::debug("scan: target {} ({}) hp {}/{} mp {}/{}", result.target_id, result.target_name, result.hp,
 		               result.max_hp, result.mp, result.max_mp);
 	}

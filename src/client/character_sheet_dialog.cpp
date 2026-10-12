@@ -43,11 +43,12 @@ namespace hb::client
 		{
 		case ep::pants:
 			return layer_leggings;
-		case ep::arms:
+		case ep::under_armor:
 			return layer_shirt;
-		case ep::leggings:
+		case ep::feet:
 			return layer_feet;
 		case ep::body:
+		case ep::full_body:
 			return layer_chest_armor;
 		case ep::head:
 			return layer_helm;
@@ -166,12 +167,12 @@ namespace hb::client
 			return "item.equip.head";
 		case ep::body:
 			return "item.equip.body";
-		case ep::arms:
-			return "item.equip.arms";
+		case ep::under_armor:
+			return "item.equip.under_armor";
 		case ep::pants:
 			return "item.equip.pants";
-		case ep::leggings:
-			return "item.equip.leggings";
+		case ep::feet:
+			return "item.equip.feet";
 		case ep::neck:
 			return "item.equip.neck";
 		case ep::back:
@@ -278,36 +279,62 @@ namespace hb::client
 		m_doll_sex = sex;
 	}
 
+	int character_sheet_dialog::display_cell(int worn_slot)
+	{
+		switch (static_cast<game::equip_position>(worn_slot))
+		{
+		case game::equip_position::bow:
+			return static_cast<int>(game::equip_position::left_hand);
+		case game::equip_position::two_hand:
+			return static_cast<int>(game::equip_position::right_hand);
+		case game::equip_position::full_body:
+			return static_cast<int>(game::equip_position::body);
+		default:
+			return worn_slot;
+		}
+	}
+
 	const panel_item* character_sheet_dialog::equipped_in(int equip_position) const
 	{
-		// a both-hands piece shows in the hand that holds it: a two-hander in the main hand, a bow in the left
-		const auto holding_hand = [](int worn)
-		{
-			const auto pos = static_cast<game::equip_position>(worn);
-			if (pos == game::equip_position::bow)
-			{
-				return static_cast<int>(game::equip_position::left_hand);
-			}
-			return static_cast<int>(game::equip_position::right_hand);
-		};
-		const panel_item* two_hander = nullptr;
 		for (const panel_item& item : m_items)
 		{
-			if (item.location != static_cast<int>(game::item_location::equipped))
-			{
-				continue;
-			}
-			if (item.equip_position == equip_position)
+			if (item.location == static_cast<int>(game::item_location::equipped) &&
+			    display_cell(item.worn_slot) == equip_position)
 			{
 				return &item;
 			}
-			if (game::occupies_both_hands(static_cast<game::equip_position>(item.equip_position)) &&
-			    holding_hand(item.equip_position) == equip_position)
+		}
+		return nullptr;
+	}
+
+	bool character_sheet_dialog::cell_blocked_by_suit(int equip_position) const
+	{
+		const auto cell = static_cast<game::equip_position>(equip_position);
+		if (cell == game::equip_position::body || !game::covered_by_full_body(cell))
+		{
+			return false;
+		}
+		for (const panel_item& item : m_items)
+		{
+			if (item.location == static_cast<int>(game::item_location::equipped) &&
+			    item.worn_slot == static_cast<int>(game::equip_position::full_body))
 			{
-				two_hander = &item;
+				return true;
 			}
 		}
-		return two_hander;
+		return false;
+	}
+
+	int character_sheet_dialog::cell_at(int local_x, int local_y) const
+	{
+		for (const slot_rect& s : m_slot_rects)
+		{
+			if (s.area.contains(local_x, local_y))
+			{
+				return s.equip_position;
+			}
+		}
+		return 0;
 	}
 
 	int character_sheet_dialog::equip_overlay_pos(const panel_item& item, int sex, int anchor_x, int anchor_y,
@@ -319,7 +346,7 @@ namespace hb::client
 		}
 		int off_x = 0;
 		int off_y = 0;
-		if (!doll_anchor_offset(item.equip_position, sex, off_x, off_y))
+		if (!doll_anchor_offset(item.worn_slot, sex, off_x, off_y))
 		{
 			return -1;
 		}
@@ -356,7 +383,7 @@ namespace hb::client
 				continue;
 			}
 			// the highest layer is on top; >= keeps the later item on a tie, as draw_doll's stable_sort does
-			if (const int order = equip_layer_order(item.equip_position); order >= best_order)
+			if (const int order = equip_layer_order(item.worn_slot); order >= best_order)
 			{
 				best_order = order;
 				hit = item.guid;
@@ -424,21 +451,39 @@ namespace hb::client
 		m_armed_guid = 0;
 	}
 
-	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/) const
+	bool character_sheet_dialog::can_accept_drop(const drag_payload& payload, int local_x, int local_y) const
 	{
 		// only an equippable BAG item equips here; an equip-slot drag (an unequip) is not for us
-		return payload.source_kind == drag_source_kind::bag_slot && payload.equip_position != 0;
-	}
-
-	bool character_sheet_dialog::accept_drop(const drag_payload& payload, int /*local_x*/, int /*local_y*/,
-	                                         screen_context& /*ctx*/)
-	{
-		if (m_on_equip)
+		if (payload.source_kind != drag_source_kind::bag_slot || payload.equip_position == 0)
 		{
-			m_on_equip(payload.guid); // the server resolves the slot from the item definition + resnapshots
+			return false;
+		}
+		// off the cells the window takes it anywhere; on a cell, only one the item goes into
+		const int cell = cell_at(local_x, local_y);
+		if (cell == 0)
+		{
 			return true;
 		}
-		return false;
+		const auto item_position = static_cast<game::equip_position>(payload.equip_position);
+		return game::fits_slot(item_position, static_cast<game::equip_position>(cell)) ||
+		       display_cell(payload.equip_position) == cell;
+	}
+
+	bool character_sheet_dialog::accept_drop(const drag_payload& payload, int local_x, int local_y,
+	                                         screen_context& /*ctx*/)
+	{
+		if (!m_on_equip || !can_accept_drop(payload, local_x, local_y))
+		{
+			return false;
+		}
+		// a ring dropped on a finger names that finger; anything else lets the server resolve the slot
+		std::uint8_t target_slot = 0;
+		if (static_cast<game::equip_position>(payload.equip_position) == game::equip_position::finger)
+		{
+			target_slot = static_cast<std::uint8_t>(cell_at(local_x, local_y));
+		}
+		m_on_equip(payload.guid, target_slot);
+		return true;
 	}
 
 	character_sheet_dialog::doll_metrics character_sheet_dialog::draw_doll(renderer& target, screen_context& ctx,
@@ -468,8 +513,8 @@ namespace hb::client
 			{
 				continue;
 			}
-			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.equip_position), item.guid, item.display_id,
-			                    item_art::color_of_item(ctx.content, item.item_id)});
+			overlays.push_back({frame, draw_x, draw_y, equip_layer_order(item.worn_slot), item.guid, item.display_id,
+			                    item_art::color_of_piece(ctx.content, item.item_id, item.color_id)});
 		}
 		std::stable_sort(overlays.begin(), overlays.end(),
 		                 [](const doll_overlay& a, const doll_overlay& b) { return a.order < b.order; });
@@ -504,10 +549,10 @@ namespace hb::client
 		const int right_x = box.x + box.width - box_inset - slot_size;
 		const int col_top = box.y + box_inset;
 
-		const std::array<ep, equip_left_col_count> left_col{ep::head, ep::body /*chest*/, ep::arms /*shirt*/,
-		                                                    ep::pants /*leggings*/, ep::leggings /*boots*/};
+		const std::array<ep, equip_left_col_count> left_col{ep::head, ep::body /*chest*/, ep::under_armor /*shirt*/,
+		                                                    ep::pants /*leggings*/, ep::feet /*boots*/};
 		const std::array<ep, equip_right_col_count> right_col{ep::neck /*necklace*/, ep::back /*cape*/,
-		                                                      ep::right_finger, ep::left_finger};
+		                                                      ep::left_finger, ep::right_finger};
 
 		int n = 0;
 		for (int i = 0; i < equip_left_col_count; ++i)
@@ -525,10 +570,11 @@ namespace hb::client
 		const int center_x = box.x + box.width / 2;
 		const int total = weapon_slot_count * slot_size + weapon_slot_gap;
 		const int wx = center_x - total / 2;
+		// left hand (off-hand, shield, bow) first, then the right-hand weapon
 		m_slot_rects[static_cast<std::size_t>(n++)] = {rect{wx, weapon_y, slot_size, slot_size},
-		                                               static_cast<int>(ep::right_hand), true};
+		                                               static_cast<int>(ep::left_hand), true};
 		m_slot_rects[static_cast<std::size_t>(n++)] = {
-			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::left_hand),
+			rect{wx + slot_size + weapon_slot_gap, weapon_y, slot_size, slot_size}, static_cast<int>(ep::right_hand),
 			true};
 	}
 
@@ -562,6 +608,11 @@ namespace hb::client
 	{
 		target.fill_rect(cell, slot_fill);
 		draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
+		if (cell_blocked_by_suit(equip_position))
+		{
+			target.fill_rect(cell, slot_blocked_overlay); // a worn body suit replaces this slot
+			return;
+		}
 		const panel_item* worn = equipped_in(equip_position);
 		if (worn == nullptr || worn->guid == m_drag_guid)
 		{
@@ -575,7 +626,7 @@ namespace hb::client
 		}
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, worn->display_id, frame,
-			                  item_art::color_of_item(ctx.content, worn->item_id));
+			                  item_art::color_of_piece(ctx.content, worn->item_id, worn->color_id));
 		sprite& icons = *art.art;
 		const hb::shared::sprite_sheet::sprite_frame f = icons.get_frame(art.frame);
 		const int cx = cell.x + cell.width / 2;
@@ -985,8 +1036,7 @@ namespace hb::client
 			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name, worn->item_id)
 			                                 : std::string{},
 			                 cell.area,
-			                 std::string(lang::get(slot_lang_id(worn != nullptr ? worn->equip_position
-			                                                                    : cell.equip_position))),
+			                 std::string(lang::get(slot_lang_id(cell.equip_position))),
 			                 worn != nullptr);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);

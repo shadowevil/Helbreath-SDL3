@@ -3,6 +3,7 @@
 #include "angles.h" // two_pi - fill_pie_sweep's hand angle
 #include "asset_ids.h"
 #include "font.h"
+#include "rich_text.h" // the hover hint is rich text, laid out once per hint
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
 #include "sprite.h"
 #include "tooltip_style.h" // the hint tooltip shares the item tooltip's chrome
@@ -781,19 +782,21 @@ namespace hb::client
 		{
 			return;
 		}
-		const std::vector<std::string> lines = text_font.wrap_text(text, hint_wrap_width);
-		if (lines.empty())
+		// one hint shows at a time, so one cache: the text is laid out again only when the hovered hint changes
+		static rich_text::paragraph hint_cache;
+		const rich_text::faces face_set{text_font};
+		const rich_text::block& laid = hint_cache.layout(text, {}, rich_text::all_syntax, face_set, hint_wrap_width);
+		if (laid.rows.empty())
 		{
 			return;
 		}
-		const int line_h = text_font.get_line_height();
 		int widest = 0;
-		for (const std::string& line : lines)
+		for (const rich_text::row& line : laid.rows)
 		{
-			widest = std::max(widest, text_font.measure_text(line));
+			widest = std::max(widest, line.width);
 		}
 		const int box_w = widest + 2 * hint_pad_x;
-		const int box_h = static_cast<int>(lines.size()) * line_h + 2 * hint_pad_y;
+		const int box_h = laid.height + 2 * hint_pad_y;
 		// the room in the box's own logical space (cursor_overlay_bounds), so the flip and clamp meet the real edge
 		const float overlay_scale = target.active_ui_scale();
 		const overlay_bounds x_range = cursor_overlay_bounds(overlay_scale, mouse_x, box_w, ui_width);
@@ -815,12 +818,8 @@ namespace hb::client
 		const rect box{box_x, box_y, box_w, box_h};
 		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
 		stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
-		int y = box_y + hint_pad_y;
-		for (const std::string& line : lines)
-		{
-			text_font.draw_text(target, line, box_x + hint_pad_x, y, hint_text_color);
-			y += line_h;
-		}
+		rich_text::draw(target, laid, face_set, box_x + hint_pad_x, widest, static_cast<float>(box_y + hint_pad_y),
+		                rich_text::align::left, hint_text_color, rich_text::no_shadow, 1.0);
 	}
 
 } // namespace hb::client

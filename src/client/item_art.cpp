@@ -40,6 +40,11 @@ namespace hb::client::item_art
 		return def != nullptr ? def->color_id : 0;
 	}
 
+	std::uint16_t color_of_piece(const content_cache& content, int item_id, std::uint16_t wire_color_id)
+	{
+		return wire_color_id != 0 ? wire_color_id : color_of_item(content, item_id);
+	}
+
 	std::optional<color> tint_for(int display_id, std::uint16_t color_id)
 	{
 #ifdef DEF_CLAUDE_TESTING

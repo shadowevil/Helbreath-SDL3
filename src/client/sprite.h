@@ -82,6 +82,9 @@ namespace hb::client
 
 		// HB-0441: keeps the atlas on the CPU without sharp mode, so frames can be recolored (a sharp sprite already
 		// keeps it). `smoothing` is what the sheet's own texture was made with, for the recolored copies.
+		// Drops every recolored copy (a tint palette changed); they re-bake on next use.
+		void drop_recolored();
+
 		void keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
 		                       ui_smoothing smoothing);
 

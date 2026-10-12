@@ -29,9 +29,10 @@ namespace hb::client
 		m_button_w = frame.logical_width();
 		m_button_h = frame.logical_height();
 		font& body = ctx.dialog_font_regular;
-		m_lines = body.wrap_text(lang::get("world.mailbox.placeholder"), content_width);
-		m_line_step = body.get_line_height() + line_gap;
-		m_block_height = m_lines.empty() ? 0 : static_cast<int>(m_lines.size()) * m_line_step - line_gap;
+		const rich_text::block& laid =
+			m_body.layout(lang::get("world.mailbox.placeholder"), {}, rich_text::all_syntax,
+			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_gap}, content_width);
+		m_block_height = laid.rows.empty() ? 0 : laid.height - line_gap;
 		set_content_size(content_width, page_content_height(0), ctx);
 		center_in(ctx.target.ui_width(), dialog_view_height);
 	}
@@ -63,12 +64,9 @@ namespace hb::client
 	void mailbox_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		int y = m_close_rect.y - button_gap - m_block_height;
-		for (const std::string& line : m_lines)
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += m_line_step;
-		}
+		rich_text::draw_centred(target, m_body, lang::get("world.mailbox.placeholder"), {}, rich_text::all_syntax, body,
+		                        line_gap, area.x, area.width, m_close_rect.y - button_gap - m_block_height,
+		                        ui_colors::panel_body);
 		// Close is the one action this window offers, so it carries the bold label (ui-kit.md sect. 14)
 		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), m_close_rect,
 		                lang::get("world.mailbox.close"), ui_widgets::kit_btn_l_normal, m_close_hover, false,

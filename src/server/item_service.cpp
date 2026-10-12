@@ -8,6 +8,7 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +22,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		m_definitions.clear();
 		m_effects.clear();
+		m_sets.clear();
 		m_report = load_report{};
 
 		// item + effect DEFINITIONS keyed by their own ids. Items are indexed by internal NAME after the read, since the
@@ -33,13 +35,15 @@ namespace hb::server
 			def.id = static_cast<int>(items_columns.integer(row, "id"));
 			def.item_name = items_columns.text(row, "item_name");
 			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
+			def.color_id = static_cast<int>(items_columns.integer(row, "color_id"));
 			def.equip_position = static_cast<int>(items_columns.integer(row, "equip_position"));
 			def.material_type = static_cast<int>(items_columns.integer(row, "material_type"));
 			def.item_type = static_cast<int>(items_columns.integer(row, "item_type"));
 			def.item_sub_type = static_cast<int>(items_columns.integer(row, "item_sub_type"));
 			def.is_equippable = items_columns.integer(row, "is_equippable") != 0;
 			def.max_stack = static_cast<int>(items_columns.integer(row, "max_stack"));
-			def.ammo_type = static_cast<int>(items_columns.integer(row, "ammo_type"));
+			def.ammo_sub_type = static_cast<int>(items_columns.integer(row, "ammo_sub_type"));
+			def.faction_restriction = static_cast<int>(items_columns.integer(row, "faction_restriction"));
 			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
 			def.defense = static_cast<int>(items_columns.integer(row, "defense"));
@@ -87,6 +91,37 @@ namespace hb::server
 			m_effects.emplace(eff.id, std::move(eff));
 		}
 
+		// The item SETS (HB-0465): definitions, then the tall membership rows folded onto them.
+		const hb::shared::db::row_set set_rows = m_report.read(world, "item_set_definitions", {}, {});
+		const named_columns set_columns(set_rows);
+		for (const hb::shared::db::row_set::row_view row : set_rows)
+		{
+			item_set_definition set;
+			set.id = static_cast<int>(set_columns.integer(row, "id"));
+			set.set_name = set_columns.text(row, "set_name");
+			set.pieces_required = static_cast<int>(set_columns.integer(row, "pieces_required"));
+			set.physical_damage_bonus_pct = static_cast<int>(set_columns.integer(row, "physical_damage_bonus_pct"));
+			set.magic_damage_bonus_pct = static_cast<int>(set_columns.integer(row, "magic_damage_bonus_pct"));
+			set.bonus_kind = static_cast<int>(set_columns.integer(row, "bonus_kind"));
+			m_sets.push_back(std::move(set));
+		}
+		std::ranges::sort(m_sets, {}, &item_set_definition::id);
+		const hb::shared::db::row_set member_rows = m_report.read(world, "item_sets", {}, {});
+		const named_columns member_columns(member_rows);
+		for (const hb::shared::db::row_set::row_view row : member_rows)
+		{
+			const int set_id = static_cast<int>(member_columns.integer(row, "set_id"));
+			const auto found = std::ranges::find(m_sets, set_id, &item_set_definition::id);
+			if (found != m_sets.end())
+			{
+				found->item_ids.push_back(static_cast<int>(member_columns.integer(row, "item_id")));
+			}
+		}
+		for (item_set_definition& set : m_sets)
+		{
+			std::ranges::sort(set.item_ids);
+		}
+
 		// Routes 'item' + 'effect' rows from the unified localization table (shared/game/localization.h) to
 		// their definitions by entity name; other identifiers are skipped.
 		namespace loc = game::localization;
@@ -110,6 +145,10 @@ namespace hb::server
 			std::string locale = localization_columns.text(row, "locale");
 			std::string text = localization_columns.text(row, "text");
 
+			if (identifier == loc::ns_item && entity.starts_with(item_set_text_prefix))
+			{
+				continue; // a set name (item.set.<set_name>.name) is client-cache text only
+			}
 			if (identifier == loc::ns_item)
 			{
 				const std::size_t bound = bind_item_text(m_definitions, item_ids_by_name, entity, field, locale, text);
@@ -154,8 +193,8 @@ namespace hb::server
 		}
 
 		log::info("items: loaded {} definition(s), {} localized string(s); {} effect(s), {} effect string(s), {} "
-		          "unresolved effect reference(s)",
-		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size());
+		          "unresolved effect reference(s); {} set(s)",
+		          m_definitions.size(), item_strings, m_effects.size(), effect_strings, unresolved.size(), m_sets.size());
 		return true;
 	}
 
@@ -237,6 +276,47 @@ namespace hb::server
 		}
 		std::ranges::stable_sort(faults, {}, &unresolved_effect::item_id);
 		return faults;
+	}
+
+	hb::shared::game::item_set_bonus item_service::complete_set_bonus(const std::vector<item_set_definition>& sets,
+	                                                                  const std::vector<int>& worn_item_ids)
+	{
+		return complete_set_bonuses(sets, worn_item_ids).visual;
+	}
+
+	worn_set_bonuses item_service::complete_set_bonuses(const std::vector<item_set_definition>& sets,
+	                                                    const std::vector<int>& worn_item_ids)
+	{
+		namespace game = hb::shared::game;
+		worn_set_bonuses bonuses;
+		for (const item_set_definition& set : sets)
+		{
+			if (set.pieces_required <= 0)
+			{
+				continue; // a mis-authored set never completes
+			}
+			const auto worn = std::ranges::count_if(set.item_ids, [&worn_item_ids](int item_id)
+			{
+				return std::ranges::find(worn_item_ids, item_id) != worn_item_ids.end();
+			});
+			if (worn < set.pieces_required)
+			{
+				continue;
+			}
+			const auto visual = static_cast<game::item_set_bonus>(set.bonus_kind);
+			if (game::is_per_attack_set_bonus(visual) && bonuses.visual == game::item_set_bonus::none)
+			{
+				bonuses.visual = visual;
+			}
+			else if (!game::is_per_attack_set_bonus(visual) && bonuses.persistent_visual == game::item_set_bonus::none)
+			{
+				bonuses.persistent_visual = visual;
+			}
+			// the same percent-to-factor rule as the item effect (10 = x1.10), for both kinds
+			bonuses.physical_damage_factor *= game::magic_damage_bonus_factor(set.physical_damage_bonus_pct);
+			bonuses.magic_damage_factor *= game::magic_damage_bonus_factor(set.magic_damage_bonus_pct);
+		}
+		return bonuses;
 	}
 
 	const item_definition* item_service::definition_of(int item_id) const
@@ -388,6 +468,97 @@ namespace hb::server
 	{
 		const int id = definition.id;
 		m_definitions.insert_or_assign(id, std::move(definition));
+	}
+
+	bool item_service::self_test_item_sets()
+	{
+		namespace game = hb::shared::game;
+		// the seeded Aresden hero sets (world data 0041): warrior and mage share the hauberk; the mage set has no
+		// leggings since a robe is never worn with pants (user rule, 2026-10-12)
+		constexpr int warrior_set = 1;
+		constexpr int mage_set = 2;
+		constexpr int helm = 21;
+		constexpr int cap = 23;
+		constexpr int chestplate = 25;
+		constexpr int robe = 27;
+		constexpr int hauberk = 29;
+		constexpr int leggings = 31;
+		constexpr int hero_cape = 18;
+		constexpr int warrior_pieces = 4;
+		constexpr int mage_pieces = 3;
+		constexpr int dark_set = 5;
+		constexpr std::array dark_pieces = {55, 56, 57, 58};
+		constexpr int bonus_pct = 10;
+		constexpr int dark_pct = 5;
+		constexpr int no_bonus_pct = 0;
+		constexpr double tolerance = 1e-9;
+		const double bonus_factor = game::magic_damage_bonus_factor(bonus_pct);
+		const auto set_of = [](int id, int pieces, std::vector<int> members, int physical_pct, int magic_pct,
+		                       game::item_set_bonus visual)
+		{
+			item_set_definition set;
+			set.id = id;
+			set.pieces_required = pieces;
+			set.physical_damage_bonus_pct = physical_pct;
+			set.magic_damage_bonus_pct = magic_pct;
+			set.bonus_kind = static_cast<int>(visual);
+			set.item_ids = std::move(members);
+			return set;
+		};
+		const std::vector<item_set_definition> sets = {
+			set_of(warrior_set, warrior_pieces, {helm, chestplate, hauberk, leggings}, bonus_pct, no_bonus_pct,
+			       game::item_set_bonus::hero_item_flameburst),
+			set_of(mage_set, mage_pieces, {cap, robe, hauberk}, no_bonus_pct, bonus_pct,
+			       game::item_set_bonus::hero_item_flameburst),
+			set_of(dark_set, warrior_pieces, {dark_pieces.begin(), dark_pieces.end()}, dark_pct, no_bonus_pct,
+			       game::item_set_bonus::dark_knight_shadow)};
+		const auto close_to = [tolerance](double a, double b) { return std::abs(a - b) < tolerance; };
+		hb::shared::util::self_test_checks check;
+		check(complete_set_bonus(sets, {helm, chestplate, hauberk, leggings}) ==
+		          game::item_set_bonus::hero_item_flameburst,
+		      "item sets: all four warrior pieces worn grant the flameburst");
+		check(complete_set_bonus(sets, {cap, robe, hauberk, hero_cape}) == game::item_set_bonus::hero_item_flameburst,
+		      "item sets: the hauberk counts for the three-piece mage set too (a shared piece)");
+		check(complete_set_bonus(sets, {cap, robe}) == game::item_set_bonus::none,
+		      "item sets: two of the mage set's three pieces grant nothing");
+		check(complete_set_bonus(sets, {helm, chestplate, hauberk, hero_cape}) == game::item_set_bonus::none,
+		      "item sets: three pieces plus the cape is incomplete - the cape is no member");
+		check(complete_set_bonus(sets, {hero_cape}) == game::item_set_bonus::none,
+		      "item sets: the cape alone grants nothing");
+		check(complete_set_bonus(sets, {helm, robe, hauberk, leggings}) == game::item_set_bonus::none,
+		      "item sets: mixing warrior and mage pieces completes neither");
+		const worn_set_bonuses warrior = complete_set_bonuses(sets, {helm, chestplate, hauberk, leggings});
+		check(close_to(warrior.physical_damage_factor, bonus_factor) &&
+		          close_to(warrior.magic_damage_factor, game::magic_damage_factor_normal),
+		      "item sets: a full warrior set gives x1.10 physical damage and nothing to spells");
+		const worn_set_bonuses mage = complete_set_bonuses(sets, {cap, robe, hauberk});
+		check(close_to(mage.magic_damage_factor, bonus_factor) &&
+		          close_to(mage.physical_damage_factor, game::magic_damage_factor_normal),
+		      "item sets: a full mage set gives x1.10 spell damage and nothing to physical");
+		const worn_set_bonuses partial = complete_set_bonuses(sets, {helm, chestplate, hauberk});
+		check(close_to(partial.physical_damage_factor, game::magic_damage_factor_normal) &&
+		          close_to(partial.magic_damage_factor, game::magic_damage_factor_normal),
+		      "item sets: an incomplete set gives no damage bonus");
+		const worn_set_bonuses dark = complete_set_bonuses(sets, {dark_pieces.begin(), dark_pieces.end()});
+		check(close_to(dark.physical_damage_factor, game::magic_damage_bonus_factor(dark_pct)) && dark.visual == game::item_set_bonus::none &&
+		          dark.persistent_visual == game::item_set_bonus::dark_knight_shadow,
+		      "item sets: dark_knights gives x1.05 physical and the persistent shadow, never a per-attack visual");
+		const worn_set_bonuses both = complete_set_bonuses(sets, {helm, chestplate, hauberk, leggings, cap, robe});
+		check(close_to(both.physical_damage_factor, bonus_factor) && close_to(both.magic_damage_factor, bonus_factor) &&
+		          both.visual == game::item_set_bonus::hero_item_flameburst,
+		      "item sets: two complete sets each give their own bonus, one visual");
+		std::vector<int> dark_and_warrior = {helm, chestplate, hauberk, leggings};
+		dark_and_warrior.insert(dark_and_warrior.end(), dark_pieces.begin(), dark_pieces.end());
+		check(close_to(complete_set_bonuses(sets, dark_and_warrior).physical_damage_factor,
+		               bonus_factor * game::magic_damage_bonus_factor(dark_pct)),
+		      "item sets: two complete physical sets compound as a product (the item-effect fold)");
+		return check.ok();
+	}
+
+	void item_service::self_test_define_set(item_set_definition set)
+	{
+		m_sets.push_back(std::move(set));
+		std::ranges::sort(m_sets, {}, &item_set_definition::id);
 	}
 
 	void item_service::self_test_define_effect(effect_definition effect)

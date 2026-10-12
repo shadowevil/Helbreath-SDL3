@@ -1,6 +1,6 @@
 #include "spell_text.h"
 
-#include "font.h" // font::measure_text - measure_with's adapted call
+#include "rich_text.h" // escape - the description is server content inside our markup
 #include "lang.h"
 
 #include "shared/util/claude_testing.h"
@@ -21,10 +21,9 @@ namespace hb::client::spell_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-		[[nodiscard]] bool is_space(char c)
-		{
-			return c == ' ' || c == '\t' || c == '\n' || c == '\r';
-		}
+		// a woven value's markup: the "value" named colour (text_colors.json) the tooltip lifts it out of the grey with
+		constexpr std::string_view value_open = "[value]";
+		constexpr std::string_view value_close = "[/]";
 
 #ifdef DEF_CLAUDE_TESTING
 
@@ -194,153 +193,40 @@ namespace hb::client::spell_text
 		return text;
 	}
 
-	std::vector<description_span> weave(std::string_view text, std::span<const description_value> values)
+	std::string weave_markup(std::string_view text, std::span<const description_value> values)
 	{
-		std::vector<description_span> spans;
-		if (text.empty())
-		{
-			return spans;
-		}
-		// Appends prose, merging into the previous prose run so the wrap never sees two adjacent
-		// non-emphasis runs (which would break a word across a run boundary).
-		const auto push_prose = [&spans](std::string_view piece)
-		{
-			if (piece.empty())
-			{
-				return;
-			}
-			if (!spans.empty() && !spans.back().emphasis)
-			{
-				spans.back().text.append(piece);
-				return;
-			}
-			spans.push_back(description_span{std::string(piece), false});
-		};
-
+		std::string markup;
 		std::size_t cursor = 0;
 		while (cursor < text.size())
 		{
 			const std::size_t open = text.find('{', cursor);
-			if (open == std::string_view::npos)
-			{
-				push_prose(text.substr(cursor));
-				break;
-			}
-			const std::size_t close = text.find('}', open + 1);
+			const std::size_t close = open == std::string_view::npos ? open : text.find('}', open + 1);
 			if (close == std::string_view::npos)
 			{
-				push_prose(text.substr(cursor)); // an unterminated brace is just prose
+				markup += rich_text::escape(text.substr(cursor)); // an unterminated brace is just prose
 				break;
 			}
-			push_prose(text.substr(cursor, open - cursor));
+			markup += rich_text::escape(text.substr(cursor, open - cursor));
 			const std::string_view name = text.substr(open + 1, close - open - 1);
 			const auto found = std::find_if(values.begin(), values.end(),
-			                                [name](const description_value& value)
-			                                { return value.first == name; });
+			                                [name](const description_value& value) { return value.first == name; });
 			if (found != values.end())
 			{
-				spans.push_back(description_span{found->second, true});
+				markup += value_open;
+				markup += rich_text::escape(found->second);
+				markup += value_close;
 			}
 			else
 			{
 				// an unheld value stays VERBATIM (4.29); a debug build also reports it once per name
-				push_prose(text.substr(open, close - open + 1));
+				markup += rich_text::escape(text.substr(open, close - open + 1));
 #ifdef DEF_CLAUDE_TESTING
 				report_unbound_token(name);
 #endif
 			}
 			cursor = close + 1;
 		}
-		return spans;
-	}
-
-	std::vector<std::vector<description_span>> wrap_spans(std::span<const description_span> spans,
-	                                                      int wrap_width,
-	                                                      const std::function<int(std::string_view)>& measure)
-	{
-		std::vector<std::vector<description_span>> lines;
-		if (spans.empty() || wrap_width <= 0 || !measure)
-		{
-			return lines;
-		}
-		// Pass one: WORDS with their run's emphasis and whether real whitespace preceded them, so a run
-		// boundary ("{damage_min}-{damage_max}") never becomes a break. Local: nothing outside needs the type.
-		struct token
-		{
-			std::string_view text;
-			bool emphasis = false;
-			bool space_before = false;
-		};
-		std::vector<token> words;
-		bool pending_space = false;
-		for (const description_span& span : spans)
-		{
-			std::size_t at = 0;
-			while (at < span.text.size())
-			{
-				if (is_space(span.text[at]))
-				{
-					pending_space = true;
-					++at;
-					continue;
-				}
-				const std::size_t start = at;
-				while (at < span.text.size() && !is_space(span.text[at]))
-				{
-					++at;
-				}
-				words.push_back(token{std::string_view(span.text).substr(start, at - start), span.emphasis,
-				                      pending_space && !words.empty()});
-				pending_space = false;
-			}
-		}
-
-		// Pass two: greedy fill, merging a word into the line's last run when the emphasis matches
-		std::vector<description_span> current;
-		int current_width = 0;
-		const auto append = [&current](std::string_view piece, bool emphasis)
-		{
-			if (!current.empty() && current.back().emphasis == emphasis)
-			{
-				current.back().text.append(piece);
-				return;
-			}
-			current.push_back(description_span{std::string(piece), emphasis});
-		};
-		const int space_width = measure(" ");
-		for (const token& word : words)
-		{
-			const int word_width = measure(word.text);
-			const int separator = (!current.empty() && word.space_before) ? space_width : 0;
-			if (!current.empty() && current_width + separator + word_width > wrap_width && word.space_before)
-			{
-				// break HERE - and only where whitespace already allowed it, so a value welded to its
-				// punctuation never comes apart
-				lines.push_back(current);
-				current.clear();
-				current_width = 0;
-			}
-			else if (separator > 0)
-			{
-				append(" ", current.back().emphasis);
-				current_width += separator;
-			}
-			append(word.text, word.emphasis);
-			current_width += word_width;
-		}
-		if (!current.empty())
-		{
-			lines.push_back(current);
-		}
-		return lines;
-	}
-
-	std::function<int(std::string_view)> measure_with(font& f)
-	{
-		return [&f](std::string_view piece)
-		{
-			return f.measure_text(piece);
-		};
+		return markup;
 	}
 
 } // namespace hb::client::spell_text

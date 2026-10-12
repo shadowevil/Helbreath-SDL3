@@ -1,6 +1,9 @@
-## Script hooks groundwork, creature mana and sharper item art
+## Script hooks, Item Forge content, chat commands and rich text
 
 **Fixed**
+- Dark Knights armour now looks properly dark, and tinted armour shows its colour on your character in the world, not only in your bag.
+- Item pictures in your bag are no longer cut off at the edge, and items always stay inside the bag.
+- Shirts and hauberks sit under chest armour, and putting on a robe takes off your pants.
 - Bows no longer vanish behind your character when facing west.
 - Creatures now go after your summons as readily as after you.
 - In safe mode, holding Ctrl lets you attack neutral creatures but never friendly ones.
@@ -15,9 +18,19 @@
 - Celebrating Light's fireworks light up the ground beneath them again.
 - Holding the button after aiming a spell no longer tries to walk you onto the target, which caused a brief freeze.
 - A critical strike lights the ground along its whole length as it travels, in every direction and at every distance.
+- Hovering any spell in the shop or your spell book shows that spell's details, not always the first one's.
 - Chat bubbles glide smoothly with whoever is speaking instead of jittering as they walk.
 
 **Added**
+- A rebuilt item list, with faction-only gear, bows that take only their own kind of ammo, and armour sets.
+- Full armour sets give a damage bonus (warrior and archer sets +10% physical, mage sets +10% magic, Dark Knights +5% physical), and the set tooltip lists each piece, greyed out until you wear it.
+- A full Dark Knights set leaves a soft smoky silhouette trail behind you as you move.
+- New Knights Chestplate; Knights armour wears a silvery bronze tint and Dark Knights armour a charcoal one.
+- Status updates (pickups, level ups, hunger, warnings, cooldowns) now appear at the top centre of the screen, drifting upward and fading, and a red alert warns you when your health drops below 20%.
+- The experience bar now fills smoothly, like your health and mana.
+- Chat supports **bold**, *italic*, __underline__ and ~~strikethrough~~ as you type, in any combination, and NPC dialogue, tooltips and messages can show formatted text.
+- Typing / in chat shows a list of the commands you can use, with descriptions.
+- Game Masters can turn GM mode on and off with /gm; a GM tag shows over them and on their chat, and their world chat reaches everyone.
 - Summoned creatures carry their summoner's name ("ShadowEvil's Orc") and a gold "Summoned Creature" label, and the summoner sees how long each one has left.
 - Summoned creatures give no experience when killed.
 - New Small Mana and Small Stamina Potions, and Big Health, Mana and Stamina Potions that restore half again as much.
@@ -44,6 +57,10 @@
 - Clicking the ground to walk shows a soft white ring that spreads out and fades where you clicked, by day or night; it can be turned off in Graphics settings.
 
 **Changed**
+- Your left hand's item slot now comes before your right, and ring slots just say "Ring".
+- All game text now uses one font, Tahoma, for chat, tooltips, names, bubbles, the shop and the HUD numbers.
+- A long chat message can hold formatting without it counting against the length limit.
+- A critical strike with a bow uses the critical instead of an arrow, so it fires even with an empty quiver.
 - Bows have their own equipment slot; equipping one takes off your shield and weapon, and the reverse.
 - Summoned creatures fight like their wild kin, with the same attacks and spells.
 - The poison clouds around poisonous creatures now glow over the creature instead of hiding behind it.
@@ -57,4 +74,4 @@
 - Creature movement is sent in far fewer, larger updates, easing the load in crowded areas, while other players' movement still arrives instantly.
 - Damage numbers and miss words appear only for fights you or your summons are part of, so other people's battles no longer clutter the screen.
 
-Summary: Groundwork for scripted creatures, items, maps and world events, with creatures now regaining mana and sharper item pictures. (2026-10-07)
+Summary: Groundwork for scripted creatures and world events, a rebuilt item list with armour sets, GM commands, a new status feed and formatted text in chat. (2026-10-12)

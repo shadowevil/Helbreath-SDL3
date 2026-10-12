@@ -20,6 +20,8 @@ namespace hb::client
 	{
 		std::string model;
 		int equip_position = 0;
+		int display_id = 0;          // the piece's item display (the tint override keys on it)
+		std::uint16_t color_id = 0;  // HB-0475: items.color_id, the worn layer's tint; 0 = untinted
 	};
 
 	// Fully opaque - what every draw that is not fading a corpse passes for `alpha`.
@@ -61,6 +63,21 @@ namespace hb::client
 			static_cast<void>(x);
 			static_cast<void>(y);
 			static_cast<void>(alpha);
+		}
+
+		// The flat-tinted body + `worn` silhouette at a captured pose - the set shadow trail. The base no-ops.
+		virtual void draw_pose_silhouette(const hb::shared::game::appearance& look, std::uint8_t action,
+		                                  std::size_t frame, std::span<const equipped_visual> worn, int x, int y,
+		                                  const color& tint, tint_blend blend)
+		{
+			static_cast<void>(look);
+			static_cast<void>(action);
+			static_cast<void>(frame);
+			static_cast<void>(worn);
+			static_cast<void>(x);
+			static_cast<void>(y);
+			static_cast<void>(tint);
+			static_cast<void>(blend);
 		}
 
 		// --- worn equipment: the gear OVER the body at its (action, frame), in slot layer order ---

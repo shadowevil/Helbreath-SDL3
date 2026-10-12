@@ -28,17 +28,20 @@ namespace hb::shared::game
 	// min_damage_pct is a percentage of the bow's roll; this is 100%.
 	inline constexpr double ranged_percent_whole = 100.0;
 
-	// A ranged weapon: an item_type weapon whose ammo_type names the ammunition it fires. Every other weapon is melee.
-	[[nodiscard]] constexpr bool is_ranged_weapon(int item_kind, int ammo_kind)
+	// items.ammo_sub_type travels as 0 when NULL: the weapon fires nothing (HB-0464).
+	inline constexpr int no_ammo_sub_type = 0;
+
+	// A ranged weapon: an item_type weapon whose ammo_sub_type names the ammunition sub-type it fires.
+	[[nodiscard]] constexpr bool is_ranged_weapon(int item_kind, int ammo_sub_type)
 	{
-		return item_kind == static_cast<int>(item_type::weapon) && ammo_kind != static_cast<int>(ammo_type::none);
+		return item_kind == static_cast<int>(item_type::weapon) && ammo_sub_type != no_ammo_sub_type;
 	}
 
-	// Ammunition a weapon of `weapon_ammo` fires: item_type ammunition of the same ammo_type.
-	[[nodiscard]] constexpr bool is_ammunition_for(int item_kind, int ammo_kind, int weapon_ammo)
+	// Ammunition a weapon firing `weapon_ammo_sub_type` uses: any item_type ammunition of that item_sub_type.
+	[[nodiscard]] constexpr bool is_ammunition_for(int item_kind, int item_sub_kind, int weapon_ammo_sub_type)
 	{
-		return item_kind == static_cast<int>(item_type::ammunition) &&
-		       ammo_kind != static_cast<int>(ammo_type::none) && ammo_kind == weapon_ammo;
+		return item_kind == static_cast<int>(item_type::ammunition) && weapon_ammo_sub_type != no_ammo_sub_type &&
+		       item_sub_kind == weapon_ammo_sub_type;
 	}
 
 	// Straight-line tiles from the shooter's tile to the target's (dx, dy = target minus shooter).

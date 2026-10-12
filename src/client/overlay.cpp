@@ -53,8 +53,14 @@ namespace hb::client
 		m_state = new_state;
 		m_title = title;
 		// the panel never resizes while shown, so the wrap happens once here, not per frame
-		m_lines = m_context.font_general.wrap_text(text, panel_width - text_side_margin * 2);
+		m_body = rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), body_faces(),
+		                           panel_width - text_side_margin * 2);
 		m_action = std::move(action);
+	}
+
+	rich_text::faces overlay::body_faces() const
+	{
+		return rich_text::faces{m_context.font_general, nullptr, nullptr, nullptr, 1.0f, line_gap};
 	}
 
 	void overlay::show_busy(std::string_view title, std::string_view text, std::function<void()> on_cancel)
@@ -72,7 +78,7 @@ namespace hb::client
 	{
 		m_state = state::hidden;
 		m_title.clear();
-		m_lines.clear();
+		m_body = rich_text::block{};
 		m_action = {};
 	}
 
@@ -173,28 +179,22 @@ namespace hb::client
 
 		// body: the pre-wrapped lines, each centered, the block centered between the title and the button row; the
 		// row is reserved even before a wait's Cancel shows, so the text never jumps when it appears
-		const int line_height = body_font.get_line_height() + line_gap;
 		const int content_top = area.y + body_top_offset;
 		const rect button = button_rect();
 		const int content_bottom = button.y - button_body_gap;
-		const int block_height = static_cast<int>(m_lines.size()) * line_height - line_gap;
-		int line_y = content_top + (content_bottom - content_top - block_height) / 2;
-
-		for (std::size_t i = 0; i < m_lines.size(); ++i)
+		const int block_height = m_body.rows.empty() ? 0 : m_body.height - line_gap;
+		const int block_top = content_top + (content_bottom - content_top - block_height) / 2;
+		rich_text::draw(target, m_body, body_faces(), area.x, area.width, static_cast<float>(block_top),
+		                rich_text::align::centre, ui_colors::panel_body, ui_colors::text_shadow, 1.0);
+		if (m_state == state::busy && !m_body.rows.empty())
 		{
-			const std::string* shown = &m_lines[i];
-			std::string with_dots;
-			if (m_state == state::busy && i == m_lines.size() - 1)
-			{
-				// animated dots ride the last line; centering measures without them (no wobble)
-				const int dots = 1 + static_cast<int>(m_elapsed / dot_interval_seconds) % dot_count;
-				with_dots = m_lines[i] + std::string(static_cast<std::size_t>(dots), busy_dot);
-				shown = &with_dots;
-			}
-			const int line_x = area.x + (area.width - body_font.measure_text(m_lines[i])) / 2;
-			body_font.draw_text_shadowed(target, *shown, line_x, line_y, ui_colors::panel_body,
-			                             ui_colors::text_shadow);
-			line_y += line_height;
+			// animated dots ride the last row; centering measures without them (no wobble)
+			const rich_text::row& last = m_body.rows.back();
+			const int dots = 1 + static_cast<int>(m_elapsed / dot_interval_seconds) % dot_count;
+			body_font.draw_text_shadowed(target, std::string(static_cast<std::size_t>(dots), busy_dot),
+			                             area.x + (area.width - last.width) / 2 + last.width,
+			                             block_top + m_body.line_height * static_cast<int>(m_body.rows.size() - 1),
+			                             ui_colors::panel_body, ui_colors::text_shadow);
 		}
 
 		if (button_visible())

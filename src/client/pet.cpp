@@ -75,9 +75,8 @@ namespace hb::client
 		}
 	}
 
-	std::size_t pet::frame_index(std::size_t frames_per_direction) const
+	std::size_t pet::frame_index(const hb::shared::game::action_timing& timing, std::size_t frames_per_direction) const
 	{
-		const hb::shared::game::action_timing& timing = pet_action_timings[static_cast<std::size_t>(m_action)];
 		if (frames_per_direction == 0 || timing.frame_period_ms <= 0)
 		{
 			return 0;
@@ -137,8 +136,124 @@ namespace hb::client
 					}
 				}
 			}
+			if (!read_look(row, entry))
+			{
+				log::error("pets: pet_id {} in {} is incomplete - it is refused and never draws", id, registry_path);
+				continue;
+			}
 			m_entries[static_cast<std::uint8_t>(id)] = std::move(entry);
 		}
+	}
+
+	bool pet_art::read_look(const nlohmann::json& row, pet_entry& entry)
+	{
+		// every look field is required: a missing one names itself and refuses the pet (no code fallback)
+		bool complete = true;
+		const auto need = [&](const nlohmann::json& parent, std::string_view key, nlohmann::json::value_t kind,
+		                      std::string_view where) -> const nlohmann::json*
+		{
+			const auto found = parent.find(key);
+			// number_float stands for any number; number_integer for a whole one; anything else must match exactly
+			const bool present =
+				found != parent.end() &&
+				(kind == nlohmann::json::value_t::number_float     ? found->is_number()
+				 : kind == nlohmann::json::value_t::number_integer ? found->is_number_integer()
+				                                                   : found->type() == kind);
+			if (!present)
+			{
+				log::error("pets: {} is missing {}{}", entry.internal_name, where, key);
+				complete = false;
+				return nullptr;
+			}
+			return &*found;
+		};
+		using kind = nlohmann::json::value_t;
+		const auto number = [&](const nlohmann::json& parent, std::string_view key, std::string_view where, double& out)
+		{
+			if (const nlohmann::json* value = need(parent, key, kind::number_float, where); value != nullptr)
+			{
+				out = value->get<double>();
+			}
+		};
+		const auto text = [&](const nlohmann::json& parent, std::string_view key, std::string& out)
+		{
+			if (const nlohmann::json* value = need(parent, key, kind::string, ""); value != nullptr)
+			{
+				out = value->get<std::string>();
+			}
+		};
+		if (const nlohmann::json* offset = need(row, "offset", kind::object, ""); offset != nullptr)
+		{
+			number(*offset, "x", "offset.", entry.offset_x);
+			number(*offset, "y", "offset.", entry.offset_y);
+			number(*offset, "west_x", "offset.", entry.offset_west_x);
+		}
+		if (const nlohmann::json* ring = need(row, "ring", kind::object, ""); ring != nullptr)
+		{
+			number(*ring, "centre_down", "ring.", entry.ring_centre_down);
+			text(*ring, "back_effect", entry.ring_back_effect);
+			text(*ring, "front_effect", entry.ring_front_effect);
+		}
+		if (const nlohmann::json* orb = need(row, "orb", kind::object, ""); orb != nullptr)
+		{
+			number(*orb, "radius_x", "orb.", entry.orb_radius_x);
+			number(*orb, "radius_y", "orb.", entry.orb_radius_y);
+			number(*orb, "tilt", "orb.", entry.orb_tilt);
+		}
+		text(row, "sparkle_effect", entry.sparkle_effect);
+		text(row, "summon_flash_effect", entry.summon_flash_effect);
+		if (const nlohmann::json* timings = need(row, "action_timings", kind::object, ""); timings != nullptr)
+		{
+			for (std::size_t action = 0; action < pet_action_count; ++action)
+			{
+				const nlohmann::json* timing = need(*timings, action_keys[action], kind::object, "action_timings.");
+				if (timing == nullptr)
+				{
+					continue;
+				}
+				hb::shared::game::action_timing& out = entry.action_timings[action];
+				const std::string where = "action_timings." + std::string(action_keys[action]) + ".";
+				if (const nlohmann::json* value = need(*timing, "frame_ms", kind::number_integer, where);
+				    value != nullptr)
+				{
+					out.frame_period_ms = value->get<int>();
+				}
+				if (const nlohmann::json* value = need(*timing, "frames_per_direction", kind::number_integer, where);
+				    value != nullptr)
+				{
+					out.frames_per_direction = value->get<std::size_t>();
+				}
+				if (const nlohmann::json* value = need(*timing, "loops", kind::boolean, where);
+				    value != nullptr)
+				{
+					out.loops = value->get<bool>();
+				}
+			}
+		}
+		if (const nlohmann::json* tiers = need(row, "tiers", kind::array, ""); tiers != nullptr)
+		{
+			if (tiers->empty())
+			{
+				log::error("pets: {} has an empty tiers list", entry.internal_name);
+				complete = false;
+			}
+			for (const nlohmann::json& tier : *tiers)
+			{
+				pet_tier_look look;
+				double rings = 0.0;
+				double orb_trail = 0.0;
+				number(tier, "rings", "tiers[].", rings);
+				number(tier, "orb_trail", "tiers[].", orb_trail);
+				number(tier, "orb_sparks", "tiers[].", look.orb_sparks);
+				number(tier, "body_sparks", "tiers[].", look.body_sparks);
+				number(tier, "glow", "tiers[].", look.glow);
+				number(tier, "pool", "tiers[].", look.pool);
+				look.rings = static_cast<int>(rings);
+				look.orb_trail = static_cast<int>(orb_trail);
+				entry.tiers.push_back(look);
+			}
+		}
+		return complete;
 	}
 
 	std::string_view pet_art::summon_sound(std::uint8_t tier) const

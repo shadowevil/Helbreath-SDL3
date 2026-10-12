@@ -1,7 +1,9 @@
 #include "world_runtime.h"
 
+#include "shared/game/chat_command_parse.h"
 #include "shared/game/spell.h"
 #include "shared/net/timing.h"
+#include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
@@ -237,6 +239,20 @@ namespace hb::server
 			item.item_id = static_cast<std::uint32_t>(item_id);
 			item.quantity = static_cast<std::uint32_t>(item_row.quantity);
 			item.location = static_cast<std::uint8_t>(item_row.location);
+			// Narrowed with a range check: a slot past full_body is no slot, and is settled below as a missing one.
+			const bool slot_in_range = item_row.worn_slot >= 0 &&
+			                           item_row.worn_slot <= static_cast<std::int64_t>(hb::shared::game::equip_position::full_body);
+			item.worn_slot =
+				item.location == location_equipped && slot_in_range ? static_cast<std::uint8_t>(item_row.worn_slot) : 0;
+			if (item.location == location_equipped && item.worn_slot == 0)
+			{
+				// A row worn before worn_slot existed: settle its slot (a ring's free finger) and write it back.
+				const hb::shared::game::equip_position settled = resolve_equip_target(
+					session, item, static_cast<hb::shared::game::equip_position>(def->equip_position), 0);
+				item.worn_slot = static_cast<std::uint8_t>(settled);
+				fixups.ops.push_back(
+					item_row_update(item.guid, {{"worn_slot", static_cast<std::int64_t>(item.worn_slot)}}));
+			}
 			item.pos_x = static_cast<std::int16_t>(item_row.pos_x);
 			item.pos_y = static_cast<std::int16_t>(item_row.pos_y);
 			item.pos_z = static_cast<std::uint8_t>(item_row.pos_z);
@@ -270,7 +286,9 @@ namespace hb::server
 				unequip_item(session, loaded, unequip_cause::load_fixup);
 				fixups.ops.push_back(item_row_update(
 					loaded.guid,
-					{{"location", static_cast<std::int64_t>(location_inventory)}, {"last_updated", fixup_stamp}}));
+					{{"location", static_cast<std::int64_t>(location_inventory)},
+					 {"worn_slot", std::int64_t{0}},
+					 {"last_updated", fixup_stamp}}));
 				log::info("durability: character {} entered wearing BROKEN item guid {} - auto-unequipped on "
 				          "load (a broken item is never worn)",
 				          claimed->character_id, loaded.guid);
@@ -289,6 +307,20 @@ namespace hb::server
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
+		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
+		session.gm_available = preloaded.gm_available;
+		session.role_level = hb::shared::game::player_role_level;
+		if (m_chat_commands.is_known_role(preloaded.role_level))
+		{
+			session.role_level = static_cast<std::uint16_t>(preloaded.role_level);
+		}
+		else
+		{
+			log::warning("world: character {} holds role_level {}, which hb_world roles does not define - acting as "
+			             "a player", session.character_id, preloaded.role_level);
+		}
+		// HB-0479: every world enter starts a GM in GM mode
+		session.gm_mode = effective_role(session) >= hb::shared::game::gm_role_level;
 		// the client now loads the map and cannot act: nothing hunts or harms the character until it can
 		begin_arrival_grace(session, m_now_seconds);
 		enqueue_player_unit(session.character_id, std::move(fixups));
@@ -641,6 +673,9 @@ namespace hb::server
 		case message_id::chat_send_request:
 			route_timed_request<chat_send_request, &world_runtime::handle_chat>(session, incoming, now);
 			break;
+		case message_id::chat_command_request:
+			route_timed_request<chat_command_request, &world_runtime::handle_chat_command>(session, incoming, now);
+			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
@@ -656,7 +691,25 @@ namespace hb::server
 
 	void world_runtime::handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request)
 	{
-		session.conn.queue_message(m_cache.handle(request).serialize());
+		hb::shared::net::cache_sync_response response = m_cache.handle(request);
+		// chat_commands (HB-0478) is per session: answered here from the session's role (player before entry)
+		for (hb::shared::net::cache_sync_response::entry& entry : response.resources)
+		{
+			if (entry.resource != static_cast<std::uint16_t>(hb::shared::net::cache_resource::chat_commands))
+			{
+				continue;
+			}
+			std::vector<std::uint8_t> bytes = chat_commands_blob(effective_role(session));
+			entry.server_hash = hb::shared::util::fnv1a_64(std::span<const std::uint8_t>(bytes));
+			const auto requested = std::ranges::find_if(request.resources,
+			                                            [&entry](const auto& asked) { return asked.resource == entry.resource; });
+			entry.changed = requested == request.resources.end() || requested->client_hash != entry.server_hash;
+			if (entry.changed)
+			{
+				entry.bytes = std::move(bytes);
+			}
+		}
+		session.conn.queue_message(response.serialize());
 	}
 
 	void world_runtime::handle_server_time(client_session& session,
@@ -687,6 +740,8 @@ namespace hb::server
 		session.conn.queue_message(current_rules().serialize()); // HB-0311: the rules ride right behind the response
 		announce_enter(session); // exchange appearances with everyone already in range
 		send_entry_snapshot(session);
+		send_chat_commands(session); // HB-0478: the commands at this character's role
+		send_own_gm_mode(session);
 		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;

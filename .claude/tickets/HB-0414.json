@@ -1,14 +1,14 @@
 {
   "id": "HB-0414",
   "summary": "Group database columns by purpose (stats, derived pools, appearance, ...)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-08T16:31:54Z",
-  "updated": "2026-10-11T02:04:55Z",
+  "updated": "2026-10-12T18:57:10Z",
   "links": {
     "commits": [],
     "files": [],

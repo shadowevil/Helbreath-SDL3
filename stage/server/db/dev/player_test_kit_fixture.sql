@@ -1,3 +1,5 @@
+-- 2026-10-11: item ids remapped to the Item Forge rebuild (world data 0040; old -> new in its header). Prose below
+-- that names old ids or items (wizard_hat, slime_jelly, trousers, long_bow) predates it; the VALUES rows are current.
 -- hb_player DEV FIXTURE - the in-game test kit for ONE character, named by the caller. NOT A MIGRATION.
 --
 -- This file lives in stage/server/db/dev/, which is not a data-migration directory. hb_schema runs only
@@ -217,16 +219,16 @@ CREATE TEMPORARY TABLE kit_items (
 	current_durability INTEGER NULL
 );
 INSERT INTO kit_items (slot, item_id, quantity, location, pos_x, pos_y, pos_z, current_durability) VALUES
-	(0,  1,     1, 1, 125,  93, 1, 1000), -- dagger, wielded
-	(1,  2,     1, 1, 141,  93, 2,  350), -- wooden_shield, worn and worn down: Repair's work
-	(2,  5,     1, 1, 157,  93, 3, 1000), -- longboots, worn
-	(3, 16,     1, 0, 173,  93, 4, NULL), -- wizard_hat, in the bag: the equip leg; a destructible stored NULL
-	(4,  3,     5, 0, 189,  93, 5,    0), -- small_health_potion x5
-	(5, 13,     5, 0, 125, 109, 6,    0), -- meat x5
-	(6, 10,    10, 0, 141, 109, 7,    0), -- slime_jelly x10, the sellable stack
-	(7, 12, 10000, 0, 157, 109, 8, NULL), -- gold; a stackable (max_durability 0) stored NULL
-	(8, 17,     1, 0, 173, 109, 9,  800), -- long_bow, in the bag: equip it, then shoot (HB-0375); full durability
-	(9, 18,  1000, 0, 189, 109, 10,   0); -- arrow x1000, one full stack (HB-0375); max_durability 0 stored 0 like the potions
+	(0,  2,     1, 1, 125,  93, 1,  200), -- dagger, wielded
+	(1,  8,     1, 1, 141,  93, 2,  350), -- wooden_shield, worn and worn down: Repair's work
+	(2, 37,     1, 1, 157,  93, 3,  250), -- boots, worn
+	(3, 23,     1, 0, 173,  93, 4, NULL), -- aresdens_hero_cap, in the bag: the equip leg; a destructible stored NULL
+	(4, 41,     5, 0, 189,  93, 5,    0), -- small_health_potion x5
+	(5, 10,     5, 0, 125, 109, 6,    0), -- meat x5
+	(6, 11,    10, 0, 141, 109, 7,    0), -- walleye x10, the sellable stack
+	(7,  1, 10000, 0, 157, 109, 8, NULL), -- gold; a stackable (max_durability 0) stored NULL
+	(8,  6,     1, 0, 173, 109, 9,  300), -- short_bow, in the bag: equip it, then shoot (HB-0375); full durability
+	(9,  7,  1000, 0, 189, 109, 10,   0); -- arrows x1000, one full stack (HB-0375); max_durability 0 stored 0 like the potions
 
 -- The spell book, by name; each name resolved to hb_world's spells(id). A name hb_world does not hold
 -- stays NULL, and the guard after it refuses the run by name. The collation is spells.spell_name's, so

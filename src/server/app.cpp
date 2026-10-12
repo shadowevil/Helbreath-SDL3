@@ -341,6 +341,8 @@ namespace hb::server
 			check(world_runtime::self_test_gear_casts(world, maps),
 			      "gear casts: the item gate at arm, release and resolve, the save paid, the hand rule, the bonus on a "
 			      "hit and a potion through its slot");
+			check(world_runtime::self_test_item_slot_codes(world, maps),
+			      "item slots: two rings and the third's replacement, the full-body suit both ways, cure poison");
 			check(world_runtime::self_test_teleport_casts(world, maps),
 			      "teleport casts: an exact landing, and the refusals (own tile, occupied, impassable, out of range, "
 			      "taken during the wind-up) holding the arm and sparing the mana");
@@ -350,6 +352,8 @@ namespace hb::server
 			// the wire, then real shots on the world: the arrow spent at the click, the damage landing with the arrow.
 			check(world_runtime::self_test_ranged_falloff_and_reach(),
 			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the 12x9 box, the delay and the wire");
+			check(world_runtime::self_test_item_faction_ammo_sets(world, maps),
+			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest guid), hero set bonus");
 			check(world_runtime::self_test_ranged_shot(world, maps),
 			      "ranged shot: one arrow spent from the first stack, the damage at the delay, a long critical, no "
 			      "ammo, the Ctrl gate, peace as a melee swing, and an arrow wasted on the dead");
@@ -395,8 +399,11 @@ namespace hb::server
 			// four slots, and a use reads the first on_item_use row.
 			check(item_service::self_test_shared_name_text(), "item text binds to every item sharing its name");
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
+			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
+			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
+			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
 			      "database transaction guard: statements refused after a failed begin");
@@ -480,6 +487,8 @@ namespace hb::server
 			      "summon are refused, below it they proceed; no row takes the default 1000");
 			check(world_runtime::self_test_creature_mana_regen(world, maps),
 			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
+			check(world_runtime::self_test_gm_mode(world, maps),
+			      "gm mode: wire, enter notice, /gm, observer broadcast, world chat to all, audit detail");
 			check(world_runtime::self_test_map_and_world_points(world, maps),
 			      "map points: login, warp, logout and shutdown once each; world_every_second once a second");
 			// HB-0395 groundwork (server-A): the health, damage, attack, target, status, cost and creature-cast points.
@@ -598,6 +607,10 @@ namespace hb::server
 			}
 		}
 
+		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
+		const bool reorder_columns =
+			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
+
 		// "--list-script-targets": every script's filter step over the catalogs, printed per script and per creature
 		// type, then exit (plan creature_scripting 2c). An OPERATOR flag: a scripter checks a filter with no server.
 		const bool list_script_targets =
@@ -685,6 +698,11 @@ namespace hb::server
 		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
 		                                                 : hb::shared::schema::destructive_policy::refuse;
 		schema_options.world_only = self_test || list_script_targets;
+		schema_options.reorder_columns = reorder_columns;
+		if (reorder_columns)
+		{
+			log::info("--reorder-columns: this boot reorders columns of hb_world and hb_gamedata to the declared order");
+		}
 		if (allow_destructive_schema)
 		{
 			log::warning("--allow-destructive-schema: this boot may apply schema changes that lose data "
@@ -878,6 +896,7 @@ namespace hb::server
 		world_runtime runtime(world, maps, creatures, items, dialogue, shops, spells, spell_shops, sky, chat,
 		                      persistence, recheck_worker, tuning, interserver_port, game_port, bind_address);
 		runtime.set_content_fingerprints(loaded_at);
+		runtime.set_assets_dir(assets_dir); // request_content_reload reads new data migrations here (HB-0477)
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);

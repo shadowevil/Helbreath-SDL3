@@ -42,11 +42,12 @@ namespace hb::client
 
 		// Loads a pak GROUP ("<prefix>/NN") into slots from first_slot, gaps kept; false if absent. `smooth` is
 		// LINEAR; render_density > 1 marks denser HD art (the ONLY place the HD->logical mapping lives);
-		// `smoothing` lets UI anti-aliasing smooth pixel art drawn as UI (the portrait doll).
+		// `smoothing` lets UI anti-aliasing smooth pixel art drawn as UI (the portrait doll); `keep_pixels` keeps each
+		// atlas on the CPU so its frames can be recolored (worn equipment, HB-0475).
 		[[nodiscard]] bool load_group(renderer& target, const asset_archives& archives,
 		                              std::string_view prefix, std::size_t first_slot = 0,
 		                              bool smooth = false, float render_density = native_render_density,
-		                              ui_smoothing smoothing = ui_smoothing::never);
+		                              ui_smoothing smoothing = ui_smoothing::never, bool keep_pixels = false);
 
 		// The UI form of load_group (HB-0295): `sizes` (nullable) overrides frames' logical sizes, and every sprite
 		// keeps its atlas on the CPU so `resampler` can draw each frame pre-resampled to its exact pixel size.
@@ -68,6 +69,9 @@ namespace hb::client
 
 		void set(std::size_t index, std::unique_ptr<sprite> loaded);
 		void clear();
+
+		// Drops every slot's recolored copies (tint palette or item colours changed).
+		void drop_recolored();
 
 		static constexpr float native_render_density = 1.0f; // the art IS its on-screen size
 

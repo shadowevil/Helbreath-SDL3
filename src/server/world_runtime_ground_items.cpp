@@ -463,6 +463,12 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_gone);
 			return false;
 		}
+		if (!item_serves_faction(session, *def))
+		{
+			detail = "the item is locked to another faction";
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
+			return false;
+		}
 		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).
 		const int ground_quantity = top->quantity;
 		const bag_intake intake = bag_intake_of(session, *def, ground_quantity);

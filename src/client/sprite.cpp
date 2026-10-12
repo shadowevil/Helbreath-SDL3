@@ -50,6 +50,11 @@ namespace hb::client
 		m_pair_tickets.clear();
 	}
 
+	void sprite::drop_recolored()
+	{
+		m_recolored.clear();
+	}
+
 	void sprite::keep_atlas_pixels(std::vector<std::uint8_t> atlas_rgba, int atlas_width, int atlas_height,
 	                               ui_smoothing smoothing)
 	{

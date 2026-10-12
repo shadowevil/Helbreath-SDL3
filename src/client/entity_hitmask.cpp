@@ -125,12 +125,38 @@ namespace hb::client
 				mask.bottom_row = last_solid_row >= 0 ? last_solid_row : 0;
 				mask.left_col = first_solid_col < frame.width ? first_solid_col : 0;
 				mask.right_col = last_solid_col >= 0 ? last_solid_col : 0;
+				// standing and walking only: the swings, the hit recoil and the lying corpse reach low and wide
+				if (last_solid_row >= 0 && kind.sheets.size() <= body_box_last_sheet)
+				{
+					// the stable body box (HB-0479): every solid frame's box, relative to the foot anchor
+					silhouette_box& body = kind.body_box;
+					const int left = mask.pivot_x + mask.left_col;
+					const int top = mask.pivot_y + mask.top_row;
+					const int right = mask.pivot_x + mask.right_col + 1;
+					const int bottom = mask.pivot_y + mask.bottom_row + 1;
+					body.left = body.valid ? std::min(body.left, left) : left;
+					body.top = body.valid ? std::min(body.top, top) : top;
+					body.right = body.valid ? std::max(body.right, right) : right;
+					body.bottom = body.valid ? std::max(body.bottom, bottom) : bottom;
+					body.valid = true;
+				}
 				frames.push_back(std::move(mask));
 			}
 			kind.sheets.push_back(std::move(frames));
 		}
 		kind.usable = true;
+#ifdef DEF_CLAUDE_TESTING
+		log::debug("entity_hitmask: {} body box l{} t{} r{} b{} (foot-anchor relative)", prefix, kind.body_box.left,
+		           kind.body_box.top, kind.body_box.right, kind.body_box.bottom);
+#endif
 		return kind;
+	}
+
+	entity_hitmask::silhouette_box entity_hitmask::body_bounds(const hb::shared::game::entity& subject,
+	                                                           bool is_player)
+	{
+		const kind_masks& kind = ensure_loaded(mask_key(subject, is_player), group_prefix(subject, is_player));
+		return kind.usable ? kind.body_box : silhouette_box{};
 	}
 
 	const entity_hitmask::frame_mask* entity_hitmask::frame_for(const hb::shared::game::entity& subject,

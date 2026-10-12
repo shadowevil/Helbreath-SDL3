@@ -1,0 +1,18 @@
+{
+  "id": "HB-0480",
+  "summary": "Status update feed (top-centre, flowing upward, fade after N s)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T18:39:39Z",
+  "updated": "2026-10-12T20:04:20Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-12: a status update feed in the top-centre third of the screen. A new update appears at the bottom of the area, older ones move upward, and each fades away after N seconds, so the text flows upward (the user approved the mockup). Wrapped multi-line updates must never overlap the next one: each entry stacks by its own measured wrapped height. Which events feed it is still to be decided with the user.\n"
+}

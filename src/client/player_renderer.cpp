@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 #include "asset_archives.h"
+#include "item_art.h"     // tint_for - a worn piece's tint (HB-0475)
 #include "item_catalog.h" // model_group_prefix - where an item's worn sheets live
 #include "renderer.h"
 
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,12 +36,13 @@ namespace hb::client
 			return 0; // cape (its real depth is facing-driven; see cape_over_body_rank)
 		case ep::pants:
 			return 10;
-		case ep::leggings:
+		case ep::feet:
 			return 20; // boots
+		case ep::under_armor:
+			return 25; // shirt / hauberk: under the chest armour and robes
 		case ep::body:
-			return 30; // chest armour
-		case ep::arms:
-			return 40;
+		case ep::full_body:
+			return 30; // chest armour / body suit
 		case ep::head:
 			return 50; // helm (over the hair)
 		case ep::left_hand:
@@ -128,18 +131,22 @@ namespace hb::client
 	void player_renderer::draw_silhouette(const game::entity& subject, std::span<const equipped_visual> worn,
 	                                      int x, int y, const color& tint, tint_blend blend)
 	{
-		const game::appearance& look = subject.look();
+		draw_pose_silhouette(subject.look(), subject.action(), subject.animation_frame(), worn, x, y, tint, blend);
+	}
+
+	void player_renderer::draw_pose_silhouette(const game::appearance& look, std::uint8_t action_id,
+	                                           std::size_t frame, std::span<const equipped_visual> worn, int x, int y,
+	                                           const color& tint, tint_blend blend)
+	{
 		ensure_loaded(look.sex);
 		sex_set& set = m_sets[look.sex % game::appearance_sex_count];
-		const auto action = static_cast<std::size_t>(subject.action());
-		const std::size_t frame = subject.animation_frame();
-		set.body_shadow.draw_silhouette(m_target, action, frame, x, y, tint, blend);
+		set.body_shadow.draw_silhouette(m_target, static_cast<std::size_t>(action_id), frame, x, y, tint, blend);
 		// flat-tinted stamps give the same coverage in any order, so every piece is stamped, hidden or not
 		if (worn.empty())
 		{
 			return;
 		}
-		const std::size_t item_sprite = worn_item_sprite(look, subject.action());
+		const std::size_t item_sprite = worn_item_sprite(look, action_id);
 		for (const equipped_visual& piece : worn)
 		{
 			stamp_worn_piece(piece, item_sprite, frame, x, y, tint, blend);
@@ -199,7 +206,9 @@ namespace hb::client
 			return found->second.get(); // may be nullptr (a model with no pak, cached so we never retry)
 		}
 		auto pak = std::make_unique<sprite_collection>(model);
-		const bool ok = pak->load_group(m_target, m_archives, std::string(item_catalog::model_group_prefix) + model);
+		// pixels kept on the CPU: a tinted piece (HB-0475) recolors its frames from them
+		const bool ok = pak->load_group(m_target, m_archives, std::string(item_catalog::model_group_prefix) + model, 0,
+		                                false, sprite_collection::native_render_density, ui_smoothing::never, true);
 		sprite_collection* raw = ok ? pak.get() : nullptr;
 		m_equipment_paks.emplace(model, ok ? std::move(pak) : nullptr);
 		return raw;
@@ -219,18 +228,29 @@ namespace hb::client
 		{
 			return;
 		}
+		// HB-0475: a tinted piece draws its recolored frame (the same blend as its icons; no mask = the whole piece)
+		sprite* art = &sheet;
+		std::size_t art_frame = frame;
+		if (const std::optional<color> tint = item_art::tint_for(piece.display_id, piece.color_id); tint.has_value())
+		{
+			if (sprite* tinted = sheet.recolored(m_target, frame, sheet, sprite::no_mask, *tint); tinted != nullptr)
+			{
+				art = tinted;
+				art_frame = 0;
+			}
+		}
 		if (alpha == entity_opaque_alpha)
 		{
-			sheet.draw(m_target, frame, x, y);
+			art->draw(m_target, art_frame, x, y);
 		}
 		else
 		{
-			sheet.draw_tinted(m_target, frame, x, y, untinted_fade(alpha));
+			art->draw_tinted(m_target, art_frame, x, y, untinted_fade(alpha));
 		}
 		if (modulate != nullptr)
 		{
 			// right after this piece, so the next piece's opaque blit covers it; deliberately not scaled by alpha
-			sheet.draw_tinted_additive(m_target, frame, x, y, *modulate);
+			art->draw_tinted_additive(m_target, art_frame, x, y, *modulate);
 		}
 	}
 

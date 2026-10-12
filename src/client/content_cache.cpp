@@ -59,7 +59,7 @@ namespace hb::client
 	bool content_cache::is_key_text_slice(net::cache_resource resource)
 	{
 		return static_cast<std::uint16_t>(resource) >= localized_resource_id_threshold &&
-		       resource != net::cache_resource::script_strings;
+		       resource != net::cache_resource::script_strings && resource != net::cache_resource::chat_commands;
 	}
 
 	std::string_view content_cache::resource_label(net::cache_resource resource)
@@ -100,6 +100,10 @@ namespace hb::client
 			return "loc_status";
 		case net::cache_resource::script_strings:
 			return "script_strings";
+		case net::cache_resource::chat_commands:
+			return "chat_commands";
+		case net::cache_resource::loc_chat_command:
+			return "loc_chat_command";
 		case net::cache_resource::appearance_colors:
 			return "appearance_colors";
 		default:
@@ -292,6 +296,9 @@ namespace hb::client
 		case net::cache_resource::npc_dialogue:
 			rebuild_npc_dialogue();
 			break;
+		case net::cache_resource::chat_commands:
+			rebuild_chat_commands();
+			break;
 		default:
 			break; // a localization slice (merged by rebuild_localization) or a resource with no view
 		}
@@ -335,6 +342,7 @@ namespace hb::client
 		// item effects their slots name, by effect id - one blob, so a slot never names an effect it lacks
 		m_items.clear();
 		m_item_effects.clear();
+		m_item_sets.clear();
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::items);
 		if (bytes == nullptr)
 		{
@@ -350,6 +358,7 @@ namespace hb::client
 			const std::uint16_t id = row.id;
 			m_items.emplace(id, std::move(row));
 		}
+		m_item_sets = std::move(catalog.sets);
 	}
 
 	void content_cache::rebuild_creatures()
@@ -397,6 +406,21 @@ namespace hb::client
 		{
 			const std::uint16_t id = row.id;
 			m_status_effects.emplace(id, std::move(row));
+		}
+	}
+
+	void content_cache::rebuild_chat_commands()
+	{
+		// the typeable commands for this session's role; an empty blob leaves "/" with nothing to resolve
+		m_chat_commands.clear();
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::chat_commands);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		if (auto parsed = hb::shared::game::parse_chat_commands_blob(*bytes))
+		{
+			m_chat_commands = std::move(*parsed);
 		}
 	}
 

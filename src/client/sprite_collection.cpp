@@ -49,10 +49,10 @@ namespace hb::client
 
 	bool sprite_collection::load_group(renderer& target, const asset_archives& archives,
 	                                   std::string_view prefix, std::size_t first_slot, bool smooth,
-	                                   float render_density, ui_smoothing smoothing)
+	                                   float render_density, ui_smoothing smoothing, bool keep_pixels)
 	{
 		return load_slots(target, archives.load_group(prefix), prefix, first_slot, smooth, render_density, nullptr,
-		                  nullptr, enlarge_filter::catmull_rom, {}, smoothing, {}, false);
+		                  nullptr, enlarge_filter::catmull_rom, {}, smoothing, {}, keep_pixels);
 	}
 
 	bool sprite_collection::load_sharp_group(renderer& target, const asset_archives& archives, std::string_view prefix,
@@ -156,6 +156,17 @@ namespace hb::client
 		}
 		m_slots[index] = std::move(loaded);
 		m_reported.erase(index);
+	}
+
+	void sprite_collection::drop_recolored()
+	{
+		for (std::unique_ptr<sprite>& slot : m_slots)
+		{
+			if (slot != nullptr)
+			{
+				slot->drop_recolored();
+			}
+		}
 	}
 
 	void sprite_collection::clear()

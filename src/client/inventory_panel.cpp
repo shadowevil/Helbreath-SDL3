@@ -29,6 +29,13 @@ namespace hb::client
 		y += stat_h;
 	}
 
+	void inventory_panel::draw_template_line(renderer& target, font& stat_font, const std::string& text, int text_x,
+	                                         int& y, int stat_h, const color& text_color)
+	{
+		tooltip_style::draw_template(target, stat_font, text, text_x, y, tooltip_style::item_stat_scale, text_color);
+		y += stat_h;
+	}
+
 	// the LOOK is tooltip_style.h's, shared with the spell book (plans/spells.md 4.28); only the item's rows live here
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
@@ -36,7 +43,7 @@ namespace hb::client
 		const float overlay_scale = target.active_ui_scale();
 		// the item's one deviation from the spell tooltip: the name is the bold BODY face (tooltip_style.h)
 		const tooltip_style::fonts faces =
-			tooltip_style::bind_fonts(ctx, overlay_scale, font_face::body_bold, tooltip_style::item_name_scale,
+			tooltip_style::bind_fonts(ctx, overlay_scale, font_face::general_bold, tooltip_style::item_name_scale,
 		                              tooltip_style::item_stat_scale, tooltip_style::item_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;
@@ -77,6 +84,11 @@ namespace hb::client
 		const bool item_broken = item.max_durability > 0 && item.current_durability == 0;
 		// the gender-restriction line for a sex-locked garment (empty when unrestricted); shown in the stat section
 		const std::string gender_str = item_text::sex_restriction_line(item.sex_restriction);
+		// the faction-lock line (HB-0463), red for the other side; and one line per set the piece belongs to
+		const std::string faction_str = item_text::faction_restriction_line(item.faction_restriction);
+		const bool faction_blocked = ctx.wearer_faction != unknown_wearer_faction &&
+		                             !hb::shared::game::faction_can_use(item.faction_restriction, ctx.wearer_faction);
+		const std::vector<item_text::set_line> set_strs = item_text::set_lines(ctx.content, item.item_id, ctx.worn_item_ids);
 		// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description
 		const std::string qty_str = item_text::quantity_line(item.quantity);
 		std::string type_line;
@@ -106,9 +118,10 @@ namespace hb::client
 		const bool has_defense = !defense_str.empty();
 		const bool has_durability = !durability_str.empty();
 		const bool has_gender = !gender_str.empty();
+		const bool has_faction = !faction_str.empty();
 		const bool has_effect = !effect_lines.empty();
-		const bool has_stats =
-			has_stat_row || has_equip || has_damage || has_defense || has_durability || has_gender || has_effect;
+		const bool has_stats = has_stat_row || has_equip || has_damage || has_defense || has_durability || has_gender ||
+		                       has_faction || has_effect || !set_strs.empty();
 		const bool has_desc = !lines.empty();
 		const bool has_qty = !qty_str.empty();
 		if (!has_name && !has_stats && !has_desc && !has_qty)
@@ -119,32 +132,37 @@ namespace hb::client
 		// measure each row's display width and find the content column
 		const int name_w =
 			has_name ? tooltip_style::scaled_width(name_font, display_name, tooltip_style::item_name_scale) : 0;
-		const int type_line_w = tooltip_style::scaled_width(stat_font, type_line, tooltip_style::item_stat_scale);
-		const int material_w = tooltip_style::scaled_width(stat_font, material_str, tooltip_style::item_stat_scale);
+		const int type_line_w = tooltip_style::template_width(stat_font, type_line, tooltip_style::item_stat_scale);
+		const int material_w = tooltip_style::template_width(stat_font, material_str, tooltip_style::item_stat_scale);
 		int stat_row_w = type_line.empty() ? material_w : type_line_w;
 		if (!type_line.empty() && !material_str.empty())
 		{
 			stat_row_w = type_line_w + tooltip_style::stat_gap + material_w;
 		}
-		const int equip_w = tooltip_style::scaled_width(stat_font, equip_str, tooltip_style::item_stat_scale);
+		const int equip_w = tooltip_style::template_width(stat_font, equip_str, tooltip_style::item_stat_scale);
 		int effect_w = 0;
 		for (const effect_row& line : effect_lines)
 		{
 			effect_w =
 				std::max(effect_w, tooltip_style::scaled_width(stat_font, line.text, tooltip_style::item_stat_scale));
 		}
-		const int damage_w = tooltip_style::scaled_width(stat_font, damage_str, tooltip_style::item_stat_scale);
-		const int defense_w = tooltip_style::scaled_width(stat_font, defense_str, tooltip_style::item_stat_scale);
-		const int durability_w = tooltip_style::scaled_width(stat_font, durability_str, tooltip_style::item_stat_scale);
-		const int gender_w = tooltip_style::scaled_width(stat_font, gender_str, tooltip_style::item_stat_scale);
-		const int qty_w = tooltip_style::scaled_width(stat_font, qty_str, tooltip_style::item_stat_scale);
+		const int damage_w = tooltip_style::template_width(stat_font, damage_str, tooltip_style::item_stat_scale);
+		const int defense_w = tooltip_style::template_width(stat_font, defense_str, tooltip_style::item_stat_scale);
+		const int durability_w = tooltip_style::template_width(stat_font, durability_str, tooltip_style::item_stat_scale);
+		const int gender_w = tooltip_style::template_width(stat_font, gender_str, tooltip_style::item_stat_scale);
+		const int faction_w = tooltip_style::template_width(stat_font, faction_str, tooltip_style::item_stat_scale);
+		for (const item_text::set_line& line : set_strs)
+		{
+			effect_w = std::max(effect_w, tooltip_style::scaled_width(stat_font, line.text, tooltip_style::item_stat_scale));
+		}
+		const int qty_w = tooltip_style::template_width(stat_font, qty_str, tooltip_style::item_stat_scale);
 		int desc_w = 0;
 		for (const std::string& line : lines)
 		{
 			desc_w = std::max(desc_w, tooltip_style::scaled_width(body_font, line, tooltip_style::item_desc_scale));
 		}
 		const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w,
-		                                         durability_w, gender_w, desc_w, qty_w}),
+		                                         durability_w, gender_w, faction_w, desc_w, qty_w}),
 		                               tooltip_style::max_content_width);
 
 		const int name_h = tooltip_style::scaled_height(name_font, tooltip_style::item_name_scale);
@@ -160,7 +178,8 @@ namespace hb::client
 		{
 			box_h += (has_name ? tooltip_style::section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
 			         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_durability ? stat_h : 0) +
-			         (has_gender ? stat_h : 0) + static_cast<int>(effect_lines.size()) * stat_h;
+			         (has_gender ? stat_h : 0) + (has_faction ? stat_h : 0) +
+			         static_cast<int>(effect_lines.size() + set_strs.size()) * stat_h;
 		}
 		if (has_desc)
 		{
@@ -200,33 +219,33 @@ namespace hb::client
 			{
 				if (!type_line.empty())
 				{
-					stat_font.draw_text_scaled(target, type_line, static_cast<float>(text_x), static_cast<float>(y),
-					                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
+					tooltip_style::draw_template(target, stat_font, type_line, text_x, y, tooltip_style::item_stat_scale,
+					                             tooltip_style::stat_color);
 				}
 				if (!material_str.empty())
 				{
 					const int material_x = box_x + box_w - tooltip_style::pad_x - material_w; // right-aligned
-					stat_font.draw_text_scaled(target, material_str, static_cast<float>(material_x),
-					                           static_cast<float>(y), tooltip_style::item_stat_scale, tooltip_style::stat_color);
+					tooltip_style::draw_template(target, stat_font, material_str, material_x, y,
+					                             tooltip_style::item_stat_scale, tooltip_style::stat_color);
 				}
 				y += stat_h;
 			}
 			if (has_equip)
 			{
-				draw_stat_line(target, stat_font, equip_str, text_x, y, stat_h, tooltip_style::stat_color);
+				draw_template_line(target, stat_font, equip_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_damage)
 			{
-				draw_stat_line(target, stat_font, damage_str, text_x, y, stat_h, tooltip_style::stat_color);
+				draw_template_line(target, stat_font, damage_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_defense)
 			{
-				draw_stat_line(target, stat_font, defense_str, text_x, y, stat_h, tooltip_style::stat_color);
+				draw_template_line(target, stat_font, defense_str, text_x, y, stat_h, tooltip_style::stat_color);
 			}
 			if (has_durability)
 			{
 				// red when broken: unusable until repaired
-				draw_stat_line(target, stat_font, durability_str, text_x, y, stat_h,
+				draw_template_line(target, stat_font, durability_str, text_x, y, stat_h,
 				               item_broken ? ui_colors::requirement_unmet : tooltip_style::stat_color);
 			}
 			if (has_gender)
@@ -234,8 +253,19 @@ namespace hb::client
 				// red when the player cannot wear it (normal when they can, or the sex is unknown)
 				const bool blocked = ctx.wearer_sex >= 0 &&
 				                     !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
-				draw_stat_line(target, stat_font, gender_str, text_x, y, stat_h,
+				draw_template_line(target, stat_font, gender_str, text_x, y, stat_h,
 				               blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
+			}
+			if (has_faction)
+			{
+				draw_template_line(target, stat_font, faction_str, text_x, y, stat_h,
+				               faction_blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
+			}
+			for (const item_text::set_line& line : set_strs)
+			{
+				const color set_color = !line.lit_when_active ? tooltip_style::stat_color
+				                        : line.active ? ui_colors::set_bonus_active : ui_colors::set_bonus_inactive;
+				draw_stat_line(target, stat_font, line.text, text_x, y, stat_h, set_color);
 			}
 			for (const effect_row& line : effect_lines)
 			{
@@ -261,8 +291,8 @@ namespace hb::client
 			// the stack size, right-aligned at the very bottom (below the description), like the material stat
 			y += tooltip_style::section_gap;
 			const int qty_x = box_x + box_w - tooltip_style::pad_x - qty_w;
-			stat_font.draw_text_scaled(target, qty_str, static_cast<float>(qty_x), static_cast<float>(y),
-			                           tooltip_style::item_stat_scale, tooltip_style::stat_color);
+			tooltip_style::draw_template(target, stat_font, qty_str, qty_x, y, tooltip_style::item_stat_scale,
+			                             tooltip_style::stat_color);
 			y += stat_h;
 		}
 	}

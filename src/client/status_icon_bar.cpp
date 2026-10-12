@@ -8,6 +8,7 @@
 #include "lang.h"
 #include "renderer.h"
 #include "spell_text.h" // weave / wrap_spans / duration_text - the SHARED description substituter
+#include "rich_text.h"
 #include "tooltip_style.h"
 #include "ui_colors.h" // status_pie_veil - the countdown wedge's shade
 #include "world_assets.h" // the session-held icon sheet
@@ -329,7 +330,7 @@ namespace hb::client
 
 		// the item tooltip's look (body_bold hierarchy): a status is a named thing with a sentence, not a spell title
 		const float overlay_scale = target.active_ui_scale();
-		const ts::fonts faces = ts::bind_fonts(m_context, overlay_scale, font_face::body_bold,
+		const ts::fonts faces = ts::bind_fonts(m_context, overlay_scale, font_face::general_bold,
 		                                       ts::item_name_scale, ts::item_stat_scale, ts::item_desc_scale);
 		font& name_font = faces.name;
 		font& stat_font = faces.stat;
@@ -355,14 +356,15 @@ namespace hb::client
 		}
 
 		const std::vector<std::pair<std::string, std::string>> values = description_values(which);
-		const std::vector<spell_text::description_span> spans = spell_text::weave(display_desc, values);
-		const int desc_wrap_width = static_cast<int>(static_cast<float>(ts::desc_wrap) / ts::item_desc_scale);
-		const std::vector<std::vector<spell_text::description_span>> lines =
-			spell_text::wrap_spans(spans, desc_wrap_width, spell_text::measure_with(body_font));
+		// the server's sentence escaped, its values in the "value" colour: one rich-text block, laid out once here
+		const rich_text::faces desc_faces{body_font, nullptr, nullptr, nullptr, ts::item_desc_scale};
+		const rich_text::block desc = rich_text::layout(
+			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax), desc_faces,
+			ts::desc_wrap);
 
 		const bool has_name = !display_name.empty();
 		const bool has_stats = !remaining_str.empty() || !stacks_str.empty();
-		const bool has_desc = !lines.empty();
+		const bool has_desc = !desc.rows.empty();
 		if (!has_name && !has_stats && !has_desc)
 		{
 			return;
@@ -370,19 +372,13 @@ namespace hb::client
 
 		const int name_h = ts::scaled_height(name_font, ts::item_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::item_stat_scale);
-		const int line_h = ts::scaled_height(body_font, ts::item_desc_scale);
 
 		int content_w = has_name ? ts::scaled_width(name_font, display_name, ts::item_name_scale) : 0;
-		content_w = std::max(content_w, ts::scaled_width(stat_font, remaining_str, ts::item_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, stacks_str, ts::item_stat_scale));
-		for (const std::vector<spell_text::description_span>& line : lines)
+		content_w = std::max(content_w, ts::template_width(stat_font, remaining_str, ts::item_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, stacks_str, ts::item_stat_scale));
+		for (const rich_text::row& line : desc.rows)
 		{
-			int width = 0;
-			for (const spell_text::description_span& run : line)
-			{
-				width += ts::scaled_width(body_font, run.text, ts::item_desc_scale);
-			}
-			content_w = std::max(content_w, width);
+			content_w = std::max(content_w, line.width);
 		}
 		content_w = std::min(content_w, ts::max_content_width);
 
@@ -398,7 +394,7 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += 2 * ts::section_gap + ts::divider_thickness + static_cast<int>(lines.size()) * line_h;
+			box_h += 2 * ts::section_gap + ts::divider_thickness + desc.height;
 		}
 		box_h += ts::pad_y;
 		const int box_w = content_w + 2 * ts::pad_x;
@@ -432,8 +428,7 @@ namespace hb::client
 				{
 					return;
 				}
-				stat_font.draw_text_scaled(target, text, static_cast<float>(text_x), static_cast<float>(y),
-				                           ts::item_stat_scale, ts::stat_color);
+				ts::draw_template(target, stat_font, text, text_x, y, ts::item_stat_scale, ts::stat_color);
 				y += stat_h;
 			};
 			stat_row(remaining_str);
@@ -444,17 +439,8 @@ namespace hb::client
 			y += ts::section_gap;
 			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, ts::divider_thickness}, ts::divider_color);
 			y += ts::divider_thickness + ts::section_gap;
-			for (const std::vector<spell_text::description_span>& line : lines)
-			{
-				float x = static_cast<float>(text_x);
-				for (const spell_text::description_span& run : line)
-				{
-					body_font.draw_text_scaled(target, run.text, x, static_cast<float>(y), ts::item_desc_scale,
-					                           run.emphasis ? ts::desc_value_color : ts::desc_color);
-					x += static_cast<float>(ts::scaled_width(body_font, run.text, ts::item_desc_scale));
-				}
-				y += line_h;
-			}
+			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
+			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
 		}
 	}
 

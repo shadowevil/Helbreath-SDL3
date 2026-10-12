@@ -1936,23 +1936,27 @@ namespace hb::server
 		// WHAT A RANGED WEAPON AND ITS AMMUNITION ARE.
 		const int weapon = static_cast<int>(game::item_type::weapon);
 		const int ammunition = static_cast<int>(game::item_type::ammunition);
-		const int arrows = static_cast<int>(game::ammo_type::arrow);
-		const int no_ammo = static_cast<int>(game::ammo_type::none);
+		const int arrows = static_cast<int>(game::item_sub_type::arrow);
+		const int potions = static_cast<int>(game::item_sub_type::potion);
+		const int no_ammo = game::no_ammo_sub_type;
 		check(game::is_ranged_weapon(weapon, arrows) && !game::is_ranged_weapon(weapon, no_ammo) &&
 		          !game::is_ranged_weapon(ammunition, arrows),
-		      "ranged: a ranged weapon is a weapon naming an ammo type; a plain weapon or the ammo itself is not");
+		      "ranged: a ranged weapon is a weapon naming an ammo sub-type; a plain weapon or the ammo itself is not");
 		check(game::is_ammunition_for(ammunition, arrows, arrows) &&
+		          !game::is_ammunition_for(ammunition, potions, arrows) &&
 		          !game::is_ammunition_for(ammunition, no_ammo, no_ammo) &&
 		          !game::is_ammunition_for(weapon, arrows, arrows),
-		      "ranged: ammunition matches a weapon by ammo type, never an untyped item or a weapon");
+		      "ranged: ammunition matches a weapon by item_sub_type, never another sub-type, nothing, or a weapon");
 
-		// THE WIRE (HB-0375): attack_event appends delivery then no_ammo; the item row appends ammo_type.
-		// id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then delivery and no_ammo u8
+		// THE WIRE (HB-0375): attack_event appends delivery, no_ammo, then (HB-0465) set_bonus.
+		// id, attacker and target u32, attack_type / hit / killed / stance u8, damage i32, then three u8
 		constexpr std::size_t attack_event_payload_bytes = net::message_id_size + 2 * sizeof(std::uint32_t) +
 		                                                   4 * sizeof(std::uint8_t) + sizeof(std::int32_t) +
-		                                                   2 * sizeof(std::uint8_t);
-		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
-		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		                                                   3 * sizeof(std::uint8_t);
+		constexpr std::size_t delivery_offset = attack_event_payload_bytes - 3 * sizeof(std::uint8_t);
+		constexpr std::size_t no_ammo_offset = attack_event_payload_bytes - 2 * sizeof(std::uint8_t);
+		constexpr std::size_t set_bonus_offset = attack_event_payload_bytes - sizeof(std::uint8_t);
+		constexpr std::uint8_t wire_flameburst = static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst);
 		constexpr std::uint32_t wire_attacker_id = 1;
 		constexpr std::uint32_t wire_target_id = 2;
 		constexpr std::uint8_t wire_arrow = static_cast<std::uint8_t>(net::attack_delivery::arrow);
@@ -1962,12 +1966,19 @@ namespace hb::server
 		shot.target_id = wire_target_id;
 		shot.delivery = wire_arrow;
 		shot.no_ammo = true;
+		shot.set_bonus = wire_flameburst;
 		const net::message packed = shot.serialize();
 		const std::optional<net::attack_event> read_back = net::attack_event::deserialize(packed);
 		check(packed.payload.size() == attack_event_payload_bytes && packed.payload[delivery_offset] == wire_arrow &&
-		          packed.payload[no_ammo_offset] == wire_true && read_back.has_value() &&
-		          read_back->delivery == shot.delivery && read_back->no_ammo,
-		      "ranged wire: attack_event is 20 bytes with delivery then no_ammo appended, and round-trips");
+		          packed.payload[no_ammo_offset] == wire_true && packed.payload[set_bonus_offset] == wire_flameburst &&
+		          read_back.has_value() && read_back->delivery == shot.delivery && read_back->no_ammo &&
+		          read_back->set_bonus == wire_flameburst,
+		      "ranged wire: attack_event is 21 bytes with delivery, no_ammo and set_bonus appended, and round-trips");
+		net::spell_cast_resolved cast;
+		cast.set_bonus = wire_flameburst;
+		const std::optional<net::spell_cast_resolved> cast_back = net::spell_cast_resolved::deserialize(cast.serialize());
+		check(cast_back.has_value() && cast_back->set_bonus == wire_flameburst && net::spell_cast_resolved{}.set_bonus == 0,
+		      "set wire: spell_cast_resolved carries set_bonus after its beats, default none");
 		check(net::attack_event{}.delivery == static_cast<std::uint8_t>(net::attack_delivery::melee) &&
 		          !net::attack_event{}.no_ammo,
 		      "ranged wire: an attack_event defaults to melee with ammo");
@@ -2014,25 +2025,85 @@ namespace hb::server
 		          near(game::arrow_impact_delay_ms(swing_ms, 1, 1), half_swing_ms + game::arrow_flight_min_ms),
 		      "ranged: an arrow lands at the release plus its flight after the click (50 ms floor, 7 px per ms)");
 
-		constexpr int seeded_arrow_id = 18;
+		constexpr int seeded_arrow_id = 7;
 		net::item_cache_row arrow_row;
 		arrow_row.id = seeded_arrow_id;
 		arrow_row.item_name = "arrow";
-		arrow_row.ammo_type = static_cast<std::uint8_t>(game::ammo_type::arrow);
+		arrow_row.ammo_sub_type = static_cast<std::uint8_t>(game::item_sub_type::arrow);
+		arrow_row.faction_restriction = static_cast<std::uint8_t>(game::faction::elvine);
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
 		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
-		// an empty effect list's u16 count and the item count, then the row: fixed 44 bytes (HB-0388: four u16 effect
-		// slots replaced the effect fields; HB-0450 appended the u16 color_id after ammo_type) plus its name.
-		constexpr std::size_t item_row_fixed_bytes = 44;
+		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
+		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction) plus its
+		// name, then the empty set list's u16 count (HB-0465).
+		constexpr std::size_t item_row_fixed_bytes = 45;
 		const std::size_t expected_blob_bytes =
-			2 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		constexpr std::size_t ammo_type_from_end = sizeof(std::uint16_t) + 1; // ammo_type sits before the color_id
-		check(blob.size() == expected_blob_bytes && blob[blob.size() - ammo_type_from_end] == arrow_row.ammo_type &&
-		          parsed.size() == 1 && parsed.front().ammo_type == arrow_row.ammo_type,
-		      std::format("ranged wire: the item row ends in ammo_type then color_id, {} bytes for one arrow row (got {})",
+			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
+		// from the end: the set count, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t faction_from_end = sizeof(std::uint16_t) + 1;
+		constexpr std::size_t ammo_from_end = faction_from_end + sizeof(std::uint16_t) + 1;
+		check(blob.size() == expected_blob_bytes && blob[blob.size() - ammo_from_end] == arrow_row.ammo_sub_type &&
+		          blob[blob.size() - faction_from_end] == arrow_row.faction_restriction && parsed.size() == 1 &&
+		          parsed.front().ammo_sub_type == arrow_row.ammo_sub_type &&
+		          parsed.front().faction_restriction == arrow_row.faction_restriction,
+		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, {} bytes for "
+		                  "one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
+		// the set section round-trips: a set naming two pieces, one shared with another set
+		constexpr std::uint16_t first_set_id = 1;
+		constexpr std::uint16_t second_set_id = 2;
+		constexpr std::uint16_t shared_piece = 29;
+		constexpr std::uint8_t set_pieces = 4;
+		constexpr std::uint8_t wire_physical_pct = 10;
+		constexpr std::uint8_t wire_magic_pct = 15;
+		net::item_catalog_cache set_catalog;
+		set_catalog.sets.push_back(net::item_set_cache_row{.id = first_set_id, .set_name = "aresden_warrior",
+		                                                    .pieces_required = set_pieces, .bonus_kind = wire_flameburst,
+		                                                    .item_ids = {shared_piece}});
+		set_catalog.sets.push_back(net::item_set_cache_row{.id = second_set_id, .set_name = "aresden_mage",
+		                                                    .pieces_required = set_pieces,
+		                                                    .physical_damage_bonus_pct = wire_physical_pct,
+		                                                    .magic_damage_bonus_pct = wire_magic_pct,
+		                                                    .bonus_kind = wire_flameburst, .item_ids = {shared_piece}});
+		const net::item_catalog_cache sets_back = net::parse_items_blob(net::serialize_items_blob(set_catalog));
+		check(sets_back.sets.size() == 2 && sets_back.sets[1].id == second_set_id &&
+		          sets_back.sets[1].set_name == "aresden_mage" && sets_back.sets[1].pieces_required == set_pieces &&
+		          sets_back.sets[1].bonus_kind == wire_flameburst && sets_back.sets[0].item_ids == sets_back.sets[1].item_ids &&
+		          sets_back.sets[1].physical_damage_bonus_pct == wire_physical_pct &&
+		          sets_back.sets[1].magic_damage_bonus_pct == wire_magic_pct && sets_back.sets[0].magic_damage_bonus_pct == 0,
+		      "set wire: the items blob's set section round-trips, a piece shared by two sets in both");
+		constexpr std::uint8_t wire_shadow = static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+		net::entity_equipment_updated equipment;
+		equipment.worn_set_visual = wire_shadow;
+		const std::optional<net::entity_equipment_updated> equipment_back =
+			net::entity_equipment_updated::deserialize(equipment.serialize());
+		net::entity_appeared appeared;
+		appeared.worn_set_visual = wire_shadow;
+		const std::optional<net::entity_appeared> appeared_back = net::entity_appeared::deserialize(appeared.serialize());
+		check(equipment_back.has_value() && equipment_back->worn_set_visual == wire_shadow && appeared_back.has_value() &&
+		          appeared_back->worn_set_visual == wire_shadow,
+		      "set wire: worn_set_visual rides entity_equipment_updated and entity_appeared");
+		// HB-0475: each worn piece carries its tint, on both messages
+		constexpr std::uint16_t tinted_display = 149;
+		constexpr std::uint8_t tinted_slot = 2;
+		constexpr std::uint16_t tint = 300; // past a u8, so a narrowed field would fail
+		equipment.worn = {net::worn_item{.display_id = tinted_display, .equip_position = tinted_slot, .color_id = tint},
+		                  net::worn_item{.display_id = tinted_display, .equip_position = tinted_slot}};
+		appeared.worn = equipment.worn;
+		const std::optional<net::entity_equipment_updated> tinted_back =
+			net::entity_equipment_updated::deserialize(equipment.serialize());
+		const std::optional<net::entity_appeared> tinted_appeared = net::entity_appeared::deserialize(appeared.serialize());
+		check(tinted_back.has_value() && tinted_back->worn.size() == 2 && tinted_back->worn[0].color_id == tint &&
+		          tinted_back->worn[0].display_id == tinted_display && tinted_back->worn[1].color_id == 0 &&
+		          tinted_back->worn_set_visual == wire_shadow && tinted_appeared.has_value() &&
+		          tinted_appeared->worn.size() == 2 && tinted_appeared->worn[0].color_id == tint &&
+		          tinted_appeared->worn_set_visual == wire_shadow,
+		      "worn wire: each worn piece's color_id round-trips, untinted stays 0, the trailing set visual intact");
+		check(!game::is_per_attack_set_bonus(game::item_set_bonus::dark_knight_shadow) &&
+		          game::is_per_attack_set_bonus(game::item_set_bonus::hero_item_flameburst),
+		      "set wire: the shadow is persistent, the flameburst per attack");
 		return check.ok();
 	}
 
@@ -2043,8 +2114,8 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// The seeded Long Bow and Arrow (world data 0014), by id and checked by name.
-		constexpr int long_bow_id = 17;
-		constexpr int arrow_id = 18;
+		constexpr int long_bow_id = 6;
+		constexpr int arrow_id = 7;
 		constexpr int field_half = 7;
 		constexpr int shot_tiles = 3;
 		constexpr int long_shot_tiles = 7; // past crit_attack_range: a critical shot reaches the bow's full range
@@ -2058,7 +2129,7 @@ namespace hb::server
 		constexpr std::uint64_t second_stack_guid = 1003;
 		constexpr std::uint32_t first_stack_quantity = 2;
 		constexpr std::uint32_t second_stack_quantity = 20; // enough for every scene below that shoots
-		constexpr int wooden_shield_id = 2;
+		constexpr int wooden_shield_id = 8;
 		constexpr std::uint32_t victim_id = 85;
 		constexpr std::int64_t victim_character = 185;
 		constexpr int victim_hp = 1000;
@@ -2082,13 +2153,14 @@ namespace hb::server
 		const item_definition* arrow = rig.items.definition_of(arrow_id);
 		const item_definition* shield = rig.items.definition_of(wooden_shield_id);
 		const status_effect_definition* arrow_ward = rig.spells.status_of_name("arrow_protection");
-		const bool seeded = bow != nullptr && arrow != nullptr && bow->item_name == "long_bow" &&
-		                    arrow->item_name == "arrow" && game::is_ranged_weapon(bow->item_type, bow->ammo_type) &&
-		                    game::is_ammunition_for(arrow->item_type, arrow->ammo_type, bow->ammo_type) &&
+		const bool seeded = bow != nullptr && arrow != nullptr && bow->item_name == "short_bow" &&
+		                    arrow->item_name == "arrows" && game::is_ranged_weapon(bow->item_type, bow->ammo_sub_type) &&
+		                    game::is_ammunition_for(arrow->item_type, arrow->item_sub_type, bow->ammo_sub_type) &&
 		                    shield != nullptr && shield->item_name == "wooden_shield" &&
 		                    shield->item_type == static_cast<int>(game::item_type::armor) && arrow_ward != nullptr;
-		check(seeded, "ranged shot: hb_world holds long_bow (17) firing arrow (18), the wooden_shield (2) and "
-		              "arrow_protection, as seeded");
+		check(seeded, std::format("ranged shot: hb_world holds short_bow ({}) firing arrows ({}), the wooden_shield ({}) "
+		                          "and arrow_protection, as seeded",
+		                          long_bow_id, arrow_id, wooden_shield_id));
 		if (!seeded)
 		{
 			return check.ok();
@@ -2208,6 +2280,16 @@ namespace hb::server
 			return std::pair{std::max(1, ranged_raw_damage(bow->damage_min, arrow->damage_min, falloff) + bonus),
 			                 ranged_raw_damage(bow->damage_max, arrow->damage_max, falloff) + bonus};
 		};
+		// A critical stands in for the arrow (HB-0461): the bow's roll and the bonus, no arrowhead.
+		const auto critical_band = [&sim, bow](int tiles, int bonus)
+		{
+			constexpr int no_arrowhead = 0;
+			const double falloff =
+				game::ranged_falloff(static_cast<double>(tiles), sim.m_combat.ranged.max_range_tiles,
+				                     sim.m_combat.ranged.min_damage_pct, sim.m_combat.ranged.falloff_exponent);
+			return std::pair{std::max(1, ranged_raw_damage(bow->damage_min, no_arrowhead, falloff) + bonus),
+			                 ranged_raw_damage(bow->damage_max, no_arrowhead, falloff) + bonus};
+		};
 		const auto is_arrow = [](const std::optional<net::attack_event>& event)
 		{ return event.has_value() && event->delivery == static_cast<std::uint8_t>(net::attack_delivery::arrow); };
 
@@ -2258,8 +2340,8 @@ namespace hb::server
 		      "ranged shot: a target past max_range_tiles is not shot at");
 		sim.m_combat.ranged.max_range_tiles = seeded_reach;
 
-		// 4. A CRITICAL SHOT AT LONG RANGE, past crit_attack_range: the next stack is drawn from, attack_type 2 is
-		// echoed both times, and the flat bonus is added unscaled by the falloff.
+		// 4. A CRITICAL SHOT AT LONG RANGE, past crit_attack_range: the critical IS the ammunition (HB-0461), so no
+		// arrow is spent; attack_type 2 is echoed both times, and the flat bonus is added unscaled by the falloff.
 		const int seeded_bonus = sim.m_combat.critical_flat_bonus;
 		sim.m_combat.critical_flat_bonus = test_critical_bonus;
 		sim.self_test_place(target, centre.x + long_shot_tiles, centre.y);
@@ -2270,10 +2352,10 @@ namespace hb::server
 		check(player.critical_strikes == 0, "critical strikes: an accepted critical spends the one held");
 		check(long_shot_tiles > sim.m_combat.crit_attack_range && is_arrow(critical.event) &&
 		          critical.event->attack_type == attack_type_critical &&
-		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - 1,
-		      "ranged shot: a critical reaches the bow's range past crit_attack_range, from the next matching stack");
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity),
+		      "ranged shot: a critical reaches the bow's range past crit_attack_range and spends no arrow");
 		const std::optional<net::ranged_impact> critical_hit = land(at + delay_seconds(long_shot_tiles));
-		const auto [critical_least, critical_most] = band(long_shot_tiles, test_critical_bonus);
+		const auto [critical_least, critical_most] = critical_band(long_shot_tiles, test_critical_bonus);
 		check(critical_hit.has_value() && critical_hit->attack_type == attack_type_critical &&
 		          critical_hit->damage >= critical_least && critical_hit->damage <= critical_most &&
 		          target.current_hp == hp_before_critical - critical_hit->damage,
@@ -2289,7 +2371,7 @@ namespace hb::server
 		sim.m_combat.critical_flat_bonus = seeded_bonus;
 		sim.self_test_place(target, centre.x + shot_tiles, centre.y);
 
-		constexpr int shots_from_second_stack = 2; // the critical and the downgraded one (HB-0424)
+		constexpr int shots_from_second_stack = 1; // the downgraded critical; the critical itself spent none
 		// 5. NO AMMO (the arrows moved to storage): the draw is announced, nothing spent, worn, dealt or scheduled.
 		held(second_stack_guid)->location = location_storage;
 		const int hp_before_dry = target.current_hp;
@@ -2303,6 +2385,17 @@ namespace hb::server
 		          bow_durability() == bow_before && !dry.inventory_sent && player.last_attack_seconds == at &&
 		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - shots_from_second_stack,
 		      "ranged shot: with no arrow nothing is dealt, worn, spent or landed, but the cooldown is");
+		// A CRITICAL WITH NO ARROW still fires (HB-0461): the held critical is the ammunition, so it is spent and
+		// the shot lands, and the stored arrows are untouched.
+		player.critical_strikes = 1;
+		at += between_shots;
+		const shot_result dry_critical = shoot(at, attack_type_critical);
+		const std::optional<net::ranged_impact> dry_critical_hit = land(at + delay_seconds(shot_tiles));
+		check(is_arrow(dry_critical.event) && !dry_critical.event->no_ammo && player.critical_strikes == 0 &&
+		          dry_critical.event->attack_type == attack_type_critical && dry_critical_hit.has_value() &&
+		          target.current_hp == hp_before_dry - dry_critical_hit->damage &&
+		          quantity_of(second_stack_guid) == static_cast<int>(second_stack_quantity) - shots_from_second_stack,
+		      "critical strikes: a critical with no arrow fires and lands, spending the critical and no arrow");
 		held(second_stack_guid)->location = location_inventory;
 
 		// 6. THE CTRL GATE (HB-0378) applies to a shot as to a swing, every cell: a shot that may strike flies and
@@ -2493,6 +2586,371 @@ namespace hb::server
 		check(!land(at + delay_seconds(shot_tiles)).has_value() && target.current_hp == 0 &&
 		          sim.m_pending_arrows.empty(),
 		      "ranged shot: an arrow whose target died meanwhile is wasted, with no impact sent");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_item_faction_ammo_sets(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int field_half = 3;
+		constexpr std::size_t sessions_reserved = 1;
+		constexpr std::uint32_t player_id = 463;
+		constexpr std::int64_t player_character = 4631;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 4631;
+		constexpr std::uint32_t dummy_guid = creature_guid_base + 4632;
+		constexpr int dummy_hp = 1000;
+		constexpr std::int64_t minted_guid_floor = 463'000;
+		// the test's own items, far above any seeded id
+		constexpr int elvine_cape_id = 990'301;
+		constexpr int aresden_cape_id = 990'302;
+		constexpr int old_arrows_id = 990'303;
+		constexpr int new_arrows_id = 990'304;
+		constexpr int odd_ammo_id = 990'305;
+		constexpr int test_bow_id = 990'306;
+		constexpr int odd_ammo_sub_type = static_cast<int>(game::item_sub_type::potion); // ammunition, not arrows
+		constexpr std::uint64_t elvine_cape_guid = 462'001;
+		constexpr std::uint64_t aresden_cape_guid = 462'002;
+		constexpr std::uint64_t odd_ammo_guid = 462'003;  // the LOWEST guid, but the wrong sub-type
+		constexpr std::uint64_t older_arrows_guid = 462'004;
+		constexpr std::uint64_t newer_arrows_guid = 462'009;
+		constexpr std::uint32_t arrow_quantity = 5;
+		constexpr std::uint32_t whole_stack = 0; // a drop of quantity 0 takes the whole stack
+		constexpr int not_held = -1;
+		// the seeded hero sets (world data 0041)
+		constexpr std::size_t seeded_sets = 5; // four hero sets + dark_knights (world data 0042)
+		constexpr int dark_knights_set = 5;
+		const std::vector<int> dark_knights_pieces = {55, 56, 57, 58};
+		constexpr int set_damage_bonus_pct = 10;
+		constexpr int dark_knights_bonus_pct = 5; // user ruling 2026-10-12
+		constexpr int aresden_warrior_set = 1;
+		const std::vector<int> aresden_warrior_pieces = {21, 25, 29, 31};
+		const std::vector<int> aresden_mage_pieces = {23, 27, 29}; // no leggings: a robe never goes with pants
+		constexpr int hero_set_pieces = 4;
+		constexpr int aresden_hero_cape = 18;
+		constexpr std::uint64_t first_piece_guid = 462'101;
+		constexpr std::uint8_t stance_combat = 1;
+		constexpr double at = 1000.0;
+		constexpr double between_swings = 5.0;
+		const std::string_view shops_table = "shops";
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "item rules: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+
+		const auto define = [&rig](int id, game::item_type type, game::item_sub_type sub_type, int faction)
+		{
+			item_definition def;
+			def.id = id;
+			def.item_name = std::format("self_test_item_{}", id);
+			def.item_type = static_cast<int>(type);
+			def.item_sub_type = static_cast<int>(sub_type);
+			def.faction_restriction = faction;
+			def.max_stack = -1;
+			if (type == game::item_type::armor)
+			{
+				def.equip_position = static_cast<int>(game::equip_position::back);
+				def.is_equippable = true;
+				def.max_stack = 1;
+			}
+			rig.items.self_test_define(def);
+		};
+		const int aresden = static_cast<int>(game::faction::aresden);
+		const int elvine = static_cast<int>(game::faction::elvine);
+		define(elvine_cape_id, game::item_type::armor, game::item_sub_type::cape, elvine);
+		define(aresden_cape_id, game::item_type::armor, game::item_sub_type::cape, aresden);
+		define(old_arrows_id, game::item_type::ammunition, game::item_sub_type::arrow, game::any_faction_restriction);
+		define(new_arrows_id, game::item_type::ammunition, game::item_sub_type::arrow, game::any_faction_restriction);
+		define(odd_ammo_id, game::item_type::ammunition, static_cast<game::item_sub_type>(odd_ammo_sub_type),
+		       game::any_faction_restriction);
+		item_definition bow;
+		bow.id = test_bow_id;
+		bow.item_name = "self_test_bow";
+		bow.item_type = static_cast<int>(game::item_type::weapon);
+		bow.item_sub_type = static_cast<int>(game::item_sub_type::bow);
+		bow.ammo_sub_type = static_cast<int>(game::item_sub_type::arrow);
+		rig.items.self_test_define(bow);
+
+		sim.m_clients.reserve(sessions_reserved);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		client_session& player = sim.self_test_enter_player(player_id, player_character, field->identity, centre.x,
+		                                                    centre.y);
+		player.entity.set_faction(game::faction::aresden);
+		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity, std::uint8_t location)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = quantity;
+			row.location = location;
+			player.inventory.push_back(row);
+		};
+		const auto location_of = [&sim, &player, not_held](std::uint64_t guid) -> int
+		{
+			const auto found = sim.find_inventory_item(player, guid);
+			return found != player.inventory.end() ? static_cast<int>(found->location) : not_held;
+		};
+		// The notices and bag snapshots a call sent the player.
+		struct sent_to_player
+		{
+			bool wrong_faction = false;
+			bool inventory_sent = false;
+		};
+		const auto watch = [&player](const auto& call)
+		{
+			const std::size_t mark = player.conn.queued_bytes().size();
+			call();
+			sent_to_player seen;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					seen.wrong_faction = seen.wrong_faction ||
+					                     notice->code == static_cast<std::uint16_t>(net::notice_code::item_wrong_faction);
+				}
+				seen.inventory_sent = seen.inventory_sent ||
+				                      net::peek_message_id(sent) == net::message_id::inventory_update;
+			}
+			return seen;
+		};
+
+		// 1. EQUIP (HB-0463): another faction's cape is refused with the notice and the bag re-sent; its own is worn.
+		hold(elvine_cape_guid, elvine_cape_id, 1, location_inventory);
+		hold(aresden_cape_guid, aresden_cape_id, 1, location_inventory);
+		const sent_to_player refused_equip =
+			watch([&] { sim.handle_equip(player, net::equip_request{.guid = elvine_cape_guid}); });
+		check(location_of(elvine_cape_guid) == location_inventory && refused_equip.wrong_faction &&
+		          refused_equip.inventory_sent,
+		      "item rules: an Aresden player equipping an Elvine cape is refused with item_wrong_faction, bag re-sent");
+		const sent_to_player own_equip =
+			watch([&] { sim.handle_equip(player, net::equip_request{.guid = aresden_cape_guid}); });
+		check(location_of(aresden_cape_guid) == location_equipped && !own_equip.wrong_faction,
+		      "item rules: the player's own faction cape is worn");
+
+		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
+		sim.handle_drop(player, net::drop_item_request{.guid = elvine_cape_guid, .quantity = whole_stack});
+		const std::size_t rows_after_drop = player.inventory.size();
+		const sent_to_player refused_pickup = watch([&] { sim.handle_pickup(player, net::pickup_request{}); });
+		check(location_of(elvine_cape_guid) == not_held && player.inventory.size() == rows_after_drop &&
+		          refused_pickup.wrong_faction,
+		      "item rules: an Aresden player cannot pick up an Elvine cape (item_wrong_faction), it stays on the ground");
+		player.entity.set_faction(game::faction::elvine);
+		const sent_to_player own_pickup = watch([&] { sim.handle_pickup(player, net::pickup_request{}); });
+		check(player.inventory.size() == rows_after_drop + 1 && !own_pickup.wrong_faction &&
+		          static_cast<int>(player.inventory.back().item_id) == elvine_cape_id,
+		      "item rules: an Elvine player picks the same cape up");
+		player.entity.set_faction(game::faction::aresden);
+
+		// 3. SHOP BUY: a seeded ware locked to the other faction is refused; unlocked again it sells.
+		const shop_definition* shop = nullptr;
+		const item_definition* ware = nullptr;
+		for (const hb::shared::db::row_set::row_view row : world.select_rows(std::string(shops_table), {"id"}, {}))
+		{
+			const shop_definition* candidate = rig.shops.shop_of(static_cast<int>(row.int64(0)));
+			if (shop != nullptr || candidate == nullptr || !candidate->can_buy)
+			{
+				continue;
+			}
+			for (const shop_item& listing : rig.shops.items_of(candidate->id))
+			{
+				const item_definition* listed = rig.items.definition_of(listing.item_id);
+				if (listed != nullptr && listed->buy_price >= 0 && listed->id != game::gold_item_id)
+				{
+					shop = candidate;
+					ware = listed;
+					break;
+				}
+			}
+		}
+		check(shop != nullptr && ware != nullptr && rig.items.definition_of(game::gold_item_id) != nullptr,
+		      "item rules: the world has gold and a shop with a buyable ware");
+		if (shop == nullptr || ware == nullptr || rig.items.definition_of(game::gold_item_id) == nullptr)
+		{
+			return check.ok();
+		}
+		write_unit gold_unit = atomic_unit(unit_shop_sell);
+		constexpr std::int64_t purse = 1'000'000;
+		static_cast<void>(sim.grant_gold(player, purse, gold_source::sale, gold_unit));
+		npc keeper = self_test_creature(keeper_guid, field->identity.id, centre.x + 1, centre.y);
+		static_cast<void>(sim.add_npc(std::move(keeper), at));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(shop->id);
+		item_definition locked_ware = *ware;
+		const item_definition open_ware = *ware;
+		locked_ware.faction_restriction = elvine;
+		rig.items.self_test_define(locked_ware);
+		const auto ware_held = [&player, &open_ware]()
+		{
+			std::int64_t held = 0;
+			for (const net::inventory_item& item : player.inventory)
+			{
+				held += static_cast<int>(item.item_id) == open_ware.id ? static_cast<std::int64_t>(item.quantity) : 0;
+			}
+			return held;
+		};
+		const auto buy = [&]()
+		{
+			sim.handle_shop_buy(player, net::shop_buy_request{.npc_guid = keeper_guid,
+			                                                  .item_id = static_cast<std::uint32_t>(open_ware.id),
+			                                                  .quantity = 1});
+		};
+		const auto held_before_buy = ware_held();
+		const sent_to_player refused_buy = watch(buy);
+		check(ware_held() == held_before_buy && refused_buy.wrong_faction,
+		      "item rules: buying a ware locked to the other faction is refused with item_wrong_faction");
+		rig.items.self_test_define(open_ware);
+		const sent_to_player own_buy = watch(buy);
+		check(ware_held() > held_before_buy && !own_buy.wrong_faction,
+		      "item rules: the same ware with no faction lock is bought");
+
+		// 4. AMMO BY SUB-TYPE (HB-0464): any arrow-sub-type ammunition serves; of two stacks the lower guid goes first,
+		// whatever the bag order, and ammunition of another sub-type is never picked even with the lowest guid.
+		hold(newer_arrows_guid, new_arrows_id, arrow_quantity, location_inventory);
+		hold(older_arrows_guid, old_arrows_id, arrow_quantity, location_inventory);
+		hold(odd_ammo_guid, odd_ammo_id, arrow_quantity, location_inventory);
+		const net::inventory_item* picked = sim.find_ammo_stack(player, bow.ammo_sub_type);
+		check(picked != nullptr && picked->guid == older_arrows_guid,
+		      "item rules: a bow firing arrows uses the arrow stack with the lowest guid, skipping other ammunition");
+		sim.find_inventory_item(player, older_arrows_guid)->location = location_equipped; // no longer in the bag
+		picked = sim.find_ammo_stack(player, bow.ammo_sub_type);
+		check(picked != nullptr && picked->guid == newer_arrows_guid,
+		      "item rules: another arrow item of the same sub-type serves once the first stack is gone");
+		check(sim.find_ammo_stack(player, game::no_ammo_sub_type) == nullptr &&
+		          game::is_ranged_weapon(bow.item_type, bow.ammo_sub_type) &&
+		          !game::is_ranged_weapon(bow.item_type, game::no_ammo_sub_type),
+		      "item rules: a weapon naming no ammo sub-type is melee and fires nothing");
+		player.inventory.erase(sim.find_inventory_item(player, older_arrows_guid));
+
+		// 5. SETS (HB-0465): the seeded hero sets; a complete one stamps the flameburst on the attack_event.
+		const std::vector<item_set_definition>& sets = rig.items.sets();
+		const bool sets_seeded = sets.size() == seeded_sets && sets.front().id == aresden_warrior_set &&
+		                         sets.front().item_ids == aresden_warrior_pieces && sets.front().pieces_required == hero_set_pieces &&
+		                         sets.front().bonus_kind ==
+		                             static_cast<int>(game::item_set_bonus::hero_item_flameburst);
+		check(sets_seeded, "item rules: hb_world seeds five sets, aresden_warrior = {21,25,29,31}, 4 pieces");
+		const bool bonuses_seeded = sets_seeded && sets[0].physical_damage_bonus_pct == set_damage_bonus_pct &&
+		                            sets[0].magic_damage_bonus_pct == 0 && sets.back().id == dark_knights_set &&
+		                            sets.back().item_ids == dark_knights_pieces &&
+		                            sets.back().physical_damage_bonus_pct == dark_knights_bonus_pct &&
+		                            sets.back().bonus_kind == static_cast<int>(game::item_set_bonus::dark_knight_shadow);
+		check(bonuses_seeded, "item rules: warrior sets grant +10% physical, dark_knights +5% and the shadow");
+		npc placed = self_test_creature(dummy_guid, field->identity.id, centre.x, centre.y + 1);
+		placed.entity.set_faction(game::faction::enemy);
+		placed.max_hp = dummy_hp;
+		placed.current_hp = dummy_hp;
+		npc& dummy = sim.add_npc(std::move(placed), at);
+		const auto swing_bonus = [&](double when)
+		{
+			net::attack_request request;
+			request.target_id = dummy.entity.id();
+			request.attack_type = attack_type_basic;
+			request.stance = stance_combat;
+			request.attack_modes = net::attack_mode_safe;
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_attack(player, request, when);
+			std::optional<std::uint8_t> bonus;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::attack_event> event = net::attack_event::deserialize(sent))
+				{
+					bonus = event->set_bonus;
+				}
+			}
+			return bonus;
+		};
+		const auto wear = [&](const std::vector<int>& pieces)
+		{
+			std::erase_if(player.inventory, [](const net::inventory_item& item)
+			              { return item.location == location_equipped; });
+			std::uint64_t guid = first_piece_guid;
+			for (const int piece : pieces)
+			{
+				hold(guid++, piece, 1, location_equipped);
+			}
+		};
+		constexpr std::uint8_t flameburst = static_cast<std::uint8_t>(game::item_set_bonus::hero_item_flameburst);
+		constexpr std::uint8_t no_bonus = static_cast<std::uint8_t>(game::item_set_bonus::none);
+		double when = at;
+		wear(aresden_warrior_pieces);
+		const std::optional<std::uint8_t> full = swing_bonus(when);
+		check(full == flameburst, "item rules: a full warrior set stamps hero_item_flameburst on the melee attack_event");
+		when += between_swings;
+		wear(aresden_mage_pieces);
+		check(sim.worn_set_bonus(player).visual == game::item_set_bonus::hero_item_flameburst,
+		      "item rules: the shared hauberk completes the three-piece mage set too");
+		wear({aresden_warrior_pieces[0], aresden_warrior_pieces[1], aresden_warrior_pieces[2], aresden_hero_cape});
+		const std::optional<std::uint8_t> partial = swing_bonus(when);
+		check(partial == no_bonus && sim.worn_set_bonus(player).visual == game::item_set_bonus::none,
+		      "item rules: three pieces and the hero cape stamp no bonus - the cape is no set piece");
+		wear({aresden_hero_cape});
+		check(sim.worn_set_bonus(player).visual == game::item_set_bonus::none, "item rules: the cape alone grants nothing");
+		// the seeded damage bonuses reach the live combat paths (self_test_item_sets proves the fold itself)
+		constexpr double bonus_tolerance = 1e-9;
+		const double bonus_factor = game::magic_damage_bonus_factor(set_damage_bonus_pct);
+		wear(aresden_warrior_pieces);
+		check(std::abs(sim.worn_set_bonus(player).physical_damage_factor - bonus_factor) < bonus_tolerance,
+		      "item rules: a full warrior set gives the wearer x1.10 physical damage");
+		wear(aresden_mage_pieces);
+		check(std::abs(sim.worn_set_bonus(player).magic_damage_factor - bonus_factor) < bonus_tolerance,
+		      "item rules: a full mage set gives the wearer x1.10 spell damage");
+		wear(dark_knights_pieces);
+		check(std::abs(sim.worn_set_bonus(player).physical_damage_factor -
+		               game::magic_damage_bonus_factor(dark_knights_bonus_pct)) < bonus_tolerance &&
+		          sim.worn_set_bonus(player).persistent_visual == game::item_set_bonus::dark_knight_shadow,
+		      "item rules: dark_knights gives x1.05 physical and the persistent shadow");
+		when += between_swings;
+		check(swing_bonus(when) == no_bonus,
+		      "item rules: a full dark_knights set never flags the attack_event (the shadow is not per-attack)");
+		wear({dark_knights_pieces[0], dark_knights_pieces[1], dark_knights_pieces[2]});
+		check(sim.worn_set_bonus(player).physical_damage_factor == game::magic_damage_factor_normal,
+		      "item rules: three dark_knights pieces give no damage bonus");
+		wear({});
+
+		// 6. ROBE AND PANTS (user rule, 2026-10-12): equipping either takes the other off, both ways.
+		constexpr int robe_id = 990'307;
+		constexpr int pants_id = 990'308;
+		constexpr std::uint64_t robe_guid = 462'201;
+		constexpr std::uint64_t pants_guid = 462'202;
+		item_definition robe;
+		robe.id = robe_id;
+		robe.item_name = "self_test_robe";
+		robe.item_type = static_cast<int>(game::item_type::clothing);
+		robe.item_sub_type = static_cast<int>(game::item_sub_type::robe);
+		robe.equip_position = static_cast<int>(game::equip_position::body);
+		robe.is_equippable = true;
+		rig.items.self_test_define(robe);
+		item_definition pants;
+		pants.id = pants_id;
+		pants.item_name = "self_test_pants";
+		pants.item_type = static_cast<int>(game::item_type::clothing);
+		pants.item_sub_type = static_cast<int>(game::item_sub_type::leggings);
+		pants.equip_position = static_cast<int>(game::equip_position::pants);
+		pants.is_equippable = true;
+		rig.items.self_test_define(pants);
+		wear({});
+		hold(robe_guid, robe_id, 1, location_inventory);
+		hold(pants_guid, pants_id, 1, location_inventory);
+		sim.handle_equip(player, net::equip_request{.guid = pants_guid});
+		sim.handle_equip(player, net::equip_request{.guid = robe_guid});
+		check(location_of(robe_guid) == location_equipped && location_of(pants_guid) == location_inventory,
+		      "item rules: equipping a robe over pants takes the pants off");
+		sim.handle_equip(player, net::equip_request{.guid = pants_guid});
+		check(location_of(pants_guid) == location_equipped && location_of(robe_guid) == location_inventory,
+		      "item rules: equipping pants under a robe takes the robe off");
+		check(game::worn_pieces_clash(game::equip_position::body, robe.item_sub_type, game::equip_position::pants,
+		                              pants.item_sub_type) &&
+		          !game::worn_pieces_clash(game::equip_position::body,
+		                                   static_cast<int>(game::item_sub_type::chestplate),
+		                                   game::equip_position::pants, pants.item_sub_type),
+		      "item rules: a robe clashes with pants, a chestplate does not");
 		return check.ok();
 	}
 
@@ -2723,9 +3181,9 @@ namespace hb::server
 
 		// The seeded Long Bow and Arrow on Tom's smithy (world data 0014, 0015) and the potion at Marta's, by id and
 		// checked by name.
-		constexpr int long_bow_id = 17;
-		constexpr int arrow_id = 18;
-		constexpr int potion_id = 3;
+		constexpr int long_bow_id = 6;
+		constexpr int arrow_id = 7;
+		constexpr int potion_id = 41;
 		constexpr int smithy_shop_id = 2;
 		constexpr int general_shop_id = 1;
 		constexpr int field_half = 2;
@@ -2770,12 +3228,12 @@ namespace hb::server
 			return std::any_of(listing.begin(), listing.end(),
 			                   [item_id](const shop_item& ware) { return ware.item_id == item_id; });
 		};
-		const bool seeded = bow != nullptr && arrow != nullptr && potion != nullptr && bow->item_name == "long_bow" &&
-		                    arrow->item_name == "arrow" && arrow->max_stack == arrow_stack && bow->max_stack == 1 &&
+		const bool seeded = bow != nullptr && arrow != nullptr && potion != nullptr && bow->item_name == "short_bow" &&
+		                    arrow->item_name == "arrows" && arrow->max_stack == arrow_stack && bow->max_stack == 1 &&
 		                    potion->max_stack == potion_stack && smithy != nullptr && smithy->can_buy &&
 		                    general != nullptr && general->can_buy && sells(smithy_shop_id, long_bow_id) &&
 		                    sells(smithy_shop_id, arrow_id) && sells(general_shop_id, potion_id);
-		check(seeded, "shop quantity: shop 2 sells long_bow (no stack) and arrow (stack 1000), shop 1 the potion "
+		check(seeded, "shop quantity: shop 2 sells short_bow (no stack) and arrows (stack 1000), shop 1 the potion "
 		              "(stack 50), as seeded");
 		if (!seeded)
 		{
@@ -4780,6 +5238,48 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_cache_update_batch()
+	{
+		hb::shared::util::self_test_checks check;
+
+		namespace net = hb::shared::net;
+		constexpr std::uint16_t first_resource = 3;
+		constexpr std::uint16_t second_resource = 7;
+		constexpr std::uint64_t first_hash = 0x1122334455667788ull;
+		constexpr std::uint64_t second_hash = 0x99aabbccddeeff00ull;
+		constexpr std::size_t message_id_bytes = 2;
+
+		check(static_cast<int>(net::message_id::cache_update_batch) == 0x00C9,
+		      "cache_update_batch wire: id 0x00C9");
+
+		net::cache_update first{.resource = first_resource, .server_hash = first_hash, .bytes = {1, 2, 3}};
+		net::cache_update second{.resource = second_resource, .server_hash = second_hash, .bytes = {}};
+		net::cache_update_batch batch;
+		batch.updates = {first, second};
+		const net::message wire = batch.serialize();
+
+		// each entry is byte-identical to a cache_update body (its payload past the message id)
+		const net::message single_first = first.serialize();
+		const net::message single_second = second.serialize();
+		std::vector<std::uint8_t> expected = {static_cast<std::uint8_t>(net::message_id::cache_update_batch), 0, 2, 0};
+		expected.insert(expected.end(), single_first.payload.begin() + message_id_bytes, single_first.payload.end());
+		expected.insert(expected.end(), single_second.payload.begin() + message_id_bytes, single_second.payload.end());
+		check(wire.payload == expected, "cache_update_batch wire: u16 count, then cache_update bodies verbatim");
+
+		const std::optional<net::cache_update_batch> back = net::cache_update_batch::deserialize(wire);
+		check(back.has_value() && back->updates.size() == 2 && back->updates[0].resource == first_resource &&
+		          back->updates[0].server_hash == first_hash && back->updates[0].bytes == first.bytes &&
+		          back->updates[1].resource == second_resource && back->updates[1].bytes.empty(),
+		      "cache_update_batch round trip keeps every entry");
+
+		net::message truncated = wire;
+		truncated.payload.pop_back();
+		truncated.payload.pop_back();
+		check(!net::cache_update_batch::deserialize(truncated).has_value(),
+		      "cache_update_batch: a count past the payload's end is refused");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_interserver_hello()
 	{
 		hb::shared::util::self_test_checks check;
@@ -5822,6 +6322,7 @@ namespace hb::server
 			                  {"item_id", item_id},
 			                  {"quantity", one},
 			                  {"location", static_cast<std::int64_t>(location_inventory)},
+			                  {"worn_slot", zero},
 			                  {"pos_x", zero},
 			                  {"pos_y", zero},
 			                  {"pos_z", zero},
@@ -10413,8 +10914,8 @@ namespace hb::server
 		hb::shared::util::self_test_checks check;
 
 		// Seeded items the rule is measured on (hb_world items).
-		constexpr int dagger_id = 1;
-		constexpr int potion_id = 3;
+		constexpr int dagger_id = 2;
+		constexpr int potion_id = 41;
 		constexpr int potion_stack = 50;
 		constexpr int field_half = 2;
 		constexpr std::uint32_t player_id = 41;
@@ -12793,6 +13294,46 @@ namespace hb::server
 		return check.ok();
 	}
 
+	const spell_definition* world_runtime::self_test_gate_spell_on_wand(self_test_rig& rig)
+	{
+		namespace game = hb::shared::game;
+		const spell_definition* base = nullptr;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			const bool castable = spell.behaviour != static_cast<int>(game::spell_behaviour::unimplemented);
+			if (castable && spell.requires_wand && !spell.required_item_id.has_value() && spell.mana_cost > 0 &&
+			    (base == nullptr || id < base->id))
+			{
+				base = &spell;
+			}
+		}
+		const item_definition* wand = nullptr;
+		for (const auto& [id, item] : rig.items.definitions())
+		{
+			if (item.item_sub_type == static_cast<int>(game::item_sub_type::wand) &&
+			    item.equip_position == static_cast<int>(game::equip_position::right_hand) &&
+			    (wand == nullptr || id < wand->id))
+			{
+				wand = &item;
+			}
+		}
+		if (base == nullptr || wand == nullptr)
+		{
+			return nullptr;
+		}
+		int unused_spell_id = 0;
+		for (const auto& [id, spell] : rig.spells.definitions())
+		{
+			unused_spell_id = std::max(unused_spell_id, id + 1);
+		}
+		spell_definition fixture = *base;
+		fixture.id = unused_spell_id;
+		fixture.spell_name = "self_test_item_gated";
+		fixture.required_item_id = wand->id;
+		rig.spells.self_test_install(std::move(fixture));
+		return rig.spells.definition_of(unused_spell_id);
+	}
+
 	bool world_runtime::self_test_gear_casts(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;
@@ -12865,6 +13406,11 @@ namespace hb::server
 			{
 				potion = &item;
 			}
+		}
+		// No seeded spell names an item since the item rebuild (0040): gate one on the seeded wand instead.
+		if (gated == nullptr)
+		{
+			gated = self_test_gate_spell_on_wand(rig);
 		}
 		const bool seeded = gated != nullptr && hands_spell != nullptr && damage_spell != nullptr && weapon != nullptr &&
 		                    potion != nullptr;
@@ -13064,6 +13610,178 @@ namespace hb::server
 		          left->quantity == potion_stack - 1,
 		      std::format("gear casts: '{}' heals {} through its on_item_use slot (band {}..{}) and spends one unit",
 		                  potion->item_name, healed, heal.value_min, heal.value_max));
+		return check.ok();
+	}
+
+	// --- HB-0466: rings on either finger, the full-body suit, and cure_poison ---
+
+	bool world_runtime::self_test_item_slot_codes(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		using ep = game::equip_position;
+
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 87;
+		constexpr std::int64_t player_character = 187;
+		// Test-only definitions, numbered clear of any seeded item / effect id.
+		constexpr int ring_id = 990'001;
+		constexpr int suit_id = 990'002;
+		constexpr int helm_id = 990'003;
+		constexpr int boots_id = 990'004;
+		constexpr int necklace_id = 990'005;
+		constexpr int cure_id = 990'006;
+		constexpr int cure_effect_row = 990'001;
+		constexpr std::uint64_t first_ring = 3001;
+		constexpr std::uint64_t second_ring = 3002;
+		constexpr std::uint64_t third_ring = 3003;
+		constexpr std::uint64_t suit_guid = 3004;
+		constexpr std::uint64_t helm_guid = 3005;
+		constexpr std::uint64_t boots_guid = 3006;
+		constexpr std::uint64_t necklace_guid = 3007;
+		constexpr std::uint64_t cure_guid = 3008;
+		constexpr std::uint32_t cure_stack = 2;
+		constexpr int poison_magnitude = 1;
+		constexpr int poison_ms = 60'000;
+
+		// 1. THE SHARED RULES: a ring fits either finger and nothing else; the suit clashes with clothing only.
+		check(game::fits_slot(ep::finger, ep::right_finger) && game::fits_slot(ep::finger, ep::left_finger) &&
+		          !game::fits_slot(ep::finger, ep::neck) && game::fits_slot(ep::head, ep::head) &&
+		          !game::fits_slot(ep::none, ep::none),
+		      "item slots: a ring fits finger 10 or 11, nothing else; a helm fits the head");
+		check(game::equip_positions_clash(ep::full_body, ep::head) && game::equip_positions_clash(ep::feet, ep::full_body) &&
+		          game::equip_positions_clash(ep::full_body, ep::back) &&
+		          !game::equip_positions_clash(ep::full_body, ep::neck) &&
+		          !game::equip_positions_clash(ep::full_body, ep::right_finger) &&
+		          !game::equip_positions_clash(ep::full_body, ep::right_hand),
+		      "item slots: a full_body clashes with head, feet and back, never neck, a finger or a hand");
+		check(game::choose_finger_slot(false, false) == ep::right_finger &&
+		          game::choose_finger_slot(true, false) == ep::left_finger &&
+		          game::choose_finger_slot(false, true) == ep::right_finger &&
+		          game::choose_finger_slot(true, true) == ep::right_finger,
+		      "item slots: a ring takes the right finger, else the left, else replaces the right");
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const status_effect_definition* poison = rig.spells.status_of_name(cure_poison_status_name);
+		check(rig.loaded && found_field.has_value() && poison != nullptr,
+		      "item slots: the catalogs load, a map has clear ground, and the poison status exists");
+		if (!rig.loaded || !found_field.has_value() || poison == nullptr)
+		{
+			return check.ok();
+		}
+		const auto define = [&rig](int id, ep position, int effect_row)
+		{
+			item_definition definition;
+			definition.id = id;
+			definition.equip_position = static_cast<int>(position);
+			definition.effect_ids[0] = effect_row;
+			rig.items.self_test_define(definition);
+		};
+		effect_definition cure;
+		cure.id = cure_effect_row;
+		cure.kind = static_cast<int>(game::item_effect::cure_poison);
+		cure.trigger = static_cast<int>(game::effect_trigger::on_item_use);
+		rig.items.self_test_define_effect(cure);
+		define(ring_id, ep::finger, game::no_item_effect);
+		define(suit_id, ep::full_body, game::no_item_effect);
+		define(helm_id, ep::head, game::no_item_effect);
+		define(boots_id, ep::feet, game::no_item_effect);
+		define(necklace_id, ep::neck, game::no_item_effect);
+		define(cure_id, ep::none, cure_effect_row);
+
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1); // the session is held by reference below
+		const game::tile_coord centre = found_field->centre;
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		const auto hold = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = quantity;
+			row.location = location_inventory;
+			player.inventory.push_back(row);
+		};
+		const auto row_of = [&player](std::uint64_t guid) -> const net::inventory_item&
+		{
+			return *std::find_if(player.inventory.begin(), player.inventory.end(),
+			                     [guid](const net::inventory_item& row) { return row.guid == guid; });
+		};
+		const auto worn_in = [&row_of](std::uint64_t guid, ep slot)
+		{
+			const net::inventory_item& row = row_of(guid);
+			return row.location == location_equipped && row.worn_slot == static_cast<std::uint8_t>(slot);
+		};
+		const auto bagged = [&row_of](std::uint64_t guid)
+		{
+			const net::inventory_item& row = row_of(guid);
+			return row.location == location_inventory && row.worn_slot == 0;
+		};
+		const auto equip = [&sim, &player](std::uint64_t guid, ep target)
+		{
+			net::equip_request request;
+			request.guid = guid;
+			request.target_slot = static_cast<std::uint8_t>(target);
+			sim.handle_equip(player, request);
+		};
+		for (const std::uint64_t guid : {first_ring, second_ring, third_ring})
+		{
+			hold(guid, ring_id, 1);
+		}
+		hold(suit_guid, suit_id, 1);
+		hold(helm_guid, helm_id, 1);
+		hold(boots_guid, boots_id, 1);
+		hold(necklace_guid, necklace_id, 1);
+		hold(cure_guid, cure_id, cure_stack);
+
+		// 2. RINGS: two fit, recorded as 10 and 11; a third replaces the right; a named finger is honoured.
+		equip(first_ring, ep::none);
+		equip(second_ring, ep::none);
+		check(worn_in(first_ring, ep::right_finger) && worn_in(second_ring, ep::left_finger),
+		      "rings: the first goes on the right finger (10), the second on the left (11)");
+		equip(third_ring, ep::none);
+		check(bagged(first_ring) && worn_in(second_ring, ep::left_finger) && worn_in(third_ring, ep::right_finger),
+		      "rings: a third with both fingers taken replaces the right-finger ring");
+		equip(first_ring, ep::left_finger);
+		check(worn_in(first_ring, ep::left_finger) && bagged(second_ring) && worn_in(third_ring, ep::right_finger),
+		      "rings: a ring dropped on the left finger displaces only that finger's ring");
+		equip(third_ring, ep::left_finger);
+		check(worn_in(third_ring, ep::left_finger) && bagged(first_ring),
+		      "rings: a worn ring moved to the other finger displaces the ring there");
+		equip(second_ring, ep::neck);
+		equip(helm_guid, ep::left_finger);
+		check(bagged(second_ring) && bagged(helm_guid),
+		      "rings: a ring named for the neck, or a helm named for a finger, is refused");
+
+		// 3. THE SUIT: it clears head and feet but keeps the necklace and the ring; a helm then clears the suit.
+		equip(helm_guid, ep::none);
+		equip(boots_guid, ep::none);
+		equip(necklace_guid, ep::none);
+		equip(suit_guid, ep::none);
+		check(worn_in(suit_guid, ep::full_body) && bagged(helm_guid) && bagged(boots_guid) &&
+		          worn_in(necklace_guid, ep::neck) && worn_in(third_ring, ep::left_finger),
+		      "full body: the suit unequips the helm and boots, keeps the necklace and the ring");
+		equip(helm_guid, ep::none);
+		check(worn_in(helm_guid, ep::head) && bagged(suit_guid) && worn_in(necklace_guid, ep::neck),
+		      "full body: a helm put on over the suit takes the suit off");
+
+		// 4. CURE POISON: the potion ends the poison status and spends one unit.
+		static_cast<void>(sim.m_script_bridge.set_status_effect(player.entity.id(), cure_poison_status_name,
+		                                                        poison_magnitude, poison_ms, player.entity.id()));
+		const auto poisoned = [&player, poison]()
+		{
+			return std::any_of(player.statuses.begin(), player.statuses.end(), [poison](const active_status& status)
+			                   { return status.status_effect_id == poison->id; });
+		};
+		const bool was_poisoned = poisoned();
+		net::use_item_request use;
+		use.guid = cure_guid;
+		sim.handle_use_item(player, use, 1000.0);
+		check(was_poisoned && !poisoned() && row_of(cure_guid).quantity == cure_stack - 1,
+		      "cure poison: a poisoned player who uses the item is poisoned no longer, and one unit is spent");
 		return check.ok();
 	}
 
@@ -13673,7 +14391,11 @@ namespace hb::server
 				gated = &spell;
 			}
 		}
-		check(gated != nullptr, "arm-time cost: hb_world holds an item-gated spell with a mana cost (HB-0388 seed)");
+		if (gated == nullptr)
+		{
+			gated = self_test_gate_spell_on_wand(rig); // none seeded since the item rebuild (0040)
+		}
+		check(gated != nullptr, "arm-time cost: an item-gated spell with a mana cost, seeded or gated on the seeded wand");
 		if (gated == nullptr)
 		{
 			return check.ok();

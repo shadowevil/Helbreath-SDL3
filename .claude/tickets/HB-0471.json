@@ -1,0 +1,22 @@
+{
+  "id": "HB-0471",
+  "summary": "Pets: move frame timings, look offsets and tier looks into pets_registry.json",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T05:19:42Z",
+  "updated": "2026-10-12T05:28:49Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/pet.h"
+    ],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "User 2026-10-12: pet art/look data belongs in pets_registry.json (entities.hba data/pets_registry.json, already read by src/client/pet.h for draw_y_offset/body_centre).\n\nMove out of code into the registry (HB-0470 #11, #17, #18):\n- src/client/pet.h:39-46 pet_action_timings (frame period, frames per direction per pet sheet) -> per pet.\n- src/client/in_game_screen.h:747-787 pet look: draw offsets 20/-20/-30, orb ellipse 14x5.5, ring centre 0.55, ring/sparkle/flash effect names -> per pet.\n- src/client/pet.h:60-66 pet_tier_looks (rings, sparks, glow, pool per tier) -> a tiers table per pet.\nNo code table remains; missing fields fail loudly at load.\n\nClient 2026-10-12: implemented. Debug client built clean; entities.hba pets_registry.json v2 carries offset/ring/orb/effects/action_timings/tiers per pet; missing fields log::error and refuse the pet. Also angels 5/6 repositioned in data (angel5 draw_y_offset -30->-4, offset.x 20->14; angel6 draw_y_offset -30->11, offset.x 20->12). BLOCKED on in-game verification until a pet-summon item exists (pendants retired; user re-authors in Item Forge): all 6 pets beside the player, same spot as angels 1-4.\n"
+}

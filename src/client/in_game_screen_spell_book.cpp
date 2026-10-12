@@ -432,7 +432,8 @@ namespace hb::client
 			name = m_context.content.localization().resolve(loc::ns_spell, row->spell_name, loc::field_name,
 			                                                row->spell_name);
 		}
-		show_notice_text(std::vformat(lang::get(line_id), std::make_format_args(name)), ground_notice_seconds);
+		m_status_feed.push(result == game::spell_learn_result::learned ? status_kind::progress : status_kind::warning,
+		                   line_id, {name});
 		if (result == game::spell_learn_result::learned)
 		{
 			// 1999's E23, the success sting - bound as an event in sounds.hba, never named here

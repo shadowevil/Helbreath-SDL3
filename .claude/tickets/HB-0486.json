@@ -1,0 +1,18 @@
+{
+  "id": "HB-0486",
+  "summary": "backup.ps1: -Files under powershell -File keeps only the first path and records the rest as NEW (restore would delete them)",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T21:25:54Z",
+  "updated": "2026-10-12T21:26:26Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "backup.ps1 save -Files a b run via 'powershell -File' binds only the first path to -Files; the rest are recorded as NEW (manifest 20261012-162206-hb0485: NEW|src/client/ui_layout.h), so a restore would DELETE them. Works when called with &. Fix: accept every remaining path for -Files under -File too, and refuse to record an existing file as NEW.\n\nFixed 2026-10-12: CmdletBinding(PositionalBinding=false), Action is the only positional, stray paths after -Files go to ValueFromRemainingArguments and are backed up, comma lists split. Tested: -File with 'a b' and 'a,b' and direct call with a,b all record REL for both.\n"
+}

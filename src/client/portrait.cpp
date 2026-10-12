@@ -93,7 +93,7 @@ namespace hb::client
 			}
 			for (const panel_item& item : worn)
 			{
-				if (item.location != static_cast<int>(game::item_location::equipped) || item.equip_position != slot)
+				if (item.location != static_cast<int>(game::item_location::equipped) || item.worn_slot != slot)
 				{
 					continue;
 				}
@@ -105,7 +105,7 @@ namespace hb::client
 				const hb::shared::sprite_sheet::sprite_frame ef = equip.get_frame(static_cast<std::size_t>(frame));
 				const item_art::frame_ref art =
 					item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, item.display_id,
-					                  frame, item_art::color_of_item(ctx.content, item.item_id));
+					                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
 				art.art->draw_scaled(
 					target, art.frame,
 					place_px(ef.pivot_x + off_x, ef.pivot_y + off_y, ef.logical_width(), ef.logical_height()));
@@ -118,8 +118,9 @@ namespace hb::client
 		doll[underwear_layer].draw_tinted_scaled(target, 0, place(underwear), tints.underwear);
 		doll[hair_layer].draw_tinted_scaled(target, static_cast<std::size_t>(hair), place(hair_frame), tints.hair);
 		// the cape last: its art bakes a body-shaped hole; lower-body pieces fall below the crop and clip away
+		draw_slot(static_cast<int>(game::equip_position::under_armor)); // shirt / hauberk, under the armor
 		draw_slot(static_cast<int>(game::equip_position::body)); // chest armor
-		draw_slot(static_cast<int>(game::equip_position::arms)); // shirt
+		draw_slot(static_cast<int>(game::equip_position::full_body)); // body suit
 		draw_slot(static_cast<int>(game::equip_position::head)); // helm / hat
 		draw_slot(static_cast<int>(game::equip_position::back)); // cape - over the armor (its cutout shows the figure)
 		target.pop_circle_clip();

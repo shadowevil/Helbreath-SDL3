@@ -67,6 +67,7 @@ namespace hb::client
 		static constexpr color name_color{224, 214, 190, 255};
 
 		shop_confirm_spec m_spec;
+		rich_text::paragraph m_prompt_text;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = placeholder_content_h; // fitted in on_open; drives page_content_height + the panel size
 

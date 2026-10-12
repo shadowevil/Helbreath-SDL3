@@ -159,13 +159,14 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_effect,     hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::appearance_colors};
+			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
 		static_cast<void>(supply_object_catalog_cache()); // nobody is connected yet: nothing to push
+		load_chat_commands(world);
 		// An item tint the palette lacks would draw wrong on every client: refused at boot (HB-0450).
 		std::string tint_fault;
 		if (!item_tints_resolve(tint_fault))

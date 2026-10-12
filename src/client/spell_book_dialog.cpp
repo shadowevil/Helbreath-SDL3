@@ -11,6 +11,7 @@
 #include "renderer.h"
 #include "screen.h" // screen_context
 #include "sound_manager.h"
+#include "rich_text.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
 
@@ -303,9 +304,9 @@ namespace hb::client
 		// the two faces no pinned binding covers, at the density this draw lands at (font_cache.h: never
 		// store the reference)
 		static_cast<void>(ctx.fonts.at(font_face::fancy, name_face_height, ui_scale));
-		static_cast<void>(ctx.fonts.at(font_face::digits, mana_face_height, ui_scale));
+		static_cast<void>(ctx.fonts.at(font_face::general_bold, mana_face_height, ui_scale));
 		font& name_font = ctx.fonts.at(font_face::fancy, name_face_height, ui_scale);
-		font& mana_font = ctx.fonts.at(font_face::digits, mana_face_height, ui_scale);
+		font& mana_font = ctx.fonts.at(font_face::general_bold, mana_face_height, ui_scale);
 		font& element_font = ctx.dialog_font_label;
 
 		namespace loc = hb::shared::game::localization;
@@ -439,38 +440,34 @@ namespace hb::client
 			                 !entry.gold_unmet);
 		}
 
-		// the element line's end: INT then SPI on every row, each its own run so only an unmet figure reddens
+		// the element line's end: INT then SPI on every row as ONE rich-text line, an unmet figure inside [unmet]
 		// (magic-shop.md sect. 5) - on a dimmed known row too, where it says the spell can no longer be cast
-		const auto figure_ink = [dimmed](bool unmet)
+		const auto figure = [](std::string_view id, int value, bool unmet)
 		{
-			return unmet    ? ui_colors::requirement_unmet
-			       : dimmed ? ui_colors::spell_disabled
-			                : ui_colors::panel_body;
+			const std::string text = rich_text::escape(std::vformat(lang::get(id), std::make_format_args(value)));
+			return unmet ? std::string(unmet_open) + text + std::string(unmet_close) : text;
 		};
-		std::string spirit_text;
-		if (entry.required_spirit > 0)
-		{
-			spirit_text = std::vformat(lang::get("spellbook.study.requires_spirit"),
-			                           std::make_format_args(entry.required_spirit));
-		}
-		std::string int_text;
+		std::string figures;
 		if (entry.required_int > 0)
 		{
-			int_text = std::vformat(lang::get("spellbook.study.requires_int"), std::make_format_args(entry.required_int));
+			figures = figure("spellbook.study.requires_int", entry.required_int, entry.int_unmet);
 		}
-		// the element line's own face (the pinned dialog label face), right-aligned from SPI back to INT
-		int x = right;
-		if (!spirit_text.empty())
+		if (entry.required_spirit > 0)
 		{
-			x -= label.measure_text(spirit_text);
-			label.draw_text(target, spirit_text, x, sub_y, figure_ink(entry.spirit_unmet));
-			x -= requirement_gap;
+			figures += figures.empty() ? "" : " ";
+			figures += figure("spellbook.study.requires_spirit", entry.required_spirit, entry.spirit_unmet);
 		}
-		if (!int_text.empty())
+		if (figures.empty())
 		{
-			x -= label.measure_text(int_text);
-			label.draw_text(target, int_text, x, sub_y, figure_ink(entry.int_unmet));
+			return;
 		}
+		// laid out once per spell row (the cache re-lays only when the figures change); right-aligned at `right`
+		const rich_text::faces face_set{label};
+		const rich_text::block& laid =
+			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set, unwrapped_width);
+		const int width = laid.rows.empty() ? 0 : laid.rows.front().width;
+		rich_text::draw(target, laid, face_set, right - width, width, static_cast<float>(sub_y), rich_text::align::left,
+		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, rich_text::no_shadow, 1.0);
 	}
 
 	void spell_book_dialog::open_learn_confirm(const spell_book_entry& entry, screen_context& ctx)
@@ -871,10 +868,11 @@ namespace hb::client
 		values.emplace_back("required_spirit", std::to_string(entry.required_spirit));
 		values.emplace_back("element", spell_text::element_name(entry.element));
 		values.insert(values.end(), entry.description_values.begin(), entry.description_values.end());
-		const std::vector<spell_text::description_span> spans = spell_text::weave(display_desc, values);
-		const int desc_wrap_width = static_cast<int>(static_cast<float>(ts::desc_wrap) / ts::spell_desc_scale);
-		const std::vector<std::vector<spell_text::description_span>> lines =
-			spell_text::wrap_spans(spans, desc_wrap_width, spell_text::measure_with(body_font));
+		// the server's sentence escaped, its values in the "value" colour: one rich-text block, laid out once here
+		const rich_text::faces desc_faces{body_font, nullptr, nullptr, nullptr, ts::spell_desc_scale};
+		const rich_text::block desc = rich_text::layout(
+			rich_text::parse(spell_text::weave_markup(display_desc, values), {}, rich_text::all_syntax), desc_faces,
+			ts::desc_wrap);
 
 		// STUDY FOOTER: the price or the state word, from the same two calls the row tail uses so they agree; at
 		// the row's unscaled label face, because gold_price::draw always draws at that face
@@ -892,7 +890,7 @@ namespace hb::client
 		const bool has_name = !display_name.empty();
 		const bool has_stats = !mana_str.empty() || !element_str.empty() || !int_str.empty() ||
 		                       !spirit_str.empty() || !item_str.empty() || !hands_str.empty();
-		const bool has_desc = !lines.empty();
+		const bool has_desc = !desc.rows.empty();
 		if (!has_name && !has_stats && !has_desc && !has_footer)
 		{
 			return;
@@ -904,23 +902,17 @@ namespace hb::client
 
 		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
-		const int line_h = ts::scaled_height(body_font, ts::spell_desc_scale);
 
 		int content_w = has_name ? ts::scaled_width(name_font, display_name, ts::spell_name_scale) : 0;
-		content_w = std::max(content_w, ts::scaled_width(stat_font, mana_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, element_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, int_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, spirit_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, item_str, ts::spell_stat_scale));
-		content_w = std::max(content_w, ts::scaled_width(stat_font, hands_str, ts::spell_stat_scale));
-		for (const std::vector<spell_text::description_span>& line : lines)
+		content_w = std::max(content_w, ts::template_width(stat_font, mana_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, element_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, int_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, spirit_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, item_str, ts::spell_stat_scale));
+		content_w = std::max(content_w, ts::template_width(stat_font, hands_str, ts::spell_stat_scale));
+		for (const rich_text::row& line : desc.rows)
 		{
-			int width = 0;
-			for (const spell_text::description_span& run : line)
-			{
-				width += ts::scaled_width(body_font, run.text, ts::spell_desc_scale);
-			}
-			content_w = std::max(content_w, width);
+			content_w = std::max(content_w, line.width);
 		}
 		content_w = std::max(content_w, footer_w);
 		content_w = std::min(content_w, ts::max_content_width);
@@ -939,7 +931,7 @@ namespace hb::client
 		}
 		if (has_desc)
 		{
-			box_h += divided_gap + static_cast<int>(lines.size()) * line_h;
+			box_h += divided_gap + desc.height;
 		}
 		if (has_footer)
 		{
@@ -978,8 +970,7 @@ namespace hb::client
 				{
 					return;
 				}
-				stat_font.draw_text_scaled(target, text, static_cast<float>(text_x), static_cast<float>(y),
-				                           ts::spell_stat_scale, ink);
+				ts::draw_template(target, stat_font, text, text_x, y, ts::spell_stat_scale, ink);
 				y += stat_h;
 			};
 			stat_row(mana_str, ts::stat_color);
@@ -997,18 +988,9 @@ namespace hb::client
 			y += ts::section_gap;
 			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
 			y += tooltip_divider_thickness + ts::section_gap;
-			for (const std::vector<spell_text::description_span>& line : lines)
-			{
-				float x = static_cast<float>(text_x);
-				for (const spell_text::description_span& run : line)
-				{
-					body_font.draw_text_scaled(target, run.text, x, static_cast<float>(y),
-					                           ts::spell_desc_scale,
-					                           run.emphasis ? ts::desc_value_color : ts::desc_color);
-					x += static_cast<float>(ts::scaled_width(body_font, run.text, ts::spell_desc_scale));
-				}
-				y += line_h;
-			}
+			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
+			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
+			y += desc.height;
 		}
 		if (has_footer)
 		{

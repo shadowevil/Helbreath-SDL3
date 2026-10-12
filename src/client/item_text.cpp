@@ -4,6 +4,7 @@
 #include "lang.h"
 
 #include "shared/game/caster_gear.h" // is_on_cast_effect: which effects are a mana save
+#include "shared/game/entity.h" // faction (the faction-lock line)
 #include "shared/game/item.h"
 #include "shared/game/localization.h"
 #include "shared/net/protocol.h"
@@ -56,6 +57,10 @@ namespace hb::client::item_text
 			return lang::localized("item.type.resource");
 		case hb::shared::game::item_type::ammunition:
 			return lang::localized("item.type.ammunition");
+		case hb::shared::game::item_type::tool:
+			return lang::localized("item.type.tool");
+		case hb::shared::game::item_type::accessory:
+			return lang::localized("item.type.accessory");
 		case hb::shared::game::item_type::none:
 		default:
 			return {};
@@ -90,6 +95,36 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.arrow");
 		case hb::shared::game::item_sub_type::wand:
 			return lang::localized("item.subtype.wand");
+		case hb::shared::game::item_sub_type::short_sword:
+			return lang::localized("item.subtype.short_sword");
+		case hb::shared::game::item_sub_type::long_sword:
+			return lang::localized("item.subtype.long_sword");
+		case hb::shared::game::item_sub_type::one_handed_axe:
+			return lang::localized("item.subtype.one_handed_axe");
+		case hb::shared::game::item_sub_type::pickaxe:
+			return lang::localized("item.subtype.pickaxe");
+		case hb::shared::game::item_sub_type::hammer:
+			return lang::localized("item.subtype.hammer");
+		case hb::shared::game::item_sub_type::helmet:
+			return lang::localized("item.subtype.helmet");
+		case hb::shared::game::item_sub_type::chestplate:
+			return lang::localized("item.subtype.chestplate");
+		case hb::shared::game::item_sub_type::robe:
+			return lang::localized("item.subtype.robe");
+		case hb::shared::game::item_sub_type::hauberk:
+			return lang::localized("item.subtype.hauberk");
+		case hb::shared::game::item_sub_type::shoes:
+			return lang::localized("item.subtype.shoes");
+		case hb::shared::game::item_sub_type::necklace:
+			return lang::localized("item.subtype.necklace");
+		case hb::shared::game::item_sub_type::ring:
+			return lang::localized("item.subtype.ring");
+		case hb::shared::game::item_sub_type::fishing_pole:
+			return lang::localized("item.subtype.fishing_pole");
+		case hb::shared::game::item_sub_type::body_suit:
+			return lang::localized("item.subtype.body_suit");
+		case hb::shared::game::item_sub_type::fish:
+			return lang::localized("item.subtype.fish");
 		case hb::shared::game::item_sub_type::none:
 		default:
 			return {};
@@ -114,6 +149,8 @@ namespace hb::client::item_text
 			return lang::localized("item.material.meat");
 		case hb::shared::game::material_type::bread:
 			return lang::localized("item.material.bread");
+		case hb::shared::game::material_type::fish:
+			return lang::localized("item.material.fish");
 		case hb::shared::game::material_type::none:
 		default:
 			return {};
@@ -129,12 +166,12 @@ namespace hb::client::item_text
 			return lang::localized("item.equip.head");
 		case equip_position::body:
 			return lang::localized("item.equip.body");
-		case equip_position::arms:
-			return lang::localized("item.equip.arms");
+		case equip_position::under_armor:
+			return lang::localized("item.equip.under_armor");
 		case equip_position::pants:
 			return lang::localized("item.equip.pants");
-		case equip_position::leggings:
-			return lang::localized("item.equip.leggings");
+		case equip_position::feet:
+			return lang::localized("item.equip.feet");
 		case equip_position::neck:
 			return lang::localized("item.equip.neck");
 		case equip_position::left_hand:
@@ -151,6 +188,10 @@ namespace hb::client::item_text
 			return lang::localized("item.equip.left_finger");
 		case equip_position::back:
 			return lang::localized("item.equip.back");
+		case equip_position::finger:
+			return lang::localized("item.equip.finger");
+		case equip_position::full_body:
+			return lang::localized("item.equip.full_body");
 		case equip_position::none:
 		default:
 			return {};
@@ -300,6 +341,70 @@ namespace hb::client::item_text
 		lang::inject(text, "{cur}", std::to_string(current_durability));
 		lang::inject(text, "{max}", std::to_string(max_durability));
 		return text;
+	}
+
+	std::string faction_restriction_line(int faction_restriction)
+	{
+		switch (static_cast<hb::shared::game::faction>(faction_restriction))
+		{
+		case hb::shared::game::faction::aresden:
+			return lang::localized("item.tooltip.aresden_only");
+		case hb::shared::game::faction::elvine:
+			return lang::localized("item.tooltip.elvine_only");
+		default:
+			return {}; // unrestricted - the tooltip omits the line
+		}
+	}
+
+	// the member pieces sit under their set line, indented so the block reads as one list
+	constexpr std::string_view set_piece_indent = "  ";
+
+	std::vector<set_line> set_lines(const content_cache& content, int item_id, std::span<const int> worn_item_ids)
+	{
+		namespace loc = hb::shared::game::localization;
+		std::vector<set_line> lines;
+		const auto add_bonus = [&lines](std::string_view key, int pct, bool complete)
+		{
+			if (pct <= 0)
+			{
+				return;
+			}
+			std::string text = lang::localized(key);
+			lang::inject(text, "{pct}", std::to_string(pct));
+			lines.push_back({std::move(text), true, complete});
+		};
+		for (const hb::shared::net::item_set_cache_row& set : content.item_sets())
+		{
+			const auto member = [&set](int id)
+			{
+				return std::find(set.item_ids.begin(), set.item_ids.end(), static_cast<std::uint16_t>(id)) !=
+				       set.item_ids.end();
+			};
+			if (!member(item_id))
+			{
+				continue;
+			}
+			const int worn = static_cast<int>(std::count_if(worn_item_ids.begin(), worn_item_ids.end(), member));
+			std::string text = lang::localized("item.tooltip.set_pieces");
+			lang::inject(text, "{set}",
+			             content.localization().resolve(loc::ns_item, "set." + set.set_name, loc::field_name, set.set_name));
+			lang::inject(text, "{worn}", std::to_string(std::min(worn, static_cast<int>(set.pieces_required))));
+			lang::inject(text, "{max}", std::to_string(set.pieces_required));
+			lines.push_back({std::move(text), false, false});
+			for (const std::uint16_t piece_id : set.item_ids)
+			{
+				const hb::shared::net::item_cache_row* piece = content.item_of(piece_id);
+				std::string piece_name = piece != nullptr ? display_name(content, piece->item_name, piece_id)
+				                                          : std::to_string(piece_id); // raw until the cache has it
+				const bool piece_worn = std::find(worn_item_ids.begin(), worn_item_ids.end(),
+				                                  static_cast<int>(piece_id)) != worn_item_ids.end();
+				lines.push_back({std::string(set_piece_indent) + piece_name, true, piece_worn});
+			}
+			const bool complete = worn >= static_cast<int>(set.pieces_required);
+			add_bonus("item.tooltip.set_physical_bonus", set.physical_damage_bonus_pct, complete);
+			add_bonus("item.tooltip.set_magic_bonus", set.magic_damage_bonus_pct, complete);
+		}
+		return lines;
 	}
 
 	std::string sex_restriction_line(int sex_restriction)

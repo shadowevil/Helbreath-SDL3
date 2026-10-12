@@ -13,29 +13,33 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.16` |
-| Commit | `eb0a1b8aa2f9495a093cf700823fdcd984c0279f` (committed 2026-10-01T15:43:17-05:00) |
-| Vendored | 2026-10-01, HB-0257 (from rc.15) |
+| Tag | `v0.1.0-rc.18` |
+| Commit | `48f4e40c0e76356eb56372d0c51de25ecd721c22` (committed 2026-10-12T08:38:25-05:00) |
+| Vendored | 2026-10-12 (from rc.17, which was vendored 2026-10-11, HB-0451) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
-| Built with | MSVC 19.51.36257.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Built with | MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
+| Previously | `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
 `sch_mariadb : disabled`, and both configurations built with 0 warnings):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `40a4edcf3cc4f84d67a09ee84300d25600b9ba2a169656f1e1f8e2d7b5ce3bee` |
-| `lib/x64/debug/sch_mysqld.lib` | `0bef8d54f0e434f9d6ef26bda251d6455b62ba12f1ae81f114000b4b77ba7891` |
-| `lib/x64/release/sch_core.lib` | `53f0415ba3d3e51bf52d7d50466bd607467f1bfe421ac1bf252a07f670eadcff` |
-| `lib/x64/release/sch_mysql.lib` | `e1c19c501fdd8afc211a585428906f9fe52ff70106d91bf47a2ddb7210f003ec` |
+| `lib/x64/debug/sch_cored.lib` | `698722fe8b9521f875ec7e42f8b81922581a649336b829171d258464e78df6ac` |
+| `lib/x64/debug/sch_cored.pdb` | `d9e0900caf980f8087e783301d7b01405a5fc6a9451366daec9f3518ed536788` |
+| `lib/x64/debug/sch_mysqld.lib` | `1f0a13d853336183a7bb9764a8c3ee7589669160d77b4178790a13babf7bcd96` |
+| `lib/x64/debug/sch_mysqld.pdb` | `7e677a957b6a9439b90a7560db138bdacb20050abeb886e430adbbf165fb79e4` |
+| `lib/x64/release/sch_core.lib` | `cc76402f5a71211fc622f6fffd2462ef051ee6f15527af82516d355ff4becda4` |
+| `lib/x64/release/sch_core.pdb` | `19e1d3f716dc400484aa42b7741ac2e9a006daab38c5ef6db1ed8e0427f2be35` |
+| `lib/x64/release/sch_mysql.lib` | `1cef08857e8d7616fa6d23a2a2125f57548916113c75f3df841251c20b7604c4` |
+| `lib/x64/release/sch_mysql.pdb` | `5e6cbe344afbd5869ac24e552d6f523659c69d3e10fe803ae4692418f8a19477` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.16^{commit}"   # expect eb0a1b8aa2f9495a093cf700823fdcd984c0279f
+git -C <schemata> rev-parse "v0.1.0-rc.18^{commit}"   # expect 48f4e40c0e76356eb56372d0c51de25ecd721c22
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -43,13 +47,13 @@ WRONG commit without erroring.
 
 Build from an export of the tag, not from the checkout, so a checkout that has moved on (the
 upstream repo is usually mid-work) cannot leak into the archives. The build tree lives inside this
-repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.16 was built in the sql
-agent's scratch, `working/.claude-working/sql/sv16` (rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
+repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.18 was built in the sql
+agent's scratch, `working/.claude-working/sql/sv18` (rc.17 in `.../sv17`, rc.16 in `.../sv16`, rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
 `build/sv<NN>`; all are gitignored):
 
 ```bash
-mkdir -p working/.claude-working/sql/sv16/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.16" | tar -x -m -C working/.claude-working/sql/sv16/src
+mkdir -p working/.claude-working/sql/sv18/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.18" | tar -x -m -C working/.claude-working/sql/sv18/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -76,7 +80,7 @@ Release, from PowerShell (rc.15's, with `sv16`):
 ```powershell
 $env:MSBUILDDISABLENODEREUSE = '1'   # what actually keeps MSBuild nodes from lingering: see the note below
 $repo = "<repo>"            # absolute: the cmake -D paths below must be absolute
-$sv = "$repo\working\.claude-working\sql\sv16"   # the same directory the archive was extracted under
+$sv = "$repo\working\.claude-working\sql\sv18"   # the same directory the archive was extracted under
 cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
   -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF -D SCHEMATA_BUILD_SQLITE=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
@@ -99,7 +103,7 @@ length before writing its `.tlog` files, so a build directory nested deep under 
 `working\.claude-working\sql\sv14\b` (rc.14, 2026-09-30) and `...\sv15\b` / `...\sv16\b` (rc.15 and rc.16, 2026-10-01); a session
 scratch directory under `%TEMP%` was not (2026-09-16).
 
-Configure must print these three lines (measured on rc.16, 2026-10-01, after `-- Schemata 0.1.0` and
+Configure must print these three lines (measured on rc.16, 2026-10-01 (rc.18 printed the same), after `-- Schemata 0.1.0` and
 `Compiler : MSVC 19.51.36257.0`; both configurations then built with no warning line in either log). Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
 
@@ -124,6 +128,7 @@ archives a runtime nothing else here uses.
 <build>/lib/Debug/sch_mysqld.lib          -> external/schemata/lib/x64/debug/
 <build>/lib/Release/sch_core.lib          -> external/schemata/lib/x64/release/
 <build>/lib/Release/sch_mysql.lib         -> external/schemata/lib/x64/release/
+<build>/lib/<Config>/<archive>.pdb        -> beside its .lib (rc.17 on, per Schemata's HOW_TO_VENDOR.md table)
 ```
 
 Compare the header list before copying (`find . -type f | sort` on both sides): a header upstream
@@ -135,7 +140,9 @@ backend, so nothing here can include it. rc.14 copied with
 `schema/migration_files.h`, and removed none. rc.15 added and removed none - the two lists differ only by
 `sqlite.h` - and changed six: `core/error.h`, `driver/driver.h`, `query/bulk.h`, `schema/migrate.h`,
 `schema/migration_files.h`, `schema/snapshot.h`. rc.16 added and removed none and changed two: `driver/driver.h`
-(`StatementCacheOptions::max_partial_bulk_statements`) and `query/bulk.h`.
+(`StatementCacheOptions::max_partial_bulk_statements`) and `query/bulk.h`. rc.17 added and removed none and changed
+four: `model/model.h`, `schema/differ.h`, `schema/snapshot.h` (`SnapshotTable::canonical_checks`) and `sql/ddl.h`
+(`replace_check_sql()`). rc.18 added and removed none and changed two: `schema/differ.h` (`OperationKind::reorder_columns`, `DiffOptions::reorder_columns`, `SchemaOperation::column_moves` / `notice_if_refused`, `SchemaDiff::notices`) and `sql/ddl.h` (`add_column_sql(..., after)`, `reorder_columns_sql()`).
 
 No licence file ships here. Schemata is our own code, and the MySQL client is `external/mysql`, which
 carries its own `LICENSE`. The vendored headers still mention SQLite as upstream documentation; they are
@@ -161,9 +168,28 @@ their "Upgrading from" notes against these numbers on every refresh:
   (18 to 19 of them sky row counts of 34 to 79 rows), about 6 KiB a row. All 79 sky counts would be about
   19 MiB; 128 statements of a hundred 11-column rows, the ceiling, about 115 MiB (0.9 MiB each, Schemata's figure).
 
-## known wart: no PDBs
+## what rc.18 changes for us (SCH-0034)
 
-The archives are built `/Zi`, so their debug info lives in compiler PDBs that are not vendored.
-Linking them raises `LNK4099` (PDB not found) and you cannot step into schemata's code. This
-matches `external/hba`, which ships no PDBs either. Shipping them would add hundreds of megabytes
-to a tracked tree; rebuild schemata locally if you need to debug into it.
+- **A new model column is added at its model position** (`ADD COLUMN ... AFTER <previous>`), in place on MySQL 8.4
+  (`ALGORITHM=INSTANT`), no flag. Our column-group rule (HB-0414) now lands as declared.
+- **Columns already out of order are a notice, never drift** (`SchemaDiff::notices`): `verify_schema()` passes and
+  nothing counts as destructive. MySQL moves them only with `DiffOptions::reorder_columns = true`: one
+  `MODIFY ... AFTER` per table, a table rebuild with no algorithm named, each column rewritten from the live
+  `SHOW CREATE TABLE` clause (default, COMMENT, INVISIBLE survive). The flag also forces a live read past a matching
+  fingerprint, so it is for ONE run, never every start. Not wired into our code yet (see the PM report for the
+  proposed `--reorder-columns` boot option).
+- The session already needs CREATE TEMPORARY TABLES (rc.17 note below); rc.18 adds no new privilege.
+
+## the PDBs ship beside the archives (rc.17 on)
+
+rc.17 names each archive's compiler PDB after it and writes it beside it, and Schemata's HOW_TO_VENDOR.md
+asks a vendor to copy each `.pdb` into the directory of its `.lib`. The linker looks for it where the archive
+was built and then beside the archive, so `schemata.props` needs nothing more: the library directory it adds
+is the PDBs' directory too. That ends the old `LNK4099` and lets a Debug build step into Schemata. They are
+tracked (`.gitignore` ignores only `bin/**/*.pdb`): 16.5 MB together at rc.17 (7.2 + 1.2 Debug, 6.9 + 1.2
+Release), against 58.4 MB taken off the four archives (148.8 MB at rc.16, 90.4 MB at rc.17; Debug
+`sch_cored.lib` 99.1 -> 53.5 MB, built `/Ob1` with `SCHEMATA_DEBUG_INLINE` left ON, its default).
+To break inside Schemata's lambdas or in-class members, rebuild locally with `-D SCHEMATA_DEBUG_INLINE=OFF`.
+
+The session that runs `ensure_schema()` / `verify_schema()` needs CREATE TEMPORARY TABLES and must not be in
+a READ ONLY transaction (rc.17 prints some CHECKs on a temporary table; without it, false drift).

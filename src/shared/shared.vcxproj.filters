@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="helbreath\game\rich_text">
+      <UniqueIdentifier>{7c2993df-f623-44e2-96c8-20f8738405db}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\game\chat_commands">
+      <UniqueIdentifier>{dd47df7d-02f0-4665-bf2e-7759108054e9}</UniqueIdentifier>
+    </Filter>
     <Filter Include="engine">
       <UniqueIdentifier>{aff6fd34-0a4a-5a32-bb87-7b38e9be93bb}</UniqueIdentifier>
     </Filter>
@@ -48,6 +54,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="game\rich_text_parse.cpp">
+      <Filter>helbreath\game\rich_text</Filter>
+    </ClCompile>
+    <ClCompile Include="game\chat_command_parse.cpp">
+      <Filter>helbreath\game\chat_commands</Filter>
+    </ClCompile>
     <ClCompile Include="db\connection.cpp">
       <Filter>engine\db</Filter>
     </ClCompile>
@@ -119,6 +131,12 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="game\rich_text_parse.h">
+      <Filter>helbreath\game\rich_text</Filter>
+    </ClInclude>
+    <ClInclude Include="game\chat_command_parse.h">
+      <Filter>helbreath\game\chat_commands</Filter>
+    </ClInclude>
     <ClInclude Include="db\cell_readers.h">
       <Filter>engine\db</Filter>
     </ClInclude>

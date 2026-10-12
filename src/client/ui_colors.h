@@ -93,6 +93,10 @@ namespace hb::client::ui_colors
 	// stat too low, can't afford, zero durability. Shared by the item tooltip, the spell book and the shop.
 	inline constexpr color requirement_unmet{224, 96, 84, 255};
 
+	// an item-set bonus row: lit while the set is complete on the wearer, dim until then
+	inline constexpr color set_bonus_active = dialog_good;
+	inline constexpr color set_bonus_inactive = checkbox_ink_disabled;
+
 	// REMAKE: the chat channels (.claude/design/plans/completed/chat_system.md). Faction is one red for both
 	// sides (told apart by tag text), with a saturation lift for your own lines.
 	inline constexpr color chat_faction{217, 122, 122, 255};     // #d97a7a - a faction line
@@ -223,6 +227,15 @@ namespace hb::client::ui_colors
 	inline constexpr color mastery_bar_highlight{255, 255, 255, 46};    // the fill's faint top line
 	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
 	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
+
+	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow
+	inline constexpr color status_feed_info = panel_body;              // something the player did or that happened
+	inline constexpr color status_feed_loot = gold_title;              // an item or gold gained
+	inline constexpr color status_feed_warning{255, 210, 140, 255};    // a refused action (the retired notice line's amber)
+	inline constexpr color status_feed_alert{232, 84, 72, 255};        // red: the player is in danger
+	inline constexpr color status_feed_progress = dialog_good;         // a level, a point, a step forward
+	inline constexpr color status_feed_world = element_lightning;      // a line from the world, not about the player
+	inline constexpr color status_feed_shadow{0, 0, 0, 200};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)

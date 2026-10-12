@@ -1,14 +1,14 @@
 {
   "id": "HB-0460",
   "summary": "equip_position: dedicated bow slot code (13)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-11T20:59:17Z",
-  "updated": "2026-10-11T20:59:17Z",
+  "updated": "2026-10-11T22:51:21Z",
   "links": {
     "commits": [],
     "files": [],

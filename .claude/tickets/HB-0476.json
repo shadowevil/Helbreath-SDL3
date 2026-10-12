@@ -1,0 +1,20 @@
+{
+  "id": "HB-0476",
+  "summary": "Per-item recolour (player_items.color_id) is never read by the world server",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T13:15:14Z",
+  "updated": "2026-10-12T13:15:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0475"
+    ]
+  },
+  "body": "Found 2026-10-12 (HB-0475): the world server never reads player_items.color_id (per-instance recolour, HB-0442), so a worn or bagged piece always shows the item definition's color_id. Decide precedence (instance colour over definition when non-zero) and carry it on worn_item / inventory_item.\n"
+}

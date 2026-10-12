@@ -343,9 +343,16 @@ namespace hb::client
 		const int page = active_page();
 		scroll_view& sv = *bands.scroll;
 
-		sv.begin(target);
-		render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
-		sv.end(target, kit);
+		if (clips_page_contents())
+		{
+			sv.begin(target);
+			render_contents(target, page, sv.content_rect(), ctx); // phase 2: the body
+			sv.end(target, kit);
+		}
+		else
+		{
+			render_contents(target, page, sv.content_rect(), ctx); // unclipped: the art may overflow the panel
+		}
 
 		if (bands.header_area.height > 0)
 		{
@@ -1547,17 +1554,13 @@ namespace hb::client
 	{
 		font& body = ctx.dialog_font_regular;
 		int y = area.y + content_top_margin;
-		for (const std::string& line : body.wrap_text(m_message, area.width))
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += body.get_line_height() + line_row_gap;
-		}
-		const int seconds = static_cast<int>(std::ceil(m_remaining));
+		y += rich_text::draw_centred(target, m_body, m_message, {}, rich_text::all_syntax, body, line_row_gap, area.x,
+		                             area.width, y, ui_colors::panel_body);
 		// one authored sentence with a {} placeholder, so a translation can put the number where its grammar wants
-		body.draw_text_centered(target,
-		                        std::vformat(lang::get("settings.confirm_revert_countdown"),
-		                                     std::make_format_args(seconds)),
-		                        area.x, area.width, y + countdown_top_gap, ui_colors::gold_label);
+		const std::array<std::string, 1> seconds{std::to_string(static_cast<int>(std::ceil(m_remaining)))};
+		rich_text::draw_centred(target, m_countdown, lang::get("settings.confirm_revert_countdown"), seconds,
+		                        rich_text::all_syntax, body, 0, area.x, area.width, y + countdown_top_gap,
+		                        ui_colors::gold_label);
 
 		// Keep is the action the popup asks for (bold); Revert backs out
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];

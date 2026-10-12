@@ -86,6 +86,7 @@
     <ClCompile Include="character_create_screen.cpp" />
     <ClCompile Include="character_select_screen.cpp" />
     <ClCompile Include="character_sheet_dialog.cpp" />
+    <ClCompile Include="chat_command_input.cpp" />
     <ClCompile Include="chat_overlay.cpp" />
     <ClCompile Include="content_cache.cpp" />
     <ClCompile Include="portrait.cpp" />
@@ -116,7 +117,6 @@
     <ClCompile Include="tint_recolor.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
     <ClCompile Include="emoji_store.cpp" />
-    <ClCompile Include="emoji_text.cpp" />
     <ClCompile Include="item_text.cpp" />
     <ClCompile Include="lang.cpp" />
     <ClCompile Include="map_environment.cpp" />
@@ -126,6 +126,7 @@
     <ClCompile Include="bolt_geometry.cpp" />
     <ClCompile Include="static_electricity.cpp" />
     <ClCompile Include="critical_static.cpp" />
+    <ClCompile Include="set_shadow_trail.cpp" />
     <ClCompile Include="tuning_json.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
@@ -171,7 +172,10 @@
     <ClCompile Include="ogg_decode.cpp" />
     <ClCompile Include="overlay.cpp" />
     <ClCompile Include="screen_manager.cpp" />
+    <ClCompile Include="gm_tag_art.cpp" />
     <ClCompile Include="say_bubbles.cpp" />
+    <ClCompile Include="rich_text.cpp" />
+    <ClCompile Include="status_feed.cpp" />
     <ClCompile Include="sdl_renderer.cpp" />
     <ClCompile Include="server_request.cpp" />
     <ClCompile Include="shadow.cpp" />
@@ -243,6 +247,7 @@
     <ClInclude Include="character_select_screen.h" />
     <ClInclude Include="character_sheet_dialog.h" />
     <ClInclude Include="dialogs.h" />
+    <ClInclude Include="chat_command_input.h" />
     <ClInclude Include="chat_overlay.h" />
     <ClInclude Include="content_cache.h" />
     <ClInclude Include="portrait.h" />
@@ -276,7 +281,6 @@
     <ClInclude Include="item_ui_constants.h" />
     <ClInclude Include="fireflies.h" />
     <ClInclude Include="emoji_store.h" />
-    <ClInclude Include="emoji_text.h" />
     <ClInclude Include="lang.h" />
     <ClInclude Include="map_environment.h" />
     <ClInclude Include="object_display_ids.h" />
@@ -287,6 +291,7 @@
     <ClInclude Include="bolt_geometry.h" />
     <ClInclude Include="static_electricity.h" />
     <ClInclude Include="critical_static.h" />
+    <ClInclude Include="set_shadow_trail.h" />
     <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="spell_text.h" />
@@ -343,7 +348,10 @@
     <ClInclude Include="renderer.h" />
     <ClInclude Include="screen.h" />
     <ClInclude Include="screen_manager.h" />
+    <ClInclude Include="gm_tag_art.h" />
     <ClInclude Include="say_bubbles.h" />
+    <ClInclude Include="rich_text.h" />
+    <ClInclude Include="status_feed.h" />
     <ClInclude Include="sdl_renderer.h" />
     <ClInclude Include="server_request.h" />
     <ClInclude Include="shadow.h" />

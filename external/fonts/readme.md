@@ -11,14 +11,6 @@ step if a font is ever updated or added.
 
 | File | Archive entry | Licence |
 |---|---|---|
-| `OpenSans-Regular.ttf` | `fonts/open_sans.ttf` | OFL 1.1 |
-| `OpenSans-Bold.ttf` | `fonts/open_sans_bold.ttf` | OFL 1.1 |
-| `OpenSans-Italic.ttf` | `fonts/open_sans_italic.ttf` | OFL 1.1 |
-| `OpenSans-BoldItalic.ttf` | `fonts/open_sans_bold_italic.ttf` | OFL 1.1 |
-| `OpenSans-SemiBold.ttf` | `fonts/open_sans_semibold.ttf` | OFL 1.1 |
-| `OpenSans-SemiBoldItalic.ttf` | `fonts/open_sans_semibold_italic.ttf` | OFL 1.1 |
-| `OpenSans-Light.ttf` | `fonts/open_sans_light.ttf` | OFL 1.1 |
-| `OpenSans-LightItalic.ttf` | `fonts/open_sans_light_italic.ttf` | OFL 1.1 |
 | `MaterialIconsOutlined-Regular.ttf` | `fonts/material_icons_outlined.ttf` | Apache 2.0 |
 | `MaterialIconsOutlined-Regular.otf` | *(not shipped - see below)* | Apache 2.0 |
 | `Noto-COLRv1-noflags.ttf` | `fonts/noto_emoji_colr.ttf` | OFL 1.1 |
@@ -79,7 +71,7 @@ is a shipping-format choice, not a technical necessity.
 
 ## Licences
 
-`open-sans-OFL.txt`, `material-icons-Apache-2.0.txt`, `noto-emoji-OFL.txt`,
+`material-icons-Apache-2.0.txt`, `noto-emoji-OFL.txt`,
 `black-chancery-public-domain.txt`, `avqest-freeware.txt`, `niramit-OFL.txt`, `gulim-OFL.txt` and
 `wine-tahoma-LGPL-2.1.txt` are read by
 `src/tools/scripts/gen_third_party_notices.py`, which compiles every vendored licence into

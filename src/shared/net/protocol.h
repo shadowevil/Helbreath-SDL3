@@ -113,6 +113,7 @@ namespace hb::shared::net
 		cache_sync_request = 0x00C0,  // client: here are the hashes I hold for these resources - what changed?
 		cache_sync_response = 0x00C1, // server: per resource, UNCHANGED or the new hash + canonical bytes
 		cache_update = 0x00C2,        // server push: this resource changed - here is the new hash + bytes
+		cache_update_batch = 0x00C9,  // server push: several resources changed in one sweep (HB-0477)
 		// the server-owned sky (.claude/design/decisions/shadows.md): the world clock and each map's weather
 		world_clock = 0x00D0, // server: the global day-night time (pushed on entry and every few seconds)
 		map_weather = 0x00D1, // server: a map's cloud/precipitation levels (on entry, warp, and change)
@@ -194,6 +195,11 @@ namespace hb::shared::net
 #ifdef DEF_CLAUDE_TESTING
 		debug_status_request = 0x0201,
 #endif
+		// HB-0478 chat commands (layouts at the structs). Ids MEASURED free on 2026-10-12.
+		chat_command_request = 0x0202, // client: run this command id with these raw arguments
+		chat_command_result = 0x0203,  // server -> the CALLER ONLY: how it went (a notice code + raw arguments)
+		// HB-0479 GM mode. Id MEASURED free on 2026-10-12.
+		entity_gm_mode_changed = 0x0204, // server: a visible player (or you) turned GM mode on or off
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -236,9 +242,12 @@ namespace hb::shared::net
 	// (build/generated/<Configuration>/hb_schema/hb_schema_hash.h).
 	inline constexpr std::size_t schema_library_hash_size = 64;
 
-	// One chat message in BYTES: six lines in the say bubble (.claude/design/plans/completed/chat_system.md);
-	// emoji travel as their ASCII ":shortcode:".
+	// One chat message in VISIBLE characters (HB-0481): six lines in the say bubble
+	// (.claude/design/plans/completed/chat_system.md). Formatting markers and escapes do not count
+	// (game::rich_text::visible_length under typed_syntax); emoji travel as their ASCII ":shortcode:" and count as it.
 	inline constexpr std::size_t chat_text_size = 192;
+	// The hard byte limit on a chat line's raw text, markers included: twice the visible cap.
+	inline constexpr std::size_t chat_wire_text_size = 384;
 	// cap on the items in one inventory_update (worn items count); the u16 count is clamped to it on both sides.
 	inline constexpr std::size_t max_inventory_items = 256;
 
@@ -361,6 +370,7 @@ namespace hb::shared::net
 	{
 		std::uint16_t display_id = 0;
 		std::uint8_t equip_position = 0; // hb::shared::game::equip_position (1..12; 0 = none)
+		std::uint16_t color_id = 0;      // HB-0475: items.color_id, the piece's tint (appearance_colors usage item); 0 = none
 	};
 	// upper bound on the worn pieces carried in one message - one per equip_position slot, with headroom. The
 	// count rides the wire as a u8; both the writer and reader clamp to this.
@@ -1140,6 +1150,55 @@ namespace hb::shared::net
 		empty = 4,          // nothing but whitespace
 		not_printable = 5,  // a byte outside 0x20-0x7E
 		bad_channel = 6,    // a channel value that is neither say nor faction
+		command_as_chat = 7, // a line starting with '/': commands travel as chat_command_request, never as chat
+	};
+
+	// HB-0478: the wire code of a chat_command_result. The client renders lang.json chatcmd.notice.<code>. A command
+	// is NEVER reported as refused: above the caller's role it is unknown_command, byte for byte as a command that
+	// does not exist, and a parameter above the role counts as absent. Never renumber a value.
+	enum class chat_command_notice : std::uint16_t
+	{
+		ok = 0,
+		unknown_command = 1,
+		missing_argument = 2,
+		bad_value = 3,
+		too_many_arguments = 4,
+		rate_limited = 5,
+		command_failed = 6,
+	};
+
+	// Client -> server: run this command. The client resolved the invoker to its id from the chat_commands cache; an
+	// invoker it does not know is answered locally and never sent. Layout: u16 command_id, u8 arg_count
+	// (<= max_arguments), then per argument u8 length + bytes. The whole payload stays within chat_text_size bytes
+	// of arguments; deserialize refuses more arguments, or trailing bytes.
+	struct chat_command_request
+	{
+		static constexpr message_id id = message_id::chat_command_request;
+		static constexpr std::size_t max_arguments = 8;
+		static constexpr std::size_t max_argument_size = 0xFF; // a u8 length
+
+		std::uint16_t command_id = 0;
+		std::vector<std::string> arguments;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_command_request> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY: the outcome. Layout: u16 command_id, u16 code (chat_command_notice), u8 arg_count
+	// (<= max_arguments), then per argument u8 length + bytes. Arguments are raw values, never localized; they fill
+	// {0}..{3} of the notice template.
+	struct chat_command_result
+	{
+		static constexpr message_id id = message_id::chat_command_result;
+		static constexpr std::size_t max_arguments = 4;
+		static constexpr std::size_t max_argument_size = 0xFF;
+
+		std::uint16_t command_id = 0;
+		chat_command_notice code = chat_command_notice::ok;
+		std::vector<std::string> arguments;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_command_result> deserialize(const message& received);
 	};
 
 	// Server -> the SPEAKER ONLY: the line you just sent was not delivered, and this is why. Never
@@ -1193,6 +1252,7 @@ namespace hb::shared::net
 		chat_channel channel = chat_channel::say;
 		std::uint8_t speaker_side = 0; // hb::shared::game::faction, as a plain value (0 = traveler)
 		std::string text;              // <= chat_text_size, ASCII, shortcodes unresolved
+		std::uint8_t speaker_gm = 0;   // APPENDED (HB-0479): 1 = the speaker was in GM mode as the line was sent
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<chat_message> deserialize(const message& received);
@@ -1213,6 +1273,8 @@ namespace hb::shared::net
 	// A cache blob's u16 ROW count caps it at this many rows (distinct from a string's u16 byte cap); clamped on
 	// both sides.
 	inline constexpr std::size_t max_cache_rows = 0xffff;
+	// the most pieces one item set may name (a u8 count on the wire)
+	inline constexpr std::size_t max_item_set_pieces = 0xff;
 
 	// Every *_cache_row below links into the world server: widening one is a packet-contract change - append at the
 	// row's end, or rewrite and redeploy both exes together (.claude/design/decisions/wire-protocol.md sect. 3).
@@ -1247,6 +1309,12 @@ namespace hb::shared::net
 		// structure: every appearance colour, (usage, id) -> rgb (HB-0442) - char-select AND world-enter phase, served
 		// by both servers from the same rows, so one copy validates at both.
 		appearance_colors = 9,
+		// structure, PER SESSION (HB-0478): the chat commands and parameters at or below the session's role
+		// (serialize_chat_commands_blob in shared/game/chat_command_parse.h) - world-enter phase, re-sent on a role
+		// change. Answered by the world per session, never from the shared cache.
+		chat_commands = 19,
+		// strings (HB-0478): 'chatcmd.*' descriptions and parameter names, plus 'role.*' - world-enter phase.
+		loc_chat_command = 20,
 	};
 	// the first per-locale localization slice id; every structure resource sits below it
 	inline constexpr std::uint16_t first_localized_cache_resource = 10;
@@ -1286,10 +1354,25 @@ namespace hb::shared::net
 		std::int32_t sell_price = 100;
 		std::int32_t buy_price = -1;
 		std::uint16_t max_durability = 0;
-		// ammo_type enum (0 = none): on a weapon the ammunition it fires (a ranged weapon), on ammunition its kind
-		std::uint8_t ammo_type = 0;
+		// HB-0464: on a ranged weapon the item_sub_type of the ammunition it fires; 0 = not a ranged weapon
+		std::uint8_t ammo_sub_type = 0;
 		// APPENDED (HB-0450): the definition's fixed tint, an appearance_colors id of usage item; 0 = the art untinted.
 		std::uint16_t color_id = 0;
+		// APPENDED (HB-0463): the game::faction allowed to obtain or wear it; 0 = any faction
+		std::uint8_t faction_restriction = 0;
+	};
+
+	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
+	// localizes through loc_item key item.set.<set_name>.name.
+	struct item_set_cache_row
+	{
+		std::uint16_t id = 0;              // hb_world item_set_definitions(id)
+		std::string set_name;              // internal name (loc key segment + raw fallback)
+		std::uint8_t pieces_required = 0;  // worn pieces that complete the set
+		std::uint8_t physical_damage_bonus_pct = 0; // complete: melee + bow damage +N% (10 = x1.10)
+		std::uint8_t magic_damage_bonus_pct = 0;    // complete: spell damage +N%
+		std::uint8_t bonus_kind = 0;       // game::item_set_bonus
+		std::vector<std::uint16_t> item_ids; // the member items, sorted; u8 count on the wire
 	};
 
 	// One SPELL as the spells cache carries it - nothing a client could lie about (spells.md 4.32, 4.74); sorted
@@ -1459,6 +1542,7 @@ namespace hb::shared::net
 	{
 		std::vector<item_effect_cache_row> effects;
 		std::vector<item_cache_row> items;
+		std::vector<item_set_cache_row> sets; // APPENDED (HB-0465): third section, sorted by id
 	};
 	[[nodiscard]] std::vector<std::uint8_t> serialize_items_blob(const item_catalog_cache& catalog);
 	[[nodiscard]] item_catalog_cache parse_items_blob(std::span<const std::uint8_t> bytes);
@@ -1564,6 +1648,24 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<cache_update> deserialize(const message& received);
 	};
 
+	// Server -> a connected client: one sweep's changed resources together (HB-0477). A u16 count, then each entry
+	// byte-identical to a cache_update body. One resource still goes as cache_update; a sweep larger than one
+	// payload goes as several batches.
+	struct cache_update_batch
+	{
+		static constexpr message_id id = message_id::cache_update_batch;
+		// a body's fixed part: resource u16 + server_hash u64 + blob length u32
+		static constexpr std::size_t entry_fixed_size = sizeof(std::uint16_t) + sizeof(std::uint64_t) +
+		                                                sizeof(std::uint32_t);
+		// the payload's fixed part: message id u16 + count u16
+		static constexpr std::size_t header_size = sizeof(std::uint16_t) + sizeof(std::uint16_t);
+
+		std::vector<cache_update> updates;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<cache_update_batch> deserialize(const message& received);
+	};
+
 	// What KIND of entity an entity_appeared describes: player => `look`, creature => `display_id`
 	enum class entity_kind : std::uint8_t
 	{
@@ -1651,9 +1753,27 @@ namespace hb::shared::net
 		// summon), then its remaining lifetime in ms - non-zero only in the summoner's own copy.
 		std::string summoner_name;
 		std::uint32_t summon_remaining_ms = 0;
+		// APPENDED after summon_remaining_ms (HB-0465): the persistent game::item_set_bonus a player's complete worn
+		// set shows (dark_knight_shadow); 0 = none, and always 0 for a creature. Never a per-attack visual.
+		std::uint8_t worn_set_visual = 0;
+		// APPENDED after worn_set_visual (HB-0479): 1 = a player in GM mode (draws the gm_tag); 0 for a creature.
+		std::uint8_t gm_mode = 0;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_appeared> deserialize(const message& received);
+	};
+
+	// Server -> every client that knows the player, and the player: GM mode turned on or off (HB-0479). 5 bytes:
+	// u32 object_id, u8 gm_mode (0/1).
+	struct entity_gm_mode_changed
+	{
+		static constexpr message_id id = message_id::entity_gm_mode_changed;
+
+		std::uint32_t object_id = 0;
+		std::uint8_t gm_mode = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<entity_gm_mode_changed> deserialize(const message& received);
 	};
 
 	// Server -> every client that knows the creature: one subtitle slot changed (HB-0395). 11 bytes: u32 object_id,
@@ -1699,6 +1819,7 @@ namespace hb::shared::net
 
 		std::uint32_t object_id = 0;
 		std::vector<worn_item> worn;
+		std::uint8_t worn_set_visual = 0; // APPENDED (HB-0465): as entity_appeared::worn_set_visual
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<entity_equipment_updated> deserialize(const message& received);
@@ -1914,6 +2035,7 @@ namespace hb::shared::net
 		std::int32_t damage = 0;
 		std::uint8_t delivery = static_cast<std::uint8_t>(attack_delivery::melee); // attack_delivery
 		bool no_ammo = false; // u8 on the wire: the shot found no matching ammunition in the bag
+		std::uint8_t set_bonus = 0; // APPENDED (HB-0465): game::item_set_bonus the attacker's worn set plays
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<attack_event> deserialize(const message& received);
@@ -2082,6 +2204,7 @@ namespace hb::shared::net
 		                     // item EQUIPPED (spells.required_item_id); a spell refusal acts like status_forbids
 		hands_not_free = 26, // a requires_wand spell needs free hands or a wand in the weapon hand (HB-0388); a shield
 		                     // or a two-handed weapon blocks. Acts like status_forbids on the arm state
+		item_wrong_faction = 27, // equip, shop buy or pickup refused: the item serves another faction (HB-0463)
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2104,6 +2227,7 @@ namespace hb::shared::net
 		std::uint32_t item_id = 0; // hb_world items(id) - the definition the client resolves from the items cache
 		std::uint32_t quantity = 1; // stack size (u32 so gold reaches millions - the comma display expects it)
 		std::uint8_t location = 0; // item_location enum: 0 inventory, 1 equipped, 2 storage
+		std::uint8_t worn_slot = 0; // equip_position the piece occupies while equipped (10/11 for a ring); 0 = not worn
 		std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
 		std::int16_t pos_y = 0;
 		std::uint8_t pos_z = 1;    // draw layer (stacking order on the panel)
@@ -2147,6 +2271,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::equip_request;
 
 		std::uint64_t guid = 0; // hb_player player_items.guid of the item to equip
+		std::uint8_t target_slot = 0; // 0 = the server chooses; a ring may name right_finger (10) or left_finger (11)
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<equip_request> deserialize(const message& received);
@@ -2437,6 +2562,7 @@ namespace hb::shared::net
 		std::uint16_t aim_x = 0;
 		std::uint16_t aim_y = 0;
 		std::vector<spell_beat> beats; // u16 count, then each beat (<= max_spell_beats)
+		std::uint8_t set_bonus = 0;    // APPENDED (HB-0465): game::item_set_bonus the caster's worn set plays
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<spell_cast_resolved> deserialize(const message& received);

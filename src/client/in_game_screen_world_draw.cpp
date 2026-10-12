@@ -1,6 +1,8 @@
 #include "in_game_screen.h"
 
+#include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "angles.h"
+#include "content_cache.h" // item_sets - the worn-set visual
 #include "entity_renderer.h"
 #include "fireflies.h"
 #include "graphics_settings.h"
@@ -636,6 +638,20 @@ namespace hb::client
 						                              m_camera.to_screen_y(g.world_y), alpha);
 					}
 				}
+				// The Dark Knights set's smoke (a living, fully visible player only - never reveals an invisible one):
+				// the left-behind silhouettes go under the body, the standing shimmer over it below.
+				const bool set_shadowed =
+					!item.is_creature && item.draw_band == live_draw_band && item.fade_elapsed < 0.0 &&
+					item.status_body_alpha == opaque_body_alpha &&
+					set_visual_of(*item.entity) == static_cast<std::uint8_t>(game::item_set_bonus::dark_knight_shadow);
+				const double set_shadow_now = m_ambient_life_seconds + extra_seconds;
+				if (set_shadowed)
+				{
+					m_set_shadow_trail.observe(item.entity->id(), item.entity->look(), item.entity->action(),
+					                           item.entity->animation_frame(), worn_of(item), center.x, center.y,
+					                           set_shadow_now);
+					m_set_shadow_trail.draw_trail(item.entity->id(), compositor, m_camera, set_shadow_now);
+				}
 				// A retired corpse fades out with its gear, through the same passes as the living body.
 				const std::uint8_t corpse_alpha = corpse_alpha_of(item.fade_elapsed);
 				// Status translucency multiplies with the corpse fade (spells.md 4.50 item 20), so the two compose.
@@ -751,6 +767,12 @@ namespace hb::client
 				{
 					draw_body_at(screen_x);
 				}
+				if (set_shadowed)
+				{
+					m_set_shadow_trail.draw_shimmer(item.entity->id(), compositor, item.entity->look(),
+					                                item.entity->action(), item.entity->animation_frame(), worn_of(item),
+					                                screen_x, screen_y, set_shadow_now);
+				}
 				if (rect drawn{}; measure_bubble && target.end_draw_bounds(drawn))
 				{
 					m_bubble_measured = bubble_extent{static_cast<double>(drawn.x - screen_x),
@@ -787,6 +809,97 @@ namespace hb::client
 		return m_worn_pool[static_cast<std::size_t>(item.worn_index)];
 	}
 
+	std::uint8_t in_game_screen::self_set_visual() const
+	{
+		for (const hb::shared::net::item_set_cache_row& set : m_context.content.item_sets())
+		{
+			const auto kind = static_cast<game::item_set_bonus>(set.bonus_kind);
+			if (kind == game::item_set_bonus::none || game::is_per_attack_set_bonus(kind))
+			{
+				continue;
+			}
+			const auto worn = std::count_if(m_context.worn_item_ids.begin(), m_context.worn_item_ids.end(),
+			                                [&set](int id)
+			                                {
+				                                return std::find(set.item_ids.begin(), set.item_ids.end(),
+				                                                 static_cast<std::uint16_t>(id)) != set.item_ids.end();
+			                                });
+			if (worn >= static_cast<std::ptrdiff_t>(set.pieces_required))
+			{
+				return set.bonus_kind;
+			}
+		}
+		return static_cast<std::uint8_t>(game::item_set_bonus::none);
+	}
+
+	std::uint8_t in_game_screen::set_visual_of(const game::entity& subject) const
+	{
+		if (&subject == &m_player)
+		{
+			return self_set_visual();
+		}
+		const auto found = m_remote_entities.find(subject.id());
+		return found != m_remote_entities.end() ? found->second.worn_set_visual
+		                                        : static_cast<std::uint8_t>(game::item_set_bonus::none);
+	}
+
+	bool in_game_screen::gm_mode_of(const game::entity& subject) const
+	{
+		if (&subject == &m_player)
+		{
+			return m_self_gm_mode;
+		}
+		const auto found = m_remote_entities.find(subject.id());
+		return found != m_remote_entities.end() && found->second.gm_mode;
+	}
+
+	void in_game_screen::draw_gm_tags(renderer& target, double extra_seconds)
+	{
+		m_gm_tag.load(target, m_context.archives, m_context.resampler);
+		if (!m_gm_tag.loaded())
+		{
+			return;
+		}
+		for (const draw_item& item : m_draw_items)
+		{
+			// a living GM-mode player, fully visible: the tag never reveals an invisible one
+			if (item.shadow_only || item.entity == nullptr || item.is_creature || item.draw_band != live_draw_band ||
+			    item.fade_elapsed >= 0.0 || item.status_body_alpha != opaque_body_alpha || !gm_mode_of(*item.entity))
+			{
+				continue;
+			}
+			const world_point center = entity_render_center(*item.entity, extra_seconds, tile_pixels);
+			const int screen_x = m_camera.to_screen_x(center.x);
+			const int screen_y = m_camera.to_screen_y(center.y);
+			// one box per body, measured once when its masks load: the tag moves with the entity, not the frame
+			const entity_hitmask::silhouette_box box = m_hitmask.body_bounds(*item.entity, true);
+			const int middle_x = box.valid ? screen_x + (box.left + box.right) / 2 : screen_x;
+			const int middle_y = box.valid ? screen_y + (box.top + box.bottom) / 2
+			                               : screen_y - gm_tag_art::nominal_body_height / 2;
+			m_gm_tag.draw_world(target, middle_x, middle_y, entity_opaque_alpha);
+		}
+	}
+
+	void in_game_screen::on_gm_mode_changed(const hb::shared::net::entity_gm_mode_changed& changed)
+	{
+		const bool on = changed.gm_mode != 0;
+		if (changed.object_id == m_player.id())
+		{
+			m_self_gm_mode = on;
+			m_chat.set_viewer_gm(on); // HB-0479: GM world chat opens whatever the side
+		}
+		else if (const auto found = m_remote_entities.find(changed.object_id); found != m_remote_entities.end())
+		{
+			found->second.gm_mode = on;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_entity, "gm_mode", [&](journal_fields& fields)
+		{
+			fields.add("object_id", changed.object_id).add("gm_mode", on);
+		});
+#endif
+	}
+
 	std::vector<equipped_visual> in_game_screen::build_worn(std::span<const panel_item> equipped) const
 	{
 		std::vector<equipped_visual> worn;
@@ -796,7 +909,8 @@ namespace hb::client
 			const item_catalog::item_display* display = item_catalog::get(eq.display_id);
 			if (display != nullptr && !display->model.empty())
 			{
-				worn.push_back(equipped_visual{display->model, eq.equip_position});
+				worn.push_back(equipped_visual{display->model, eq.worn_slot, eq.display_id,
+				                               item_art::color_of_piece(m_context.content, eq.item_id, eq.color_id)});
 			}
 		}
 		return worn;

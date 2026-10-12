@@ -8,6 +8,7 @@
 #include <colr/colr_truetype.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -430,6 +431,19 @@ namespace hb::client
 			                                     m_ttf_label, bake_height));
 		}
 
+		// the solid block for rules, in the first rows the bake left unused (bake_result)
+		rect solid_source{};
+		if (bake_result + solid_block_side <= atlas_h)
+		{
+			for (int row = bake_result; row < bake_result + solid_block_side; ++row)
+			{
+				std::fill_n(alpha.begin() + static_cast<std::ptrdiff_t>(row) * atlas_w, solid_block_side, channel_max);
+			}
+			solid_source = rect{solid_block_side / 2, bake_result + solid_block_side / 2, 1, 1};
+		}
+		int x_left = 0, x_bottom = 0, x_right = 0, x_top = 0;
+		const bool has_x = stbtt_GetCodepointBox(&info, 'x', &x_left, &x_bottom, &x_right, &x_top) != 0;
+
 		const std::vector<std::uint8_t> rgba = white_rgba_from_alpha(alpha);
 		std::unique_ptr<texture> new_atlas =
 			target.create_texture(rgba.data(), atlas_w, atlas_h, atlas_sampled_linear, ui_smoothing::allowed);
@@ -437,6 +451,13 @@ namespace hb::client
 		// all fallible work done; commit atomically so a failed re-bake leaves the working atlas intact
 		m_atlas = std::move(new_atlas);
 		m_atlas_bytes = rgba.size();
+		m_solid_source = solid_source;
+		for (std::unique_ptr<glyph_set>& style : m_styles)
+		{
+			style.reset(); // baked at the old density: the next styled draw re-bakes it
+		}
+		m_style_slants = {};
+		m_x_height = has_x ? static_cast<float>(x_top) * font_scale / device_scale : 0.0f;
 		for (int i = 0; i < glyph_count; ++i)
 		{
 			const stbtt_bakedchar& source = baked[static_cast<std::size_t>(i)];
@@ -469,8 +490,9 @@ namespace hb::client
 	}
 
 	void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
-	                          const color& text_color, bool additive)
+	                          const color& text_color, bool additive, const glyph_set* style)
 	{
+		const texture& atlas = style != nullptr ? *style->atlas : *m_atlas;
 		// Snap in the FINAL presented space (dialog push-scale included) and back-compute the logical dest, so
 		// every glyph lands on a window pixel off one baseline. Inside a UI-scale scope the size also snaps.
 		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f; // dialog scale (1 = none)
@@ -495,6 +517,10 @@ namespace hb::client
 		for (const char character : text)
 		{
 			const glyph* current = find_glyph(character);
+			if (current != nullptr && style != nullptr)
+			{
+				current = &style->glyphs[static_cast<std::size_t>(character - first_glyph)];
+			}
 			if (current == nullptr)
 			{
 				continue;
@@ -515,12 +541,12 @@ namespace hb::client
 				const float dest_h = glyph_window_h / to_window;
 				if (additive)
 				{
-					target.draw_tinted_scaled_additive(*m_atlas, current->source, dest_x, dest_y, dest_w, dest_h,
+					target.draw_tinted_scaled_additive(atlas, current->source, dest_x, dest_y, dest_w, dest_h,
 					                                   text_color);
 				}
 				else
 				{
-					target.draw_tinted_scaled(*m_atlas, current->source, dest_x, dest_y, dest_w, dest_h,
+					target.draw_tinted_scaled(atlas, current->source, dest_x, dest_y, dest_w, dest_h,
 					                          text_color);
 				}
 			}
@@ -589,29 +615,264 @@ namespace hb::client
 		draw_glyph_run(target, text, x, y, scale, text_color, false);
 	}
 
-	void font::draw_text_scaled_emboldened(renderer& target, std::string_view text, float x, float y,
-	                                       float scale, const color& text_color, const color& shadow_color)
+	void font::draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
+	                              const color& shadow_color, const glyph_set* style)
 	{
-		// one OUTPUT pixel, expressed in the logical units the glyph walk takes
-		const float output_scale = target.logical_scale();
-		float embolden = embolden_output_pixels;
-		if (output_scale > 0.0f)
-		{
-			embolden = embolden_output_pixels / output_scale;
-		}
-		draw_shadow_passes(target, text, x, y, scale, shadow_color);
-		draw_shadow_passes(target, text, x + embolden, y, scale, shadow_color);
-		draw_glyph_run(target, text, x, y, scale, text_color, false);
-		draw_glyph_run(target, text, x + embolden, y, scale, text_color, false);
+		draw_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, false, style);
+		draw_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color,
+		               false, style);
+		draw_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, false, style);
 	}
 
-	void font::draw_shadow_passes(renderer& target, std::string_view text, float x, float y, float scale,
-	                              const color& shadow_color)
+	void font::draw_text_styled(renderer& target, std::string_view text, float x, float y, float scale,
+	                            const color& text_color, const color& shadow_color, synthetic_style style)
 	{
-		draw_glyph_run(target, text, x, y + shadow_offset_pixels, scale, shadow_color, false);
-		draw_glyph_run(target, text, x + shadow_offset_pixels, y + shadow_offset_pixels, scale, shadow_color,
-		               false);
-		draw_glyph_run(target, text, x + shadow_offset_pixels, y, scale, shadow_color, false);
+		const glyph_set* set = style_set(target, style);
+		draw_shadow_passes(target, text, x, y, scale, shadow_color, set);
+		draw_glyph_run(target, text, x, y, scale, text_color, false, set);
+	}
+
+	const font::glyph_set* font::style_set(renderer& target, synthetic_style style)
+	{
+		if ((!style.embolden && style.slant == 0.0f) || m_atlas == nullptr || m_ttf_data.empty() ||
+		    !m_sparse_codepoints.empty())
+		{
+			return nullptr;
+		}
+		const std::size_t slot = (style.embolden ? 1u : 0u) + (style.slant != 0.0f ? 2u : 0u) - 1u;
+		if (!m_style_slants[slot].has_value() || *m_style_slants[slot] != style.slant)
+		{
+			const auto started = std::chrono::steady_clock::now();
+			try
+			{
+				m_styles[slot] = bake_style(target, style.embolden, style.slant);
+			}
+			catch (const std::exception& error)
+			{
+				hb::log::error("font: {} style bake failed: {} - drawing it regular", m_ttf_label, error.what());
+				m_styles[slot].reset();
+			}
+			m_style_slants[slot] = style.slant;
+			const double elapsed_ms =
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+			if (elapsed_ms > costly_style_bake_ms)
+			{
+				hb::log::info("font: {} {}px {}{} style bake took {:.1f} ms", m_ttf_label, m_pixel_height,
+				              style.embolden ? "bold" : "", style.slant != 0.0f ? "italic" : "", elapsed_ms);
+			}
+		}
+		return m_styles[slot].get();
+	}
+
+	std::unique_ptr<font::glyph_set> font::bake_style(renderer& target, bool bold, float slant) const
+	{
+		stbtt_fontinfo info{};
+		if (stbtt_InitFont(&info, m_ttf_data.data(), stbtt_GetFontOffsetForIndex(m_ttf_data.data(), ttf_face_index)) ==
+		    0)
+		{
+			throw std::runtime_error("not a valid TrueType font");
+		}
+		const float device_scale = m_atlas_scale;
+		const float outline_scale = stbtt_ScaleForPixelHeight(&info, m_pixel_height * device_scale);
+		int ascent = 0, descent = 0, line_gap = 0;
+		stbtt_GetFontVMetrics(&info, &ascent, &descent, &line_gap);
+		const float pivot = static_cast<float>(ascent) * slant_pivot_share;
+		const int widen = bold ? stroke_atlas() : 0;
+
+		// every glyph rasterized from its sheared outline, then widened by `widen` px for bold
+		struct cell
+		{
+			std::vector<std::uint8_t> alpha;
+			int width = 0;
+			int height = 0;
+			int left = 0; // atlas px off the pen
+			int top = 0;  // atlas px off the baseline, y down
+			float advance = 0.0f;
+		};
+		std::vector<cell> cells(glyph_count);
+		for (int index = 0; index < glyph_count; ++index)
+		{
+			cell& made = cells[static_cast<std::size_t>(index)];
+			int advance = 0;
+			int bearing = 0;
+			stbtt_GetCodepointHMetrics(&info, first_glyph + index, &advance, &bearing);
+			made.advance = static_cast<float>(advance) * outline_scale + static_cast<float>(widen);
+			stbtt_vertex* vertices = nullptr;
+			const int count = stbtt_GetCodepointShape(&info, first_glyph + index, &vertices);
+			if (count <= 0 || vertices == nullptr)
+			{
+				continue;
+			}
+			float min_x = 0.0f;
+			float max_x = 0.0f;
+			float min_y = 0.0f;
+			float max_y = 0.0f;
+			bool first = true;
+			const auto cover = [&](float point_x, float point_y)
+			{
+				min_x = first ? point_x : std::min(min_x, point_x);
+				max_x = first ? point_x : std::max(max_x, point_x);
+				min_y = first ? point_y : std::min(min_y, point_y);
+				max_y = first ? point_y : std::max(max_y, point_y);
+				first = false;
+			};
+			for (int at = 0; at < count; ++at)
+			{
+				stbtt_vertex& point = vertices[at];
+				point.x += (point.y - pivot) * slant;
+				point.cx += (point.cy - pivot) * slant;
+				point.cx1 += (point.cy1 - pivot) * slant;
+				cover(point.x, point.y);
+				if (point.type == STBTT_vcurve || point.type == STBTT_vcubic)
+				{
+					cover(point.cx, point.cy);
+				}
+				if (point.type == STBTT_vcubic)
+				{
+					cover(point.cx1, point.cy1);
+				}
+			}
+			made.left = static_cast<int>(std::floor(min_x * outline_scale));
+			made.top = static_cast<int>(std::floor(-max_y * outline_scale));
+			const int outline_width = static_cast<int>(std::ceil(max_x * outline_scale)) - made.left;
+			made.height = static_cast<int>(std::ceil(-min_y * outline_scale)) - made.top;
+			if (outline_width > 0 && made.height > 0)
+			{
+				std::vector<std::uint8_t> outline(static_cast<std::size_t>(outline_width) * made.height);
+				stbtt__bitmap bitmap{outline_width, made.height, outline_width, outline.data()};
+				stbtt_Rasterize(&bitmap, outline_flatness_pixels, vertices, count, outline_scale, outline_scale, 0.0f,
+				                0.0f, made.left, made.top, 1, info.userdata);
+				made.width = outline_width + widen;
+				made.alpha.assign(static_cast<std::size_t>(made.width) * made.height, 0);
+				for (int row = 0; row < made.height; ++row)
+				{
+					for (int column = 0; column < outline_width; ++column)
+					{
+						const std::uint8_t coverage = outline[static_cast<std::size_t>(row) * outline_width + column];
+						for (int shift = 0; shift <= widen; ++shift)
+						{
+							std::uint8_t& texel = made.alpha[static_cast<std::size_t>(row) * made.width + column + shift];
+							texel = std::max(texel, coverage);
+						}
+					}
+				}
+			}
+			stbtt_FreeShape(&info, vertices);
+		}
+
+		// shelf-packed at the regular atlas's width, the solid rule block first; the height is what it takes
+		const int atlas_width = base_atlas_width *
+		    std::max(1, static_cast<int>(std::ceil(m_pixel_height * device_scale / base_atlas_pixel_height)));
+		std::vector<std::pair<int, int>> placed(cells.size());
+		int pen_x = solid_block_side + style_glyph_gutter;
+		int shelf_y = 0;
+		int shelf_height = solid_block_side;
+		for (std::size_t index = 0; index < cells.size(); ++index)
+		{
+			if (cells[index].width <= 0)
+			{
+				continue;
+			}
+			if (pen_x + cells[index].width > atlas_width)
+			{
+				pen_x = 0;
+				shelf_y += shelf_height + style_glyph_gutter;
+				shelf_height = 0;
+			}
+			placed[index] = {pen_x, shelf_y};
+			pen_x += cells[index].width + style_glyph_gutter;
+			shelf_height = std::max(shelf_height, cells[index].height);
+		}
+		const int atlas_height = shelf_y + shelf_height;
+		std::vector<std::uint8_t> alpha(static_cast<std::size_t>(atlas_width) * atlas_height, 0);
+		for (int row = 0; row < solid_block_side; ++row)
+		{
+			std::fill_n(alpha.begin() + static_cast<std::ptrdiff_t>(row) * atlas_width, solid_block_side, channel_max);
+		}
+		auto made = std::make_unique<glyph_set>();
+		made->solid_source = rect{solid_block_side / 2, solid_block_side / 2, 1, 1};
+		for (std::size_t index = 0; index < cells.size(); ++index)
+		{
+			const cell& source = cells[index];
+			glyph& destination = made->glyphs[index];
+			destination.advance = source.advance / device_scale;
+			if (source.width <= 0)
+			{
+				continue;
+			}
+			const auto [column, row] = placed[index];
+			for (int line = 0; line < source.height; ++line)
+			{
+				std::copy_n(source.alpha.begin() + static_cast<std::ptrdiff_t>(line) * source.width, source.width,
+				            alpha.begin() + static_cast<std::ptrdiff_t>(row + line) * atlas_width + column);
+			}
+			destination.source = rect{column, row, source.width, source.height};
+			destination.x_offset = static_cast<float>(source.left) / device_scale;
+			destination.y_offset = static_cast<float>(source.top) / device_scale;
+		}
+		const std::vector<std::uint8_t> rgba = white_rgba_from_alpha(alpha);
+		made->atlas = target.create_texture(rgba.data(), atlas_width, atlas_height, atlas_sampled_linear,
+		                                    ui_smoothing::allowed);
+		return made;
+	}
+
+	float font::stroke_window(float font_to_window) const
+	{
+		return std::max(min_stroke_pixels, std::round(m_pixel_height * font_to_window * stroke_height_share));
+	}
+
+	int font::stroke_atlas() const
+	{
+		return static_cast<int>(
+			std::max(min_stroke_pixels, std::round(m_pixel_height * m_atlas_scale * stroke_height_share)));
+	}
+
+	void font::draw_rule(renderer& target, rule_kind kind, float x, float y, float width, float scale,
+	                     const color& rule_color, float slant)
+	{
+		if (m_atlas == nullptr || m_solid_source.width <= 0 || width <= 0.0f)
+		{
+			return;
+		}
+		// the glyph walk's own window snapping (draw_glyph_run), so a rule lands on the glyphs' pixels
+		const float ui = target.active_ui_scale() > 0.0f ? target.active_ui_scale() : 1.0f;
+		const float present = target.logical_scale();
+		const float pivot_x = target.active_ui_pivot_x();
+		const float pivot_y = target.active_ui_pivot_y();
+		const float to_window = present * ui;
+		const float font_to_window = run_font_to_window(target, scale);
+		const auto to_logical = [&](float window_position, float pivot)
+		{
+			return pivot + (window_position / present - pivot) / ui;
+		};
+		const float origin_window_x = (pivot_x + (x - pivot_x) * ui) * present;
+		const float origin_window_y = (pivot_y + (y - pivot_y) * ui) * present;
+		const float baseline_window = std::round(origin_window_y + m_ascent * font_to_window);
+		const float thickness = stroke_window(font_to_window);
+		const float top_window = kind == rule_kind::underline
+		    ? baseline_window + thickness
+		    : std::round(baseline_window - m_x_height * font_to_window / 2.0f - thickness / 2.0f);
+		// sheared like the glyphs: the whole rule shifts by the slant at its height above the shear pivot
+		const float pivot_window = baseline_window - m_ascent * font_to_window * slant_pivot_share;
+		const float lean_window = std::round(slant * (pivot_window - (top_window + thickness / 2.0f)));
+		const float left_window = std::round(origin_window_x) + lean_window;
+		const float right_window = std::round(origin_window_x + width * to_window) + lean_window;
+		target.draw_tinted_scaled(*m_atlas, m_solid_source, to_logical(left_window, pivot_x),
+		                          to_logical(top_window, pivot_y), (right_window - left_window) / to_window,
+		                          thickness / to_window, rule_color);
+	}
+
+	int font::measure_text_styled(std::string_view text, synthetic_style style) const
+	{
+		if (!style.embolden)
+		{
+			return measure_text(text);
+		}
+		// a bold glyph advances one baked stroke further (bake_style)
+		const float widen = static_cast<float>(stroke_atlas()) / m_atlas_scale;
+		const auto drawn = static_cast<float>(
+			std::count_if(text.begin(), text.end(), [this](char character) { return find_glyph(character) != nullptr; }));
+		return static_cast<int>(std::ceil(run_advance(text) + widen * drawn));
 	}
 
 	std::vector<std::string> font::wrap_text(std::string_view text, int max_width) const

@@ -55,6 +55,7 @@ namespace hb::client
 	inline constexpr int initial_mouse_x = 320;
 	inline constexpr int initial_mouse_y = 240;
 	inline constexpr int unknown_wearer_sex = -1; // menus and character select: no local character yet
+	inline constexpr int unknown_wearer_faction = -1; // the same: no faction to judge an item against
 	inline constexpr int pointer_cursor_frame = 0; // ui_widgets::cursor's default pointer
 
 	// One phase of the loading screen's bulk asset load: a lang.json label shown over the progress bar
@@ -152,6 +153,10 @@ namespace hb::client
 		int mouse_y = initial_mouse_y;
 		// the local player's sex (0 male, 1 female); the item tooltip reds a garment it cannot wear
 		int wearer_sex = unknown_wearer_sex;
+		// the local player's game::faction; the item tooltip reds a faction-locked item of the other side
+		int wearer_faction = unknown_wearer_faction;
+		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)
+		std::vector<int> worn_item_ids;
 		bool shift_down = false;
 		bool ctrl_down = false;
 		bool alt_down = false; // held Alt: the critical-attack modifier (Alt + click a target)

@@ -39,6 +39,8 @@ namespace hb::client
 		static constexpr int message_top_pad = 8;
 		static constexpr int revive_btn_w = 74;  // kit_btn_l
 		static constexpr int revive_btn_h = 17;
+
+		rich_text::paragraph m_body; // the death message, laid out once
 		static constexpr int btn_bottom_pad = 8;
 
 		std::function<void()> m_on_revive;

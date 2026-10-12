@@ -1,0 +1,18 @@
+{
+  "id": "HB-0463",
+  "summary": "Items: faction restriction (obtain and equip)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T03:41:47Z",
+  "updated": "2026-10-12T18:57:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-11: faction-locked items (Aresden/Elvine capes and Hero sets): only that faction can obtain or equip them. Needs a new items column (faction restriction), server equip/obtain enforcement, client display. Hero sets are single-faction by this rule.\n"
+}

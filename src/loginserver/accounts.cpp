@@ -201,20 +201,23 @@ namespace hb::server::login
 
 			// Dressed-doll gear: player_items (equipped) gives item ids, world items resolves each to a display_id.
 			const hb::shared::db::row_set equipped = m_player_db.select_rows(
-				"player_items", {"item_id"},
+				"player_items", {"item_id", "worn_slot"},
 				{{"character_id", char_id},
 				 {"location", static_cast<std::int64_t>(hb::shared::game::item_location::equipped)}},
 				static_cast<int>(hb::shared::net::max_worn_items));
 			for (const hb::shared::db::row_set::row_view eq : equipped)
 			{
 				const std::int64_t item_id = eq.int64(equipped.column("item_id"));
+				const std::int64_t worn_slot = eq.int64(equipped.column("worn_slot")); // a ring's finger; 0 = derive
 				const hb::shared::db::row_set defs =
-					m_world_db.select_rows("items", {"display_id", "equip_position"}, {{"id", item_id}}, 1);
+					m_world_db.select_rows("items", {"display_id", "color_id", "equip_position"}, {{"id", item_id}}, 1);
 				for (const hb::shared::db::row_set::row_view def : defs)
 				{
 					hb::shared::net::worn_item piece;
 					piece.display_id = static_cast<std::uint16_t>(def.int64(defs.column("display_id")));
-					piece.equip_position = static_cast<std::uint8_t>(def.int64(defs.column("equip_position")));
+					piece.color_id = static_cast<std::uint16_t>(def.int64(defs.column("color_id")));
+					piece.equip_position = static_cast<std::uint8_t>(
+						worn_slot != 0 ? worn_slot : def.int64(defs.column("equip_position")));
 					entry.worn.push_back(piece);
 				}
 			}

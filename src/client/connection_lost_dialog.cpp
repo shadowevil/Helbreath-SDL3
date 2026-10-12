@@ -28,9 +28,10 @@ namespace hb::client
 		m_button_w = frame.logical_width();
 		m_button_h = frame.logical_height();
 		font& body = ctx.dialog_font_regular;
-		m_lines = body.wrap_text(lang::get("world.connection_lost"), content_width);
-		const int line_step = body.get_line_height() + line_gap;
-		m_block_height = m_lines.empty() ? 0 : static_cast<int>(m_lines.size()) * line_step - line_gap;
+		const rich_text::block& laid =
+			m_body.layout(lang::get("world.connection_lost"), {}, rich_text::all_syntax,
+			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_gap}, content_width);
+		m_block_height = laid.rows.empty() ? 0 : laid.height - line_gap;
 		set_content_size(content_width, page_content_height(0), ctx);
 	}
 
@@ -53,13 +54,9 @@ namespace hb::client
 	void connection_lost_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		const int line_step = body.get_line_height() + line_gap;
-		int y = area.y + (message_band_height - m_block_height) / 2;
-		for (const std::string& line : m_lines)
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += line_step;
-		}
+		rich_text::draw_centred(target, m_body, lang::get("world.connection_lost"), {}, rich_text::all_syntax, body,
+		                        line_gap, area.x, area.width, area.y + (message_band_height - m_block_height) / 2,
+		                        ui_colors::panel_body);
 		// OK is the action the notice asks for (bold)
 		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), m_ok_rect,
 		                lang::get("world.connection_lost_ok"), ui_widgets::kit_btn_l_normal, m_ok_hover, false,

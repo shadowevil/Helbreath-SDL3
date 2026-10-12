@@ -201,7 +201,8 @@ namespace hb::client
 			}
 			// A client-local notice: the toggle is the client's own.
 			show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
-			                                             : "world.local_notice.safe_attack_off");
+			                                             : "world.local_notice.safe_attack_off",
+			                  status_kind::info);
 			hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::state_player, "safe_attack_changed",

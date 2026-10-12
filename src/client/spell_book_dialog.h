@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -194,7 +195,9 @@ namespace hb::client
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
-		static constexpr int requirement_gap = 6; // study mode: air between a row's INT and SPI figures
+		static constexpr int unwrapped_width = 1 << 20; // a one-line run of text that never wraps
+		static constexpr std::string_view unmet_open = "[unmet]"; // an unmet requirement figure, as markup
+		static constexpr std::string_view unmet_close = "[/]";
 
 		// study mode: the auto-advance row above the strip; pad_x matches the strip's own so the two bands
 		// read as one footer.
@@ -321,6 +324,8 @@ namespace hb::client
 		std::array<rect, dev_button_count> m_dev_button_rects{};
 		int m_dev_hover_button = -1;
 		std::optional<effect_player::blend_mode> m_blend; // nullopt = use the effect's JSON default_blend
+		// each study row's requirement figures, laid out once per spell (render_study_tail runs every frame)
+		mutable std::unordered_map<std::uint16_t, rich_text::paragraph> m_requirement_text;
 	};
 
 } // namespace hb::client

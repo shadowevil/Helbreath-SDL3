@@ -12,7 +12,7 @@ namespace hb::shared::game
 
 	// the Gold currency item's hb_world items(id): the wallet every shop transaction debits/credits. The
 	// client also resolves the coin icon for price readouts from this id through the items cache.
-	inline constexpr int gold_item_id = 12;
+	inline constexpr int gold_item_id = 1;
 
 	// the buy-back pool holds at most this many previously-sold items per character; a sale past the cap
 	// still goes through but is NOT tracked for buy-back.

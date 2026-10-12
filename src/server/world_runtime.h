@@ -12,6 +12,8 @@
 #include "tile_index.h"
 #include "world_config.h"
 
+#include "chat_commands/chat_command_manager.h"
+
 #include "scripts/hooks.h"
 #include "scripts/script_host.h"
 #include "scripts/script_settings.h"
@@ -41,6 +43,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -131,6 +134,15 @@ namespace hb::server
 
 		// The fingerprint each catalog was loaded at (app.cpp hashes before it loads). A group left unset is
 		// reloaded by the first cache check (HB-0253).
+		// The assets root (the config's assets_dir): request_content_reload reads new data migrations under it.
+		void set_assets_dir(const std::filesystem::path& assets_dir)
+		{
+			m_assets_dir = assets_dir;
+		}
+		// HB-0477: applies any new hb_world / hb_gamedata data migrations on the cache reader, then runs a cache sweep
+		// (trigger "manual"). issuer names who asked in the log. No command calls it yet.
+		void request_content_reload(std::string_view issuer);
+
 		void set_content_fingerprints(const content_fingerprints& loaded_at)
 		{
 			m_content_fingerprints = loaded_at;
@@ -154,6 +166,12 @@ namespace hb::server
 		// claim. now is the current monotonic loop time in seconds.
 		[[nodiscard]] hb::shared::net::preload_response handle_preload(
 			const hb::shared::net::preload_request& request, double now, stored_character loaded);
+
+		// HB-0479, for the /gm command: an entered character's GM mode, nullopt when it is not in the world.
+		[[nodiscard]] std::optional<bool> gm_mode_of(std::int64_t character_id) const;
+		// Sets it and tells the character and everyone who sees it (entity_gm_mode_changed); false when the
+		// character is not in the world.
+		bool set_gm_mode(std::int64_t character_id, bool on);
 
 	private:
 		// --- tick / loop timing tunables ---
@@ -205,6 +223,7 @@ namespace hb::server
 		static constexpr std::string_view save_trigger_shutdown = "shutdown";
 		// What a cache sweep log line names as its cause.
 		static constexpr std::string_view cache_sweep_trigger_periodic = "periodic";
+		static constexpr std::string_view cache_sweep_trigger_manual = "manual"; // request_content_reload (HB-0477)
 
 		// --- movement anti-speedhack budget ---
 		static constexpr double min_move_interval_seconds = 0.18; // sustained-rate floor between two accepted steps
@@ -622,6 +641,14 @@ namespace hb::server
 			// and the first line fills the bucket.
 			double chat_tokens = 0.0;
 			double chat_tokens_seconds = 0.0;
+			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
+			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
+			// applies at the next world enter. Read only through effective_role.
+			std::uint16_t role_level = 0;
+			bool gm_available = false;
+			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
+			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
+			bool gm_mode = false;
 			// Who attacked this player recently, and until when (aggression_mark); read when a player kills a player.
 			// Expired entries drop as the list is walked, so it holds at most one per current opponent.
 			std::vector<aggression_mark> aggressors;
@@ -805,7 +832,8 @@ namespace hb::server
 			return hooks->fire(hook);
 		}
 		// The pieces a player wears, by guid: what a player hook reaches after the world and map tables. Sized by the
-		// slots up to back (12): the bow (13) only replaces the hand slots it clashes with, so 12 still bounds a body.
+		// slots up to back (12): a bow (13) or a full_body (15) only replaces slots it clashes with, and a ring (14)
+		// is worn in finger 10 or 11, so 12 still bounds a body.
 		static constexpr std::size_t worn_piece_capacity =
 			static_cast<std::size_t>(hb::shared::game::equip_position::back);
 		struct worn_guid_list
@@ -1456,6 +1484,15 @@ namespace hb::server
 		void apply_satiate_item_effect(client_session& session, const effect_definition& effect);
 		// restore_mana / restore_stamina (HB-0450): `pool` is the session's current MP or SP, `maximum` its max.
 		void apply_restore_item_effect(client_session& session, int& pool, int maximum, const effect_definition& effect);
+		// cure_poison (HB-0466): ends the poison status, if any.
+		void apply_cure_poison_item_effect(client_session& session);
+		static constexpr std::string_view cure_poison_status_name = "poison"; // hb_world status_effects.internal_name
+		// The worn slot an equip lands in: the item's own position, or a finger (10/11) for a ring - the requested
+		// one, else the free one. none = the request names a slot the item cannot take.
+		[[nodiscard]] hb::shared::game::equip_position resolve_equip_target(const client_session& session,
+		                                                                    const hb::shared::net::inventory_item& item,
+		                                                                    hb::shared::game::equip_position item_position,
+		                                                                    std::uint8_t requested_slot) const;
 		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
 		// first that is not. The boot refuses to serve on false.
 		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
@@ -2148,8 +2185,14 @@ namespace hb::server
 
 		// The equipped, unbroken ranged weapon (shared/game/ranged_attack.h is_ranged_weapon), or nullptr: melee.
 		[[nodiscard]] const item_definition* equipped_ranged_weapon(const client_session& session) const;
-		// The first bag stack of ammunition a weapon of `weapon_ammo` fires, or nullptr: the shot has no ammo.
-		[[nodiscard]] hb::shared::net::inventory_item* find_ammo_stack(client_session& session, int weapon_ammo);
+		// The bag stack of ammunition a weapon firing `weapon_ammo_sub_type` uses, or nullptr: the shot has no ammo.
+		// Several matching stacks: the LOWEST guid (the oldest stack) is spent first, deterministically (HB-0464).
+		[[nodiscard]] hb::shared::net::inventory_item* find_ammo_stack(client_session& session,
+		                                                              int weapon_ammo_sub_type);
+		// HB-0463: may this player obtain or wear the item? false for an item locked to another faction.
+		[[nodiscard]] static bool item_serves_faction(const client_session& session, const item_definition& def);
+		// The bonus of a complete item set the player wears (HB-0465), none when no set is complete.
+		[[nodiscard]] worn_set_bonuses worn_set_bonus(const client_session& session) const;
 		// Spends one unit of a bag stack: the quantity drops, or the last unit's row goes; queued, then the snapshot.
 		// `stack` is invalid afterwards.
 		void consume_ammo_unit(client_session& session, hb::shared::net::inventory_item& stack);
@@ -2158,7 +2201,7 @@ namespace hb::server
 		[[nodiscard]] static int ranged_raw_damage(int bow_roll, int arrow_roll, double falloff);
 		// A shot's damage at the click: bow roll x falloff + arrow roll, a critical's flat bonus (unscaled by the
 		// falloff, as melee adds it), then Berserk on {arrow, physical}.
-		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition& arrow, int dx, int dy,
+		[[nodiscard]] int roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
 		                                   std::uint8_t attack_type, double output_scale);
 		// What a landing arrow deals: armour (floored at 1, as a swing), then the target's protection on
 		// {arrow, physical} with no floor (Arrow Protection).
@@ -2166,7 +2209,7 @@ namespace hb::server
 		                                     const std::vector<active_status>& target_statuses) const;
 		// Fires one arrow: rolls it, spends one unit of `ammo` (invalid afterwards), wears the bow and schedules the
 		// impact arrow_impact_delay_ms from now.
-		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item& ammo,
+		void loose_arrow(client_session& session, const item_definition& bow, hb::shared::net::inventory_item* ammo,
 		                 std::uint32_t target_id, int dx, int dy, std::uint8_t attack_type, double output_scale,
 		                 double now);
 		// Lands every arrow whose time has come; called on the resolver poll, as casts are.
@@ -2960,6 +3003,8 @@ namespace hb::server
 		// armed or spent, item_required said) and paid less its mana save with it; the hand rule refusing a held
 		// weapon before any cost; the damage bonus on a landed hit; a potion used through its effect slot.
 		[[nodiscard]] static bool self_test_gear_casts(hb::shared::db::database& world, map_service& maps);
+		// HB-0466: rings on either finger, the full-body suit and its reverse, and cure_poison.
+		[[nodiscard]] static bool self_test_item_slot_codes(hb::shared::db::database& world, map_service& maps);
 		// HB-0411 on the world, with a synthetic destination spell: a free tile is landed on EXACTLY (and observers are
 		// told); the caster's own tile, a living body, a wall and an out-of-range aim refuse the click and hold the arm;
 		// a tile taken during the wind-up un-releases the cast; the mana is paid only by the landing cast; a corpse does
@@ -3001,6 +3046,10 @@ namespace hb::server
 		// a non-hostile target, a peace attack as a melee swing (1 tile) or refused (5 tiles), and an arrow wasted on
 		// a target that died in flight. FAILS when hb_world lacks long_bow or arrow.
 		[[nodiscard]] static bool self_test_ranged_shot(hb::shared::db::database& world, map_service& maps);
+		// HB-0463/0464/0465: faction-locked equip, pickup and shop buy refused (and allowed for the faction); ammo
+		// matched by sub-type, the lowest-guid stack first; the seeded hero sets, a full set stamping the
+		// flameburst on an attack_event, three pieces plus the cape not.
+		[[nodiscard]] static bool self_test_item_faction_ammo_sets(hb::shared::db::database& world, map_service& maps);
 		// HB-0378 (user, 2026-10-06): the attack_modes bits on both requests, may_strike's whole table, every gate
 		// cell for a swing on the self-test's world, and the seeded Blizzard sparing its caster with safe mode on and
 		// striking them with it off. FAILS when hb_world lacks blizzard.
@@ -3038,6 +3087,16 @@ namespace hb::server
 		// The link's hb_schema check (P4): sizes, round trips, truncation refused, ids 0x0105 / 0x0106 in the
 		// block, and both directions' verdicts - a mismatch, a malformed hash and an accept with a wrong echo.
 		[[nodiscard]] static bool self_test_interserver_hello();
+		// cache_update_batch (HB-0477): its id, the count + verbatim cache_update bodies, a round trip, a short payload.
+		[[nodiscard]] static bool self_test_cache_update_batch();
+#ifdef DEF_CLAUDE_TESTING
+		// HB-0478: the wire, the shared parser's order, the per-role blob, resolve (a gated command answers byte for
+		// byte as a missing one), the link step and the audit statement.
+		[[nodiscard]] static bool self_test_chat_commands();
+		// HB-0479: the GM wire bytes, the world-enter self notice, /gm on/off/toggle/bad_value with its observer
+		// broadcast, GM world chat to everyone, a non-GM traveler still refused, and the probe's audit detail.
+		[[nodiscard]] static bool self_test_gm_mode(hb::shared::db::database& world, map_service& maps);
+#endif
 		// The whole-second ground windows (2026-09-16): dropped_at floors, both deadlines ceil, an exact second
 		// stays put, an unowned item has no protect deadline, and the load-time clamp.
 		[[nodiscard]] static bool self_test_ground_item_windows();
@@ -3324,6 +3383,9 @@ namespace hb::server
 			persistence_worker reader;
 			std::unique_ptr<world_runtime> sim;
 		};
+		// A copy of the lowest castable requires_wand spell gated on the seeded wand, installed in the rig's catalog;
+		// nullptr when either is missing. For the gate tests while no seeded spell names an item.
+		[[nodiscard]] static const spell_definition* self_test_gate_spell_on_wand(self_test_rig& rig);
 		// An entered, living player session standing on a tile of a map, as a world entry leaves it.
 		client_session& self_test_enter_player(std::uint32_t object_id, std::int64_t character_id,
 		                                       const map_identity& map, int x, int y);
@@ -3841,17 +3903,46 @@ namespace hb::server
 		void log_chat_line(const client_session& session, std::uint8_t channel, std::string_view text,
 		                   chat_reject_reason reason, int recipients);
 
+		// --- chat commands (HB-0478) ---
+		// One command: rate limited with the chat bucket, resolved against the live rows at the caller's role, run,
+		// answered to the caller alone, and audited when the caller's role is above player.
+		void handle_chat_command(client_session& session, const hb::shared::net::chat_command_request& request,
+		                         double now);
+		// Boot: registers every command class, reads hb_world roles and the command rows, and links them. A failed
+		// read leaves no command live (logged); the world still serves.
+		void load_chat_commands(hb::shared::db::database& world);
+		// The role a session acts with: its stored level when the account is gm-available, else player.
+		[[nodiscard]] static std::uint16_t effective_role(const client_session& session);
+		// The chat_commands cache resource for one role (resource 19 is per session).
+		[[nodiscard]] std::vector<std::uint8_t> chat_commands_blob(std::uint16_t role_level) const;
+		// Pushes the session's chat_commands resource as a cache_update (world enter; a role change).
+		void send_chat_commands(client_session& session);
+		// HB-0479, world enter: a session in GM mode is told so itself (entity_gm_mode_changed, own id, 1), once.
+		void send_own_gm_mode(client_session& session);
+		// The audit as one atomic unit: the hb_player chat_command_log row (id `log_id`; logged_at is the column's
+		// default) and a chat_command_log_items row per item the command created.
+		[[nodiscard]] static write_unit chat_command_audit_unit(const client_session& session,
+		                                                        const hb::shared::net::chat_command_request& request,
+		                                                        chat_commands::chat_command_reason reason,
+		                                                        const chat_commands::chat_command_result& detail,
+		                                                        std::int64_t log_id);
+
 		[[nodiscard]] std::size_t population() const;
 
 		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): rebuilt on the cache reader, each changed resource
 		// pushed to every client. One sweep in flight, a call meanwhile runs one more; `reason` names it in the log.
-		void refresh_cache(std::string_view reason);
+		void refresh_cache(std::string_view reason, bool apply_data_migrations = false);
 		// The sweep's completion, on the tick: reloads the server's own catalogs first, then swaps the cache set in
 		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
 		                       const std::string& reason);
 		// Sends one changed cache resource to every connected client.
 		void push_cache_update(const hb::shared::net::cache_update& update);
+		// A sweep's changed resources: one as cache_update, more as cache_update_batch, split under the payload cap.
+		void push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates);
+		// On the cache reader: applies new hb_world, then hb_gamedata data migrations, logging each verdict.
+		static void apply_new_data_migrations(hb::shared::db::connection& connection,
+		                                      const std::filesystem::path& assets_dir);
 
 		// --- live state that holds copies of a catalog, refreshed right after its swap (HB-0253) ---
 		void on_content_reloaded(content_group group);
@@ -3885,6 +3976,7 @@ namespace hb::server
 
 		// --- injected services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
+		chat_commands::chat_command_manager m_chat_commands; // HB-0478: the commands and their hb_world rows
 		// The script layers (HB-0395): declared before m_scripts, which holds pointers to the state source and the
 		// text sink, so the host is destroyed first.
 		scripts::script_strings m_script_strings;             // every script text by id: the script_strings cache
@@ -3969,6 +4061,7 @@ namespace hb::server
 		std::uint32_t m_next_creature_guid = creature_guid_base; // durable creature ids (own range)
 		std::uint32_t m_next_ground_item_id = ground_item_id_base; // durable ground-item ids (own range)
 		std::uint32_t m_next_cast_id = 1; // per-cast id tying a resolve and its hits together (0 = no cast)
+		row_id_sequence m_command_log_ids; // chat_command_log.id, MAX + 1 at boot (HB-0479)
 		row_id_sequence m_item_guids;     // player_items.guid, MAX + 1 at boot (db_off_tick P3, user Q5)
 		row_id_sequence m_buyback_ids;    // buyback_history.id, the same way
 		std::uint64_t m_next_link_id = 1; // login link ids (peer_session::link_id); 0 = none
@@ -4038,6 +4131,8 @@ namespace hb::server
 		std::unordered_set<int> m_orphaned_creature_ids;
 		// A refresh asked for while a sweep was in flight, by this reason; it runs once that sweep lands.
 		std::optional<std::string> m_cache_sweep_follow_up;
+		bool m_cache_sweep_follow_up_migrates = false; // the waiting refresh also applies data migrations
+		std::filesystem::path m_assets_dir;            // set_assets_dir; data migrations live under it
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.
 		double m_phase_sim_seconds = 0.0;

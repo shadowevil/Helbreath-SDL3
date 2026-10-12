@@ -1,0 +1,20 @@
+{
+  "id": "HB-0475",
+  "summary": "Worn armor on the character sprite is never tinted (worn_item has no color)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T13:14:12Z",
+  "updated": "2026-10-12T18:57:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0474"
+    ]
+  },
+  "body": "Found with HB-0474: the worn world sprite draws no item tint at all - net::worn_item carries only display_id + equip_position, so Knights gold / Dark Knights charcoal (items.color_id) never show on the character in the world, for the wearer or observers.\n\nFix: worn_item gains the item's color id (u8, appearance_colors usage 6; 0 = none) on entity_appeared / entity_equipment_updated (and the local player's own worn pieces from inventory); the client tints each worn layer with the same tint as the icons (HB-0474 blend, which must darken as well as brighten).\n"
+}

@@ -108,6 +108,9 @@ namespace hb::client
 		// study auto-advances to the next learnable circle when one runs out (plans/completed/magic-shop.md 5c.1)
 		bool spell_study_auto_advance = true;
 
+		// HB-0480: how long a status feed line stays before it fades out
+		double status_feed_seconds = 4.0;
+
 		// --- dev-only view-state, never persisted: the Debug tab and the keys both drive these ---
 		bool debug_perf = false;     // the on-screen performance overlay (draw cost + tile count)
 		bool debug_grid = false;     // the tile-boundary lattice (key g)

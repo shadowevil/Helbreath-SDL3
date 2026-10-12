@@ -1,14 +1,14 @@
 {
   "id": "HB-0461",
-  "summary": "Bow critical strikes do not consume arrows",
-  "status": "in_progress",
+  "summary": "Ammo weapons: a critical strike is the ammo (spends the critical, not an arrow)",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-11T22:50:46Z",
-  "updated": "2026-10-11T22:50:46Z",
+  "updated": "2026-10-12T18:58:33Z",
   "links": {
     "commits": [],
     "files": [],

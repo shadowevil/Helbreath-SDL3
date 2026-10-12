@@ -500,7 +500,9 @@ namespace hb::server
 		caster.tile = {session.entity.tile_x(), session.entity.tile_y()};
 		caster.facing = session.entity.facing();
 		caster.stats = session.stats;
-		caster.magic_damage_factor = gear.magic_damage_factor;
+		// worn gear first, then a complete set's magic bonus (HB-0465), folded as one product
+		caster.magic_damage_factor =
+			fold_damage_output_factor(gear.magic_damage_factor, worn_set_bonus(session).magic_damage_factor);
 		caster.identity = game::identity_of_player(session.entity);
 		// Snapshot: the beats keep the safe mode the release was made under (spells.md 4.58).
 		caster.safe_attack = session.cast_safe_attack;
@@ -991,6 +993,11 @@ namespace hb::server
 		resolved.aim_x = static_cast<std::uint16_t>(std::max(0, aim_x));
 		resolved.aim_y = static_cast<std::uint16_t>(std::max(0, aim_y));
 		resolved.beats = std::move(beats);
+		// A player caster's complete worn set plays its visual on the successful cast (HB-0465); creatures wear none.
+		if (const client_session* caster_session = find_session(caster.id); caster_session != nullptr)
+		{
+			resolved.set_bonus = static_cast<std::uint8_t>(worn_set_bonus(*caster_session).visual);
+		}
 		broadcast_to_observers_of(caster.id, resolved.serialize(), true);
 
 		m_pending_casts.push_back(std::move(pending));

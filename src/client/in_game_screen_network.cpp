@@ -4,6 +4,7 @@
 #include "content_cache.h"
 #include "dialogs.h"
 #include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
+#include "lang.h"         // the status feed's level-up line (HB-0480)
 
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
@@ -191,6 +192,18 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 	}
 
+	void in_game_screen::send_chat_command_request(std::uint16_t command_id, const std::vector<std::string>& args)
+	{
+		if (!m_networked)
+		{
+			return; // commands are server-run; a local test has no server to answer
+		}
+		hb::shared::net::chat_command_request request;
+		request.command_id = command_id;
+		request.arguments = args;
+		m_connection.queue(request.serialize());
+	}
+
 	void in_game_screen::poll_network()
 	{
 		if (m_connection_closed_on_purpose)
@@ -242,7 +255,16 @@ namespace hb::client
 			{
 				if (const auto update = hb::shared::net::cache_update::deserialize(incoming))
 				{
-					m_context.content.apply(*update);
+					apply_cache_updates(std::span<const hb::shared::net::cache_update>(&*update, 1));
+				}
+				continue;
+			}
+			// A sweep may arrive as several batches (48 KiB cap); each is applied and re-derived on its own.
+			if (id == hb::shared::net::message_id::cache_update_batch)
+			{
+				if (const auto batch = hb::shared::net::cache_update_batch::deserialize(incoming))
+				{
+					apply_cache_updates(batch->updates);
 				}
 				continue;
 			}
@@ -384,7 +406,9 @@ namespace hb::client
 							player->start_action(game::entity_action::stand_peace);
 							remote.sim = std::move(player);
 							remote.worn = worn_to_panel_items(appeared->worn); // seed the worn-overlay cache
+							remote.worn_set_visual = appeared->worn_set_visual;
 						}
+						remote.gm_mode = appeared->gm_mode != 0; // HB-0479: the gm_tag overlay
 						remote.display_name = appeared->name;      // the player's name (empty for creatures)
 						remote.creature_id = appeared->creature_id; // creatures: keys the localized name in the cache
 						// HB-0401: a summon and its owner; the owner's enter/leave re-sends this, replacing both
@@ -489,6 +513,13 @@ namespace hb::client
 						}
 					}
 				}
+				else if (id == hb::shared::net::message_id::entity_gm_mode_changed)
+				{
+					if (const auto changed = hb::shared::net::entity_gm_mode_changed::deserialize(incoming))
+					{
+						on_gm_mode_changed(*changed);
+					}
+				}
 				else if (id == hb::shared::net::message_id::entity_equipment_updated)
 				{
 					if (const auto changed = hb::shared::net::entity_equipment_updated::deserialize(incoming))
@@ -498,6 +529,7 @@ namespace hb::client
 						if (found != m_remote_entities.end())
 						{
 							found->second.worn = worn_to_panel_items(changed->worn);
+							found->second.worn_set_visual = changed->worn_set_visual;
 #ifdef DEF_CLAUDE_TESTING
 							journal_entity_equipment(changed->object_id, changed->worn.size());
 #endif
@@ -528,6 +560,10 @@ namespace hb::client
 						if (subject != nullptr)
 						{
 							subject->set_faction(static_cast<game::faction>(status->faction));
+							if (is_self)
+							{
+								m_context.wearer_faction = static_cast<int>(status->faction);
+							}
 							// Engagement and criminal are player-only state.
 							if (is_self || (remote != nullptr && !remote->is_creature))
 							{
@@ -586,6 +622,7 @@ namespace hb::client
 				{
 					if (const auto event = hb::shared::net::attack_event::deserialize(incoming))
 					{
+						play_set_bonus(event->attacker_id, event->set_bonus);
 						// locate the attacker + target among the local player and the streamed remotes
 						const auto find_remote = [&](std::uint32_t obj_id) -> remote_entity*
 						{
@@ -760,6 +797,7 @@ namespace hb::client
 						m_vitals.max_sp = v->max_sp;
 						m_vitals.hunger = v->hunger;
 						m_vitals.max_hunger = v->max_hunger;
+						report_hunger();
 						m_critical_strike_count = static_cast<int>(v->critical_strikes); // HB-0424
 					}
 				}
@@ -781,6 +819,11 @@ namespace hb::client
 								m_context.audio.play(sound_bindings::event("stat_gain"));
 								play_sound_at(m_player, sound_bindings::character(
 									sound_bindings::character_sound::cheer, m_player.look().sex));
+							}
+							if (m_vitals.level > 0 && new_level > m_vitals.level)
+							{
+								m_status_feed.push(status_kind::progress, "feed.level_up", {std::to_string(new_level)});
+								m_exp_pending_wraps += new_level - m_vitals.level; // the exp bar runs to full first
 							}
 							m_vitals.level = new_level;
 							m_vitals.experience = xp->experience;
@@ -1048,6 +1091,7 @@ namespace hb::client
 					if (const auto update = hb::shared::net::inventory_update::deserialize(incoming))
 					{
 						const std::vector<std::pair<int, bool>> worn_before = worn_gear();
+						const std::vector<panel_item> bag_before = m_owned_items; // what a pickup is proven against
 						m_owned_items.clear();
 						m_equipped_items.clear();
 						m_inventory_received = true;
@@ -1084,12 +1128,21 @@ namespace hb::client
 							entry.description.clear();
 							if (owned.location == static_cast<std::uint8_t>(game::item_location::equipped))
 							{
+								// the worn slot rides the wire; 0 falls back to the item's own position
+								entry.worn_slot =
+									owned.worn_slot != 0 ? static_cast<int>(owned.worn_slot) : entry.equip_position;
 								m_equipped_items.push_back(std::move(entry));
 							}
 							else if (owned.location == static_cast<std::uint8_t>(game::item_location::inventory))
 							{
 								m_owned_items.push_back(std::move(entry));
 							}
+						}
+						report_pickup(bag_before);
+						m_context.worn_item_ids.clear();
+						for (const panel_item& worn : m_equipped_items)
+						{
+							m_context.worn_item_ids.push_back(worn.item_id);
 						}
 						// gold and wear only ever change through a snapshot: refresh the shop wallet read-outs
 						// and re-resolve the repair slot so an open shop tracks the new truth
@@ -1222,6 +1275,14 @@ namespace hb::client
 						m_chat.receive(*line);
 					}
 				}
+				else if (id == hb::shared::net::message_id::chat_command_result)
+				{
+					// the answer to our command, to us only: a local system line, never chat
+					if (const auto result = hb::shared::net::chat_command_result::deserialize(incoming))
+					{
+						m_chat.receive_command_result(static_cast<std::uint16_t>(result->code), result->arguments);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_rejected)
 				{
 					// The line we sent was refused, to us only (see chat_overlay::reject).
@@ -1301,9 +1362,12 @@ namespace hb::client
 	{
 		// The server-notice line (action_notice's), for notify and announce alike; an id the cache lacks shows nothing.
 		const std::string* text = m_context.content.script_string_of(line.string_id);
+		const bool to_all =
+			line.audience == static_cast<std::uint8_t>(hb::shared::net::script_text_audience::announce);
 		if (text != nullptr && !text->empty())
 		{
-			show_notice_text(*text, ground_notice_seconds);
+			// an announce is the world speaking to everyone; a notify is about this player
+			show_notice_text(*text, to_all ? status_kind::world : status_kind::info);
 		}
 #ifdef DEF_CLAUDE_TESTING
 		const bool announced =

@@ -10,6 +10,43 @@ choice. This section codifies the `/simplify` consolidation pass, which removed 
 duplicated button-draw loops, six per-screen font loads, five copies of the title-plate math,
 and several screen-local color sets. Reusing the kit is now the standard, not an option.
 
+### Status messages
+
+- **General status messages go to the status feed** (user rule, 2026-10-12): every notice, refusal, pickup,
+  progress, cooldown or system status line the client shows is pushed through `status_feed::push(kind, text)`
+  (top-centre, flowing upward, coloured by kind). The chat log carries only chat and chat-command error
+  replies, and no screen draws its own one-off notice line (HB-0480).
+
+### Text formatting (`rich_text.h`, HB-0481)
+
+One syntax for lang.json templates and (later) chat. Each caller passes the parts it allows (`all_syntax`
+for our templates, `no_syntax` for server text); anything not allowed, malformed or unclosed shows as plain
+text and never errors.
+
+| Write | Shows |
+|---|---|
+| `**bold**` | bold (the face's bold, or a synthetic bold) |
+| `*italic*` | italic (synthetic slant until an italic face exists) |
+| `***both***` | bold and italic |
+| `__underline__` | underlined, in the run's colour, under the baseline |
+| `~~strike~~` | struck through mid-glyph, in the run's colour |
+| `[gold]text[/]` | a named colour (gold, parchment, hint, good, bad, warning, alert, loot, world) |
+| `[#ff8000]text[/]` | a hex colour, exactly six digits |
+| `[255,128,0]text[/]` | an r,g,b colour, each 0-255 |
+| `:smile:` | an emoji from emoji.json |
+
+- Colours nest; `[/]` closes the most recent. A tag counts only when it pairs: `[gold]` with no later `[/]`,
+  a lone `[/]`, `[*]`, `[hi]` and `[256,0,0]` stay plain text.
+- Styles are independent flags and combine freely: `**bold *both* bold**`, `*__x__*`, `**~~x~~**`.
+- `*` / `**` / `__` / `~~` open only with text right after and close only with text right before, so `5 * 3`
+  stays plain. Chat (`typed_syntax`) allows all four styles and emoji, never a colour.
+- Escapes: `\[`, `\**`, `\*`, `\__`, `\_`, `\~~`, `\~`, `\:` show the character; `\\` shows a backslash. Unspaced markers inside a
+  word DO format (`5*3*4` italicises the 3), so write `5\*3\*4` for the literal text (user ruling 2026-10-12:
+  escapes, not a word-boundary rule).
+- Template arguments (`{}` / `{0}`) are inserted as plain text and never parsed, so a name cannot inject markup.
+- Code: `rich_text::make(template, args, faces, width)` once (when the text or width changes), then
+  `rich_text::draw(...)` per frame. Draw code never sees markup.
+
 ### Shared draw helpers (`content_box.h`)
 
 - **Kit buttons** -> `draw_kit_button(target, buttons_sprite, label_font, area, label, base_frame, hovered, pressed)`.

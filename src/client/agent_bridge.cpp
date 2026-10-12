@@ -728,6 +728,7 @@ namespace hb::client
 		case command::set_time_of_day:
 		case command::inject_message:
 		case command::path_bench:
+		case command::feed_push:
 			run_world(args, which, active_game, result, error);
 			break;
 		case command::wait_for:
@@ -1357,6 +1358,12 @@ namespace hb::client
 		case command::path_bench:
 			out.command = agent_world_command::path_bench;
 			return read_path_bench(args, out, error);
+		case command::feed_push:
+			// feed_push {text, kind?, font?}: the text is parsed as a template with every syntax allowed (HB-0481)
+			out.command = agent_world_command::feed_push;
+			return read_arg(args, "text", std::string{}, out.feed_text, error) &&
+			       read_arg(args, "kind", std::string{"info"}, out.feed_kind, error) &&
+			       read_arg(args, "font", std::string{"body"}, out.feed_font, error);
 		default:
 			error = "not a world command";
 			return false;

@@ -133,7 +133,7 @@ namespace hb::client
 		const float world_scale = world_text_scale();
 		// The pinned face carries the logical metrics; the atlas is baked at the world scale. Resolved once.
 		font& label_font = m_context.font_regular;
-		font& draw_font = m_context.fonts.at(font_face::body, label_font.get_pixel_height(), world_scale);
+		font& draw_font = m_context.fonts.at(font_face::general, label_font.get_pixel_height(), world_scale);
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
 
@@ -255,7 +255,7 @@ namespace hb::client
 					const float plate_scale = name_scale * world_scale;
 					// Take the atlas baked at exactly plate_scale; the metrics stay in logical units.
 					font& plate_font =
-						m_context.fonts.at(font_face::body, label_font.get_pixel_height(), plate_scale);
+						m_context.fonts.at(font_face::general, label_font.get_pixel_height(), plate_scale);
 					const float scaled_line =
 						line_height * plate_scale + static_cast<float>(nameplate_line_gap_pixels) * world_scale;
 					// The same anchor as the say bubble; the drop below the foot is a world distance.

@@ -24,8 +24,13 @@ namespace hb::client
 
 	void in_game_screen::on_pet_appeared(const hb::shared::net::entity_appeared& appeared)
 	{
+		m_pet_art.ensure_registry(m_context.archives);
+		const pet_entry* entry = m_pet_art.entry_of(appeared.pet_id);
+		// a tier past the pet's authored list takes its last one (an unknown pet never draws)
 		const std::uint8_t tier =
-			static_cast<std::uint8_t>(std::min<std::size_t>(appeared.pet_tier, pet_tier_count - 1));
+			entry != nullptr
+				? static_cast<std::uint8_t>(std::min<std::size_t>(appeared.pet_tier, entry->tiers.size() - 1))
+				: appeared.pet_tier;
 		// only a pet brought out this moment flashes; one walking into view was already out
 		const bool summoned =
 			appeared.pet_arrival == static_cast<std::uint8_t>(hb::shared::game::pet_arrival::summoned);
@@ -36,19 +41,18 @@ namespace hb::client
 		else
 		{
 			m_pets.emplace(appeared.object_id, pet(appeared.summoner_id, appeared.pet_id, tier, summoned));
-			// the ring art is drawn by id every frame, so it is resident before the first pet draws
-			m_effects.preload(pet_ring_back_effect, m_context.target, m_context.archives);
-			m_effects.preload(pet_ring_front_effect, m_context.target, m_context.archives);
-			m_effects.preload(pet_sparkle_effect, m_context.target, m_context.archives);
-			if (m_pet_flash == nullptr)
-			{
-				m_pet_flash = m_effects.flash_of(pet_summon_flash_effect);
-			}
+		}
+		// the ring art is drawn by id every frame, so it is resident before the pet first draws
+		if (entry != nullptr && !m_pet_flashes.contains(appeared.pet_id))
+		{
+			m_effects.preload(entry->ring_back_effect, m_context.target, m_context.archives);
+			m_effects.preload(entry->ring_front_effect, m_context.target, m_context.archives);
+			m_effects.preload(entry->sparkle_effect, m_context.target, m_context.archives);
+			m_pet_flashes.emplace(appeared.pet_id, m_effects.flash_of(entry->summon_flash_effect));
 		}
 		// the summon is heard by its owner alone (user, 2026-10-10): every observer sees the flash
 		if (summoned && appeared.summoner_id == m_player.id() && m_context.sound.angel_summon_sounds)
 		{
-			m_pet_art.ensure_registry(m_context.archives);
 			m_context.audio.play(m_pet_art.summon_sound(tier));
 		}
 #ifdef DEF_CLAUDE_TESTING
@@ -143,10 +147,11 @@ namespace hb::client
 
 	void in_game_screen::shed_pet_sparks(pet& subject, const pet_draw& placed, double step_seconds)
 	{
-		const pet_tier_look& look = pet_tier_looks[subject.tier()];
+		const pet_entry& entry = *placed.entry;
+		const pet_tier_look& look = entry.tier_look(subject.tier());
 		std::vector<pet_spark>& sparks = subject.sparks();
 		const auto roll = [&](double per_second) { return m_pet_rng.range_real(0.0, 1.0) < per_second * step_seconds; };
-		if (look.body_sparks > 0.0 && placed.entry != nullptr && roll(look.body_sparks))
+		if (look.body_sparks > 0.0 && roll(look.body_sparks))
 		{
 			pet_spark spark;
 			spark.x = placed.ring_centre.x + m_pet_rng.range_real(-pet_body_spark_spread, pet_body_spark_spread);
@@ -156,7 +161,7 @@ namespace hb::client
 			spark.life = pet_body_spark_life;
 			spark.max_life = pet_body_spark_life;
 			spark.brightness = pet_body_spark_brightness;
-			spark.tint = placed.entry->tint;
+			spark.tint = entry.tint;
 			sparks.push_back(spark);
 		}
 		if (look.orb_sparks <= 0.0)
@@ -167,13 +172,13 @@ namespace hb::client
 		// through the sheet is one turn, however many frames it was drawn with
 		int frame_start = 0;
 		int frame_count = 0;
-		m_effects.window_of(pet_ring_back_effect, frame_start, frame_count);
+		m_effects.window_of(entry.ring_back_effect, frame_start, frame_count);
 		if (frame_count <= 0)
 		{
 			return;
 		}
 		const double turns = m_status_aura_seconds * hb::shared::units::milliseconds_per_second
-		                     / std::max(1.0, m_effects.frame_ms(pet_ring_back_effect)) / frame_count;
+		                     / std::max(1.0, m_effects.frame_ms(entry.ring_back_effect)) / frame_count;
 		for (int ring = 0; ring < look.rings; ++ring)
 		{
 			if (!roll(look.orb_sparks))
@@ -182,9 +187,9 @@ namespace hb::client
 			}
 			const double direction = ring == 0 ? 1.0 : -1.0;
 			const double angle = turns * 2.0 * std::numbers::pi * direction;
-			const double tilt = pet_orb_tilt * direction;
-			const double ex = std::cos(angle) * pet_orb_radius_x;
-			const double ey = std::sin(angle) * pet_orb_radius_y;
+			const double tilt = entry.orb_tilt * direction;
+			const double ex = std::cos(angle) * entry.orb_radius_x;
+			const double ey = std::sin(angle) * entry.orb_radius_y;
 			pet_spark spark;
 			spark.x = placed.ring_centre.x + ex * std::cos(tilt) - ey * std::sin(tilt);
 			spark.y = placed.ring_centre.y + ex * std::sin(tilt) + ey * std::cos(tilt);
@@ -193,7 +198,7 @@ namespace hb::client
 			spark.life = pet_orb_spark_life;
 			spark.max_life = pet_orb_spark_life;
 			spark.brightness = pet_orb_spark_brightness;
-			spark.tint = placed.entry != nullptr ? placed.entry->tint : spark.tint;
+			spark.tint = entry.tint;
 			sparks.push_back(spark);
 		}
 	}
@@ -215,11 +220,14 @@ namespace hb::client
 		{
 			return false;
 		}
+		// sheets exist only for a registry row, so the entry is always there once they do
+		const pet_entry& entry = *m_pet_art.entry_of(subject.pet_id());
 		const std::size_t frames_per_direction = sheet->get_frame_count() / game::direction_count;
 		out.subject = &subject;
 		out.sheet = sheet;
-		out.frame = subject.frame_index(frames_per_direction);
-		out.entry = m_pet_art.entry_of(subject.pet_id());
+		out.frame = subject.frame_index(entry.action_timings[static_cast<std::size_t>(subject.action())],
+		                                frames_per_direction);
+		out.entry = &entry;
 		const world_point foot = entity_render_center(*owner, extra_seconds, tile_pixels);
 		const std::uint8_t facing = subject.facing();
 		// the pet's own eased anchor, not the owner's offset point: a turn glides, a walk trails
@@ -232,15 +240,15 @@ namespace hb::client
 		const hb::shared::sprite_sheet::sprite_frame first =
 			sheet->get_frame(game::frame_index(facing, 0, frames_per_direction));
 		// the body's measured centre for this facing (registry); the frame box drifts with the wings
-		if (out.entry != nullptr && facing < out.entry->body_centre.size())
+		if (facing < entry.body_centre.size())
 		{
-			const std::array<double, 2>& body = out.entry->body_centre[facing];
+			const std::array<double, 2>& body = entry.body_centre[facing];
 			out.ring_centre = world_point{out.anchor.x + body[0], out.anchor.y + body[1]};
 		}
 		else
 		{
 			out.ring_centre = world_point{out.anchor.x + first.pivot_x + first.logical_width() / 2.0,
-			                              out.anchor.y + first.pivot_y + first.logical_height() * pet_ring_centre_down};
+			                              out.anchor.y + first.pivot_y + first.logical_height() * entry.ring_centre_down};
 		}
 		out.half_width = first.logical_width() / 2.0;
 		out.lift = std::max(0.0, out.ground.y - out.ring_centre.y);
@@ -258,8 +266,12 @@ namespace hb::client
 		// 1999 directions 1, 2, 7 and 8 (N, NE, W, NW) put the pet on the owner's other side
 		const bool west = facing == 0 || facing == 1 || facing == 6 || facing == 7;
 		const pet_entry* entry = m_pet_art.entry_of(subject.pet_id());
-		return world_point{foot.x + pet_offset_x + (west ? pet_offset_west_x : 0.0),
-		                   foot.y + pet_offset_y + (entry != nullptr ? entry->draw_y_offset : 0)};
+		if (entry == nullptr)
+		{
+			return foot; // a refused pet never draws
+		}
+		return world_point{foot.x + entry->offset_x + (west ? entry->offset_west_x : 0.0),
+		                   foot.y + entry->offset_y + entry->draw_y_offset};
 	}
 
 	void in_game_screen::resolve_pet_veil(const pet& subject, pet_draw& out) const
@@ -358,7 +370,7 @@ namespace hb::client
 		const int x = m_camera.to_screen_x(placed.anchor.x) + shift_x;
 		const int y = m_camera.to_screen_y(placed.anchor.y);
 		// the summon flash hides the angel at its peak and reveals it as it fades
-		const double shown = (1.0 - pet_flash_level(subject.flash_elapsed())) * alpha;
+		const double shown = (1.0 - pet_flash_level(subject)) * alpha;
 		const auto body_alpha =
 			static_cast<std::uint8_t>(std::lround(std::clamp(shown, 0.0, 1.0) * entity_opaque_alpha));
 		if (body_alpha >= entity_opaque_alpha)
@@ -370,8 +382,8 @@ namespace hb::client
 			placed.sheet->draw_tinted(target, placed.frame, x, y,
 			                          color{untinted_color.r, untinted_color.g, untinted_color.b, body_alpha});
 		}
-		const pet_tier_look& look = pet_tier_looks[subject.tier()];
-		if (look.glow > 0.0 && placed.entry != nullptr)
+		const pet_tier_look& look = placed.entry->tier_look(subject.tier());
+		if (look.glow > 0.0)
 		{
 			const double glow =
 				std::clamp(look.glow + pet_glow_pulse * std::sin(m_status_aura_seconds * pet_glow_pulse_speed), 0.0, 1.0)
@@ -386,12 +398,12 @@ namespace hb::client
 	void in_game_screen::draw_pet_rings(renderer& target, const pet_draw& placed, bool front_half, int shift_x,
 	                                    double alpha)
 	{
-		const pet_tier_look& look = pet_tier_looks[placed.subject->tier()];
+		const pet_tier_look& look = placed.entry->tier_look(placed.subject->tier());
 		if (look.rings <= 0)
 		{
 			return;
 		}
-		const std::string_view effect = front_half ? pet_ring_front_effect : pet_ring_back_effect;
+		const std::string_view effect = front_half ? placed.entry->ring_front_effect : placed.entry->ring_back_effect;
 		int frame_start = 0;
 		int frame_count = 0;
 		m_effects.window_of(effect, frame_start, frame_count);
@@ -435,9 +447,15 @@ namespace hb::client
 
 	void in_game_screen::draw_pet_sparks(renderer& target, const pet& subject, double alpha)
 	{
+		const pet_entry* entry = m_pet_art.entry_of(subject.pet_id());
+		if (entry == nullptr)
+		{
+			return;
+		}
+		const std::string_view effect = entry->sparkle_effect;
 		int frame_start = 0;
 		int frame_count = 0;
-		m_effects.window_of(pet_sparkle_effect, frame_start, frame_count);
+		m_effects.window_of(effect, frame_start, frame_count);
 		if (frame_count <= 0)
 		{
 			return;
@@ -459,25 +477,26 @@ namespace hb::client
 			{
 				continue;
 			}
-			m_effects.draw_frame(target, m_camera, pet_sparkle_effect, frame, spark.x, spark.y, effect_player::blend_mode::additive,
+			m_effects.draw_frame(target, m_camera, effect, frame, spark.x, spark.y, effect_player::blend_mode::additive,
 			                     tint, shown);
 		}
 	}
 
-	const flash_spec& in_game_screen::pet_flash() const
+	const flash_spec& in_game_screen::pet_flash(const pet& subject) const
 	{
 		static const flash_spec built_in{};
-		return m_pet_flash != nullptr ? *m_pet_flash : built_in;
+		const auto found = m_pet_flashes.find(subject.pet_id());
+		return found != m_pet_flashes.end() && found->second != nullptr ? *found->second : built_in;
 	}
 
-	double in_game_screen::pet_flash_level(double flash_elapsed) const
+	double in_game_screen::pet_flash_level(const pet& subject) const
 	{
-		return pet_flash().level_at(flash_elapsed);
+		return pet_flash(subject).level_at(subject.flash_elapsed());
 	}
 
 	void in_game_screen::draw_pet_flash(renderer& target, const pet_draw& placed, double alpha)
 	{
-		const flash_spec& flash = pet_flash();
+		const flash_spec& flash = pet_flash(*placed.subject);
 		const double elapsed = placed.subject->flash_elapsed();
 		const double level = flash.level_at(elapsed) * alpha;
 		if (level <= 0.0 || m_soft_glow == nullptr)
@@ -509,14 +528,14 @@ namespace hb::client
 		{
 			return;
 		}
-		const flash_spec& flash = pet_flash();
 		// full day takes the cap, full night the night strength, and the dusk between them blends
 		const double day = std::clamp(m_light.time_strength(), 0.0, 1.0);
-		const double peak = flash.bloom_night + (flash.bloom_day_cap - flash.bloom_night) * day;
-		const double radius_y = flash.bloom_radius * light_ground_iso_ratio;
 		const rect glow_source{0, 0, night_glow_texture_size, night_glow_texture_size};
 		for (const pet_draw& placed : m_pet_draws)
 		{
+			const flash_spec& flash = pet_flash(*placed.subject);
+			const double peak = flash.bloom_night + (flash.bloom_day_cap - flash.bloom_night) * day;
+			const double radius_y = flash.bloom_radius * light_ground_iso_ratio;
 			const double veil = static_cast<double>(placed.veil_alpha) / opaque_body_alpha;
 			if (veil <= 0.0)
 			{
@@ -543,7 +562,6 @@ namespace hb::client
 
 	void in_game_screen::gather_pet_lights(double extra_seconds)
 	{
-		const flash_spec& flash = pet_flash();
 		// declared before the draw list is built, so each pet is placed here on its own
 		for (auto& [object_id, subject] : m_pets)
 		{
@@ -552,6 +570,7 @@ namespace hb::client
 			{
 				continue;
 			}
+			const flash_spec& flash = pet_flash(subject);
 			// the owner's veil dims the pet's light as it dims the pet, as a treated body's light rides its fade
 			const double veil = static_cast<double>(placed.veil_alpha) / opaque_body_alpha;
 			// the summon flash's own light (HB-0438), riding the flash's curve; the light layer itself caps it by day
@@ -574,8 +593,8 @@ namespace hb::client
 				burst.hard_edged = false;
 				m_lights.push(burst);
 			}
-			const pet_tier_look& look = pet_tier_looks[placed.subject->tier()];
-			if (look.pool <= 0.0 || placed.entry == nullptr || veil <= 0.0)
+			const pet_tier_look& look = placed.entry->tier_look(placed.subject->tier());
+			if (look.pool <= 0.0 || veil <= 0.0)
 			{
 				continue; // an unlit tier throws a shadow pool instead
 			}
@@ -603,7 +622,7 @@ namespace hb::client
 		for (const pet_draw& placed : m_pet_draws)
 		{
 			// a lit tier lights its ground instead; a veil that takes the owner's shadow takes the pet's too
-			if (pet_tier_looks[placed.subject->tier()].pool > 0.0 || !placed.casts_shadow)
+			if (placed.entry->tier_look(placed.subject->tier()).pool > 0.0 || !placed.casts_shadow)
 			{
 				continue;
 			}

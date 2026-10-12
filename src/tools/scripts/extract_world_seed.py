@@ -183,6 +183,12 @@ TABLE_ORDER = [
     # HB-0441: item and appearance tints, before the items that name a color_id.
     "appearance_colors",
     "items",
+    "item_set_definitions",
+    "item_sets",
+    # HB-0478: chat command roles, then the commands and their parameters that name a role_level.
+    "roles",
+    "chat_commands",
+    "chat_command_parameters",
     "maps",
     "gameobjects",
     "gameobject_spawns",

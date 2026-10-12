@@ -3,6 +3,7 @@
 #include "service_util.h"
 
 #include "shared/db/database.h"
+#include "shared/game/caster_gear.h" // magic_damage_bonus_factor (the set damage percent rule)
 #include "shared/game/item.h"
 #include "shared/util/claude_testing.h"
 
@@ -23,15 +24,18 @@ namespace hb::server
 		int id = 0;
 		std::string item_name; // canonical internal name (logs / at-a-glance)
 		int display_id = 0;
+		int color_id = 0;       // items.color_id: the fixed tint, an appearance_colors id of usage item; 0 = none
 		int equip_position = 0; // equip_position enum (0 = none)
 		int material_type = 0;
 		int item_type = 0;
 		int item_sub_type = 0;
 		bool is_equippable = false;
 		int max_stack = 1; // 1 = no stacking; N = stack to N; -1 = unlimited
-		// ammo_type enum (0 = none): the ammunition a ranged weapon consumes, or the kind an ammunition item is.
-		// A weapon naming one shoots (handle_attack; shared/game/ranged_attack.h).
-		int ammo_type = 0;
+		// HB-0464: on a ranged weapon the item_sub_type of the ammunition it fires (0 = not ranged). A weapon naming
+		// one shoots (handle_attack; shared/game/ranged_attack.h).
+		int ammo_sub_type = 0;
+		// HB-0463: the game::faction allowed to obtain or wear it (0 = any); equip, shop buy and pickup refuse others.
+		int faction_restriction = 0;
 		// melee damage range for a WEAPON (hb_world items.damage_min/max). When this item is the equipped weapon,
 		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons. A bow's
 		// range is its shot's roll before falloff; an arrow's is added to the shot whole.
@@ -70,6 +74,29 @@ namespace hb::server
 		std::unordered_map<std::string, std::string> descriptions; // locale -> template ({value_min} / {value_max})
 	};
 
+	// One ITEM SET (hb_world item_set_definitions + item_sets, HB-0465): wearing pieces_required of its member
+	// items grants bonus_kind. An item may belong to several sets.
+	struct item_set_definition
+	{
+		int id = 0;
+		std::string set_name;
+		int pieces_required = 0;
+		int physical_damage_bonus_pct = 0; // complete: melee + bow damage gains this percent
+		int magic_damage_bonus_pct = 0;    // complete: spell damage gains this percent
+		int bonus_kind = 0;        // game::item_set_bonus (the visual)
+		std::vector<int> item_ids; // members, sorted
+	};
+
+	// What the worn sets grant: the lowest-id complete set's per-attack visual and persistent visual, and every
+	// complete set's damage factor folded as a product (the item-effect and status fold, so order never matters).
+	struct worn_set_bonuses
+	{
+		hb::shared::game::item_set_bonus visual = hb::shared::game::item_set_bonus::none;            // per attack
+		hb::shared::game::item_set_bonus persistent_visual = hb::shared::game::item_set_bonus::none; // always on
+		double physical_damage_factor = hb::shared::game::magic_damage_factor_normal;
+		double magic_damage_factor = hb::shared::game::magic_damage_factor_normal;
+	};
+
 	// An item whose effect slot names neither 0 (empty) nor an item_effects row.
 	struct unresolved_effect
 	{
@@ -98,6 +125,15 @@ namespace hb::server
 		[[nodiscard]] static bool value_band_inverted(const effect_definition& effect);
 		[[nodiscard]] std::size_t effect_count() const { return m_effects.size(); }
 
+		[[nodiscard]] const std::vector<item_set_definition>& sets() const { return m_sets; }
+		// The PER-ATTACK visual of the lowest-id complete set that has one; none otherwise. Pure and static
+		// for the self-test.
+		[[nodiscard]] static hb::shared::game::item_set_bonus complete_set_bonus(
+			const std::vector<item_set_definition>& sets, const std::vector<int>& worn_item_ids);
+		// Everything the complete sets among `worn_item_ids` grant (visual + damage factors); pure and static.
+		[[nodiscard]] static worn_set_bonuses complete_set_bonuses(
+			const std::vector<item_set_definition>& sets, const std::vector<int>& worn_item_ids);
+
 		// What the last load dropped or repaired, and whether a read failed (HB-0253: a live reload is judged by it).
 		[[nodiscard]] const load_report& report() const { return m_report; }
 
@@ -123,18 +159,24 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_shared_name_text();
 		// HB-0388: effect_fired_on picks the first slot of the asked trigger, skips empty, missing and inert rows.
 		[[nodiscard]] static bool self_test_effect_slots();
+		// HB-0465: a full set grants its bonus, an incomplete or cape-only one does not, a shared piece counts for both.
+		[[nodiscard]] static bool self_test_item_sets();
 		// Test seams: a hand-built catalog for the world self-tests, which need no database.
 		void self_test_define(item_definition definition);
 		void self_test_define_effect(effect_definition effect);
+		void self_test_define_set(item_set_definition set);
 #endif
 
 	private:
+		// a set's display name rides the item namespace (item.set.<set_name>.name) for the client cache only
+		static constexpr std::string_view item_set_text_prefix = "set.";
 		// items.effect_id1..4, in slot order
 		static constexpr std::array<std::string_view, hb::shared::game::item_effect_slot_count> effect_slot_columns = {
 			"effect_id1", "effect_id2", "effect_id3", "effect_id4"};
 
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
 		std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
+		std::vector<item_set_definition> m_sets;                // sorted by id
 		load_report m_report;
 	};
 

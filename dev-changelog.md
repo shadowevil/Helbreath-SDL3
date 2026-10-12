@@ -1,8 +1,16 @@
-## Script hooks groundwork, creature mana and sharper item art
+## Script hooks, Item Forge content, chat commands and rich text
 
 ### SQL
 
 **Added**
+- World 0040 rebuilds the items from the Item Forge; 0041 (baseline) adds `items.faction_restriction`, swaps `ammo_type` for `ammo_sub_type`, and adds `item_set_definitions` + the tall `item_sets` table (HB-0463/0464/0465/0466).
+- World 0042 adds the plate armour and set damage bonuses (`physical_damage_bonus_pct`, `magic_damage_bonus_pct`; warrior sets +10% physical, mage sets 3 pieces +10% magic, Dark Knights 55-58 +5% physical with `bonus_kind` 2 = shadow trail).
+- World 0043 adds Knights Chestplate (item 59) and fixed armour tints `appearance_colors` usage 6 (id 5 Dark Knights charcoal, id 6 Knights); 0044-0046 retune id 6 to the user-picked silvery bronze (138,126,108).
+- World 0047: `roles` (player 0, admin 100), `chat_commands`, `chat_command_parameters`; player 0002: `character_roles`, `accounts.is_gm_available`, `chat_command_log` (HB-0478).
+- World 0048 seeds the GM role (level 50) and the `/gm` command (id 1) with its enUS strings (HB-0479).
+- `chat_command_log` gains `target_character_id` and the child `chat_command_log_items` (created items), and its `id` is server-assigned (HB-0479).
+- `hb_schema` `side_options::reorder_columns` feeds Schemata's `DiffOptions::reorder_columns`; every diff notice is logged (HB-0414).
+- `hb_schema::apply_pending_data_migrations`: applies new data migrations to a live schema, or answers "restart required" (HB-0477).
 - World table `appearance_colors` (usage, id > 0, red/green/blue 0-255) seeded by world 0036 with today's skin, hair and merged underwear tints; `items.recolor`, `player_items.color_id` (0 = default) (HB-0442).
 - `items.color_id` (item definition tint, usage item = 6); world 0037 seeds potion tints, restore_mana/restore_stamina/big_heal effects, Small Mana and Stamina Potions and Big Health, Mana and Stamina Potions (8-53, buy 180) (HB-0450).
 - `hb_player.characters.critical_strikes` (INT NOT NULL DEFAULT 0, CHECK >= 0) in the current-pools group after `cur_sp` (HB-0424).
@@ -21,6 +29,7 @@
 - World data migration `0022_creature_modifier_chance` (release 0.2.0-alpha) seeds that chance from the 1999 `MobGenerator` `iProbSA` values for 45 templates (5-35, most 20); ordinary boot.
 
 **Changed**
+- The player, gamedata and world models declare columns grouped by purpose; one `--reorder-columns` boot moved 11 live tables into that order (HB-0414).
 - World data migration 0039 moves the Long Bow (item 17) from equip_position 9 (two_hand) to the new code 13 (bow) (HB-0460).
 - Player 0001 (before_schema) shifts skin, hair_color and underwear_color to ids from 1 (female underwear to 9-16), with CHECK > 0; the item_effects kind CHECK widens to restore_stamina (HB-0442/HB-0450).
 - Boot output: data migrations log one summary naming the applied id range, a fresh schema build one summary line (the per-operation list stays for heals), and the "stamped", per-connection "attached" and secondary-connection connect lines are gone (HB-0421/HB-0422).
@@ -29,9 +38,12 @@
 - 56 templates stay at 0: town animals, dummies, crops, fixed NPCs, guards and crusade units, which 1999 never rolled for.
 - World data migration `0023_guard_neutral_name` (release 0.2.0-alpha) renames creature 58 from "Neutral Guard" to "Guard" (`localization` `creature.guard_neutral.name` / `enUS`), so the town guards read "Aresden Guard", "Elvine Guard" and "Guard" (HB-0401).
 
+- World migration 0049 moves the Knights armour tint (`appearance_colors` id 6) 5% toward bronze, from (138,126,108) to (141,126,105).
+
 ### Server (login/world)
 
 **Fixed**
+- The chat length gate counts visible characters (`rich_text::visible_length`, cap 192) and refuses above 384 raw bytes (`chat_wire_text_size`), so formatting markers no longer eat the cap (HB-0481).
 - Summons never turn on or chase their owner or the owner's other summons by any path, including retaliation against session-less splash, field and status-tick damage (HB-0455).
 - Cast timing gates (HB-0447): `handle_spell_release` drops an aim arriving before the wind-up ends and keeps the cast armed; `handle_spell_arm` drops an arm sent mid-step, ahead of the re-arm cancel; both allow `cast_timing_tolerance_seconds` (0.10 s), and the cast self-tests release after the wind-up and cover both gates.
 - The Berserk entity modifier's default aura is `berserk_aura` (was the spell status `berserk`, which `set_aura` refuses as non-visual), so Berserk creatures spawn glowing again; live `entity_modifier_berserk.json` updated to match (HB-0418).
@@ -44,6 +56,13 @@
 - A scripted creature cast faces its mark before it is scheduled, so `spell_cast_resolved.direction` is right.
 
 **Added**
+- Item faction lock (obtain and equip, notice 27 `item_wrong_faction`), ammo matched by sub-type, and item sets with per-attack (Hero flameburst) and worn (`worn_set_visual`) bonuses; set physical/magic damage bonuses apply in combat (HB-0463/0464/0465).
+- `net::worn_item {display_id, equip_position, color_id}` in every worn list, the login character summary included (HB-0475).
+- Live content reload: `request_content_reload` applies new data migrations on the cache reader and pushes changed resources to online clients as `cache_update_batch` (0x00C9), split under 48 KiB (HB-0477).
+- Chat command system (HB-0478): `src/server/chat_commands/` (one file per command, a lean manager with a link step, dispatch by id), `chat_command_request` 0x0202 / `chat_command_result` 0x0203, a per-session command list (cache resource 19) filtered by effective role, `loc_chat_command` (20), and an audit row per command above player role.
+- A command above the caller's role answers exactly like an unknown command, and a gated parameter reads as absent; the real reason goes only to the log and audit.
+- `/gm [on|off]` (HB-0479): GM mode on at every world enter for role 50+, `entity_gm_mode_changed` 0x0204, trailing `entity_appeared.gm_mode` and `chat_message.speaker_gm`; GM-mode world chat reaches everyone whatever the speaker's faction.
+- Worldserver/loginserver `--reorder-columns` one-run boot flag (HB-0414).
 - `equip_position::bow` (13), a both-hands slot held in the left hand, with shared helpers `occupies_both_hands`, `occupies_a_hand` and `equip_positions_clash`; `handle_equip` and the spell hand rule use them, with self-tests; requires world 0039 (HB-0460).
 - Summoned creatures award no experience to anyone who kills them; death hooks still fire, with a self-test (HB-0431).
 - `entity_appeared` appends `summoner_name` (fixed string, `character_name_size`, every observer) and `summon_remaining_ms` (summoner's copy only) after `pet_arrival`, with self-tests (HB-0430).
@@ -109,6 +128,7 @@
 - Self-tests `self_test_peace_rules` and `self_test_summon_owner_stream`.
 
 **Changed**
+- With an ammunition weapon a critical shot spends the held critical in place of an arrow, firing with an empty bag and dealing the weapon's roll plus the critical bonus; a normal shot still spends one arrow (HB-0461).
 - Summoned creatures run their type's entity and behavior scripts like wild ones; `summon_use` now governs only modifier eligibility (HB-0455).
 - Creatures pick targets with one search over players and creatures, so a summon is a candidate on equal footing (HB-0432).
 - Spell gates follow the safe-mode split: in safe mode a Ctrl cast hits `needs_force_neutral` targets and never `needs_force_friendly`; with safe mode off spells behave as before; `force_held` is snapshotted with the pending cast (HB-0427).
@@ -136,6 +156,9 @@
 ### Client
 
 **Fixed**
+- Item tint recolour maps luminance toward the tint's, so dark tints (Dark Knights) darken (HB-0474), and worn armour on the world sprite, portrait, doll and character select draws in its item colour (HB-0475).
+- The bag no longer clips overflowing item art; resting items clamp to a 3% inner margin and corrected positions are saved (HB-0473).
+- Shirt and hauberk draw under chest armour; equipping a robe removes pants.
 - Bows draw over the body wherever the left hand shows, including facing west, and behind it at N, NE and E (HB-0385).
 - Spell casting (HB-0447): a target click during the wind-up is ignored for every spell; a button still held when the wind-up ends aims at the tile under the cursor; a cast asked for mid-step stops the walk and arms once the step lands; the bridge reports `aim_open` / `deferred`, `hb_cast_at` waits for `aim_open`, and the journal records `spell_arm_deferred`.
 - Clicking an unreachable tile, or one only a teleport tile leads to, no longer stalls the frame: the goal is checked against connected regions first, then one short search runs (aresden 122 ms -> 0.08 ms Debug, 9 ms -> 0.007 ms Release); the HB-0398 reach check ships in every build in `shared/game/path_planner.h/.cpp`, region maps built at map load and updated per changed tile, A* unchanged, and its Debug toggle and `reach_check` journal/state field retired (HB-0429).
@@ -151,6 +174,24 @@
 - Say bubbles no longer hop a UI pixel per axis on diagonal walks: the whole-pixel bubble moves by the anchor remainder on the window-pixel grid, within 1 output pixel of its sprite (HB-0452).
 
 **Added**
+- WoW-style set tooltip (pieces grey until worn, then the bonus lines), Dark Knights `set_shadow_trail` (smoke silhouette trail while moving), finger slots labelled "Ring", and left hand drawn before right.
+- `status_feed` (HB-0480): top-centre feed flowing upward, fading after `status_feed_seconds`, drawn above windows; every general status message routes there (refusals, pickups, level-ups, hunger, cooldown, health danger), with kinds info/loot/warning/alert/progress/world.
+- The exp bar eases through the shared `ease_bar_fill` and wraps on level-up.
+- `rich_text` (HB-0481): one syntax (`**bold**`, `*italic*`, `[gold]`/`[#rrggbb]`/`[r,g,b]`...`[/]`, `:emoji:`, `\` escapes) parsed once in `src/shared/game/rich_text_parse` into runs, laid out and drawn without re-parsing.
+- Per-caller allowed syntax; template arguments and server text are never parsed; named colours load from `data/text_colors.json` in `general.hba`; synthetic bold and slanted italic where a face has none.
+- The status feed, chat log, say bubbles and tooltips draw through `rich_text`.
+- Every formatted surface draws through `rich_text` (HB-0481 phase 3): dialog bodies via a cached `paragraph` and `template_text` (arguments inserted as data), the NPC bar with a typewriter counting visible units (`draw_revealed`), spell/status tooltips with server text escaped and values in `[value]`, INT/SPI figures with `[unmet]`; `emoji_text` and the `spell_text` weave/wrap helpers are retired.
+- `__underline__` and `~~strike~~` (HB-0484), with `\_`/`\~` escapes; markers are excluded from the shared 192 visible-character count, and the lines are drawn from a solid texel baked into each text atlas, one stroke thick, snapped to window pixels.
+- Bold, italic and bold-italic are baked per size from the font outlines (sheared/widened, then rasterized) on first use, replacing the draw-time shear and double draw; styles combine freely, fixing bold lost in say bubbles and staircased italic.
+- The chat-line GM tag is drawn at 0.5625 of the line height, vertically centred.
+- `row_list::set_items` clamps hover and selection once after the rebuild instead of on each `add_item`, which had snapped every hover to row 0 in the spell shop and spell book (HB-0485).
+- The status feed draws body lines in the 10px general label font and occupies the top quarter of the window.
+- All in-game text draws in `wine_tahoma` / `wine_tahoma_bold` (HB-0482); the `font_face::body`, `body_bold` and `digits` faces are retired (face table 11 -> 8), and the out-of-range and emoji fallbacks resolve to `general` instead of index 0.
+- Open Sans is retired: its eight `fonts/open_sans*.ttf` entries are removed from `general.hba` (51 -> 43 entries), its sources and licence moved from `external/fonts` to `working/reference/historical/fonts_open_sans`, and it is dropped from the third-party notices.
+- Every `text_box` carries a syntax flag (default off); the chat input formats live, revealing a span's markers only while the caret is near it.
+- Chat command mode: `/` opens a dropdown below the input, sharing the emoji selector's frame (matching commands, wrapped descriptions, Up/Down/Tab, a parameter list), with a "Command" chip; the input starts after the chip.
+- `gm_tag` overlay on GM-mode players (late pass, additive, centred on the stand/walk body box) and the tag before GM chat lines.
+- Live content reload: `cache_update_batch` parsed, and stale tinted variants and item copies re-derived.
 - Client handling of `equip_position::bow`: left-hand doll slot, layer and anchor, "Bow" slot label (`item.equip.bow`), and `occupies_both_hands` in the weapon-sound and ranged checks (HB-0460).
 - `ui_layout.h` kit pieces: section header (`draw_section_header`), `row_list` selectable rows (hit-test, hover, selection, group headers, optional keys) and `two_pane` split with per-pane scroll views (HB-0459).
 - Kit progress bar (`draw_progress_bar`, thin/normal/thick at 2/3/5 logical px, Forest jade `mastery_bar_*` fill, `NN%` readout, thick sub-progress line) and `ui_icons::lock` (HB-0459).
@@ -228,6 +269,10 @@
 ### Project
 
 **Changed**
+- Schemata vendored at v0.1.0-rc.18 (`48f4e40c`): in-place MySQL column moves.
+- `extract_world_seed.py` TABLE_ORDER lists `item_set_definitions`, `item_sets`, `roles`, `chat_commands`, `chat_command_parameters`.
+- `coding_standards/ui-kit.md` sect. 14 gains the status-feed rule and the rich-text syntax reference.
+- Pets data moved to `pets_registry.json` (HB-0471).
 - Releases for dev-12: client 0.4.0-alpha, server 0.3.0-alpha, sql 0.2.0-alpha.
 - `dev` is the default branch (origin/HEAD set to it; CLAUDE.md and `team_workflow.md` updated); PRs target it.
 - `bin/server/worldserver.json` regenerated with the four `creatures.mana_regen_*` keys and `scripts.state_save_seconds`.
@@ -242,4 +287,4 @@
 - `shared/game/amphis.h`, an empty `creature` subclass, and its `make_entity` special case.
 - Plan `.claude/design/plans/creature_scripting.md` with `hook_catalogue.md` and `script_examples.md` (HB-0395, approved).
 
-Summary: Phase 1 wave 1 of the script hook system gives every future hook a single fire point across combat, spells, statuses, items, gold, spawns, maps and the world loop, adds creature mana regen and creature casting, seeds the modifier chance column, and dialog item icons switch to a sharp-bilinear plus unsharp-mask resample with a reusable segmented control. (2026-10-07)
+Summary: The script hook groundwork lands alongside the Item Forge item rebuild (factions, ammo sub-types, sets, tints), a role-gated chat command system with `/gm`, a live content reload pipeline, the status feed and a shared rich-text parser for the feed, chat, bubbles and tooltips. (2026-10-12)

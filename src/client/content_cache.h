@@ -1,5 +1,7 @@
 #pragma once
 
+#include "chat_command_input.h"
+
 #include "shared/game/localization.h"
 #include "shared/game/object_footprint.h"
 #include "shared/net/protocol.h"
@@ -29,7 +31,7 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_map,
 			// the appearance palette (HB-0442): the cards and character create draw and pick from it
 			hb::shared::net::cache_resource::appearance_colors};
-		inline constexpr std::array<hb::shared::net::cache_resource, 16> world_enter = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 18> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -37,8 +39,10 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors};
-		inline constexpr std::array<hb::shared::net::cache_resource, 18> all = {
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
+			// HB-0478: the caller's own command list and its strings (empty for a player below the role)
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
+		inline constexpr std::array<hb::shared::net::cache_resource, 20> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -47,7 +51,8 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_effect, hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors};
+			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -105,6 +110,8 @@ namespace hb::client
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
 		// the configured item effect an item's slot names (HB-0388), or nullptr: an empty slot or a cache miss
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* item_effect_of(std::uint16_t effect_id) const;
+		// every item set (HB-0465); an item may sit in several, so a tooltip filters by membership
+		[[nodiscard]] const std::vector<hb::shared::net::item_set_cache_row>& item_sets() const { return m_item_sets; }
 		// the cached creature TEMPLATE for a template id (art display_id + internal name), or nullptr on a miss.
 		[[nodiscard]] const hb::shared::net::creature_cache_row* creature_of(std::uint16_t creature_id) const;
 		// the cached spell for a hb_world spell id, or nullptr before delivery (the caller draws nothing, never guesses)
@@ -116,6 +123,8 @@ namespace hb::client
 		// a script string's text for its script_strings id (HB-0395), or nullptr: id 0, or not (yet) delivered - the
 		// caller then draws nothing. The text is already the locale's, the key, or a raw literal (shown as is).
 		[[nodiscard]] const std::string* script_string_of(std::uint16_t string_id) const;
+		// the commands this session may type (HB-0478), already filtered to its role by the server
+		[[nodiscard]] const chat_command_defs& chat_commands() const { return m_chat_commands; }
 		// for the boot audit of tables keyed by status name (statuses.json, status_icon_bar): a misspelled key
 		// is otherwise silently inert
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
@@ -170,6 +179,7 @@ namespace hb::client
 		void rebuild_object_footprints();
 		void rebuild_appearance_colors();
 		void rebuild_npc_dialogue();
+		void rebuild_chat_commands();
 		// the bytes held for a resource, or nullptr
 		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;
 		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
@@ -210,6 +220,7 @@ namespace hb::client
 		content_localization m_localization;
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
+		std::vector<hb::shared::net::item_set_cache_row> m_item_sets; // sorted by set id (HB-0465)
 		// by item_effects id - the rows an item's effect slots name, delivered in the same items blob
 		std::unordered_map<std::uint16_t, hb::shared::net::item_effect_cache_row> m_item_effects;
 		std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row> m_creatures; // by template id
@@ -218,6 +229,7 @@ namespace hb::client
 		std::unordered_map<std::uint16_t, hb::shared::net::status_effect_cache_row> m_status_effects;
 		// by script_strings id - what a creature's subtitle lines and a script_text name (HB-0395)
 		std::unordered_map<std::uint16_t, std::string> m_script_strings;
+		chat_command_defs m_chat_commands; // in server order (HB-0478)
 		// NPC dialogue lookups: offerings under their creature id and choices under their node id (each sorted
 		// by sort_order), greetings and nodes by their own id
 		std::unordered_map<std::uint16_t, std::vector<hb::shared::net::npc_offering_row>> m_npc_offerings;

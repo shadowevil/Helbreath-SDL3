@@ -35,6 +35,9 @@ namespace hb::client::item_art
 	// An item definition's colour id (items cache, HB-0450); 0 = untinted, or an unknown item.
 	[[nodiscard]] std::uint16_t color_of_item(const content_cache& content, int item_id);
 
+	// A piece's colour id: the one it came with on the wire when set, else its item definition's (HB-0475).
+	[[nodiscard]] std::uint16_t color_of_piece(const content_cache& content, int item_id, std::uint16_t wire_color_id);
+
 	// The tint an item draws with: the testing override for its display, else its colour id in the appearance
 	// palette (usage item); nullopt = untinted (colour id 0).
 	[[nodiscard]] std::optional<color> tint_for(int display_id, std::uint16_t color_id);

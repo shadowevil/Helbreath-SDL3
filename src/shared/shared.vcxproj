@@ -38,6 +38,8 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="game\chat_command_parse.cpp" />
+    <ClCompile Include="game\rich_text_parse.cpp" />
     <ClCompile Include="db\connection.cpp">
       <!-- net\connection.cpp compiles to connection.obj in the same IntDir; a distinct name keeps both -->
       <ObjectFileName>$(IntDir)db_connection.obj</ObjectFileName>
@@ -83,6 +85,8 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="game\chat_command_parse.h" />
+    <ClInclude Include="game\rich_text_parse.h" />
     <ClInclude Include="db\cell_readers.h" />
     <ClInclude Include="db\connection.h" />
     <ClInclude Include="db\database.h" />

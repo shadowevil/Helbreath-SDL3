@@ -15,6 +15,7 @@
 #include "main_menu_screen.h"
 #include "map_environment.h"
 #include "process_memory.h"
+#include "rich_text.h" // the markup's named colours, loaded at boot
 #include "settings_screen.h"
 #include "sound_bindings.h"
 #include "sound_catalog.h"
@@ -57,6 +58,8 @@ namespace hb::client
 		{
 			log::error("emoji set unavailable - the client will render no emoji");
 		}
+		// the markup's named colours (HB-0481); without them [name] tags render as text
+		static_cast<void>(rich_text::load_colours(*m_assets));
 
 		// Bootstrap: fonts and the splash/loading essentials load synchronously for the first frame. The dialog
 		// bindings pin at the EFFECTIVE ui scale, the density the dialogs draw at (faces: stage/client/licenses).
@@ -108,7 +111,7 @@ namespace hb::client
 			// a popup's primary action label is bold (ui-kit.md sect. 14): one twin per kit label density
 			m_font_general_label_bold =
 				&m_fonts->pin(font_face::general_bold, general_label_height, font_density::screen);
-			m_dialog_font_label_bold = &m_fonts->pin(font_face::body_bold, label_text_height, font_density::dialog);
+			m_dialog_font_label_bold = &m_fonts->pin(font_face::general_bold, label_text_height, font_density::dialog);
 			m_font_emoji = &m_fonts->pin(font_face::emoji, emoji_store::emoji_face_height, font_density::screen);
 		}
 		catch (const std::exception& error)
@@ -309,9 +312,9 @@ namespace hb::client
 	{
 		// The label face is the body face at a smaller size - a size is an argument, not a font. The emoji face
 		// is pinned once in initialize(): it has no dialog-density consumer.
-		return bound_fonts{m_fonts->pin(font_face::body, body_text_height, density),
-		                   m_fonts->pin(font_face::body_bold, body_text_height, density),
-		                   m_fonts->pin(font_face::body, label_text_height, density),
+		return bound_fonts{m_fonts->pin(font_face::general, body_text_height, density),
+		                   m_fonts->pin(font_face::general_bold, body_text_height, density),
+		                   m_fonts->pin(font_face::general, label_text_height, density),
 		                   m_fonts->pin(font_face::icons, icon_height, density),
 		                   m_fonts->pin(font_face::title, title_text_height, density)};
 	}

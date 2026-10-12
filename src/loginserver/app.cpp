@@ -25,6 +25,7 @@
 #include "shared/util/units.h"
 #include "shared/util/version.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -790,6 +791,10 @@ namespace hb::server::login
 			}
 		}
 
+		// An OPERATOR flag, every build: put columns in declared order for this boot's ensure_schema only. Never persisted.
+		const bool reorder_columns =
+			std::find(arguments.begin(), arguments.end(), "--reorder-columns") != arguments.end();
+
 		// "--run-seconds <n>": exit after n seconds (agent/test automation)
 		// "--write-default-config <file>": write the commented loginserver.json, with a fresh pepper, and exit.
 		for (std::size_t i = 1; i + 1 < arguments.size(); ++i)
@@ -882,6 +887,11 @@ namespace hb::server::login
 		schema_options.assets_dir = assets_dir;
 		schema_options.policy = allow_destructive_schema ? hb::shared::schema::destructive_policy::allow_dev_only
 		                                                 : hb::shared::schema::destructive_policy::refuse;
+		schema_options.reorder_columns = reorder_columns;
+		if (reorder_columns)
+		{
+			log::info("--reorder-columns: this boot reorders columns of hb_player to the declared order");
+		}
 		if (allow_destructive_schema)
 		{
 			log::warning("--allow-destructive-schema: this boot may apply player schema changes that lose data "

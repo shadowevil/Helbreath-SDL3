@@ -77,6 +77,8 @@ namespace hb::server
 			return "bad_channel";
 		case chat_reject_reason::dead:
 			return "dead";
+		case chat_reject_reason::command_as_chat:
+			return "command_as_chat";
 		case chat_reject_reason::accepted:
 			return "";
 		}

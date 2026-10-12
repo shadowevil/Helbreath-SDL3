@@ -170,6 +170,7 @@ namespace hb::client
 		set_time_of_day, // freeze the client's sky and lighting time, or follow the server again
 		inject_message,  // dispatch bridge-built server messages as if the world socket read them (HB-0395)
 		path_bench,      // time the pathfinder candidates on the live map, optionally saving it as a fixture (HB-0398)
+		feed_push,       // a status feed line from marked-up text, parsed as a template (HB-0481)
 	};
 
 	// The `entities` kinds - a CLOSED set and a wire contract with the MCP bridge.
@@ -201,6 +202,10 @@ namespace hb::client
 		// path_bench: where to save the fixture (empty = do not), and the timed runs per request
 		std::string fixture_path;
 		int bench_repeats = 0;
+		// feed_push: the marked-up text and the kind's name (info, loot, warning, alert, progress, world)
+		std::string feed_text;
+		std::string feed_kind;
+		std::string feed_font; // body or title
 	};
 
 	// Marks a widget NOT visible when its centre (where a click would land) is outside the viewport that clips it.

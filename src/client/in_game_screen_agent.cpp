@@ -641,9 +641,15 @@ namespace hb::client
 		{
 			state["self_box"] = nlohmann::json::parse(agent_self_box_json());
 			// the player's pools, flat so a wait_for state condition can read them (HB-0361)
-			// the server-notice line while it shows (action refusals, script_text), flat for wait_for; null when none
-			state["notice_text"] = m_notice_seconds > 0.0 && !m_notice_text.empty() ? nlohmann::json(m_notice_text)
-			                                                                         : nlohmann::json(nullptr);
+			// HB-0480: the status feed, oldest first; notice_text stays the newest line, flat for wait_for (null when none)
+			nlohmann::json feed = nlohmann::json::array();
+			for (const status_feed::line_snapshot& line : m_status_feed.snapshot())
+			{
+				feed.push_back({{"kind", status_feed::kind_name(line.kind)}, {"text", line.text}, {"bold", line.bold}, {"rows", line.rows},
+				                {"top", line.top}, {"alpha", line.alpha}});
+			}
+			state["notice_text"] = feed.empty() ? nlohmann::json(nullptr) : feed.back()["text"];
+			state["status_feed"] = std::move(feed);
 			state["hp"] = m_vitals.hp;
 			state["hp_max"] = m_vitals.max_hp;
 			state["mp"] = m_vitals.mp;
@@ -840,6 +846,14 @@ namespace hb::client
 			return true;
 		case agent_world_command::path_bench:
 			return agent_path_bench(request, reply_json, error);
+		case agent_world_command::feed_push:
+			if (!m_status_feed.push_markup_for_test(request.feed_kind, request.feed_text, request.feed_font))
+			{
+				error = "feed_push kind must be info, loot, warning, alert, progress or world; font body or title";
+				return false;
+			}
+			reply_json = "{}";
+			return true;
 		default:
 			error = "unknown world command";
 			return false;

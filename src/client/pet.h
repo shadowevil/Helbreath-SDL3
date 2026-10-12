@@ -6,6 +6,9 @@
 
 #include "shared/game/animation.h"
 
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -35,16 +38,6 @@ namespace hb::client
 
 	inline constexpr std::size_t pet_action_count = static_cast<std::size_t>(pet_action::count);
 
-	// One timing per sheet. Every action but dying loops while the owner holds the matching action.
-	inline constexpr std::array<hb::shared::game::action_timing, pet_action_count> pet_action_timings{{
-		{166, 4, true},  // idle: a slow float
-		{74, 8, true},   // attack: the player's swing period
-		{74, 8, true},   // dash_attack
-		{80, 16, true},  // cast: the player's spell_charge period
-		{64, 4, true},   // hit
-		{80, 8, false},  // dying: holds its last frame
-	}};
-
 	// What each tier adds (the approved "version E - particles" mockup): rings, then what comes off them.
 	struct pet_tier_look
 	{
@@ -56,15 +49,6 @@ namespace hb::client
 		double pool = 0.0;        // the ground light's size (0 = unlit: a shadow pool instead)
 	};
 
-	inline constexpr std::size_t pet_tier_count = 5;
-	inline constexpr std::array<pet_tier_look, pet_tier_count> pet_tier_looks{{
-		{0, 0, 0.0, 0.0, 0.0, 0.0},   // 0: the plain angel over a soft shadow
-		{1, 0, 0.0, 1.8, 0.0, 1.0},   // 1: one ring, its light, an occasional body spark
-		{2, 0, 0.0, 1.8, 0.15, 1.05}, // 2: two rings, a faint glow
-		{2, 0, 4.8, 3.6, 0.2, 1.1},   // 3: the orbs shed sparks, steadier body sparkles
-		{2, 2, 9.6, 7.2, 0.3, 1.15},  // 4: heavier orb sparks, an orb trail, a bigger light
-	}};
-
 	// One pet's registry row (entities.hba data/pets_registry.json).
 	struct pet_entry
 	{
@@ -73,6 +57,28 @@ namespace hb::client
 		color tint{255, 255, 255, 255}; // the pet's own colour: its light, glow and body sparks
 		// per facing, the body's centre from the anchor (measured off the art); empty -> frame-box fallback
 		std::vector<std::array<double, 2>> body_centre;
+		// the draw offset from the owner's foot, plus the shift for the west-side facings (N, NE, W, NW)
+		double offset_x = 0.0;
+		double offset_y = 0.0;
+		double offset_west_x = 0.0;
+		double ring_centre_down = 0.0; // the frame-box fallback's ring centre, as a share down the frame
+		std::string ring_back_effect;
+		std::string ring_front_effect;
+		// the orb's ellipse on the ring in world px, tilted either way per ring (radians)
+		double orb_radius_x = 0.0;
+		double orb_radius_y = 0.0;
+		double orb_tilt = 0.0;
+		std::string sparkle_effect;
+		std::string summon_flash_effect;
+		// one timing per action sheet; every action but a non-looping one repeats while the owner holds it
+		std::array<hb::shared::game::action_timing, pet_action_count> action_timings{};
+		std::vector<pet_tier_look> tiers; // never empty for a loaded pet
+
+		// The look for a tier; a tier past the authored list takes the last one.
+		[[nodiscard]] const pet_tier_look& tier_look(std::uint8_t tier) const
+		{
+			return tiers[std::min<std::size_t>(tier, tiers.size() - 1)];
+		}
 	};
 
 	// A short-lived additive spark in world px.
@@ -110,7 +116,8 @@ namespace hb::client
 		void advance(double step_seconds);
 
 		// The step within the current action's cycle and the sheet frame it draws.
-		[[nodiscard]] std::size_t frame_index(std::size_t frames_per_direction) const;
+		[[nodiscard]] std::size_t frame_index(const hb::shared::game::action_timing& timing,
+		                                      std::size_t frames_per_direction) const;
 
 		// The pet's own anchor eases toward the owner's (exponential, so frame-rate independent); the first
 		// placement, a re-summon or a jump past snap_distance lands at once instead of gliding across the map.
@@ -159,6 +166,11 @@ namespace hb::client
 		static constexpr std::string_view sheet_group_prefix = "sprites/pets/";
 		static constexpr std::size_t rgb_channel_count = 3;
 		static constexpr std::size_t body_centre_axes = 2; // x, y
+		static constexpr std::array<std::string_view, pet_action_count> action_keys{
+			"idle", "attack", "dash_attack", "cast", "hit", "dying"};
+
+		// Reads one row's look fields; false (after a log::error naming the field) when any is missing.
+		static bool read_look(const nlohmann::json& row, pet_entry& entry);
 
 		bool m_registry_read = false;
 		std::unordered_map<std::uint8_t, pet_entry> m_entries;

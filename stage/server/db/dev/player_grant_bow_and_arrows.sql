@@ -1,3 +1,5 @@
+-- 2026-10-11: item ids remapped to the Item Forge rebuild (world data 0040; old -> new in its header). Prose below
+-- that names old ids or items (wizard_hat, slime_jelly, trousers, long_bow) predates it; the VALUES rows are current.
 -- hb_player DEV GRANT - one Long Bow and one stack of 1000 Arrows into ONE named character's bag. NOT A MIGRATION.
 --
 -- Lives in stage/server/db/dev/, which hb_schema never scans (see player_test_kit_fixture.sql), so it has no
@@ -73,8 +75,8 @@ CREATE TEMPORARY TABLE grant_items (
 	held_guid BIGINT NULL
 );
 INSERT INTO grant_items (slot, item_id, quantity, current_durability) VALUES
-	(0, 17,    1, 800), -- long_bow
-	(1, 18, 1000,   0); -- arrow
+	(0,  6,    1, 300), -- short_bow
+	(1,  7, 1000,   0); -- arrows
 
 -- The row the character already holds of each item, if any (lowest guid): the one a grant merges into.
 UPDATE grant_items g

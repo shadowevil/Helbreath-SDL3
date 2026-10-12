@@ -697,12 +697,6 @@ namespace hb::server
 		}
 
 		session.last_attack_seconds = now;
-		// The swing is accepted: a critical spends the one it holds, and the owner's count moves at once.
-		if (attack_type == attack_type_critical)
-		{
-			--session.critical_strikes;
-			send_player_vitals(session);
-		}
 		// The swing ends one full swing after this arrival (the length the client retimes its swing to), and the
 		// move hold runs from there (HB-0354). Unslowed, as the client plays it; a dash's client-only impact hold is
 		// left out, so the server releases a dash a frame early (lenient by agreement).
@@ -711,7 +705,9 @@ namespace hb::server
 		// The attacker's output factor (Berserk, spells.md 4.50 item 18), read before the break below, under the
 		// statuses on at commit; a swing carries {melee, physical} (spells.md 4.73b), a shot {arrow, physical}.
 		const game::aspect_set carried = bow != nullptr ? game::ranged_pass_aspects() : game::melee_pass_aspects();
-		const double attacker_output_scale = catalog_damage_output_scale(m_spells, session.statuses, carried);
+		// A complete set's physical bonus (HB-0465) folds into the same product, so swing and shot both gain it.
+		const double attacker_output_scale = fold_damage_output_factor(
+			catalog_damage_output_scale(m_spells, session.statuses, carried), worn_set_bonus(session).physical_damage_factor);
 		// The swing is committed (a peace or no-damage swing too), so it breaks a concealment - before the blow,
 		// so an enemy is shown the attacker before watching them swing.
 		if (break_statuses_on_attack(carrier_of(session), session.statuses))
@@ -733,18 +729,30 @@ namespace hb::server
 		event.stance = request.stance; // which motion played, not whether it harmed
 		event.delivery = static_cast<std::uint8_t>(bow != nullptr ? hb::shared::net::attack_delivery::arrow
 		                                                          : hb::shared::net::attack_delivery::melee);
+		// A complete worn set plays its visual on every bow or melee attack (HB-0465), the no-ammo draw included.
+		event.set_bonus = static_cast<std::uint8_t>(worn_set_bonus(session).visual);
 
-		// A shot with no matching ammunition still plays, so every observer sees the draw: nothing flies, nothing is
-		// spent or worn, and the target is not touched (no wake, no aggro).
-		hb::shared::net::inventory_item* ammo = bow != nullptr ? find_ammo_stack(session, bow->ammo_type) : nullptr;
-		if (bow != nullptr && ammo == nullptr)
+		// With an ammo weapon a critical IS the ammunition (user, HB-0461): it spends the held critical and no arrow,
+		// so it fires from an empty bag. A normal shot with no matching ammunition still plays, so every observer
+		// sees the draw: nothing flies, nothing is spent or worn, and the target is not touched (no wake, no aggro).
+		const bool critical_shot = bow != nullptr && attack_type == attack_type_critical;
+		hb::shared::net::inventory_item* ammo =
+			bow != nullptr && !critical_shot ? find_ammo_stack(session, bow->ammo_sub_type) : nullptr;
+		if (bow != nullptr && !critical_shot && ammo == nullptr)
 		{
-			log::debug("shot: player {} has no ammunition of type {} for target {}", session.entity.id(),
-			           bow->ammo_type, request.target_id);
+			log::debug("shot: player {} has no ammunition of sub-type {} for target {}", session.entity.id(),
+			           bow->ammo_sub_type, request.target_id);
 			event.hit = hb::shared::net::attack_hit_missed;
 			event.no_ammo = true;
 			broadcast_attack(event);
 			return;
+		}
+
+		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once.
+		if (attack_type == attack_type_critical)
+		{
+			--session.critical_strikes;
+			send_player_vitals(session);
 		}
 
 		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.
@@ -761,8 +769,8 @@ namespace hb::server
 			broadcast_attack(event);
 			if (!no_damage)
 			{
-				loose_arrow(session, *bow, *ammo, target_entity.id(), shot_dx, shot_dy, attack_type,
-				            attacker_output_scale, now); // `ammo` is gone from here
+				loose_arrow(session, *bow, ammo, target_entity.id(), shot_dx, shot_dy, attack_type,
+				            attacker_output_scale, now); // `ammo` (null for a critical) is gone from here
 			}
 			return;
 		}
@@ -812,7 +820,7 @@ namespace hb::server
 			const item_definition* weapon_def = m_items.definition_of(static_cast<int>(worn.item_id));
 			if (weapon_def != nullptr &&
 			    weapon_def->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
-			    !hb::shared::game::is_ranged_weapon(weapon_def->item_type, weapon_def->ammo_type) &&
+			    !hb::shared::game::is_ranged_weapon(weapon_def->item_type, weapon_def->ammo_sub_type) &&
 			    weapon_def->damage_max > 0)
 			{
 				dmg_min = weapon_def->damage_min;
@@ -837,26 +845,31 @@ namespace hb::server
 	}
 
 	void world_runtime::loose_arrow(client_session& session, const item_definition& bow,
-	                                hb::shared::net::inventory_item& ammo, std::uint32_t target_id, int dx, int dy,
+	                                hb::shared::net::inventory_item* ammo, std::uint32_t target_id, int dx, int dy,
 	                                std::uint8_t attack_type, double output_scale, double now)
 	{
-		const item_definition* arrow = m_items.definition_of(static_cast<int>(ammo.item_id));
+		// A critical shot stands in for the arrow: no arrowhead roll and nothing consumed. find_ammo_stack only
+		// returns a stack with a definition, so a normal shot's arrow is always known here.
+		const item_definition* arrow =
+			ammo != nullptr ? m_items.definition_of(static_cast<int>(ammo->item_id)) : nullptr;
 		pending_arrow flight;
 		flight.attacker_id = session.entity.id();
 		flight.target_id = target_id;
 		flight.map_id = session.map_id;
 		flight.attack_type = attack_type;
-		// find_ammo_stack only returns a stack with a definition, so the arrow is always known here.
-		flight.raw_damage = roll_shot_damage(bow, *arrow, dx, dy, attack_type, output_scale);
+		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, attack_type, output_scale);
 		flight.impact_at_seconds =
 			now + hb::shared::game::arrow_impact_delay_ms(m_combat.attack_swing_ms, dx, dy) /
 			          units::milliseconds_per_second;
 		m_pending_arrows.push_back(flight);
-		consume_ammo_unit(session, ammo);
+		if (ammo != nullptr)
+		{
+			consume_ammo_unit(session, *ammo);
+		}
 		apply_weapon_wear(session); // a bow wears per shot as a blade does per swing (plans/bows_and_arrows.md)
 	}
 
-	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition& arrow, int dx, int dy,
+	int world_runtime::roll_shot_damage(const item_definition& bow, const item_definition* arrow, int dx, int dy,
 	                                    std::uint8_t attack_type, double output_scale)
 	{
 		namespace game = hb::shared::game;
@@ -867,7 +880,7 @@ namespace hb::server
 		const double falloff = game::ranged_falloff(distance, m_combat.ranged.max_range_tiles,
 		                                            m_combat.ranged.min_damage_pct, m_combat.ranged.falloff_exponent);
 		const int bow_roll = m_roll.range(bow.damage_min, bow.damage_max);
-		const int arrow_roll = m_roll.range(arrow.damage_min, arrow.damage_max);
+		const int arrow_roll = arrow != nullptr ? m_roll.range(arrow->damage_min, arrow->damage_max) : 0;
 		const int critical_bonus = attack_type == attack_type_critical ? m_combat.critical_flat_bonus : 0;
 		const int raw = ranged_raw_damage(bow_roll, arrow_roll, falloff) + critical_bonus;
 		return scale_damage_output(raw, output_scale); // Berserk, before the target's armour
@@ -1013,7 +1026,7 @@ namespace hb::server
 				continue;
 			}
 			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
-			if (def != nullptr && hb::shared::game::is_ranged_weapon(def->item_type, def->ammo_type))
+			if (def != nullptr && hb::shared::game::is_ranged_weapon(def->item_type, def->ammo_sub_type))
 			{
 				return def;
 			}
@@ -1021,9 +1034,11 @@ namespace hb::server
 		return nullptr;
 	}
 
-	hb::shared::net::inventory_item* world_runtime::find_ammo_stack(client_session& session, int weapon_ammo)
+	hb::shared::net::inventory_item* world_runtime::find_ammo_stack(client_session& session, int weapon_ammo_sub_type)
 	{
-		// The first matching stack in the bag's own order (the ruling: "the first bag stack").
+		// Any ammunition of the weapon's sub-type serves; of several stacks the lowest guid goes first (HB-0464), so
+		// the choice never depends on the bag's in-memory order.
+		hb::shared::net::inventory_item* chosen = nullptr;
 		for (hb::shared::net::inventory_item& held : session.inventory)
 		{
 			if (held.location != location_inventory || held.quantity == 0)
@@ -1031,12 +1046,33 @@ namespace hb::server
 				continue;
 			}
 			const item_definition* def = m_items.definition_of(static_cast<int>(held.item_id));
-			if (def != nullptr && hb::shared::game::is_ammunition_for(def->item_type, def->ammo_type, weapon_ammo))
+			if (def != nullptr &&
+			    hb::shared::game::is_ammunition_for(def->item_type, def->item_sub_type, weapon_ammo_sub_type) &&
+			    (chosen == nullptr || held.guid < chosen->guid))
 			{
-				return &held;
+				chosen = &held;
 			}
 		}
-		return nullptr;
+		return chosen;
+	}
+
+	bool world_runtime::item_serves_faction(const client_session& session, const item_definition& def)
+	{
+		return hb::shared::game::faction_can_use(def.faction_restriction,
+		                                         static_cast<int>(session.entity.get_faction()));
+	}
+
+	worn_set_bonuses world_runtime::worn_set_bonus(const client_session& session) const
+	{
+		std::vector<int> worn_item_ids;
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location == location_equipped)
+			{
+				worn_item_ids.push_back(static_cast<int>(worn.item_id));
+			}
+		}
+		return item_service::complete_set_bonuses(m_items.sets(), worn_item_ids);
 	}
 
 	void world_runtime::consume_ammo_unit(client_session& session, hb::shared::net::inventory_item& stack)

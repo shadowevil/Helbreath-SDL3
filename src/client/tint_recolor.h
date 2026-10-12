@@ -30,9 +30,15 @@ namespace hb::client
 		                                                      const atlas_view& mask_atlas, const rect& mask,
 		                                                      const color& tint);
 
-		// One pixel: `base` with the tint's hue and saturation at the base's luminance, blended by `strength`
-		// (0..1). The W3C "color" blend (SetLum(tint, Lum(base)) with its gamut clip).
-		[[nodiscard]] color recolor_pixel(const color& base, const color& tint, float strength);
+		// The luminance curve exponent that carries a frame's mean luminance `frame_luma` to the tint's own
+		// (HB-0474): above 1 darkens, below 1 brightens, 1 keeps the art's brightness. Black and white stay fixed,
+		// so shading keeps its order at both ends.
+		[[nodiscard]] float luma_exponent(float frame_luma, const color& tint);
+
+		// One pixel: `base` with the tint's hue and saturation at the base's luminance raised to `exponent`,
+		// blended by `strength` (0..1). The W3C "color" blend (SetLum(tint, Lum(base)^exponent) with its gamut
+		// clip); exponent 1 is the plain blend, which can never move brightness.
+		[[nodiscard]] color recolor_pixel(const color& base, const color& tint, float strength, float exponent);
 	}
 
 } // namespace hb::client

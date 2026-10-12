@@ -1,0 +1,111 @@
+#pragma once
+
+#include "shared/net/protocol.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hb::shared::game
+{
+
+	// HB-0478: the chat command definitions both sides hold, and the ONE parser both run (the client pre-checks a
+	// line with it, the server re-runs it on the arguments that arrive). Dispatch is by id; an invoker is only text.
+
+	// What one parameter accepts (hb_world chat_command_parameters.value_kind). Never renumber a value.
+	enum class chat_value_kind : std::uint8_t
+	{
+		integer = 1,       // optional '-', then digits; fits int64
+		unsigned_integer = 2, // digits only; fits int64 (never negative)
+		text_word = 3,     // one printable word, no spaces
+		text_rest = 4,     // the rest of the line, spaces included; only as the LAST parameter
+		player_name = 5,   // letters and digits, 1..character_name_size
+		item_ref = 6,      // a numeric id or an internal name; whether it exists is the command's check
+		creature_ref = 7,  // the same shape as item_ref
+		map_ref = 8,       // the same shape as item_ref
+		boolean = 9,       // 1/0, true/false, on/off, yes/no (any case)
+	};
+	inline constexpr std::uint8_t first_chat_value_kind = 1;
+	inline constexpr std::uint8_t last_chat_value_kind = 9;
+
+	// The leading byte that makes a chat line a command.
+	inline constexpr char chat_command_prefix = '/';
+	// The lowest role: a player. A missing character_roles row, or is_gm_available = 0, means this.
+	inline constexpr std::uint16_t player_role_level = 0;
+	// The lowest Game Master role (hb_world roles 'role.gm', HB-0479): GM mode is open at this effective role and up.
+	inline constexpr std::uint16_t gm_role_level = 50;
+
+	struct chat_command_parameter_def
+	{
+		std::uint8_t position = 0; // 0-based argument position
+		chat_value_kind value_kind = chat_value_kind::text_word;
+		bool is_optional = false;
+		std::uint16_t role_level = player_role_level; // server only: not in the cache blob (the blob is filtered)
+		std::string name_key;
+		std::string description_key;
+	};
+
+	struct chat_command_def
+	{
+		std::uint16_t id = 0;
+		std::string invoker; // without the leading '/'
+		std::uint16_t role_level = player_role_level; // server only: not in the cache blob (the blob is filtered)
+		std::string description_key;
+		std::vector<chat_command_parameter_def> parameters; // sorted by position, positions 0..n-1
+	};
+
+	// One argument that passed its value_kind check. `text` is always the raw argument; `number` holds an integer,
+	// unsigned or boolean (0/1) value.
+	struct parsed_argument
+	{
+		chat_value_kind value_kind = chat_value_kind::text_word;
+		std::string text;
+		std::int64_t number = 0;
+	};
+
+	// The outcome of a parse: the wire code, and its raw arguments for the notice (at most
+	// chat_command_result::max_arguments).
+	//   ok                 - no arguments
+	//   unknown_command    - {0} the invoker as typed (also the answer for a command above the caller's role); the
+	//                        SERVER's reply carries no argument, so it reads the same whether the id is gated or absent
+	//   missing_argument   - {0} the missing parameter's name_key
+	//   bad_value          - {0} the parameter's name_key, {1} the raw value
+	//   too_many_arguments - {0} how many arguments the command takes at the caller's role
+	struct chat_command_parse_result
+	{
+		hb::shared::net::chat_command_notice code = hb::shared::net::chat_command_notice::ok;
+		std::vector<std::string> notice_arguments;
+	};
+
+	// The invoker of a command line: the word after the '/', nullopt when `line` is not a command.
+	[[nodiscard]] std::optional<std::string_view> chat_command_invoker(std::string_view line);
+
+	// Splits a whole command line ("/invoker a b rest of line") by `command`'s parameters, then validates it; a
+	// text_rest parameter takes the remainder whole. Fills `out` only on ok.
+	[[nodiscard]] chat_command_parse_result parse_chat_command(std::string_view line, const chat_command_def& command,
+	                                                           std::uint16_t role_level,
+	                                                           std::vector<parsed_argument>& out);
+
+	// Validates arguments already split (the server's path: they arrive one per wire argument). Order: the
+	// command's role (above it = unknown_command), the argument count (a parameter above the role does not exist,
+	// so supplying it is too_many_arguments), then each value_kind. Fills `out` only on ok.
+	[[nodiscard]] chat_command_parse_result validate_chat_command(std::span<const std::string> arguments,
+	                                                              const chat_command_def& command,
+	                                                              std::uint16_t role_level,
+	                                                              std::vector<parsed_argument>& out);
+
+	// Cache resource chat_commands (19), little-endian: u16 row count, then per row u16 id, string invoker, string
+	// description_key, u8 param_count, then per param u8 position, u8 value_kind, u8 is_optional, string name_key,
+	// string description_key. A string is u16 length + bytes. Rows are only those at or below the session's role,
+	// each with only its parameters at or below it; the role levels themselves never travel.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_chat_commands_blob(std::span<const chat_command_def> commands,
+	                                                                     std::uint16_t role_level);
+	// The client's parse of that blob; nullopt on a malformed blob.
+	[[nodiscard]] std::optional<std::vector<chat_command_def>> parse_chat_commands_blob(
+		std::span<const std::uint8_t> bytes);
+
+} // namespace hb::shared::game

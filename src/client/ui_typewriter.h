@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <string>
-#include <utility>
 
 namespace hb::client
 {
@@ -18,10 +16,11 @@ namespace hb::client
 		{
 		}
 
-		// arm a new message: the hold restarts, then the reveal runs across `text`
-		void begin(std::string text)
+		// arm a new message of `total_units` revealable units (rich_text::visible_units: markup costs none); the
+		// hold restarts, then the reveal runs across them
+		void begin(std::size_t total_units)
 		{
-			m_text = std::move(text);
+			m_total = total_units;
 			m_elapsed_seconds = 0.0;
 		}
 
@@ -35,14 +34,14 @@ namespace hb::client
 				return 0;
 			}
 			const double revealed = (m_elapsed_seconds - m_hold_seconds) * m_chars_per_second;
-			return std::min(m_text.size(), static_cast<std::size_t>(revealed));
+			return std::min(m_total, static_cast<std::size_t>(revealed));
 		}
 
 		// the reveal has parked: the whole message is visible
-		[[nodiscard]] bool done() const { return visible_count() >= m_text.size(); }
+		[[nodiscard]] bool done() const { return visible_count() >= m_total; }
 
 	private:
-		std::string m_text;
+		std::size_t m_total = 0;
 		double m_hold_seconds = 0.0;
 		double m_chars_per_second = 0.0;
 		double m_elapsed_seconds = 0.0;

@@ -4,8 +4,10 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace hb::client
 {
@@ -65,5 +67,21 @@ namespace hb::client::item_text
 
 	// "Female only" / "Male only"; empty for an unrestricted item
 	[[nodiscard]] std::string sex_restriction_line(int sex_restriction);
+
+	// "Aresden only" / "Elvine only"; empty for an item every faction may use (HB-0463)
+	[[nodiscard]] std::string faction_restriction_line(int faction_restriction);
+
+	// one tooltip row of the set block; a lit/dim row (a member piece, a bonus) draws lit when `active`
+	struct set_line
+	{
+		std::string text;
+		bool lit_when_active = false;
+		bool active = false;
+	};
+
+	// per set the item belongs to (HB-0465): "<set name> (worn/required)", every member piece (active = worn), then
+	// one row per non-zero damage bonus (active = the set is complete)
+	[[nodiscard]] std::vector<set_line> set_lines(const content_cache& content, int item_id,
+	                                                 std::span<const int> worn_item_ids);
 
 } // namespace hb::client::item_text

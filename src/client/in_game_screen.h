@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
+#include "set_shadow_trail.h" // the Dark Knights set's smoke trail and shimmer
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
 #include "dialog.h"
 #include "dialogs.h" // spell_book_entry (the rows the screen builds from the cache + spell_learned)
@@ -11,6 +12,7 @@
 #include "entity_hitmask.h"
 #include "entity_renderer.h" // equipped_visual (the worn-piece unit build_worn yields)
 #include "fireflies.h"
+#include "gm_tag_art.h" // the GM-mode tag on the character and in the chat log (HB-0479)
 #include "font_cache.h" // font_face - the floating readouts name the face they resolve their atlas from
 #include "game_settings.h" // stat_value_format / exp_value_format (the HUD bar text formatters)
 #include "graphics_settings.h"
@@ -31,6 +33,7 @@
 #include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
 #include "spell_player.h"  // the data-driven magic layer (spells composed from effect blocks)
 #include "status_icon_bar.h" // the status icon row above the action bar (+ its hover tooltip)
+#include "status_feed.h"     // the top-centre status feed (HB-0480)
 #include "status_overlays.h" // the colour a status casts over the entity carrying it (spells.md 4.47)
 #include "tap_marker.h"      // the ring on the ground at a walk click (HB-0400)
 #include "teleport_smoke.h"  // the smoke over teleport tiles (HB-0348)
@@ -186,6 +189,10 @@ namespace hb::client
 		// the player's worn equipment overlay (display_id + slot per piece) - the per-entity cache the user
 		// described: seeded by entity_appeared, overridden by entity_equipment_updated, dropped when it vanishes.
 		std::vector<panel_item> worn;
+		// the persistent set visual the server computed from the worn gear (game::item_set_bonus; 0 = none)
+		std::uint8_t worn_set_visual = 0;
+		// HB-0479: in GM mode (entity_appeared, then entity_gm_mode_changed): the gm_tag overlay draws on it
+		bool gm_mode = false;
 		bool dead = false;            // an entity that took its killing blow (playing the dying animation)
 		double fade_elapsed = -1.0;   // corpse fade clock: < 0 = not fading; counts up once retired (entity_vanished)
 		// The last streamed entity_hp (-1 = never sent); recorded for the journal, not drawn (1999 drew no bar).
@@ -369,6 +376,8 @@ namespace hb::client
 		static constexpr double spell_cast_memory_seconds = 70.0;
 		// The rune circle played at the caster's feet for the whole charge; its height is authored on the sheet.
 		static constexpr std::string_view spell_charge_effect = "energy_ball_8";
+		// The Hero set's flourish (HB-0465), played on the wearer at each attack and successful cast.
+		static constexpr std::string_view hero_item_flameburst_effect = "hero_item_flameburst";
 #ifdef DEF_CLAUDE_TESTING
 		// The closed set of reasons a cast in flight drops a world click (client.warnings / cast_click_ignored).
 		// left click: an aim is already on the wire
@@ -392,12 +401,16 @@ namespace hb::client
 		static constexpr double pickup_cooldown_seconds = 0.2;
 		// a non-owner sees a ground item faded to this alpha during the owner-protection window (255 = full)
 		static constexpr std::uint8_t ground_item_unowned_alpha = 110;
-		// how long an action-rejection notice (full tile, full bag, ...) stays on screen, in seconds
-		static constexpr double ground_notice_seconds = 2.5;
-		// The scan readout holds longer than a rejection notice, but stays transient: it is a snapshot.
-		static constexpr double spell_scan_notice_seconds = 6.0;
-		// the notice baseline y in the 480-tall UI view (upper-middle, clear of the bottom HUD)
-		static constexpr float ground_notice_y = 158.0f;
+		// HB-0480 hunger warnings, in percent of max_hunger: each fires once on crossing below, re-arms above
+		static constexpr int hunger_warn_low = 25;
+		static constexpr int hunger_warn_starving = 10;
+		static constexpr int vital_percent_full = 100;
+		// HB-0480: the health warning, in percent of max_hp; once per crossing below, re-armed above
+		static constexpr int health_danger_percent = 20;
+		// a pickup's feed line waits this long for the snapshot that proves it; a refusal never sends one
+		static constexpr double pickup_report_window_seconds = 3.0;
+		// an on_cooldown refusal this soon after an item use names that item
+		static constexpr double item_use_report_window_seconds = 2.0;
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
 		static constexpr int ground_label_gap_pixels = 24;
 		static constexpr color ground_label_color{232, 226, 208, 255};
@@ -435,6 +448,8 @@ namespace hb::client
 		// Snap an eased vital fill to its target: an exponential approach sticks one ulp short, at both ends.
 		static constexpr double vital_fill_snap_epsilon = 1e-6;
 		static constexpr std::size_t vital_bar_count = 4; // hp, mp, sp, hunger
+		// how close to full the exp bar must ease before a level-up wrap restarts it from empty
+		static constexpr double exp_wrap_full_epsilon = 0.002;
 
 		// Flatten a sim entity into its relationship identity (shared builders, so client and server agree).
 		[[nodiscard]] static hb::shared::game::combatant_identity identity_of(const hb::shared::game::entity& subject,
@@ -451,6 +466,10 @@ namespace hb::client
 
 		// Items-cache row -> the panel_item fields every window reads; durability is set by each caller.
 		static void apply_item_definition(panel_item& entry, const hb::shared::net::item_cache_row& def);
+
+		// Applies pushed cache entries (one cache_update, or a cache_update_batch's entries), then re-derives what
+		// the changed resources fed: item copies, tinted sprite variants, the spell book (HB-0477).
+		void apply_cache_updates(std::span<const hb::shared::net::cache_update> updates);
 
 		// The original's damage yellow: RGB(85,85,8) at x2 brightness in RGB565 space -> (165,170,16).
 		static constexpr color damage_number_color{165, 170, 16, 255};
@@ -740,25 +759,14 @@ namespace hb::client
 		// Below this opacity a pool is invisible on any ground, so it is not drawn at all.
 		static constexpr double airborne_shadow_min_opacity = 0.04;
 
-		// PETS (HB-0437): the 1999 draw offsets from the owner's anchor (re-tune here), the west-facing shift for
-		// facings N, NE, W, NW (1999 directions 1, 2, 7, 8), and a gentle float.
-		static constexpr double pet_offset_x = 20.0;
-		static constexpr double pet_offset_y = -20.0;
-		static constexpr double pet_offset_west_x = -30.0;
+		// PETS (HB-0437): the follow and a gentle float. Each pet's look (offsets, ring, orb, effects, timings, tiers)
+		// is its pets_registry.json row (HB-0471).
 		static constexpr double pet_follow_rate = 6.0; // per second: ~95% of the way in half a second, a floaty follow
 		static constexpr double pet_snap_tiles = 4.0; // a jump this far is a teleport or a map change: snap, never glide
 		static constexpr double pet_snap_distance = pet_snap_tiles * tile_pixels;
 		static constexpr double pet_bob_pixels = 1.5;
 		static constexpr double pet_bob_speed = 2.2; // radians per second
-		// The ring centres on the angel's frame: its middle across, 55% of the way down.
-		static constexpr double pet_ring_centre_down = 0.55;
-		static constexpr std::string_view pet_ring_back_effect = "pet_ring_back";
-		static constexpr std::string_view pet_ring_front_effect = "pet_ring_front";
 		static constexpr double pet_orb_trail_alpha = 0.35; // the k-th trail frame draws at this / k
-		// The orb's path for its sparks: the ring's ellipse in world px, tilted either way per ring.
-		static constexpr double pet_orb_radius_x = 14.0; // the 12-frame ring is ~28 x 20 px
-		static constexpr double pet_orb_radius_y = 5.5;
-		static constexpr double pet_orb_tilt = 0.35; // radians
 		// The glow's breathing on top of its tier strength.
 		static constexpr double pet_glow_pulse = 0.08;
 		static constexpr double pet_glow_pulse_speed = 3.0; // radians per second
@@ -775,14 +783,12 @@ namespace hb::client
 		static constexpr double pet_orb_spark_life = 0.7;
 		static constexpr double pet_orb_spark_brightness = 0.75; // the orbs' glints sit under the body's
 		static constexpr double pet_spark_whiten = 0.6; // share of the way from the pet's colour to white: a warm glint
-		static constexpr std::string_view pet_sparkle_effect = "pet_sparkle"; // a twinkle: grow, flare, shrink
 		static constexpr std::uint64_t pet_spark_seed = 0x706574ull; // "pet": sparks need no fresh seed per run
 		// The ground light under a lit tier, before the lifted-pool share and reach.
 		static constexpr double pet_pool_radius = 11.0; // subtle: a faint tint under the angel (user, 2026-10-10)
 		static constexpr double pet_pool_intensity = 0.16;
 		static constexpr double pet_pool_intensity_per_size = 0.04;
-		// HB-0438: the summon flash is effect data (effects.json `flash`); only its growth per tier is the pet's own.
-		static constexpr std::string_view pet_summon_flash_effect = "pet_summon_flash";
+		// HB-0438: the summon flash is effect data (effects.json `flash`, named per pet); its growth per tier here.
 		static constexpr double pet_flash_radius_per_tier = 5.0;
 		// Both parts sort on the owner's tile at the entity tie; the layer order puts them either side of the owner.
 		static constexpr int entity_draw_tie = 1;
@@ -1384,8 +1390,8 @@ namespace hb::client
 		void draw_pet_flash(renderer& target, const pet_draw& placed, double alpha);
 		// The pet's veil from its owner's (status_body_alpha_of / the veil's ripple), resolved into `out`.
 		void resolve_pet_veil(const pet& subject, pet_draw& out) const;
-		// The summon flash's record (effects.json), or its built-in defaults when the record is missing.
-		[[nodiscard]] const flash_spec& pet_flash() const;
+		// The pet's summon flash record (effects.json, named by its registry row), or the built-in defaults when missing.
+		[[nodiscard]] const flash_spec& pet_flash(const pet& subject) const;
 		// The flash's area bloom over the composited world (the over-expose pass), capped by daylight.
 		void draw_pet_flash_blooms(renderer& target);
 		// HB-0424: the critical-strike count centred on the stance face, in the cast name's bold face and backdrop
@@ -1393,7 +1399,7 @@ namespace hb::client
 		// HB-0424: false only once the server has said none are held; a critical is then never armed or sent
 		bool critical_strike_held() const;
 		// The angel's alpha under its summon flash: hidden at the peak, revealed as the flash fades.
-		[[nodiscard]] double pet_flash_level(double flash_elapsed) const;
+		[[nodiscard]] double pet_flash_level(const pet& subject) const;
 		// A lit tier's ground light (the lifted pool, HB-0397) and the base tier's shadow pool.
 		void gather_pet_lights(double extra_seconds);
 		void draw_pet_shadow_pools(renderer& target);
@@ -1552,7 +1558,7 @@ namespace hb::client
 		// The amount-picker modal's result: if confirmed, drop `quantity` of the pending item.
 		void on_drop_quantity(bool confirmed, int quantity);
 		// The confirmation prompt for an owned item ("Drop <name>?"), or a generic prompt when the name is unknown.
-		[[nodiscard]] std::string drop_confirm_message(std::uint64_t guid) const;
+		[[nodiscard]] rich_text::template_text drop_confirm_message(std::uint64_t guid) const;
 		std::uint64_t m_pending_drop_guid = 0; // the item awaiting the drop-confirm modal's decision (0 = none)
 		// Selling a stack reuses the same picker (its own callback): open it for the pending item, then on confirm
 		// send the sell request for `quantity`. A single item sells at once with no picker.
@@ -1589,7 +1595,7 @@ namespace hb::client
 		struct readout_style
 		{
 			font* base = nullptr;              // the pinned face; its line height is the pre-scale measurement
-			font_face face = font_face::body;  // what the draw pass resolves its atlas from
+			font_face face = font_face::general;  // what the draw pass resolves its atlas from
 			double scale = 1.0;                // pre-world-scale multiplier applied to that face
 		};
 		// Which of the three 1999 size tiers a readout draws in.
@@ -1981,6 +1987,12 @@ namespace hb::client
 		// smoothed bar fill fractions (0=hp,1=mp,2=sp,3=hunger), eased toward the true value each update so a
 		// hit/heal slides the bar instead of snapping. < 0 = not yet seeded (snaps to the real value on frame 1).
 		std::array<double, vital_bar_count> m_vital_fill{-1.0, -1.0, -1.0, -1.0};
+		// the exp bar's drawn fill (-1 = not yet drawn) and the level-ups it still has to animate through
+		double m_exp_fill = -1.0;
+		int m_exp_pending_wraps = 0;
+		// one exponential step of a HUD bar toward its target, snapping the first frame and the last ulp
+		static void ease_bar_fill(double& fill, double target, double step_seconds);
+		void update_exp_fill(double step_seconds);
 		// this map's objects, keyed by the server's object instance id (filled by object_appeared, dropped by
 		// object_vanished). Empty until the server streams objects into the player's interest area.
 		std::unordered_map<std::uint32_t, map_object> m_map_objects;
@@ -2103,16 +2115,27 @@ namespace hb::client
 		// The client's best estimate of the server clock in epoch ms (the last sync extrapolated by local steady
 		// time), or 0 if the clock has not synced yet. Used for the owner-window fade.
 		[[nodiscard]] std::uint64_t server_now_ms() const;
-		// Show a brief on-screen reason an action was rejected (drop onto a full tile, full bag, ...). Maps the
-		// wire code to a lang.json line and holds it for a few seconds.
+		// A refused action's reason on the status feed (HB-0480): the wire code mapped to a lang.json line.
 		void show_notice(hb::shared::net::notice_code code);
-		// The same notice line, driven by a LOCAL event rather than a server code (the force-attack latch).
-		// Takes the lang.json id; the two share one text slot so a notice can never stack on a notice.
-		void show_local_notice(std::string_view lang_id);
-		// The notice slot for a composed line (the Scan readout), with its own duration.
-		void show_notice_text(std::string text, double seconds);
-		std::string m_notice_text;       // the current action-rejection notice (empty = none shown)
-		double m_notice_seconds = 0.0;   // remaining display time for m_notice_text
+		// A LOCAL event's status line (the force-attack latch, a client-side refusal), by lang.json id.
+		void show_local_notice(std::string_view lang_id, status_kind kind);
+		// A composed status line (the Scan readout, a script_text) on the feed.
+		void show_notice_text(std::string text, status_kind kind);
+		// HB-0480: the status feed, top-centre; every general status line goes here
+		status_feed m_status_feed{m_context};
+		// the feed's own derived lines: a pickup proven by the next snapshot, a level gained, hunger crossing down
+		void report_pickup(const std::vector<panel_item>& bag_before);
+		void report_hunger();
+		void report_health();
+		bool m_health_danger_armed = true;
+		[[nodiscard]] std::string item_display_name(int item_id, std::string_view internal_name) const;
+		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
+		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
+		double m_pending_pickup_seconds = 0.0;        // left in its report window
+		std::uint64_t m_last_use_guid = 0;            // the bag item last sent for use (0 = none)
+		double m_last_use_seconds = 0.0;              // left in its cooldown-report window
+		bool m_hunger_low_armed = true;               // re-armed when hunger rises back above the threshold
+		bool m_hunger_starving_armed = true;
 		double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
 		bool m_ground_names_toggled = false;  // toggle-mode latch for Alt-revealed ground-item labels
 		bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
@@ -2190,7 +2213,8 @@ namespace hb::client
 		void send_inventory_move(std::uint64_t guid, int pos_x, int pos_y, int pos_z);
 		// Equip an owned bag item (server resolves the slot + conflicts) / take an equipped item off. No-ops when
 		// not networked. The server re-sends the full inventory snapshot, which rebuilds the bag + equipped views.
-		void send_equip(std::uint64_t guid);
+		// target_slot: 0 = the server chooses; a ring may name right_finger (10) or left_finger (11)
+		void send_equip(std::uint64_t guid, std::uint8_t target_slot);
 		void send_unequip(std::uint64_t guid);
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
@@ -2308,6 +2332,8 @@ namespace hb::client
 		// The faction log and input line; say lines go straight to m_say via m_on_say.
 		chat_overlay m_chat{m_context};
 		void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
+		// HB-0478: a resolved command (id + raw argument words) to the world server
+		void send_chat_command_request(std::uint16_t command_id, const std::vector<std::string>& args);
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};
@@ -2383,6 +2409,8 @@ namespace hb::client
 		void handle_spell_cast_begin(const hb::shared::net::spell_cast_begin& begin);
 		// A cast landed: play its beat schedule; a beat's target_id is an anchor, never a hit list.
 		void handle_spell_cast_resolved(const hb::shared::net::spell_cast_resolved& resolved);
+		// A worn set's visual bonus (game::item_set_bonus) on the attacker or caster; none plays nothing.
+		void play_set_bonus(std::uint32_t object_id, std::uint8_t set_bonus);
 		// A caster's wind-up ended without firing (0x00C6): take down its circle, pose, voice and name.
 		void handle_spell_cast_cancelled(const hb::shared::net::spell_cast_cancelled& cancelled);
 		// A spell struck: flinch and readout scheduled onto the anchoring beat; a field tick lands at once.
@@ -2569,13 +2597,25 @@ namespace hb::client
 		// The pets (HB-0437), keyed by their object id; kept apart from m_remote_entities so nothing picks one.
 		std::unordered_map<std::uint32_t, pet> m_pets;
 		pet_art m_pet_art;
-		const flash_spec* m_pet_flash = nullptr; // resolved on the first pet, since the lookup allocates
+		// by pet id, resolved on that pet's first sight, since the lookup allocates
+		std::unordered_map<std::uint8_t, const flash_spec*> m_pet_flashes;
 		std::vector<pet_draw> m_pet_draws; // this frame's, rebuilt with m_draw_items
 		hb::shared::util::rng m_pet_rng{pet_spark_seed};
 		// The one drawer every crackling body shares - it holds only its strip texture and scratch paths.
 		static_electricity m_static_electricity;
 		// The static along critical strikes' paths (HB-0365): its tuning, the strikes in flight and its own drawer.
 		critical_static m_critical_static;
+		// The persistent worn-set visuals (dark_knight_shadow): every shadowed player's trail. Our own kind is derived
+		// from our worn item ids and the cached sets (the server sends no entity packets about ourselves).
+		set_shadow_trail m_set_shadow_trail;
+		[[nodiscard]] std::uint8_t self_set_visual() const;
+		[[nodiscard]] std::uint8_t set_visual_of(const hb::shared::game::entity& subject) const;
+		// HB-0479: is this entity (the local player or a remote one) in GM mode?
+		[[nodiscard]] bool gm_mode_of(const hb::shared::game::entity& subject) const;
+		// HB-0479: the gm_tag on every GM-mode character, additive and centred on its body's drawn box; a late pass
+		// over every entity and effect, under only the say bubbles
+		void draw_gm_tags(renderer& target, double extra_seconds);
+		void on_gm_mode_changed(const hb::shared::net::entity_gm_mode_changed& changed);
 		// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 		// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 		double m_status_aura_seconds = 0.0;
@@ -2845,6 +2885,10 @@ namespace hb::client
 		std::deque<predicted_shot> m_predicted_shots;
 		// the arrow's art, sharp-enabled; loaded on the first draw, null when the sheet is missing
 		std::unique_ptr<sprite> m_arrow_sprite;
+		// HB-0479: the gm_tag art (world overlay + chat tag), loaded on the first draw; our own GM mode, set by
+		// entity_gm_mode_changed naming our id
+		gm_tag_art m_gm_tag;
+		bool m_self_gm_mode = false;
 		// The same sheet as a plain texture, for the shadow's turned quad (a sprite keeps its sheet private)
 		std::unique_ptr<texture> m_arrow_shadow_sheet;
 		bool m_arrow_sprite_tried = false;

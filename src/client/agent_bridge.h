@@ -85,6 +85,7 @@ namespace hb::client
 			inject_message,
 			path_bench,
 			set_item_tint,
+			feed_push,
 			unknown,
 		};
 		static constexpr auto command_names = std::to_array<std::pair<std::string_view, command>>({
@@ -119,6 +120,7 @@ namespace hb::client
 			{"inject_message", command::inject_message},
 			{"path_bench", command::path_bench},
 			{"set_item_tint", command::set_item_tint},
+			{"feed_push", command::feed_push},
 		});
 
 		// Agent key names -> the client key_code vocabulary (events.h).

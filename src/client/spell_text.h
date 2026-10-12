@@ -3,17 +3,11 @@
 #include "shared/game/spell.h" // damage_element - the element a spell names, the server's own vocabulary
 
 #include <cstdint>
-#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-namespace hb::client
-{
-	class font;
-}
 
 namespace hb::client::spell_text
 {
@@ -54,26 +48,10 @@ namespace hb::client::spell_text
 	// --- the description, and the values woven through it ------------------------------------------------
 	// NAMED placeholders ({damage_min}) so a translator can reorder them; an unresolved one stays VERBATIM (4.29)
 
-	// one run of woven text; `emphasis` marks a VALUE, which the tooltip lifts out of the body grey
-	struct description_span
-	{
-		std::string text;
-		bool emphasis = false;
-	};
-
 	using description_value = std::pair<std::string, std::string>; // {name, text} - e.g. {"mana", "12"}
 
-	// the sentence as alternating prose / value runs, every {name} the list covers substituted
-	[[nodiscard]] std::vector<description_span> weave(std::string_view text,
-	                                                  std::span<const description_value> values);
-
-	// Greedy word wrap that keeps each word's emphasis. `measure` reports widths in wrap_width's units, so
-	// this stays free of the draw.
-	[[nodiscard]] std::vector<std::vector<description_span>> wrap_spans(
-		std::span<const description_span> spans, int wrap_width,
-		const std::function<int(std::string_view)>& measure);
-
-	// a font as wrap_spans' measure callback, shared by every caller; `f` must outlive it
-	[[nodiscard]] std::function<int(std::string_view)> measure_with(font& f);
+	// The description as rich-text markup: the server's sentence escaped (shown verbatim, never parsed) and every
+	// {name} the list covers replaced by its value inside the "value" named colour (text_colors.json)
+	[[nodiscard]] std::string weave_markup(std::string_view text, std::span<const description_value> values);
 
 } // namespace hb::client::spell_text

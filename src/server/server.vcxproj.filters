@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="helbreath\chat\commands\cmd">
+      <UniqueIdentifier>{ef9957ef-df5e-4d5e-ac5a-7ed1781dc40c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\chat\commands">
+      <UniqueIdentifier>{5fc4b1f2-c2c0-418b-9668-ec927ac650e3}</UniqueIdentifier>
+    </Filter>
     <Filter Include="application">
       <UniqueIdentifier>{b6de2a61-ddca-5048-9f51-3ac713b5f594}</UniqueIdentifier>
     </Filter>
@@ -190,6 +196,18 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="world_runtime_self_test_chat_commands.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_chat_commands.cpp">
+      <Filter>helbreath\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_gm.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\chat_command_manager.cpp">
+      <Filter>helbreath\chat\commands</Filter>
+    </ClCompile>
     <ClCompile Include="app.cpp" />
     <ClCompile Include="chat_log.cpp">
       <Filter>helbreath\chat</Filter>
@@ -419,6 +437,21 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="chat_commands\all_chat_commands.h">
+      <Filter>helbreath\chat\commands</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\chat_command_manager.h">
+      <Filter>helbreath\chat\commands</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\chat_command.h">
+      <Filter>helbreath\chat\commands</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_gm.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\chat_command_id.h">
+      <Filter>helbreath\chat\commands</Filter>
+    </ClInclude>
     <ClInclude Include="active_status.h">
       <Filter>helbreath\spells</Filter>
     </ClInclude>

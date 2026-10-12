@@ -100,7 +100,7 @@ namespace hb::client
 		// Heading rows take their band, gap and indent from these metrics.
 		void set_header_metrics(const section_metrics& metrics) { m_header_metrics = metrics; }
 
-		// Rebuild the rows (hover and selection are kept, clamped to the new item count).
+		// Rebuild the rows. set_items keeps hover and selection, dropping either past the new item count.
 		void clear();
 		void add_item();
 		void add_header(std::string text);

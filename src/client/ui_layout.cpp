@@ -84,9 +84,6 @@ namespace hb::client
 		m_entries.push_back(entry{false, m_content_height, m_item_height, {}});
 		m_content_height += m_item_height;
 		m_item_count = static_cast<int>(m_items.size());
-		// a re-fill that came up shorter drops the hover / selection it no longer has
-		m_hovered = std::min(m_hovered, m_item_count - 1);
-		m_selected = std::min(m_selected, m_item_count - 1);
 	}
 
 	void row_list::add_header(std::string text)
@@ -106,9 +103,14 @@ namespace hb::client
 		{
 			add_item();
 		}
-		if (count <= 0)
+		// clamped once the refill is whole (per add_item it snapped every hover to row 0, HB-0485): a refill
+		// that came up shorter drops the hover / selection it no longer has
+		if (m_hovered >= m_item_count)
 		{
 			m_hovered = -1;
+		}
+		if (m_selected >= m_item_count)
+		{
 			m_selected = -1;
 		}
 	}

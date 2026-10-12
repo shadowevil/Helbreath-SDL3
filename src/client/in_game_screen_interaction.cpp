@@ -282,6 +282,13 @@ namespace hb::client
 		hb::shared::net::pickup_request request;
 		request.ground_instance_id = ground_instance_id;
 		m_connection.queue(request.serialize());
+		// HB-0480: the feed names the pickup once the next bag snapshot proves the item arrived
+		if (const auto found = m_ground_items.find(ground_instance_id); found != m_ground_items.end())
+		{
+			m_pending_pickup_item_id = found->second.item_id;
+			m_pending_pickup_name = found->second.item_name;
+			m_pending_pickup_seconds = pickup_report_window_seconds;
+		}
 		// Optimistic, like the equip click: the client already gates range and ownership, so a refusal is
 		// rare, and waiting for the server would put the sound noticeably behind the grab.
 		m_context.audio.play(sound_bindings::event("item_obtained"));
@@ -615,7 +622,7 @@ namespace hb::client
 			}
 			const hb::shared::net::item_cache_row* definition =
 				m_context.content.item_of(static_cast<std::uint16_t>(piece.item_id));
-			if (definition != nullptr && game::is_ranged_weapon(definition->item_type, definition->ammo_type))
+			if (definition != nullptr && game::is_ranged_weapon(definition->item_type, definition->ammo_sub_type))
 			{
 				return true;
 			}
@@ -743,7 +750,7 @@ namespace hb::client
 		{
 			if (event.attacker_id == m_player.id())
 			{
-				show_local_notice("world.notice.no_arrows");
+				show_local_notice("world.notice.no_arrows", status_kind::warning);
 			}
 			return;
 		}

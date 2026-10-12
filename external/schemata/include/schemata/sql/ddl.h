@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -210,9 +211,37 @@ private:
 ///
 /// `strict` says the live table is a SQLite `STRICT` one, which refuses a
 /// column declared any other way -- whatever the model says about it.
+///
+/// `after` places the column, on the MySQL family: `AFTER` the column it
+/// names, or `FIRST` where it names none (an empty string). Left out, the
+/// column goes last, which is all SQLite can do -- it is ignored there.
 [[nodiscard]] std::string add_column_sql(std::string_view table, const Column& column,
                                          Dialect dialect, std::string_view collation = {},
-                                         bool strict = false);
+                                         bool                              strict = false,
+                                         const std::optional<std::string>& after  = {});
+
+/// One column `reorder_columns_sql` moves: redefined as `column` with
+/// `collation`, `AFTER` the column `after` names, or `FIRST` where it is empty.
+///
+/// `definition`, where it is not empty, is written in place of `column` and
+/// `collation`, verbatim: the live column's own clause, as `SHOW CREATE TABLE`
+/// prints it, so the move changes its place and nothing else.
+struct ColumnMove {
+    Column      column;
+    std::string collation;
+    std::string after;
+    std::string definition{};
+};
+
+/// `ALTER TABLE ... MODIFY COLUMN ... AFTER ...`, one clause a column, for the
+/// MySQL family only; SQLite rebuilds the table instead.
+///
+/// The clauses run in order, each against the order the ones before it left.
+/// `instant` asks for `ALGORITHM=INSTANT`, which the server refuses (1845,
+/// 1846) rather than copy the table.
+[[nodiscard]] std::string reorder_columns_sql(std::string_view               table,
+                                              const std::vector<ColumnMove>& moves,
+                                              Dialect dialect, bool instant);
 
 [[nodiscard]] std::string drop_column_sql(std::string_view table, std::string_view column,
                                           Dialect dialect);
@@ -256,6 +285,16 @@ private:
                                         std::string_view expression, Dialect dialect);
 [[nodiscard]] std::string drop_check_sql(std::string_view table, std::string_view name,
                                          Dialect dialect);
+
+/// Replace a CHECK in one statement, MySQL family only: `drop_check_sql()`'s
+/// DROP of `from` and `, ADD CONSTRAINT <name> CHECK (<expression>)`. Both
+/// servers apply the two together or not at all, so a row the new rule
+/// refuses fails the statement (MySQL 3819, MariaDB 4025) with the old CHECK
+/// still in place -- where a DROP and an ADD run apart leave the table with
+/// none. `name` may be `from`.
+[[nodiscard]] std::string replace_check_sql(std::string_view table, std::string_view from,
+                                            std::string_view name, std::string_view expression,
+                                            Dialect dialect);
 
 /// True when a single integer identity primary key must be declared inline.
 ///

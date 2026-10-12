@@ -1,0 +1,23 @@
+{
+  "id": "HB-0467",
+  "summary": "world seed 0039 header states a wrong content sha256 - world_boot_verify step 5 fails",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-12T04:03:53Z",
+  "updated": "2026-10-12T04:23:24Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/server/db/world/data/0039_long_bow_bow_slot.sql",
+      "stage/server/db/world/data/0040_item_forge_rebuild.sql"
+    ],
+    "tickets": [
+      "HB-0460"
+    ]
+  },
+  "body": "Found 2026-10-11 (sql, rc.17 refresh): world_boot_verify fails step 5 at HEAD 926ec97. 0039_long_bow_bow_slot.sql states content sha256 f444ef75...dca24, but a fresh hb_verify world (baseline 0020..0039) AND the dev hb_world both hash 188004637c18bb1dc3c050bca2f98998c832ade3f09cef69a3bfd1c28c5be0be (33 tables, 59485 rows); item 17 equip_position = 13 as 0039 intends. So the rows are right and the header is wrong. 0039 is applied and append-only (editing it changes its content_hash and refuses boot), so the next world data migration (the item rebuild) carries the correct header and supersedes it.\n\nDone 2026-10-11 (sql): world data 0040_item_forge_rebuild.sql states the content hash after it (243ac9f9...a55ba). Dev hb_world booted 0040 (applied_by 0.2.0-alpha:DEV.63470+46642) and extract_world_seed --hash of dev matches the header exactly (33 tables, 59418 rows). 0039 stays as-is (append-only); the newest file now carries a correct hash.\n"
+}

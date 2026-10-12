@@ -169,9 +169,9 @@ namespace hb::server
 				break;
 			}
 			const item_definition* def = m_items.definition_of(listing.item_id);
-			if (def == nullptr || def->buy_price < 0)
+			if (def == nullptr || def->buy_price < 0 || !item_serves_faction(session, *def))
 			{
-				continue; // unknown or unbuyable listing: never offered
+				continue; // unknown, unbuyable or another faction's (HB-0463) listing: never offered
 			}
 			hb::shared::net::shop_stock_row row;
 			row.item_id = static_cast<std::uint32_t>(listing.item_id);
@@ -371,6 +371,11 @@ namespace hb::server
 		{
 			return; // not stocked here / not buyable
 		}
+		if (!item_serves_faction(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction); // never listed: forged
+			return;
+		}
 		// Clamped, never refused for asking too much: at most one full stack per purchase, one at a time for anything
 		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376).
 		const std::int64_t asked = static_cast<std::int64_t>(request.quantity);
@@ -540,6 +545,11 @@ namespace hb::server
 			// Not loaded: refused. The buyback_history key to items removes a row whose item left hb_world, so
 			// this is defence in depth, and a sale is never destroyed for it.
 			return;
+		}
+		if (!item_serves_faction(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
+			return; // another faction's piece (HB-0463); the row stays in the pool
 		}
 		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
 		// the rest stays in the pool row.

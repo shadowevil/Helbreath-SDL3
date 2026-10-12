@@ -38,14 +38,8 @@ namespace hb::client
 	void revive_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		const std::vector<std::string> lines = body.wrap_text(std::string(lang::get("world.death_message")), area.width);
-		const int line_step = body.get_line_height() + line_gap;
-		int y = area.y + message_top_pad;
-		for (const std::string& line : lines)
-		{
-			body.draw_text_centered(target, line, area.x, area.width, y, ui_colors::panel_body);
-			y += line_step;
-		}
+		rich_text::draw_centred(target, m_body, lang::get("world.death_message"), {}, rich_text::all_syntax, body,
+		                        line_gap, area.x, area.width, area.y + message_top_pad, ui_colors::panel_body);
 		// Revive is the action the window asks for (bold)
 		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), m_revive_rect,
 		                lang::get("world.revive"), ui_widgets::kit_btn_l_normal, m_revive_hover, false,

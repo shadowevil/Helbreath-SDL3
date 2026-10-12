@@ -33,7 +33,11 @@ namespace hb::client
 		void set_look(const hb::shared::game::appearance& look) { m_look = look; }
 		void set_items(std::span<const panel_item> items);
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
-		void set_equip_handler(std::function<void(std::uint64_t)> handler) { m_on_equip = std::move(handler); }
+		// (guid, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
+		void set_equip_handler(std::function<void(std::uint64_t, std::uint8_t)> handler)
+		{
+			m_on_equip = std::move(handler);
+		}
 
 		// item_drop_target: a bag item dropped on the Character window equips it (the server resolves the slot).
 		[[nodiscard]] bool can_accept_drop(const drag_payload& payload, int local_x, int local_y) const override;
@@ -227,6 +231,7 @@ namespace hb::client
 		static constexpr color slot_border{116, 106, 88, 255};
 		static constexpr color weapon_slot_border{150, 120, 84, 255};
 		static constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
+		static constexpr color slot_blocked_overlay{0, 0, 0, 150};    // a slot a worn body suit replaces
 		// an oversized icon is scaled toward a touch over the slot size (only a thin margin trimmed), never below half
 		static constexpr double slot_fit_factor = 1.15;
 		static constexpr double slot_min_icon_scale = 0.5;
@@ -301,8 +306,14 @@ namespace hb::client
 		void begin_equip_drag(std::uint64_t guid, screen_context& ctx); // promote an armed press to a brokered drag
 		void ensure_stats_init(); // set the two category dropdowns' option lists once
 		doll_metrics draw_doll(renderer& target, screen_context& ctx, int anchor_x, int anchor_y);
-		// The item a slot shows: an exact match, else (One-Handed slot only) a two-handed weapon, as 1999 drew it
+		// The item a slot shows: the piece whose worn slot draws in that cell (see display_cell)
 		[[nodiscard]] const panel_item* equipped_in(int equip_position) const;
+		// The sheet cell a worn slot shows in: a two-hander in the main hand, a bow in the left, a body suit on Body
+		[[nodiscard]] static int display_cell(int worn_slot);
+		// True when a worn body suit replaces this cell's slot (every covered slot but Body, which shows the suit)
+		[[nodiscard]] bool cell_blocked_by_suit(int equip_position) const;
+		// The slot cell under a window-local point, or 0 when the point is on no cell
+		[[nodiscard]] int cell_at(int local_x, int local_y) const;
 		void place_slots(const rect& box, const doll_metrics& dm);
 
 		void draw_banner(renderer& target, screen_context& ctx, const rect& area);
@@ -319,7 +330,7 @@ namespace hb::client
 		hb::shared::game::appearance m_look{};
 		std::vector<panel_item> m_items;
 		std::function<void(std::uint64_t)> m_on_unequip;
-		std::function<void(std::uint64_t)> m_on_equip; // a bag item dropped on the window equips it
+		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
 		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
 		bool m_level_up_hover = false;
 		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off

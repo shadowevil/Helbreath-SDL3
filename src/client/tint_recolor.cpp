@@ -13,6 +13,11 @@ namespace hb::client::tint_recolor
 	static constexpr float channel_max = 255.0f;
 	static constexpr std::size_t rgba_bytes = 4;
 	static constexpr std::size_t alpha_offset = 3;
+	// The curve's exponent stays in [1/4, 4]: past that a near-black or near-white frame would crush to flat.
+	static constexpr float min_luma_exponent = 0.25f;
+	static constexpr float max_luma_exponent = 4.0f;
+	// Lumas this close to 0 or 1 have no usable log; the curve is left flat there.
+	static constexpr float luma_epsilon = 0.01f;
 
 	struct rgb_float
 	{
@@ -55,11 +60,19 @@ namespace hb::client::tint_recolor
 		return static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * channel_max));
 	}
 
-	color recolor_pixel(const color& base, const color& tint, float strength)
+	float luma_exponent(float frame_luma, const color& tint)
+	{
+		const rgb_float t{tint.r / channel_max, tint.g / channel_max, tint.b / channel_max};
+		const float from = std::clamp(frame_luma, luma_epsilon, 1.0f - luma_epsilon);
+		const float to = std::clamp(luminance(t), luma_epsilon, 1.0f - luma_epsilon);
+		return std::clamp(std::log(to) / std::log(from), min_luma_exponent, max_luma_exponent);
+	}
+
+	color recolor_pixel(const color& base, const color& tint, float strength, float exponent)
 	{
 		const rgb_float b{base.r / channel_max, base.g / channel_max, base.b / channel_max};
 		const rgb_float t{tint.r / channel_max, tint.g / channel_max, tint.b / channel_max};
-		const rgb_float toned = with_luminance(t, luminance(b));
+		const rgb_float toned = with_luminance(t, std::pow(luminance(b), exponent));
 		const float s = std::clamp(strength, 0.0f, 1.0f);
 		return color{to_channel(b.r + (toned.r - b.r) * s), to_channel(b.g + (toned.g - b.g) * s),
 		             to_channel(b.b + (toned.b - b.b) * s), base.a};
@@ -86,6 +99,36 @@ namespace hb::client::tint_recolor
 		{
 			return (static_cast<std::size_t>(y) * source.atlas_width + x) * rgba_bytes;
 		};
+		// the mask's grey level times its coverage, times the art's own alpha; no mask = the alpha alone
+		const auto strength_at = [&](int column, int row)
+		{
+			const std::size_t read = at(atlas, base.x + column, base.y + row);
+			float strength = atlas.pixels[read + alpha_offset] > 0 ? 1.0f : 0.0f;
+			if (masked)
+			{
+				const std::size_t m = at(mask_atlas, mask.x + column, mask.y + row);
+				const std::span<const std::uint8_t> mp = mask_atlas.pixels;
+				const rgb_float grey{mp[m] / channel_max, mp[m + 1] / channel_max, mp[m + 2] / channel_max};
+				strength *= luminance(grey) * (mp[m + alpha_offset] / channel_max);
+			}
+			return strength;
+		};
+		// HB-0474: the recolored area's mean luminance is mapped to the tint's, so a dark tint darkens as well
+		float weighted_luma = 0.0f;
+		float weight = 0.0f;
+		for (int row = 0; row < base.height; ++row)
+		{
+			for (int column = 0; column < base.width; ++column)
+			{
+				const float strength = strength_at(column, row);
+				const std::size_t read = at(atlas, base.x + column, base.y + row);
+				const rgb_float b{atlas.pixels[read] / channel_max, atlas.pixels[read + 1] / channel_max,
+				                  atlas.pixels[read + 2] / channel_max};
+				weighted_luma += luminance(b) * strength;
+				weight += strength;
+			}
+		}
+		const float exponent = weight > 0.0f ? luma_exponent(weighted_luma / weight, tint) : 1.0f;
 		std::size_t write = 0;
 		for (int row = 0; row < base.height; ++row)
 		{
@@ -94,16 +137,8 @@ namespace hb::client::tint_recolor
 				const std::size_t read = at(atlas, base.x + column, base.y + row);
 				const color pixel{atlas.pixels[read], atlas.pixels[read + 1], atlas.pixels[read + 2],
 				                  atlas.pixels[read + alpha_offset]};
-				// the mask's grey level times its coverage; no mask = every pixel fully (a transparent one stays so)
-				float strength = 1.0f;
-				if (masked)
-				{
-					const std::size_t m = at(mask_atlas, mask.x + column, mask.y + row);
-					const std::span<const std::uint8_t> mp = mask_atlas.pixels;
-					const rgb_float grey{mp[m] / channel_max, mp[m + 1] / channel_max, mp[m + 2] / channel_max};
-					strength = luminance(grey) * (mp[m + alpha_offset] / channel_max);
-				}
-				const color made = strength > 0.0f ? recolor_pixel(pixel, tint, strength) : pixel;
+				const float strength = strength_at(column, row);
+				const color made = strength > 0.0f ? recolor_pixel(pixel, tint, strength, exponent) : pixel;
 				out[write] = made.r;
 				out[write + 1] = made.g;
 				out[write + 2] = made.b;

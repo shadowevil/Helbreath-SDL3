@@ -180,6 +180,9 @@
     <ClCompile Include="character_sheet_dialog.cpp">
       <Filter>helbreath\dialogs\character</Filter>
     </ClCompile>
+    <ClCompile Include="chat_command_input.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
@@ -270,9 +273,6 @@
     <ClCompile Include="emoji_store.cpp">
       <Filter>helbreath\content\emoji</Filter>
     </ClCompile>
-    <ClCompile Include="emoji_text.cpp">
-      <Filter>helbreath\content\emoji</Filter>
-    </ClCompile>
     <ClCompile Include="item_text.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
@@ -296,6 +296,9 @@
     </ClCompile>
     <ClCompile Include="static_electricity.cpp">
       <Filter>helbreath\spells\lightning</Filter>
+    </ClCompile>
+    <ClCompile Include="set_shadow_trail.cpp">
+      <Filter>helbreath\entities\shadows</Filter>
     </ClCompile>
     <ClCompile Include="critical_static.cpp">
       <Filter>helbreath\spells\lightning</Filter>
@@ -440,7 +443,16 @@
     <ClCompile Include="screen_manager.cpp">
       <Filter>engine\screen_framework</Filter>
     </ClCompile>
+    <ClCompile Include="gm_tag_art.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
     <ClCompile Include="say_bubbles.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="rich_text.cpp">
+      <Filter>engine\fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="status_feed.cpp">
       <Filter>helbreath\hud</Filter>
     </ClCompile>
     <ClCompile Include="sdl_renderer.cpp">
@@ -604,6 +616,9 @@
     <ClInclude Include="dialogs.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
+    <ClInclude Include="chat_command_input.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
@@ -700,9 +715,6 @@
     <ClInclude Include="emoji_store.h">
       <Filter>helbreath\content\emoji</Filter>
     </ClInclude>
-    <ClInclude Include="emoji_text.h">
-      <Filter>helbreath\content\emoji</Filter>
-    </ClInclude>
     <ClInclude Include="lang.h">
       <Filter>engine\assets</Filter>
     </ClInclude>
@@ -732,6 +744,9 @@
     </ClInclude>
     <ClInclude Include="static_electricity.h">
       <Filter>helbreath\spells\lightning</Filter>
+    </ClInclude>
+    <ClInclude Include="set_shadow_trail.h">
+      <Filter>helbreath\entities\shadows</Filter>
     </ClInclude>
     <ClInclude Include="critical_static.h">
       <Filter>helbreath\spells\lightning</Filter>
@@ -920,7 +935,16 @@
     <ClInclude Include="screen_manager.h">
       <Filter>engine\screen_framework</Filter>
     </ClInclude>
+    <ClInclude Include="gm_tag_art.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
     <ClInclude Include="say_bubbles.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="rich_text.h">
+      <Filter>engine\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="status_feed.h">
       <Filter>helbreath\hud</Filter>
     </ClInclude>
     <ClInclude Include="sdl_renderer.h">

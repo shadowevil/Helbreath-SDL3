@@ -21,7 +21,8 @@ namespace hb::client
 	// One wrapped row and the width it measured, so centring is a subtraction at draw time (sect. 14).
 	struct say_row
 	{
-		std::string text;
+		std::string text;     // the row as it reads, markup gone (the journal)
+		rich_text::row runs;  // HB-0481: the styled runs, measured at the logical density
 		int width = 0;
 	};
 
@@ -58,6 +59,7 @@ namespace hb::client
 
 	private:
 		// geometry and timing (chat_system.md), in UI-logical space and not ui-scaled: the bubble is the world's
+		static constexpr double full_alpha = 1.0; // a bubble fades by its plate, never its runs
 		static constexpr int say_bubble_max_width = 210; // the wrap column; widens with scale rather than re-wrapping
 		// the log's pitch at one density; the drawn pitch multiplies in the world and text scales
 		static constexpr int say_bubble_line_height = chat_line_height;
@@ -108,7 +110,7 @@ namespace hb::client
 		// that face at the same logical size, baked at `glyph_scale` (world times channel scale); a font cache
 		// reference, never stored (font_cache.h)
 		[[nodiscard]] font& draw_face_for(bool cast, float glyph_scale) const;
-		// wraps to the bubble column through emoji_text (the log's own wrap) and measures each row once
+		// wraps to the bubble column through rich_text (the log's own layout) and measures each row once
 		[[nodiscard]] std::vector<say_row> wrap_message(const std::string& text, bool cast) const;
 		// puts the front message up; `carry_seconds` (<= 0) is the last one's overshoot
 		void show_front(speaker& who, double carry_seconds);

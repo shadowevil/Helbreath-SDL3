@@ -1,0 +1,20 @@
+{
+  "id": "HB-0481",
+  "summary": "Rich-text pre-processor: simple markup parsed once into styled runs",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-12T19:04:29Z",
+  "updated": "2026-10-12T20:23:09Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0480"
+    ]
+  },
+  "body": "User, 2026-10-12. A text pre-processor parses markup ONCE into styled runs (text, weight, named colour, emoji). Layout wraps and measures the runs once; draw only walks them and never sees markup. The syntax must stay simple enough that anyone can use it.\n\nPhase 1: the rich_text pre-processor, with the status feed moved onto it.\nPhase 2: chat and tooltips (fold emoji_text in, keep chat's first-row-only-at-the-margin rule). Also player-typed formatting in chat input (user asked); which syntax players may use is to be decided.\nPhase 3: dialogs and the NPC bar, only where markup is useful.\n\nSecurity: parse only our own templates (lang.json) and, in phase 2, the player's own message text under its allowed subset. Never parse server-filled arguments such as item, NPC or map names, so a name cannot inject markup.\n\nUser, 2026-10-12: once phase 1 works, find every place that does manual font formatting (bold swaps, per-line colours, hand-split text, emoji_text) and move each one onto rich_text. The work is phases 2 and 3 of this ticket, starting with an inventory.\n"
+}

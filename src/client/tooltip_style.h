@@ -45,8 +45,8 @@ namespace hb::client
 		inline constexpr color effect_color{150, 210, 150, 255};   // soft green use-effect line (reads as beneficial)
 		// a restriction the current player VIOLATES draws ui_colors::requirement_unmet instead (the one shared red)
 		inline constexpr color desc_color{162, 162, 165, 255};     // readable grey description (dark but legible)
-		// a value woven into the description prose, lifted out of the body grey (spells.md 4.29)
-		inline constexpr color desc_value_color{232, 224, 205, 255};
+		// a value woven into the description prose is lifted out of the body grey by the "value" named colour in
+		// data/text_colors.json (spells.md 4.29, HB-0481)
 
 		// the item tooltip's post-scales; body_bold has a real bold, so the three sit close together
 		inline constexpr float item_name_scale = 0.82f * readability_scale; // the name (white, bold): 1.025
@@ -75,6 +75,12 @@ namespace hb::client
 		// a row's display size at its post-scale, shared so the measure and the draw cannot round differently
 		[[nodiscard]] int scaled_width(font& face, std::string_view text, float scale);
 		[[nodiscard]] int scaled_height(font& face, float scale);
+
+		// A row authored in lang.json, read as markup (rich_text all_syntax, HB-0481): its width and its draw.
+		// Server content (names, descriptions) never comes through here - it stays plain text.
+		[[nodiscard]] int template_width(font& face, std::string_view text, float scale);
+		void draw_template(renderer& target, font& face, std::string_view text, int x, int y, float scale,
+		                   const color& ink);
 
 	} // namespace tooltip_style
 } // namespace hb::client
