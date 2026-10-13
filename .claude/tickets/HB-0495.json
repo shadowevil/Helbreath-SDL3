@@ -1,18 +1,18 @@
 {
   "id": "HB-0495",
   "summary": "Chat input history: Up/Down cycle through sent messages and commands",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-13T15:20:58Z",
-  "updated": "2026-10-13T15:30:04Z",
+  "updated": "2026-10-13T16:46:53Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-13: keep a history of sent chat messages and commands. With the chat input focused and NO command dropdown open, Up recalls the previous sent line and Down the next, back down to the line being typed (preserved). When the dropdown is open, the arrows keep moving its highlight. Consecutive duplicates are stored once, the history is capped (named constant, e.g. 50), and it is kept for the session.\n"
+  "body": "User 2026-10-13: keep a history of sent chat messages and commands. With the chat input focused and NO command dropdown open, Up recalls the previous sent line and Down the next, back down to the line being typed (preserved). When the dropdown is open, the arrows keep moving its highlight. Consecutive duplicates are stored once, the history is capped (named constant, e.g. 50), and it is kept for the session.\n\nUser confirmed in game 2026-10-13.\n"
 }
