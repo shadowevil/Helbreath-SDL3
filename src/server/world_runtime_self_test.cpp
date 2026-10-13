@@ -2784,22 +2784,30 @@ namespace hb::server
 		worn_once_instance.is_soulbound = 1;
 		item_definition on_equip = bound;
 		on_equip.bind_type = static_cast<int>(game::item_bind::soulbound_on_equip);
-		const bool player_rules = !item_may_leave(player, bound, free_instance) &&
-		                          item_may_leave(player, on_equip, free_instance) &&
-		                          !item_may_leave(player, on_equip, worn_once_instance) && !item_may_obtain(player, cape_rules) &&
+		const bool player_rules = !item_may_leave(bound, free_instance) &&
+		                          item_may_leave(on_equip, free_instance) &&
+		                          !item_may_leave(on_equip, worn_once_instance) && !item_may_obtain(player, cape_rules) &&
 		                          !item_may_wear_another(player, cape_rules) && item_may_obtain(player, cape_open) &&
 		                          item_may_wear_another(player, cape_open);
 		player.gm_mode = true;
-		const bool gm_rules = item_may_leave(player, bound, free_instance) && item_may_obtain(player, cape_rules) &&
+		const bool gm_rules = !item_may_leave(bound, free_instance) && item_may_obtain(player, cape_rules) &&
 		                      item_may_wear_another(player, cape_rules);
-		player.gm_mode = false;
+		// HB-0511: the drop is tried IN GM mode; the refusal sends the notice and the bag, never a ground spawn.
 		hold(bound_item_guid, bound_item_id, 1, location_inventory);
 		bool bound_notice = false;
+		int other_sent = 0;
+		bool bag_resent = false;
+		const std::size_t ground_before = sim.m_ground_items.size();
 		const std::size_t bound_mark = player.conn.queued_bytes().size();
 		sim.handle_drop(player, net::drop_item_request{.guid = bound_item_guid, .quantity = whole_stack});
+		player.gm_mode = false;
 		for (const net::message& sent : self_test_queued_messages(player, bound_mark))
 		{
-			if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+			const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent);
+			const bool is_bag = net::peek_message_id(sent) == net::message_id::inventory_update;
+			bag_resent = bag_resent || is_bag;
+			other_sent += notice.has_value() || is_bag ? 0 : 1;
+			if (notice.has_value())
 			{
 				bound_notice = bound_notice || notice->code == static_cast<std::uint16_t>(net::notice_code::item_bound);
 			}
@@ -2819,14 +2827,16 @@ namespace hb::server
 		sim.handle_equip(player, net::equip_request{.guid = on_equip_cape_guid});
 		const auto worn_cape = sim.find_inventory_item(player, on_equip_cape_guid);
 		const bool bound_by_wear = worn_cape->location == location_equipped && worn_cape->is_soulbound == 1 &&
-		                           !item_may_leave(player, on_equip_cape, *worn_cape);
+		                           !item_may_leave(on_equip_cape, *worn_cape);
 		sim.handle_equip(player, net::equip_request{.guid = aresden_cape_guid});
 		std::erase_if(player.inventory, [](const net::inventory_item& row) { return row.guid == on_equip_cape_guid; });
 		check(free_before && bound_by_wear,
 		      "item rules: a soulbound_on_equip item is free in the bag and bound (is_soulbound) by its first wear");
-		check(player_rules && gm_rules && bound_kept && bound_notice,
+		check(player_rules && gm_rules && bound_kept && bound_notice && bag_resent && other_sent == 0 &&
+		          sim.m_ground_items.size() == ground_before,
 		      "item rules: a bound item is not dropped (item_bound), a held unique is not obtained again, the wear limit "
-		      "caps the worn count, and GM mode passes all three");
+		      "caps the worn count; GM mode passes the last two but never drops a bound item, and the refusal sends "
+		      "only the notice and the bag");
 
 		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
 		sim.handle_drop(player, net::drop_item_request{.guid = elvine_cape_guid, .quantity = whole_stack});
@@ -3591,7 +3601,7 @@ namespace hb::server
 		}
 		const net::inventory_item* returned_bow = stack_of(long_bow_id);
 		check(pooled_bound && returned_bow != nullptr && returned_bow->is_soulbound == 1 &&
-		          !item_may_leave(player, *bow, *returned_bow),
+		          !item_may_leave(*bow, *returned_bow),
 		      "shop quantity: a bound item sold keeps is_soulbound in the pool and comes back bound on buy-back");
 		// Never unset: an unbound share topping up a bound stack leaves the stack bound.
 		player.shop_id = static_cast<std::uint32_t>(general_shop_id);

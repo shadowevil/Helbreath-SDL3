@@ -1078,14 +1078,14 @@ namespace hb::server
 		                                         static_cast<int>(session.entity.get_faction()));
 	}
 
-	bool world_runtime::item_may_leave(const client_session& session, const item_definition& def,
-	                                   const hb::shared::net::inventory_item& instance)
+	bool world_runtime::item_may_leave(const item_definition& def, const hb::shared::net::inventory_item& instance)
 	{
 		// Trade, warehouse and mail will ask this too when they exist. Selling stays allowed (user, HB-0502).
 		namespace game = hb::shared::game;
 		const bool bound_by_type = def.bind_type == static_cast<int>(game::item_bind::soulbound_on_pickup) ||
 		                           def.bind_type == static_cast<int>(game::item_bind::account_bound);
-		return session.gm_mode || (!bound_by_type && instance.is_soulbound == 0);
+		// No GM bypass (HB-0511): a bound item stays until the GM unbind command (HB-0505) clears it.
+		return !bound_by_type && instance.is_soulbound == 0;
 	}
 
 	bool world_runtime::item_may_obtain(const client_session& session, const item_definition& def)

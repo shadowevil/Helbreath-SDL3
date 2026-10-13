@@ -1168,6 +1168,7 @@ namespace hb::client
 							}
 						}
 						report_pickup(bag_before);
+						report_drop();
 						m_context.worn_item_ids.clear();
 						for (const panel_item& worn : m_equipped_items)
 						{

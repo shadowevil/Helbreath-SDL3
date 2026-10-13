@@ -69,6 +69,8 @@ namespace hb::client::item_text
 	// HB-0502, plain text, "" to omit: "Soulbound" (on pickup, or an on-equip item already bound) / "Soulbound on
 	// Equip" / "Account Bound"; "Unique"; "Unique - Equipped (2)" (a limit of one reads "Unique - Equipped")
 	[[nodiscard]] std::string bind_line(int bind_type, bool is_soulbound);
+	// True when the instance may not leave the character (dropped, traded): mirrors the server's refusal (HB-0511).
+	[[nodiscard]] bool is_bound(int bind_type, bool is_soulbound);
 	[[nodiscard]] std::string unique_line(bool is_unique, int unique_equipped_limit);
 
 	// a currency stack on the ground, plain text: "1,250 Gold" (HB-0497)

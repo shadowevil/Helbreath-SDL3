@@ -1,12 +1,9 @@
-## Item binding and uniqueness
+## Bound item fixes and Forge sync
 
-- Items can now be Soulbound (on pickup or on equip), Account Bound, Unique, or Unique - Equipped, shown in their tooltips.
-- Bound items cannot be dropped, and stay bound even if sold and bought back.
-- The Enemy Kill Token is soulbound once picked up.
-- Gaining a mastery point plays the classic skill-up sound and shows "+1 <mastery>" at the top of the screen.
-- A small creature standing just behind your character can now be clicked through your body.
-- The chat remembers your channel: once you switch to Faction it stays there until you switch back.
-- Ctrl+Backspace and Ctrl+Delete delete a whole word at a time in any text box, and Ctrl+Left / Ctrl+Right jump between words.
-- Item tooltips no longer stutter the game when you move from item to item.
+- Trying to drop a bound item no longer asks for a quantity or plays the drop sound; it simply says the item is bound.
+- Game Masters can no longer drop bound items either.
+- Currency tooltips show when the currency is bound (the Enemy Kill Token reads Soulbound).
+- The angel pendants are now "Angelic Pendant" items, and boots are "Boots".
+- Walleye and Red Carp are fish; Shoes are shoes.
 
-Summary: Items can be unique, unique-equipped, soulbound or account bound; mastery gains are announced. (2026-10-13)
+Summary: Bound items cannot be dropped by anyone; new sub-types for pendants and boots; Forge drift check. (2026-10-13)

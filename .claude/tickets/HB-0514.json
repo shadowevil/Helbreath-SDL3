@@ -1,0 +1,20 @@
+{
+  "id": "HB-0514",
+  "summary": "Item sub-type 31 boots; retire sub-type 4 feet",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T19:12:36Z",
+  "updated": "2026-10-13T20:44:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0513"
+    ]
+  },
+  "body": "User 2026-10-13: add item_sub_type 31 boots; Boots (item 37) moves from 4 (feet) to 31. Sub-types carry the everyday name (shoes, boots); the equip position carries the generic slot (feet). Sub-type 4 feet is then unused - retire it (no reader left).\n"
+}

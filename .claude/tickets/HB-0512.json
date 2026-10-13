@@ -1,0 +1,20 @@
+{
+  "id": "HB-0512",
+  "summary": "Item sub-type 30 angelic_pendant for the six pendants",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T18:39:27Z",
+  "updated": "2026-10-13T20:44:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0499"
+    ]
+  },
+  "body": "User 2026-10-13: the angelic pendant sub-type proposed in the Item Forge (all six pendants, items 62-67) was never added. Add item_sub_type 30 angelic_pendant and move items 62-67 onto it.\n"
+}

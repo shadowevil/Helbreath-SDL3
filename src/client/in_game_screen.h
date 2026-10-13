@@ -2162,6 +2162,11 @@ namespace hb::client
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
 		double m_pending_pickup_seconds = 0.0;        // left in its report window
+		// HB-0511: a sent drop, proven by the next snapshot holding less of it (the drop sound waits for that)
+		void report_drop();
+		std::uint64_t m_pending_drop_sound_guid = 0;  // the item a sent drop should remove (0 = none pending)
+		int m_pending_drop_quantity_before = 0;       // how many were held when the drop was sent
+		double m_pending_drop_seconds = 0.0;          // left in its report window
 		std::uint64_t m_last_use_guid = 0;            // the bag item last sent for use (0 = none)
 		double m_last_use_seconds = 0.0;              // left in its cooldown-report window
 		bool m_hunger_low_armed = true;               // re-armed when hunger rises back above the threshold

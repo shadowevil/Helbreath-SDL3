@@ -1,0 +1,20 @@
+{
+  "id": "HB-0513",
+  "summary": "Forge drift: 9 item values not yet in the game (fish material, shoes, angelic pendants)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T18:49:58Z",
+  "updated": "2026-10-13T19:12:53Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0512"
+    ]
+  },
+  "body": "forge_drift.py (2026-10-13) lists nine Forge values not yet in the game:\n- 11 Walleye, 12 Red Carp: material_type forge 8 (fish), game 0.\n- 36 Shoes: item_sub_type forge 22 (shoes), game 4 (feet).\n- 62-67 the six angel pendants: item_sub_type forge 30 (angelic_pendant), game 0.\n\nFix: world migrations 0058 (pendants -> 30) and 0059 (fish material, shoes sub-type) on dev-19-bound-drop-fixes, with item_sub_type 30 in src/shared/game/item.h and the client label (HB-0512).\nDone when: built, deployed, dev servers restarted, forge_drift.py reports zero differences apart from the Zemstone draft (69), and the nine items are marked completed in the Forge.\n"
+}

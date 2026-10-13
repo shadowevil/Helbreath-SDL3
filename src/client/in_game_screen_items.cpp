@@ -130,6 +130,13 @@ namespace hb::client
 		{
 			return false; // no server to drop onto (the source snaps the icon back)
 		}
+		// HB-0511: a bound item is refused here, before any prompt, sound or request; GM mode included
+		const panel_item* item = find_owned_item_by_guid(payload.guid);
+		if (item != nullptr && item_text::is_bound(item->bind_type, item->is_soulbound))
+		{
+			show_notice(hb::shared::net::notice_code::item_bound);
+			return false;
+		}
 		// With the drop warning on, the confirm comes first and chains into the amount picker for a stack.
 		if (m_context.game.warn_before_dropping)
 		{
@@ -180,31 +187,29 @@ namespace hb::client
 		request.guid = guid;
 		request.quantity = static_cast<std::uint32_t>(std::max(0, quantity));
 		m_connection.queue(request.serialize());
+		// HB-0511: the bag changes and the thud plays only once the server's snapshot proves the drop (a refusal
+		// sends a notice and no snapshot, so it stays silent and the item never vanishes)
+		m_pending_drop_sound_guid = guid;
+		m_pending_drop_quantity_before = item_bag_quantity(guid);
+		m_pending_drop_seconds = pickup_report_window_seconds;
+	}
+
+	void in_game_screen::report_drop()
+	{
+		if (m_pending_drop_sound_guid == 0)
+		{
+			return;
+		}
+		const int now_held = item_bag_quantity(m_pending_drop_sound_guid);
+		if (now_held >= m_pending_drop_quantity_before)
+		{
+			return; // a snapshot from something else: the drop is still pending
+		}
 		// the thud of it landing, at the player's feet (it drops on our own tile). Positional, so another
 		// player dropping something nearby is audible - unlike equip, which stays private.
 		play_sound_at(m_player, sound_bindings::event("item_drop"));
-		// Reflect the drop optimistically; the server's inventory_update corrects a rejection.
-		const auto apply = [&](std::vector<panel_item>& items)
-		{
-			for (auto it = items.begin(); it != items.end(); ++it)
-			{
-				if (it->guid != guid)
-				{
-					continue;
-				}
-				if (quantity <= 0 || quantity >= it->quantity)
-				{
-					items.erase(it);
-				}
-				else
-				{
-					it->quantity -= quantity;
-				}
-				return;
-			}
-		};
-		apply(m_owned_items);
-		apply(m_equipped_items);
+		m_pending_drop_sound_guid = 0;
+		m_pending_drop_seconds = 0.0;
 	}
 
 	void in_game_screen::on_drop_quantity(bool confirmed, int quantity)

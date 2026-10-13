@@ -2206,10 +2206,9 @@ namespace hb::server
 		// HB-0463: may this player obtain or wear the item? false for an item locked to another faction.
 		[[nodiscard]] static bool item_serves_faction(const client_session& session, const item_definition& def);
 		// HB-0502 binding rules; GM mode passes all three, as it does the faction gate.
-		// May this instance leave the character (drop)? False outside GM mode for soulbound_on_pickup, account_bound,
-		// or a soulbound_on_equip instance already worn (is_soulbound).
-		[[nodiscard]] static bool item_may_leave(const client_session& session, const item_definition& def,
-		                                         const hb::shared::net::inventory_item& instance);
+		// May this instance leave the character (drop)? False for soulbound_on_pickup, account_bound, or an instance
+		// already bound (is_soulbound) - for everyone, GM mode included (HB-0511).
+		[[nodiscard]] static bool item_may_leave(const item_definition& def, const hb::shared::net::inventory_item& instance);
 		// May the character obtain one more? False for a unique item already held (worn or in the bag).
 		[[nodiscard]] static bool item_may_obtain(const client_session& session, const item_definition& def);
 		// May one more be worn? False once unique_equipped_limit of this item is worn (0 = no limit).

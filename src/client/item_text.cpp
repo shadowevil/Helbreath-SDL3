@@ -86,8 +86,8 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.shield");
 		case hb::shared::game::item_sub_type::potion:
 			return lang::localized("item.subtype.potion");
-		case hb::shared::game::item_sub_type::feet:
-			return lang::localized("item.subtype.feet");
+		case hb::shared::game::item_sub_type::boots:
+			return lang::localized("item.subtype.boots");
 		case hb::shared::game::item_sub_type::shirt:
 			return lang::localized("item.subtype.shirt");
 		case hb::shared::game::item_sub_type::leggings:
@@ -114,6 +114,8 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.two_handed_axe");
 		case hb::shared::game::item_sub_type::fencing:
 			return lang::localized("item.subtype.fencing");
+		case hb::shared::game::item_sub_type::angelic_pendant:
+			return lang::localized("item.subtype.angelic_pendant");
 		case hb::shared::game::item_sub_type::pickaxe:
 			return lang::localized("item.subtype.pickaxe");
 		case hb::shared::game::item_sub_type::hammer:
@@ -413,6 +415,21 @@ namespace hb::client::item_text
 		case hb::shared::game::item_bind::none:
 		default:
 			return {};
+		}
+	}
+
+	bool is_bound(int bind_type, bool is_soulbound)
+	{
+		switch (static_cast<hb::shared::game::item_bind>(bind_type))
+		{
+		case hb::shared::game::item_bind::soulbound_on_pickup:
+		case hb::shared::game::item_bind::account_bound:
+			return true;
+		case hb::shared::game::item_bind::soulbound_on_equip:
+			return is_soulbound;
+		case hb::shared::game::item_bind::none:
+		default:
+			return false;
 		}
 	}
 

@@ -133,7 +133,7 @@ namespace hb::shared::game
 		dagger = 1,
 		shield = 2,
 		potion = 3,   // a drinkable consumable
-		feet = 4,     // footwear (shoes, boots)
+		retired_feet = 4, // no item since boots moved to 31 (HB-0514); kept so 4 is never reused
 		shirt = 5,    // torso garment
 		leggings = 6, // leg garment (trousers, skirt)
 		food = 7,     // edible consumable (meat, bread, ...); the specific food is the material
@@ -159,6 +159,8 @@ namespace hb::shared::game
 		fish = 27,           // consumable food or resource; the specific fish is the material
 		two_handed_axe = 28, // weapon, two-hand slot; the axe family (HB-0491)
 		fencing = 29,        // weapon (rapier, ...); the sword family (HB-0491)
+		angelic_pendant = 30, // armor, neck slot; the six angel pendants (HB-0512)
+		boots = 31,           // armor, feet slot (HB-0514)
 		// sword, axe, plate, ... added as items need them
 	};
 
