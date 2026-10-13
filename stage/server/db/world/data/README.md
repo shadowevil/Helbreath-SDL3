@@ -52,6 +52,7 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0053_mastery_not_applicable.sql` | `masteries` -1 `not_applicable` (inert: start 0, sort -1, no localization) and `items.mastery_id` -1 on every item that is neither a weapon (item_type 1) nor a shield (item_sub_type 2) (HB-0490, 2026-10-13). |
 | `0054_battle_axe_and_rapier.sql` | Two Item Forge weapons on the new sub-types 28 two_handed_axe and 29 fencing: 60 `battle_axe` (two hands, Axe mastery) and 61 `rapier` (right hand, Fencing mastery), with their enUS names (HB-0491, 2026-10-13). |
 | `0055_angel_pendants_tier_0.sql` | The six tier-0 angel pendants back at ids 62..67 (display 341..346, neck, effect_id1 the summon_pet t0 rows 12..17, mastery -1, not for sale) with their enUS names and descriptions from 0033 (HB-0499, 2026-10-13). |
+| `0056_enemy_kill_token.sql` | The Enemy Kill Token, item 68: currency (item_type 4), unlimited stack, display 374, otherwise gold's values, not for sale; enUS name and description (HB-0501, 2026-10-13). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map
