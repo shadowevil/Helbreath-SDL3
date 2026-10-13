@@ -289,9 +289,7 @@ namespace hb::client
 			m_pending_pickup_name = found->second.item_name;
 			m_pending_pickup_seconds = pickup_report_window_seconds;
 		}
-		// Optimistic, like the equip click: the client already gates range and ownership, so a refusal is
-		// rare, and waiting for the server would put the sound noticeably behind the grab.
-		m_context.audio.play(sound_bindings::event("item_obtained"));
+		// no sound here: the server may refuse (another side's item); it plays when the bag proves the arrival
 	}
 
 	bool in_game_screen::pointer_on_self(int logical_x, int logical_y)
