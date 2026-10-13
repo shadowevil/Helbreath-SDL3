@@ -1,8 +1,6 @@
-## Ground item labels
+## Hero flames and Enemy Kill Token
 
-- Item names on the ground now sit on a dark see-through plate in a smaller font, and never overlap each other.
-- Clicking an item's name on the ground walks you to it.
-- Gold on the ground shows its amount, like "1,250 Gold".
-- The six angel pendants are back (base versions), each summoning its guardian angel while worn.
+- The hero set flames now glow, blending their light over what is behind them.
+- New currency: the Enemy Kill Token, earned by defeating enemies of your faction. It stacks and shows its amount like gold.
 
-Summary: Ground item labels reworked; angel pendants restored. (2026-10-13)
+Summary: Hero flames glow additively; new Enemy Kill Token currency. (2026-10-13)

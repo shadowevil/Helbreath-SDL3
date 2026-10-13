@@ -1,0 +1,18 @@
+{
+  "id": "HB-0501",
+  "summary": "New currency: Enemy Kill Token",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T17:35:03Z",
+  "updated": "2026-10-13T17:46:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: new currency item 'Enemy Kill Token' (art working/recreation/enemy_kill_token.png, 71x71 RGBA). Stackable currency like gold: pack + ground art in the item atlas, a world items row with item_type currency, enUS name/description.\n"
+}
