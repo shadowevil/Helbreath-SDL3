@@ -21,7 +21,7 @@
 ### Client
 - The Mastery tab builds from the cached roster and the 0x0205 list: server names, descriptions and bonus labels, real percents, "Mastery points N / 700" (placeholder cap); the next-point readout is gone (the server sends no threshold).
 - New `mastery_display.h`: group headings, the name-to-icon map with a compile-time roster check, and "raised by" lines by gain type (five `skills.raised_by.*` keys replace the 16 per-mastery lines).
-- Mastery icon sheet `sprites/mastery_icons/00` (20 frames at 192, hard alpha) drawn through the Lanczos-3 downscale.
+- Mastery icon sheet `sprites/mastery_icons/00` (24 frames at 192, hard alpha, file-name order) drawn through the Lanczos-3 downscale; all 16 masteries bound, including the six resistances (compile-time check: 16 bound, 0 unbound).
 - The content cache classifies text resources by the protocol list instead of "id >= 10", so the roster is no longer merged as text.
 - Skills window text and row-bar layout are measured once per rebuild, not per frame.
 

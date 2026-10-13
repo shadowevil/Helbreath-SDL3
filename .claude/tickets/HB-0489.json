@@ -1,14 +1,14 @@
 {
   "id": "HB-0489",
   "summary": "Masteries data: roster, items.mastery_id, character masteries, cache + wire to the dialog",
-  "status": "done",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-13T03:45:52Z",
-  "updated": "2026-10-13T06:07:59Z",
+  "updated": "2026-10-13T13:29:51Z",
   "links": {
     "commits": [
       "7a98c65"

@@ -45,16 +45,15 @@ namespace hb::client::mastery_display
 		"skills.raised_by.attack", "skills.raised_by.block", "skills.raised_by.magic_cast",
 		"skills.raised_by.element_resist", "skills.raised_by.poison_tick"};
 
-	// One roster internal_name and the art it draws; a name not listed draws the empty slot. The four element
-	// resistances (fire/earth/ice/lightning_resistance) are left out ON PURPOSE: their art is being authored, and
-	// they draw the empty slot until it lands. A new roster mastery is bound here deliberately, or stays empty.
+	// One roster internal_name and the art it draws; a name not listed draws the empty slot. A new roster mastery
+	// is bound here deliberately, or stays empty.
 	struct icon_binding
 	{
 		std::string_view internal_name;
 		mastery_icons::frame icon = mastery_icons::none;
 	};
 
-	inline constexpr std::array<icon_binding, 12> icon_bindings{{
+	inline constexpr std::array<icon_binding, 16> icon_bindings{{
 		{"hand_to_hand", mastery_icons::hand_to_hand},
 		{"short_sword", mastery_icons::one_handed_sword},
 		{"long_sword", mastery_icons::two_handed_sword},
@@ -67,10 +66,14 @@ namespace hb::client::mastery_display
 		{"shield", mastery_icons::shield},
 		{"magic_resistance", mastery_icons::magic_resist},
 		{"poison_resistance", mastery_icons::poison_resist},
+		{"fire_resistance", mastery_icons::fire_resist},
+		{"earth_resistance", mastery_icons::earth_resist},
+		{"ice_resistance", mastery_icons::ice_resist},
+		{"lightning_resistance", mastery_icons::lightning_resist},
 	}};
-	// the roster holds 16 masteries (hb_world 0050_masteries.sql): 12 bound + the 4 element resistances above
+	// the roster holds 16 masteries (hb_world 0050_masteries.sql), every one bound
 	inline constexpr std::size_t roster_size_at_binding = 16;
-	inline constexpr std::size_t unbound_on_purpose = 4;
+	inline constexpr std::size_t unbound_on_purpose = 0;
 	static_assert(icon_bindings.size() + unbound_on_purpose == roster_size_at_binding,
 	              "a mastery was added or bound: update the bindings and these counts together");
 
