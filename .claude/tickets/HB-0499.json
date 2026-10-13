@@ -1,14 +1,14 @@
 {
   "id": "HB-0499",
   "summary": "Restore the six angel pendants (tier 0 only)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-13T17:06:19Z",
-  "updated": "2026-10-13T17:06:19Z",
+  "updated": "2026-10-13T17:25:42Z",
   "links": {
     "commits": [],
     "files": [],
