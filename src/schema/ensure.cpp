@@ -19,6 +19,7 @@
 #include <format>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -335,6 +336,31 @@ namespace hb::shared::schema
 
 			// 6. seeds and backfills.
 			run_migrations(native, name, migrations, schemata::MigrationPhase::after_schema);
+
+			// 7. the post-seed constraint pass (SCH-0039): a new key into a table this run created waited for the seed.
+			if (!result.deferred_foreign_keys.empty())
+			{
+				for (const schemata::DeferredForeignKey& key : result.deferred_foreign_keys)
+				{
+					log::info("{}: adding foreign key {} ({} -> {}) after the seed", name, key.name, key.table,
+					          key.referenced_table);
+				}
+				options.backup_schema.clear();
+				const schemata::EnsureResult post_seed = schemata::ensure_schema(native, model, options);
+				// A key still deferred after the seed means the schema can never match its model: fatal.
+				if (!post_seed.deferred_foreign_keys.empty())
+				{
+					std::string keys;
+					for (const schemata::DeferredForeignKey& key : post_seed.deferred_foreign_keys)
+					{
+						keys += std::format("{}{} ({} -> {})", keys.empty() ? "" : ", ", key.name, key.table,
+						                    key.referenced_table);
+					}
+					throw std::runtime_error(
+						std::format("{}: foreign key(s) still deferred after the post-seed pass: {}", name, keys));
+				}
+				log::info("{}: post-seed pass - {} statement(s) applied", name, post_seed.applied);
+			}
 
 			log::info("{}: ready ({}, model {}, {} data migration(s) recorded)", name, channel,
 			          model.fingerprint(native.dialect()), view.applied_data_migrations().size());

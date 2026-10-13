@@ -753,6 +753,93 @@ anything the layer cannot express, that is a request to the `sql` agent, not a w
 
 ---
 
+### 7.7 The dialog (user decisions, 2026-10-11 and 2026-10-12)
+
+- **One dialog, two tabs:** Mastery (arts such as short sword, long sword - the combat skills of section 3.1) and
+  Skills.
+- **Skills are ACTIONABLE physical abilities, like spells but physical** (user, 2026-10-12): a dash for warriors
+  and archers, fire arrow and poison arrow for archers, cleave for warriors, and so on. They are used, not
+  levelled by use - a new system beside spells, not the 1999 gathering/crafting skills. This supersedes the
+  passive-only scope of section 7.4 ("no client -> server message"): skills will need a use request.
+- **Professions** (the 1999 gathering and crafting skills: mining, fishing, farming, alchemy, manufacturing,
+  crafting, enchanting) are NOT in this dialog: they get their own new tab in the character dialog (user,
+  2026-10-12).
+- **Rank bonuses are data** (user, 2026-10-12): each mastery carries a list of {rank, bonus} entries so more
+  tiers can be added later as rows. For now the only bonus is at 100%: critical strikes, and only for the eight
+  physical attack masteries (Hand to hand, Short sword, Long sword, Fencing, Axe, Hammer, Staff, Archery) - the
+  arts that carried a critical attack type in 1999 (section 4.1). Magic, Magic resistance, Shield and Poison
+  resistance have no bonus, and the dialog hides the section for them.
+- **Items name their mastery** (user, 2026-10-12): each item carries a `mastery_id` (world `items`, placed in its
+  combat column group) naming the mastery earned when it is used - the designer ties any item to any mastery, as
+  1999's per-item `m_sRelatedSkill` did. Not derived from the sub-type: a one- and a two-handed axe share Axe, and
+  long swords and the coming great swords share Long sword (so 100% Long sword enables criticals with both).
+  Mastery **id 0 is Hand to hand** and is the default: an attack with no weapon trains mastery 0. It references a
+  `masteries` roster table (ids, internal name, group, `gain_type`, localization through the content cache),
+  which replaces the placeholder table in the client. "Staff" is labelled **Staff and Wand** (the wand is our staff).
+- **`masteries.gain_type`** (user, 2026-10-12) - how a mastery is trained: **0 = attack, 1 = successful block,
+  2 = magic cast, 3 = successful resist of the mastery's element, 4 = successful poison-tick resist** (a tick that
+  deals no damage).
+  Only attack (0) and block (1) come through an item: an attack trains the equipped weapon's mastery (a bow, not
+  its arrows), a block trains the shield's. Cast and resist masteries (Magic, Magic resistance, Poison resistance)
+  are trained by the event itself, with no item. These values go to the wiki when the table lands.
+- **Resistance masteries** (user, 2026-10-12), Defense group: Fire, Earth, Ice, Lightning, Magic (catch-all for
+  spells with no element) and Poison resistance. Every character starts each at **5%** (a `start_mastery`
+  column; 0 for the rest - which also lets them train, since mastery 0 never rises). The four element ones and
+  Magic carry an `element` column (the spell system's `damage_element` codes) and train on gain type 3, a
+  successful resist of THAT element; Poison trains on gain type 4. **A resist is all or nothing**: the hit deals
+  full damage or none (as 1999).
+- **Absorb is separate and is not a mastery**: percentage damage reduction per type (Physical, Magic, Fire,
+  Earth, Lightning, Ice, ...) comes from ITEM MODIFIERS, never from the mastery list.
+- **Attack gains wait on the hit roll**: every swing lands today (section 4.1). The plan is a hit ratio set
+  against the target's dodge, from the attacker's and target's stats; until then an attack gain is per swing.
+- **Pretend Corpse is deferred**: undecided whether it is a skill or a mastery, since it is a bit of both
+  (user, 2026-10-12).
+- **Tabs at the bottom left** (the dialog base default; moved from bottom right by the user 2026-10-12), in the UI kit's tab style. Following the UI kit is required; any NEW kit piece
+  is thought through before it is authored.
+- **List and detail:** a grouped list (Melee, Ranged, Magic, Defense) of rows with icon, name, bar and percent
+  on the left; the selected art's detail (large icon, rank, next-point progress, rank bonuses, how it is
+  raised) on the right. Built on the HB-0459 kit pieces: section header, shared selectable row, two-pane layout,
+  lock glyph.
+- **Bar:** the kit's mastery bar (`draw_progress_bar` + `mastery_bar_palette`, `src/client/ui_colors.h`):
+  rounded, Forest jade fill, pale next-point line on the thick size.
+- **Icons:** one per skill AND one per category. The user authors the art; the earlier item-derived
+  candidates were rejected. Slots: 32x32 in a row, 64x64 in the detail, 16x16 beside a category header.
+- Mockup: `working/.claude-working/pm/skill_mastery_dialog_layout.html` (scratch, not tracked).
+- Still open: rank-bonus tiers vs per-point bonus, the shared total cap and header counter, the final art list,
+  and whether masteries are raised only by use (section 11 recommends use only).
+
+### 7.8 The gain curve (user decisions, 2026-10-13)
+
+Supersedes the SSN curve and the caps in 7.6 for masteries; the one-function rule in 7.6 stands.
+
+- **Units.** Progress is a counter. A success adds 2, an attempt that fails adds 1, and no real target adds 0.
+
+  | Gain type | +2 | +1 | 0 |
+  |---|---|---|---|
+  | 0 attack | hit lands | miss on a real target | swing at empty air |
+  | 1 block | blow blocked | hit through the shield | no shield equipped |
+  | 2 magic cast | spell affects a target | cast at an empty tile in range | fizzle, no mana, out of range |
+  | 3 element resist | spell resisted | spell taken | - |
+  | 4 poison | tick resisted | tick took damage | - |
+
+- **Curve.** Steep (cubed). The cost of the step from mastery `n` to `n+1` is
+  `max(5, ceil(top_step_cost * ((n + 1) / 100)^3))` units. All masteries share it.
+- **Top step per mastery.** `masteries.top_step_cost` is a data column, seeded from the gain type:
+
+  | Gain type | Top step (units) |
+  |---|---|
+  | attack | 10000 |
+  | block | 5000 |
+  | cast | 5000 |
+  | element resist | 3000 |
+  | poison | 3000 |
+
+  The attack cost of 10000 means 5000 hits or 10000 misses for 99 to 100. One mastery is tuned by editing its row, never by code.
+- **Leftovers.** On a step, the leftover progress carries over. At 100, progress stops.
+- **Deferred.** The total mastery cap, the stat ceilings and any anti-farm rule. Hits on weak targets count for now.
+
+---
+
 ## 8. Phases
 
 **(P)** = coordinated pair, both sides land in one change set.
@@ -908,3 +995,4 @@ make.
 3. **`world_runtime.cpp:2671` - "Hit-ratio miss chance is a later refinement" - means every swing in
    our game currently lands.** Worth stating to the user in those words, because it is the most
    player-visible consequence of not having skills and it is not obvious from the comment.
+

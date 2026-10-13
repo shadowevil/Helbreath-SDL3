@@ -641,6 +641,8 @@ namespace hb::client
 		static constexpr int hud_character_cell = 0;  // the (row 0, col 0) action cell opens the Character window
 		// the (row 0, col 2) action cell opens the spell-book (effect preview)
 		static constexpr int hud_spellbook_cell = 2;
+		// the (row 1, col 0) action cell opens the Skills and Mastery window - where the 1999 Skill button sat
+		static constexpr int hud_skills_cell = 3;
 		static constexpr int hud_grid_rows = 2;
 		// The exp strip is the only groove in the background art; its fill is exactly as wide, so zero clearance.
 		static constexpr int hud_exp_x = 19;
@@ -3004,6 +3006,10 @@ namespace hb::client
 		//=========================================================================
 		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;
+		// The character's masteries (character_masteries, HB-0489), complete per message; an id absent is 0. The
+		// revision bumps on each arrival so the Skills window rebuilds only then.
+		std::vector<hb::shared::net::character_mastery_entry> m_character_masteries;
+		std::uint64_t m_character_masteries_revision = 0;
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
 		struct spell_cooldown
 		{

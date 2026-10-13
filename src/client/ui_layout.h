@@ -135,7 +135,12 @@ namespace hb::client
 
 		// The washes and the heading rows of every visible row; item content is the owner's to draw on top.
 		void draw_washes(renderer& target) const;
-		void draw_headers(renderer& target, font& face, section_ink ink) const;
+		// `text_inset` moves each heading's text and rule in from the left, clearing room for a slot the owner draws.
+		void draw_headers(renderer& target, font& face, section_ink ink, int text_inset = 0) const;
+
+		// The heading rows, in order, and one heading's band (scrolled, like item_rect) for owner-drawn content.
+		[[nodiscard]] int header_count() const;
+		[[nodiscard]] rect header_rect(int header) const;
 
 	private:
 		struct entry

@@ -65,6 +65,8 @@ namespace hb::client
 		status_overlays statuses;                         // data/statuses.json
 		bool statuses_loaded = false;                     // attempted once, whatever the outcome
 		sprite_collection status_icon_sheet{"status_icons"}; // the status row's icon sheet
+		sprite_collection mastery_icon_sheet{"mastery_icons"}; // the Skills and Mastery window's icons
+		bool mastery_icons_tried = false; // attempted once, whatever the outcome
 		light_bakes lights;
 	};
 

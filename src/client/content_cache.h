@@ -31,7 +31,7 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_map,
 			// the appearance palette (HB-0442): the cards and character create draw and pick from it
 			hb::shared::net::cache_resource::appearance_colors};
-		inline constexpr std::array<hb::shared::net::cache_resource, 18> world_enter = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 20> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -41,8 +41,10 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
 			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
 			// HB-0478: the caller's own command list and its strings (empty for a player below the role)
-			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
-		inline constexpr std::array<hb::shared::net::cache_resource, 20> all = {
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
+			// HB-0489: the mastery roster and its strings
+			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery};
+		inline constexpr std::array<hb::shared::net::cache_resource, 22> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -52,7 +54,8 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_creature, hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
 			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
-			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command};
+			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
+			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -125,6 +128,8 @@ namespace hb::client
 		[[nodiscard]] const std::string* script_string_of(std::uint16_t string_id) const;
 		// the commands this session may type (HB-0478), already filtered to its role by the server
 		[[nodiscard]] const chat_command_defs& chat_commands() const { return m_chat_commands; }
+		// the mastery roster (HB-0489), sorted by (sort_order, id); empty before delivery
+		[[nodiscard]] const std::vector<hb::shared::net::mastery_cache_row>& masteries() const { return m_masteries; }
 		// for the boot audit of tables keyed by status name (statuses.json, status_icon_bar): a misspelled key
 		// is otherwise silently inert
 		[[nodiscard]] std::size_t status_effect_count() const { return m_status_effects.size(); }
@@ -180,12 +185,13 @@ namespace hb::client
 		void rebuild_appearance_colors();
 		void rebuild_npc_dialogue();
 		void rebuild_chat_commands();
+		void rebuild_masteries();
 		// the bytes held for a resource, or nullptr
 		[[nodiscard]] const std::vector<std::uint8_t>* bytes_of(hb::shared::net::cache_resource resource) const;
 		[[nodiscard]] std::filesystem::path path_of(hb::shared::net::cache_resource resource) const;
 
 		// resource identity and disk I/O
-		// the per-locale key -> text slices (ids >= localized_resource_id_threshold, protocol.h) merged into one
+		// the per-locale key -> text slices (net::is_localized_cache_resource, protocol.h) merged into one
 		// table; script_strings is per locale too but keyed by id, so it is not one of them
 		[[nodiscard]] static bool is_key_text_slice(hb::shared::net::cache_resource resource);
 		// a human-readable label for a resource, used ONLY in log lines (the on-disk name is opaque, see file_id)
@@ -205,7 +211,6 @@ namespace hb::client
 			return a.sort_order < b.sort_order;
 		}
 
-		static constexpr std::uint16_t localized_resource_id_threshold = 10;
 		static constexpr std::string_view cache_file_extension = ".bin";
 		// file_id's seed, and the GUID layout (8-4-4-4-12 hex digits) its two 64-bit hashes are cut into
 		static constexpr std::string_view file_id_seed = "hb.cache.resource.v1.";
@@ -230,6 +235,7 @@ namespace hb::client
 		// by script_strings id - what a creature's subtitle lines and a script_text name (HB-0395)
 		std::unordered_map<std::uint16_t, std::string> m_script_strings;
 		chat_command_defs m_chat_commands; // in server order (HB-0478)
+		std::vector<hb::shared::net::mastery_cache_row> m_masteries; // in roster order (HB-0489)
 		// NPC dialogue lookups: offerings under their creature id and choices under their node id (each sorted
 		// by sort_order), greetings and nodes by their own id
 		std::unordered_map<std::uint16_t, std::vector<hb::shared::net::npc_offering_row>> m_npc_offerings;

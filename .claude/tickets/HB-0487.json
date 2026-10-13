@@ -1,0 +1,18 @@
+{
+  "id": "HB-0487",
+  "summary": "Skills and Mastery dialog: in-game layout with placeholder content",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-12T22:47:52Z",
+  "updated": "2026-10-12T22:47:52Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-12: build the in-game Skills and Mastery dialog, DESIGN FIRST with placeholder content (functionality second). Spec: .claude/design/plans/skills.md sect. 7.7; mockup working/.claude-working/pm/skill_mastery_dialog_layout.html.\n"
+}

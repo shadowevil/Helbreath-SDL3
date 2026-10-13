@@ -137,6 +137,14 @@ namespace hb::server
 		std::int64_t spell_id = 0;
 	};
 
+	// One hb_player.character_masteries row (HB-0489); a mastery with no row is 0.
+	struct stored_mastery
+	{
+		std::int64_t mastery_id = 0;
+		std::int64_t mastery = 0;
+		std::int64_t progress = 0;
+	};
+
 	// One gamedata buyback_history row of a character's pool, held in the session from world enter on
 	// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
 	struct buyback_pool_row
@@ -156,6 +164,7 @@ namespace hb::server
 		std::optional<stored_position> position;
 		std::vector<stored_item> items;
 		std::vector<stored_spell> spells;
+		std::vector<stored_mastery> masteries;
 		std::vector<buyback_pool_row> buyback;
 		// HB-0478: the stored role and the account's gate, both as stored; the enter validates the level against
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.

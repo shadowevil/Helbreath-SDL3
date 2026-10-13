@@ -1247,6 +1247,13 @@ namespace hb::client
 			sheet_stats.status_defense_bonus = status_defense;
 			sheet->set_stats(sheet_stats);
 		}
+		// feed the open Skills window the roster + the character's masteries; it rebuilds only when either moved
+		if (auto* skills = m_dialogs.find_as<skills_dialog>(dialog_id::skills))
+		{
+			const std::uint64_t roster = m_context.content.generation_of(
+				{hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery});
+			skills->set_masteries(m_context.content, m_character_masteries, roster + m_character_masteries_revision);
+		}
 		// feed the open Level-Up window the live attributes + pool + caps each frame (staging is kept locally in the
 		// dialog; a server stats_updated flows in through m_stats and re-syncs it).
 		if (auto* allocate = m_dialogs.find_as<stat_allocate_dialog>(dialog_id::stat_allocate))

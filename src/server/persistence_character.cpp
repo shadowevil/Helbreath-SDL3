@@ -150,6 +150,19 @@ namespace hb::server
 				loaded.spells.push_back(stored_spell{spell.integer("spell_id")});
 			}
 
+			const auto masteries = source.select(schema_kind::player, std::string(character_masteries_table),
+			                                     {"mastery_id", "mastery", "progress"}, by_character);
+			if (!masteries.has_value())
+			{
+				return stored_character_status::read_failed;
+			}
+			for (const row_set::row_view stored : *masteries)
+			{
+				const strict_row mastery(*masteries, stored);
+				loaded.masteries.push_back(
+					stored_mastery{mastery.integer("mastery_id"), mastery.integer("mastery"), mastery.integer("progress")});
+			}
+
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
 				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at"},

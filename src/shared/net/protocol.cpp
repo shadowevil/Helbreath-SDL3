@@ -1713,6 +1713,54 @@ namespace hb::shared::net
 		});
 	}
 
+	// ONE ENTRY IS 6 BYTES: u8 mastery_id, u8 mastery, u32 progress (HB-0489).
+	message character_masteries::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(masteries.size(), max_character_masteries);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			writer.write_u8(masteries[i].mastery_id);
+			writer.write_u8(masteries[i].mastery);
+			writer.write_u32(masteries[i].progress);
+		}
+		return writer.take();
+	}
+
+	std::optional<character_masteries> character_masteries::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u8();
+		if (count > max_character_masteries)
+		{
+			return std::nullopt;
+		}
+		character_masteries value;
+		value.masteries.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			character_mastery_entry entry;
+			entry.mastery_id = reader.read_u8();
+			entry.mastery = reader.read_u8();
+			entry.progress = reader.read_u32();
+			if (entry.mastery > mastery_max)
+			{
+				return std::nullopt;
+			}
+			value.masteries.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt; // short, or trailing bytes past the last entry
+		}
+		return value;
+	}
+
 	// ONE ENTRY IS 19 BYTES: u16 status_effect_id, u64 remaining_ms, u8 stacks, i32 magnitude, u32 tick_ms (the
 	// last two appended by spells.md 4.78); reader order matches writer order.
 	message entity_status_effects::serialize() const
@@ -2483,6 +2531,66 @@ namespace hb::shared::net
 		if (!reader.is_valid())
 		{
 			return {}; // corrupt blob -> every colour falls back until the next fetch
+		}
+		return rows;
+	}
+
+	std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows)
+	{
+		payload_writer writer; // framing-free
+		const std::size_t count = std::min(rows.size(), max_cache_rows);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			const mastery_cache_row& row = rows[i];
+			writer.write_u8(row.id);
+			writer.write_string(row.internal_name);
+			writer.write_u8(row.mastery_group);
+			writer.write_u8(row.gain_type);
+			writer.write_u8(row.element);
+			writer.write_u8(row.start_mastery);
+			// i16 rides as its two's-complement u16
+			writer.write_u16(static_cast<std::uint16_t>(row.sort_order));
+			const std::size_t bonus_count = std::min(row.bonuses.size(), max_mastery_bonuses);
+			writer.write_u8(static_cast<std::uint8_t>(bonus_count));
+			for (std::size_t bonus = 0; bonus < bonus_count; ++bonus)
+			{
+				writer.write_u8(row.bonuses[bonus].rank);
+				writer.write_u8(row.bonuses[bonus].bonus_kind);
+			}
+		}
+		return writer.take_bytes();
+	}
+
+	std::vector<mastery_cache_row> parse_masteries_blob(std::span<const std::uint8_t> bytes)
+	{
+		std::vector<mastery_cache_row> rows;
+		payload_reader reader(bytes);
+		const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
+		rows.reserve(count);
+		for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+		{
+			mastery_cache_row row;
+			row.id = reader.read_u8();
+			row.internal_name = reader.read_string();
+			row.mastery_group = reader.read_u8();
+			row.gain_type = reader.read_u8();
+			row.element = reader.read_u8();
+			row.start_mastery = reader.read_u8();
+			row.sort_order = static_cast<std::int16_t>(reader.read_u16());
+			const std::size_t bonus_count = reader.read_u8();
+			for (std::size_t bonus = 0; bonus < bonus_count && reader.is_valid(); ++bonus)
+			{
+				mastery_bonus_cache_row entry;
+				entry.rank = reader.read_u8();
+				entry.bonus_kind = reader.read_u8();
+				row.bonuses.push_back(entry);
+			}
+			rows.push_back(std::move(row));
+		}
+		if (!reader.is_valid())
+		{
+			return {}; // corrupt blob -> no roster until the next fetch
 		}
 		return rows;
 	}

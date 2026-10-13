@@ -886,6 +886,7 @@ namespace hb::client
 		if (changed.object_id == m_player.id())
 		{
 			m_self_gm_mode = on;
+			m_context.wearer_gm_mode = on; // HB-0492: the tooltip stops redding the other side's items
 			m_chat.set_viewer_gm(on); // HB-0479: GM world chat opens whatever the side
 		}
 		else if (const auto found = m_remote_entities.find(changed.object_id); found != m_remote_entities.end())

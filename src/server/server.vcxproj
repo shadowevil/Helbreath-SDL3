@@ -78,6 +78,7 @@
     <ClCompile Include="world_runtime.cpp" />
     <ClCompile Include="world_config.cpp" />
     <ClCompile Include="world_runtime_casting.cpp" />
+    <ClCompile Include="world_runtime_masteries.cpp" />
     <ClCompile Include="world_runtime_chat.cpp" />
     <ClCompile Include="world_runtime_combat.cpp" />
     <ClCompile Include="world_runtime_creature_ai.cpp" />

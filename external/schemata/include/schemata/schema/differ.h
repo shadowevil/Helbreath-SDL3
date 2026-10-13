@@ -199,6 +199,13 @@ struct SchemaOperation {
     /// nothing else in the run redefines. A column whose live clause cannot be
     /// read is left where it is, with a notice saying so.
     std::vector<ColumnMove> column_moves{};
+
+    /// The foreign keys this operation adds that the live table did not have
+    /// under any name: an `add_foreign_key` that is neither a rename nor a
+    /// recreate, or a `rebuild_table` one of whose reasons is such a key.
+    /// Empty otherwise. `ensure_schema()` reads it to defer a key into a table
+    /// the same run creates (see `EnsureResult::deferred_foreign_keys`).
+    std::vector<std::string> new_foreign_keys{};
 };
 
 struct SchemaDiff {

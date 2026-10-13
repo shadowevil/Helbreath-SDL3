@@ -213,6 +213,7 @@ namespace hb::server
 		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
 		static constexpr std::string_view unit_shop_repair = "shop repair";
 		static constexpr std::string_view unit_spell_learn = "spell learn";
+		static constexpr std::string_view unit_mastery_set = "mastery set";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
@@ -653,6 +654,13 @@ namespace hb::server
 			// Expired entries drop as the list is walked, so it holds at most one per current opponent.
 			std::vector<aggression_mark> aggressors;
 
+			// --- masteries (HB-0489): one entry per mastery with a row, sorted by id; absent = 0 ---
+			std::vector<hb::shared::net::character_mastery_entry> masteries;
+			// HB-0490: masteries raised since the last persist (ids), and whether the owner's 0x0205 is owed. Gains
+			// only mark these; flush_mastery_sends and take_mastery_progress bundle them.
+			std::unordered_set<std::uint8_t> masteries_unsaved;
+			bool masteries_unsent = false;
+
 			// --- spells (.claude/design/plans/spells.md) ---
 			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
 			std::vector<int> known_spells;
@@ -727,6 +735,7 @@ namespace hb::server
 		{
 			int damage = 0;
 			bool killed = false;
+			bool evaded = false; // a leash-pulled creature turned the blow aside (HB-0490: a miss, not a hit)
 		};
 
 		// --- script hook fire points (HB-0395 groundwork): one named point per later hook, its cause an input ---
@@ -1081,6 +1090,7 @@ namespace hb::server
 			std::int64_t map_id = 0;      // the map it was shot on: a target that left it is missed
 			std::uint8_t attack_type = 0; // echoed on ranged_impact (basic or critical)
 			int raw_damage = 0;           // after the shooter's output scale; armour and wards apply at impact
+			int mastery_id = 0;           // the bow's items.mastery_id, trained at impact (HB-0490)
 			double impact_at_seconds = 0.0;
 		};
 
@@ -1157,6 +1167,7 @@ namespace hb::server
 			std::vector<scheduled_application> applications; // sorted by offset_ms, STABLE so ties keep ordinal order
 			std::size_t next = 0;                            // how many have fired
 			bool abandoned = false;                          // the caster went away mid-schedule
+			bool affected_target = false; // an outcome reached a victim (HB-0490: the Magic gain's +2 against +1)
 			// Damage applications per target for the whole cast (user, 2026-09-07: only `damage` charges it). Never
 			// cleared, so the per-tick and total caps read alike until tick_count > 1 means something (flagged).
 			std::unordered_map<std::uint32_t, int> hits_this_tick;
@@ -1496,6 +1507,9 @@ namespace hb::server
 		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
 		// first that is not. The boot refuses to serve on false.
 		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
+		// Every item definition's mastery_id (HB-0489) names a row of the loaded mastery roster; false names the first
+		// that does not. The boot refuses to serve on false.
+		[[nodiscard]] bool item_masteries_resolve(std::string& fault) const;
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
@@ -2478,6 +2492,74 @@ namespace hb::server
 		// Restores the spell book the preload read; a row whose spell the catalog did not load is kept, warned
 		// about and not served, and an unmet requirement never unlearns (spells.md 4.14).
 		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells);
+
+		// --- masteries (HB-0489; world_runtime_masteries.cpp) ---
+		// The roster from the world-enter cache's masteries resource, read once at boot.
+		void load_mastery_roster();
+		[[nodiscard]] const hb::shared::net::mastery_cache_row* mastery_of(int mastery_id) const;
+		// Restores the preloaded rows; a row whose mastery the roster lacks is kept in the table, warned about and not
+		// served (player data is never destroyed for a content fault).
+		void load_character_masteries(client_session& session, const std::vector<stored_mastery>& masteries);
+		// The character's masteries, complete, to the owner alone (character_masteries).
+		void send_character_masteries(client_session& session);
+		// THE ONE WRITE PATH for a mastery value: clamps to 0..mastery_max, updates the session, queues the row's
+		// upsert and re-sends the set at once (a debug grant). Gains go through raise_mastery. False for an unknown id.
+		bool set_mastery(client_session& session, int mastery_id, int mastery, std::uint32_t progress);
+
+		// --- mastery gain (HB-0490, skills plan sect. 7.8) ---
+		// How a mastery is trained: hb_world masteries.gain_type.
+		enum class mastery_gain_type : std::uint8_t
+		{
+			attack = 0,
+			block = 1,
+			magic_cast = 2,
+			element_resist = 3,
+			poison = 4,
+		};
+		// Units per event (7.8): a success, an attempt on a real target that failed; no real target is no call.
+		static constexpr std::uint32_t mastery_units_success = 2;
+		static constexpr std::uint32_t mastery_units_attempt = 1;
+		// The curve: step n -> n+1 costs max(floor, ceil(top_step_cost * ((n+1)/curve_span)^curve_power)).
+		static constexpr std::uint32_t mastery_step_cost_floor = 5;
+		// Steep, cubed (user, 2026-10-13), in integers: (n+1)^3 over 100^3, so the step into 100 costs top_step_cost.
+		static constexpr std::uint64_t mastery_curve_divisor = 100ULL * 100ULL * 100ULL;
+		static constexpr int hand_to_hand_mastery_id = 0;   // an unarmed swing's mastery (masteries id 0)
+		// What one advance did: the new value and its carried-over progress.
+		struct mastery_advance
+		{
+			int mastery = 0;
+			std::uint32_t progress = 0;
+		};
+		// The units the step from `from_mastery` to from_mastery + 1 costs. Pure.
+		[[nodiscard]] static std::uint32_t mastery_step_cost(int from_mastery, int top_step_cost);
+		// Adds `units`, stepping while the progress covers the step and carrying the leftover; at mastery_max the
+		// progress stops (held at 0). Pure.
+		[[nodiscard]] static mastery_advance advance_mastery(int mastery, std::uint32_t progress, std::uint32_t units,
+		                                                     int top_step_cost);
+		// hb_world masteries.top_step_cost per id, read once at boot; a missing or non-positive cost refuses the boot.
+		void load_mastery_step_costs(hb::shared::db::database& world);
+		// The session's entry for a roster mastery, made (value 0, sorted in) when the character holds no row yet.
+		static hb::shared::net::character_mastery_entry& held_mastery(client_session& session, int mastery_id);
+		// THE ONE GAIN PATH (7.6): adds `units` to the owner's mastery on the 7.8 curve. Persist and send are bundled:
+		// it only marks the session (flush_mastery_sends / take_mastery_progress). False for an unknown id or 0 units.
+		bool raise_mastery(client_session& session, int mastery_id, std::uint32_t units);
+		static constexpr int no_mastery = -1;  // mastery_for_gain found none
+		static constexpr int any_element = -1; // mastery_for_gain: the gain is not matched on an element
+		// The first mastery trained by `gain`, matched on `element` for an element resist (spells.element).
+		[[nodiscard]] int mastery_for_gain(mastery_gain_type gain, int element = any_element) const;
+		// The attack mastery of the worn melee weapon (items.mastery_id), Hand to hand when none is worn or it broke.
+		[[nodiscard]] int melee_mastery_of(const client_session& session) const;
+		// The worn shield's definition, nullptr when none (item_sub_type::shield).
+		[[nodiscard]] const item_definition* equipped_shield(const client_session& session) const;
+		// A blow (melee or arrow) reaching a player: a shield worn earns its mastery a hit-through attempt.
+		void note_blow_on_shield(client_session& victim);
+		// An outcome of `element` that harmed a player (resisted or taken): its resist mastery gains.
+		void note_spell_resist(client_session& victim, int element, bool resisted);
+		// One 0x0205 per owner with a gain this pass (bundle-network-messages rule).
+		void flush_mastery_sends();
+		// Moves the marked rows into `unit` (save_player and the periodic flush).
+		void take_mastery_progress(client_session& session, write_unit& unit);
+		void flush_mastery_progress();
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
@@ -3987,6 +4069,8 @@ namespace hb::server
 		map_service& m_maps;
 		creature_service& m_creatures; // static creature templates + spawn definitions
 		item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
+		std::vector<hb::shared::net::mastery_cache_row> m_mastery_roster; // HB-0489, by (sort_order, id); boot only
+		std::unordered_map<int, int> m_mastery_top_step_cost; // HB-0490: masteries.top_step_cost by id; boot only
 		dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 		shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 		spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog

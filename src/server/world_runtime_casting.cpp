@@ -955,6 +955,17 @@ namespace hb::server
 			{
 				continue;
 			}
+			// Gain 2 (HB-0490): a completed player cast trains Magic; reaching a target +2, an empty tile +1. A fizzle,
+			// no mana or out of range never made a pending cast, so it trains nothing.
+			if (pending.kind == caster_kind::player && !pending.abandoned)
+			{
+				if (client_session* caster = find_session(pending.caster_id))
+				{
+					static_cast<void>(raise_mastery(*caster, mastery_for_gain(mastery_gain_type::magic_cast),
+					                                pending.affected_target ? mastery_units_success
+					                                                        : mastery_units_attempt));
+				}
+			}
 			// Walk-outs: anchored at the resolve but never reached (4.4a), stated rather than inferred.
 			std::string walked_out;
 			for (const std::uint32_t anchored_id : pending.anchored)

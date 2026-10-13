@@ -181,6 +181,11 @@ namespace hb::client
 		            std::max(1, static_cast<int>(std::lround(y1)) - top)};
 	}
 
+	void dialog::layout_tabs(int tabs_top, font& label_font, sprite& kit)
+	{
+		m_tabs.layout(m_panel.x + tab_left_inset, tabs_top, label_font, kit);
+	}
+
 	void dialog::ensure_pages()
 	{
 		if (m_pages_built)
@@ -365,7 +370,7 @@ namespace hb::client
 
 		if (!m_tabs.empty())
 		{
-			m_tabs.layout(m_panel.x + tab_left_inset, bands.tabs_top, ctx.dialog_font_label, kit); // from the left
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, kit);
 			m_tabs.render(target, kit, ctx.dialog_font_label);
 		}
 
@@ -419,8 +424,7 @@ namespace hb::client
 		const page_bands bands = layout_active_page(ctx);
 		if (!m_tabs.empty())
 		{
-			m_tabs.layout(m_panel.x + tab_left_inset, bands.tabs_top, ctx.dialog_font_label,
-			              ctx.ui_widgets[ui_widgets::content_box]);
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::content_box]);
 		}
 
 		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's
@@ -723,7 +727,7 @@ namespace hb::client
 		if (!m_tabs.empty())
 		{
 			// the strip is laid out during render; do it here too so a window not drawn yet reports real rects
-			m_tabs.layout(m_panel.x + tab_left_inset, bands.tabs_top, ctx.dialog_font_label, kit);
+			layout_tabs(bands.tabs_top, ctx.dialog_font_label, kit);
 			for (std::size_t i = 0; i < m_tabs.count(); ++i)
 			{
 				add_widget_value(out, prefix + "tab" + std::to_string(i), widget_kind::tab, m_tabs.label_at(i),

@@ -17,6 +17,7 @@ namespace hb::server
 	inline constexpr std::string_view player_items_table = "player_items";
 	inline constexpr std::string_view player_items_key = "guid";
 	inline constexpr std::string_view character_spells_table = "character_spells";
+	inline constexpr std::string_view character_masteries_table = "character_masteries";
 	inline constexpr std::string_view characters_table = "characters";
 	inline constexpr std::string_view character_position_table = "character_position";
 	inline constexpr std::string_view buyback_history_table = "buyback_history";
@@ -59,6 +60,10 @@ namespace hb::server
 
 	// --- hb_player.character_spells: the id is generated, so the replay check keys on the unique pair ---
 	[[nodiscard]] write_op spell_row_insert(std::int64_t account_id, std::int64_t character_id, int spell_id);
+
+	// --- hb_player.character_masteries, keyed by (character_id, mastery_id): the row's whole state, an upsert ---
+	[[nodiscard]] write_op mastery_row_overwrite(std::int64_t character_id, int mastery_id, int mastery,
+	                                             std::int64_t progress);
 
 	// --- hb_player.characters and character_position, one row per character ---
 	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);

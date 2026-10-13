@@ -157,6 +157,8 @@ namespace hb::shared::game
 		fishing_pole = 25,   // tool (fishing)
 		body_suit = 26,      // clothing, full_body
 		fish = 27,           // consumable food or resource; the specific fish is the material
+		two_handed_axe = 28, // weapon, two-hand slot; the axe family (HB-0491)
+		fencing = 29,        // weapon (rapier, ...); the sword family (HB-0491)
 		// sword, axe, plate, ... added as items need them
 	};
 

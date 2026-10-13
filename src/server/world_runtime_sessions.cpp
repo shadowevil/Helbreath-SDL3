@@ -307,6 +307,7 @@ namespace hb::server
 		session.cast_armed = false;
 		session.cast_released = false;
 		load_character_spells(session, preloaded.spells);
+		load_character_masteries(session, preloaded.masteries);
 		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
 		session.gm_available = preloaded.gm_available;
 		session.role_level = hb::shared::game::player_role_level;
@@ -761,6 +762,7 @@ namespace hb::server
 			learned.result = static_cast<std::uint8_t>(hb::shared::game::spell_learn_result::learned);
 			session.conn.queue_message(learned.serialize());
 		}
+		send_character_masteries(session); // HB-0489: complete, to the owner alone
 		// The sky as it stands, phase durations included (see decisions/enter-game-handoff.md).
 		const sky_service::phase_durations phases = m_sky.wire_phase_durations();
 		session.conn.queue_message(

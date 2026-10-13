@@ -81,6 +81,7 @@ namespace hb::server
 		// The stat block + unspent pool alongside (banks the world-enter reconciliation + any allocation).
 		unit.ops.push_back(stats_statement(session));
 		take_worn_durability(session, unit);
+		take_mastery_progress(session, unit); // HB-0490: gains not yet flushed land with the save
 		const std::size_t statements = unit.ops.size();
 		enqueue_player_unit(session.character_id, std::move(unit));
 		log::debug("save queued: character {} -> '{}' ({},{}) dir {}{} - {} statement(s)", session.character_id,

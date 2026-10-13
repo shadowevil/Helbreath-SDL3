@@ -249,6 +249,11 @@ namespace hb::server
 				           -delta, source.id);
 				broadcast_status_effects(victim.entity.id(), victim.statuses, now);
 			}
+			// Gain 1 (HB-0490): a blow that got through a worn shield. Blocked blows (+2) wait on a block roll.
+			if (delivery == damage_delivery::melee || delivery == damage_delivery::arrow)
+			{
+				note_blow_on_shield(victim);
+			}
 		}
 
 		victim.current_hp = std::clamp(victim.current_hp + delta, 0, victim.max_hp);
@@ -362,7 +367,7 @@ namespace hb::server
 			m_funnel_record.last_delivery = delivery;
 			m_funnel_record.last_outcome = health_outcome{};
 #endif
-			return health_outcome{};
+			return health_outcome{.evaded = true};
 		}
 		// The damage hooks (HB-0395), after the evade, before HP lands: a blow cut to 0 lands as a zero one.
 		if (harmful)
@@ -790,13 +795,21 @@ namespace hb::server
 		}
 
 		// The one health path (plans/spells.md sect. 5); a no-damage swing is the same call with a zero delta.
+		health_outcome outcome;
 		if (target_is_player)
 		{
-			apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee);
+			outcome = apply_health_delta(*target_player, -damage, struck_by(session), &event, now, damage_delivery::melee);
 		}
 		else
 		{
-			apply_health_delta(*target_npc, -damage, struck_by(session), &event, now, damage_delivery::melee);
+			outcome = apply_health_delta(*target_npc, -damage, struck_by(session), &event, now, damage_delivery::melee);
+		}
+		// Gain 0 (HB-0490): a harmless swing (peace, no-damage zone) trains nothing; an evade is a miss. Every other
+		// swing lands until the hit roll exists (skills plan 7.7) - that roll's miss is the +1 here.
+		if (!no_damage)
+		{
+			static_cast<void>(raise_mastery(session, melee_mastery_of(session),
+			                                outcome.evaded ? mastery_units_attempt : mastery_units_success));
 		}
 	}
 
@@ -856,6 +869,7 @@ namespace hb::server
 		flight.attacker_id = session.entity.id();
 		flight.target_id = target_id;
 		flight.map_id = session.map_id;
+		flight.mastery_id = bow.mastery_id;
 		flight.attack_type = attack_type;
 		flight.raw_damage = roll_shot_damage(bow, arrow, dx, dy, attack_type, output_scale);
 		flight.impact_at_seconds =
@@ -982,6 +996,7 @@ namespace hb::server
 		{
 			impact.hit = hb::shared::net::attack_hit_evaded;
 			broadcast_ranged_impact(impact);
+			static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_attempt)); // gain 0: a miss
 			return;
 		}
 		// The target's armour and wards as they stand when the arrow arrives; the number shown is what the funnel let
@@ -1005,6 +1020,7 @@ namespace hb::server
 		impact.damage = outcome.damage;
 		impact.killed = outcome.killed ? 1 : 0;
 		broadcast_ranged_impact(impact);
+		static_cast<void>(raise_mastery(*shooter, arrow.mastery_id, mastery_units_success)); // gain 0: a hit
 	}
 
 	int world_runtime::ranged_raw_damage(int bow_roll, int arrow_roll, double falloff)

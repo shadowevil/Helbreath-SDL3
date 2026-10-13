@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1423,6 +1424,172 @@ namespace hb::server
 		check(tinted_back.items.size() == 1 && tinted_back.items.front().color_id == restore_amount &&
 		          sim.item_tints_resolve(tint_fault),
 		      "potions: item_cache_row carries color_id; every seeded item tint resolves in appearance_colors");
+
+		// HB-0489 MASTERIES: the agreed ids, the roster blob, the owner message, the boot check and the one write path.
+		check(static_cast<std::uint16_t>(net::message_id::character_masteries) == 0x0205 &&
+		          static_cast<std::uint16_t>(net::cache_resource::masteries) == 21 &&
+		          static_cast<std::uint16_t>(net::cache_resource::loc_mastery) == 22 &&
+		          !net::is_localized_cache_resource(net::cache_resource::masteries) &&
+		          net::is_localized_cache_resource(net::cache_resource::loc_mastery) &&
+		          !net::is_localized_cache_resource(net::cache_resource::chat_commands) &&
+		          net::is_localized_cache_resource(net::cache_resource::script_strings),
+		      "masteries wire: message 0x0205, resources 21 (structure) and 22 (strings)");
+		constexpr std::uint8_t probe_rank = 100;
+		constexpr std::uint8_t probe_kind = 1;
+		constexpr std::int16_t probe_sort = -3;
+		const std::vector<net::mastery_cache_row> roster_probe = {
+			net::mastery_cache_row{.id = 0, .internal_name = "hand_to_hand", .bonuses = {{probe_rank, probe_kind}}},
+			net::mastery_cache_row{.id = 10, .internal_name = "magic_resistance", .mastery_group = 3, .gain_type = 3,
+		                           .element = 0, .start_mastery = 5, .sort_order = probe_sort}};
+		const std::vector<std::uint8_t> roster_bytes = net::serialize_masteries_blob(roster_probe);
+		std::vector<std::uint8_t> roster_short = roster_bytes;
+		roster_short.pop_back();
+		check(net::parse_masteries_blob(roster_bytes) == roster_probe && net::parse_masteries_blob(roster_short).empty(),
+		      "masteries wire: the roster blob round-trips (element, negative sort, bonuses); a short blob is empty");
+		constexpr std::uint32_t probe_progress = 70000;
+		net::character_masteries held;
+		held.masteries = {{.mastery_id = 2, .mastery = 40, .progress = probe_progress}, {.mastery_id = 15, .mastery = 5}};
+		const net::message held_message = held.serialize();
+		const std::optional<net::character_masteries> held_back = net::character_masteries::deserialize(held_message);
+		net::message over_max = held_message;
+		constexpr std::size_t first_value_offset = 4; // u16 id, u8 count, u8 mastery_id
+		over_max.payload[first_value_offset] = net::mastery_max + 1;
+		net::message trailing = held_message;
+		trailing.payload.push_back(0);
+		net::message short_by_one = held_message;
+		short_by_one.payload.pop_back();
+		net::message over_count = held_message;
+		constexpr std::size_t count_offset = 2; // after the u16 id
+		over_count.payload[count_offset] = static_cast<std::uint8_t>(net::max_character_masteries + 1);
+		check(held_back.has_value() && held_back->masteries == held.masteries &&
+		          !net::character_masteries::deserialize(over_max).has_value() &&
+		          !net::character_masteries::deserialize(trailing).has_value() &&
+		          !net::character_masteries::deserialize(short_by_one).has_value() &&
+		          !net::character_masteries::deserialize(over_count).has_value(),
+		      "masteries wire: character_masteries round-trips; a value over 100, a count over 64, a short payload or a "
+		      "trailing byte is refused");
+		std::string mastery_fault;
+		check(sim.item_masteries_resolve(mastery_fault) && sim.mastery_of(0) != nullptr,
+		      "masteries: the roster holds Hand to hand (id 0) and every seeded item's mastery_id resolves");
+		const net::mastery_cache_row* trained = sim.mastery_of(10);
+		if (trained != nullptr)
+		{
+			constexpr int raised = 250; // clamps to mastery_max
+			constexpr std::uint32_t raised_progress = 9;
+			owner_mark = owner.conn.queued_bytes().size();
+			const bool set = sim.set_mastery(owner, trained->id, raised, raised_progress);
+			std::optional<net::character_masteries> pushed;
+			for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+			{
+				if (const auto parsed = net::character_masteries::deserialize(sent))
+				{
+					pushed = parsed;
+				}
+			}
+			const auto entry = std::ranges::find(owner.masteries, trained->id, &net::character_mastery_entry::mastery_id);
+			check(set && entry != owner.masteries.end() && entry->mastery == net::mastery_max &&
+			          entry->progress == raised_progress && pushed.has_value() && pushed->masteries == owner.masteries &&
+			          !sim.set_mastery(owner, std::numeric_limits<std::uint8_t>::max(), 1, 0),
+			      "masteries: set_mastery clamps to 100, re-sends the set complete to the owner, refuses an unknown id");
+		}
+		else
+		{
+			check(false, "masteries: the seeded roster carries magic_resistance (id 10)");
+		}
+
+		// HB-0490 MASTERY GAIN: the 7.8 curve, carry-over, the stop at 100, no-target, the bundled send, and id -1.
+		constexpr int probe_top_cost = 10000;
+		constexpr int last_step_from = 99;
+		constexpr int mid_step_from = 49;
+		constexpr std::uint32_t mid_step_cost = 1250; // ceil(10000 * 0.5^3)
+		constexpr int double_trap_from = 9;           // 10000 * 10^3 / 100^3 is exactly 10; a double gave 11
+		constexpr std::uint32_t double_trap_cost = 10;
+		check(mastery_step_cost(double_trap_from, probe_top_cost) == double_trap_cost,
+		      "mastery gain: step 9 costs exactly 10 (integer ceiling, no double round-up)");
+		check(mastery_step_cost(0, probe_top_cost) == mastery_step_cost_floor &&
+		          mastery_step_cost(last_step_from, probe_top_cost) == static_cast<std::uint32_t>(probe_top_cost) &&
+		          mastery_step_cost(mid_step_from, probe_top_cost) == mid_step_cost,
+		      "mastery gain: step 0 costs the floor 5, step 49 costs 1250, step 99 costs top_step_cost");
+		constexpr std::uint32_t carry_units = 12; // 5 + 5 for two floor steps, 2 left over
+		constexpr int carried_mastery = 2;
+		constexpr std::uint32_t carried_progress = 2;
+		const mastery_advance carried = advance_mastery(0, 0, carry_units, probe_top_cost);
+		check(carried.mastery == carried_mastery && carried.progress == carried_progress,
+		      "mastery gain: 12 units from 0 take two floor steps and carry 2 over");
+		constexpr std::uint32_t near_top_progress = probe_top_cost - 1;
+		const mastery_advance topped =
+			advance_mastery(last_step_from, near_top_progress, mastery_units_success, probe_top_cost);
+		const mastery_advance held_top = advance_mastery(net::mastery_max, 0, mastery_units_success, probe_top_cost);
+		check(topped.mastery == net::mastery_max && topped.progress == 0 && held_top.mastery == net::mastery_max &&
+		          held_top.progress == 0,
+		      "mastery gain: the last step lands on 100 with progress dropped; at 100 nothing moves");
+		constexpr int hand = hand_to_hand_mastery_id;
+		static_cast<void>(sim.set_mastery(owner, hand, 0, 0));
+		owner.masteries_unsent = false;
+		owner_mark = owner.conn.queued_bytes().size();
+		const bool zero_moved = sim.raise_mastery(owner, hand, 0);
+		check(!zero_moved && !owner.masteries_unsent && owner.masteries_unsaved.empty(),
+		      "mastery gain: 0 units (a swing at no target) moves and marks nothing");
+		const bool raised_a = sim.raise_mastery(owner, hand, mastery_units_success);
+		const bool raised_b = sim.raise_mastery(owner, hand, mastery_units_attempt);
+		const bool raised_c = sim.raise_mastery(owner, hand, mastery_units_success);
+		int before_flush = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			before_flush += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		sim.flush_mastery_sends();
+		int after_flush = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			after_flush += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		const auto hand_entry = std::ranges::find(owner.masteries, static_cast<std::uint8_t>(hand),
+		                                          &net::character_mastery_entry::mastery_id);
+		check(raised_a && raised_b && raised_c && before_flush == 0 && after_flush == 1 &&
+		          hand_entry != owner.masteries.end() && hand_entry->mastery == 1 && hand_entry->progress == 0 &&
+		          owner.masteries_unsaved.contains(static_cast<std::uint8_t>(hand)),
+		      "mastery gain: three gains send nothing until the flush, then exactly one 0x0205 (5 units: 0 -> 1)");
+		// Two owners in one pass: each gets exactly one 0x0205, however many gains it held.
+		watcher.masteries_unsent = false;
+		owner_mark = owner.conn.queued_bytes().size();
+		const std::size_t watcher_gain_mark = watcher.conn.queued_bytes().size();
+		const bool pair_raised = sim.raise_mastery(owner, hand, mastery_units_success) &&
+		                         sim.raise_mastery(owner, hand, mastery_units_attempt) &&
+		                         sim.raise_mastery(watcher, hand, mastery_units_success) &&
+		                         sim.raise_mastery(watcher, hand, mastery_units_attempt);
+		sim.flush_mastery_sends();
+		int owner_sends = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			owner_sends += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		int watcher_sends = 0;
+		for (const net::message& sent : self_test_queued_messages(watcher, watcher_gain_mark))
+		{
+			watcher_sends += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		check(pair_raised && owner_sends == 1 && watcher_sends == 1,
+		      "mastery gain: two owners with gains in one pass get exactly one 0x0205 each");
+		watcher.masteries_unsaved.clear();
+		write_unit flushed = atomic_unit(unit_mastery_set);
+		sim.take_mastery_progress(owner, flushed);
+		check(flushed.ops.size() == 1 && owner.masteries_unsaved.empty(),
+		      "mastery gain: the marked mastery persists as one row upsert and the mark clears");
+
+		const auto not_applicable = static_cast<int>(net::mastery_not_applicable);
+		const std::size_t held_count = owner.masteries.size();
+		const bool raise_na = sim.raise_mastery(owner, not_applicable, mastery_units_success);
+		const bool set_na = sim.set_mastery(owner, not_applicable, 1, 0);
+		std::vector<net::character_mastery_entry> before_load = owner.masteries;
+		sim.load_character_masteries(owner, {stored_mastery{net::mastery_not_applicable, 1, 0}});
+		const bool load_dropped_na = owner.masteries.empty();
+		owner.masteries = std::move(before_load);
+		const bool roster_clean = std::ranges::none_of(sim.m_mastery_roster, [](const net::mastery_cache_row& row)
+		                                               { return row.internal_name == "not_applicable"; });
+		check(!raise_na && !set_na && owner.masteries.size() == held_count && owner.masteries_unsaved.empty() &&
+		          load_dropped_na && roster_clean,
+		      "mastery gain: id -1 (not_applicable) is never raised, set, loaded, stored or in the roster resource");
 		return check.ok();
 	}
 

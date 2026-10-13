@@ -47,6 +47,7 @@ namespace hb::server
 			def.damage_min = static_cast<int>(items_columns.integer(row, "damage_min"));
 			def.damage_max = static_cast<int>(items_columns.integer(row, "damage_max"));
 			def.defense = static_cast<int>(items_columns.integer(row, "defense"));
+			def.mastery_id = static_cast<int>(items_columns.integer(row, "mastery_id"));
 			def.sex_restriction = static_cast<int>(items_columns.integer(row, "sex_restriction"));
 			// RULE: only armor or clothing carries defense. A weapon/consumable/resource with a non-zero defense is a
 			// mis-author - ignore it (zero it) and warn, so defense can never leak onto a non-defensive item.

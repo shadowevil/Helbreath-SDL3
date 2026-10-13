@@ -1,0 +1,309 @@
+#include "world_runtime.h"
+
+#include "persistence_player.h"
+
+#include "shared/util/log.h"
+
+#include "shared/game/item.h"
+#include "shared/game/ranged_attack.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <stdexcept>
+#include <format>
+#include <limits>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The world runtime's masteries (HB-0489, skills plan sect. 7.7): the roster, the character's values, and the one
+// write path. Members declared in world_runtime.h.
+
+namespace hb::server
+{
+
+	void world_runtime::load_mastery_roster()
+	{
+		namespace net = hb::shared::net;
+		m_mastery_roster = net::parse_masteries_blob(m_cache.structure_bytes(net::cache_resource::masteries));
+	}
+
+	const hb::shared::net::mastery_cache_row* world_runtime::mastery_of(int mastery_id) const
+	{
+		const auto found = std::ranges::find_if(m_mastery_roster, [mastery_id](const hb::shared::net::mastery_cache_row& row)
+		                                        { return row.id == mastery_id; });
+		return found != m_mastery_roster.end() ? &*found : nullptr;
+	}
+
+	bool world_runtime::item_masteries_resolve(std::string& fault) const
+	{
+		for (const auto& [id, item] : m_items.definitions())
+		{
+			if (item.mastery_id != hb::shared::net::mastery_not_applicable && mastery_of(item.mastery_id) == nullptr)
+			{
+				fault = std::format("items: '{}' (id {}) names mastery_id {}, which masteries has no row for",
+				                    item.item_name, item.id, item.mastery_id);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	void world_runtime::load_character_masteries(client_session& session, const std::vector<stored_mastery>& masteries)
+	{
+		session.masteries.clear();
+		for (const stored_mastery& row : masteries)
+		{
+			const auto mastery_id = static_cast<int>(row.mastery_id);
+			if (mastery_id == hb::shared::net::mastery_not_applicable)
+			{
+				continue; // never a character's mastery (HB-0490)
+			}
+			if (mastery_of(mastery_id) == nullptr)
+			{
+				log::warning("masteries: character {} holds mastery id {}, which the roster did not load - kept in the "
+				             "table, not served",
+				             session.character_id, mastery_id);
+				continue;
+			}
+			session.masteries.push_back(hb::shared::net::character_mastery_entry{
+				.mastery_id = static_cast<std::uint8_t>(mastery_id),
+				.mastery = static_cast<std::uint8_t>(
+					std::clamp<std::int64_t>(row.mastery, 0, hb::shared::net::mastery_max)),
+				.progress = static_cast<std::uint32_t>(
+					std::clamp<std::int64_t>(row.progress, 0, std::numeric_limits<std::uint32_t>::max()))});
+		}
+		std::ranges::sort(session.masteries, {}, &hb::shared::net::character_mastery_entry::mastery_id);
+	}
+
+	void world_runtime::send_character_masteries(client_session& session)
+	{
+		hb::shared::net::character_masteries message;
+		message.masteries = session.masteries;
+		session.conn.queue_message(message.serialize());
+	}
+
+	bool world_runtime::set_mastery(client_session& session, int mastery_id, int mastery, std::uint32_t progress)
+	{
+		if (mastery_of(mastery_id) == nullptr)
+		{
+			return false;
+		}
+		const auto value = static_cast<std::uint8_t>(std::clamp<int>(mastery, 0, hb::shared::net::mastery_max));
+		hb::shared::net::character_mastery_entry& held = held_mastery(session, mastery_id);
+		held.mastery = value;
+		held.progress = progress;
+		session.masteries_unsaved.erase(static_cast<std::uint8_t>(mastery_id)); // this write carries it
+		write_unit unit = atomic_unit(unit_mastery_set);
+		unit.ops.push_back(mastery_row_overwrite(session.character_id, mastery_id, value, progress));
+		enqueue_player_unit(session.character_id, std::move(unit));
+		send_character_masteries(session);
+		return true;
+	}
+
+	hb::shared::net::character_mastery_entry& world_runtime::held_mastery(client_session& session, int mastery_id)
+	{
+		const auto id = static_cast<std::uint8_t>(mastery_id);
+		const auto held =
+			std::ranges::find(session.masteries, id, &hb::shared::net::character_mastery_entry::mastery_id);
+		if (held != session.masteries.end())
+		{
+			return *held;
+		}
+		const auto at =
+			std::ranges::upper_bound(session.masteries, id, {}, &hb::shared::net::character_mastery_entry::mastery_id);
+		return *session.masteries.insert(at, hb::shared::net::character_mastery_entry{.mastery_id = id});
+	}
+
+	std::uint32_t world_runtime::mastery_step_cost(int from_mastery, int top_step_cost)
+	{
+		// Integer ceiling: a double rounds (n+1)^3/100^3 up by one at n = 9, 19, 39, 79, 89.
+		const auto reach = static_cast<std::uint64_t>(std::max(0, from_mastery + 1));
+		const auto top = static_cast<std::uint64_t>(std::max(0, top_step_cost));
+		const std::uint64_t cost = (top * reach * reach * reach + mastery_curve_divisor - 1) / mastery_curve_divisor;
+		return static_cast<std::uint32_t>(std::max<std::uint64_t>(mastery_step_cost_floor, cost));
+	}
+
+	world_runtime::mastery_advance world_runtime::advance_mastery(int mastery, std::uint32_t progress,
+	                                                             std::uint32_t units, int top_step_cost)
+	{
+		constexpr int top = hb::shared::net::mastery_max;
+		if (mastery >= top)
+		{
+			return mastery_advance{.mastery = top, .progress = 0};
+		}
+		// 64-bit while summing, so a progress near the u32 top cannot wrap.
+		std::uint64_t pool = static_cast<std::uint64_t>(progress) + units;
+		while (mastery < top)
+		{
+			const std::uint32_t cost = mastery_step_cost(mastery, top_step_cost);
+			if (pool < cost)
+			{
+				break;
+			}
+			pool -= cost;
+			++mastery;
+		}
+		if (mastery >= top)
+		{
+			pool = 0; // at 100 progress stops
+		}
+		return mastery_advance{.mastery = mastery, .progress = static_cast<std::uint32_t>(pool)};
+	}
+
+	void world_runtime::load_mastery_step_costs(hb::shared::db::database& world)
+	{
+		m_mastery_top_step_cost.clear();
+		const hb::shared::db::row_set rows = world.select_rows("masteries", {"id", "top_step_cost"}, {});
+		if (world.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			throw std::runtime_error("masteries: top_step_cost could not be read (world migration 0052 required)");
+		}
+		for (const hb::shared::db::row_set::row_view row : rows)
+		{
+			m_mastery_top_step_cost[static_cast<int>(row.int64(0))] = static_cast<int>(row.int64(1));
+		}
+		for (const hb::shared::net::mastery_cache_row& mastery : m_mastery_roster)
+		{
+			const auto found = m_mastery_top_step_cost.find(mastery.id);
+			if (found == m_mastery_top_step_cost.end() || found->second <= 0)
+			{
+				throw std::runtime_error(std::format("masteries: '{}' (id {}) has no positive top_step_cost",
+				                                     mastery.internal_name, mastery.id));
+			}
+		}
+	}
+
+	bool world_runtime::raise_mastery(client_session& session, int mastery_id, std::uint32_t units)
+	{
+		const auto cost = m_mastery_top_step_cost.find(mastery_id);
+		if (units == 0 || mastery_of(mastery_id) == nullptr || cost == m_mastery_top_step_cost.end())
+		{
+			return false;
+		}
+		hb::shared::net::character_mastery_entry& held = held_mastery(session, mastery_id);
+		const mastery_advance after = advance_mastery(held.mastery, held.progress, units, cost->second);
+		if (after.mastery == held.mastery && after.progress == held.progress)
+		{
+			return false; // already at 100: nothing moved, nothing to send
+		}
+		held.mastery = static_cast<std::uint8_t>(after.mastery);
+		held.progress = after.progress;
+		session.masteries_unsaved.insert(held.mastery_id);
+		session.masteries_unsent = true;
+		return true;
+	}
+
+	int world_runtime::mastery_for_gain(mastery_gain_type gain, int element) const
+	{
+		for (const hb::shared::net::mastery_cache_row& row : m_mastery_roster)
+		{
+			if (row.gain_type != static_cast<std::uint8_t>(gain))
+			{
+				continue;
+			}
+			if (element == any_element || row.element == element)
+			{
+				return row.id;
+			}
+		}
+		return no_mastery;
+	}
+
+	int world_runtime::melee_mastery_of(const client_session& session) const
+	{
+		// The weapon roll_swing_damage swings: worn, unbroken, melee, with damage.
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped || (worn.max_durability > 0 && worn.current_durability == 0))
+			{
+				continue;
+			}
+			const item_definition* weapon = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (weapon != nullptr && weapon->item_type == static_cast<int>(hb::shared::game::item_type::weapon) &&
+			    !hb::shared::game::is_ranged_weapon(weapon->item_type, weapon->ammo_sub_type) &&
+			    weapon->damage_max > 0)
+			{
+				return weapon->mastery_id;
+			}
+		}
+		return hand_to_hand_mastery_id;
+	}
+
+	const item_definition* world_runtime::equipped_shield(const client_session& session) const
+	{
+		for (const hb::shared::net::inventory_item& worn : session.inventory)
+		{
+			if (worn.location != location_equipped)
+			{
+				continue;
+			}
+			const item_definition* def = m_items.definition_of(static_cast<int>(worn.item_id));
+			if (def != nullptr && def->item_sub_type == static_cast<int>(hb::shared::game::item_sub_type::shield))
+			{
+				return def;
+			}
+		}
+		return nullptr;
+	}
+
+	void world_runtime::note_blow_on_shield(client_session& victim)
+	{
+		// Gain 1 (block): a hit through the shield is an attempt. A blocked blow (+2) needs a block roll, which does
+		// not exist yet; it would sit where the blow resolves, before apply_health_delta.
+		if (const item_definition* shield = equipped_shield(victim))
+		{
+			static_cast<void>(raise_mastery(victim, shield->mastery_id, mastery_units_attempt));
+		}
+	}
+
+	void world_runtime::note_spell_resist(client_session& victim, int element, bool resisted)
+	{
+		const int mastery_id = mastery_for_gain(mastery_gain_type::element_resist, element);
+		if (mastery_id != no_mastery)
+		{
+			static_cast<void>(
+				raise_mastery(victim, mastery_id, resisted ? mastery_units_success : mastery_units_attempt));
+		}
+	}
+
+	void world_runtime::flush_mastery_sends()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (session.masteries_unsent)
+			{
+				session.masteries_unsent = false;
+				send_character_masteries(session);
+			}
+		}
+	}
+
+	void world_runtime::take_mastery_progress(client_session& session, write_unit& unit)
+	{
+		for (const hb::shared::net::character_mastery_entry& held : session.masteries)
+		{
+			if (session.masteries_unsaved.contains(held.mastery_id))
+			{
+				unit.ops.push_back(
+					mastery_row_overwrite(session.character_id, held.mastery_id, held.mastery, held.progress));
+			}
+		}
+		session.masteries_unsaved.clear();
+	}
+
+	void world_runtime::flush_mastery_progress()
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || session.character_id == 0 || session.masteries_unsaved.empty())
+			{
+				continue;
+			}
+			write_unit unit = atomic_unit(unit_mastery_set);
+			take_mastery_progress(session, unit);
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+	}
+
+} // namespace hb::server

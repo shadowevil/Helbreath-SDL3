@@ -198,8 +198,9 @@ namespace hb::server
 			return;
 		}
 		// Faction gate (HB-0463): another faction's piece is refused and the bag re-sent so the client puts it back.
+		// GM mode skips it (HB-0492); a piece worn when GM mode ends stays on until removed.
 		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
-		    def != nullptr && !item_serves_faction(session, *def))
+		    def != nullptr && !session.gm_mode && !item_serves_faction(session, *def))
 		{
 			log::info("equip: character {} cannot wear item guid {} locked to faction {} (rejected)",
 			          session.character_id, request.guid, def->faction_restriction);

@@ -182,6 +182,9 @@ TABLE_ORDER = [
     "item_effects",
     # HB-0441: item and appearance tints, before the items that name a color_id.
     "appearance_colors",
+    # HB-0489: the mastery roster before the items that name a mastery_id, and its rank bonuses.
+    "masteries",
+    "mastery_rank_bonuses",
     "items",
     "item_set_definitions",
     "item_sets",

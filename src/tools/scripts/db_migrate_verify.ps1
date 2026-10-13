@@ -110,7 +110,8 @@ $crossSchemaKeys = @(
 	@('X9', 'gamedata', 'ground_items', 'owner_character_id', 'player', 'characters', 'id', 'NO ACTION'),
 	@('X10', 'gamedata', 'spawned_creatures', 'spawn_id', 'world', 'creature_spawns', 'id', 'CASCADE'),
 	@('X11', 'gamedata', 'spawned_creatures', 'creature_id', 'world', 'creatures', 'id', 'CASCADE'),
-	@('X13', 'gamedata', 'sky_state', 'map_id', 'world', 'maps', 'id', 'CASCADE')
+	@('X13', 'gamedata', 'sky_state', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
+	@('X14', 'player', 'character_masteries', 'mastery_id', 'world', 'masteries', 'id', 'CASCADE')
 )
 
 function Fail([string]$message) {

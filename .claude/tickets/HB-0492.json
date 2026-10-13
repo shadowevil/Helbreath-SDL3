@@ -1,0 +1,18 @@
+{
+  "id": "HB-0492",
+  "summary": "GM mode ignores faction restrictions on equipment",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T14:09:16Z",
+  "updated": "2026-10-13T14:27:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "\n\n## Verified in game 2026-10-13 (pool07, dev build of 362bb40)\nSee build/screenshots/hb049*.jpg. Hand to hand 0->4% (10 hits), Archery 0->3% (8 shots), Axe 0->4%, Fencing 0->4%, all live in the open window; Battle-Axe takes both hands, axe swing sound; GM mode equips the other faction's cap, it stays on after /gm off and is refused once removed.\n"
+}
