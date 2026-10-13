@@ -1,14 +1,14 @@
 {
   "id": "HB-0500",
   "summary": "Hero flameburst: additive blend (option A)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-13T17:25:15Z",
-  "updated": "2026-10-13T17:35:03Z",
+  "updated": "2026-10-13T17:46:08Z",
   "links": {
     "commits": [],
     "files": [],
