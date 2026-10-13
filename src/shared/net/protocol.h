@@ -1386,6 +1386,8 @@ namespace hb::shared::net
 		std::uint16_t color_id = 0;
 		// APPENDED (HB-0463): the game::faction allowed to obtain or wear it; 0 = any faction
 		std::uint8_t faction_restriction = 0;
+		// APPENDED (HB-0493): items.mastery_id, signed; mastery_not_applicable (-1) = no weapon or shield
+		std::int8_t mastery_id = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name

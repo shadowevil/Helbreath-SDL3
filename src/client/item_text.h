@@ -33,15 +33,34 @@ namespace hb::client::item_text
 	// The summed on_cast mana save percent of one item's effect slots (HB-0388); 0 when it has none.
 	[[nodiscard]] int mana_save_pct(const content_cache& content, const effect_slots& effect_ids);
 
-	// "<trigger>: <description>" for one configured effect: the trigger label is the client's, the description the
-	// server's 'effect.<kind>.description' with {value_min}/{value_max} filled (the raw kind key until delivered).
-	// "" for a kind this client does not know.
-	[[nodiscard]] std::string effect_line(const content_cache& content,
-	                                      const hb::shared::net::item_effect_cache_row& effect);
-
 	// Whether an effect kind takes something away from its wearer, so its tooltip line draws in the bad red rather
 	// than the effect green (user ruling, HB-0388); a later penalty kind joins the list here.
 	[[nodiscard]] bool effect_is_penalty(int kind);
+
+	// The tooltip's lines below are rich-text MARKUP (rich_text all_syntax): lang.json shapes them, server content
+	// inside them is escaped, and every number filled from data is bold (HB-0493). Each returns "" to omit its line.
+
+	// "Use: Restores **15** - **25** health." - the client's trigger label, then the server's
+	// 'effect.<kind>.description' with {value_min}/{value_max} filled bold (the raw kind key until delivered)
+	[[nodiscard]] std::string effect_markup(const content_cache& content,
+	                                        const hb::shared::net::item_effect_cache_row& effect);
+
+	// the header's second line: "<sub-type> . <slot>", or whichever of the two the item has
+	[[nodiscard]] std::string sub_line(int item_sub_type, int equip_position);
+
+	// the stats grid's values; "" when the item has none
+	[[nodiscard]] std::string damage_value(int damage_min, int damage_max);
+	[[nodiscard]] std::string defense_value(int defense);
+	[[nodiscard]] std::string durability_value(int current_durability, int max_durability);
+	// "Axe **40%**" - the mastery's roster name and the character's percent in it
+	[[nodiscard]] std::string mastery_value(std::string_view mastery_name, int percent);
+
+	// the footer: "Glass . x**12**" on the left, "**30** gold each" / "Not sold" on the right
+	[[nodiscard]] std::string footer_material(int material_type, int quantity);
+	[[nodiscard]] std::string footer_price(int sell_price, int quantity);
+
+	// a currency stack's one line: its amount, bold
+	[[nodiscard]] std::string currency_amount(int quantity);
 
 	// lang.json names for the item enum codes (shared/game/item.h) as the wire sends them. Every function here
 	// returns "" for a line the tooltip should omit (an unknown or "none" code, an absent value).
@@ -50,38 +69,38 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string material_name(int material_type);
 	[[nodiscard]] std::string equip_position_name(int equip_position);
 
-	// "Quantity: 50"; empty for a single
-	[[nodiscard]] std::string quantity_line(int quantity);
-
 	// thousands separators: 100000 -> "100,000"
 	[[nodiscard]] std::string grouped_number(std::int64_t value);
 
-	// "Damage: 3-6"; empty when damage_max <= 0
-	[[nodiscard]] std::string damage_line(int damage_min, int damage_max);
-
-	// "Defense: 5"; empty when defense <= 0
-	[[nodiscard]] std::string defense_line(int defense);
-
-	// "Durability: 940/1000"; empty for an indestructible item (max_durability <= 0)
-	[[nodiscard]] std::string durability_line(int current_durability, int max_durability);
-
-	// "Female only" / "Male only"; empty for an unrestricted item
+	// "Female only" / "Male only"; empty for an unrestricted item (plain text)
 	[[nodiscard]] std::string sex_restriction_line(int sex_restriction);
 
-	// "Aresden only" / "Elvine only"; empty for an item every faction may use (HB-0463)
+	// "Aresden only" / "Elvine only"; empty for an item every faction may use (HB-0463; plain text)
 	[[nodiscard]] std::string faction_restriction_line(int faction_restriction);
 
-	// one tooltip row of the set block; a lit/dim row (a member piece, a bonus) draws lit when `active`
-	struct set_line
+	// one member piece of a set: its display name (plain text) and whether the character wears it
+	struct set_piece
+	{
+		std::string name;
+		bool worn = false;
+	};
+
+	// one "(n) Set: ..." step (markup), lit once that many pieces are worn
+	struct set_step
 	{
 		std::string text;
-		bool lit_when_active = false;
 		bool active = false;
 	};
 
-	// per set the item belongs to (HB-0465): "<set name> (worn/required)", every member piece (active = worn), then
-	// one row per non-zero damage bonus (active = the set is complete)
-	[[nodiscard]] std::vector<set_line> set_lines(const content_cache& content, int item_id,
-	                                                 std::span<const int> worn_item_ids);
+	// one set the item belongs to (HB-0465): the header (markup), every member piece, then its bonus steps
+	struct set_block
+	{
+		std::string header;
+		std::vector<set_piece> pieces;
+		std::vector<set_step> steps;
+	};
+
+	[[nodiscard]] std::vector<set_block> set_blocks(const content_cache& content, int item_id,
+	                                                std::span<const int> worn_item_ids);
 
 } // namespace hb::client::item_text

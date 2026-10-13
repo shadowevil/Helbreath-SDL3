@@ -33,6 +33,8 @@ namespace hb::client
 		std::uint8_t g = 0;
 		std::uint8_t b = 0;
 		std::uint8_t a = 255;
+
+		[[nodiscard]] constexpr bool operator==(const color&) const = default;
 	};
 
 	// One quad of a draw_quads_additive batch: its corners (TL, TR, BR, BL) and its tint.

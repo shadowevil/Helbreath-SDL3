@@ -151,11 +151,22 @@ namespace hb::client
 	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,
 	                             float scale);
 
-	// a filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect)
+	// A filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect). Every rounded shape below is
+	// rasterised anti-aliased at the real output pixels, never drawn logical-size and scaled up (HB-0493).
 	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill);
 
-	// a 1px rounded outline drawn over a fill, so the interior keeps its own opacity
+	// the same shape shaded from `top` to `bottom` down its height (a progress bar's fill)
+	void fill_rounded_rect_shaded(renderer& target, const rect& area, int radius, const color& top, const color& bottom);
+
+	// a 1px (logical) rounded outline drawn over a fill, so the interior keeps its own opacity
 	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line);
+
+	// A callout tail filling `area`: a V from its full top width to an apex at the bottom centre, filled and
+	// edged on its slanted sides, open at the top to join a plate's mouth. False when the pixel path is off.
+	bool fill_callout_tail(renderer& target, const rect& area, const color& fill, const color& line);
+
+	// Drops every cached rounded-shape bitmap; called once at shutdown, while the renderer still exists.
+	void release_rounded_shapes();
 
 	// the same outline with a gap (a callout tail's mouth) in its bottom edge between mouth_x0 and mouth_x1;
 	// an empty, inverted or out-of-range mouth leaves the edge whole

@@ -284,6 +284,12 @@ namespace hb::client
 				{
 					m_character_masteries = std::move(masteries->masteries);
 					++m_character_masteries_revision;
+					// the item tooltip's Mastery row reads the percent by mastery id (HB-0493)
+					m_context.wearer_mastery_pct.assign(mastery_id_slots, no_mastery_pct);
+					for (const hb::shared::net::character_mastery_entry& held : m_character_masteries)
+					{
+						m_context.wearer_mastery_pct[held.mastery_id] = static_cast<int>(held.mastery);
+					}
 #ifdef DEF_CLAUDE_TESTING
 					journal_record(journal_channel::state_player, "character_masteries", [&](journal_fields& fields)
 					{

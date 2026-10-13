@@ -133,7 +133,6 @@ namespace hb::client
 		// the server content keys the roster resolves through: 'mastery.<internal_name>.name' and
 		// 'mastery_bonus.<bonus_kind>.label' (loc_mastery)
 		static constexpr std::uint64_t never_built = ~std::uint64_t{0};
-		static constexpr std::string_view mastery_namespace = "mastery";
 		static constexpr std::string_view mastery_bonus_namespace = "mastery_bonus";
 		static constexpr std::string_view name_field = "name";
 		static constexpr std::string_view label_field = "label";

@@ -3,6 +3,7 @@
 #include "screen.h" // simulation tick constants (shared with screens)
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_box.h"   // release_rounded_shapes - the UI kit's cached shape bitmaps
 #include "frame_timing.h"  // the same
 
 #include "shared/net/tcp_socket.h"
@@ -339,6 +340,7 @@ namespace hb::client
 		}
 
 		m_game.close_network();
+		release_rounded_shapes(); // their textures belong to the renderer, which outlives this call
 		hb::shared::net::tcp_socket::shutdown();
 		log::info("clean exit after {} frames", frames_rendered);
 		return 0;

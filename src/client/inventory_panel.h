@@ -2,10 +2,13 @@
 
 #include "item_text.h" // effect_slots
 #include "renderer.h"
+#include "rich_text.h"     // the tooltip rows are laid-out rich text
+#include "tooltip_style.h" // item_fonts
 
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace hb::client
 {
@@ -47,6 +50,8 @@ namespace hb::client
 		int max_durability = 0;
 		// what a shop pays for ONE unit (0 = not sellable): the same number the server charges with
 		int sell_price = 0;
+		// the mastery wielding it trains (masteries.id; HB-0493), shown as the tooltip's Mastery row; -1 = none
+		int mastery_id = -1;
 		std::string name;        // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
 	};
@@ -56,8 +61,9 @@ namespace hb::client
 	class inventory_panel
 	{
 	public:
-		// the item's tooltip at the cursor, clamped to the view: name, stat rows, a divider, the description and
-		// the stack size, skipping empty rows. Drawn inside the owning window's UI scale about the cursor.
+		// The item's tooltip near the cursor, clamped to the view (layout B, HB-0493): a header band, the stats grid,
+		// requirements, effects, the set block, the footer and last the description, skipping empty sections. Drawn
+		// inside the owning window's UI scale about the cursor; it sits clear of the cursor or held sprite.
 		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item);
 
 		// the tooltip of the item with held_guid (what is on the cursor); nothing for 0 or a guid not in items
@@ -65,21 +71,92 @@ namespace hb::client
 		                                std::uint64_t held_guid);
 
 	private:
-		// one tooltip effect line, and whether it takes something away (drawn red rather than green)
-		struct effect_row
+		// what one row of the tooltip is, which decides its faces, its spacing and how it is drawn
+		enum class row_kind : std::uint8_t
 		{
-			std::string text;
-			bool penalty = false;
+			name,        // the band's bold name
+			sub,         // the band's "<sub-type> . <slot>"
+			currency,    // a currency's single band row: name left, amount right
+			grid,        // label left, value right
+			line,        // one full-width line (a requirement, an effect, a set header or step)
+			piece,       // a set piece, indented, ticked when worn
+			rule,        // a thin divider
+			footer,      // material left, price right, under a rule
+			description, // the closing italic paragraph, wrapped
 		};
 
-		// one left-aligned stat row at (text_x, y); advances y by the row height
-		static void draw_stat_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
-		                           int stat_h, const color& text_color);
-		// the same for a row authored in lang.json, read as markup; server content keeps draw_stat_line (plain)
-		static void draw_template_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
-		                               int stat_h, const color& text_color);
+		// one row as built from the item: its markup and inks (compared frame to frame, so the layout is redone only
+		// when something it shows has changed)
+		struct row_spec
+		{
+			row_kind kind = row_kind::line;
+			std::string left;
+			std::string right;
+			color left_ink{};
+			color right_ink{};
+			bool ticked = false;
 
-		static constexpr int divider_thickness = 1; // the rule between the stats and the description
+			[[nodiscard]] bool operator==(const row_spec&) const = default;
+		};
+
+		// one row laid out: its two measured blocks and its top within the box
+		struct laid_row
+		{
+			rich_text::block left;
+			rich_text::block right;
+			int top = 0;
+		};
+
+		// everything a tooltip's rows are built from: while it holds, the rows and their layout are reused as-is
+		struct tooltip_key
+		{
+			std::uint64_t guid = 0;
+			int item_id = 0;
+			int current_durability = 0;
+			int quantity = 0;
+			const font* stat_face = nullptr; // the face (and so the UI scale) it was measured with
+			int wearer_sex = 0;
+			int wearer_faction = 0;
+			bool wearer_gm_mode = false;
+			std::vector<int> worn_item_ids;
+			int mastery_pct = 0;
+			std::uint64_t content_generation = 0; // the item, effect, set and mastery caches and their strings
+
+			[[nodiscard]] bool operator==(const tooltip_key&) const = default;
+		};
+
+		// the last tooltip laid out, kept while its key holds (ui-kit.md sect. 14: measure once, draw many)
+		struct tooltip_layout
+		{
+			tooltip_key key;
+			std::vector<row_spec> specs;
+			std::vector<laid_row> rows;
+			int width = 0;
+			int height = 0;
+			int band_height = 0;
+		};
+
+		// the key the item's tooltip is built from this frame
+		[[nodiscard]] static tooltip_key key_of(screen_context& ctx, const panel_item& item, const font& stat_face);
+		// the rows the item shows, top to bottom (layout B's order)
+		static std::vector<row_spec> build_rows(screen_context& ctx, const panel_item& item);
+		// the stats grid, requirements and effects sections of build_rows
+		static void add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		static void add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		static void add_set_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
+		// measures every row and stacks them; fills `layout` from `specs`
+		static void lay_out(tooltip_layout& layout, const tooltip_style::item_fonts& faces);
+		// draws the laid-out tooltip with its top-left at (box_x, box_y)
+		static void draw_layout(renderer& target, const tooltip_layout& layout, const tooltip_style::item_fonts& faces,
+		                        int box_x, int box_y);
+		// the faces a row's two blocks measure and draw with
+		[[nodiscard]] static rich_text::faces faces_of(row_kind kind, const tooltip_style::item_fonts& faces);
+		// a laid-out block's widest row, and the worn-piece tick's width
+		[[nodiscard]] static int block_width(const rich_text::block& block);
+		[[nodiscard]] static int tick_width(const tooltip_style::item_fonts& faces);
+
+		static constexpr int divider_thickness = 1; // the thin rule between sections
 	};
 
 } // namespace hb::client

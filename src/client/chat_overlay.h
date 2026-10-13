@@ -139,22 +139,22 @@ namespace hb::client
 		static constexpr int chat_block_gap = 3;
 		static constexpr int chat_pill_height = 14;
 		static constexpr int chat_pill_pad_x = 6;
-		// square: a radius on something 14 px tall reads as a smudge rather than a rounded box
-		static constexpr int chat_pill_radius = 0;
+		// a capsule: half the height rounds both ends fully (drawn smooth by the anti-aliased shape path)
+		static constexpr int chat_pill_radius = chat_pill_height / 2;
 		static constexpr int chat_input_height = 14;
 		// clear space between the chip's right edge and where the typed text and caret start
 		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
 		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
-		// The channel chip: a BOXED uppercase word in the channel's colour, 1px square outline, set two px
-		// smaller than the body so it reads as a label. Square; only the picker panel is rounded.
+		// The channel chip: a BOXED uppercase word in the channel's colour, 1px capsule outline, set two px
+		// smaller than the body so it reads as a label; the same capsule family as the pill.
 		static constexpr float chat_chip_face_height = 9.0f;
 		static constexpr int chat_chip_pad_x = 3;
 		static constexpr int chat_chip_border = 1;
-		static constexpr int chat_chip_radius = 0;
 		// 1 px clear of the 14px input row top and bottom, which keeps it off the gold hairline
 		static constexpr int chat_chip_height = 12;
+		static constexpr int chat_chip_radius = chat_chip_height / 2; // half the height: a full capsule
 
 		// keeps a legitimate client under the server's limit (1 per 2s, burst 3), which refuses silently
 		static constexpr double chat_send_cooldown_seconds = 2.0;

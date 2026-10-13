@@ -11,6 +11,7 @@
 
 #include "agent_widget.h" // gated internally by DEF_CLAUDE_TESTING (agent_widgets below)
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -56,6 +57,10 @@ namespace hb::client
 	inline constexpr int initial_mouse_y = 240;
 	inline constexpr int unknown_wearer_sex = -1; // menus and character select: no local character yet
 	inline constexpr int unknown_wearer_faction = -1; // the same: no faction to judge an item against
+	// a mastery id the local player holds no entry for (screen_context::wearer_mastery_pct)
+	inline constexpr int no_mastery_pct = -1;
+	// one slot per possible mastery id: the id is a u8 on the wire
+	inline constexpr std::size_t mastery_id_slots = 256;
 	inline constexpr int pointer_cursor_frame = 0; // ui_widgets::cursor's default pointer
 
 	// One phase of the loading screen's bulk asset load: a lang.json label shown over the progress bar
@@ -157,6 +162,8 @@ namespace hb::client
 		int wearer_faction = unknown_wearer_faction;
 		// the local player is in GM mode, which wears any side's item, so no faction line reds (HB-0492)
 		bool wearer_gm_mode = false;
+		// the local player's percent in each mastery, indexed by masteries.id (no_mastery_pct where none is held)
+		std::vector<int> wearer_mastery_pct;
 		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)
 		std::vector<int> worn_item_ids;
 		bool shift_down = false;

@@ -24,6 +24,26 @@ namespace hb::client::tooltip_style
 		             ctx.fonts.at(font_face::general, body_height, ui_scale * desc_scale)};
 	}
 
+	item_fonts bind_item_fonts(screen_context& ctx, float ui_scale)
+	{
+		const float name_height = ctx.font_bold.get_pixel_height();
+		const float body_height = ctx.font_regular.get_pixel_height();
+		const float name_density = ui_scale * item_name_scale;
+		const float stat_density = ui_scale * item_stat_scale;
+		const float desc_density = ui_scale * item_desc_scale;
+		// pass one bakes anything missing, so pass two is all hits and hands out no reference that can be evicted
+		static_cast<void>(ctx.fonts.at(font_face::general_bold, name_height, name_density));
+		static_cast<void>(ctx.fonts.at(font_face::general, body_height, stat_density));
+		static_cast<void>(ctx.fonts.at(font_face::general_bold, body_height, stat_density));
+		static_cast<void>(ctx.fonts.at(font_face::general, body_height, desc_density));
+		static_cast<void>(ctx.fonts.at(font_face::icons, body_height, stat_density));
+		return item_fonts{ctx.fonts.at(font_face::general_bold, name_height, name_density),
+		                  ctx.fonts.at(font_face::general, body_height, stat_density),
+		                  ctx.fonts.at(font_face::general_bold, body_height, stat_density),
+		                  ctx.fonts.at(font_face::general, body_height, desc_density),
+		                  ctx.fonts.at(font_face::icons, body_height, stat_density)};
+	}
+
 	int scaled_width(font& face, std::string_view text, float scale)
 	{
 		return static_cast<int>(std::lround(static_cast<float>(face.measure_text(text)) * scale));

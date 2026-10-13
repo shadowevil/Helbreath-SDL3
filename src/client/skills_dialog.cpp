@@ -95,6 +95,7 @@ namespace hb::client
 		                 { return a->mastery_group < b->mastery_group; });
 
 		const content_localization& loc = content.localization();
+		constexpr std::string_view mastery_namespace = mastery_display::loc_namespace;
 		m_masteries.clear();
 		int points = 0;
 		for (const net::mastery_cache_row* row : rows)
@@ -149,6 +150,7 @@ namespace hb::client
 	void skills_dialog::build_skill_text(const content_cache& content)
 	{
 		const content_localization& loc = content.localization();
+		constexpr std::string_view mastery_namespace = mastery_display::loc_namespace;
 		m_skills.clear();
 		for (const placeholder::skill_row& row : placeholder::skills)
 		{

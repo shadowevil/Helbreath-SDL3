@@ -2036,19 +2036,21 @@ namespace hb::server
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
 		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
-		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction) plus its
+		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id) plus its
 		// name, then the empty set list's u16 count (HB-0465).
-		constexpr std::size_t item_row_fixed_bytes = 45;
+		constexpr std::size_t item_row_fixed_bytes = 46;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t faction_from_end = sizeof(std::uint16_t) + 1;
+		// from the end: the set count, mastery_id, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t mastery_from_end = sizeof(std::uint16_t) + 1;
+		constexpr std::size_t faction_from_end = mastery_from_end + 1;
 		constexpr std::size_t ammo_from_end = faction_from_end + sizeof(std::uint16_t) + 1;
 		check(blob.size() == expected_blob_bytes && blob[blob.size() - ammo_from_end] == arrow_row.ammo_sub_type &&
-		          blob[blob.size() - faction_from_end] == arrow_row.faction_restriction && parsed.size() == 1 &&
+		          blob[blob.size() - faction_from_end] == arrow_row.faction_restriction &&
+		          blob[blob.size() - mastery_from_end] == static_cast<std::uint8_t>(arrow_row.mastery_id) && parsed.size() == 1 &&
 		          parsed.front().ammo_sub_type == arrow_row.ammo_sub_type &&
 		          parsed.front().faction_restriction == arrow_row.faction_restriction,
-		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, {} bytes for "
+		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, {} bytes for "
 		                  "one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set

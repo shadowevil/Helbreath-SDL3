@@ -225,7 +225,8 @@ namespace hb::shared::net
 				return true;
 			});
 
-			world.for_each("items", column_list(columns::names), {}, [&catalog](const live_row& record)
+			bool mastery_range_warned = false; // one warning per load, however many rows are out of range
+			world.for_each("items", column_list(columns::names), {}, [&catalog, &mastery_range_warned](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -251,6 +252,18 @@ namespace hb::shared::net
 				row.ammo_sub_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_sub_type));
 				row.color_id = static_cast<std::uint16_t>(cell_int(record, columns::color_id));
 				row.faction_restriction = static_cast<std::uint8_t>(cell_int(record, columns::faction_restriction));
+				// HB-0493: -1 (mastery_not_applicable) is a real value, hence signed; masteries ids fit i8 (0..15 today).
+				// Outside -1..127 is never clamped (it would name the wrong mastery): it travels as not applicable.
+				const std::int64_t mastery_id = cell_int(record, columns::mastery_id);
+				const bool mastery_fits =
+					mastery_id >= mastery_not_applicable && mastery_id <= std::numeric_limits<std::int8_t>::max();
+				if (!mastery_fits && !mastery_range_warned)
+				{
+					log::warning("cache: item {} names mastery_id {}, outside the wire's -1..127 - sent as not applicable",
+					             row.id, mastery_id);
+					mastery_range_warned = true;
+				}
+				row.mastery_id = static_cast<std::int8_t>(mastery_fits ? mastery_id : mastery_not_applicable);
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&

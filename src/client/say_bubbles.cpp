@@ -88,7 +88,9 @@ namespace hb::client
 			std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
 		// the tail as runs below the plate, never overlapping it, so the translucent fill blends only once
 		const int tail_top = plate.y + plate.height;
-		for (int row = 0; row < tail_height; ++row)
+		const rect tail_area{tail_x - tail_half, tail_top, tail_half * 2 + 1, tail_height};
+		const bool tail_smooth = fill_callout_tail(target, tail_area, tooltip_style::fill_color, tooltip_style::border_color);
+		for (int row = 0; !tail_smooth && row < tail_height; ++row)
 		{
 			const float remaining = 1.0f - static_cast<float>(row + 1) / static_cast<float>(tail_height);
 			const int half = static_cast<int>(std::lround(static_cast<float>(tail_half) * remaining));

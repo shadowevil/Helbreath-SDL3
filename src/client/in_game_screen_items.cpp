@@ -52,6 +52,7 @@ namespace hb::client
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
 		entry.faction_restriction = static_cast<int>(def.faction_restriction);
 		entry.sell_price = def.sell_price;
+		entry.mastery_id = static_cast<int>(def.mastery_id);
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
 	}
 

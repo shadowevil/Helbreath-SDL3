@@ -2,6 +2,7 @@
 
 #include "content_cache.h"
 #include "lang.h"
+#include "rich_text.h" // escape: server text inside a markup line
 
 #include "shared/game/caster_gear.h" // is_on_cast_effect: which effects are a mana save
 #include "shared/game/entity.h" // faction (the faction-lock line)
@@ -20,7 +21,7 @@ namespace hb::client::item_text
 	// private methods of; the anonymous namespace is their only encapsulation.
 	namespace
 	{
-		// "On Item Use", ...: a shared enum's label, so the client owns it like item.type.*; "" for none / unknown
+		// "Use", "Equip", ...: a shared enum's label, so the client owns it like item.type.*; "" for none / unknown
 		std::string effect_trigger_label(int trigger)
 		{
 			switch (static_cast<hb::shared::game::effect_trigger>(trigger))
@@ -37,6 +38,13 @@ namespace hb::client::item_text
 			}
 		}
 
+		// a lang.json value template with one number filled in
+		std::string filled(std::string_view key, std::string_view placeholder, std::string_view value)
+		{
+			std::string text = lang::localized(key);
+			lang::inject(text, placeholder, value);
+			return text;
+		}
 	} // namespace
 
 	std::string type_name(int code)
@@ -252,9 +260,9 @@ namespace hb::client::item_text
 		}
 	}
 
-	std::string effect_line(const content_cache& content, const hb::shared::net::item_effect_cache_row& effect)
+	std::string effect_markup(const content_cache& content, const hb::shared::net::item_effect_cache_row& effect)
 	{
-		// the cached 'effect.<kind>.description' with its band injected, else the RAW kind key
+		// the cached 'effect.<kind>.description' (escaped: server text) with its band injected bold, else the RAW key
 		namespace loc = hb::shared::game::localization;
 		const std::string_view key =
 			hb::shared::game::item_effect_key(static_cast<hb::shared::game::item_effect>(effect.kind));
@@ -262,9 +270,14 @@ namespace hb::client::item_text
 		{
 			return {};
 		}
-		std::string body = content.localization().resolve(loc::ns_effect, key, loc::field_description, key);
-		lang::inject(body, "{value_min}", std::to_string(effect.value_min));
-		lang::inject(body, "{value_max}", std::to_string(effect.value_max));
+		std::string body =
+			rich_text::escape(content.localization().resolve(loc::ns_effect, key, loc::field_description, key));
+		// a penalty line is red throughout, so only a benefit's figures take the bright green
+		const std::string_view value_key =
+			effect_is_penalty(effect.kind) ? "item.tooltip.value.penalty" : "item.tooltip.value.effect";
+		// escape() guards the placeholders' underscores, so they are looked up in their escaped spelling
+		lang::inject(body, rich_text::escape("{value_min}"), filled(value_key, "{n}", std::to_string(effect.value_min)));
+		lang::inject(body, rich_text::escape("{value_max}"), filled(value_key, "{n}", std::to_string(effect.value_max)));
 		const std::string trigger = effect_trigger_label(effect.trigger);
 		if (trigger.empty())
 		{
@@ -301,50 +314,82 @@ namespace hb::client::item_text
 		return out;
 	}
 
-	std::string quantity_line(int quantity)
+	std::string sub_line(int item_sub_type, int equip_position)
 	{
-		if (quantity <= 1)
+		const std::string sub = sub_type_name(item_sub_type);
+		const std::string slot = equip_position_name(equip_position);
+		if (sub.empty() || slot.empty() || sub == slot)
 		{
-			return {};
+			return sub.empty() ? slot : sub; // one name when both read the same ("Bow")
 		}
-		std::string text = lang::localized("item.tooltip.quantity");
-		lang::inject(text, "{n}", grouped_number(quantity));
+		std::string text = lang::localized("item.tooltip.sub_line");
+		lang::inject(text, "{sub}", sub);
+		lang::inject(text, "{slot}", slot);
 		return text;
 	}
 
-	std::string damage_line(int damage_min, int damage_max)
+	std::string damage_value(int damage_min, int damage_max)
 	{
 		if (damage_max <= 0)
 		{
-			return {}; // not a weapon (or no range) - the tooltip omits the line
+			return {}; // not a weapon (or no range)
 		}
-		std::string text = lang::localized("item.tooltip.damage");
+		std::string text = lang::localized("item.tooltip.value.range");
 		lang::inject(text, "{min}", std::to_string(damage_min));
 		lang::inject(text, "{max}", std::to_string(damage_max));
 		return text;
 	}
 
-	std::string defense_line(int defense)
+	std::string defense_value(int defense)
 	{
-		if (defense <= 0)
-		{
-			return {}; // not armor/clothing (or no defense) - the tooltip omits the line
-		}
-		std::string text = lang::localized("item.tooltip.defense");
-		lang::inject(text, "{n}", std::to_string(defense));
-		return text;
+		return defense <= 0 ? std::string{} : filled("item.tooltip.value.number", "{n}", std::to_string(defense));
 	}
 
-	std::string durability_line(int current_durability, int max_durability)
+	std::string durability_value(int current_durability, int max_durability)
 	{
 		if (max_durability <= 0)
 		{
-			return {}; // indestructible (consumables/resources/currency) - the tooltip omits the line
+			return {}; // indestructible (consumables, resources, currency)
 		}
-		std::string text = lang::localized("item.tooltip.durability");
+		std::string text = lang::localized("item.tooltip.value.durability");
 		lang::inject(text, "{cur}", std::to_string(current_durability));
 		lang::inject(text, "{max}", std::to_string(max_durability));
 		return text;
+	}
+
+	std::string mastery_value(std::string_view mastery_name, int percent)
+	{
+		std::string text = lang::localized("item.tooltip.value.mastery");
+		lang::inject(text, "{mastery}", rich_text::escape(mastery_name));
+		lang::inject(text, "{pct}", std::to_string(percent));
+		return text;
+	}
+
+	std::string footer_material(int material_type, int quantity)
+	{
+		const std::string material = rich_text::escape(material_name(material_type));
+		if (quantity <= 1)
+		{
+			return material;
+		}
+		std::string text = lang::localized(material.empty() ? "item.tooltip.stack_only" : "item.tooltip.stack");
+		lang::inject(text, "{material}", material);
+		lang::inject(text, "{n}", grouped_number(quantity));
+		return text;
+	}
+
+	std::string footer_price(int sell_price, int quantity)
+	{
+		if (sell_price <= 0)
+		{
+			return lang::localized("item.tooltip.not_sold");
+		}
+		return filled(quantity > 1 ? "item.tooltip.price_each" : "item.tooltip.price", "{n}", grouped_number(sell_price));
+	}
+
+	std::string currency_amount(int quantity)
+	{
+		return filled("item.tooltip.value.number", "{n}", grouped_number(quantity));
 	}
 
 	std::string faction_restriction_line(int faction_restriction)
@@ -360,23 +405,10 @@ namespace hb::client::item_text
 		}
 	}
 
-	// the member pieces sit under their set line, indented so the block reads as one list
-	constexpr std::string_view set_piece_indent = "  ";
-
-	std::vector<set_line> set_lines(const content_cache& content, int item_id, std::span<const int> worn_item_ids)
+	std::vector<set_block> set_blocks(const content_cache& content, int item_id, std::span<const int> worn_item_ids)
 	{
 		namespace loc = hb::shared::game::localization;
-		std::vector<set_line> lines;
-		const auto add_bonus = [&lines](std::string_view key, int pct, bool complete)
-		{
-			if (pct <= 0)
-			{
-				return;
-			}
-			std::string text = lang::localized(key);
-			lang::inject(text, "{pct}", std::to_string(pct));
-			lines.push_back({std::move(text), true, complete});
-		};
+		std::vector<set_block> blocks;
 		for (const hb::shared::net::item_set_cache_row& set : content.item_sets())
 		{
 			const auto member = [&set](int id)
@@ -389,26 +421,42 @@ namespace hb::client::item_text
 				continue;
 			}
 			const int worn = static_cast<int>(std::count_if(worn_item_ids.begin(), worn_item_ids.end(), member));
-			std::string text = lang::localized("item.tooltip.set_pieces");
-			lang::inject(text, "{set}",
-			             content.localization().resolve(loc::ns_item, "set." + set.set_name, loc::field_name, set.set_name));
-			lang::inject(text, "{worn}", std::to_string(std::min(worn, static_cast<int>(set.pieces_required))));
-			lang::inject(text, "{max}", std::to_string(set.pieces_required));
-			lines.push_back({std::move(text), false, false});
+			const int required = static_cast<int>(set.pieces_required);
+			set_block block;
+			block.header = lang::localized("item.tooltip.set_header");
+			lang::inject(block.header, "{set}",
+			             rich_text::escape(content.localization().resolve(loc::ns_item, "set." + set.set_name,
+			                                                              loc::field_name, set.set_name)));
+			lang::inject(block.header, "{worn}", std::to_string(std::min(worn, required)));
+			lang::inject(block.header, "{max}", std::to_string(required));
 			for (const std::uint16_t piece_id : set.item_ids)
 			{
 				const hb::shared::net::item_cache_row* piece = content.item_of(piece_id);
-				std::string piece_name = piece != nullptr ? display_name(content, piece->item_name, piece_id)
-				                                          : std::to_string(piece_id); // raw until the cache has it
-				const bool piece_worn = std::find(worn_item_ids.begin(), worn_item_ids.end(),
-				                                  static_cast<int>(piece_id)) != worn_item_ids.end();
-				lines.push_back({std::string(set_piece_indent) + piece_name, true, piece_worn});
+				set_piece row;
+				row.name = piece != nullptr ? display_name(content, piece->item_name, piece_id)
+				                            : std::to_string(piece_id); // raw until the cache has it
+				row.worn = std::find(worn_item_ids.begin(), worn_item_ids.end(), static_cast<int>(piece_id)) !=
+				           worn_item_ids.end();
+				block.pieces.push_back(std::move(row));
 			}
-			const bool complete = worn >= static_cast<int>(set.pieces_required);
-			add_bonus("item.tooltip.set_physical_bonus", set.physical_damage_bonus_pct, complete);
-			add_bonus("item.tooltip.set_magic_bonus", set.magic_damage_bonus_pct, complete);
+			// the bonus is one step today: the whole set; a stepped set adds one entry per step here
+			const bool complete = worn >= required;
+			const auto add_step = [&block, required, complete](std::string_view key, int pct)
+			{
+				if (pct <= 0)
+				{
+					return;
+				}
+				std::string text = lang::localized(key);
+				lang::inject(text, "{n}", std::to_string(required));
+				lang::inject(text, "{pct}", std::to_string(pct));
+				block.steps.push_back({std::move(text), complete});
+			};
+			add_step("item.tooltip.set_physical_bonus", set.physical_damage_bonus_pct);
+			add_step("item.tooltip.set_magic_bonus", set.magic_damage_bonus_pct);
+			blocks.push_back(std::move(block));
 		}
-		return lines;
+		return blocks;
 	}
 
 	std::string sex_restriction_line(int sex_restriction)

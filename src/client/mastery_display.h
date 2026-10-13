@@ -12,6 +12,9 @@
 namespace hb::client::mastery_display
 {
 
+	// the server content namespace a mastery's strings resolve through: 'mastery.<internal_name>.name' (loc_mastery)
+	inline constexpr std::string_view loc_namespace = "mastery";
+
 	// masteries.mastery_group, in display order (0 melee, 1 ranged, 2 magic, 3 defense)
 	enum class mastery_group : std::uint8_t
 	{
