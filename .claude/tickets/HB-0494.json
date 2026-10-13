@@ -1,0 +1,18 @@
+{
+  "id": "HB-0494",
+  "summary": "Chat scrim shows only while chat lines are visible and the player is not casting",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T15:08:34Z",
+  "updated": "2026-10-13T15:18:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: the chat scrim (background veil behind chat lines) fades in only while chat lines are visible (new or existing, not yet faded), and fades out when none are. It also stays hidden while the player is casting or using a skill. Fade in and out, never pop.\n\n## Fade and recall (user, 2026-10-13)\n- Each chat line fades out a set time after it ARRIVED, independently, so a scrolled history does not stay lit forever.\n- Interacting with the chat box area (hover, scroll wheel, click, opening the input) brings the faded lines back, with the scrim; when the interaction ends they fade again on the same timer.\n\n## Command picker (user, 2026-10-13)\n- The slash-command dropdown sits detached above the chat input. It should attach to the chat line: its bottom edge meets the input with no gap, reading as one piece that grows upward out of the input.\n- Its border must be one uniform thickness on all sides. The left edge currently draws thicker than the top, right and bottom.\n\n- Shape (user): the dropdown has SQUARE top corners where it hangs from the chat line, and ROUNDED bottom corners using the shared radius.\n\n- Selection (user): arrows or mouse hover highlight; Tab, Enter or click inserts only the command word (e.g. \"/gm \") without parameters; the dropdown stays open showing that command and its parameter hint while the player types the parameters.\n"
+}

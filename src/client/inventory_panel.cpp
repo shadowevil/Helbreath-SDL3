@@ -317,9 +317,9 @@ namespace hb::client
 		// minimal rounded chrome: the backing, the header band inside its top corners, the line under the band and
 		// the 1px border last, all smooth at the output pixels (HB-0493)
 		const rect box{box_x, box_y, layout.width, layout.height};
-		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::fill_color);
 		target.push_clip(rect{box_x, box_y, layout.width, layout.band_height});
-		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::band_color);
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::band_color);
 		target.pop_clip();
 		if (layout.band_height < layout.height)
 		{
@@ -327,7 +327,7 @@ namespace hb::client
 			                      tooltip_style::band_rule_thickness},
 			                 tooltip_style::border_color);
 		}
-		stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::border_color);
 
 		const int left = box_x + tooltip_style::pad_x;
 		const int right = box_x + layout.width - tooltip_style::pad_x;

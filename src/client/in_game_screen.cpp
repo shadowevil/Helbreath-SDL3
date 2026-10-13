@@ -1135,6 +1135,7 @@ namespace hb::client
 		m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 		// The status row's hover dwell and countdowns, aged here every frame rather than in the draw.
 		m_status_icons.update(step_seconds, m_status_icon_hover);
+		m_chat.set_casting(is_charging_spell()); // HB-0494: the scrim stands down during a wind-up
 		m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
 		m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
 		// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors

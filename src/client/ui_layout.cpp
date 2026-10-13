@@ -418,7 +418,7 @@ namespace hb::client
 	                       const progress_bar_palette& palette, font* readout_font, double sub_fraction)
 	{
 		const rect& track = bar.track;
-		const int radius = track.height / 2;
+		const int radius = ui_corner_radius_tight; // clamped to half the height by the helpers: a thin bar stays a pill
 		fill_rounded_rect(target, track, radius, palette.track);
 		const double clamped = std::clamp(fraction, 0.0, 1.0);
 		const int fill_w = static_cast<int>(std::lround(clamped * track.width));

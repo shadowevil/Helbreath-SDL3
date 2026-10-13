@@ -34,7 +34,6 @@ namespace hb::client
 		inline constexpr int desc_wrap = enlarged_metric(170);         // description column width (logical px): 213
 		inline constexpr int max_content_width = enlarged_metric(240); // overall content cap (logical px): 300
 		inline constexpr int cursor_offset = 16; // not enlarged: the clearance the cursor needs, not tooltip size
-		inline constexpr int corner_radius = 4;  // not enlarged: chrome, the settings hint tooltip's same 4
 		inline constexpr int divider_thickness = 1; // the rule between the stats and the description
 		// the item tooltip's layout B (HB-0493): the set pieces' indent, and the extra room a HELD item's sprite
 		// needs so the box never covers it (the sprite is centred on the cursor). The clearance is not enlarged:

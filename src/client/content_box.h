@@ -151,19 +151,39 @@ namespace hb::client
 	void draw_eight_slice_scaled(renderer& target, sprite& kit, const eight_slice_frames& frames, const rect& dest,
 	                             float scale);
 
+	// The three shared corner radii of every rounded UI object, by role, in logical px (user rule, 2026-10-13); no
+	// widget keeps its own. The helpers clamp a radius to half the shorter side, so a thin bar is still a pill.
+	inline constexpr int ui_corner_radius_tooltip = 4; // tooltips, popups and say bubbles
+	inline constexpr int ui_corner_radius_tight = ui_corner_radius_tooltip / 2; // small elements: chips, pills, bars
+	inline constexpr int ui_corner_radius_wide = ui_corner_radius_tooltip * 2; // reserved for large panels
+
 	// A filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect). Every rounded shape below is
 	// rasterised anti-aliased at the real output pixels, never drawn logical-size and scaled up (HB-0493).
-	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill);
+	// which corners a rounded shape rounds; the rest stay square (a panel hanging from an edge squares that side)
+	enum class rounded_corners : std::uint8_t
+	{
+		top_left = 1,
+		top_right = 2,
+		bottom_left = 4,
+		bottom_right = 8,
+		bottom = bottom_left | bottom_right,
+		all = top_left | top_right | bottom_left | bottom_right,
+	};
+
+	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill,
+	                       rounded_corners corners = rounded_corners::all);
 
 	// the same shape shaded from `top` to `bottom` down its height (a progress bar's fill)
 	void fill_rounded_rect_shaded(renderer& target, const rect& area, int radius, const color& top, const color& bottom);
 
 	// a 1px (logical) rounded outline drawn over a fill, so the interior keeps its own opacity
-	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line);
+	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line,
+	                         rounded_corners corners = rounded_corners::all);
 
-	// A callout tail filling `area`: a V from its full top width to an apex at the bottom centre, filled and
-	// edged on its slanted sides, open at the top to join a plate's mouth. False when the pixel path is off.
-	bool fill_callout_tail(renderer& target, const rect& area, const color& fill, const color& line);
+	// A speech callout: the rounded `plate` and a pointer dropping `tail_height` below it at tail_x, `tail_half`
+	// wide each side, filled and outlined as ONE shape with filleted joins. False when the pixel path is off.
+	bool draw_callout(renderer& target, const rect& plate, int radius, int tail_x, int tail_half, int tail_height,
+	                  const color& fill, const color& line);
 
 	// Drops every cached rounded-shape bitmap; called once at shutdown, while the renderer still exists.
 	void release_rounded_shapes();

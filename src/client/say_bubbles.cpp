@@ -69,7 +69,7 @@ namespace hb::client
 		{
 			return std::max(1, static_cast<int>(std::lround(static_cast<float>(base) * scale)));
 		};
-		const int radius = scaled_metric(tooltip_style::corner_radius);
+		const int radius = scaled_metric(ui_corner_radius_tooltip);
 		const int tail_half = scaled_metric(say_bubble_tail_half_width);
 		const int tail_height = scaled_metric(say_bubble_tail_height);
 		// the tail tracks the speaker, not the plate's centre, clamped to the straight part of the bottom edge
@@ -77,20 +77,25 @@ namespace hb::client
 		const int mouth_high = plate.x + plate.width - 1 - radius - tail_half;
 		const bool has_tail = mouth_low <= mouth_high;
 
-		fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
 		if (!has_tail)
 		{
-			// a plate too narrow to carry a mouth keeps its outline whole rather than losing its bottom edge
+			// a plate too narrow to carry a pointer keeps its outline whole
+			fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
 			stroke_rounded_rect(target, plate, radius, tooltip_style::border_color);
 			return;
 		}
 		const int tail_x =
 			std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
+		// plate and pointer as one outline and one fill (HB-0493); the stepped pieces below are the fallback
+		if (draw_callout(target, plate, radius, tail_x, tail_half, tail_height, tooltip_style::fill_color,
+		                 tooltip_style::border_color))
+		{
+			return;
+		}
+		fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
 		// the tail as runs below the plate, never overlapping it, so the translucent fill blends only once
 		const int tail_top = plate.y + plate.height;
-		const rect tail_area{tail_x - tail_half, tail_top, tail_half * 2 + 1, tail_height};
-		const bool tail_smooth = fill_callout_tail(target, tail_area, tooltip_style::fill_color, tooltip_style::border_color);
-		for (int row = 0; !tail_smooth && row < tail_height; ++row)
+		for (int row = 0; row < tail_height; ++row)
 		{
 			const float remaining = 1.0f - static_cast<float>(row + 1) / static_cast<float>(tail_height);
 			const int half = static_cast<int>(std::lround(static_cast<float>(tail_half) * remaining));

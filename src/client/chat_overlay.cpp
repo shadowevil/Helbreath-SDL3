@@ -1179,23 +1179,49 @@ namespace hb::client
 			reveal_command_row(m_command_selected);
 			return true;
 		case key_code::tab:
-			// complete the highlighted invoker; the space resolves it, so the panel turns to its parameters
-			m_field.set_value(m_command_rows[static_cast<std::size_t>(m_command_selected)].invoker + " ");
-			refresh_command_panel(faces());
+		case key_code::enter:
+			// Enter on a listed match inserts it, never sends (HB-0494); a resolved panel lets Enter send
+			insert_command_row(m_command_selected);
 			return true;
 		default:
 			return false;
 		}
 	}
 
+	void chat_overlay::insert_command_row(int index)
+	{
+		// only the command word: the space resolves it, so the panel turns to its parameters and stays up
+		m_field.set_value(m_command_rows[static_cast<std::size_t>(index)].invoker + " ");
+		refresh_command_panel(faces());
+	}
+
+	int chat_overlay::command_row_at(int pointer_x, int pointer_y) const
+	{
+		if (m_command_resolved || m_command_panel.width <= 0 || !m_command_panel.contains(pointer_x, pointer_y))
+		{
+			return -1;
+		}
+		const int along = pointer_y - (m_command_panel.y + chat_picker_pad_y) + m_command_scroll;
+		for (std::size_t index = 0; index < m_command_rows.size(); ++index)
+		{
+			const command_row& row = m_command_rows[index];
+			if (along >= row.top && along < row.top + row.height)
+			{
+				return static_cast<int>(index);
+			}
+		}
+		return -1;
+	}
+
 	rect chat_overlay::draw_dropdown_frame(renderer& target, int content_height) const
 	{
-		// the panel SHRINKS to fit its rows: two matches is a two-row panel, not six rows of empty
-		const rect panel{m_layout.log.x,
-		                 m_layout.input.y + chat_input_height + chat_input_underline_height + chat_block_gap,
+		// the panel SHRINKS to fit its rows: two matches is a two-row panel, not six rows of empty. It hangs from
+		// the input line with no gap - square where it meets the hairline, rounded below (HB-0494)
+		const rect panel{m_layout.log.x, m_layout.input.y + chat_input_height + chat_input_underline_height,
 		                 m_layout.log.width, content_height + chat_picker_pad_y * 2};
-		fill_rounded_rect(target, panel, chat_picker_radius, ui_colors::chat_picker_fill);
-		stroke_rounded_rect(target, panel, chat_picker_radius, ui_colors::chat_picker_border);
+		fill_rounded_rect(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_fill, rounded_corners::bottom);
+		stroke_rounded_rect(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_border,
+		                    rounded_corners::bottom);
 		return panel;
 	}
 
@@ -1301,6 +1327,17 @@ namespace hb::client
 		if (incoming.type == event_type::text_input)
 		{
 			return handle_input_text(incoming);
+		}
+		// HB-0494: a click on a listed command inserts it, as Tab does; hovering one highlights it
+		const int hovered_row = command_row_at(pointer_x, pointer_y);
+		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left && hovered_row >= 0)
+		{
+			insert_command_row(hovered_row);
+			return true;
+		}
+		if (incoming.type == event_type::mouse_move && hovered_row >= 0)
+		{
+			m_command_selected = hovered_row;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left
 		    && handle_input_press(pointer_x, pointer_y))
@@ -1595,6 +1632,8 @@ namespace hb::client
 		const int scrollable = max_scroll();
 		update_scrubber_drag(pointer_y, scrollable);
 		m_scroll = std::clamp(m_scroll, 0, scrollable);
+		const bool in_use = m_hovered || m_input_open || m_scroll > 0;
+		m_since_interaction = in_use ? 0.0 : m_since_interaction + step_seconds;
 		update_fades(step_seconds, scrollable);
 	}
 
@@ -1646,7 +1685,7 @@ namespace hb::client
 
 	void chat_overlay::update_fades(double step_seconds, int scrollable)
 	{
-		// all three share the scrollbar's ~140ms cadence rather than timings of their own
+		// the scrollbar and grip share the scrollbar's ~140ms cadence
 		const double step = step_seconds / chat_scrollbar_fade_seconds;
 		// invisible at rest, in on hover, held up the whole time the log is scrolled off the bottom
 		const double target_alpha = (scrollable > 0 && (m_hovered || m_scroll > 0)) ? 1.0 : 0.0;
@@ -1654,10 +1693,10 @@ namespace hb::client
 		// the grip is hover-only for the same reason, so the window is still fully transparent at rest
 		const double grip_target = (resize_allowed() && (m_hovered || m_resizing)) ? 1.0 : 0.0;
 		m_grip_alpha = ease_toward(m_grip_alpha, grip_target, step);
-		// the scrim is full when the chat is active (hovered, live text, or an open line), dimmed otherwise
-		const double scrim_target =
-			(m_input_open || m_hovered || has_live_text()) ? 1.0 : chat_scrim_dim_fraction;
-		m_scrim_alpha = ease_toward(m_scrim_alpha, scrim_target, step);
+		// HB-0494: the scrim backs only lines that are showing (or an open line), and stands
+		// down while a spell winds up; it eases in and out on the lines' own fade, never popping
+		const bool backs_text = m_input_open || (has_live_text() && !m_casting);
+		m_scrim_alpha = ease_toward(m_scrim_alpha, backs_text ? 1.0 : 0.0, step_seconds / chat_line_fade_seconds);
 	}
 
 	double chat_overlay::ease_toward(double current, double target, double step)
@@ -1675,11 +1714,13 @@ namespace hb::client
 		{
 			return 1.0; // reading history: the age fade is about the LIVE overlay, not the record
 		}
-		if (line.age_seconds <= chat_line_life_seconds)
+		// a line ages from its arrival, but using the box brings it back and restarts the delay from then
+		const double age = std::min(line.age_seconds, m_since_interaction);
+		if (age <= chat_line_life_seconds)
 		{
 			return 1.0;
 		}
-		const double faded = (line.age_seconds - chat_line_life_seconds) / chat_line_fade_seconds;
+		const double faded = (age - chat_line_life_seconds) / chat_line_fade_seconds;
 		return std::clamp(1.0 - faded, 0.0, 1.0);
 	}
 
@@ -1897,8 +1938,8 @@ namespace hb::client
 		                                      : ui_colors::chat_pill_border;
 		// the label lifts off its muted rest value on hover, not just the frame
 		const color label = m_pill_hovered ? ui_colors::chat_pill_text_hover : ui_colors::chat_pill_text;
-		fill_rounded_rect(target, m_pill, chat_pill_radius, fill);
-		stroke_rounded_rect(target, m_pill, chat_pill_radius, border);
+		fill_rounded_rect(target, m_pill, ui_corner_radius_tight, fill);
+		stroke_rounded_rect(target, m_pill, ui_corner_radius_tight, border);
 
 		// ...and only the COUNT is gold in every state, because the count is the thing that changed.
 		const int text_y = m_pill.y + (chat_pill_height - body.get_line_height()) / 2;
@@ -1938,7 +1979,7 @@ namespace hb::client
 		// the outline in the channel's colour is what keeps the chip from reading as the message's first word
 		m_layout.chip.y = m_layout.input.y + (chat_input_height - chat_chip_height) / 2;
 		const rect chip_box{m_layout.chip.x, m_layout.chip.y, m_layout.chip_column, chat_chip_height};
-		stroke_rounded_rect(target, chip_box, chat_chip_radius, chip.ink);
+		stroke_rounded_rect(target, chip_box, ui_corner_radius_tight, chip.ink);
 		chip_face.draw_text_shadowed(target, chip.word, chip_box.x + chat_chip_pad_x + chat_chip_border,
 		                             chip_box.y + (chat_chip_height - chip_face.get_line_height()) / 2,
 		                             chip.ink, ui_colors::text_shadow);

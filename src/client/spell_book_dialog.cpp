@@ -949,8 +949,8 @@ namespace hb::client
 		const int box_y = std::clamp(ctx.mouse_y + ts::cursor_offset, y_range.low, y_range.high);
 
 		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, ts::corner_radius, ts::fill_color);
-		stroke_rounded_rect(target, box, ts::corner_radius, ts::border_color);
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ts::fill_color);
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ts::border_color);
 
 		const int text_x = box_x + ts::pad_x;
 		const int divider_w = box_w - 2 * ts::pad_x;
