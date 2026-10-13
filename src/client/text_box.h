@@ -205,6 +205,10 @@ namespace hb::client
 		void insert_text(std::string_view text);
 		void erase_backward();
 		void erase_forward();
+		// Ctrl+Backspace / Ctrl+Delete (HB-0509): the OS word rule - skip the spaces next to the caret, then the
+		// word up to the next space; a selection is erased instead
+		void erase_word_backward();
+		void erase_word_forward();
 		void erase_live_backward(); // one visible character; the markers around it stay
 		void erase_live_forward();
 

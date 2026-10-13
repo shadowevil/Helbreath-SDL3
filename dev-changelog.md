@@ -5,6 +5,8 @@
 - Added: status feed notices for a refused bound-item drop, the equip limit and a held unique item, notice codes 28-30 (HB-0502).
 - Added: mastery gains play the 1999 skill-up sound (E23, event `mastery_gain`) and post "+N <mastery>" to the status feed, diffed from successive `character_masteries` snapshots (HB-0503).
 - Fixed: a creature on the tile under the cursor can be hovered and clicked when the player's own body is drawn over it (HB-0504).
+- Added: the chat channel is sticky - an invoked channel (faction today) stays selected across lines until another is invoked or the two-press empty-Backspace clear; stickiness is a property of the channel's invoker row, so new channels inherit it, and command mode stays one-shot (HB-0508).
+- Added: Ctrl+Backspace and Ctrl+Delete delete the previous / next word in every text field, OS style, with key repeat (HB-0509).
 - Removed: the empty item display 297 (no model, no frames, used by no item) from items.json (HB-0507).
 - Changed: the tooltip's mastery name resolves through the shared `item_text::mastery_name` (HB-0503).
 

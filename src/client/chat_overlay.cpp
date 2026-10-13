@@ -875,8 +875,16 @@ namespace hb::client
 		m_history_cursor = -1;
 		m_field.clear();
 		m_field.set_active(true);
-		// every line starts on say; an invoker is what leaves it (chat_channel_invokers)
-		set_channel(chat_channel::say, "open");
+		// HB-0508: a sticky channel carries into the new line; otherwise the line starts on say. Command mode is
+		// never carried (reset above): a '/' line is one-shot
+		if (channel_is_sticky(m_channel))
+		{
+			set_channel(m_channel, "open_sticky");
+		}
+		else
+		{
+			set_channel(chat_channel::say, "open");
+		}
 		m_escape_pending = false;
 		close_picker("input_opened");
 	}

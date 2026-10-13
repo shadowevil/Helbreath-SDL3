@@ -456,6 +456,12 @@ namespace hb::client
 		case key_code::v:
 			insert_text(clipboard::get_text());
 			break;
+		case key_code::backspace:
+			erase_word_backward();
+			break;
+		case key_code::del:
+			erase_word_forward();
+			break;
 		default:
 			break;
 		}
@@ -539,6 +545,46 @@ namespace hb::client
 		{
 			m_value.erase(m_caret, step_forward(m_caret) - m_caret);
 		}
+		ensure_caret_visible();
+		reset_blink();
+	}
+
+	void text_box::erase_word_backward()
+	{
+		if (!has_selection())
+		{
+			std::size_t from = m_caret;
+			while (from > 0 && m_value[from - 1] == ' ')
+			{
+				--from;
+			}
+			while (from > 0 && m_value[from - 1] != ' ')
+			{
+				--from;
+			}
+			m_anchor = from;
+		}
+		erase_selection();
+		ensure_caret_visible();
+		reset_blink();
+	}
+
+	void text_box::erase_word_forward()
+	{
+		if (!has_selection())
+		{
+			std::size_t to = m_caret;
+			while (to < m_value.size() && m_value[to] == ' ')
+			{
+				++to;
+			}
+			while (to < m_value.size() && m_value[to] != ' ')
+			{
+				++to;
+			}
+			m_anchor = to;
+		}
+		erase_selection();
 		ensure_caret_visible();
 		reset_blink();
 	}
