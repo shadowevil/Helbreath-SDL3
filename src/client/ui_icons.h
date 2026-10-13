@@ -15,6 +15,7 @@ namespace hb::client::ui_icons
 	inline constexpr int check_circle = 0xE86C; // "check_circle"
 	inline constexpr int lock = 0xE897;     // "lock" - a locked entry (skills / mastery list)
 	inline constexpr int close = 0xE5CD;    // "close"
+	inline constexpr int check = 0xE5CA;    // "check" - a worn set piece's tick in the item tooltip
 	inline constexpr int check_box = 0xE834;             // "check_box" - the kit checkbox, ticked
 	inline constexpr int check_box_outline_blank = 0xE835; // "check_box_outline_blank" - the kit checkbox, empty
 

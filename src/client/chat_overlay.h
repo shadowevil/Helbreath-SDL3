@@ -80,6 +80,8 @@ namespace hb::client
 		bool handle_event(const event& incoming);
 		void update(double step_seconds);
 		void render(renderer& target);
+		// The player is winding up a spell: the scrim stands down so the casting view stays clear (HB-0494).
+		void set_casting(bool casting) { m_casting = casting; }
 
 	private:
 		//========================================================================
@@ -131,33 +133,29 @@ namespace hb::client
 		// the scrim: solid for the left part, then ramped to nothing in steps (fill_rect has no gradient)
 		static constexpr int chat_scrim_steps = 24;
 		static constexpr float chat_scrim_hold_fraction = 0.5f;
-		// the idle strength of the log box's background: dimmed, not gone, so the box stays findable.
-		// 0.40 was measured against this world's dark palette (decisions/ui-palette.md).
-		static constexpr double chat_scrim_dim_fraction = 0.40;
 
 		// the pill and the input line stack UNDER the log, so typing grows the block downward
 		static constexpr int chat_block_gap = 3;
 		static constexpr int chat_pill_height = 14;
 		static constexpr int chat_pill_pad_x = 6;
-		// square: a radius on something 14 px tall reads as a smudge rather than a rounded box
-		static constexpr int chat_pill_radius = 0;
 		static constexpr int chat_input_height = 14;
 		// clear space between the chip's right edge and where the typed text and caret start
 		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
 		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
-		// The channel chip: a BOXED uppercase word in the channel's colour, 1px square outline, set two px
-		// smaller than the body so it reads as a label. Square; only the picker panel is rounded.
+		// The channel chip: a BOXED uppercase word in the channel's colour, 1px rounded outline, set two px
+		// smaller than the body so it reads as a label; corners are the kit's ui_corner_radius.
 		static constexpr float chat_chip_face_height = 9.0f;
 		static constexpr int chat_chip_pad_x = 3;
 		static constexpr int chat_chip_border = 1;
-		static constexpr int chat_chip_radius = 0;
 		// 1 px clear of the 14px input row top and bottom, which keeps it off the gold hairline
 		static constexpr int chat_chip_height = 12;
 
 		// keeps a legitimate client under the server's limit (1 per 2s, burst 3), which refuses silently
 		static constexpr double chat_send_cooldown_seconds = 2.0;
+		// sent lines kept for Up/Down recall this session (HB-0495); the oldest falls off past this
+		static constexpr std::size_t chat_input_history_limit = 50;
 
 		//========================================================================
 		// channel invokers
@@ -226,7 +224,6 @@ namespace hb::client
 		static constexpr int chat_picker_row_height = 19;
 		static constexpr int chat_picker_visible_rows = 6;
 		static constexpr int chat_picker_pad_y = 3;
-		static constexpr int chat_picker_radius = 4;
 		static constexpr int chat_picker_row_inset = 2; // how far the selected row's wash sits inside the panel
 		static constexpr int chat_picker_wheel_rows = 3;
 		static constexpr int chat_picker_pad_left = 8;
@@ -392,8 +389,12 @@ namespace hb::client
 		// "/invoker <param> [optional]": the syntax line of one command (brackets mark the optional ones)
 		[[nodiscard]] std::string command_syntax(const hb::shared::game::chat_command_def& entry) const;
 		[[nodiscard]] std::string resolve_key(const std::string& key) const;
-		// Up/Down/Tab while the panel lists matches; true = consumed
+		// Up/Down/Tab/Enter while the panel lists matches; true = consumed
 		bool handle_command_key(key_code key);
+		// puts the row's command word (and a space) in the field; the panel turns to its parameters and stays
+		void insert_command_row(int index);
+		// the listed match under a pointer in the panel, or -1 (none, or the panel shows one resolved command)
+		[[nodiscard]] int command_row_at(int pointer_x, int pointer_y) const;
 		// keeps the selected row inside the view; the wheel scrolls by pixels
 		void reveal_command_row(int index);
 		void scroll_command_panel(int wheel);
@@ -491,6 +492,23 @@ namespace hb::client
 		void open_input();
 		void close_input();
 		void submit();
+		// HB-0495: one sent line, as it was typed - its channel, and whether it was a command (no '/' kept)
+		struct sent_line
+		{
+			hb::shared::net::chat_channel channel = hb::shared::net::chat_channel::say;
+			bool command = false;
+			std::string text;
+
+			[[nodiscard]] bool operator==(const sent_line&) const = default;
+		};
+		// records a sent line, a repeat of the newest stored once
+		void remember_sent(sent_line line);
+		// Up (-1) / Down (+1) through the history; Down past the newest puts the draft back
+		void recall_history(int step);
+		// puts a line in the field (caret at its end), in its channel or command mode
+		void apply_line(const sent_line& line);
+		// the command dropdown is listing matches, so the arrows are its
+		[[nodiscard]] bool command_dropdown_open() const;
 		bool handle_input_event(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_key(const event& incoming);
 		bool handle_picker_key(key_code key);
@@ -595,8 +613,12 @@ namespace hb::client
 
 		bool m_hovered = false;
 		double m_scrollbar_alpha = 0.0;
-		// the log box's background strength, eased on the scrollbar's cadence; starts dimmed, as an empty log is
-		double m_scrim_alpha = chat_scrim_dim_fraction;
+		// the log box's background strength, eased on the line fade's cadence; an empty log has none (HB-0494)
+		double m_scrim_alpha = 0.0;
+		bool m_casting = false; // a spell is winding up; set by the screen every frame
+		// since the box was last used (hovered - which covers the wheel and clicks - scrolled, or typed in); faded
+		// lines show again while it is in use and age out on the usual delay after (HB-0494). Starts long past it.
+		double m_since_interaction = chat_line_life_seconds + chat_line_fade_seconds;
 		bool m_dragging_scrubber = false;
 
 		bool m_input_open = false;
@@ -604,6 +626,9 @@ namespace hb::client
 		bool m_command_mode = false;
 		// the invoker as typed on the last command we sent: the server's unknown_command reply carries no arguments
 		std::string m_last_command_invoker;
+		std::deque<sent_line> m_history;  // oldest first
+		int m_history_cursor = -1;        // the recalled entry; -1 = not cycling (arrows go to the dropdown)
+		sent_line m_history_draft;        // what was being typed when cycling began
 		// LATCHED, not derived from the text: the invoker never reaches the field. Reset to say on open.
 		hb::shared::net::chat_channel m_channel = hb::shared::net::chat_channel::say;
 		// consecutive discrete backspaces on the empty faction line; any other input resets it

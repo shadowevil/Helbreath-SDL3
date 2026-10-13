@@ -83,6 +83,7 @@ header's comments by the 2026-09-28 short-comments sweep, so the header keeps on
 
 _Moved from source comments by the 2026-09-28 short-comments sweep._
 
+- **Retired 2026-10-13 (HB-0494):** the idle 40% dim state is gone; the scrim now shows only while chat lines are visible and hides during a spell wind-up. The measurement below is kept as history.
 - **`chat_scrim_dim_fraction` = 0.40 was measured.** This world is dark end to end - lit Elvine grass solves
   to luma 35 and night cobble to luma 34 - so even a full scrim steps the box edge by only ~17 luma.
   Re-composited off one live frame at 0.20/0.25/0.32/0.40/0.50, the edge steps 3.4/4.2/5.4/6.7/8.4 luma over

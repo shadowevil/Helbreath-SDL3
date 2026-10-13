@@ -34,8 +34,15 @@ namespace hb::client
 		inline constexpr int desc_wrap = enlarged_metric(170);         // description column width (logical px): 213
 		inline constexpr int max_content_width = enlarged_metric(240); // overall content cap (logical px): 300
 		inline constexpr int cursor_offset = 16; // not enlarged: the clearance the cursor needs, not tooltip size
-		inline constexpr int corner_radius = 4;  // not enlarged: chrome, the settings hint tooltip's same 4
 		inline constexpr int divider_thickness = 1; // the rule between the stats and the description
+		// the item tooltip's layout B (HB-0493): the set pieces' indent, and the extra room a HELD item's sprite
+		// needs so the box never covers it (the sprite is centred on the cursor). The clearance is not enlarged:
+		// like cursor_offset it measures the sprite, which readability_scale does not grow
+		inline constexpr int piece_indent = enlarged_metric(10);
+		inline constexpr int held_item_clearance = 28;
+		// the few px left between the cursor art (or a held sprite) and the item tooltip's edge
+		inline constexpr int cursor_art_gap = 3;
+		inline constexpr int band_rule_thickness = 1; // the line under the header band
 
 		inline constexpr color fill_color{18, 16, 15, 230};        // ~90% opaque dark backing
 		inline constexpr color border_color{150, 138, 116, 245};   // thin warm-grey rounded border
@@ -45,6 +52,13 @@ namespace hb::client
 		inline constexpr color effect_color{150, 210, 150, 255};   // soft green use-effect line (reads as beneficial)
 		// a restriction the current player VIOLATES draws ui_colors::requirement_unmet instead (the one shared red)
 		inline constexpr color desc_color{162, 162, 165, 255};     // readable grey description (dark but legible)
+		// the item tooltip's layout B (HB-0493, the approved mockup's palette): the header band and its sub line,
+		// a grid label, a piece or step not reached yet, and the faint italic description that closes it
+		inline constexpr color band_color{35, 31, 24, 240};
+		inline constexpr color accent_color{201, 164, 106, 255};
+		inline constexpr color label_color{162, 162, 165, 255};
+		inline constexpr color dim_color{110, 106, 98, 255};
+		inline constexpr color faint_color{125, 119, 104, 255};
 		// a value woven into the description prose is lifted out of the body grey by the "value" named colour in
 		// data/text_colors.json (spells.md 4.29, HB-0481)
 
@@ -66,6 +80,20 @@ namespace hb::client
 			font& stat;
 			font& desc;
 		};
+
+		// the item tooltip's faces: the three above plus the stat rows' real bold (their bold figures) and the icon
+		// face the set block's tick comes from
+		struct item_fonts
+		{
+			font& name;
+			font& stat;
+			font& stat_bold;
+			font& desc;
+			font& icons;
+		};
+
+		// The item tooltip's binding, in the same two passes as bind_fonts.
+		[[nodiscard]] item_fonts bind_item_fonts(screen_context& ctx, float ui_scale);
 
 		// Binds the three at ui_scale times each block's post-scale (bake density == draw density), in two
 		// passes so no lookup evicts a reference already handed out (font_cache.h).

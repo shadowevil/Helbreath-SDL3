@@ -418,24 +418,34 @@ namespace hb::client
 	                       const progress_bar_palette& palette, font* readout_font, double sub_fraction)
 	{
 		const rect& track = bar.track;
-		const int radius = track.height / 2;
+		const int radius = ui_corner_radius_tight; // clamped to half the height by the helpers: a thin bar stays a pill
 		fill_rounded_rect(target, track, radius, palette.track);
 		const double clamped = std::clamp(fraction, 0.0, 1.0);
 		const int fill_w = static_cast<int>(std::lround(clamped * track.width));
 		if (fill_w > 0)
 		{
-			// shaded a row at a time, top to bottom; the rounded ends come from clipping each row to the bar shape
-			for (int row = 0; row < track.height; ++row)
+			// The fill keeps a fully rounded leading end at any percent (HB-0493), from shapes whose size never
+			// changes as the bar moves (so no new bitmap per frame): the full-track pill clipped to the body, and a
+			// cap - a pill as long as the bar is tall - clipped to its own leading half. The two never overlap, so a
+			// translucent fill blends once. A sliver shorter than the cap is the cap alone, clipped to the sliver.
+			const int cap_w = std::min(track.width, track.height);
+			const int cap_x = std::max(track.x, track.x + fill_w - cap_w);
+			const int join_x = std::max(track.x, track.x + fill_w - cap_w / 2);
+			const rect cap{cap_x, track.y, cap_w, track.height};
+			const auto draw_fill = [&](const rect& shape, const rect& clip)
 			{
-				const double along = track.height > 1 ? static_cast<double>(row) / (track.height - 1) : 0.0;
-				const color shade = ui_colors::mix_color(palette.fill_top, palette.fill_bottom, along);
-				target.push_clip(rect{track.x, track.y + row, fill_w, 1});
-				fill_rounded_rect(target, track, radius, shade);
+				target.push_clip(clip);
+				fill_rounded_rect_shaded(target, shape, radius, palette.fill_top, palette.fill_bottom);
 				target.pop_clip();
+				target.push_clip(rect{clip.x, clip.y, clip.width, bar_rim_thickness});
+				fill_rounded_rect(target, shape, radius, palette.highlight);
+				target.pop_clip();
+			};
+			if (join_x > track.x)
+			{
+				draw_fill(track, rect{track.x, track.y, join_x - track.x, track.height});
 			}
-			target.push_clip(rect{track.x, track.y, fill_w, bar_rim_thickness});
-			fill_rounded_rect(target, track, radius, palette.highlight);
-			target.pop_clip();
+			draw_fill(cap, rect{join_x, track.y, track.x + fill_w - join_x, track.height});
 		}
 		if (bar.size == progress_bar_size::thick && sub_fraction >= 0.0)
 		{

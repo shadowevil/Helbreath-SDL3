@@ -2054,6 +2054,7 @@ namespace hb::shared::net
 			writer.write_u8(row.ammo_sub_type);
 			writer.write_u16(row.color_id); // appended (HB-0450)
 			writer.write_u8(row.faction_restriction); // appended (HB-0463)
+			writer.write_u8(static_cast<std::uint8_t>(row.mastery_id)); // appended (HB-0493): i8, two's complement
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -2119,6 +2120,7 @@ namespace hb::shared::net
 			row.ammo_sub_type = reader.read_u8();
 			row.color_id = reader.read_u16();
 			row.faction_restriction = reader.read_u8();
+			row.mastery_id = static_cast<std::int8_t>(reader.read_u8());
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);

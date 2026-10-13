@@ -1,11 +1,17 @@
-## Skills and mastery dialog
+## Item tooltips
 
-**Added**
-- A new Skills and Mastery window, opened from the HUD: the Mastery tab lists your weapon and combat arts with progress bars (reaching 100% in a weapon art unlocks its critical strikes), and the Skills tab lists actionable abilities with their cost and cooldown. The Skills tab is a preview for now.
-- Masteries are real: each weapon belongs to a mastery (Long sword covers great swords, one Axe mastery covers both sizes, Staff and Wand together), and every character starts with Fire, Earth, Ice, Lightning, Magic and Poison resistance at 5%.
-- Masteries now train as you play: landing hits trains your weapon's mastery (a miss on a real target counts half), shield blows train Shield, casts train Magic, and resisting or taking elemental spells and poison trains the matching resistance. The first percents come quickly; 100% takes a long time.
-- New weapons: the Battle-Axe (two-handed, Axe mastery) and the Rapier (Fencing mastery).
-- Game masters in GM mode can wear any faction's equipment.
-- Each mastery, every resistance included, shows its own icon, description and how it is raised.
+**Changed**
+- Item tooltips are cleaner: name and type in a header, stats in aligned columns with the weapon's mastery, requirements in red only when you don't meet them, effects as "Use:" and "Equip:" lines with the numbers in bold, set pieces listed with a tick for each one you wear, and the flavour text last.
+- Gold shows as a single line with the amount.
+- Hovering an item in your bag now shows its tooltip, and the tooltip no longer hides under the cursor.
+- Rounded corners on tooltips, chat, speech bubbles and progress bars are smooth and crisp at any screen size and UI scale.
 
-Summary: The Skills and Mastery window, with real masteries on the Mastery tab and six elemental resistances. (2026-10-12)
+- Rounded corners follow one consistent set of sizes across the interface, and speech bubbles flow smoothly into their pointer.
+- The chat background only appears while there are messages on screen, and steps aside while you cast; old messages come back when you hover or scroll the chat.
+- The command list hangs straight off the chat line; pick a command with the arrow keys, Tab, Enter or a click, and its parameters stay visible while you type them.
+
+- Press Up and Down in the chat box to bring back messages and commands you sent this session.
+- Tooltips open just below the cursor and flow downward, flipping only at the edge of the screen.
+- Stacks show their count as "Stack of 20" under the item name.
+
+Summary: Item tooltips rebuilt, and every rounded box, bar and bubble drawn smooth at screen resolution. (2026-10-13)

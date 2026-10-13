@@ -11,12 +11,17 @@
 #include "ui_icons.h"
 
 #include "shared/game/sprite_sheet.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace hb::client
@@ -105,6 +110,319 @@ namespace hb::client
 			constexpr float channel_rounding = 0.5f;
 
 			return static_cast<std::uint8_t>(std::clamp(fraction, 0.0f, 1.0f) * channel_full + channel_rounding);
+		}
+
+		// --- anti-aliased rounded shapes, rasterised at the real output pixels (HB-0493) ---
+
+		constexpr float shape_subpixels = 16.0f;   // key lengths are stored in 1/16 px, fine enough to be exact
+		constexpr float shape_edge_half = 0.5f;    // a pixel is sampled at its centre; the AA ramp spans one pixel
+		constexpr std::size_t rgba_channels = 4;
+		constexpr float channel_max_f = 255.0f;
+		constexpr std::size_t shape_hash_mix = 0x9e3779b9; // the golden-ratio constant boost::hash_combine uses
+		constexpr int shape_hash_shift_left = 6;  // boost::hash_combine's two spreading shifts
+		constexpr int shape_hash_shift_right = 2;
+		constexpr float half = 0.5f;              // a width's centre, and a radius's cap of half the short side
+		constexpr std::size_t shape_cache_limit = 128;     // bitmaps kept before the stale ones are swept
+		constexpr std::uint64_t shape_recent_frames = 120; // a shape unused this long (~2 s) is stale
+		constexpr double shape_costly_ms = 2.0;          // a bake slower than this reports its cost
+		constexpr double pixels_per_megapixel = 1000000.0;
+
+		// which outline a cached bitmap traces: a rounded box, or a callout (a rounded box and its pointer as one)
+		enum class shape_kind : std::uint8_t
+		{
+			rounded_box,
+			callout,
+		};
+
+		// What one cached shape bitmap is: its kind, its pixel size, corner radius and ring width (0 = filled), the bottom
+		// mouth left open, and the colours shaded top to bottom. Lengths are kept in 1/16 px so a key is exact.
+		struct shape_key
+		{
+			int width = 0;
+			int height = 0;
+			int radius_16 = 0;
+			int stroke_16 = 0;
+			int mouth_x0 = 0;
+			int mouth_x1 = 0;
+			std::uint32_t top = 0;
+			std::uint32_t bottom = 0;
+			shape_kind kind = shape_kind::rounded_box;
+			std::uint8_t corners = static_cast<std::uint8_t>(rounded_corners::all); // which corners are rounded
+			// a callout's pointer: its centre and half width (1/16 px), its drop below the plate (px), its fillet
+			int tail_center_16 = 0;
+			int tail_half_16 = 0;
+			int tail_height = 0;
+			int fillet_16 = 0;
+
+			[[nodiscard]] bool operator==(const shape_key&) const = default;
+		};
+
+		struct shape_key_hash
+		{
+			[[nodiscard]] std::size_t operator()(const shape_key& key) const
+			{
+				std::size_t seed = 0;
+				for (const std::uint32_t part : {static_cast<std::uint32_t>(key.width), static_cast<std::uint32_t>(key.height),
+				                                 static_cast<std::uint32_t>(key.radius_16),
+				                                 static_cast<std::uint32_t>(key.stroke_16),
+				                                 static_cast<std::uint32_t>(key.mouth_x0),
+				                                 static_cast<std::uint32_t>(key.mouth_x1), key.top, key.bottom,
+				                                 static_cast<std::uint32_t>(key.kind),
+				                                 static_cast<std::uint32_t>(key.tail_center_16),
+				                                 static_cast<std::uint32_t>(key.tail_half_16),
+				                                 static_cast<std::uint32_t>(key.tail_height),
+				                                 static_cast<std::uint32_t>(key.fillet_16),
+				                                 static_cast<std::uint32_t>(key.corners)})
+				{
+					seed ^= std::hash<std::uint32_t>{}(part) + shape_hash_mix + (seed << shape_hash_shift_left) +
+					        (seed >> shape_hash_shift_right);
+				}
+				return seed;
+			}
+		};
+
+		struct shape_entry
+		{
+			std::unique_ptr<texture> pixels;
+			std::uint64_t last_frame = 0;
+		};
+
+		// the live bitmaps; release_rounded_shapes() empties it before the renderer goes
+		std::unordered_map<shape_key, shape_entry, shape_key_hash>& shape_cache()
+		{
+			static std::unordered_map<shape_key, shape_entry, shape_key_hash> cache;
+			return cache;
+		}
+
+		[[nodiscard]] std::uint32_t packed(const color& ink)
+		{
+			return (static_cast<std::uint32_t>(ink.r) << 24) | (static_cast<std::uint32_t>(ink.g) << 16) |
+			       (static_cast<std::uint32_t>(ink.b) << 8) | static_cast<std::uint32_t>(ink.a);
+		}
+
+		// signed distance from a pixel centre to a rounded box centred in a w x h frame (negative inside)
+		[[nodiscard]] float rounded_box_distance(float x, float y, float half_w, float half_h, float radius,
+		                                         std::uint8_t corners = static_cast<std::uint8_t>(rounded_corners::all))
+		{
+			// only the corners asked for are rounded; the quadrant the pixel sits in picks its corner
+			const bool left = x < half_w;
+			const rounded_corners mine = y < half_h ? (left ? rounded_corners::top_left : rounded_corners::top_right)
+			                                         : (left ? rounded_corners::bottom_left : rounded_corners::bottom_right);
+			radius = (corners & static_cast<std::uint8_t>(mine)) != 0 ? radius : 0.0f;
+			const float qx = std::abs(x - half_w) - (half_w - radius);
+			const float qy = std::abs(y - half_h) - (half_h - radius);
+			const float outside = std::hypot(std::max(qx, 0.0f), std::max(qy, 0.0f));
+			return outside + std::min(std::max(qx, qy), 0.0f) - radius;
+		}
+
+		// the coverage of a pixel by an edge at signed distance d: a one-pixel ramp centred on the edge
+		[[nodiscard]] float edge_coverage(float distance)
+		{
+			return std::clamp(shape_edge_half - distance, 0.0f, 1.0f);
+		}
+
+		// the RGBA bitmap of one shape: colour shaded top to bottom, alpha = coverage times the shade's alpha
+		[[nodiscard]] std::vector<std::uint8_t> raster_shape(const shape_key& key, const color& top, const color& bottom)
+		{
+			const float radius = static_cast<float>(key.radius_16) / shape_subpixels;
+			const float stroke = static_cast<float>(key.stroke_16) / shape_subpixels;
+			const float half_w = static_cast<float>(key.width) * half;
+			const float half_h = static_cast<float>(key.height) * half;
+			const float inner_radius = std::max(0.0f, radius - stroke);
+			std::vector<std::uint8_t> out(static_cast<std::size_t>(key.width) * key.height * rgba_channels, 0);
+			for (int row = 0; row < key.height; ++row)
+			{
+				const float along = key.height > 1 ? static_cast<float>(row) / static_cast<float>(key.height - 1) : 0.0f;
+				const color shade = ui_colors::mix_color(top, bottom, along);
+				const float py = static_cast<float>(row) + shape_edge_half;
+				for (int col = 0; col < key.width; ++col)
+				{
+					const float px = static_cast<float>(col) + shape_edge_half;
+					float cover = edge_coverage(rounded_box_distance(px, py, half_w, half_h, radius, key.corners));
+					if (stroke > 0.0f)
+					{
+						const float inner = edge_coverage(
+							rounded_box_distance(px - stroke, py - stroke, half_w - stroke, half_h - stroke, inner_radius,
+							                     key.corners));
+						cover = std::max(0.0f, cover - inner);
+						const bool in_mouth = col > key.mouth_x0 && col < key.mouth_x1 &&
+						                      static_cast<float>(row) >= static_cast<float>(key.height) - stroke - 1.0f;
+						if (in_mouth)
+						{
+							cover = 0.0f;
+						}
+					}
+					const std::size_t at = (static_cast<std::size_t>(row) * key.width + col) * rgba_channels;
+					out[at] = shade.r;
+					out[at + 1] = shade.g;
+					out[at + 2] = shade.b;
+					out[at + 3] = channel_of(cover * static_cast<float>(shade.a) / channel_max_f);
+				}
+			}
+			return out;
+		}
+
+		// One pixel's colour and alpha from a fill coverage and an outline coverage laid over it.
+		void put_two_tone(std::vector<std::uint8_t>& out, std::size_t at, const color& fill, float fill_cover,
+		                  const color& line, float line_cover)
+		{
+			const float fill_alpha = fill_cover * static_cast<float>(fill.a) / channel_max_f;
+			const float line_alpha = line_cover * static_cast<float>(line.a) / channel_max_f;
+			const float alpha = line_alpha + fill_alpha * (1.0f - line_alpha);
+			const auto mixed = [&](std::uint8_t f, std::uint8_t l)
+			{
+				if (alpha <= 0.0f)
+				{
+					return f;
+				}
+				const float value = (static_cast<float>(l) * line_alpha +
+				                     static_cast<float>(f) * fill_alpha * (1.0f - line_alpha)) / alpha;
+				return channel_of(value / channel_max_f);
+			};
+			out[at] = mixed(fill.r, line.r);
+			out[at + 1] = mixed(fill.g, line.g);
+			out[at + 2] = mixed(fill.b, line.b);
+			out[at + 3] = channel_of(alpha);
+		}
+
+		// a smooth minimum: the union of two distance fields, with a concave fillet `blend` px wide where they meet
+		[[nodiscard]] float smooth_union(float a, float b, float blend)
+		{
+			if (blend <= 0.0f)
+			{
+				return std::min(a, b);
+			}
+			const float h = std::clamp(half + half * (b - a) / blend, 0.0f, 1.0f);
+			return b + (a - b) * h - blend * h * (1.0f - h);
+		}
+
+		// A callout: the rounded plate and its downward pointer as ONE outline - a single distance field, so the
+		// plate's bottom border flows into the pointer's sides through a fillet, with one fill and no seam.
+		[[nodiscard]] std::vector<std::uint8_t> raster_callout(const shape_key& key, const color& fill, const color& line)
+		{
+			const float stroke = static_cast<float>(key.stroke_16) / shape_subpixels;
+			const float radius = static_cast<float>(key.radius_16) / shape_subpixels;
+			const float centre = static_cast<float>(key.tail_center_16) / shape_subpixels;
+			const float spread = static_cast<float>(key.tail_half_16) / shape_subpixels;
+			const float blend = static_cast<float>(key.fillet_16) / shape_subpixels;
+			const float plate_h = static_cast<float>(key.height - key.tail_height);
+			const float drop = static_cast<float>(key.tail_height);
+			const float half_w = static_cast<float>(key.width) * half;
+			// each pointer side's outward unit normal: the left faces left-down, the right right-down
+			const float length = std::hypot(drop, spread);
+			const float normal_x = drop / length;
+			const float normal_y = spread / length;
+			// the pointer's wedge is cut off inside the plate, above its rounded corners, so it never bulges out
+			const float cut_y = plate_h - radius;
+			std::vector<std::uint8_t> out(static_cast<std::size_t>(key.width) * key.height * rgba_channels, 0);
+			for (int row = 0; row < key.height; ++row)
+			{
+				const float py = static_cast<float>(row) + shape_edge_half;
+				for (int col = 0; col < key.width; ++col)
+				{
+					const float px = static_cast<float>(col) + shape_edge_half;
+					const float plate = rounded_box_distance(px, py, half_w, plate_h * half, radius);
+					const float left = -normal_x * (px - (centre - spread)) + normal_y * (py - plate_h);
+					const float right = normal_x * (px - (centre + spread)) + normal_y * (py - plate_h);
+					const float pointer = std::max({left, right, cut_y - py});
+					const float distance = smooth_union(plate, pointer, blend);
+					const float outer = edge_coverage(distance);
+					const float inner = edge_coverage(distance + stroke);
+					const std::size_t at = (static_cast<std::size_t>(row) * key.width + col) * rgba_channels;
+					put_two_tone(out, at, fill, inner, line, std::max(0.0f, outer - inner));
+				}
+			}
+			return out;
+		}
+
+		// whether a bottom-edge opening fits on the straight run between the corner arcs (never cutting into one)
+		[[nodiscard]] bool mouth_has_room(const rect& area, int corner, int mouth_x0, int mouth_x1)
+		{
+			constexpr int min_mouth = 2; // the posts stay, so a narrower span opens nothing
+			const int edge_x0 = area.x + corner;
+			const int edge_x1 = area.x + area.width - corner - 1;
+			return mouth_x1 - mouth_x0 >= min_mouth && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
+		}
+
+		// Draws a shape's bitmap at `pixels`, baking it into the bounded cache on first use.
+		bool blit_shape(renderer& target, const rect& pixels, const shape_key& key, const color& top, const color& bottom)
+		{
+			auto& cache = shape_cache();
+			const std::uint64_t now = target.frame_serial();
+			auto hit = cache.find(key);
+			if (hit == cache.end())
+			{
+				if (cache.size() >= shape_cache_limit)
+				{
+					// a shape not drawn lately goes; tooltips and bars redraw the few they use every frame
+					std::erase_if(cache, [now](const auto& each)
+					              { return now > each.second.last_frame + shape_recent_frames; });
+				}
+				// still full of recent shapes: the least recently drawn goes, so the cache never passes its cap
+				while (cache.size() >= shape_cache_limit)
+				{
+					cache.erase(std::min_element(cache.begin(), cache.end(), [](const auto& a, const auto& b)
+					                             { return a.second.last_frame < b.second.last_frame; }));
+				}
+				const auto started = std::chrono::steady_clock::now();
+				// a tail's two colours are its fill and its edge; a box's are the top and bottom of its shade
+				const std::vector<std::uint8_t> rgba =
+					key.kind == shape_kind::callout ? raster_callout(key, top, bottom) : raster_shape(key, top, bottom);
+				const double elapsed_ms =
+					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+				if (elapsed_ms >= shape_costly_ms)
+				{
+					// a derived bake reports its cost, but only past the threshold (ui-kit.md sect. 14)
+					log::info("rounded shape bake: {}x{} px ({:.3f} Mpx), {:.2f} ms, {} bytes", key.width, key.height,
+					          static_cast<double>(key.width) * key.height / pixels_per_megapixel, elapsed_ms,
+					          rgba.size());
+				}
+				shape_entry entry;
+				entry.pixels = target.create_texture(rgba.data(), key.width, key.height);
+				hit = cache.insert_or_assign(key, std::move(entry)).first;
+			}
+			hit->second.last_frame = now;
+			if (hit->second.pixels != nullptr)
+			{
+				target.draw_at_pixels(*hit->second.pixels, rect{0, 0, key.width, key.height}, pixels, untinted_color,
+				                      pixel_blend::alpha, 0.0);
+			}
+			return true;
+		}
+
+		// Draws one shape at the output pixels `area` covers; false when the pixel path is unavailable (the caller
+		// then draws the stepped fallback). `stroke` is in logical px, scaled like the radius.
+		bool draw_shape(renderer& target, const rect& area, int radius, float stroke, int mouth_x0, int mouth_x1,
+		                const color& top, const color& bottom, rounded_corners corners = rounded_corners::all)
+		{
+			if (area.width <= 0 || area.height <= 0)
+			{
+				return true;
+			}
+			rect pixels{};
+			if (!target.ui_rect_to_pixels(static_cast<float>(area.x), static_cast<float>(area.y),
+			                              static_cast<float>(area.width), static_cast<float>(area.height), pixels) ||
+			    pixels.width <= 0 || pixels.height <= 0)
+			{
+				return false;
+			}
+			const float per_logical = static_cast<float>(pixels.width) / static_cast<float>(area.width);
+			const float max_radius = static_cast<float>(std::min(pixels.width, pixels.height)) * half;
+			const float radius_px = std::clamp(static_cast<float>(radius) * per_logical, 0.0f, max_radius);
+			shape_key key;
+			key.width = pixels.width;
+			key.height = pixels.height;
+			key.radius_16 = static_cast<int>(std::lround(radius_px * shape_subpixels));
+			key.stroke_16 = static_cast<int>(std::lround(stroke * per_logical * shape_subpixels));
+			if (mouth_x1 > mouth_x0)
+			{
+				key.mouth_x0 = static_cast<int>(std::lround(static_cast<float>(mouth_x0 - area.x) * per_logical));
+				key.mouth_x1 = static_cast<int>(std::lround(static_cast<float>(mouth_x1 - area.x) * per_logical));
+			}
+			key.top = packed(top);
+			key.bottom = packed(bottom);
+			key.corners = static_cast<std::uint8_t>(corners);
+			return blit_shape(target, pixels, key, top, bottom);
 		}
 
 		// a kit button's label centred on its frame, in `ink`
@@ -586,8 +904,14 @@ namespace hb::client
 	// rounded chrome + the shared hover hint
 	//-----------------------------------------------------------------------------
 
-	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill)
+	void fill_rounded_rect(renderer& target, const rect& area, int radius, const color& fill, rounded_corners corners)
 	{
+		// smooth at the real output pixels (HB-0493); the stepped walk below is the fallback when that path is off
+		// (and rounds every corner)
+		if (draw_shape(target, area, radius, 0.0f, 0, 0, fill, fill, corners))
+		{
+			return;
+		}
 		const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
 		if (r <= 0)
 		{
@@ -608,22 +932,92 @@ namespace hb::client
 		}
 	}
 
-	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line)
+	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line, rounded_corners corners)
 	{
+		constexpr float outline_logical = 1.0f; // the one-logical-px ring every rounded outline uses
+		if (corners != rounded_corners::all && draw_shape(target, area, radius, outline_logical, 0, 0, line, line, corners))
+		{
+			return;
+		}
 		// no mouth: a degenerate span leaves the bottom edge whole (stroke_rounded_rect_open_bottom)
 		stroke_rounded_rect_open_bottom(target, area, radius, 0, -1, line);
+	}
+
+	void fill_rounded_rect_shaded(renderer& target, const rect& area, int radius, const color& top, const color& bottom)
+	{
+		if (draw_shape(target, area, radius, 0.0f, 0, 0, top, bottom))
+		{
+			return;
+		}
+		// the stepped fallback shades a row at a time, clipping the plain fill to each row
+		for (int row = 0; row < area.height; ++row)
+		{
+			const double along = area.height > 1 ? static_cast<double>(row) / (area.height - 1) : 0.0;
+			target.push_clip(rect{area.x, area.y + row, area.width, 1});
+			fill_rounded_rect(target, area, radius, ui_colors::mix_color(top, bottom, along));
+			target.pop_clip();
+		}
+	}
+
+	bool draw_callout(renderer& target, const rect& plate, int radius, int tail_x, int tail_half, int tail_height,
+	                  const color& fill, const color& line)
+	{
+		constexpr float outline_logical = 1.0f;  // the same one-logical-px edge as every rounded outline
+		constexpr float fillet_fraction = 0.5f;  // the concave fillet at each join, as a share of the pointer's half width
+		const rect area{plate.x, plate.y, plate.width, plate.height + tail_height};
+		rect pixels{};
+		if (plate.width <= 0 || plate.height <= 0 || tail_height <= 0 ||
+		    !target.ui_rect_to_pixels(static_cast<float>(area.x), static_cast<float>(area.y),
+		                              static_cast<float>(area.width), static_cast<float>(area.height), pixels) ||
+		    pixels.width <= 0 || pixels.height <= 0)
+		{
+			return false;
+		}
+		const float per_logical = static_cast<float>(pixels.width) / static_cast<float>(area.width);
+		const auto sub = [](float px) { return static_cast<int>(std::lround(px * shape_subpixels)); };
+		shape_key key;
+		key.kind = shape_kind::callout;
+		key.width = pixels.width;
+		key.height = pixels.height;
+		key.tail_height = std::clamp(static_cast<int>(std::lround(static_cast<float>(tail_height) * per_logical)), 1,
+		                             pixels.height - 1);
+		const float plate_px = static_cast<float>(pixels.height - key.tail_height);
+		key.radius_16 = sub(std::clamp(static_cast<float>(radius) * per_logical, 0.0f,
+		                               std::min(static_cast<float>(pixels.width), plate_px) * half));
+		key.stroke_16 = sub(outline_logical * per_logical);
+		// the pointer's centre sits on its pixel's middle, as the stepped tail's apex column did
+		key.tail_center_16 = sub((static_cast<float>(tail_x - plate.x) + half) * per_logical);
+		key.tail_half_16 = sub(static_cast<float>(tail_half) * per_logical);
+		key.fillet_16 = sub(static_cast<float>(tail_half) * fillet_fraction * per_logical);
+		key.top = packed(fill);
+		key.bottom = packed(line);
+		return blit_shape(target, pixels, key, fill, line);
+	}
+
+	void release_rounded_shapes()
+	{
+		shape_cache().clear();
 	}
 
 	void stroke_rounded_rect_open_bottom(renderer& target, const rect& area, int radius, int mouth_x0,
 	                                     int mouth_x1, const color& line)
 	{
+		// a one-logical-px ring, smooth at the output pixels (HB-0493); the stepped walk below is the fallback
+		constexpr float outline_logical = 1.0f;
+		const int corner = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
+		const bool has_open_mouth = mouth_has_room(area, corner, mouth_x0, mouth_x1);
+		if (draw_shape(target, area, radius, outline_logical, has_open_mouth ? mouth_x0 : 0,
+		               has_open_mouth ? mouth_x1 : 0, line, line))
+		{
+			return;
+		}
 		const int r = std::clamp(radius, 0, std::min(area.width, area.height) / 2);
 		const int bottom_y = area.y + area.height - 1;
 		const int edge_x0 = area.x + r;                  // where the straight bottom run starts...
 		const int edge_x1 = area.x + area.width - r - 1; // ...and its last pixel
 		target.fill_rect(rect{edge_x0, area.y, area.width - 2 * r, 1}, line); // top
 		// the bottom edge minus the span strictly between the mouth posts (the posts stay: the tail rises into them)
-		const bool has_mouth = mouth_x1 - mouth_x0 >= 2 && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
+		const bool has_mouth = mouth_has_room(area, r, mouth_x0, mouth_x1);
 		if (has_mouth)
 		{
 			target.fill_rect(rect{edge_x0, bottom_y, mouth_x0 - edge_x0 + 1, 1}, line);
@@ -816,8 +1210,8 @@ namespace hb::client
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
 
 		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
-		stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::fill_color);
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::border_color);
 		rich_text::draw(target, laid, face_set, box_x + hint_pad_x, widest, static_cast<float>(box_y + hint_pad_y),
 		                rich_text::align::left, hint_text_color, rich_text::no_shadow, 1.0);
 	}

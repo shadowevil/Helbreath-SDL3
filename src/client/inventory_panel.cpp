@@ -6,63 +6,116 @@
 #include "font.h"
 #include "font_cache.h"
 #include "item_text.h"
+#include "lang.h"
+#include "mastery_display.h" // loc_namespace: the Mastery row names the roster entry
 #include "screen.h"
 #include "tooltip_style.h"
 #include "ui_colors.h"
+#include "ui_icons.h" // check: the tick on a worn set piece
 
-#include "shared/game/item.h" // sex_can_wear (red restriction line)
+#include "shared/game/item.h" // sex_can_wear / faction_can_use (red requirement lines)
+#include "shared/game/localization.h"
+#include "shared/net/protocol.h" // mastery_not_applicable, the cache rows
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace hb::client
 {
-	void inventory_panel::draw_stat_line(renderer& target, font& stat_font, const std::string& text, int text_x, int& y,
-	                                     int stat_h, const color& text_color)
-	{
-		stat_font.draw_text_scaled(target, text, static_cast<float>(text_x), static_cast<float>(y),
-		                           tooltip_style::item_stat_scale, text_color);
-		y += stat_h;
-	}
-
-	void inventory_panel::draw_template_line(renderer& target, font& stat_font, const std::string& text, int text_x,
-	                                         int& y, int stat_h, const color& text_color)
-	{
-		tooltip_style::draw_template(target, stat_font, text, text_x, y, tooltip_style::item_stat_scale, text_color);
-		y += stat_h;
-	}
-
 	// the LOOK is tooltip_style.h's, shared with the spell book (plans/spells.md 4.28); only the item's rows live here
-	// (see .claude/design/decisions/dialog-base-and-routing.md)
-	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
-	{
-		const float overlay_scale = target.active_ui_scale();
-		// the item's one deviation from the spell tooltip: the name is the bold BODY face (tooltip_style.h)
-		const tooltip_style::fonts faces =
-			tooltip_style::bind_fonts(ctx, overlay_scale, font_face::general_bold, tooltip_style::item_name_scale,
-		                              tooltip_style::item_stat_scale, tooltip_style::item_desc_scale);
-		font& name_font = faces.name;
-		font& stat_font = faces.stat;
-		font& body_font = faces.desc;
+	// (see .claude/design/decisions/dialog-base-and-routing.md). Layout B: the approved mockup of HB-0493.
 
-		// localized stat strings (empty when the code is none/unknown); "type - subtype" collapses to whichever it has
-		const std::string type_str = item_text::type_name(item.item_type);
-		const std::string sub_str = item_text::sub_type_name(item.item_sub_type);
-		const std::string material_str = item_text::material_name(item.material_type);
-		const std::string equip_str = item_text::equip_position_name(item.equip_position);
-		// server-authored text through the content cache (plans/partial/cache-system.md), raw when not delivered;
-		// resolved every render, so a live cache push re-localizes the next frame
-		namespace loc = hb::shared::game::localization;
-		const content_localization& strings = ctx.content.localization();
-		const std::string display_name = item_text::display_name(ctx.content, item.name, item.item_id);
-		const std::string display_desc =
-			strings.resolve(loc::ns_item, item.name, loc::field_description, item.description);
-		// one "<trigger>: <description>" line per filled effect slot, in slot order (HB-0388); a penalty reads red
-		std::vector<effect_row> effect_lines;
+	rich_text::faces inventory_panel::faces_of(row_kind kind, const tooltip_style::item_fonts& faces)
+	{
+		switch (kind)
+		{
+		case row_kind::name:
+		case row_kind::currency:
+			return rich_text::faces{faces.name, &faces.name, nullptr, nullptr, tooltip_style::item_name_scale};
+		case row_kind::description:
+			return rich_text::faces{faces.desc, nullptr, nullptr, nullptr, tooltip_style::item_desc_scale};
+		default:
+			return rich_text::faces{faces.stat, &faces.stat_bold, nullptr, nullptr, tooltip_style::item_stat_scale};
+		}
+	}
+
+	void inventory_panel::add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
+	{
+		const auto grid = [&rows](std::string_view label_key, std::string value, const color& value_ink)
+		{
+			if (!value.empty())
+			{
+				rows.push_back(row_spec{row_kind::grid, lang::localized(label_key), std::move(value),
+				                        tooltip_style::label_color, value_ink});
+			}
+		};
+		grid("item.tooltip.label.damage", item_text::damage_value(item.damage_min, item.damage_max),
+		     tooltip_style::name_color);
+		grid("item.tooltip.label.defense", item_text::defense_value(item.defense), tooltip_style::name_color);
+		// red when broken: unusable until repaired
+		const bool broken = item.max_durability > 0 && item.current_durability == 0;
+		grid("item.tooltip.label.durability", item_text::durability_value(item.current_durability, item.max_durability),
+		     broken ? ui_colors::requirement_unmet : tooltip_style::name_color);
+		if (item.mastery_id == hb::shared::net::mastery_not_applicable)
+		{
+			return;
+		}
+		for (const hb::shared::net::mastery_cache_row& mastery : ctx.content.masteries())
+		{
+			if (static_cast<int>(mastery.id) != item.mastery_id)
+			{
+				continue;
+			}
+			namespace loc = hb::shared::game::localization;
+			const std::string name = ctx.content.localization().resolve(mastery_display::loc_namespace,
+			                                                            mastery.internal_name, loc::field_name,
+			                                                            mastery.internal_name);
+			const std::size_t slot = static_cast<std::size_t>(mastery.id);
+			const int held = slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot] : no_mastery_pct;
+			grid("item.tooltip.label.mastery", item_text::mastery_value(name, std::max(0, held)),
+			     tooltip_style::name_color);
+		}
+	}
+
+	void inventory_panel::add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx,
+	                                           const panel_item& item)
+	{
+		// Level and stat requirements join here, first, once items carry them; the faction line stays last
+		std::vector<row_spec> lines;
+		const std::string sex = item_text::sex_restriction_line(item.sex_restriction);
+		if (!sex.empty())
+		{
+			const bool unmet =
+				ctx.wearer_sex >= 0 && !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
+			lines.push_back(row_spec{row_kind::line, rich_text::escape(sex), {},
+			                         unmet ? ui_colors::requirement_unmet : tooltip_style::stat_color});
+		}
+		const std::string faction = item_text::faction_restriction_line(item.faction_restriction);
+		if (!faction.empty())
+		{
+			// GM mode wears either side's items (HB-0492), so nothing reads unmet there
+			const bool unmet = !ctx.wearer_gm_mode && ctx.wearer_faction != unknown_wearer_faction &&
+			                   !hb::shared::game::faction_can_use(item.faction_restriction, ctx.wearer_faction);
+			lines.push_back(row_spec{row_kind::line, rich_text::escape(faction), {},
+			                         unmet ? ui_colors::requirement_unmet : tooltip_style::stat_color});
+		}
+		if (lines.empty())
+		{
+			return;
+		}
+		rows.push_back(row_spec{row_kind::rule});
+		rows.insert(rows.end(), lines.begin(), lines.end());
+	}
+
+	void inventory_panel::add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
+	{
+		bool first = true;
 		for (const std::uint16_t effect_id : item.effect_ids)
 		{
 			const hb::shared::net::item_effect_cache_row* effect =
@@ -71,230 +124,289 @@ namespace hb::client
 			{
 				continue;
 			}
-			if (std::string line = item_text::effect_line(ctx.content, *effect); !line.empty())
+			std::string line = item_text::effect_markup(ctx.content, *effect);
+			if (line.empty())
 			{
-				effect_lines.push_back(effect_row{std::move(line), item_text::effect_is_penalty(effect->kind)});
+				continue;
+			}
+			if (first)
+			{
+				rows.push_back(row_spec{row_kind::rule});
+				first = false;
+			}
+			// a penalty reads red with the same "<when>:" lead (user ruling, HB-0388)
+			const bool penalty = item_text::effect_is_penalty(effect->kind);
+			rows.push_back(row_spec{row_kind::line, std::move(line), {},
+			                        penalty ? ui_colors::requirement_unmet : tooltip_style::effect_color});
+		}
+	}
+
+	void inventory_panel::add_set_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
+	{
+		for (const item_text::set_block& set : item_text::set_blocks(ctx.content, item.item_id, ctx.worn_item_ids))
+		{
+			rows.push_back(row_spec{row_kind::rule});
+			rows.push_back(row_spec{row_kind::line, set.header, {}, tooltip_style::accent_color});
+			for (const item_text::set_piece& piece : set.pieces)
+			{
+				const color& ink = piece.worn ? tooltip_style::stat_color : tooltip_style::dim_color;
+				rows.push_back(row_spec{row_kind::piece, rich_text::escape(piece.name), {}, ink, ink, piece.worn});
+			}
+			for (const item_text::set_step& step : set.steps)
+			{
+				rows.push_back(row_spec{row_kind::line, step.text, {},
+				                        step.active ? tooltip_style::effect_color : tooltip_style::dim_color});
 			}
 		}
-		// the weapon-damage / armor-defense lines (empty for the wrong item type); shown in the stat section
-		const std::string damage_str = item_text::damage_line(item.damage_min, item.damage_max);
-		const std::string defense_str = item_text::defense_line(item.defense);
-		// the per-instance wear read-out (empty for an indestructible item); red when broken (0 durability)
-		const std::string durability_str = item_text::durability_line(item.current_durability, item.max_durability);
-		const bool item_broken = item.max_durability > 0 && item.current_durability == 0;
-		// the gender-restriction line for a sex-locked garment (empty when unrestricted); shown in the stat section
-		const std::string gender_str = item_text::sex_restriction_line(item.sex_restriction);
-		// the faction-lock line (HB-0463), red for the other side; and one line per set the piece belongs to
-		const std::string faction_str = item_text::faction_restriction_line(item.faction_restriction);
-		const bool faction_blocked = !ctx.wearer_gm_mode && ctx.wearer_faction != unknown_wearer_faction &&
-		                             !hb::shared::game::faction_can_use(item.faction_restriction, ctx.wearer_faction);
-		const std::vector<item_text::set_line> set_strs = item_text::set_lines(ctx.content, item.item_id, ctx.worn_item_ids);
-		// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description
-		const std::string qty_str = item_text::quantity_line(item.quantity);
-		std::string type_line;
-		if (!type_str.empty() && !sub_str.empty())
-		{
-			type_line = type_str + " - " + sub_str;
-		}
-		else
-		{
-			type_line = type_str.empty() ? sub_str : type_str;
-		}
+	}
 
-		// the description, wrapped to its display column + trimmed so every line shares the name's left edge
-		const int desc_wrap_width = static_cast<int>(static_cast<float>(tooltip_style::desc_wrap) / tooltip_style::item_desc_scale);
-		std::vector<std::string> lines =
-			display_desc.empty() ? std::vector<std::string>{} : body_font.wrap_text(display_desc, desc_wrap_width);
-		for (std::string& line : lines)
-		{
-			const std::size_t first = line.find_first_not_of(' ');
-			line = (first == std::string::npos) ? std::string{} : line.substr(first);
-		}
+	inventory_panel::tooltip_key inventory_panel::key_of(screen_context& ctx, const panel_item& item,
+	                                                    const font& stat_face)
+	{
+		using resource = hb::shared::net::cache_resource;
+		tooltip_key key;
+		key.guid = item.guid;
+		key.item_id = item.item_id;
+		key.current_durability = item.current_durability;
+		key.quantity = item.quantity;
+		key.stat_face = &stat_face;
+		key.wearer_sex = ctx.wearer_sex;
+		key.wearer_faction = ctx.wearer_faction;
+		key.wearer_gm_mode = ctx.wearer_gm_mode;
+		key.worn_item_ids = ctx.worn_item_ids;
+		const std::size_t slot = static_cast<std::size_t>(std::max(0, item.mastery_id));
+		key.mastery_pct = item.mastery_id >= 0 && slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot]
+		                                                                                 : no_mastery_pct;
+		key.content_generation = ctx.content.generation_of({resource::items, resource::loc_item, resource::loc_effect,
+		                                                    resource::masteries, resource::loc_mastery});
+		return key;
+	}
 
-		const bool has_name = !display_name.empty();
-		const bool has_stat_row = !type_line.empty() || !material_str.empty();
-		const bool has_equip = !equip_str.empty();
-		const bool has_damage = !damage_str.empty();
-		const bool has_defense = !defense_str.empty();
-		const bool has_durability = !durability_str.empty();
-		const bool has_gender = !gender_str.empty();
-		const bool has_faction = !faction_str.empty();
-		const bool has_effect = !effect_lines.empty();
-		const bool has_stats = has_stat_row || has_equip || has_damage || has_defense || has_durability || has_gender ||
-		                       has_faction || has_effect || !set_strs.empty();
-		const bool has_desc = !lines.empty();
-		const bool has_qty = !qty_str.empty();
-		if (!has_name && !has_stats && !has_desc && !has_qty)
+	std::vector<inventory_panel::row_spec> inventory_panel::build_rows(screen_context& ctx, const panel_item& item)
+	{
+		std::vector<row_spec> rows;
+		// server content (the name, the description) goes in escaped, so it is shown whole and never read as markup
+		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name, item.item_id));
+		if (item.item_type == static_cast<std::uint16_t>(hb::shared::game::item_type::currency))
 		{
+			// currency is one line: the name, and the amount growing leftward from the right edge
+			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity),
+			                        tooltip_style::name_color, tooltip_style::name_color});
+			return rows;
+		}
+		rows.push_back(row_spec{row_kind::name, name, {}, tooltip_style::name_color});
+		const std::string sub = item_text::sub_line(item.item_sub_type, item.equip_position, item.quantity);
+		if (!sub.empty())
+		{
+			rows.push_back(row_spec{row_kind::sub, sub, {}, tooltip_style::accent_color});
+		}
+		add_stat_rows(rows, ctx, item);
+		add_requirement_rows(rows, ctx, item);
+		add_effect_rows(rows, ctx, item);
+		add_set_rows(rows, ctx, item);
+		// with no stat grid, the first section opens straight under the band, whose edge is already its rule
+		const auto body = std::find_if(rows.begin(), rows.end(),
+		                               [](const row_spec& row) { return row.kind != row_kind::name && row.kind != row_kind::sub; });
+		if (body != rows.end() && body->kind == row_kind::rule)
+		{
+			rows.erase(body);
+		}
+		rows.push_back(row_spec{row_kind::footer, item_text::footer_material(item.material_type),
+		                        item_text::footer_price(item.sell_price, item.quantity), tooltip_style::label_color,
+		                        tooltip_style::label_color});
+		namespace loc = hb::shared::game::localization;
+		const std::string description =
+			ctx.content.localization().resolve(loc::ns_item, item.name, loc::field_description, item.description);
+		if (!description.empty())
+		{
+			std::string text = lang::localized("item.tooltip.description");
+			lang::inject(text, "{text}", rich_text::escape(description));
+			rows.push_back(row_spec{row_kind::description, std::move(text), {}, tooltip_style::faint_color});
+		}
+		return rows;
+	}
+
+	int inventory_panel::block_width(const rich_text::block& block)
+	{
+		int width = 0;
+		for (const rich_text::row& each : block.rows)
+		{
+			width = std::max(width, each.width);
+		}
+		return width;
+	}
+
+	int inventory_panel::tick_width(const tooltip_style::item_fonts& faces)
+	{
+		return static_cast<int>(
+			std::lround(static_cast<float>(faces.icons.measure_icon(ui_icons::check)) * tooltip_style::item_stat_scale));
+	}
+
+	void inventory_panel::lay_out(tooltip_layout& layout, const tooltip_style::item_fonts& faces)
+	{
+		layout.rows.clear();
+		int widest = 0;
+		for (const row_spec& spec : layout.specs)
+		{
+			const rich_text::faces face_set = faces_of(spec.kind, faces);
+			const int wrap =
+				spec.kind == row_kind::description ? tooltip_style::desc_wrap : tooltip_style::max_content_width;
+			laid_row row;
+			row.left = rich_text::make(spec.left, {}, face_set, wrap);
+			int row_width = block_width(row.left);
+			if (!spec.right.empty())
+			{
+				row.right = rich_text::make(spec.right, {}, face_set, tooltip_style::max_content_width);
+				row_width += tooltip_style::stat_gap + block_width(row.right);
+			}
+			if (spec.kind == row_kind::piece)
+			{
+				row_width += tooltip_style::piece_indent + tooltip_style::stat_gap + tick_width(faces);
+			}
+			widest = std::max(widest, row_width);
+			layout.rows.push_back(std::move(row));
+		}
+		layout.width = std::min(widest, tooltip_style::max_content_width) + 2 * tooltip_style::pad_x;
+
+		// stack the rows: the band (name + sub, or the currency line) between its pads, then the body
+		int y = tooltip_style::pad_y;
+		layout.band_height = 0;
+		for (std::size_t i = 0; i < layout.rows.size(); ++i)
+		{
+			const row_kind kind = layout.specs[i].kind;
+			const bool band_row = kind == row_kind::name || kind == row_kind::sub || kind == row_kind::currency;
+			if (layout.band_height == 0 && !band_row)
+			{
+				layout.band_height = y + tooltip_style::pad_y;
+				y = layout.band_height + tooltip_style::pad_y;
+			}
+			laid_row& row = layout.rows[i];
+			if (kind == row_kind::rule || kind == row_kind::footer)
+			{
+				// a rule sits in a gap above and below; the footer's text follows its own rule
+				y += tooltip_style::section_gap;
+				row.top = y;
+				y += divider_thickness + tooltip_style::section_gap;
+				if (kind == row_kind::footer)
+				{
+					y += std::max(row.left.height, row.right.height);
+				}
+				continue;
+			}
+			if (kind == row_kind::description)
+			{
+				y += tooltip_style::section_gap;
+			}
+			row.top = y;
+			y += std::max(row.left.height, row.right.height);
+		}
+		if (layout.band_height == 0)
+		{
+			layout.band_height = y + tooltip_style::pad_y; // currency: the band is the whole tooltip
+			layout.height = layout.band_height;
 			return;
 		}
+		layout.height = y + tooltip_style::pad_y;
+	}
 
-		// measure each row's display width and find the content column
-		const int name_w =
-			has_name ? tooltip_style::scaled_width(name_font, display_name, tooltip_style::item_name_scale) : 0;
-		const int type_line_w = tooltip_style::template_width(stat_font, type_line, tooltip_style::item_stat_scale);
-		const int material_w = tooltip_style::template_width(stat_font, material_str, tooltip_style::item_stat_scale);
-		int stat_row_w = type_line.empty() ? material_w : type_line_w;
-		if (!type_line.empty() && !material_str.empty())
-		{
-			stat_row_w = type_line_w + tooltip_style::stat_gap + material_w;
-		}
-		const int equip_w = tooltip_style::template_width(stat_font, equip_str, tooltip_style::item_stat_scale);
-		int effect_w = 0;
-		for (const effect_row& line : effect_lines)
-		{
-			effect_w =
-				std::max(effect_w, tooltip_style::scaled_width(stat_font, line.text, tooltip_style::item_stat_scale));
-		}
-		const int damage_w = tooltip_style::template_width(stat_font, damage_str, tooltip_style::item_stat_scale);
-		const int defense_w = tooltip_style::template_width(stat_font, defense_str, tooltip_style::item_stat_scale);
-		const int durability_w = tooltip_style::template_width(stat_font, durability_str, tooltip_style::item_stat_scale);
-		const int gender_w = tooltip_style::template_width(stat_font, gender_str, tooltip_style::item_stat_scale);
-		const int faction_w = tooltip_style::template_width(stat_font, faction_str, tooltip_style::item_stat_scale);
-		for (const item_text::set_line& line : set_strs)
-		{
-			effect_w = std::max(effect_w, tooltip_style::scaled_width(stat_font, line.text, tooltip_style::item_stat_scale));
-		}
-		const int qty_w = tooltip_style::template_width(stat_font, qty_str, tooltip_style::item_stat_scale);
-		int desc_w = 0;
-		for (const std::string& line : lines)
-		{
-			desc_w = std::max(desc_w, tooltip_style::scaled_width(body_font, line, tooltip_style::item_desc_scale));
-		}
-		const int content_w = std::min(std::max({name_w, stat_row_w, equip_w, effect_w, damage_w, defense_w,
-		                                         durability_w, gender_w, faction_w, desc_w, qty_w}),
-		                               tooltip_style::max_content_width);
+	void inventory_panel::draw_layout(renderer& target, const tooltip_layout& layout,
+	                                  const tooltip_style::item_fonts& faces, int box_x, int box_y)
+	{
+		constexpr double opaque_alpha = 1.0;
 
-		const int name_h = tooltip_style::scaled_height(name_font, tooltip_style::item_name_scale);
-		const int stat_h = tooltip_style::scaled_height(stat_font, tooltip_style::item_stat_scale);
-		const int line_h = tooltip_style::scaled_height(body_font, tooltip_style::item_desc_scale);
+		// minimal rounded chrome: the backing, the header band inside its top corners, the line under the band and
+		// the 1px border last, all smooth at the output pixels (HB-0493)
+		const rect box{box_x, box_y, layout.width, layout.height};
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::fill_color);
+		target.push_clip(rect{box_x, box_y, layout.width, layout.band_height});
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::band_color);
+		target.pop_clip();
+		if (layout.band_height < layout.height)
+		{
+			target.fill_rect(rect{box_x, box_y + layout.band_height - tooltip_style::band_rule_thickness, layout.width,
+			                      tooltip_style::band_rule_thickness},
+			                 tooltip_style::border_color);
+		}
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::border_color);
 
-		int box_h = tooltip_style::pad_y;
-		if (has_name)
+		const int left = box_x + tooltip_style::pad_x;
+		const int right = box_x + layout.width - tooltip_style::pad_x;
+		const int content_w = right - left;
+		for (std::size_t i = 0; i < layout.rows.size(); ++i)
 		{
-			box_h += name_h;
+			const row_spec& spec = layout.specs[i];
+			const laid_row& row = layout.rows[i];
+			int text_top = box_y + row.top;
+			if (spec.kind == row_kind::rule || spec.kind == row_kind::footer)
+			{
+				target.fill_rect(rect{left, text_top, content_w, divider_thickness}, tooltip_style::divider_color);
+				if (spec.kind == row_kind::rule)
+				{
+					continue;
+				}
+				text_top += divider_thickness + tooltip_style::section_gap;
+			}
+			const rich_text::faces face_set = faces_of(spec.kind, faces);
+			const int text_x = spec.kind == row_kind::piece ? left + tooltip_style::piece_indent : left;
+			rich_text::draw(target, row.left, face_set, text_x, content_w, static_cast<float>(text_top),
+			                rich_text::align::left, spec.left_ink, rich_text::no_shadow, opaque_alpha);
+			if (!row.right.rows.empty())
+			{
+				const int right_w = block_width(row.right); // a value is one line, right-aligned
+				rich_text::draw(target, row.right, face_set, right - right_w, right_w, static_cast<float>(text_top),
+				                rich_text::align::left, spec.right_ink, rich_text::no_shadow, opaque_alpha);
+			}
+			if (spec.kind == row_kind::piece && spec.ticked)
+			{
+				faces.icons.draw_icon_scaled(target, ui_icons::check, static_cast<float>(right - tick_width(faces)),
+				                             static_cast<float>(text_top), tooltip_style::item_stat_scale,
+				                             tooltip_style::effect_color);
+			}
 		}
-		if (has_stats)
-		{
-			box_h += (has_name ? tooltip_style::section_gap : 0) + (has_stat_row ? stat_h : 0) + (has_equip ? stat_h : 0) +
-			         (has_damage ? stat_h : 0) + (has_defense ? stat_h : 0) + (has_durability ? stat_h : 0) +
-			         (has_gender ? stat_h : 0) + (has_faction ? stat_h : 0) +
-			         static_cast<int>(effect_lines.size() + set_strs.size()) * stat_h;
-		}
-		if (has_desc)
-		{
-			box_h += 2 * tooltip_style::section_gap + divider_thickness + static_cast<int>(lines.size()) * line_h;
-		}
-		if (has_qty)
-		{
-			box_h += tooltip_style::section_gap + stat_h; // a gap, then the right-aligned stack-size line
-		}
-		box_h += tooltip_style::pad_y;
-		const int box_w = content_w + 2 * tooltip_style::pad_x;
+	}
 
-		// near the cursor, clamped to the view's pre-image under the scale-about-cursor scope (cursor_overlay_bounds)
+	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held)
+	{
+		const float overlay_scale = target.active_ui_scale();
+		const tooltip_style::item_fonts faces = tooltip_style::bind_item_fonts(ctx, overlay_scale);
+
+		// rows and layout are rebuilt only when what they show changes (ui-kit.md sect. 14: measure once)
+		static tooltip_layout layout;
+		tooltip_key key = key_of(ctx, item, faces.stat);
+		if (key != layout.key || layout.specs.empty())
+		{
+			layout.specs = build_rows(ctx, item);
+			layout.key = std::move(key);
+			lay_out(layout, faces);
+		}
+
+		// Anchored at the cursor tip: the top-left sits just past the cursor art (it hangs down-right from the tip),
+		// flowing down and right; it flips up / left only at the view's edges, then clamps to the view's pre-image
+		// under the scale-about-cursor scope (cursor_overlay_bounds). A held sprite is centred on the cursor, so it
+		// needs its half-size clearance on every side. The cursor art is unscaled by the UI, hence the divide.
+		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
+		const int art_h = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_height) / overlay_scale));
+		const int held_room = held ? tooltip_style::held_item_clearance : 0;
+		const int right_clear = std::max(art_w, held_room) + tooltip_style::cursor_art_gap;
+		const int down_clear = std::max(art_h, held_room) + tooltip_style::cursor_art_gap;
+		const int back_clear = held_room + tooltip_style::cursor_art_gap; // up / left of the tip: no cursor art there
 		const overlay_bounds x_range =
-			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, box_w, ctx.target.ui_width());
-		const overlay_bounds y_range = cursor_overlay_bounds(overlay_scale, ctx.mouse_y, box_h, dialog_view_height);
-		const int box_x = std::clamp(ctx.mouse_x + tooltip_style::cursor_offset, x_range.low, x_range.high);
-		const int box_y = std::clamp(ctx.mouse_y + tooltip_style::cursor_offset, y_range.low, y_range.high);
-
-		// minimal rounded chrome: a 90%-opaque backing under a 1px rounded border (no content-box panel)
-		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::fill_color);
-		stroke_rounded_rect(target, box, tooltip_style::corner_radius, tooltip_style::border_color);
-
-		const int text_x = box_x + tooltip_style::pad_x; // the shared left edge for the name and every left-aligned row
-		int y = box_y + tooltip_style::pad_y;
-		if (has_name)
+			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
+		const overlay_bounds y_range =
+			cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
+		int box_x = ctx.mouse_x + right_clear;
+		int box_y = ctx.mouse_y + down_clear;
+		if (box_x > x_range.high)
 		{
-			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           tooltip_style::item_name_scale, tooltip_style::name_color);
-			y += name_h;
+			box_x = ctx.mouse_x - layout.width - back_clear;
 		}
-		if (has_stats)
+		if (box_y > y_range.high)
 		{
-			y += has_name ? tooltip_style::section_gap : 0;
-			if (has_stat_row)
-			{
-				if (!type_line.empty())
-				{
-					tooltip_style::draw_template(target, stat_font, type_line, text_x, y, tooltip_style::item_stat_scale,
-					                             tooltip_style::stat_color);
-				}
-				if (!material_str.empty())
-				{
-					const int material_x = box_x + box_w - tooltip_style::pad_x - material_w; // right-aligned
-					tooltip_style::draw_template(target, stat_font, material_str, material_x, y,
-					                             tooltip_style::item_stat_scale, tooltip_style::stat_color);
-				}
-				y += stat_h;
-			}
-			if (has_equip)
-			{
-				draw_template_line(target, stat_font, equip_str, text_x, y, stat_h, tooltip_style::stat_color);
-			}
-			if (has_damage)
-			{
-				draw_template_line(target, stat_font, damage_str, text_x, y, stat_h, tooltip_style::stat_color);
-			}
-			if (has_defense)
-			{
-				draw_template_line(target, stat_font, defense_str, text_x, y, stat_h, tooltip_style::stat_color);
-			}
-			if (has_durability)
-			{
-				// red when broken: unusable until repaired
-				draw_template_line(target, stat_font, durability_str, text_x, y, stat_h,
-				               item_broken ? ui_colors::requirement_unmet : tooltip_style::stat_color);
-			}
-			if (has_gender)
-			{
-				// red when the player cannot wear it (normal when they can, or the sex is unknown)
-				const bool blocked = ctx.wearer_sex >= 0 &&
-				                     !hb::shared::game::sex_can_wear(item.sex_restriction, ctx.wearer_sex);
-				draw_template_line(target, stat_font, gender_str, text_x, y, stat_h,
-				               blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
-			}
-			if (has_faction)
-			{
-				draw_template_line(target, stat_font, faction_str, text_x, y, stat_h,
-				               faction_blocked ? ui_colors::requirement_unmet : tooltip_style::stat_color);
-			}
-			for (const item_text::set_line& line : set_strs)
-			{
-				const color set_color = !line.lit_when_active ? tooltip_style::stat_color
-				                        : line.active ? ui_colors::set_bonus_active : ui_colors::set_bonus_inactive;
-				draw_stat_line(target, stat_font, line.text, text_x, y, stat_h, set_color);
-			}
-			for (const effect_row& line : effect_lines)
-			{
-				draw_stat_line(target, stat_font, line.text, text_x, y, stat_h,
-				               line.penalty ? ui_colors::requirement_unmet : tooltip_style::effect_color);
-			}
+			box_y = ctx.mouse_y - layout.height - back_clear;
 		}
-		if (has_desc)
-		{
-			y += tooltip_style::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * tooltip_style::pad_x, divider_thickness},
-			                 tooltip_style::divider_color);
-			y += divider_thickness + tooltip_style::section_gap;
-			for (const std::string& line : lines)
-			{
-				body_font.draw_text_scaled(target, line, static_cast<float>(text_x), static_cast<float>(y),
-				                           tooltip_style::item_desc_scale, tooltip_style::desc_color);
-				y += line_h;
-			}
-		}
-		if (has_qty)
-		{
-			// the stack size, right-aligned at the very bottom (below the description), like the material stat
-			y += tooltip_style::section_gap;
-			const int qty_x = box_x + box_w - tooltip_style::pad_x - qty_w;
-			tooltip_style::draw_template(target, stat_font, qty_str, qty_x, y, tooltip_style::item_stat_scale,
-			                             tooltip_style::stat_color);
-			y += stat_h;
-		}
+		box_x = std::clamp(box_x, x_range.low, x_range.high);
+		box_y = std::clamp(box_y, y_range.low, y_range.high);
+		draw_layout(target, layout, faces, box_x, box_y);
 	}
 
 	void inventory_panel::render_held_tooltip(renderer& target, screen_context& ctx,
@@ -308,7 +420,7 @@ namespace hb::client
 		{
 			if (item.guid == held_guid)
 			{
-				render_item_tooltip(target, ctx, item);
+				render_item_tooltip(target, ctx, item, true);
 				return;
 			}
 		}

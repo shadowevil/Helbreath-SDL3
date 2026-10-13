@@ -71,7 +71,7 @@ namespace hb::shared::net
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "sell_price", "buy_price", "max_durability", "ammo_sub_type", "color_id",
-			 "faction_restriction"});
+			 "faction_restriction", "mastery_id"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -92,6 +92,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index ammo_sub_type = position_of(names, "ammo_sub_type");
 		static constexpr hb::shared::db::column_index color_id = position_of(names, "color_id");
 		static constexpr hb::shared::db::column_index faction_restriction = position_of(names, "faction_restriction");
+		static constexpr hb::shared::db::column_index mastery_id = position_of(names, "mastery_id");
 	};
 
 	struct item_set_definition_columns

@@ -1418,10 +1418,12 @@ namespace hb::server
 		net::item_catalog_cache tinted;
 		net::item_cache_row potion;
 		potion.color_id = restore_amount;
+		potion.mastery_id = static_cast<std::int8_t>(net::mastery_not_applicable); // HB-0493: -1 survives the trip
 		tinted.items.push_back(potion);
 		const net::item_catalog_cache tinted_back = net::parse_items_blob(net::serialize_items_blob(tinted));
 		std::string tint_fault;
 		check(tinted_back.items.size() == 1 && tinted_back.items.front().color_id == restore_amount &&
+		          tinted_back.items.front().mastery_id == net::mastery_not_applicable &&
 		          sim.item_tints_resolve(tint_fault),
 		      "potions: item_cache_row carries color_id; every seeded item tint resolves in appearance_colors");
 
