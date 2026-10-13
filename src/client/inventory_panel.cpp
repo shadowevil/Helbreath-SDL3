@@ -195,10 +195,10 @@ namespace hb::client
 			return rows;
 		}
 		rows.push_back(row_spec{row_kind::name, name, {}, tooltip_style::name_color});
-		const std::string sub = item_text::sub_line(item.item_sub_type, item.equip_position);
+		const std::string sub = item_text::sub_line(item.item_sub_type, item.equip_position, item.quantity);
 		if (!sub.empty())
 		{
-			rows.push_back(row_spec{row_kind::sub, rich_text::escape(sub), {}, tooltip_style::accent_color});
+			rows.push_back(row_spec{row_kind::sub, sub, {}, tooltip_style::accent_color});
 		}
 		add_stat_rows(rows, ctx, item);
 		add_requirement_rows(rows, ctx, item);
@@ -211,7 +211,7 @@ namespace hb::client
 		{
 			rows.erase(body);
 		}
-		rows.push_back(row_spec{row_kind::footer, item_text::footer_material(item.material_type, item.quantity),
+		rows.push_back(row_spec{row_kind::footer, item_text::footer_material(item.material_type),
 		                        item_text::footer_price(item.sell_price, item.quantity), tooltip_style::label_color,
 		                        tooltip_style::label_color});
 		namespace loc = hb::shared::game::localization;
@@ -365,7 +365,7 @@ namespace hb::client
 		}
 	}
 
-	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item)
+	void inventory_panel::render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held)
 	{
 		const float overlay_scale = target.active_ui_scale();
 		const tooltip_style::item_fonts faces = tooltip_style::bind_item_fonts(ctx, overlay_scale);
@@ -380,23 +380,29 @@ namespace hb::client
 			lay_out(layout, faces);
 		}
 
-		// below-right of the cursor (past a held item's sprite), flipping to the other side where it would run off
-		// the view, then clamped to the view's pre-image under the scale-about-cursor scope (cursor_overlay_bounds)
-		// both cases clear a sprite-sized square: the held item's sprite, or the cursor art over the name line
-		const int clearance = tooltip_style::cursor_offset + tooltip_style::held_item_clearance;
+		// Anchored at the cursor tip: the top-left sits just past the cursor art (it hangs down-right from the tip),
+		// flowing down and right; it flips up / left only at the view's edges, then clamps to the view's pre-image
+		// under the scale-about-cursor scope (cursor_overlay_bounds). A held sprite is centred on the cursor, so it
+		// needs its half-size clearance on every side. The cursor art is unscaled by the UI, hence the divide.
+		const int art_w = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_width) / overlay_scale));
+		const int art_h = static_cast<int>(std::lround(static_cast<float>(ctx.cursor_art_height) / overlay_scale));
+		const int held_room = held ? tooltip_style::held_item_clearance : 0;
+		const int right_clear = std::max(art_w, held_room) + tooltip_style::cursor_art_gap;
+		const int down_clear = std::max(art_h, held_room) + tooltip_style::cursor_art_gap;
+		const int back_clear = held_room + tooltip_style::cursor_art_gap; // up / left of the tip: no cursor art there
 		const overlay_bounds x_range =
 			cursor_overlay_bounds(overlay_scale, ctx.mouse_x, layout.width, ctx.target.ui_width());
 		const overlay_bounds y_range =
 			cursor_overlay_bounds(overlay_scale, ctx.mouse_y, layout.height, dialog_view_height);
-		int box_x = ctx.mouse_x + clearance;
-		int box_y = ctx.mouse_y + clearance;
+		int box_x = ctx.mouse_x + right_clear;
+		int box_y = ctx.mouse_y + down_clear;
 		if (box_x > x_range.high)
 		{
-			box_x = ctx.mouse_x - layout.width - clearance;
+			box_x = ctx.mouse_x - layout.width - back_clear;
 		}
 		if (box_y > y_range.high)
 		{
-			box_y = ctx.mouse_y - layout.height - clearance;
+			box_y = ctx.mouse_y - layout.height - back_clear;
 		}
 		box_x = std::clamp(box_x, x_range.low, x_range.high);
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
@@ -414,7 +420,7 @@ namespace hb::client
 		{
 			if (item.guid == held_guid)
 			{
-				render_item_tooltip(target, ctx, item);
+				render_item_tooltip(target, ctx, item, true);
 				return;
 			}
 		}

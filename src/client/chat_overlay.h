@@ -154,6 +154,8 @@ namespace hb::client
 
 		// keeps a legitimate client under the server's limit (1 per 2s, burst 3), which refuses silently
 		static constexpr double chat_send_cooldown_seconds = 2.0;
+		// sent lines kept for Up/Down recall this session (HB-0495); the oldest falls off past this
+		static constexpr std::size_t chat_input_history_limit = 50;
 
 		//========================================================================
 		// channel invokers
@@ -490,6 +492,23 @@ namespace hb::client
 		void open_input();
 		void close_input();
 		void submit();
+		// HB-0495: one sent line, as it was typed - its channel, and whether it was a command (no '/' kept)
+		struct sent_line
+		{
+			hb::shared::net::chat_channel channel = hb::shared::net::chat_channel::say;
+			bool command = false;
+			std::string text;
+
+			[[nodiscard]] bool operator==(const sent_line&) const = default;
+		};
+		// records a sent line, a repeat of the newest stored once
+		void remember_sent(sent_line line);
+		// Up (-1) / Down (+1) through the history; Down past the newest puts the draft back
+		void recall_history(int step);
+		// puts a line in the field (caret at its end), in its channel or command mode
+		void apply_line(const sent_line& line);
+		// the command dropdown is listing matches, so the arrows are its
+		[[nodiscard]] bool command_dropdown_open() const;
 		bool handle_input_event(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_key(const event& incoming);
 		bool handle_picker_key(key_code key);
@@ -607,6 +626,9 @@ namespace hb::client
 		bool m_command_mode = false;
 		// the invoker as typed on the last command we sent: the server's unknown_command reply carries no arguments
 		std::string m_last_command_invoker;
+		std::deque<sent_line> m_history;  // oldest first
+		int m_history_cursor = -1;        // the recalled entry; -1 = not cycling (arrows go to the dropdown)
+		sent_line m_history_draft;        // what was being typed when cycling began
 		// LATCHED, not derived from the text: the invoker never reaches the field. Reset to say on open.
 		hb::shared::net::chat_channel m_channel = hb::shared::net::chat_channel::say;
 		// consecutive discrete backspaces on the empty faction line; any other input resets it

@@ -63,8 +63,8 @@ namespace hb::client
 	public:
 		// The item's tooltip near the cursor, clamped to the view (layout B, HB-0493): a header band, the stats grid,
 		// requirements, effects, the set block, the footer and last the description, skipping empty sections. Drawn
-		// inside the owning window's UI scale about the cursor; it sits clear of the cursor or held sprite.
-		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item);
+		// inside the owning window's UI scale about the cursor; `held` clears the held sprite as well as the cursor art.
+		static void render_item_tooltip(renderer& target, screen_context& ctx, const panel_item& item, bool held = false);
 
 		// the tooltip of the item with held_guid (what is on the cursor); nothing for 0 or a guid not in items
 		static void render_held_tooltip(renderer& target, screen_context& ctx, std::span<const panel_item> items,

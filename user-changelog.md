@@ -10,4 +10,8 @@
 - The chat background only appears while there are messages on screen, and steps aside while you cast; old messages come back when you hover or scroll the chat.
 - The command list hangs straight off the chat line; pick a command with the arrow keys, Tab, Enter or a click, and its parameters stay visible while you type them.
 
+- Press Up and Down in the chat box to bring back messages and commands you sent this session.
+- Tooltips open just below the cursor and flow downward, flipping only at the edge of the screen.
+- Stacks show their count as "Stack of 20" under the item name.
+
 Summary: Item tooltips rebuilt, and every rounded box, bar and bubble drawn smooth at screen resolution. (2026-10-13)

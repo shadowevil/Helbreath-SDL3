@@ -162,6 +162,10 @@ namespace hb::client
 		int wearer_faction = unknown_wearer_faction;
 		// the local player is in GM mode, which wears any side's item, so no faction line reds (HB-0492)
 		bool wearer_gm_mode = false;
+		// the drawn cursor art's size in logical px (frame size times cursor_scale), measured each frame by the
+		// cursor draw; a tooltip anchored at the cursor clears exactly this much (HB-0493)
+		int cursor_art_width = 0;
+		int cursor_art_height = 0;
 		// the local player's percent in each mastery, indexed by masteries.id (no_mastery_pct where none is held)
 		std::vector<int> wearer_mastery_pct;
 		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)

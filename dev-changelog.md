@@ -14,6 +14,10 @@
 - The command dropdown hangs flush from the chat input (square top, rounded bottom, uniform 1 px outline); Enter on a listed command inserts it without sending; hover highlights and click inserts (HB-0494).
 - The chat scrim shows only while lines are visible, fades with the line fade, and hides during a spell wind-up; the idle 40% dim is removed; hovering, scrolling or opening the input revives faded lines (HB-0494).
 
+- Chat input history (HB-0495): Up/Down recall sent lines and commands for the session (cap 50, repeats once, refused lines not stored); Down past the newest restores the draft; cycling owns the arrows until a character is typed.
+- The item tooltip anchors a few px below-right of the cursor tip from the cursor art's measured size (plus the held sprite), and flips only at the view edges.
+- Stackables show "Stack of **N**" in the tooltip sub line in place of the slot; the footer drops "xN" (`item.tooltip.stack_of` replaces `stack` / `stack_only`).
+
 ### Project
 - `.claude/design/decisions/ui-palette.md` marks the 40% chat-scrim dim retired.
 - Branch `dev-14-item-tooltips`: client 0.5.1-alpha (server 0.4.0-alpha and sql 0.3.0-alpha unchanged).

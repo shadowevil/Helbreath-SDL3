@@ -401,6 +401,10 @@ namespace hb::client
 			const std::size_t cursor_frame = m_screen_manager.cursor_frame();
 			const auto cursor_piece = cursor_sprite.get_frame(cursor_frame);
 			const float cursor_scale = effective_cursor_scale(m_screen_context->graphics.cursor_scale);
+			m_screen_context->cursor_art_width =
+				static_cast<int>(cursor_piece.logical_width() * cursor_scale + round_to_nearest);
+			m_screen_context->cursor_art_height =
+				static_cast<int>(cursor_piece.logical_height() * cursor_scale + round_to_nearest);
 			// OUTPUT space, so the cursor crosses the whole widescreen window rather than pinning at the 4:3
 			// edge; the grab hand centre-anchors so its differently sized frames do not jump
 			const bool center_cursor = m_screen_manager.cursor_centered();

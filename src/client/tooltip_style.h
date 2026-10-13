@@ -40,6 +40,8 @@ namespace hb::client
 		// like cursor_offset it measures the sprite, which readability_scale does not grow
 		inline constexpr int piece_indent = enlarged_metric(10);
 		inline constexpr int held_item_clearance = 28;
+		// the few px left between the cursor art (or a held sprite) and the item tooltip's edge
+		inline constexpr int cursor_art_gap = 3;
 		inline constexpr int band_rule_thickness = 1; // the line under the header band
 
 		inline constexpr color fill_color{18, 16, 15, 230};        // ~90% opaque dark backing

@@ -314,10 +314,11 @@ namespace hb::client::item_text
 		return out;
 	}
 
-	std::string sub_line(int item_sub_type, int equip_position)
+	std::string sub_line(int item_sub_type, int equip_position, int quantity)
 	{
-		const std::string sub = sub_type_name(item_sub_type);
-		const std::string slot = equip_position_name(equip_position);
+		const std::string sub = rich_text::escape(sub_type_name(item_sub_type));
+		const std::string slot = quantity > 1 ? filled("item.tooltip.stack_of", "{count}", grouped_number(quantity))
+		                                      : rich_text::escape(equip_position_name(equip_position));
 		if (sub.empty() || slot.empty() || sub == slot)
 		{
 			return sub.empty() ? slot : sub; // one name when both read the same ("Bow")
@@ -365,17 +366,9 @@ namespace hb::client::item_text
 		return text;
 	}
 
-	std::string footer_material(int material_type, int quantity)
+	std::string footer_material(int material_type)
 	{
-		const std::string material = rich_text::escape(material_name(material_type));
-		if (quantity <= 1)
-		{
-			return material;
-		}
-		std::string text = lang::localized(material.empty() ? "item.tooltip.stack_only" : "item.tooltip.stack");
-		lang::inject(text, "{material}", material);
-		lang::inject(text, "{n}", grouped_number(quantity));
-		return text;
+		return rich_text::escape(material_name(material_type));
 	}
 
 	std::string footer_price(int sell_price, int quantity)

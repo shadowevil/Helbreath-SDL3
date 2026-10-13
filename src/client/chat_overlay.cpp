@@ -872,6 +872,7 @@ namespace hb::client
 	{
 		m_input_open = true;
 		m_command_mode = false;
+		m_history_cursor = -1;
 		m_field.clear();
 		m_field.set_active(true);
 		// every line starts on say; an invoker is what leaves it (chat_channel_invokers)
@@ -937,6 +938,7 @@ namespace hb::client
 		{
 			m_on_send(channel, payload);
 		}
+		remember_sent(sent_line{channel, false, payload});
 		m_cooldown_seconds = chat_send_cooldown_seconds;
 		close_input(); // the line renders when the server's broadcast arrives - never echoed locally
 	}
@@ -985,7 +987,55 @@ namespace hb::client
 		{
 			m_on_command(entry->id, args);
 		}
+		remember_sent(sent_line{m_channel, true, typed});
 		close_input();
+	}
+
+	void chat_overlay::remember_sent(sent_line line)
+	{
+		if (m_history.empty() || m_history.back() != line)
+		{
+			m_history.push_back(std::move(line));
+		}
+		if (m_history.size() > chat_input_history_limit)
+		{
+			m_history.pop_front();
+		}
+	}
+
+	bool chat_overlay::command_dropdown_open() const
+	{
+		return m_command_mode && !m_command_rows.empty() && !m_command_resolved;
+	}
+
+	void chat_overlay::apply_line(const sent_line& line)
+	{
+		close_picker("history");
+		set_channel(line.channel, "history");
+		m_command_mode = line.command;
+		m_field.set_value(line.text); // the caret lands at the end
+	}
+
+	void chat_overlay::recall_history(int step)
+	{
+		const int newest = static_cast<int>(m_history.size());
+		if (m_history_cursor < 0)
+		{
+			if (step > 0 || newest == 0)
+			{
+				return; // Down with nothing recalled has nowhere to go
+			}
+			m_history_draft = sent_line{m_channel, m_command_mode, m_field.get_value()};
+			m_history_cursor = newest;
+		}
+		m_history_cursor = std::clamp(m_history_cursor + step, 0, newest);
+		if (m_history_cursor == newest)
+		{
+			apply_line(m_history_draft); // past the newest: the line being typed comes back
+			m_history_cursor = -1;
+			return;
+		}
+		apply_line(m_history[static_cast<std::size_t>(m_history_cursor)]);
 	}
 
 	void chat_overlay::receive_command_result(std::uint16_t code, const std::vector<std::string>& args)
@@ -1376,6 +1426,18 @@ namespace hb::client
 		{
 			return true;
 		}
+		// HB-0495: Up/Down recall sent lines unless the dropdown is listing matches; once cycling has begun the
+		// arrows stay with it (a recalled command re-opens its hint) until a character is typed
+		const bool arrow = incoming.key == key_code::up || incoming.key == key_code::down;
+		if (arrow && (m_history_cursor >= 0 || !command_dropdown_open()))
+		{
+			recall_history(incoming.key == key_code::up ? -1 : 1);
+			return true;
+		}
+		if (incoming.key == key_code::backspace || incoming.key == key_code::del)
+		{
+			m_history_cursor = -1; // editing the recalled line makes it the draft
+		}
 		// HB-0479: the command panel's selection keys, while it lists matches
 		if (m_command_mode && handle_command_key(incoming.key))
 		{
@@ -1460,6 +1522,7 @@ namespace hb::client
 
 	bool chat_overlay::handle_input_text(const event& incoming)
 	{
+		m_history_cursor = -1; // typing a character ends a history cycle (HB-0495)
 		// an invoker at position zero is consumed on the keystroke; a leading backslash escapes it
 		if (incoming.text.size() == 1 && handle_invoker_text(incoming.text.front()))
 		{
