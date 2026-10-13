@@ -1,0 +1,18 @@
+{
+  "id": "HB-0493",
+  "summary": "Smooth rounded corners: item tooltip layout B, tooltip border, progress bars",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T14:25:08Z",
+  "updated": "2026-10-13T14:26:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Rebuild the item tooltip to layout B (user-approved mockup: https://claude.ai/artifact/GCMnxHE2ADwTCxjjNqCrQJ) and fix the border corners.\n\n## Layout (top to bottom)\n1. Header band: name (bold, white), sub line \"<Sub-type> . <Slot>\" in the accent colour. Currency is ONE line instead: name left, amount right-aligned (grows leftward), nothing else.\n2. Stats grid: label left (muted), value right (bright, tabular): Damage, Defense, Durability, Mastery.\n3. Mastery notes under the grid where the character changes a value (e.g. \"Axe mastery 40%: +11% damage\"), green.\n4. Requirements, after a thin rule: \"Level: N\" first, then \"Stat: value\" lines, then the faction line last. Only an UNMET line is red (label and value). Level and stat requirements do not exist in the data yet; render them when present.\n5. Effects, after a thin rule: one line each, WoW style, prefixed by when it applies: \"Use:\", \"Equip:\", \"Chance on hit:\", green; a penalty is red. No section headers.\n6. Set block: \"Set . <Name> n/total\", every piece listed (worn ticked, others grey), then \"(2) Set: ...\" step lines, grey until reached, green once active.\n7. Footer: material (+ \" . xN\" for stacks) left, price right.\n8. Description LAST, optional (omitted when empty), italic, faint/darker than other text.\n\n## Values\n- Dynamic values (numbers filled from item/character data) are bold: gold in the grid, brighter green inside green effect lines.\n- Effect and description text with placeholders (\"Restores {value_min} - {value_max} health\") is filled from the effect rows; the text never hardcodes a number.\n\n## Border\nThe 1px border's corners look jagged/broken (user). Cause: `stroke_rounded_rect` / `fill_rounded_rect` (content_box.cpp:611) step radius-4 corners per logical pixel, then the UI scales to 150%, so the steps are magnified and the fill and stroke insets can disagree. Fix so corners are smooth at every UI scale (anti-aliased coverage in output space, or a baked high-density frame per the art rules; no plain linear scaling). Check every user of these helpers, not only the tooltip.\n\n## Also\n- The held item's sprite covers the first letter of the name: place the tooltip clear of the cursor sprite.\n- Hovering a bag item should show the tooltip, not only holding it.\n\n## Progress bars (user, 2026-10-13)\nThe kit progress bars (mastery rows, the thick detail bar) render with stepped, low-quality rounded ends compared with the Skills dialog mockup. Keep them rounded (fully rounded caps, as agreed for the dialog) and draw the rounding with the same smooth corner method as the border fix, at output resolution, for both the track and the fill (the fill end must stay rounded at any percent, including very small ones).\n\n## Draw space (user, 2026-10-13)\n\"The UI should be drawn at screen space, so 1920x1080 should be smooth and crisp.\" Rounded shapes (tooltip box, border, progress bar track and fill) are rasterised at the real output resolution, never drawn at logical 640-wide size and scaled up. Verify at 1920x1080 (and the 1440p UI150% target) with zoomed screenshots of a tooltip corner and a bar end.\n"
+}

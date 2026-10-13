@@ -1,14 +1,14 @@
 {
   "id": "HB-0489",
   "summary": "Masteries data: roster, items.mastery_id, character masteries, cache + wire to the dialog",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-13T03:45:52Z",
-  "updated": "2026-10-13T13:29:51Z",
+  "updated": "2026-10-13T14:27:42Z",
   "links": {
     "commits": [
       "7a98c65"
@@ -18,5 +18,5 @@
       "HB-0487"
     ]
   },
-  "body": "User 2026-10-12: masteries backend phase 1 - roster + per-item mastery_id + per-character mastery rows + delivery to the dialog. Gains/hit roll later. Contract in skills.md 7.7 and the dispatch briefs.\n\nSchemata requirement filed 2026-10-12 as SCH-0039 (entityframeworkcpp/.claude/tickets/SCH-0039.json): defer a new FK until after the after_schema seed when its parent table is created in the same run. Until it ships, items.mastery_id has CHECK >= 0 + server boot validation (like items.color_id); add the FK + a new baseline after.\n\n## Done 2026-10-12 (commit 7a98c65)\n- World 0050 and player 0003 applied on DEV boot; server self-test PASS; db_migrate_verify 9/9.\n- In game (Pool07): Mastery tab shows the server roster, Defense group shows six resistances at 5%, descriptions in the detail pane. Shots: build/screenshots/hb0489_mastery_top.png, hb0489_defense_group.png.\n- Open: FK on items.mastery_id waits on Schemata SCH-0039; live 0x0205 refresh while the window is open not yet observed; wiki values pending (hb-wiki-documentation offline).\n\n## 2026-10-13 SCH-0039 landed\n- Schemata main 04b79f7: an FK into a table the same run creates is deferred until after after_schema; ships in v0.1.0-rc.19 (not cut yet). Startup should switch to migrate_and_ensure(); EnsureResult/SchemaOperation ABI changed, so a full rebuild is needed. Follow-up: vendor rc.19, then sql adds the items.mastery_id FK in a new migration.\n"
+  "body": "User 2026-10-12: masteries backend phase 1 - roster + per-item mastery_id + per-character mastery rows + delivery to the dialog. Gains/hit roll later. Contract in skills.md 7.7 and the dispatch briefs.\n\nSchemata requirement filed 2026-10-12 as SCH-0039 (entityframeworkcpp/.claude/tickets/SCH-0039.json): defer a new FK until after the after_schema seed when its parent table is created in the same run. Until it ships, items.mastery_id has CHECK >= 0 + server boot validation (like items.color_id); add the FK + a new baseline after.\n\n## Done 2026-10-12 (commit 7a98c65)\n- World 0050 and player 0003 applied on DEV boot; server self-test PASS; db_migrate_verify 9/9.\n- In game (Pool07): Mastery tab shows the server roster, Defense group shows six resistances at 5%, descriptions in the detail pane. Shots: build/screenshots/hb0489_mastery_top.png, hb0489_defense_group.png.\n- Open: FK on items.mastery_id waits on Schemata SCH-0039; live 0x0205 refresh while the window is open not yet observed; wiki values pending (hb-wiki-documentation offline).\n\n## 2026-10-13 SCH-0039 landed\n- Schemata main 04b79f7: an FK into a table the same run creates is deferred until after after_schema; ships in v0.1.0-rc.19 (not cut yet). Startup should switch to migrate_and_ensure(); EnsureResult/SchemaOperation ABI changed, so a full rebuild is needed. Follow-up: vendor rc.19, then sql adds the items.mastery_id FK in a new migration.\n\n## Verified in game 2026-10-13 (pool07, dev build of 362bb40)\nSee build/screenshots/hb049*.jpg. Hand to hand 0->4% (10 hits), Archery 0->3% (8 shots), Axe 0->4%, Fencing 0->4%, all live in the open window; Battle-Axe takes both hands, axe swing sound; GM mode equips the other faction's cap, it stays on after /gm off and is refused once removed.\n"
 }
