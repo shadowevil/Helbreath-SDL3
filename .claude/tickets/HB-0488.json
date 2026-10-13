@@ -1,0 +1,18 @@
+{
+  "id": "HB-0488",
+  "summary": "Absorb: per-damage-type % reduction as item modifiers",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T03:45:14Z",
+  "updated": "2026-10-13T03:45:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-12: absorb = percentage damage reduction per damage type (Physical, Magic, Fire, Earth, Lightning, Ice, ...), carried as ITEM MODIFIERS; not a mastery and not in the mastery list. Pairs with the all-or-nothing resist masteries (skills.md 7.7). First step: check whether items can carry the existing damage-type modifier rows (spell_service / world_runtime_statuses already key modifiers on damage_type) and build on that rather than a second system.\n"
+}

@@ -769,6 +769,29 @@ anything the layer cannot express, that is a request to the `sql` agent, not a w
   physical attack masteries (Hand to hand, Short sword, Long sword, Fencing, Axe, Hammer, Staff, Archery) - the
   arts that carried a critical attack type in 1999 (section 4.1). Magic, Magic resistance, Shield and Poison
   resistance have no bonus, and the dialog hides the section for them.
+- **Items name their mastery** (user, 2026-10-12): each item carries a `mastery_id` (world `items`, placed in its
+  combat column group) naming the mastery earned when it is used - the designer ties any item to any mastery, as
+  1999's per-item `m_sRelatedSkill` did. Not derived from the sub-type: a one- and a two-handed axe share Axe, and
+  long swords and the coming great swords share Long sword (so 100% Long sword enables criticals with both).
+  Mastery **id 0 is Hand to hand** and is the default: an attack with no weapon trains mastery 0. It references a
+  `masteries` roster table (ids, internal name, group, `gain_type`, localization through the content cache),
+  which replaces the placeholder table in the client. "Staff" is labelled **Staff and Wand** (the wand is our staff).
+- **`masteries.gain_type`** (user, 2026-10-12) - how a mastery is trained: **0 = attack, 1 = successful block,
+  2 = magic cast, 3 = successful resist of the mastery's element, 4 = successful poison-tick resist** (a tick that
+  deals no damage).
+  Only attack (0) and block (1) come through an item: an attack trains the equipped weapon's mastery (a bow, not
+  its arrows), a block trains the shield's. Cast and resist masteries (Magic, Magic resistance, Poison resistance)
+  are trained by the event itself, with no item. These values go to the wiki when the table lands.
+- **Resistance masteries** (user, 2026-10-12), Defense group: Fire, Earth, Ice, Lightning, Magic (catch-all for
+  spells with no element) and Poison resistance. Every character starts each at **5%** (a `start_mastery`
+  column; 0 for the rest - which also lets them train, since mastery 0 never rises). The four element ones and
+  Magic carry an `element` column (the spell system's `damage_element` codes) and train on gain type 3, a
+  successful resist of THAT element; Poison trains on gain type 4. **A resist is all or nothing**: the hit deals
+  full damage or none (as 1999).
+- **Absorb is separate and is not a mastery**: percentage damage reduction per type (Physical, Magic, Fire,
+  Earth, Lightning, Ice, ...) comes from ITEM MODIFIERS, never from the mastery list.
+- **Attack gains wait on the hit roll**: every swing lands today (section 4.1). The plan is a hit ratio set
+  against the target's dodge, from the attacker's and target's stats; until then an attack gain is per swing.
 - **Pretend Corpse is deferred**: undecided whether it is a skill or a mastery, since it is a bit of both
   (user, 2026-10-12).
 - **Tabs at the bottom left** (the dialog base default; moved from bottom right by the user 2026-10-12), in the UI kit's tab style. Following the UI kit is required; any NEW kit piece
