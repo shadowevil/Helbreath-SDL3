@@ -1,0 +1,18 @@
+{
+  "id": "HB-0509",
+  "summary": "Ctrl+Backspace deletes the last word in chat input",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T18:21:43Z",
+  "updated": "2026-10-13T18:35:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: Ctrl+Backspace deletes the previous word in the chat input, like native OS text fields; holding it repeats.\n"
+}

@@ -376,11 +376,16 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction); // never listed: forged
 			return;
 		}
+		if (!item_may_obtain(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_unique_held); // HB-0502
+			return;
+		}
 		// Clamped, never refused for asking too much: at most one full stack per purchase, one at a time for anything
-		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376).
+		// that does not stack, and no more than the bag takes (one stack per item id, HB-0376). A unique item: one.
 		const std::int64_t asked = static_cast<std::int64_t>(request.quantity);
-		const int wanted = static_cast<int>(
-			std::clamp<std::int64_t>(asked, 1, game::shop_purchase_max(def->max_stack)));
+		const std::int64_t purchase_max = def->is_unique && !session.gm_mode ? 1 : game::shop_purchase_max(def->max_stack);
+		const int wanted = static_cast<int>(std::clamp<std::int64_t>(asked, 1, purchase_max));
 		const int quantity = bag_intake_of(session, *def, wanted).accepted;
 		if (quantity <= 0)
 		{
@@ -458,6 +463,7 @@ namespace hb::server
 		const int item_id = static_cast<int>(found->item_id);
 		const int stack = std::max(1, static_cast<int>(found->quantity));
 		const int durability = static_cast<int>(found->current_durability);
+		const bool sold_bound = found->is_soulbound != 0; // HB-0502: the buy-back copy keeps it
 		int quantity = static_cast<int>(request.quantity);
 		if (quantity <= 0 || quantity > stack)
 		{
@@ -490,13 +496,15 @@ namespace hb::server
 			row.sale_value = static_cast<int>(credit);
 			row.current_durability = durability;
 			row.sold_at = unix_time::to_db(now);
+			row.is_soulbound = sold_bound;
 			unit.ops.push_back(buyback_row_insert(row.id, {{"account_id", session.account_id},
 			                                               {"character_id", session.character_id},
 			                                               {"item_id", static_cast<std::int64_t>(item_id)},
 			                                               {"quantity", static_cast<std::int64_t>(quantity)},
 			                                               {"sale_value", credit},
 			                                               {"current_durability", static_cast<std::int64_t>(durability)},
-			                                               {"sold_at", row.sold_at}}));
+			                                               {"sold_at", row.sold_at},
+			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}}}));
 			session.buyback_pool.push_back(row);
 		}
 		grant_gold(session, credit, gold_source::sale, unit);
@@ -551,6 +559,11 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
 			return; // another faction's piece (HB-0463); the row stays in the pool
 		}
+		if (!item_may_obtain(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_unique_held);
+			return; // a unique item already held (HB-0502); the row stays in the pool
+		}
 		// A buy-back is a purchase (user, 2026-10-06): it takes what the one bag stack has room for (HB-0376) and
 		// the rest stays in the pool row.
 		const int taken = bag_intake_of(session, *def, quantity).accepted;
@@ -578,7 +591,8 @@ namespace hb::server
 			return; // cannot happen after the check above; charged first, so a miss grants nothing
 		}
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
-		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back);
+		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
+		                               pooled->is_soulbound);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;

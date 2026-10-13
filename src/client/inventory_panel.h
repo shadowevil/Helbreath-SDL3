@@ -52,6 +52,11 @@ namespace hb::client
 		int sell_price = 0;
 		// the mastery wielding it trains (masteries.id; HB-0493), shown as the tooltip's Mastery row; -1 = none
 		int mastery_id = -1;
+		// HB-0502: how many may be worn (0 = no limit), at most one held, and game::item_bind
+		int unique_equipped_limit = 0;
+		bool is_unique = false;
+		int bind_type = 0;
+		bool is_soulbound = false; // this instance was bound by its first equip (a soulbound_on_equip item)
 		std::string name;        // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
 	};
@@ -114,6 +119,7 @@ namespace hb::client
 			int item_id = 0;
 			int current_durability = 0;
 			int quantity = 0;
+			bool is_soulbound = false; // an on-equip item's first equip rewrites its binding line
 			const font* stat_face = nullptr; // the face (and so the UI scale) it was measured with
 			int wearer_sex = 0;
 			int wearer_faction = 0;

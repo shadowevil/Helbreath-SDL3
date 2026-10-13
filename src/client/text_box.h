@@ -205,12 +205,19 @@ namespace hb::client
 		void insert_text(std::string_view text);
 		void erase_backward();
 		void erase_forward();
+		// Ctrl+Backspace / Ctrl+Delete (HB-0509): the OS word rule - skip the spaces next to the caret, then the
+		// word up to the next space; a selection is erased instead
+		void erase_word_backward();
+		void erase_word_forward();
+		// the OS word stops (HB-0509): the start of the word before `from` / the end of the word after it
+		[[nodiscard]] std::size_t word_stop_back(std::size_t from) const;
+		[[nodiscard]] std::size_t word_stop_forward(std::size_t from) const;
 		void erase_live_backward(); // one visible character; the markers around it stay
 		void erase_live_forward();
 
 		// Key handling.
 		void on_key_down(const event& incoming);
-		void on_ctrl_key(key_code key);
+		void on_ctrl_key(key_code key, bool shift);
 		void on_caret_left(bool extend_selection);
 		void select_all();
 		void copy_selection() const;

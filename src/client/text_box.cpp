@@ -412,7 +412,7 @@ namespace hb::client
 	{
 		if (incoming.ctrl)
 		{
-			on_ctrl_key(incoming.key);
+			on_ctrl_key(incoming.key, incoming.shift);
 			return;
 		}
 		switch (incoming.key)
@@ -440,10 +440,16 @@ namespace hb::client
 		}
 	}
 
-	void text_box::on_ctrl_key(key_code key)
+	void text_box::on_ctrl_key(key_code key, bool shift)
 	{
 		switch (key)
 		{
+		case key_code::left:
+			move_caret(word_stop_back(m_caret), shift); // Shift extends the selection by word
+			break;
+		case key_code::right:
+			move_caret(word_stop_forward(m_caret), shift);
+			break;
 		case key_code::a:
 			select_all();
 			break;
@@ -455,6 +461,12 @@ namespace hb::client
 			break;
 		case key_code::v:
 			insert_text(clipboard::get_text());
+			break;
+		case key_code::backspace:
+			erase_word_backward();
+			break;
+		case key_code::del:
+			erase_word_forward();
 			break;
 		default:
 			break;
@@ -539,6 +551,54 @@ namespace hb::client
 		{
 			m_value.erase(m_caret, step_forward(m_caret) - m_caret);
 		}
+		ensure_caret_visible();
+		reset_blink();
+	}
+
+	void text_box::erase_word_backward()
+	{
+		if (!has_selection())
+		{
+			m_anchor = word_stop_back(m_caret);
+		}
+		erase_selection();
+		ensure_caret_visible();
+		reset_blink();
+	}
+
+	std::size_t text_box::word_stop_back(std::size_t from) const
+	{
+		while (from > 0 && m_value[from - 1] == ' ')
+		{
+			--from;
+		}
+		while (from > 0 && m_value[from - 1] != ' ')
+		{
+			--from;
+		}
+		return from;
+	}
+
+	std::size_t text_box::word_stop_forward(std::size_t from) const
+	{
+		while (from < m_value.size() && m_value[from] == ' ')
+		{
+			++from;
+		}
+		while (from < m_value.size() && m_value[from] != ' ')
+		{
+			++from;
+		}
+		return from;
+	}
+
+	void text_box::erase_word_forward()
+	{
+		if (!has_selection())
+		{
+			m_anchor = word_stop_forward(m_caret);
+		}
+		erase_selection();
 		ensure_caret_visible();
 		reset_blink();
 	}

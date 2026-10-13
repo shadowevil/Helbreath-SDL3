@@ -403,8 +403,9 @@ namespace hb::client
 			}
 			m_left_held = true; // arm the held-action follow (update_held_left_action re-selects the mode by cursor)
 			// What you click is what you see: the pick first, and self-pickup only where our sprite is on top.
-			const cursor_pick hit = pick_at(incoming.x, incoming.y);
-			const self_pick self = self_pick_at(incoming.x, incoming.y, hit);
+			cursor_pick hit = pick_at(incoming.x, incoming.y);
+			self_pick self = self_pick_at(incoming.x, incoming.y, hit);
+			reveal_under_self(incoming.x, incoming.y, hit, self);
 			// An attackable entity is targeted (Alt critical, Shift dash, else basic); otherwise talk, pickup or walk.
 			if (!self.hides_pick)
 			{
@@ -484,8 +485,9 @@ namespace hb::client
 				return;
 			}
 			// Same ordering as the left click (self_pick_at).
-			const cursor_pick right_hit = pick_at(incoming.x, incoming.y);
-			const self_pick right_self = self_pick_at(incoming.x, incoming.y, right_hit);
+			cursor_pick right_hit = pick_at(incoming.x, incoming.y);
+			self_pick right_self = self_pick_at(incoming.x, incoming.y, right_hit);
+			reveal_under_self(incoming.x, incoming.y, right_hit, right_self);
 			const remote_entity* right_target =
 				(!right_self.hides_pick && right_hit.attackable) ? remote_of(right_hit.id) : nullptr;
 			if (right_target != nullptr && right_target->sim != nullptr)

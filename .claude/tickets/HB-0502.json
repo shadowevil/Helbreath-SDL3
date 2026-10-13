@@ -1,0 +1,18 @@
+{
+  "id": "HB-0502",
+  "summary": "Item rules: unique equipped, unique, soulbound, account bound",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T17:46:43Z",
+  "updated": "2026-10-13T18:17:16Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13. Four plainly named item rules:\n- unique_equipped: only N of this item may be worn at once (items.unique_equipped_limit, 0 = no limit).\n- unique: at most one in the character's possession (bag + worn), period (items.is_unique).\n- soulbound: cannot be dropped, traded or moved to another character (items.bind_type 1).\n- account_bound: cannot be dropped, but may move between the account's characters via shared warehouse / mail (items.bind_type 2).\nEnforce what exists today (drop, pick-up, equip); trade, warehouse and mail are documentation until those features land. Tooltip lines, Item Forge fields, wiki magic values.\n\nDecision (user, 2026-10-13): bound items (soulbound and account bound) CAN be sold to shops - it is the way to get rid of them. Current behaviour already allows it.\n"
+}

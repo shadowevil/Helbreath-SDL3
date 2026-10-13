@@ -1388,6 +1388,10 @@ namespace hb::shared::net
 		std::uint8_t faction_restriction = 0;
 		// APPENDED (HB-0493): items.mastery_id, signed; mastery_not_applicable (-1) = no weapon or shield
 		std::int8_t mastery_id = 0;
+		// APPENDED (HB-0502): how many may be worn (0 = no limit), at most one held, and game::item_bind
+		std::uint8_t unique_equipped_limit = 0;
+		std::uint8_t is_unique = 0;
+		std::uint8_t bind_type = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -2273,6 +2277,9 @@ namespace hb::shared::net
 		hands_not_free = 26, // a requires_wand spell needs free hands or a wand in the weapon hand (HB-0388); a shield
 		                     // or a two-handed weapon blocks. Acts like status_forbids on the arm state
 		item_wrong_faction = 27, // equip, shop buy or pickup refused: the item serves another faction (HB-0463)
+		item_bound = 28,         // drop refused: the item is soulbound or account-bound (HB-0502)
+		item_equip_limit = 29,   // equip refused: unique_equipped_limit of this item already worn (HB-0502)
+		item_unique_held = 30,   // pickup, shop buy or grant refused: a unique item already held (HB-0502)
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2303,6 +2310,8 @@ namespace hb::shared::net
 		// until repaired; 0/0 = indestructible
 		std::uint16_t current_durability = 0;
 		std::uint16_t max_durability = 0;
+		// APPENDED (HB-0502): 1 once a soulbound_on_equip item was first worn (player_items.is_soulbound)
+		std::uint8_t is_soulbound = 0;
 	};
 
 	// Server -> client: the full snapshot of a character's owned items, sent at entry and on every change; the

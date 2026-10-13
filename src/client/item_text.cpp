@@ -2,6 +2,7 @@
 
 #include "content_cache.h"
 #include "lang.h"
+#include "mastery_display.h" // loc_namespace: a mastery name resolves through it
 #include "rich_text.h" // escape: server text inside a markup line
 
 #include "shared/game/caster_gear.h" // is_on_cast_effect: which effects are a mana save
@@ -383,6 +384,55 @@ namespace hb::client::item_text
 	std::string currency_amount(int quantity)
 	{
 		return filled("item.tooltip.value.number", "{n}", grouped_number(quantity));
+	}
+
+	std::string mastery_name(const content_cache& content, int mastery_id)
+	{
+		for (const hb::shared::net::mastery_cache_row& mastery : content.masteries())
+		{
+			if (static_cast<int>(mastery.id) == mastery_id)
+			{
+				return content.localization().resolve(mastery_display::loc_namespace, mastery.internal_name,
+				                                      hb::shared::game::localization::field_name,
+				                                      mastery.internal_name);
+			}
+		}
+		return {};
+	}
+
+	std::string bind_line(int bind_type, bool is_soulbound)
+	{
+		switch (static_cast<hb::shared::game::item_bind>(bind_type))
+		{
+		case hb::shared::game::item_bind::soulbound_on_pickup:
+			return lang::localized("item.tooltip.bind.soulbound");
+		case hb::shared::game::item_bind::soulbound_on_equip:
+			return lang::localized(is_soulbound ? "item.tooltip.bind.soulbound" : "item.tooltip.bind.soulbound_on_equip");
+		case hb::shared::game::item_bind::account_bound:
+			return lang::localized("item.tooltip.bind.account_bound");
+		case hb::shared::game::item_bind::none:
+		default:
+			return {};
+		}
+	}
+
+	std::string unique_line(bool is_unique, int unique_equipped_limit)
+	{
+		if (is_unique)
+		{
+			return lang::localized("item.tooltip.unique");
+		}
+		if (unique_equipped_limit <= 0)
+		{
+			return {};
+		}
+		if (unique_equipped_limit == 1)
+		{
+			return lang::localized("item.tooltip.unique_equipped");
+		}
+		std::string text = lang::localized("item.tooltip.unique_equipped_count");
+		lang::inject(text, "{n}", std::to_string(unique_equipped_limit));
+		return text;
 	}
 
 	std::string currency_label(std::string_view name, int quantity)

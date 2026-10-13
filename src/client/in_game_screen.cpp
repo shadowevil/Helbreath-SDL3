@@ -717,6 +717,16 @@ namespace hb::client
 		case hb::shared::net::notice_code::hands_not_free:
 			id = "world.notice.hands_not_free";
 			break;
+		// HB-0502 binding and uniqueness refusals (notice_code 28 / 29 / 30)
+		case hb::shared::net::notice_code::item_bound:
+			id = "world.notice.item_bound";
+			break;
+		case hb::shared::net::notice_code::item_equip_limit:
+			id = "world.notice.item_equip_limit";
+			break;
+		case hb::shared::net::notice_code::item_unique_held:
+			id = "world.notice.item_unique_held";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show

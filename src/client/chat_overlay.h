@@ -167,11 +167,27 @@ namespace hb::client
 		{
 			char character = '\0';
 			hb::shared::net::chat_channel channel = hb::shared::net::chat_channel::say;
+			// HB-0508: the channel stays selected for later lines until another is invoked or the empty-line
+			// clear drops it; sticky unless a row opts out (a future whisper keeps its target the same way)
+			bool sticky = true;
 		};
 
 		static constexpr std::array<channel_invoker, 1> chat_channel_invokers{{
 			{'!', hb::shared::net::chat_channel::faction},
 		}};
+
+		// whether the invoked channel survives into the next line (HB-0508); the default channel has no row
+		[[nodiscard]] static constexpr bool channel_is_sticky(hb::shared::net::chat_channel channel)
+		{
+			for (const channel_invoker& row : chat_channel_invokers)
+			{
+				if (row.channel == channel)
+				{
+					return row.sticky;
+				}
+			}
+			return false;
+		}
 
 		// the row a character invokes, or nullptr; a linear scan, once per keystroke
 		[[nodiscard]] static constexpr const channel_invoker* find_channel_invoker(char character)

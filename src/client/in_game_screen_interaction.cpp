@@ -232,24 +232,52 @@ namespace hb::client
 			}
 		}
 
-		cursor_pick pick;
 		if (best == nullptr)
 		{
-			return pick;
+			return cursor_pick{};
 		}
-		pick.id = best_id;
-		pick.is_player = !best->is_creature;
-		pick.dead = best->dead;
+		return pick_of(best_id, *best);
+	}
+
+	cursor_pick in_game_screen::pick_of(std::uint32_t id, const remote_entity& remote)
+	{
+		cursor_pick pick;
+		pick.id = id;
+		pick.is_player = !remote.is_creature;
+		pick.dead = remote.dead;
 		pick.identifiable = true;
-		pick.attackable = attackable_target(*best);
-		pick.interactable = npc_interactable(*best);
+		pick.attackable = attackable_target(remote);
+		pick.interactable = npc_interactable(remote);
 		return pick;
+	}
+
+	void in_game_screen::reveal_under_self(int logical_x, int logical_y, cursor_pick& hit, self_pick& self)
+	{
+		if (!self.on_sprite || !self.hides_pick)
+		{
+			return; // only our own body hiding the point is resolved here; every other overlap stays as picked
+		}
+		const game::tile_coord tile = tile_at_screen(logical_x, logical_y);
+		if (tile.x == m_player.tile_x() && tile.y == m_player.tile_y())
+		{
+			return; // our own tile: the click stays ours (pickup)
+		}
+		for (const auto& [id, remote] : m_remote_entities)
+		{
+			if (remote.sim != nullptr && remote.sim->tile_x() == tile.x && remote.sim->tile_y() == tile.y)
+			{
+				hit = pick_of(id, remote);
+				self.hides_pick = false;
+				return;
+			}
+		}
 	}
 
 	void in_game_screen::update_cursor_pick()
 	{
 		m_cursor_pick = pick_at(m_context.mouse_x, m_context.mouse_y);
 		m_cursor_self = self_pick_at(m_context.mouse_x, m_context.mouse_y, m_cursor_pick);
+		reveal_under_self(m_context.mouse_x, m_context.mouse_y, m_cursor_pick, m_cursor_self);
 		m_hovered_creature_id = m_cursor_pick.id;
 		// our own drawn body and an open window both sit in front of any object
 		const bool object_covered =

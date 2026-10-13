@@ -272,6 +272,7 @@ namespace hb::server
 			durability = std::clamp(durability, 0, def->max_durability);
 			item.current_durability = static_cast<std::uint16_t>(durability);
 			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
+			item.is_soulbound = item_row.is_soulbound ? 1 : 0; // HB-0502
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{

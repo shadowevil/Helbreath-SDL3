@@ -469,10 +469,11 @@ namespace hb::client
 			probe["object_window"] = m_object_window_id;
 			probe["pending_object_use"] = m_pending_object_use_id;
 			// The pick a real click resolves, with both verdicts reported separately.
-			const cursor_pick hit = pick_at(logical_x, logical_y);
+			cursor_pick hit = pick_at(logical_x, logical_y);
 			// Our own sprite whether or not anything else is under the point: self_hides_pick means a click
 			// here picks up instead of reaching the pick.
-			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			self_pick self = self_pick_at(logical_x, logical_y, hit);
+			reveal_under_self(logical_x, logical_y, hit, self);
 			probe["on_self_sprite"] = self.on_sprite;
 			probe["self_hides_pick"] = self.hides_pick;
 			// the generous click-on-self test a left click makes after the pick (pointer_on_self: the sprite box,
@@ -950,12 +951,14 @@ namespace hb::client
 				}
 				else
 				{
-					const cursor_pick hit = pick_at(point.logical_x, point.logical_y);
+					cursor_pick hit = pick_at(point.logical_x, point.logical_y);
+					self_pick self = self_pick_at(point.logical_x, point.logical_y, hit);
+					reveal_under_self(point.logical_x, point.logical_y, hit, self);
 					if (hit.id != object_id)
 					{
 						blocked = hit.id == 0 ? std::string("missed") : std::format("entity:{}", hit.id);
 					}
-					else if (self_pick_at(point.logical_x, point.logical_y, hit).hides_pick)
+					else if (self.hides_pick)
 					{
 						blocked = "self";
 					}
@@ -1212,8 +1215,9 @@ namespace hb::client
 			reply["round_trip"] = resolved.x == tile_x && resolved.y == tile_y;
 			const agent_front front = agent_front_at(logical_x, logical_y);
 			reply["front"] = {{"kind", front.kind}, {"owner", front.owner}};
-			const cursor_pick hit = pick_at(logical_x, logical_y);
-			const self_pick self = self_pick_at(logical_x, logical_y, hit);
+			cursor_pick hit = pick_at(logical_x, logical_y);
+			self_pick self = self_pick_at(logical_x, logical_y, hit);
+			reveal_under_self(logical_x, logical_y, hit, self);
 			reply["on_self"] = self.on_sprite || pointer_on_self(logical_x, logical_y);
 			if (hit.identifiable && !self.hides_pick)
 			{

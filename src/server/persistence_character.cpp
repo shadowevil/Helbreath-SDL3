@@ -63,6 +63,7 @@ namespace hb::server
 			parsed.pos_z = stored.integer("pos_z");
 			parsed.current_durability = stored.nullable_integer("current_durability");
 			parsed.usage_count = stored.integer("usage_count");
+			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			return parsed;
 		}
 
@@ -78,6 +79,7 @@ namespace hb::server
 				parsed.current_durability = static_cast<int>(*durability);
 			}
 			parsed.sold_at = stored.integer("sold_at");
+			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
 			return parsed;
 		}
 
@@ -126,7 +128,7 @@ namespace hb::server
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
 			                                 {"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
-			                                  "current_durability", "usage_count"},
+			                                  "current_durability", "usage_count", "is_soulbound"},
 			                                 by_character);
 			if (!items.has_value())
 			{
@@ -165,7 +167,7 @@ namespace hb::server
 
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
-				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at"},
+				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound"},
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0507",
+  "summary": "Remove empty display id 297 from items.json",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T18:16:24Z",
+  "updated": "2026-10-13T18:17:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: empty display ids should not exist. items.hba data/items.json display 297 has model null and every frame null (no art at all); no items row uses it. Remove it.\n"
+}

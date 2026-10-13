@@ -208,6 +208,14 @@ namespace hb::server
 			send_inventory_snapshot(session);
 			return;
 		}
+		// Wear limit (HB-0502): past unique_equipped_limit of this item is refused, the bag re-sent.
+		if (const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
+		    def != nullptr && !item_may_wear_another(session, *def))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_equip_limit);
+			send_inventory_snapshot(session);
+			return;
+		}
 		// Broken gate (plans/completed/shop-dialog.md): unusable until repaired; the authority backstop.
 		if (found->max_durability > 0 && found->current_durability == 0)
 		{
@@ -271,6 +279,15 @@ namespace hb::server
 		unit.ops.push_back(item_row_update(request.guid, {{"location", static_cast<std::int64_t>(location_equipped)},
 		                                                  {"worn_slot", static_cast<std::int64_t>(target)},
 		                                                  {"last_updated", now}}));
+		// Soulbound on equip (HB-0502): the first wear binds this instance, in the same unit, GM mode included. The bind
+		// is permanent: nothing writes is_soulbound = 0 except the GM unbind command (HB-0505), which clears it here.
+		if (const item_definition* worn_def = m_items.definition_of(static_cast<int>(found->item_id));
+		    worn_def != nullptr && found->is_soulbound == 0 &&
+		    worn_def->bind_type == static_cast<int>(hb::shared::game::item_bind::soulbound_on_equip))
+		{
+			found->is_soulbound = 1;
+			unit.ops.push_back(item_row_update(request.guid, {{"is_soulbound", std::int64_t{1}}}));
+		}
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		broadcast_equipment_change(session); // observers re-skin the now-armed player
@@ -762,7 +779,7 @@ namespace hb::server
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                              write_unit& unit, item_origin origin)
+	                              write_unit& unit, item_origin origin, bool soulbound)
 	{
 		namespace game = hb::shared::game;
 		if (quantity <= 0)
@@ -791,6 +808,12 @@ namespace hb::server
 					held->quantity = static_cast<std::uint32_t>(static_cast<int>(held->quantity) + add);
 					unit.ops.push_back(item_row_update(
 						held->guid, {{"quantity", static_cast<std::int64_t>(held->quantity)}, {"last_updated", now}}));
+					// A bound share binds the stack it joins; an unbound share never unbinds a bound one.
+					if (soulbound && held->is_soulbound == 0)
+					{
+						held->is_soulbound = 1;
+						unit.ops.push_back(item_row_update(held->guid, {{"is_soulbound", std::int64_t{1}}}));
+					}
 				}
 				return add;
 			}
@@ -817,6 +840,7 @@ namespace hb::server
 				 {"pos_y", static_cast<std::int64_t>(slot.y)},
 				 {"pos_z", static_cast<std::int64_t>(slot.z)},
 				 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
+				 {"is_soulbound", std::int64_t{soulbound ? 1 : 0}},
 				 {"obtained_when", now},
 				 {"last_updated", now}}));
 			hb::shared::net::inventory_item bag_item;
@@ -827,6 +851,7 @@ namespace hb::server
 			bag_item.pos_x = static_cast<std::int16_t>(slot.x);
 			bag_item.pos_y = static_cast<std::int16_t>(slot.y);
 			bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
+			bag_item.is_soulbound = soulbound ? 1 : 0;
 			bag_item.current_durability =
 				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
 			bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
