@@ -129,6 +129,7 @@
     <ClCompile Include="set_shadow_trail.cpp" />
     <ClCompile Include="tuning_json.cpp" />
     <ClCompile Include="spell_book_dialog.cpp" />
+    <ClCompile Include="skills_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
     <ClCompile Include="version_stamp.cpp" />
@@ -294,6 +295,8 @@
     <ClInclude Include="set_shadow_trail.h" />
     <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
+    <ClInclude Include="skills_dialog.h" />
+    <ClInclude Include="skills_placeholder.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />
     <ClInclude Include="version_stamp.h" />

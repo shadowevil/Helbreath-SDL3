@@ -273,6 +273,8 @@ namespace hb::client
 		};
 
 		void ensure_pages();
+		// Lays the tab strip out under the panel, hung from its left corner.
+		void layout_tabs(int tabs_top, font& label_font, sprite& kit);
 		// Chrome geometry derived from the content-box slice sizes (so it tracks the baked chrome scale). Fills
 		// the full content rect + the bottom-tab anchor, and updates the title/tab hit bands.
 		void compute_layout(screen_context& ctx, rect& content_area, int& tabs_top);

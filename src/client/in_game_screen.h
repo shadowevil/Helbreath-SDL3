@@ -641,6 +641,8 @@ namespace hb::client
 		static constexpr int hud_character_cell = 0;  // the (row 0, col 0) action cell opens the Character window
 		// the (row 0, col 2) action cell opens the spell-book (effect preview)
 		static constexpr int hud_spellbook_cell = 2;
+		// the (row 1, col 0) action cell opens the Skills and Mastery window - where the 1999 Skill button sat
+		static constexpr int hud_skills_cell = 3;
 		static constexpr int hud_grid_rows = 2;
 		// The exp strip is the only groove in the background art; its fill is exactly as wide, so zero clearance.
 		static constexpr int hud_exp_x = 19;

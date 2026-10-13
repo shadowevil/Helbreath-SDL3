@@ -73,6 +73,9 @@
     <Filter Include="helbreath\dialogs\drag_drop">
       <UniqueIdentifier>{aff59488-0eb0-50bc-9ab4-b40c3fc99f62}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\skills">
+      <UniqueIdentifier>{ffa5bf64-5507-4b25-8400-b084f56df3c2}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\maps">
       <UniqueIdentifier>{33deb1ac-0777-5b2d-aff6-8def59a942de}</UniqueIdentifier>
     </Filter>
@@ -305,6 +308,9 @@
     </ClCompile>
     <ClCompile Include="tuning_json.cpp">
       <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="skills_dialog.cpp">
+      <Filter>helbreath\dialogs\skills</Filter>
     </ClCompile>
     <ClCompile Include="spell_book_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
@@ -753,6 +759,12 @@
     </ClInclude>
     <ClInclude Include="tuning_json.h">
       <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="skills_dialog.h">
+      <Filter>helbreath\dialogs\skills</Filter>
+    </ClInclude>
+    <ClInclude Include="skills_placeholder.h">
+      <Filter>helbreath\dialogs\skills</Filter>
     </ClInclude>
     <ClInclude Include="spell_book_dialog.h">
       <Filter>helbreath\dialogs</Filter>

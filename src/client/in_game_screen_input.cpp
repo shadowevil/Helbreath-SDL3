@@ -96,6 +96,10 @@ namespace hb::client
 					// the (0,2) action button opens the spell-book: the effect-preview list (.claude/design/effects.md)
 					m_dialogs.toggle(dialog_id::spell_book);
 				}
+				else if (cell == hud_skills_cell)
+				{
+					m_dialogs.toggle(dialog_id::skills);
+				}
 			}
 		}
 		return true;

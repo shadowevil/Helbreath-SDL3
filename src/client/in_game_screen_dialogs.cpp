@@ -51,6 +51,8 @@ namespace hb::client
 		// shop's capability flags and every action routes back over the wire.
 		m_dialogs.register_dialog(dialog_id::shop, [this]() { return make_shop_dialog(); });
 		m_dialogs.register_dialog(dialog_id::spell_book, [this]() { return make_spell_book_dialog(); });
+		// the Skills and Mastery window (HB-0487): placeholder rows until the server roster lands
+		m_dialogs.register_dialog(dialog_id::skills, []() { return std::make_unique<skills_dialog>(); });
 		// the Mailbox: opened by the server's object_dialog_open; Close and Escape ask the server to end it
 		m_dialogs.register_dialog(dialog_id::mailbox, [this]() { return make_mailbox_dialog(); });
 		// data/spells.json (effects.hba) -> casting, parsed once per session; a failure empties the catalogue and

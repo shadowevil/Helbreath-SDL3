@@ -29,6 +29,7 @@ namespace hb::client
 		shop_confirm,   // the shop's Yes/No confirm modal (sell / buy-back), spawned - never registry-opened
 		spell_book,     // dev preview: a scrollable list of the baked effects; click one to arm + cast it (.claude/design/effects.md)
 		mailbox,        // the Mailbox window a mailbox object opens (server-owned: object_dialog_open / _end)
+		skills,         // the Skills and Mastery window (HB-0487): Mastery and Skills tabs, opened from HUD action cell 3
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -74,6 +75,8 @@ namespace hb::client
 			return "spell_book";
 		case dialog_id::mailbox:
 			return "mailbox";
+		case dialog_id::skills:
+			return "skills";
 		default:
 			return "unknown";
 		}

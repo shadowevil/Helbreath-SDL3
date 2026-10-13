@@ -753,6 +753,38 @@ anything the layer cannot express, that is a request to the `sql` agent, not a w
 
 ---
 
+### 7.7 The dialog (user decisions, 2026-10-11 and 2026-10-12)
+
+- **One dialog, two tabs:** Mastery (arts such as short sword, long sword - the combat skills of section 3.1) and
+  Skills.
+- **Skills are ACTIONABLE physical abilities, like spells but physical** (user, 2026-10-12): a dash for warriors
+  and archers, fire arrow and poison arrow for archers, cleave for warriors, and so on. They are used, not
+  levelled by use - a new system beside spells, not the 1999 gathering/crafting skills. This supersedes the
+  passive-only scope of section 7.4 ("no client -> server message"): skills will need a use request.
+- **Professions** (the 1999 gathering and crafting skills: mining, fishing, farming, alchemy, manufacturing,
+  crafting, enchanting) are NOT in this dialog: they get their own new tab in the character dialog (user,
+  2026-10-12).
+- **Rank bonuses are data** (user, 2026-10-12): each mastery carries a list of {rank, bonus} entries so more
+  tiers can be added later as rows. For now the only bonus is at 100%: critical strikes, and only for the eight
+  physical attack masteries (Hand to hand, Short sword, Long sword, Fencing, Axe, Hammer, Staff, Archery) - the
+  arts that carried a critical attack type in 1999 (section 4.1). Magic, Magic resistance, Shield and Poison
+  resistance have no bonus, and the dialog hides the section for them.
+- **Pretend Corpse is deferred**: undecided whether it is a skill or a mastery, since it is a bit of both
+  (user, 2026-10-12).
+- **Tabs at the bottom left** (the dialog base default; moved from bottom right by the user 2026-10-12), in the UI kit's tab style. Following the UI kit is required; any NEW kit piece
+  is thought through before it is authored.
+- **List and detail:** a grouped list (Melee, Ranged, Magic, Defense) of rows with icon, name, bar and percent
+  on the left; the selected art's detail (large icon, rank, next-point progress, rank bonuses, how it is
+  raised) on the right. Built on the HB-0459 kit pieces: section header, shared selectable row, two-pane layout,
+  lock glyph.
+- **Bar:** the kit's mastery bar (`draw_progress_bar` + `mastery_bar_palette`, `src/client/ui_colors.h`):
+  rounded, Forest jade fill, pale next-point line on the thick size.
+- **Icons:** one per skill AND one per category. The user authors the art; the earlier item-derived
+  candidates were rejected. Slots: 32x32 in a row, 64x64 in the detail, 16x16 beside a category header.
+- Mockup: `working/.claude-working/pm/skill_mastery_dialog_layout.html` (scratch, not tracked).
+- Still open: rank-bonus tiers vs per-point bonus, the shared total cap and header counter, the final art list,
+  and whether masteries are raised only by use (section 11 recommends use only).
+
 ## 8. Phases
 
 **(P)** = coordinated pair, both sides land in one change set.
@@ -908,3 +940,4 @@ make.
 3. **`world_runtime.cpp:2671` - "Hit-ratio miss chance is a later refinement" - means every swing in
    our game currently lands.** Worth stating to the user in those words, because it is the most
    player-visible consequence of not having skills and it is not obvious from the comment.
+

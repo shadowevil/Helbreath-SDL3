@@ -255,16 +255,40 @@ namespace hb::client
 		}
 	}
 
-	void row_list::draw_headers(renderer& target, font& face, section_ink ink) const
+	void row_list::draw_headers(renderer& target, font& face, section_ink ink, int text_inset) const
 	{
 		for (const entry& row : m_entries)
 		{
 			const rect area = entry_rect(row);
 			if (row.header && rect_visible(area))
 			{
-				draw_section_header(target, face, row.text, area.x, area.y, area.width, m_header_metrics, ink);
+				draw_section_header(target, face, row.text, area.x + text_inset, area.y, area.width - text_inset,
+				                    m_header_metrics, ink);
 			}
 		}
+	}
+
+	int row_list::header_count() const
+	{
+		return static_cast<int>(m_entries.size()) - m_item_count;
+	}
+
+	rect row_list::header_rect(int header) const
+	{
+		int seen = 0;
+		for (const entry& row : m_entries)
+		{
+			if (!row.header)
+			{
+				continue;
+			}
+			if (seen == header)
+			{
+				return entry_rect(row);
+			}
+			++seen;
+		}
+		return rect{};
 	}
 
 	// ---------------------------------------------------------------- two_pane
