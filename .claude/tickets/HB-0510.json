@@ -1,0 +1,18 @@
+{
+  "id": "HB-0510",
+  "summary": "Item tooltip hitch: ~20% FPS drop when hovering item to item",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T18:30:29Z",
+  "updated": "2026-10-13T18:35:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: showing item tooltips one after another hitches - about a 20% FPS drop while hovering across items. Likely the tooltip build (rich text layout, AA rounded shape, text measure) on each new item, or a cache key that misses.\n"
+}

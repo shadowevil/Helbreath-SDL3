@@ -7,6 +7,8 @@
 - Fixed: a creature on the tile under the cursor can be hovered and clicked when the player's own body is drawn over it (HB-0504).
 - Added: the chat channel is sticky - an invoked channel (faction today) stays selected across lines until another is invoked or the two-press empty-Backspace clear; stickiness is a property of the channel's invoker row, so new channels inherit it, and command mode stays one-shot (HB-0508).
 - Added: Ctrl+Backspace and Ctrl+Delete delete the previous / next word in every text field, OS style, with key repeat (HB-0509).
+- Added: Ctrl+Left / Ctrl+Right move the caret by word in every text field, and Shift+Ctrl extends the selection by word, OS style with key repeat (HB-0509).
+- Fixed: hovering from item to item no longer hitches - flat kit rounded shapes draw as nine slices of one size-independent bitmap instead of baking and uploading three full-size rasters per new tooltip size; Debug sweep 16 bakes / 131.6 ms with 31-54 ms hitch frames -> zero bakes, no hitch frames, pixel-identical output (HB-0510).
 - Removed: the empty item display 297 (no model, no frames, used by no item) from items.json (HB-0507).
 - Changed: the tooltip's mastery name resolves through the shared `item_text::mastery_name` (HB-0503).
 

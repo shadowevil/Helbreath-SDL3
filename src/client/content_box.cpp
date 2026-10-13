@@ -14,6 +14,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -344,8 +345,8 @@ namespace hb::client
 			return mouth_x1 - mouth_x0 >= min_mouth && mouth_x0 >= edge_x0 && mouth_x1 <= edge_x1;
 		}
 
-		// Draws a shape's bitmap at `pixels`, baking it into the bounded cache on first use.
-		bool blit_shape(renderer& target, const rect& pixels, const shape_key& key, const color& top, const color& bottom)
+		// The cached bitmap for `key`, baked into the bounded cache on first use; nullptr if the texture failed.
+		const texture* shape_texture(renderer& target, const shape_key& key, const color& top, const color& bottom)
 		{
 			auto& cache = shape_cache();
 			const std::uint64_t now = target.frame_serial();
@@ -382,10 +383,70 @@ namespace hb::client
 				hit = cache.insert_or_assign(key, std::move(entry)).first;
 			}
 			hit->second.last_frame = now;
-			if (hit->second.pixels != nullptr)
+			return hit->second.pixels.get();
+		}
+
+		// A flat rounded box is the same along its straight runs, so its bitmap needs only the corners: the side
+		// length of the square stand-in whose middle row and column are straight run (a radius plus two pixels of
+		// straight on each side of the middle, so a filtered stretch of the middle never samples a corner)
+		[[nodiscard]] int nine_slice_corner(const shape_key& key)
+		{
+			constexpr int straight_margin = 2;
+			const int radius_px = static_cast<int>(std::ceil(static_cast<float>(key.radius_16) / shape_subpixels));
+			const int stroke_px = static_cast<int>(std::ceil(static_cast<float>(key.stroke_16) / shape_subpixels));
+			return std::max(radius_px, stroke_px) + straight_margin;
+		}
+
+		// HB-0510: whether a shape may be drawn from its size-independent nine-slice stand-in - a flat (unshaded)
+		// rounded box with no mouth, at least as big as the stand-in. A new tooltip size then bakes nothing.
+		[[nodiscard]] bool nine_slice_eligible(const shape_key& key)
+		{
+			const int corner = nine_slice_corner(key);
+			return key.kind == shape_kind::rounded_box && key.top == key.bottom && key.mouth_x1 <= key.mouth_x0 &&
+			       key.width > 2 * corner && key.height > 2 * corner;
+		}
+
+		// Draws a shape at `pixels`. A flat box draws as nine slices of one small bitmap: its corners 1:1 and its middle
+		// row / column stretched (every pixel there is identical along the stretch), so it matches the full bake pixel
+		// for pixel. Anything else draws its own full-size bitmap.
+		bool blit_shape(renderer& target, const rect& pixels, const shape_key& key, const color& top, const color& bottom)
+		{
+			if (!nine_slice_eligible(key))
 			{
-				target.draw_at_pixels(*hit->second.pixels, rect{0, 0, key.width, key.height}, pixels, untinted_color,
-				                      pixel_blend::alpha, 0.0);
+				if (const texture* whole = shape_texture(target, key, top, bottom); whole != nullptr)
+				{
+					target.draw_at_pixels(*whole, rect{0, 0, key.width, key.height}, pixels, untinted_color,
+					                      pixel_blend::alpha, 0.0);
+				}
+				return true;
+			}
+			const int corner = nine_slice_corner(key);
+			shape_key stand_in = key;
+			stand_in.width = 2 * corner + 1;
+			stand_in.height = 2 * corner + 1;
+			const texture* slices = shape_texture(target, stand_in, top, bottom);
+			if (slices == nullptr)
+			{
+				return true;
+			}
+			// source spans (corner, middle 1 px, corner) and the target spans they cover, per axis
+			const std::array<int, 3> source_x{0, corner, corner + 1};
+			const std::array<int, 3> source_w{corner, 1, corner};
+			const std::array<int, 3> target_x{0, corner, key.width - corner};
+			const std::array<int, 3> target_w{corner, key.width - 2 * corner, corner};
+			const std::array<int, 3> source_y{0, corner, corner + 1};
+			const std::array<int, 3> source_h{corner, 1, corner};
+			const std::array<int, 3> target_y{0, corner, key.height - corner};
+			const std::array<int, 3> target_h{corner, key.height - 2 * corner, corner};
+			for (std::size_t row = 0; row < source_y.size(); ++row)
+			{
+				for (std::size_t col = 0; col < source_x.size(); ++col)
+				{
+					target.draw_at_pixels(*slices, rect{source_x[col], source_y[row], source_w[col], source_h[row]},
+					                      rect{pixels.x + target_x[col], pixels.y + target_y[row], target_w[col],
+					                           target_h[row]},
+					                      untinted_color, pixel_blend::alpha, 0.0);
+				}
 			}
 			return true;
 		}
