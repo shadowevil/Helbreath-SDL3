@@ -2,11 +2,15 @@
 
 #include "dialog.h"
 #include "rich_text.h"          // the detail pane's paragraphs, laid out once
-#include "skills_placeholder.h" // the placeholder rows until the server roster lands
+#include "mastery_display.h"    // group headings, icons and gain phrasing for the server roster
+#include "skills_placeholder.h" // the Skills tab's placeholder rows
 #include "ui_layout.h"          // row_list, two_pane, the progress bar
+
+#include "shared/net/protocol.h" // character_mastery_entry
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -15,9 +19,11 @@
 
 namespace hb::client
 {
+	class content_cache;
 
 	// THE SKILLS AND MASTERY WINDOW (HB-0487, .claude/design/plans/skills.md sect. 7.7): two bottom tabs, each a
-	// grouped list of rows on the left and the selected row's detail on the right. Placeholder content only.
+	// grouped list of rows on the left and the selected row's detail on the right. The Mastery tab shows the server
+	// roster (HB-0489) and the character's masteries; the Skills tab is still placeholder content.
 	class skills_dialog final : public closable_dialog
 	{
 	public:
@@ -26,6 +32,11 @@ namespace hb::client
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
 		void clear_hover() override;
+
+		// The roster (content cache) and the character's masteries (character_masteries; absent = 0). Rebuilds
+		// only when `stamp` moves, so the caller may feed it every frame.
+		void set_masteries(const content_cache& content,
+		                   const std::vector<hb::shared::net::character_mastery_entry>& held, std::uint64_t stamp);
 
 	protected:
 		[[nodiscard]] std::vector<std::string> tab_labels() const override;
@@ -50,7 +61,7 @@ namespace hb::client
 		static constexpr int panes_height = 300;
 		static constexpr two_pane_style panes_split{.split_percent = 52, .gutter = 6, .viewport_inset = 2};
 
-		// the icon slots (art pending: drawn as empty bordered boxes); sizes are the user's 2026-10-12 decision
+		// the icon slots, in logical pixels (the user's 2026-10-12 decision); the 192 bake is resampled sharp to each
 		static constexpr int row_icon_size = 32;
 		static constexpr int group_icon_size = 16;
 		static constexpr int detail_icon_size = 64;
@@ -83,18 +94,21 @@ namespace hb::client
 			std::string label;
 		};
 
-		// Every string a row and its detail show, built once from lang.json and the placeholder table.
+		// Every string a row and its detail show, built from the roster, the loc cache and lang.json on each change.
+		// No next-point readout: the server sends a hidden progress counter with no threshold to measure it against.
 		struct mastery_text
 		{
+			std::string internal_name; // the roster key, the agent bridge's widget id
 			std::string name;
 			std::string group_line; // "Melee mastery"
 			std::string rank_line;  // "Rank 62 / 100"
-			std::string next_line;  // "Next point: 15%"
-			std::string raised_by;
+			std::string description; // server content, 'mastery.<internal_name>.description' (raw key when missing)
+			std::string raised_by;   // empty for a gain type the client has no phrasing for
 			std::vector<tier_text> bonuses; // empty = no Rank bonuses section
+			mastery_icons::frame icon = mastery_icons::none;
 			std::size_t group = 0;
+			int rank = 0;
 			double fraction = 0.0;
-			double next_point = 0.0;
 		};
 
 		struct skill_text
@@ -106,21 +120,35 @@ namespace hb::client
 			std::string cost;
 			std::string cooldown;
 			std::string requires_value;
+			// the right-aligned values' widths, measured once per rebuild (layout_page)
+			int cost_width = 0;
+			int cooldown_width = 0;
+			int requires_width = 0;
+			mastery_icons::frame icon = mastery_icons::none;
 			std::size_t group = 0;
 			bool learned = false;
 			bool requirement_met = false;
 		};
 
-		static constexpr double round_half = 0.5;   // rounds a fraction to the nearest whole percent or rank
+		// the server content keys the roster resolves through: 'mastery.<internal_name>.name' and
+		// 'mastery_bonus.<bonus_kind>.label' (loc_mastery)
+		static constexpr std::uint64_t never_built = ~std::uint64_t{0};
+		static constexpr std::string_view mastery_namespace = "mastery";
+		static constexpr std::string_view mastery_bonus_namespace = "mastery_bonus";
+		static constexpr std::string_view name_field = "name";
+		static constexpr std::string_view label_field = "label";
+		static constexpr std::string_view description_field = "description";
 		static constexpr double full_opacity = 1.0; // the detail paragraphs never fade
 
 		// a lang.json placeholder ("{rank}") and the text it becomes
 		using lang_value = std::pair<std::string_view, std::string>;
 		// a lang.json template with its named placeholders filled
 		[[nodiscard]] static std::string fill(std::string_view key, std::initializer_list<lang_value> values);
-		[[nodiscard]] static int percent_of(double fraction);
 
-		void build_text();
+		void build_static_text();
+		void build_mastery_text(const content_cache& content,
+		                        const std::vector<hb::shared::net::character_mastery_entry>& held);
+		void build_skill_text(const content_cache& content);
 		void build_lists();
 		void measure_metrics(screen_context& ctx);
 		[[nodiscard]] static std::size_t page_index(int page);
@@ -135,13 +163,19 @@ namespace hb::client
 		void draw_skill_detail(renderer& target, const rect& box, screen_context& ctx);
 		// An icon slot with no art yet: the kit's bordered field box at the slot's size.
 		static void draw_icon_slot(renderer& target, int x, int y, int size);
+		// The icon resampled sharp (Lanczos-3) to the slot; the empty slot for `none` or a sheet that failed to load.
+		static void draw_icon(renderer& target, mastery_icons::frame icon, int x, int y, int size, screen_context& ctx);
+		// One attempt per session: the icon sheet in sharp mode; a miss logs once and every slot draws empty.
+		static void load_icons(screen_context& ctx);
 		// One "label ....... value" line across the detail pane; returns the y under it.
 		int draw_detail_pair(renderer& target, font& face, int x, int y, int width, const std::string& label,
-		                     const std::string& value, const color& value_ink) const;
+		                     const std::string& value, int value_width, const color& value_ink) const;
+		// the text-dependent measures (footer line, skill values), redone only after a rebuild
+		void measure_text(screen_context& ctx);
 
 		std::vector<mastery_text> m_masteries;
 		std::vector<skill_text> m_skills;
-		std::array<std::string, skills_placeholder::group_name_keys.size()> m_group_names{};
+		std::array<std::string, mastery_display::group_count> m_group_names{};
 		std::string m_points_line; // "Mastery points 342 / 700"
 		std::string m_rank_bonuses;
 		std::string m_not_learned;
@@ -151,8 +185,17 @@ namespace hb::client
 
 		std::array<two_pane, page_count> m_panes{};
 		std::array<row_list, page_count> m_lists{};
+		std::array<std::vector<mastery_icons::frame>, page_count> m_header_icons{}; // each heading's icon, by header
 		// the detail paragraphs, re-wrapped only when the selection or width changes
 		rich_text::paragraph m_detail_paragraph;
+		rich_text::paragraph m_raised_by_paragraph; // the mastery detail's second paragraph, under the description
+
+		// the stamp set_masteries last built from; none yet, so the first feed always builds
+		std::uint64_t m_source_stamp = never_built;
+		bool m_text_dirty = true;         // the text changed; measure_text runs at the next layout
+		// a list row's progress bar, measured once against a row at x 0 / y 0 and offset per row
+		progress_bar_layout m_row_bar{};
+		int m_row_bar_width = -1; // the row width m_row_bar was measured for
 
 		// measured once at open
 		int m_name_line = 0;

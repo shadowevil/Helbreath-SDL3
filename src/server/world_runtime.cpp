@@ -159,7 +159,8 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_effect,     hb::shared::net::cache_resource::loc_map,
 			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
-			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command};
+			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command,
+			hb::shared::net::cache_resource::masteries,      hb::shared::net::cache_resource::loc_mastery};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales))
 		{
@@ -172,6 +173,13 @@ namespace hb::server
 		if (!item_tints_resolve(tint_fault))
 		{
 			throw std::runtime_error(tint_fault);
+		}
+		// An item naming no mastery would train nothing (HB-0489): refused at boot, as the tints are.
+		load_mastery_roster();
+		std::string mastery_fault;
+		if (!item_masteries_resolve(mastery_fault))
+		{
+			throw std::runtime_error(mastery_fault);
 		}
 
 		// The creature save cycle walks the loaded maps in id order; the tick reaches a map's tiles by its id.

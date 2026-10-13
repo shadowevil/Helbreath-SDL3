@@ -6285,6 +6285,10 @@ namespace hb::server
 		constexpr std::int64_t buyback_id = 31;
 		constexpr std::int64_t sale_value = 15;
 		constexpr std::int64_t sold_at = 1000;
+		constexpr int played_mastery_id = 11;
+		constexpr int played_mastery_first = 5;
+		constexpr int played_mastery_second = 6;
+		constexpr std::int64_t played_mastery_progress = 7;
 		constexpr std::int64_t one = 1;
 		constexpr std::int64_t zero = 0;
 		const std::string character_name = "preloadhero";
@@ -6336,6 +6340,10 @@ namespace hb::server
 			item_row_update(static_cast<std::uint64_t>(sword_guid), {{"current_durability", worn_durability}}));
 		played.ops.push_back(item_row_update(static_cast<std::uint64_t>(potion_guid), {{"usage_count", potion_uses}}));
 		played.ops.push_back(spell_row_insert(account_id, character_id, spell_id));
+		// HB-0489: a mastery written twice - the upsert keeps one row, holding the second value.
+		played.ops.push_back(mastery_row_overwrite(character_id, played_mastery_id, played_mastery_first, zero));
+		played.ops.push_back(
+			mastery_row_overwrite(character_id, played_mastery_id, played_mastery_second, played_mastery_progress));
 		played.ops.push_back(buyback_row_insert(buyback_id, {{"account_id", account_id},
 		                                                     {"character_id", character_id},
 		                                                     {"item_id", sword_item_id},
@@ -6407,6 +6415,10 @@ namespace hb::server
 			          behind->buyback.front().id == buyback_id && behind->buyback.front().sale_value == sale_value &&
 			          !behind->buyback.front().current_durability.has_value(),
 			      "async preload: the spell book and the buy-back pool arrive with the character");
+			check(behind->masteries.size() == 1 && behind->masteries.front().mastery_id == played_mastery_id &&
+			          behind->masteries.front().mastery == played_mastery_second &&
+			          behind->masteries.front().progress == played_mastery_progress,
+			      "async preload: a mastery's upsert lands as one row holding its last value, read with the character");
 		}
 		const stored_character settled = load_stored_character(fake.store(), character_id, account_id);
 		check(settled.items.size() == 1 && behind.has_value() && behind->items.size() == 2,
@@ -11237,8 +11249,7 @@ namespace hb::server
 		          !net::is_interserver_message(net::message_id::object_interact_request) &&
 		          !net::is_interserver_message(net::message_id::object_dialog_end) &&
 		          static_cast<std::uint16_t>(net::cache_resource::gameobject_interactions) == 8 &&
-		          static_cast<std::uint16_t>(net::cache_resource::gameobject_interactions) <
-		              net::first_localized_cache_resource &&
+		          !net::is_localized_cache_resource(net::cache_resource::gameobject_interactions) &&
 		          static_cast<std::uint16_t>(net::notice_code::wrong_faction) == 24 &&
 		          static_cast<std::uint16_t>(net::notice_code::item_required) == 25,
 		      "object wire: ids 0x00F9-0x00FC, cache resource 8, notice codes 24 and 25");

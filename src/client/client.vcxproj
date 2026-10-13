@@ -296,6 +296,7 @@
     <ClInclude Include="tuning_json.h" />
     <ClInclude Include="spell_book_dialog.h" />
     <ClInclude Include="skills_dialog.h" />
+    <ClInclude Include="mastery_display.h" />
     <ClInclude Include="skills_placeholder.h" />
     <ClInclude Include="spell_text.h" />
     <ClInclude Include="tooltip_style.h" />

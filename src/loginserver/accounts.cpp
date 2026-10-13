@@ -328,6 +328,14 @@ namespace hb::server::login
 		}
 		const std::int64_t starting_map_id = starting_rows[0].int64(starting_rows.column("id"));
 
+		// HB-0489: every mastery a new character starts above 0 (the resistances), read at create time like the map.
+		const hb::shared::db::row_set mastery_rows = m_world_db.select_rows("masteries", {"id", "start_mastery"}, {});
+		if (m_world_db.last_failure().kind != hb::shared::db::failure_kind::none)
+		{
+			log::error("character create refused for '{}': the hb_world mastery roster could not be read", request.name);
+			return result::server_error;
+		}
+
 		// The character row and its starting-position row are written atomically: a character
 		// must never exist without a position the world server can read.
 		hb::shared::db::database::transaction guard(m_player_db);
@@ -369,9 +377,35 @@ namespace hb::server::login
 		     {"x", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
 		     {"y", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
 		     {"direction", static_cast<std::int64_t>(hb::shared::game::default_spawn_direction)}});
-		if (position_id < 0 || !guard.commit())
+		if (position_id < 0)
 		{
 			log::error("character create: failed to store starting position for '{}'", request.name);
+			return result::server_error;
+		}
+		const hb::shared::db::column_index mastery_id_column = mastery_rows.column("id");
+		const hb::shared::db::column_index start_column = mastery_rows.column("start_mastery");
+		for (const hb::shared::db::row_set::row_view mastery : mastery_rows)
+		{
+			const std::int64_t start_mastery = mastery.int64(start_column);
+			if (start_mastery <= 0)
+			{
+				continue; // no row = 0
+			}
+			const std::int64_t written = m_player_db.insert(
+				"character_masteries", {{"character_id", row_id},
+			                            {"mastery_id", mastery.int64(mastery_id_column)},
+			                            {"mastery", start_mastery},
+			                            {"progress", std::int64_t{0}}});
+			if (written < 0)
+			{
+				log::error("character create: failed to store starting mastery {} for '{}'",
+				           mastery.int64(mastery_id_column), request.name);
+				return result::server_error;
+			}
+		}
+		if (!guard.commit())
+		{
+			log::error("character create: failed to commit '{}'", request.name);
 			return result::server_error;
 		}
 

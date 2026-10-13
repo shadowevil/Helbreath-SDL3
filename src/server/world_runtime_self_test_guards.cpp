@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1423,6 +1424,78 @@ namespace hb::server
 		check(tinted_back.items.size() == 1 && tinted_back.items.front().color_id == restore_amount &&
 		          sim.item_tints_resolve(tint_fault),
 		      "potions: item_cache_row carries color_id; every seeded item tint resolves in appearance_colors");
+
+		// HB-0489 MASTERIES: the agreed ids, the roster blob, the owner message, the boot check and the one write path.
+		check(static_cast<std::uint16_t>(net::message_id::character_masteries) == 0x0205 &&
+		          static_cast<std::uint16_t>(net::cache_resource::masteries) == 21 &&
+		          static_cast<std::uint16_t>(net::cache_resource::loc_mastery) == 22 &&
+		          !net::is_localized_cache_resource(net::cache_resource::masteries) &&
+		          net::is_localized_cache_resource(net::cache_resource::loc_mastery) &&
+		          !net::is_localized_cache_resource(net::cache_resource::chat_commands) &&
+		          net::is_localized_cache_resource(net::cache_resource::script_strings),
+		      "masteries wire: message 0x0205, resources 21 (structure) and 22 (strings)");
+		constexpr std::uint8_t probe_rank = 100;
+		constexpr std::uint8_t probe_kind = 1;
+		constexpr std::int16_t probe_sort = -3;
+		const std::vector<net::mastery_cache_row> roster_probe = {
+			net::mastery_cache_row{.id = 0, .internal_name = "hand_to_hand", .bonuses = {{probe_rank, probe_kind}}},
+			net::mastery_cache_row{.id = 10, .internal_name = "magic_resistance", .mastery_group = 3, .gain_type = 3,
+		                           .element = 0, .start_mastery = 5, .sort_order = probe_sort}};
+		const std::vector<std::uint8_t> roster_bytes = net::serialize_masteries_blob(roster_probe);
+		std::vector<std::uint8_t> roster_short = roster_bytes;
+		roster_short.pop_back();
+		check(net::parse_masteries_blob(roster_bytes) == roster_probe && net::parse_masteries_blob(roster_short).empty(),
+		      "masteries wire: the roster blob round-trips (element, negative sort, bonuses); a short blob is empty");
+		constexpr std::uint32_t probe_progress = 70000;
+		net::character_masteries held;
+		held.masteries = {{.mastery_id = 2, .mastery = 40, .progress = probe_progress}, {.mastery_id = 15, .mastery = 5}};
+		const net::message held_message = held.serialize();
+		const std::optional<net::character_masteries> held_back = net::character_masteries::deserialize(held_message);
+		net::message over_max = held_message;
+		constexpr std::size_t first_value_offset = 4; // u16 id, u8 count, u8 mastery_id
+		over_max.payload[first_value_offset] = net::mastery_max + 1;
+		net::message trailing = held_message;
+		trailing.payload.push_back(0);
+		net::message short_by_one = held_message;
+		short_by_one.payload.pop_back();
+		net::message over_count = held_message;
+		constexpr std::size_t count_offset = 2; // after the u16 id
+		over_count.payload[count_offset] = static_cast<std::uint8_t>(net::max_character_masteries + 1);
+		check(held_back.has_value() && held_back->masteries == held.masteries &&
+		          !net::character_masteries::deserialize(over_max).has_value() &&
+		          !net::character_masteries::deserialize(trailing).has_value() &&
+		          !net::character_masteries::deserialize(short_by_one).has_value() &&
+		          !net::character_masteries::deserialize(over_count).has_value(),
+		      "masteries wire: character_masteries round-trips; a value over 100, a count over 64, a short payload or a "
+		      "trailing byte is refused");
+		std::string mastery_fault;
+		check(sim.item_masteries_resolve(mastery_fault) && sim.mastery_of(0) != nullptr,
+		      "masteries: the roster holds Hand to hand (id 0) and every seeded item's mastery_id resolves");
+		const net::mastery_cache_row* trained = sim.mastery_of(10);
+		if (trained != nullptr)
+		{
+			constexpr int raised = 250; // clamps to mastery_max
+			constexpr std::uint32_t raised_progress = 9;
+			owner_mark = owner.conn.queued_bytes().size();
+			const bool set = sim.set_mastery(owner, trained->id, raised, raised_progress);
+			std::optional<net::character_masteries> pushed;
+			for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+			{
+				if (const auto parsed = net::character_masteries::deserialize(sent))
+				{
+					pushed = parsed;
+				}
+			}
+			const auto entry = std::ranges::find(owner.masteries, trained->id, &net::character_mastery_entry::mastery_id);
+			check(set && entry != owner.masteries.end() && entry->mastery == net::mastery_max &&
+			          entry->progress == raised_progress && pushed.has_value() && pushed->masteries == owner.masteries &&
+			          !sim.set_mastery(owner, std::numeric_limits<std::uint8_t>::max(), 1, 0),
+			      "masteries: set_mastery clamps to 100, re-sends the set complete to the owner, refuses an unknown id");
+		}
+		else
+		{
+			check(false, "masteries: the seeded roster carries magic_resistance (id 10)");
+		}
 		return check.ok();
 	}
 

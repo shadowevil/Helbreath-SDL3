@@ -44,6 +44,8 @@ namespace hb::server
 		// Defense for a defensive garment, summed into the wearer's total when equipped; forced to 0 at load
 		// for anything not ARMOR or CLOTHING, even if the DB column is set.
 		int defense = 0;
+		// HB-0489: the masteries.id this item trains when used (0 = Hand to hand); boot refuses an id with no row.
+		int mastery_id = 0;
 		// sex_requirement enum (0 = any); the server rejects an equip on the wrong sex and the client blocks it.
 		int sex_restriction = 0;
 		// The effect slots (items.effect_id1..4, HB-0388): configured item_effects rows, filled from slot 1, 0 = empty.

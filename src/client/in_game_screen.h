@@ -3006,6 +3006,10 @@ namespace hb::client
 		//=========================================================================
 		// Every learned spell by hb_world id, additive and never revoked (4.17); castability is derived.
 		std::unordered_set<std::uint16_t> m_learned_spells;
+		// The character's masteries (character_masteries, HB-0489), complete per message; an id absent is 0. The
+		// revision bumps on each arrival so the Skills window rebuilds only then.
+		std::vector<hb::shared::net::character_mastery_entry> m_character_masteries;
+		std::uint64_t m_character_masteries_revision = 0;
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
 		struct spell_cooldown
 		{

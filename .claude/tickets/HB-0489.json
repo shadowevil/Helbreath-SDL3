@@ -1,0 +1,20 @@
+{
+  "id": "HB-0489",
+  "summary": "Masteries data: roster, items.mastery_id, character masteries, cache + wire to the dialog",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T03:45:52Z",
+  "updated": "2026-10-13T04:22:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0487"
+    ]
+  },
+  "body": "User 2026-10-12: masteries backend phase 1 - roster + per-item mastery_id + per-character mastery rows + delivery to the dialog. Gains/hit roll later. Contract in skills.md 7.7 and the dispatch briefs.\n\nSchemata requirement filed 2026-10-12 as SCH-0039 (entityframeworkcpp/.claude/tickets/SCH-0039.json): defer a new FK until after the after_schema seed when its parent table is created in the same run. Until it ships, items.mastery_id has CHECK >= 0 + server boot validation (like items.color_id); add the FK + a new baseline after.\n"
+}

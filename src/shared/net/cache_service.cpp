@@ -69,18 +69,24 @@ namespace hb::shared::net
 			return record.text(column);
 		}
 
-		// resource ids from first_localized_cache_resource on are the per-locale localization slices (protocol.h)
+		// the per-locale localization slices (protocol.h's explicit list)
 		[[nodiscard]] constexpr bool is_localized(cache_resource resource)
 		{
-			// chat_commands (19) is a per-session STRUCTURE resource the world answers itself (HB-0478)
-			return static_cast<std::uint16_t>(resource) >= first_localized_cache_resource &&
-			       resource != cache_resource::chat_commands;
+			return is_localized_cache_resource(resource);
 		}
 
 		// the namespace a loc_* resource takes beside namespace_of's: loc_chat_command serves 'chatcmd' AND 'role'
 		[[nodiscard]] std::string_view second_namespace_of(cache_resource resource)
 		{
-			return resource == cache_resource::loc_chat_command ? std::string_view("role") : std::string_view();
+			switch (resource)
+			{
+			case cache_resource::loc_chat_command:
+				return "role";
+			case cache_resource::loc_mastery:
+				return "mastery_bonus";
+			default:
+				return {};
+			}
 		}
 
 		// the localization key NAMESPACE a loc_* resource serves (the segment before its keys' first '.'); empty for a
@@ -107,6 +113,8 @@ namespace hb::shared::net
 				return "status_effect";
 			case cache_resource::loc_chat_command:
 				return "chatcmd";
+			case cache_resource::loc_mastery:
+				return "mastery";
 			case cache_resource::archetype_presets:
 			default:
 				return {};
@@ -849,6 +857,77 @@ namespace hb::shared::net
 			return rows;
 		}
 
+		// The mastery roster with each mastery's rank bonuses (HB-0489), sorted by (sort_order, id); bonuses by
+		// (rank, bonus_kind). A row outside the wire's ranges is skipped and logged; the table's CHECKs make that
+		// unreachable.
+		[[nodiscard]] std::vector<mastery_cache_row> load_masteries(cache_catalog_reader& world)
+		{
+			using columns = mastery_columns;
+			using bonus_columns = mastery_rank_bonus_columns;
+			std::vector<mastery_cache_row> rows;
+			world.for_each("masteries", column_list(columns::names), {}, [&rows](const live_row& record)
+			{
+				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t sort_order = cell_int(record, columns::sort_order);
+				const auto fits_u8 = [](std::int64_t value)
+				{ return value >= 0 && value <= std::numeric_limits<std::uint8_t>::max(); };
+				const bool element_ok = record.is_null(columns::element) || fits_u8(cell_int(record, columns::element));
+				if (!fits_u8(id) || !fits_u8(cell_int(record, columns::mastery_group)) ||
+				    !fits_u8(cell_int(record, columns::gain_type)) || !element_ok ||
+				    cell_int(record, columns::start_mastery) < 0 ||
+				    cell_int(record, columns::start_mastery) > mastery_max ||
+				    sort_order < std::numeric_limits<std::int16_t>::min() ||
+				    sort_order > std::numeric_limits<std::int16_t>::max())
+				{
+					log::warning("cache: mastery id {} is outside the wire's ranges - skipped", id);
+					return true;
+				}
+				mastery_cache_row row;
+				row.id = static_cast<std::uint8_t>(id);
+				row.internal_name = cell_text(record, columns::internal_name);
+				row.mastery_group = static_cast<std::uint8_t>(cell_int(record, columns::mastery_group));
+				row.gain_type = static_cast<std::uint8_t>(cell_int(record, columns::gain_type));
+				row.element = record.is_null(columns::element)
+				                  ? mastery_no_element
+				                  : static_cast<std::uint8_t>(cell_int(record, columns::element));
+				row.start_mastery = static_cast<std::uint8_t>(cell_int(record, columns::start_mastery));
+				row.sort_order = static_cast<std::int16_t>(sort_order);
+				rows.push_back(std::move(row));
+				return true;
+			});
+			world.for_each("mastery_rank_bonuses", column_list(bonus_columns::names), {},
+			               [&rows](const live_row& record)
+			{
+				const std::int64_t mastery_id = cell_int(record, bonus_columns::mastery_id);
+				const std::int64_t rank = cell_int(record, bonus_columns::rank);
+				const std::int64_t bonus_kind = cell_int(record, bonus_columns::bonus_kind);
+				if (rank < 1 || rank > mastery_max || bonus_kind < 0 ||
+				    bonus_kind > std::numeric_limits<std::uint8_t>::max())
+				{
+					log::warning("cache: mastery {} rank bonus (rank {}, kind {}) is outside the wire's ranges - skipped",
+					             mastery_id, rank, bonus_kind);
+					return true;
+				}
+				const auto owner = std::ranges::find_if(rows, [mastery_id](const mastery_cache_row& row)
+				                                        { return row.id == mastery_id; });
+				if (owner == rows.end())
+				{
+					return true; // the foreign key makes an orphan unreachable
+				}
+				owner->bonuses.push_back(mastery_bonus_cache_row{
+					.rank = static_cast<std::uint8_t>(rank), .bonus_kind = static_cast<std::uint8_t>(bonus_kind)});
+				return true;
+			});
+			for (mastery_cache_row& row : rows)
+			{
+				std::ranges::sort(row.bonuses, [](const mastery_bonus_cache_row& a, const mastery_bonus_cache_row& b)
+				                  { return a.rank != b.rank ? a.rank < b.rank : a.bonus_kind < b.bonus_kind; });
+			}
+			std::ranges::sort(rows, [](const mastery_cache_row& a, const mastery_cache_row& b)
+			                  { return a.sort_order != b.sort_order ? a.sort_order < b.sort_order : a.id < b.id; });
+			return rows;
+		}
+
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
 		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world,
@@ -874,6 +953,8 @@ namespace hb::shared::net
 				return serialize_object_footprints_blob(load_object_footprints(world));
 			case cache_resource::appearance_colors:
 				return serialize_appearance_colors_blob(load_appearance_colors(world));
+			case cache_resource::masteries:
+				return serialize_masteries_blob(load_masteries(world));
 			default:
 				return {};
 			}

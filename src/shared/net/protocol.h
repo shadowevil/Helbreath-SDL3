@@ -200,6 +200,8 @@ namespace hb::shared::net
 		chat_command_result = 0x0203,  // server -> the CALLER ONLY: how it went (a notice code + raw arguments)
 		// HB-0479 GM mode. Id MEASURED free on 2026-10-12.
 		entity_gm_mode_changed = 0x0204, // server: a visible player (or you) turned GM mode on or off
+		// HB-0489 masteries (layout at the struct). Id MEASURED free on 2026-10-12.
+		character_masteries = 0x0205, // server -> the OWNER ONLY: every mastery the character holds, complete
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1279,8 +1281,8 @@ namespace hb::shared::net
 	// Every *_cache_row below links into the world server: widening one is a packet-contract change - append at the
 	// row's end, or rewrite and redeploy both exes together (.claude/design/decisions/wire-protocol.md sect. 3).
 
-	// The server-authored static resources the cache delivers. The u16 id is STABLE: structure resources in
-	// 1..9, per-locale localization slices in 10..19.
+	// The server-authored static resources the cache delivers. The u16 id is STABLE; whether one is a per-locale
+	// localization slice is is_localized_cache_resource's explicit list, never its id range.
 	enum class cache_resource : std::uint16_t
 	{
 		archetype_presets = 1, // structure: creation presets (code + seven stats) - char-select phase
@@ -1315,9 +1317,33 @@ namespace hb::shared::net
 		chat_commands = 19,
 		// strings (HB-0478): 'chatcmd.*' descriptions and parameter names, plus 'role.*' - world-enter phase.
 		loc_chat_command = 20,
+		// structure (HB-0489): the mastery roster with its rank bonuses (serialize_masteries_blob) - world-enter phase.
+		masteries = 21,
+		// strings (HB-0489): 'mastery.*' names + descriptions, plus 'mastery_bonus.*' labels - world-enter phase.
+		loc_mastery = 22,
 	};
-	// the first per-locale localization slice id; every structure resource sits below it
-	inline constexpr std::uint16_t first_localized_cache_resource = 10;
+	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
+	// strings 10..19) ran out, so the id alone no longer says.
+	[[nodiscard]] constexpr bool is_localized_cache_resource(cache_resource resource)
+	{
+		switch (resource)
+		{
+		case cache_resource::loc_archetype:
+		case cache_resource::loc_item:
+		case cache_resource::loc_effect:
+		case cache_resource::loc_map:
+		case cache_resource::loc_creature:
+		case cache_resource::loc_dialogue:
+		case cache_resource::loc_spell:
+		case cache_resource::loc_status:
+		case cache_resource::script_strings:
+		case cache_resource::loc_chat_command:
+		case cache_resource::loc_mastery:
+			return true;
+		default:
+			return false;
+		}
+	}
 
 	// One configured item EFFECT as the items cache carries it (hb_world item_effects, HB-0388): what a tooltip quotes
 	// and what caster_gear.h sums. Its text is keyed by KIND (game::item_effect_key); cooldowns stay server-only.
@@ -1585,6 +1611,43 @@ namespace hb::shared::net
 	// (no row of that usage at all).
 	[[nodiscard]] std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
 	                                                      hb::shared::game::appearance_usage usage, std::uint16_t id);
+
+	// One rank bonus of a mastery (hb_world mastery_rank_bonuses, HB-0489): reaching `rank` grants `bonus_kind`
+	// (1 = critical strikes); its label is localization 'mastery_bonus.<bonus_kind>.label'.
+	struct mastery_bonus_cache_row
+	{
+		std::uint8_t rank = 0;       // 1..100
+		std::uint8_t bonus_kind = 0;
+
+		[[nodiscard]] bool operator==(const mastery_bonus_cache_row&) const = default;
+	};
+
+	// The most rank bonuses one mastery may carry (a u8 count on the wire).
+	inline constexpr std::size_t max_mastery_bonuses = 0xff;
+	// The 'no element' value of mastery_cache_row::element (masteries.element is NULL).
+	inline constexpr std::uint8_t mastery_no_element = 0xff;
+
+	// One mastery as the masteries cache carries it (hb_world masteries, HB-0489). Name and description:
+	// 'mastery.<internal_name>.name' / '.description' in loc_mastery.
+	struct mastery_cache_row
+	{
+		std::uint8_t id = 0;            // masteries.id, 0 = Hand to hand
+		std::string internal_name;
+		std::uint8_t mastery_group = 0; // 0 melee, 1 ranged, 2 magic, 3 defense
+		std::uint8_t gain_type = 0;     // 0 attack, 1 block, 2 magic cast, 3 element resist, 4 poison-tick resist
+		std::uint8_t element = mastery_no_element; // the spells.element a resist mastery answers; mastery_no_element = none
+		std::uint8_t start_mastery = 0; // what a new character is given, 0..100
+		std::int16_t sort_order = 0;
+		std::vector<mastery_bonus_cache_row> bonuses; // sorted by (rank, bonus_kind)
+
+		[[nodiscard]] bool operator==(const mastery_cache_row&) const = default;
+	};
+	// u16 row_count, then per row, sorted by (sort_order, id): u8 id, string internal_name, u8 mastery_group,
+	// u8 gain_type, u8 element (0xff none), u8 start_mastery, i16 sort_order, u8 bonus_count,
+	// bonus_count x {u8 rank, u8 bonus_kind}.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows);
+	// Empty on a corrupt blob.
+	[[nodiscard]] std::vector<mastery_cache_row> parse_masteries_blob(std::span<const std::uint8_t> bytes);
 
 	// One script string as the script_strings cache carries it for one locale (HB-0395).
 	struct script_string_row
@@ -2602,6 +2665,35 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<spell_learned> deserialize(const message& received);
+	};
+
+	// The most masteries one character_masteries message may carry (a u8 count; the roster holds 16 today).
+	inline constexpr std::size_t max_character_masteries = 64;
+	// The top of a mastery value (percent).
+	inline constexpr std::uint8_t mastery_max = 100;
+
+	// One mastery a character holds (hb_player character_masteries).
+	struct character_mastery_entry
+	{
+		std::uint8_t mastery_id = 0;
+		std::uint8_t mastery = 0;   // 0..mastery_max
+		std::uint32_t progress = 0; // the hidden counter toward the next point
+
+		[[nodiscard]] bool operator==(const character_mastery_entry&) const = default;
+	};
+
+	// Server -> owner ONLY (HB-0489): the character's masteries, COMPLETE - sent after world entry and on any change.
+	// A mastery absent from the list is 0. Layout: u16 id, u8 count (0..max_character_masteries), count x
+	// {u8 mastery_id, u8 mastery, u32 progress}, sorted by mastery_id. Deserialize refuses a count over the cap, a
+	// mastery over mastery_max, and any short or trailing byte.
+	struct character_masteries
+	{
+		static constexpr message_id id = message_id::character_masteries;
+
+		std::vector<character_mastery_entry> masteries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<character_masteries> deserialize(const message& received);
 	};
 
 	// One live status on an entity. remaining_ms (64-bit, spells.md 4.41), magnitude and tick_ms (spells.md 4.78)

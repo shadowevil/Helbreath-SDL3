@@ -88,6 +88,23 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0489: a character's mastery in each art, 0..100. No row = 0; the server writes a row per mastery whose
+				// world start_mastery is above 0 when it creates the character.
+				table_builder t("character_masteries");
+				t.integer("character_id").key();
+				// world masteries(id). CASCADE: a mastery removed from the world leaves every character.
+				t.integer("mastery_id").key();
+				t.integer("mastery").defaults("0").check("mastery BETWEEN 0 AND 100");
+				// Hidden counter toward the next point.
+				t.integer("progress").defaults("0").check("progress >= 0");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references_in("mastery_id", "world", "masteries", "id", schemata::ReferentialAction::cascade);
+				// mastery_id is second in the primary key, so its foreign key needs an index of its own.
+				t.index("idx_character_masteries_mastery_id", {"mastery_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("character_position");
 				// One row per character, keyed BY it: always characters.id, written explicitly, so key() and
 				// no rowid() (no AUTO_INCREMENT on MySQL; plan sect. 2.3).

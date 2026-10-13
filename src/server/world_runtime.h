@@ -213,6 +213,7 @@ namespace hb::server
 		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
 		static constexpr std::string_view unit_shop_repair = "shop repair";
 		static constexpr std::string_view unit_spell_learn = "spell learn";
+		static constexpr std::string_view unit_mastery_set = "mastery set";
 		static constexpr std::string_view unit_enter_fixup = "world enter fix-up";
 		static constexpr std::string_view job_cache_recheck = "cache recheck";
 		static constexpr std::string_view job_preload = "preload read";
@@ -652,6 +653,9 @@ namespace hb::server
 			// Who attacked this player recently, and until when (aggression_mark); read when a player kills a player.
 			// Expired entries drop as the list is walked, so it holds at most one per current opponent.
 			std::vector<aggression_mark> aggressors;
+
+			// --- masteries (HB-0489): one entry per mastery with a row, sorted by id; absent = 0 ---
+			std::vector<hb::shared::net::character_mastery_entry> masteries;
 
 			// --- spells (.claude/design/plans/spells.md) ---
 			// The book as hb_world spell ids (4.14/4.17: vanished spells' rows deleted, unmet ones kept).
@@ -1496,6 +1500,9 @@ namespace hb::server
 		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
 		// first that is not. The boot refuses to serve on false.
 		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
+		// Every item definition's mastery_id (HB-0489) names a row of the loaded mastery roster; false names the first
+		// that does not. The boot refuses to serve on false.
+		[[nodiscard]] bool item_masteries_resolve(std::string& fault) const;
 		// Streams the player's private SP and hunger (vitals_update) after running or eating changes them; HP has
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
@@ -2478,6 +2485,19 @@ namespace hb::server
 		// Restores the spell book the preload read; a row whose spell the catalog did not load is kept, warned
 		// about and not served, and an unmet requirement never unlearns (spells.md 4.14).
 		void load_character_spells(client_session& session, const std::vector<stored_spell>& spells);
+
+		// --- masteries (HB-0489; world_runtime_masteries.cpp) ---
+		// The roster from the world-enter cache's masteries resource, read once at boot.
+		void load_mastery_roster();
+		[[nodiscard]] const hb::shared::net::mastery_cache_row* mastery_of(int mastery_id) const;
+		// Restores the preloaded rows; a row whose mastery the roster lacks is kept in the table, warned about and not
+		// served (player data is never destroyed for a content fault).
+		void load_character_masteries(client_session& session, const std::vector<stored_mastery>& masteries);
+		// The character's masteries, complete, to the owner alone (character_masteries).
+		void send_character_masteries(client_session& session);
+		// THE ONE WRITE PATH for a mastery value: clamps to 0..mastery_max, updates the session, queues the row's
+		// upsert and re-sends the set. Gains (skills plan phase 4+) call it; nothing does yet. False for an unknown id.
+		bool set_mastery(client_session& session, int mastery_id, int mastery, std::uint32_t progress);
 		// Whether the character has LEARNED this spell. Castability is derived on top of this at cast time and
 		// is never stored - a stored flag is wrong the instant a stat moves through equipment.
 		[[nodiscard]] bool knows_spell(const client_session& session, int spell_id) const;
@@ -3987,6 +4007,7 @@ namespace hb::server
 		map_service& m_maps;
 		creature_service& m_creatures; // static creature templates + spawn definitions
 		item_service& m_items;         // static base item definitions (resolves item_id -> display_id at entry)
+		std::vector<hb::shared::net::mastery_cache_row> m_mastery_roster; // HB-0489, by (sort_order, id); boot only
 		dialogue_service& m_dialogue;  // static NPC dialogue definitions (offerings / greetings / talk tree)
 		shop_service& m_shops;         // static shop definitions (capability flags + buyable listings)
 		spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog

@@ -279,6 +279,9 @@
     <ClCompile Include="world_config.cpp">
       <Filter>helbreath\config</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_masteries.cpp">
+      <Filter>helbreath\combat</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_casting.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>

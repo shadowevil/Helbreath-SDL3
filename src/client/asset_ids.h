@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string_view>
 
 // Slot indices into the sprite paks, in the order the (retired) assetc recipes baked them; a re-bake that
 // reorders a sheet changes this header with it.
@@ -289,6 +290,43 @@ namespace hb::client::ui_widgets
 		kit_btn_s_normal = 45, kit_btn_s_hover = 46, kit_btn_s_pressed = 47, kit_btn_s_disabled = 48,     // 50x14
 		kit_btn_xs_normal = 49, kit_btn_xs_hover = 50, kit_btn_xs_pressed = 51, kit_btn_xs_disabled = 52, // 44x17
 	};
+}
+
+// The mastery and skill icon sheet (`sprites/mastery_icons/00`, HB-0487): one 192x192 frame per icon on a 5-wide
+// grid, in file-name order. Members are named for the art file; only mastery_display and skills_placeholder map them to rows.
+namespace hb::client::mastery_icons
+{
+	enum frame : std::size_t
+	{
+		axe = 0,
+		bow = 1,
+		cleave = 2,
+		dash = 3,
+		defense_category = 4,
+		fencing = 5,
+		fire_arrow = 6,
+		hammer = 7,
+		hand_to_hand = 8,
+		magic = 9,
+		magic_category = 10,
+		magic_resist = 11,
+		melee_category = 12,
+		one_handed_sword = 13,
+		poison_arrow = 14,
+		poison_resist = 15,
+		ranged_category = 16,
+		shield = 17,
+		staff = 18,
+		two_handed_sword = 19,
+		none = 20, // no art yet: the slot draws empty
+	};
+
+	inline constexpr std::string_view sheet_group = "sprites/mastery_icons";
+	// One dense bake (the user's 2026-10-12 decision) resampled sharp to every slot; 192 baked over the largest
+	// 64-logical slot, so the frames' logical size is that slot's.
+	inline constexpr int baked_size = 192;
+	inline constexpr int largest_slot = 64;
+	inline constexpr float bake_density = static_cast<float>(baked_size) / static_cast<float>(largest_slot);
 }
 
 // The status icon sheet (`sprites/status_icons/00`): a backing plate plus a centred symbol per status. Members are

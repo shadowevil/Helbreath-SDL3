@@ -277,6 +277,22 @@ namespace hb::client
 				}
 				continue;
 			}
+			// The masteries arrive in the entry burst too, so handle them in any phase; each message is complete.
+			if (id == hb::shared::net::message_id::character_masteries)
+			{
+				if (auto masteries = hb::shared::net::character_masteries::deserialize(incoming))
+				{
+					m_character_masteries = std::move(masteries->masteries);
+					++m_character_masteries_revision;
+#ifdef DEF_CLAUDE_TESTING
+					journal_record(journal_channel::state_player, "character_masteries", [&](journal_fields& fields)
+					{
+						fields.add("count", m_character_masteries.size());
+					});
+#endif
+				}
+				continue;
+			}
 			// The spell book arrives in the entry burst, so handle it in any phase. Additive, never revoked (4.17).
 			if (id == hb::shared::net::message_id::spell_learned)
 			{

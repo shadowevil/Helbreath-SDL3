@@ -354,6 +354,9 @@ namespace hb::shared::schema::models
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
+				// The masteries.id this item trains when used (HB-0489); 0 = Hand to hand, a real row. No foreign key yet:
+				// the schema pass would add it before the seed fills masteries. The server refuses boot on an unknown id.
+				t.integer("mastery_id").defaults("0").check("mastery_id >= 0");
 				t.integer("sex_restriction").defaults("0");
 				// The only game::faction that may obtain or equip it (aresden, elvine); 0 = any faction (HB-0463).
 				t.integer("faction_restriction")
@@ -514,6 +517,43 @@ namespace hb::shared::schema::models
 				t.references("node_id", "npc_talk_nodes", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_npc_talk_choices_node_id", {"node_id"});
 				t.index("idx_npc_talk_choices_next_node_id", {"next_node_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0489: the mastery roster (weapon arts, magic, shield, resistances). Name and description: localization
+				// mastery.<internal_name>.name / .description.
+				table_builder t("masteries");
+				// Identity. Authored ids from 0 (Hand to hand), never reassigned: player character_masteries points here.
+				// key() without rowid(): id 0 is a real row.
+				t.integer("id").key().check("id >= 0");
+				t.text("internal_name")
+					.unique()
+					.max_length(authored_name_max_length)
+					.check("internal_name = lower(internal_name)");
+				// How it trains. mastery_group: 0 melee, 1 ranged, 2 magic, 3 defense. gain_type: 0 attack, 1 block,
+				// 2 magic cast, 3 element resist, 4 poison-tick resist. element: the spells.element code a gain_type 3
+				// mastery resists (0 magic, 1 earth, 2 lightning, 3 fire, 4 ice); NULL for every other gain type.
+				t.integer("mastery_group").check("mastery_group BETWEEN 0 AND 3");
+				t.integer("gain_type").check("gain_type BETWEEN 0 AND 4");
+				t.integer("element").null().check("element BETWEEN 0 AND 4");
+				// Starting value: what a new character is given (resistances 5).
+				t.integer("start_mastery").defaults("0").check("start_mastery BETWEEN 0 AND 100");
+				// Display.
+				t.integer("sort_order").defaults("0");
+				t.table_check("ck_masteries_element_only_on_resist", "(gain_type = 3) = (element IS NOT NULL)");
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0489: what a mastery grants at a rank. bonus_kind: 1 critical strikes enabled; its label is
+				// localization mastery_bonus.<bonus_kind>.label.
+				table_builder t("mastery_rank_bonuses");
+				t.integer("mastery_id").key();
+				t.integer("rank").key().check("`rank` BETWEEN 1 AND 100");
+				// A new bonus kind widens this range (retiring the old one with retire_check, as item_effects.kind).
+				t.integer("bonus_kind").key().check("bonus_kind BETWEEN 1 AND 1");
+				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::cascade);
 				model.add_table(t.take());
 			}
 

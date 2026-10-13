@@ -158,6 +158,29 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index blue = position_of(names, "blue");
 	};
 
+	// hb_world masteries (HB-0489): the mastery roster.
+	struct mastery_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"id", "internal_name", "mastery_group", "gain_type", "element", "start_mastery", "sort_order"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index internal_name = position_of(names, "internal_name");
+		static constexpr hb::shared::db::column_index mastery_group = position_of(names, "mastery_group");
+		static constexpr hb::shared::db::column_index gain_type = position_of(names, "gain_type");
+		static constexpr hb::shared::db::column_index element = position_of(names, "element");
+		static constexpr hb::shared::db::column_index start_mastery = position_of(names, "start_mastery");
+		static constexpr hb::shared::db::column_index sort_order = position_of(names, "sort_order");
+	};
+
+	// hb_world mastery_rank_bonuses (HB-0489): what a mastery grants at a rank.
+	struct mastery_rank_bonus_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"mastery_id", "rank", "bonus_kind"});
+		static constexpr hb::shared::db::column_index mastery_id = position_of(names, "mastery_id");
+		static constexpr hb::shared::db::column_index rank = position_of(names, "rank");
+		static constexpr hb::shared::db::column_index bonus_kind = position_of(names, "bonus_kind");
+	};
+
 	// hb_world gameobject_footprints (HB-0321): one blocked tile of an object type, as an offset from its placement.
 	struct gameobject_footprint_columns
 	{

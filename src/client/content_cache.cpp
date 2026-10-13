@@ -58,8 +58,8 @@ namespace hb::client
 
 	bool content_cache::is_key_text_slice(net::cache_resource resource)
 	{
-		return static_cast<std::uint16_t>(resource) >= localized_resource_id_threshold &&
-		       resource != net::cache_resource::script_strings && resource != net::cache_resource::chat_commands;
+		// the protocol's own list: the id bands ran out, so structure resources (masteries = 21) now sit above them
+		return net::is_localized_cache_resource(resource) && resource != net::cache_resource::script_strings;
 	}
 
 	std::string_view content_cache::resource_label(net::cache_resource resource)
@@ -106,6 +106,10 @@ namespace hb::client
 			return "loc_chat_command";
 		case net::cache_resource::appearance_colors:
 			return "appearance_colors";
+		case net::cache_resource::masteries:
+			return "masteries";
+		case net::cache_resource::loc_mastery:
+			return "loc_mastery";
 		default:
 			return "unknown";
 		}
@@ -299,6 +303,9 @@ namespace hb::client
 		case net::cache_resource::chat_commands:
 			rebuild_chat_commands();
 			break;
+		case net::cache_resource::masteries:
+			rebuild_masteries();
+			break;
 		default:
 			break; // a localization slice (merged by rebuild_localization) or a resource with no view
 		}
@@ -421,6 +428,16 @@ namespace hb::client
 		if (auto parsed = hb::shared::game::parse_chat_commands_blob(*bytes))
 		{
 			m_chat_commands = std::move(*parsed);
+		}
+	}
+
+	void content_cache::rebuild_masteries()
+	{
+		// the mastery roster with its rank bonuses (HB-0489); the Skills and Mastery window reads it whole
+		m_masteries.clear();
+		if (const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::masteries))
+		{
+			m_masteries = net::parse_masteries_blob(*bytes);
 		}
 	}
 

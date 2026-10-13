@@ -60,6 +60,17 @@ namespace hb::server
 		                {{"character_id", character_id}, {"spell_id", spell}}};
 	}
 
+	write_op mastery_row_overwrite(std::int64_t character_id, int mastery_id, int mastery, std::int64_t progress)
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::player,
+		                             std::string(character_masteries_table),
+		                             {"character_id", "mastery_id", "mastery", "progress"},
+		                             {"character_id", "mastery_id"}};
+		return shaped_row(write_kind::overwrite, shape,
+		                  {character_id, static_cast<std::int64_t>(mastery_id), static_cast<std::int64_t>(mastery),
+		                   progress});
+	}
+
 	write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values)
 	{
 		return write_op{write_kind::update, hb::shared::db::schema_kind::player, std::string(characters_table),
