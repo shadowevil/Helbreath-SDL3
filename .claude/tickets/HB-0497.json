@@ -1,14 +1,14 @@
 {
   "id": "HB-0497",
   "summary": "Ground item labels: D2-style dark plates, no border, no overlap, smaller font (0.5.2)",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-13T16:59:50Z",
-  "updated": "2026-10-13T16:59:50Z",
+  "updated": "2026-10-13T17:25:42Z",
   "links": {
     "commits": [],
     "files": [],

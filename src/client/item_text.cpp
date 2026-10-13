@@ -385,6 +385,14 @@ namespace hb::client::item_text
 		return filled("item.tooltip.value.number", "{n}", grouped_number(quantity));
 	}
 
+	std::string currency_label(std::string_view name, int quantity)
+	{
+		std::string text = lang::localized("item.ground_label.currency");
+		lang::inject(text, "{n}", grouped_number(quantity));
+		lang::inject(text, "{name}", name);
+		return text;
+	}
+
 	std::string faction_restriction_line(int faction_restriction)
 	{
 		switch (static_cast<hb::shared::game::faction>(faction_restriction))

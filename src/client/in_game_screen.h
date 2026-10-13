@@ -414,6 +414,14 @@ namespace hb::client
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
 		static constexpr int ground_label_gap_pixels = 24;
 		static constexpr color ground_label_color{232, 226, 208, 255};
+		// HB-0497, Diablo 2 style: each name sits on a dark translucent plate (no border, the tight corner), in a face
+		// this much smaller than the regular one, and labels that would collide are nudged apart vertically
+		static constexpr color ground_label_plate_color{8, 8, 10, 175};
+		static constexpr color ground_label_plate_hover_color{44, 42, 38, 200}; // the plate under the cursor
+		static constexpr float ground_label_font_reduction = 3.0f; // logical px under font_regular's height
+		static constexpr int ground_label_pad_x = 3;   // plate past the text, each side (world-scaled)
+		static constexpr int ground_label_pad_y = 1;
+		static constexpr int ground_label_spacing = 1; // clear space between two nudged plates
 		// The FPS counter and the dev perf lines beneath it share one green ink.
 		static constexpr color readout_text_color{120, 255, 140, 255};
 		static constexpr color readout_shadow_color{6, 12, 6, 255};
@@ -1585,6 +1593,21 @@ namespace hb::client
 			const ground_item* top = nullptr;
 			int count = 0;
 		};
+		// One label laid out for this frame: its text, and its plate in UI px (moved apart from its neighbours).
+		struct placed_label
+		{
+			std::string text;
+			int tile_x = 0; // the item's tile: a click on the plate walks there
+			int tile_y = 0;
+			float left = 0.0f;
+			float top = 0.0f;
+			float width = 0.0f;
+			float height = 0.0f;
+		};
+		// Pushes colliding plates apart vertically, each staying over its own item (HB-0497).
+		static void separate_ground_labels(std::vector<placed_label>& labels, float spacing);
+		// the label plate under a UI point, from the last drawn layout (after the nudge), or null
+		[[nodiscard]] const placed_label* ground_label_at(int ui_x, int ui_y) const;
 		// Which of a target's three columns a readout belongs to: direct centre, splash left or right
 		// (user, 2026-09-07). The columns stack independently.
 		enum class readout_column : std::uint8_t
@@ -2140,6 +2163,10 @@ namespace hb::client
 		bool m_hunger_starving_armed = true;
 		double m_grab_anim_timer = 0.0;  // grab-hand cursor animation clock (wraps every two frame intervals)
 		bool m_ground_names_toggled = false;  // toggle-mode latch for Alt-revealed ground-item labels
+		// a label's text width at the scale it was measured for: measured once per text and scale, not per frame
+		std::unordered_map<std::string, float> m_ground_label_widths;
+		float m_ground_label_width_scale = 0.0f;
+		std::vector<placed_label> m_ground_label_plates; // the last frame's plates, for the click and hover hit-test
 		bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
 		bool m_alt_click_since_press = false; // a click during this Alt hold: an Alt+click, not a label toggle
 		// Safe attack mode is the Ctrl+A latch in game_settings::safe_attack, persisted (2026-09-08).

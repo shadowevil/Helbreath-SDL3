@@ -1,7 +1,8 @@
-## GM pick-up fix
+## Ground item labels
 
-**Fixed**
-- Game masters in GM mode can pick up items that belong to the other faction.
-- A pick-up the game refuses no longer plays the pick-up sound.
+- Item names on the ground now sit on a dark see-through plate in a smaller font, and never overlap each other.
+- Clicking an item's name on the ground walks you to it.
+- Gold on the ground shows its amount, like "1,250 Gold".
+- The six angel pendants are back (base versions), each summoning its guardian angel while worn.
 
-Summary: GMs can pick up any faction's items, and refused pick-ups are silent. (2026-10-13)
+Summary: Ground item labels reworked; angel pendants restored. (2026-10-13)

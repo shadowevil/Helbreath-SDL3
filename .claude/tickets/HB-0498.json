@@ -1,0 +1,20 @@
+{
+  "id": "HB-0498",
+  "summary": "Option: pick up an item by clicking its ground label",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T17:05:08Z",
+  "updated": "2026-10-13T17:05:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0497"
+    ]
+  },
+  "body": "User 2026-10-13: clicking a ground label only walks to the tile (HB-0497). Picking up on label click is a separate option for later, e.g. a setting or a modifier click; not designed yet.\n"
+}
