@@ -53,6 +53,9 @@ namespace hb::client
 		entry.faction_restriction = static_cast<int>(def.faction_restriction);
 		entry.sell_price = def.sell_price;
 		entry.mastery_id = static_cast<int>(def.mastery_id);
+		entry.unique_equipped_limit = static_cast<int>(def.unique_equipped_limit);
+		entry.is_unique = def.is_unique != 0;
+		entry.bind_type = static_cast<int>(def.bind_type);
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
 	}
 

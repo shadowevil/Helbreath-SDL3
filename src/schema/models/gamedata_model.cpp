@@ -24,6 +24,8 @@ namespace hb::shared::schema::models
 				t.integer("quantity").defaults("1");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
+				// The sold instance's player_items.is_soulbound, restored on buy-back (HB-0502).
+				t.integer("is_soulbound").defaults("0").flag();
 				t.integer("sale_value");
 				// Unix seconds.
 				t.integer("sold_at");

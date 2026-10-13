@@ -1025,6 +1025,12 @@ namespace hb::server
 			                        outcome.item_id));
 			return;
 		}
+		if (!item_may_obtain(*victim_player, *def))
+		{
+			send_action_notice(*victim_player, hb::shared::net::notice_code::item_unique_held); // HB-0502
+			note_victim(pending, std::format("{} skip create_item '{}' - unique, already held", label, def->item_name));
+			return;
+		}
 		// A grant that does not fit whole is refused whole (a shop buy trims to fit instead); spilling would
 		// overrule an entity target. Also gated at release before the mana is spent (handle_spell_release).
 		if (bag_intake_of(*victim_player, *def, outcome.quantity).accepted < outcome.quantity)

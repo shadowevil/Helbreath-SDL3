@@ -1,0 +1,18 @@
+{
+  "id": "HB-0504",
+  "summary": "Target entity behind the player when the cursor is on its tile",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T17:47:46Z",
+  "updated": "2026-10-13T18:02:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: a small creature on the tile above (north of) the player is hidden behind the player's body and cannot be clicked. When the cursor's tile holds another entity, target that entity over the player's own sprite; when it does not, the click falls through to the normal action (pick-up).\n"
+}

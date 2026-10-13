@@ -162,6 +162,15 @@ namespace hb::shared::game
 		// sword, axe, plate, ... added as items need them
 	};
 
+	// How an item is bound (hb_world items.bind_type, HB-0502): a bound item cannot be dropped or given away.
+	enum class item_bind : std::uint8_t
+	{
+		none = 0,
+		soulbound_on_pickup = 1, // to the character once held
+		soulbound_on_equip = 2,  // free until first worn, then to the character (player_items.is_soulbound)
+		account_bound = 3,       // to the account
+	};
+
 	// A robe reaches the feet, so it is never worn over a pants piece (user rule, 2026-10-12): true when one of the two
 	// is a robe (by sub-type, in whatever slot) and the other sits in the pants slot.
 	[[nodiscard]] constexpr bool robe_excludes_pants(equip_position first_slot, int first_sub_type,

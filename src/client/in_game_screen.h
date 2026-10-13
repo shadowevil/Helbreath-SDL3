@@ -2125,6 +2125,11 @@ namespace hb::client
 		[[nodiscard]] bool pointer_on_self(int logical_x, int logical_y);
 		// What you click is what you see: our own silhouette against `hit`, ordered by draw order.
 		[[nodiscard]] self_pick self_pick_at(int logical_x, int logical_y, const cursor_pick& hit);
+		// HB-0504: when our own body hides the pick, an entity standing on the tile under the cursor takes it (a
+		// small creature north of us drawn behind our sprite); with none there, the click stays ours
+		void reveal_under_self(int logical_x, int logical_y, cursor_pick& hit, self_pick& self);
+		// the pick verdicts for one entity, as pick_at reports its winner
+		[[nodiscard]] cursor_pick pick_of(std::uint32_t id, const remote_entity& remote);
 		// While the left button is held, re-select the action from what is under the cursor each frame.
 		void update_held_left_action();
 		// The held right button: action only (attack, pickup, face), never moves; non-sticky.
@@ -3037,6 +3042,10 @@ namespace hb::client
 		// revision bumps on each arrival so the Skills window rebuilds only then.
 		std::vector<hb::shared::net::character_mastery_entry> m_character_masteries;
 		std::uint64_t m_character_masteries_revision = 0;
+		bool m_character_masteries_known = false; // the first snapshot (the entry burst) is never announced as gains
+		// HB-0503: a mastery the new snapshot holds higher than the last one gets the skill-up sound and a feed line
+		void announce_mastery_gains(const std::vector<hb::shared::net::character_mastery_entry>& before,
+		                            const std::vector<hb::shared::net::character_mastery_entry>& after);
 		// Our own spells' cooldowns, started where the server starts them (the cast's release, spell_cast_resolved).
 		struct spell_cooldown
 		{

@@ -365,6 +365,12 @@ namespace hb::server
 			             item_id_local);
 			return;
 		}
+		// A bound item never leaves the character (HB-0502); GM mode may drop it.
+		if (!item_may_leave(session, *def, *found))
+		{
+			send_action_notice(session, hb::shared::net::notice_code::item_bound);
+			return;
+		}
 
 		// The picked amount, clamped to the stack; 0 or over drops it all, less splits it.
 		int drop_qty = static_cast<int>(request.quantity);
@@ -468,6 +474,12 @@ namespace hb::server
 		{
 			detail = "the item is locked to another faction";
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);
+			return false;
+		}
+		if (!item_may_obtain(session, *def))
+		{
+			detail = "a unique item already held";
+			send_action_notice(session, hb::shared::net::notice_code::item_unique_held);
 			return false;
 		}
 		// The bag limit, in slots: what fits is taken and the rest stays on the ground (user, 2026-10-01).

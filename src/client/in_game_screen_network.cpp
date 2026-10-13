@@ -4,6 +4,7 @@
 #include "content_cache.h"
 #include "dialogs.h"
 #include "frame_timing.h" // gated internally by DEF_CLAUDE_TESTING
+#include "item_text.h"    // mastery_name: the mastery-gain feed line (HB-0503)
 #include "lang.h"         // the status feed's level-up line (HB-0480)
 
 #include "shared/game/creature.h"
@@ -282,6 +283,11 @@ namespace hb::client
 			{
 				if (auto masteries = hb::shared::net::character_masteries::deserialize(incoming))
 				{
+					if (m_character_masteries_known)
+					{
+						announce_mastery_gains(m_character_masteries, masteries->masteries);
+					}
+					m_character_masteries_known = true;
 					m_character_masteries = std::move(masteries->masteries);
 					++m_character_masteries_revision;
 					// the item tooltip's Mastery row reads the percent by mastery id (HB-0493)
@@ -1135,6 +1141,7 @@ namespace hb::client
 							// broken (red icon, equip/use blocked, repairable at a blacksmith)
 							entry.current_durability = static_cast<int>(owned.current_durability);
 							entry.max_durability = static_cast<int>(owned.max_durability);
+							entry.is_soulbound = owned.is_soulbound != 0; // HB-0502: bound by its first equip
 							if (def != nullptr)
 							{
 								apply_item_definition(entry, *def);
@@ -1402,5 +1409,38 @@ namespace hb::client
 				.add("resolved", text != nullptr);
 		});
 #endif
+	}
+
+	void in_game_screen::announce_mastery_gains(const std::vector<hb::shared::net::character_mastery_entry>& before,
+	                                            const std::vector<hb::shared::net::character_mastery_entry>& after)
+	{
+		bool gained = false;
+		for (const hb::shared::net::character_mastery_entry& now : after)
+		{
+			int previous = 0;
+			for (const hb::shared::net::character_mastery_entry& was : before)
+			{
+				if (was.mastery_id == now.mastery_id)
+				{
+					previous = static_cast<int>(was.mastery);
+				}
+			}
+			const int rise = static_cast<int>(now.mastery) - previous;
+			if (rise <= 0)
+			{
+				continue;
+			}
+			std::string name = item_text::mastery_name(m_context.content, now.mastery_id);
+			if (name.empty())
+			{
+				name = std::to_string(now.mastery_id); // raw until the roster is delivered
+			}
+			m_status_feed.push(status_kind::progress, "feed.mastery_gain", {std::to_string(rise), std::move(name)});
+			gained = true;
+		}
+		if (gained)
+		{
+			m_context.audio.play(sound_bindings::event("mastery_gain")); // 1999 E23, once per snapshot
+		}
 	}
 } // namespace hb::client

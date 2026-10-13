@@ -2031,26 +2031,35 @@ namespace hb::server
 		arrow_row.item_name = "arrow";
 		arrow_row.ammo_sub_type = static_cast<std::uint8_t>(game::item_sub_type::arrow);
 		arrow_row.faction_restriction = static_cast<std::uint8_t>(game::faction::elvine);
+		constexpr std::uint8_t probe_wear_limit = 2; // any non-zero limit, distinct from is_unique's 1
+		arrow_row.unique_equipped_limit = probe_wear_limit;
+		arrow_row.is_unique = 1;
+		arrow_row.bind_type = static_cast<std::uint8_t>(game::item_bind::account_bound);
 		net::item_catalog_cache arrow_catalog;
 		arrow_catalog.items.push_back(arrow_row);
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
 		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
-		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id) plus its
+		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields) plus its
 		// name, then the empty set list's u16 count (HB-0465).
-		constexpr std::size_t item_row_fixed_bytes = 46;
+		constexpr std::size_t item_row_fixed_bytes = 49;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
-		// from the end: the set count, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t mastery_from_end = sizeof(std::uint16_t) + 1;
+		// from the end: the set count, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
+		constexpr std::size_t bind_from_end = sizeof(std::uint16_t) + 1;
+		constexpr std::size_t wear_limit_from_end = bind_from_end + 2;
+		constexpr std::size_t mastery_from_end = wear_limit_from_end + 1;
 		constexpr std::size_t faction_from_end = mastery_from_end + 1;
 		constexpr std::size_t ammo_from_end = faction_from_end + sizeof(std::uint16_t) + 1;
 		check(blob.size() == expected_blob_bytes && blob[blob.size() - ammo_from_end] == arrow_row.ammo_sub_type &&
 		          blob[blob.size() - faction_from_end] == arrow_row.faction_restriction &&
-		          blob[blob.size() - mastery_from_end] == static_cast<std::uint8_t>(arrow_row.mastery_id) && parsed.size() == 1 &&
+		          blob[blob.size() - mastery_from_end] == static_cast<std::uint8_t>(arrow_row.mastery_id) &&
+		          blob[blob.size() - bind_from_end] == arrow_row.bind_type &&
+		          blob[blob.size() - wear_limit_from_end] == arrow_row.unique_equipped_limit && parsed.size() == 1 &&
+		          parsed.front().is_unique == 1 && parsed.front().bind_type == arrow_row.bind_type &&
 		          parsed.front().ammo_sub_type == arrow_row.ammo_sub_type &&
 		          parsed.front().faction_restriction == arrow_row.faction_restriction,
-		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, {} bytes for "
+		      std::format("ranged wire: the item row ends in ammo_sub_type, color_id, faction_restriction, mastery_id, the binding fields, {} bytes for "
 		                  "one arrow row and no sets (got {})",
 		                  expected_blob_bytes, blob.size()));
 		// the set section round-trips: a set naming two pieces, one shared with another set
@@ -2752,6 +2761,72 @@ namespace hb::server
 		          after_gm_equip.wrong_faction,
 		      "item rules: GM mode wears another faction's cape; off, it stays worn, and once removed is refused again");
 		sim.handle_equip(player, net::equip_request{.guid = aresden_cape_guid}); // back to step 1's state
+
+		// 1c. BINDING (HB-0502): bound items stay, a unique one is held once, a wear limit caps the worn count; GM
+		// mode passes all three. The Aresden cape is worn here.
+		constexpr int bound_item_id = 990'307;
+		constexpr std::uint64_t bound_item_guid = 462'010;
+		constexpr int wear_limit_reached = 1; // the one worn cape fills it
+		constexpr int wear_limit_open = 2;
+		item_definition bound;
+		bound.id = bound_item_id;
+		bound.item_name = "self_test_bound";
+		bound.bind_type = static_cast<int>(game::item_bind::soulbound_on_pickup);
+		rig.items.self_test_define(bound);
+		item_definition cape_rules = *rig.items.definition_of(aresden_cape_id);
+		cape_rules.is_unique = true;
+		cape_rules.unique_equipped_limit = wear_limit_reached;
+		item_definition cape_open = cape_rules;
+		cape_open.is_unique = false;
+		cape_open.unique_equipped_limit = wear_limit_open;
+		const net::inventory_item free_instance;
+		net::inventory_item worn_once_instance;
+		worn_once_instance.is_soulbound = 1;
+		item_definition on_equip = bound;
+		on_equip.bind_type = static_cast<int>(game::item_bind::soulbound_on_equip);
+		const bool player_rules = !item_may_leave(player, bound, free_instance) &&
+		                          item_may_leave(player, on_equip, free_instance) &&
+		                          !item_may_leave(player, on_equip, worn_once_instance) && !item_may_obtain(player, cape_rules) &&
+		                          !item_may_wear_another(player, cape_rules) && item_may_obtain(player, cape_open) &&
+		                          item_may_wear_another(player, cape_open);
+		player.gm_mode = true;
+		const bool gm_rules = item_may_leave(player, bound, free_instance) && item_may_obtain(player, cape_rules) &&
+		                      item_may_wear_another(player, cape_rules);
+		player.gm_mode = false;
+		hold(bound_item_guid, bound_item_id, 1, location_inventory);
+		bool bound_notice = false;
+		const std::size_t bound_mark = player.conn.queued_bytes().size();
+		sim.handle_drop(player, net::drop_item_request{.guid = bound_item_guid, .quantity = whole_stack});
+		for (const net::message& sent : self_test_queued_messages(player, bound_mark))
+		{
+			if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+			{
+				bound_notice = bound_notice || notice->code == static_cast<std::uint16_t>(net::notice_code::item_bound);
+			}
+		}
+		const bool bound_kept = location_of(bound_item_guid) == location_inventory;
+		std::erase_if(player.inventory, [](const net::inventory_item& row) { return row.guid == bound_item_guid; });
+		// Soulbound on equip: free in the bag, bound by the first wear.
+		constexpr int on_equip_cape_id = 990'308;
+		constexpr std::uint64_t on_equip_cape_guid = 462'011;
+		item_definition on_equip_cape = *rig.items.definition_of(aresden_cape_id);
+		on_equip_cape.id = on_equip_cape_id;
+		on_equip_cape.item_name = "self_test_on_equip_cape";
+		on_equip_cape.bind_type = static_cast<int>(game::item_bind::soulbound_on_equip);
+		rig.items.self_test_define(on_equip_cape);
+		hold(on_equip_cape_guid, on_equip_cape_id, 1, location_inventory);
+		const bool free_before = sim.find_inventory_item(player, on_equip_cape_guid)->is_soulbound == 0;
+		sim.handle_equip(player, net::equip_request{.guid = on_equip_cape_guid});
+		const auto worn_cape = sim.find_inventory_item(player, on_equip_cape_guid);
+		const bool bound_by_wear = worn_cape->location == location_equipped && worn_cape->is_soulbound == 1 &&
+		                           !item_may_leave(player, on_equip_cape, *worn_cape);
+		sim.handle_equip(player, net::equip_request{.guid = aresden_cape_guid});
+		std::erase_if(player.inventory, [](const net::inventory_item& row) { return row.guid == on_equip_cape_guid; });
+		check(free_before && bound_by_wear,
+		      "item rules: a soulbound_on_equip item is free in the bag and bound (is_soulbound) by its first wear");
+		check(player_rules && gm_rules && bound_kept && bound_notice,
+		      "item rules: a bound item is not dropped (item_bound), a held unique is not obtained again, the wear limit "
+		      "caps the worn count, and GM mode passes all three");
 
 		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
 		sim.handle_drop(player, net::drop_item_request{.guid = elvine_cape_guid, .quantity = whole_stack});
@@ -3488,6 +3563,49 @@ namespace hb::server
 		sell_bow();
 		check(rows_of(long_bow_id) == bows_before - 1 && gold() == unlimited_stack_cap,
 		      "shop quantity: a sale that fills the purse exactly is paid in full");
+
+		// 10. A BIND SURVIVES A SALE (HB-0502): a bound bow sold and bought back comes back bound.
+		constexpr std::uint32_t purse_half = static_cast<std::uint32_t>(unlimited_stack_cap / 2);
+		stack_of(game::gold_item_id)->quantity = purse_half;
+		net::inventory_item* bound_bow = stack_of(long_bow_id);
+		check(bound_bow != nullptr, "shop quantity: a second Long Bow is held for the bound sale");
+		if (bound_bow == nullptr)
+		{
+			return check.ok();
+		}
+		bound_bow->is_soulbound = 1;
+		net::shop_sell_request bound_sale;
+		bound_sale.npc_guid = keeper_guid;
+		bound_sale.guid = bound_bow->guid;
+		bound_sale.quantity = 1;
+		sim.handle_shop_sell(player, bound_sale);
+		const auto bound_row = std::ranges::find_if(player.buyback_pool, [](const buyback_pool_row& row)
+		                                            { return row.item_id == long_bow_id && row.is_soulbound; });
+		const bool pooled_bound = bound_row != player.buyback_pool.end();
+		if (pooled_bound)
+		{
+			net::shop_buyback_request bound_back;
+			bound_back.npc_guid = keeper_guid;
+			bound_back.buyback_id = static_cast<std::uint64_t>(bound_row->id);
+			sim.handle_shop_buyback(player, bound_back);
+		}
+		const net::inventory_item* returned_bow = stack_of(long_bow_id);
+		check(pooled_bound && returned_bow != nullptr && returned_bow->is_soulbound == 1 &&
+		          !item_may_leave(player, *bow, *returned_bow),
+		      "shop quantity: a bound item sold keeps is_soulbound in the pool and comes back bound on buy-back");
+		// Never unset: an unbound share topping up a bound stack leaves the stack bound.
+		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
+		buy(potion_id, 1);
+		net::inventory_item* bound_stack = stack_of(potion_id);
+		if (bound_stack != nullptr)
+		{
+			bound_stack->is_soulbound = 1;
+			bound_stack->quantity = 1;
+		}
+		buy(potion_id, 1);
+		const net::inventory_item* topped = stack_of(potion_id);
+		check(bound_stack != nullptr && topped != nullptr && topped->quantity > 1 && topped->is_soulbound == 1,
+		      "shop quantity: an unbound share merged into a bound stack never clears is_soulbound");
 		return check.ok();
 	}
 
@@ -6361,7 +6479,8 @@ namespace hb::server
 			                  {"pos_y", zero},
 			                  {"pos_z", zero},
 			                  {"current_durability", std::move(durability)},
-			                  {"usage_count", zero}};
+			                  {"usage_count", zero},
+			                  {"is_soulbound", zero}}; // the fake store has no column defaults (HB-0502)
 		};
 		write_unit played = atomic_unit("test play");
 		played.ops.push_back(item_row_insert(sword_guid, item_values(sword_item_id, fresh_durability)));
@@ -6380,7 +6499,8 @@ namespace hb::server
 		                                                     {"quantity", one},
 		                                                     {"sale_value", sale_value},
 		                                                     {"current_durability", nullptr},
-		                                                     {"sold_at", sold_at}}));
+		                                                     {"sold_at", sold_at},
+		                                                     {"is_soulbound", zero}})); // HB-0502: no defaults in the fake
 		played.ops.push_back(position_row_update(character_id, {{"x", logout_x}}));
 		played.ops.push_back(character_row_update(character_id, {{"level", played_level}, {"cur_hp", played_hp}}));
 

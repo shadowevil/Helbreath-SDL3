@@ -72,10 +72,7 @@ namespace hb::client
 			{
 				continue;
 			}
-			namespace loc = hb::shared::game::localization;
-			const std::string name = ctx.content.localization().resolve(mastery_display::loc_namespace,
-			                                                            mastery.internal_name, loc::field_name,
-			                                                            mastery.internal_name);
+			const std::string name = item_text::mastery_name(ctx.content, mastery.id);
 			const std::size_t slot = static_cast<std::size_t>(mastery.id);
 			const int held = slot < ctx.wearer_mastery_pct.size() ? ctx.wearer_mastery_pct[slot] : no_mastery_pct;
 			grid("item.tooltip.label.mastery", item_text::mastery_value(name, std::max(0, held)),
@@ -169,6 +166,7 @@ namespace hb::client
 		key.item_id = item.item_id;
 		key.current_durability = item.current_durability;
 		key.quantity = item.quantity;
+		key.is_soulbound = item.is_soulbound;
 		key.stat_face = &stat_face;
 		key.wearer_sex = ctx.wearer_sex;
 		key.wearer_faction = ctx.wearer_faction;
@@ -199,6 +197,15 @@ namespace hb::client
 		if (!sub.empty())
 		{
 			rows.push_back(row_spec{row_kind::sub, sub, {}, tooltip_style::accent_color});
+		}
+		// HB-0502: binding and uniqueness read first, straight under the band
+		for (const std::string& line : {item_text::bind_line(item.bind_type, item.is_soulbound),
+		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit)})
+		{
+			if (!line.empty())
+			{
+				rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {}, tooltip_style::name_color});
+			}
 		}
 		add_stat_rows(rows, ctx, item);
 		add_requirement_rows(rows, ctx, item);

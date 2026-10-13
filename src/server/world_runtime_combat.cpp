@@ -1078,6 +1078,38 @@ namespace hb::server
 		                                         static_cast<int>(session.entity.get_faction()));
 	}
 
+	bool world_runtime::item_may_leave(const client_session& session, const item_definition& def,
+	                                   const hb::shared::net::inventory_item& instance)
+	{
+		// Trade, warehouse and mail will ask this too when they exist. Selling stays allowed (user, HB-0502).
+		namespace game = hb::shared::game;
+		const bool bound_by_type = def.bind_type == static_cast<int>(game::item_bind::soulbound_on_pickup) ||
+		                           def.bind_type == static_cast<int>(game::item_bind::account_bound);
+		return session.gm_mode || (!bound_by_type && instance.is_soulbound == 0);
+	}
+
+	bool world_runtime::item_may_obtain(const client_session& session, const item_definition& def)
+	{
+		if (session.gm_mode || !def.is_unique)
+		{
+			return true;
+		}
+		return std::ranges::none_of(session.inventory, [&def](const hb::shared::net::inventory_item& held)
+		                            { return static_cast<int>(held.item_id) == def.id; });
+	}
+
+	bool world_runtime::item_may_wear_another(const client_session& session, const item_definition& def)
+	{
+		if (session.gm_mode || def.unique_equipped_limit <= 0)
+		{
+			return true;
+		}
+		const auto worn = std::ranges::count_if(session.inventory, [&def](const hb::shared::net::inventory_item& held)
+		                                        { return held.location == location_equipped &&
+		                                                 static_cast<int>(held.item_id) == def.id; });
+		return worn < def.unique_equipped_limit;
+	}
+
 	worn_set_bonuses world_runtime::worn_set_bonus(const client_session& session) const
 	{
 		std::vector<int> worn_item_ids;

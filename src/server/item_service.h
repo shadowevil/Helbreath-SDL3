@@ -36,6 +36,10 @@ namespace hb::server
 		int ammo_sub_type = 0;
 		// HB-0463: the game::faction allowed to obtain or wear it (0 = any); equip, shop buy and pickup refuse others.
 		int faction_restriction = 0;
+		// HB-0502 binding: how many may be worn at once (0 = no limit), at most one held, and the bind (bind_type).
+		int unique_equipped_limit = 0;
+		bool is_unique = false;
+		int bind_type = 0;
 		// melee damage range for a WEAPON (hb_world items.damage_min/max). When this item is the equipped weapon,
 		// the attack roll uses [damage_min, damage_max] instead of the bare-hand range. 0/0 for non-weapons. A bow's
 		// range is its shot's roll before falloff; an arrow's is added to the shot whole.

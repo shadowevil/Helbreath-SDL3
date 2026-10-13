@@ -207,6 +207,8 @@ namespace hb::shared::schema::models
 				// NULL = never initialised, which reads as full (the definition's max_durability). Was -1
 				// standing in for that.
 				t.integer("current_durability").null();
+				// 1 once a soulbound_on_equip item is first worn: bound to its character from then on (HB-0502).
+				t.integer("is_soulbound").defaults("0").flag();
 				t.integer("location").defaults("0");
 				// The equip_position a worn piece occupies; 0 = not worn (HB-0466).
 				t.integer("worn_slot").defaults("0").check("worn_slot BETWEEN 0 AND 15");

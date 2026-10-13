@@ -62,6 +62,15 @@ namespace hb::client::item_text
 
 	// a currency stack's one line: its amount, bold
 	[[nodiscard]] std::string currency_amount(int quantity);
+	// a mastery's localized name by roster id ('mastery.<internal_name>.name', raw until delivered); "" for an id
+	// the roster does not hold
+	[[nodiscard]] std::string mastery_name(const content_cache& content, int mastery_id);
+
+	// HB-0502, plain text, "" to omit: "Soulbound" (on pickup, or an on-equip item already bound) / "Soulbound on
+	// Equip" / "Account Bound"; "Unique"; "Unique - Equipped (2)" (a limit of one reads "Unique - Equipped")
+	[[nodiscard]] std::string bind_line(int bind_type, bool is_soulbound);
+	[[nodiscard]] std::string unique_line(bool is_unique, int unique_equipped_limit);
+
 	// a currency stack on the ground, plain text: "1,250 Gold" (HB-0497)
 	[[nodiscard]] std::string currency_label(std::string_view name, int quantity);
 

@@ -362,6 +362,12 @@ namespace hb::shared::schema::models
 					.defaults("0")
 					.check(std::format("faction_restriction IN (0, {}, {})", static_cast<int>(game::faction::aresden),
 				                       static_cast<int>(game::faction::elvine)));
+				// Possession and binding (HB-0502). unique_equipped_limit: at most N of this item worn at once, 0 = no limit.
+				// is_unique: at most one held (bag + worn). bind_type: 0 none, 1 soulbound_on_pickup,
+				// 2 soulbound_on_equip, 3 account_bound.
+				t.integer("unique_equipped_limit").defaults("0").check("unique_equipped_limit >= 0");
+				t.integer("is_unique").defaults("0").flag();
+				t.integer("bind_type").defaults("0").check("bind_type BETWEEN 0 AND 3");
 				t.integer("sell_price").defaults("100");
 				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price.
 				t.integer("buy_price").defaults("-1");

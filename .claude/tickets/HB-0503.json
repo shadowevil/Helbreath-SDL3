@@ -1,0 +1,18 @@
+{
+  "id": "HB-0503",
+  "summary": "Mastery +1: 1999 sound and status feed line",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T17:46:43Z",
+  "updated": "2026-10-13T18:02:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: when a mastery gains +1, play the 1999 skill-up sound and post '+1 <mastery name>' to the status feed (HB-0480).\n"
+}

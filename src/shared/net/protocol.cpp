@@ -322,6 +322,7 @@ namespace hb::shared::net
 			writer.write_u8(item.pos_z);
 			writer.write_u16(item.current_durability);
 			writer.write_u16(item.max_durability);
+			writer.write_u8(item.is_soulbound); // appended (HB-0502)
 		}
 
 		void read_inventory_item(payload_reader& reader, inventory_item& item)
@@ -336,6 +337,7 @@ namespace hb::shared::net
 			item.pos_z = reader.read_u8();
 			item.current_durability = reader.read_u16();
 			item.max_durability = reader.read_u16();
+			item.is_soulbound = reader.read_u8();
 		}
 
 		// the buy-back pool list (shop_open and shop_state carry the identical shape)
@@ -2055,6 +2057,9 @@ namespace hb::shared::net
 			writer.write_u16(row.color_id); // appended (HB-0450)
 			writer.write_u8(row.faction_restriction); // appended (HB-0463)
 			writer.write_u8(static_cast<std::uint8_t>(row.mastery_id)); // appended (HB-0493): i8, two's complement
+			writer.write_u8(row.unique_equipped_limit); // appended (HB-0502)
+			writer.write_u8(row.is_unique);
+			writer.write_u8(row.bind_type);
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -2121,6 +2126,9 @@ namespace hb::shared::net
 			row.color_id = reader.read_u16();
 			row.faction_restriction = reader.read_u8();
 			row.mastery_id = static_cast<std::int8_t>(reader.read_u8());
+			row.unique_equipped_limit = reader.read_u8();
+			row.is_unique = reader.read_u8();
+			row.bind_type = reader.read_u8();
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);

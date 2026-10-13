@@ -129,6 +129,7 @@ namespace hb::server
 		// NULL = never initialised; the enter makes it concrete from the definition.
 		std::optional<std::int64_t> current_durability;
 		std::int64_t usage_count = 0;
+		bool is_soulbound = false; // HB-0502: a soulbound_on_equip instance first worn
 	};
 
 	// One hb_player.character_spells row.
@@ -149,6 +150,7 @@ namespace hb::server
 	// (db_off_tick P3): a sale queued write-behind must show in the very next shop view.
 	struct buyback_pool_row
 	{
+		bool is_soulbound = false; // HB-0502: the sold instance was bound; the buy-back copy stays bound
 		std::int64_t id = 0;
 		int item_id = 0;
 		int quantity = 1;

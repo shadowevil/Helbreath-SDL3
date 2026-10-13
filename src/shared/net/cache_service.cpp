@@ -226,7 +226,9 @@ namespace hb::shared::net
 			});
 
 			bool mastery_range_warned = false; // one warning per load, however many rows are out of range
-			world.for_each("items", column_list(columns::names), {}, [&catalog, &mastery_range_warned](const live_row& record)
+			bool binding_range_warned = false; // HB-0502, likewise once per load
+			world.for_each("items", column_list(columns::names), {},
+			               [&catalog, &mastery_range_warned, &binding_range_warned](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -264,6 +266,23 @@ namespace hb::shared::net
 					mastery_range_warned = true;
 				}
 				row.mastery_id = static_cast<std::int8_t>(mastery_fits ? mastery_id : mastery_not_applicable);
+				// HB-0502: a wear limit over 255 travels as 255; an unknown bind as none (the server still enforces it).
+				const std::int64_t wear_limit = cell_int(record, columns::unique_equipped_limit);
+				const std::int64_t bind = cell_int(record, columns::bind_type);
+				const bool bind_known = bind >= static_cast<std::int64_t>(game::item_bind::none) &&
+				                        bind <= static_cast<std::int64_t>(game::item_bind::account_bound);
+				const bool limit_fits = wear_limit <= std::numeric_limits<std::uint8_t>::max();
+				if ((!bind_known || !limit_fits) && !binding_range_warned)
+				{
+					log::warning("cache: item {} has unique_equipped_limit {} / bind_type {}, outside the wire's ranges - "
+					             "sent clamped",
+					             row.id, wear_limit, bind);
+					binding_range_warned = true;
+				}
+				row.unique_equipped_limit = static_cast<std::uint8_t>(
+					std::clamp<std::int64_t>(wear_limit, 0, std::numeric_limits<std::uint8_t>::max()));
+				row.is_unique = cell_int(record, columns::is_unique) != 0 ? 1 : 0;
+				row.bind_type = static_cast<std::uint8_t>(bind_known ? bind : static_cast<std::int64_t>(game::item_bind::none));
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&

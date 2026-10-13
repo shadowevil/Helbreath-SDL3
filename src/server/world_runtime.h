@@ -2205,6 +2205,15 @@ namespace hb::server
 		                                                              int weapon_ammo_sub_type);
 		// HB-0463: may this player obtain or wear the item? false for an item locked to another faction.
 		[[nodiscard]] static bool item_serves_faction(const client_session& session, const item_definition& def);
+		// HB-0502 binding rules; GM mode passes all three, as it does the faction gate.
+		// May this instance leave the character (drop)? False outside GM mode for soulbound_on_pickup, account_bound,
+		// or a soulbound_on_equip instance already worn (is_soulbound).
+		[[nodiscard]] static bool item_may_leave(const client_session& session, const item_definition& def,
+		                                         const hb::shared::net::inventory_item& instance);
+		// May the character obtain one more? False for a unique item already held (worn or in the bag).
+		[[nodiscard]] static bool item_may_obtain(const client_session& session, const item_definition& def);
+		// May one more be worn? False once unique_equipped_limit of this item is worn (0 = no limit).
+		[[nodiscard]] static bool item_may_wear_another(const client_session& session, const item_definition& def);
 		// The bonus of a complete item set the player wears (HB-0465), none when no set is complete.
 		[[nodiscard]] worn_set_bonuses worn_set_bonus(const client_session& session) const;
 		// Spends one unit of a bag stack: the quantity drops, or the last unit's row goes; queued, then the snapshot.
@@ -3950,10 +3959,11 @@ namespace hb::server
 		// or mints one stack of at most that cap when none is held; anything else one row per unit, ids from
 		// `guids`, fanned), every statement appended to `unit`. Returns the count granted, which is all of it only
 		// when the caller asked bag_intake_of first: the rest is NOT granted, so the caller must refuse it first.
-		// Each minted row arrives with `origin`; a top-up mints none.
+		// Each minted row arrives with `origin`; a top-up mints none. `soulbound` (HB-0502) binds what it grants: a
+		// minted row arrives bound, a topped-up stack becomes bound; a bind is never cleared here.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit,
-		                      item_origin origin = item_origin::granted);
+		                      item_origin origin = item_origin::granted, bool soulbound = false);
 
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
