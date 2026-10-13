@@ -1,0 +1,20 @@
+{
+  "id": "HB-0496",
+  "summary": "GM mode: pick up other-faction items; no pick-up sound on a refused pick-up",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T16:57:42Z",
+  "updated": "2026-10-13T17:02:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0492"
+    ]
+  },
+  "body": "User 2026-10-13 (screenshot): a GM in GM mode cannot pick up an item restricted to the other faction ('That item belongs to the other faction.' repeated), and the client still plays the pick-up sound on the refused pick-up. Fix: GM mode skips the faction check on pick-up (as on equip, HB-0492); the pick-up sound plays only when the server confirms the pick-up, never on a refusal.\n\nVerified in game 2026-10-13 (pool07): GM off -> refusal, no sound; GM on -> picked up with sound and feed; ordinary pick-up still plays. Shots build/screenshots/hb0496_*.jpg.\n"
+}

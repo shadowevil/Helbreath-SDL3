@@ -2760,6 +2760,18 @@ namespace hb::server
 		check(location_of(elvine_cape_guid) == not_held && player.inventory.size() == rows_after_drop &&
 		          refused_pickup.wrong_faction,
 		      "item rules: an Aresden player cannot pick up an Elvine cape (item_wrong_faction), it stays on the ground");
+		// HB-0496: in GM mode the same pick-up succeeds; dropped again, so the Elvine check below still finds it.
+		player.gm_mode = true;
+		const sent_to_player gm_pickup = watch([&] { sim.handle_pickup(player, net::pickup_request{}); });
+		const bool gm_took = player.inventory.size() == rows_after_drop + 1 && !gm_pickup.wrong_faction &&
+		                     static_cast<int>(player.inventory.back().item_id) == elvine_cape_id;
+		player.gm_mode = false;
+		if (gm_took)
+		{
+			sim.handle_drop(player, net::drop_item_request{.guid = player.inventory.back().guid, .quantity = whole_stack});
+		}
+		check(gm_took && player.inventory.size() == rows_after_drop,
+		      "item rules: in GM mode an Aresden player picks up the Elvine cape (no item_wrong_faction)");
 		player.entity.set_faction(game::faction::elvine);
 		const sent_to_player own_pickup = watch([&] { sim.handle_pickup(player, net::pickup_request{}); });
 		check(player.inventory.size() == rows_after_drop + 1 && !own_pickup.wrong_faction &&

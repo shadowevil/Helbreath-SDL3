@@ -463,7 +463,8 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::item_gone);
 			return false;
 		}
-		if (!item_serves_faction(session, *def))
+		// GM mode skips the faction gate, as equipping does (HB-0492, HB-0496).
+		if (!session.gm_mode && !item_serves_faction(session, *def))
 		{
 			detail = "the item is locked to another faction";
 			send_action_notice(session, hb::shared::net::notice_code::item_wrong_faction);

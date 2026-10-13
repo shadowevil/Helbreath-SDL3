@@ -800,6 +800,8 @@ namespace hb::client
 		{
 			return; // a snapshot from something else (a move, an equip): the pickup is still pending
 		}
+		// HB-0496: the pick-up sound waits for the server's confirmation, so a refused grab stays silent
+		m_context.audio.play(sound_bindings::event("item_obtained"));
 		const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
 		m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
 		m_pending_pickup_item_id = 0;
