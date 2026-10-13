@@ -348,6 +348,13 @@ namespace hb::server
 			const bool resisted = pending.kind == caster_kind::player &&
 			                      outcome.chance_pct < outcome_chance_certain_pct &&
 			                      m_roll.range(1, outcome_chance_certain_pct) > outcome.chance_pct;
+			// Gain 3 (HB-0490): a harmful outcome reaching a player trains the resist of the spell's element.
+			if (victim_player != nullptr && self_harm && victim_id != caster_id)
+			{
+				note_spell_resist(*victim_player, spell.element, resisted);
+			}
+			// Gain 2: the cast reached someone. A self-cast counts as +2 deliberately (user: affecting anything counts).
+			pending.affected_target = true;
 
 			switch (static_cast<game::outcome_kind>(outcome.kind))
 			{

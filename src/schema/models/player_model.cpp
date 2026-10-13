@@ -92,8 +92,9 @@ namespace hb::shared::schema::models
 				// world start_mastery is above 0 when it creates the character.
 				table_builder t("character_masteries");
 				t.integer("character_id").key();
-				// world masteries(id). CASCADE: a mastery removed from the world leaves every character.
-				t.integer("mastery_id").key();
+				// world masteries(id). CASCADE: a mastery removed from the world leaves every character. Never -1, the
+				// world's not_applicable row (HB-0490).
+				t.integer("mastery_id").key().check("mastery_id >= 0");
 				t.integer("mastery").defaults("0").check("mastery BETWEEN 0 AND 100");
 				// Hidden counter toward the next point.
 				t.integer("progress").defaults("0").check("progress >= 0");

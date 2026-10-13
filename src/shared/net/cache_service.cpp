@@ -868,6 +868,10 @@ namespace hb::shared::net
 			world.for_each("masteries", column_list(columns::names), {}, [&rows](const live_row& record)
 			{
 				const std::int64_t id = cell_int(record, columns::id);
+				if (id == mastery_not_applicable)
+				{
+					return true; // not a mastery: never on the wire (HB-0490)
+				}
 				const std::int64_t sort_order = cell_int(record, columns::sort_order);
 				const auto fits_u8 = [](std::int64_t value)
 				{ return value >= 0 && value <= std::numeric_limits<std::uint8_t>::max(); };

@@ -2735,6 +2735,22 @@ namespace hb::server
 		check(location_of(aresden_cape_guid) == location_equipped && !own_equip.wrong_faction,
 		      "item rules: the player's own faction cape is worn");
 
+		// 1b. GM MODE (HB-0492): the faction gate is skipped while it is on; switched off, the worn piece stays on,
+		// and once removed it cannot be worn again.
+		player.gm_mode = true;
+		const sent_to_player gm_equip =
+			watch([&] { sim.handle_equip(player, net::equip_request{.guid = elvine_cape_guid}); });
+		const bool gm_worn = location_of(elvine_cape_guid) == location_equipped && !gm_equip.wrong_faction;
+		player.gm_mode = false;
+		const bool kept_after_gm = location_of(elvine_cape_guid) == location_equipped;
+		sim.handle_unequip(player, net::unequip_request{.guid = elvine_cape_guid});
+		const sent_to_player after_gm_equip =
+			watch([&] { sim.handle_equip(player, net::equip_request{.guid = elvine_cape_guid}); });
+		check(gm_worn && kept_after_gm && location_of(elvine_cape_guid) == location_inventory &&
+		          after_gm_equip.wrong_faction,
+		      "item rules: GM mode wears another faction's cape; off, it stays worn, and once removed is refused again");
+		sim.handle_equip(player, net::equip_request{.guid = aresden_cape_guid}); // back to step 1's state
+
 		// 2. PICKUP: the Elvine cape, dropped, cannot be picked up by an Aresden player; an Elvine one takes it.
 		sim.handle_drop(player, net::drop_item_request{.guid = elvine_cape_guid, .quantity = whole_stack});
 		const std::size_t rows_after_drop = player.inventory.size();

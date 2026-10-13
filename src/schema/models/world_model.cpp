@@ -354,9 +354,8 @@ namespace hb::shared::schema::models
 				t.integer("damage_min").defaults("0");
 				t.integer("damage_max").defaults("0");
 				t.integer("defense").defaults("0");
-				// The masteries.id this item trains when used (HB-0489); 0 = Hand to hand, a real row. No foreign key yet:
-				// the schema pass would add it before the seed fills masteries. The server refuses boot on an unknown id.
-				t.integer("mastery_id").defaults("0").check("mastery_id >= 0");
+				// The masteries.id this item trains when used (HB-0489); 0 = Hand to hand, -1 = not applicable (HB-0490), both real rows.
+				t.integer("mastery_id").defaults("-1").check("mastery_id >= -1");
 				t.integer("sex_restriction").defaults("0");
 				// The only game::faction that may obtain or equip it (aresden, elvine); 0 = any faction (HB-0463).
 				t.integer("faction_restriction")
@@ -366,6 +365,8 @@ namespace hb::shared::schema::models
 				t.integer("sell_price").defaults("100");
 				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price.
 				t.integer("buy_price").defaults("-1");
+				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::no_action);
+				t.index("idx_items_mastery_id", {"mastery_id"});
 				t.table_check("ck_items_ammo_on_weapons_only",
 				              std::format("ammo_sub_type = 0 OR item_type = {}", static_cast<int>(game::item_type::weapon)));
 				t.table_check("ck_items_effect_slot2_after_slot1", "effect_id2 = 0 OR effect_id1 <> 0");
@@ -525,8 +526,8 @@ namespace hb::shared::schema::models
 				// mastery.<internal_name>.name / .description.
 				table_builder t("masteries");
 				// Identity. Authored ids from 0 (Hand to hand), never reassigned: player character_masteries points here.
-				// key() without rowid(): id 0 is a real row.
-				t.integer("id").key().check("id >= 0");
+				// key() without rowid(): id 0 is a real row, and -1 not_applicable (HB-0490) the inert row non-weapons name.
+				t.integer("id").key().check("id >= -1");
 				t.text("internal_name")
 					.unique()
 					.max_length(authored_name_max_length)
@@ -537,6 +538,9 @@ namespace hb::shared::schema::models
 				t.integer("mastery_group").check("mastery_group BETWEEN 0 AND 3");
 				t.integer("gain_type").check("gain_type BETWEEN 0 AND 4");
 				t.integer("element").null().check("element BETWEEN 0 AND 4");
+				// HB-0490: units the step from 99 to 100 costs; step n -> n+1 costs max(5, ceil(top * ((n + 1) / 100)^3)).
+				// Seeded per gain type (skills plan sect. 7.8); the default only fills a row before its seed runs.
+				t.integer("top_step_cost").defaults("10000").check("top_step_cost > 0");
 				// Starting value: what a new character is given (resistances 5).
 				t.integer("start_mastery").defaults("0").check("start_mastery BETWEEN 0 AND 100");
 				// Display.

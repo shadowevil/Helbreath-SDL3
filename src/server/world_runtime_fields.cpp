@@ -624,6 +624,11 @@ namespace hb::server
 						}
 						const bool resisted = outcome.chance_pct < outcome_chance_certain_pct &&
 						                      m_roll.range(1, outcome_chance_certain_pct) > outcome.chance_pct;
+						// Gain 3 (HB-0490): a field's harmful outcome on another player trains that element's resist.
+						if (victim_player != nullptr && harms && victim_id != field.caster_id)
+						{
+							note_spell_resist(*victim_player, field.element, resisted);
+						}
 						switch (static_cast<game::outcome_kind>(outcome.kind))
 						{
 						case game::outcome_kind::damage:

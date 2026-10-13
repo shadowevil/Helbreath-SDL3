@@ -2,14 +2,30 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <schemata/driver/driver.h>
 #include <schemata/model/model.h>
 #include <schemata/schema/differ.h>
+#include <schemata/schema/migrate.h>
 
 namespace schemata {
+
+/// A foreign key `ensure_schema()` held back from a run, to be added by the
+/// next one. See `EnsureResult::deferred_foreign_keys`.
+struct DeferredForeignKey {
+    /// The table the key is declared on, which already had rows.
+    std::string table;
+
+    /// The key's name.
+    std::string name;
+
+    /// The table it references, which this run created.
+    std::string referenced_table;
+};
 
 /// What `ensure_schema()` did.
 struct EnsureResult {
@@ -27,6 +43,30 @@ struct EnsureResult {
     /// (`DiffOptions::backup_schema`, `DiffOptions::backup`), as the server
     /// has it; empty when it made no copy.
     std::string backup_schema{};
+
+    /// New foreign keys this run did not add, because the table each
+    /// references was created by this same run -- empty, so every row of a
+    /// table that already had rows with a value in the key referenced nothing
+    /// yet. Empty when nothing was deferred.
+    ///
+    /// The rest of the model is applied as usual, and the fingerprint is not
+    /// recorded: the database is not yet in line with the model. The keys are
+    /// added by the next `ensure_schema()`, which puts each to the rows then,
+    /// as any new key is put -- refused, naming the rows, if any still
+    /// reference nothing. So the phased startup that seeds the new table runs
+    /// `ensure_schema()` once more after the seed, which is the post-seed
+    /// constraint pass and costs one query when nothing was deferred:
+    ///
+    ///     migrate(db, all, {.phase = MigrationPhase::before_schema});
+    ///     ensure_schema(db, model);
+    ///     migrate(db, all, {.phase = MigrationPhase::after_schema});
+    ///     ensure_schema(db, model);  // adds what the first one deferred
+    ///
+    /// Each deferral is in `diff.notices` as well. That and this list are the
+    /// only report: the library writes no log. A caller that runs a bare
+    /// `ensure_schema()` must check this list and run the post-seed pass when
+    /// it is not empty -- or call `migrate_and_ensure()`, which does.
+    std::vector<DeferredForeignKey> deferred_foreign_keys{};
 };
 
 /// Build and heal: bring the database in line with the model.
@@ -52,6 +92,52 @@ struct EnsureResult {
 ///         destructive operations that were not opted into.
 EnsureResult ensure_schema(driver::Connection& connection, const Model& model,
                            const DiffOptions& options = {});
+
+/// What `migrate_and_ensure()` did, pass by pass.
+struct StartupResult {
+    /// The `before_schema` pass.
+    MigrateResult before;
+
+    /// The first `ensure_schema()`.
+    EnsureResult schema;
+
+    /// The `after_schema` pass.
+    MigrateResult after;
+
+    /// The post-seed `ensure_schema()`, run only when the first one deferred a
+    /// foreign key; it adds them. Unset when nothing was deferred.
+    std::optional<EnsureResult> post_seed{};
+};
+
+/// The phased startup in one call: `migrate()` the `before_schema` pass,
+/// `ensure_schema()`, `migrate()` the `after_schema` pass, and -- only when the
+/// first `ensure_schema()` deferred a foreign key into a table it created --
+/// `ensure_schema()` once more, which adds that key now the seed has filled
+/// the table, or refuses it, naming the rows, if any still reference nothing.
+/// Equivalent to the four calls by hand:
+///
+///     migrate(db, all, {.phase = MigrationPhase::before_schema});
+///     ensure_schema(db, model);
+///     migrate(db, all, {.phase = MigrationPhase::after_schema});
+///     ensure_schema(db, model);  // only needed when a key was deferred
+///
+/// `migrate_options` is used for both passes, its `phase` set for each and its
+/// `dry_run` refused: a dry run of a startup cannot know what the schema step
+/// would leave for the seed. `schema_options` is given to both
+/// `ensure_schema()` calls.
+///
+/// \throws schema_error for `migrate_options.dry_run`, before anything runs.
+/// \throws whatever the step that fails throws -- the `before_schema`
+///         `migrate()`, the first `ensure_schema()`, the `after_schema`
+///         `migrate()` or the post-seed `ensure_schema()` (a key still
+///         orphaned after the seed is refused there as `schema_error`). The
+///         steps before it stay done: their migrations recorded, their schema
+///         applied. A deferred key stays deferred, with no fingerprint
+///         recorded, so the next call or `ensure_schema()` takes it up again.
+StartupResult migrate_and_ensure(driver::Connection& connection,
+                                 const std::vector<Migration>& migrations, const Model& model,
+                                 const MigrateOptions& migrate_options = {},
+                                 const DiffOptions&    schema_options  = {});
 
 /// Attest only: report drift without changing anything.
 ///
@@ -227,7 +313,7 @@ struct CopySchemaResult {
 /// through the client in the connection's character set, which is utf8mb4
 /// unless `MySqlOptions::charset` says otherwise.
 ///
-/// 	hrows schema_error on SQLite -- whose database is one file, copied whole
+/// \throws schema_error on SQLite -- whose database is one file, copied whole
 ///         by the online backup API (`sqlite3_backup_init()`) or `VACUUM INTO`
 ///         -- inside a transaction the caller opened, for a name that cannot be
 ///         a schema's, for a `from` the server does not have, and for a `to`
@@ -292,6 +378,11 @@ inline constexpr std::string_view meta_table = "__schemata_meta";
 /// `schema` reads another schema's than the session's own, leaving the session
 /// where it was. Naming one needs the connection to have a default schema of
 /// its own to go back to.
+///
+/// Empty after a run that deferred a foreign key
+/// (`EnsureResult::deferred_foreign_keys`): such a run clears what was
+/// recorded, since the database is in line with no model until the key is
+/// added.
 [[nodiscard]] std::string recorded_fingerprint(driver::Connection& connection,
                                                std::string_view    schema = {});
 

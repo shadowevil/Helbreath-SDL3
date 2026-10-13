@@ -86,7 +86,7 @@ namespace hb::client
 		const std::string gender_str = item_text::sex_restriction_line(item.sex_restriction);
 		// the faction-lock line (HB-0463), red for the other side; and one line per set the piece belongs to
 		const std::string faction_str = item_text::faction_restriction_line(item.faction_restriction);
-		const bool faction_blocked = ctx.wearer_faction != unknown_wearer_faction &&
+		const bool faction_blocked = !ctx.wearer_gm_mode && ctx.wearer_faction != unknown_wearer_faction &&
 		                             !hb::shared::game::faction_can_use(item.faction_restriction, ctx.wearer_faction);
 		const std::vector<item_text::set_line> set_strs = item_text::set_lines(ctx.content, item.item_id, ctx.worn_item_ids);
 		// the stack-size line (empty for a single); drawn right-aligned at the very bottom, below the description

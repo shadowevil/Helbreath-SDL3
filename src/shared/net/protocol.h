@@ -1626,6 +1626,9 @@ namespace hb::shared::net
 	inline constexpr std::size_t max_mastery_bonuses = 0xff;
 	// The 'no element' value of mastery_cache_row::element (masteries.element is NULL).
 	inline constexpr std::uint8_t mastery_no_element = 0xff;
+	// masteries.id -1 'not_applicable' (HB-0490): an item that is no weapon or shield. Trains nothing; never in the
+	// roster resource, a character row or character_masteries (their ids are u8).
+	inline constexpr std::int64_t mastery_not_applicable = -1;
 
 	// One mastery as the masteries cache carries it (hb_world masteries, HB-0489). Name and description:
 	// 'mastery.<internal_name>.name' / '.description' in loc_mastery.

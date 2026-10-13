@@ -101,6 +101,10 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.long_sword");
 		case hb::shared::game::item_sub_type::one_handed_axe:
 			return lang::localized("item.subtype.one_handed_axe");
+		case hb::shared::game::item_sub_type::two_handed_axe:
+			return lang::localized("item.subtype.two_handed_axe");
+		case hb::shared::game::item_sub_type::fencing:
+			return lang::localized("item.subtype.fencing");
 		case hb::shared::game::item_sub_type::pickaxe:
 			return lang::localized("item.subtype.pickaxe");
 		case hb::shared::game::item_sub_type::hammer:

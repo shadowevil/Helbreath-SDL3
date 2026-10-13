@@ -1496,6 +1496,100 @@ namespace hb::server
 		{
 			check(false, "masteries: the seeded roster carries magic_resistance (id 10)");
 		}
+
+		// HB-0490 MASTERY GAIN: the 7.8 curve, carry-over, the stop at 100, no-target, the bundled send, and id -1.
+		constexpr int probe_top_cost = 10000;
+		constexpr int last_step_from = 99;
+		constexpr int mid_step_from = 49;
+		constexpr std::uint32_t mid_step_cost = 1250; // ceil(10000 * 0.5^3)
+		constexpr int double_trap_from = 9;           // 10000 * 10^3 / 100^3 is exactly 10; a double gave 11
+		constexpr std::uint32_t double_trap_cost = 10;
+		check(mastery_step_cost(double_trap_from, probe_top_cost) == double_trap_cost,
+		      "mastery gain: step 9 costs exactly 10 (integer ceiling, no double round-up)");
+		check(mastery_step_cost(0, probe_top_cost) == mastery_step_cost_floor &&
+		          mastery_step_cost(last_step_from, probe_top_cost) == static_cast<std::uint32_t>(probe_top_cost) &&
+		          mastery_step_cost(mid_step_from, probe_top_cost) == mid_step_cost,
+		      "mastery gain: step 0 costs the floor 5, step 49 costs 1250, step 99 costs top_step_cost");
+		constexpr std::uint32_t carry_units = 12; // 5 + 5 for two floor steps, 2 left over
+		constexpr int carried_mastery = 2;
+		constexpr std::uint32_t carried_progress = 2;
+		const mastery_advance carried = advance_mastery(0, 0, carry_units, probe_top_cost);
+		check(carried.mastery == carried_mastery && carried.progress == carried_progress,
+		      "mastery gain: 12 units from 0 take two floor steps and carry 2 over");
+		constexpr std::uint32_t near_top_progress = probe_top_cost - 1;
+		const mastery_advance topped =
+			advance_mastery(last_step_from, near_top_progress, mastery_units_success, probe_top_cost);
+		const mastery_advance held_top = advance_mastery(net::mastery_max, 0, mastery_units_success, probe_top_cost);
+		check(topped.mastery == net::mastery_max && topped.progress == 0 && held_top.mastery == net::mastery_max &&
+		          held_top.progress == 0,
+		      "mastery gain: the last step lands on 100 with progress dropped; at 100 nothing moves");
+		constexpr int hand = hand_to_hand_mastery_id;
+		static_cast<void>(sim.set_mastery(owner, hand, 0, 0));
+		owner.masteries_unsent = false;
+		owner_mark = owner.conn.queued_bytes().size();
+		const bool zero_moved = sim.raise_mastery(owner, hand, 0);
+		check(!zero_moved && !owner.masteries_unsent && owner.masteries_unsaved.empty(),
+		      "mastery gain: 0 units (a swing at no target) moves and marks nothing");
+		const bool raised_a = sim.raise_mastery(owner, hand, mastery_units_success);
+		const bool raised_b = sim.raise_mastery(owner, hand, mastery_units_attempt);
+		const bool raised_c = sim.raise_mastery(owner, hand, mastery_units_success);
+		int before_flush = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			before_flush += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		sim.flush_mastery_sends();
+		int after_flush = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			after_flush += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		const auto hand_entry = std::ranges::find(owner.masteries, static_cast<std::uint8_t>(hand),
+		                                          &net::character_mastery_entry::mastery_id);
+		check(raised_a && raised_b && raised_c && before_flush == 0 && after_flush == 1 &&
+		          hand_entry != owner.masteries.end() && hand_entry->mastery == 1 && hand_entry->progress == 0 &&
+		          owner.masteries_unsaved.contains(static_cast<std::uint8_t>(hand)),
+		      "mastery gain: three gains send nothing until the flush, then exactly one 0x0205 (5 units: 0 -> 1)");
+		// Two owners in one pass: each gets exactly one 0x0205, however many gains it held.
+		watcher.masteries_unsent = false;
+		owner_mark = owner.conn.queued_bytes().size();
+		const std::size_t watcher_gain_mark = watcher.conn.queued_bytes().size();
+		const bool pair_raised = sim.raise_mastery(owner, hand, mastery_units_success) &&
+		                         sim.raise_mastery(owner, hand, mastery_units_attempt) &&
+		                         sim.raise_mastery(watcher, hand, mastery_units_success) &&
+		                         sim.raise_mastery(watcher, hand, mastery_units_attempt);
+		sim.flush_mastery_sends();
+		int owner_sends = 0;
+		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
+		{
+			owner_sends += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		int watcher_sends = 0;
+		for (const net::message& sent : self_test_queued_messages(watcher, watcher_gain_mark))
+		{
+			watcher_sends += net::character_masteries::deserialize(sent).has_value() ? 1 : 0;
+		}
+		check(pair_raised && owner_sends == 1 && watcher_sends == 1,
+		      "mastery gain: two owners with gains in one pass get exactly one 0x0205 each");
+		watcher.masteries_unsaved.clear();
+		write_unit flushed = atomic_unit(unit_mastery_set);
+		sim.take_mastery_progress(owner, flushed);
+		check(flushed.ops.size() == 1 && owner.masteries_unsaved.empty(),
+		      "mastery gain: the marked mastery persists as one row upsert and the mark clears");
+
+		const auto not_applicable = static_cast<int>(net::mastery_not_applicable);
+		const std::size_t held_count = owner.masteries.size();
+		const bool raise_na = sim.raise_mastery(owner, not_applicable, mastery_units_success);
+		const bool set_na = sim.set_mastery(owner, not_applicable, 1, 0);
+		std::vector<net::character_mastery_entry> before_load = owner.masteries;
+		sim.load_character_masteries(owner, {stored_mastery{net::mastery_not_applicable, 1, 0}});
+		const bool load_dropped_na = owner.masteries.empty();
+		owner.masteries = std::move(before_load);
+		const bool roster_clean = std::ranges::none_of(sim.m_mastery_roster, [](const net::mastery_cache_row& row)
+		                                               { return row.internal_name == "not_applicable"; });
+		check(!raise_na && !set_na && owner.masteries.size() == held_count && owner.masteries_unsaved.empty() &&
+		          load_dropped_na && roster_clean,
+		      "mastery gain: id -1 (not_applicable) is never raised, set, loaded, stored or in the roster resource");
 		return check.ok();
 	}
 

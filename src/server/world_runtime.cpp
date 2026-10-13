@@ -176,6 +176,7 @@ namespace hb::server
 		}
 		// An item naming no mastery would train nothing (HB-0489): refused at boot, as the tints are.
 		load_mastery_roster();
+		load_mastery_step_costs(world); // HB-0490: the gain curve's top step per mastery
 		std::string mastery_fault;
 		if (!item_masteries_resolve(mastery_fault))
 		{
@@ -687,6 +688,7 @@ namespace hb::server
 				if (now - m_last_durability_flush_seconds >= durability_flush_interval_seconds)
 				{
 					flush_worn_durability(); // the dirty-item snapshot: a unit per player whose gear wore
+					flush_mastery_progress(); // HB-0490: mastery gains ride the same cadence
 					m_last_durability_flush_seconds = now;
 				}
 				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
@@ -764,6 +766,7 @@ namespace hb::server
 			m_cache_reader.pump();
 			m_phase_persistence_seconds = monotonic_seconds() - persistence_started;
 
+			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
 			{

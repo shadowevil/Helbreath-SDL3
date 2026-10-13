@@ -155,6 +155,8 @@ namespace hb::client
 		int wearer_sex = unknown_wearer_sex;
 		// the local player's game::faction; the item tooltip reds a faction-locked item of the other side
 		int wearer_faction = unknown_wearer_faction;
+		// the local player is in GM mode, which wears any side's item, so no faction line reds (HB-0492)
+		bool wearer_gm_mode = false;
 		// the item ids the local player wears, so a set piece's tooltip counts the worn pieces (HB-0465)
 		std::vector<int> worn_item_ids;
 		bool shift_down = false;

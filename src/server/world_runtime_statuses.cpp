@@ -994,6 +994,13 @@ namespace hb::server
 					                                                 tick.source.caster_id},
 					                                   nullptr, now, damage_delivery::status_tick);
 				      }
+				      // Gain 4 (HB-0490): a poison tick that took HP is +1. A resisted tick (+2) needs a per-tick resist
+				      // roll, which does not exist; it would sit before apply_health_delta above.
+				      if (outcome.damage > 0 && tick.status_name == cure_poison_status_name)
+				      {
+					      static_cast<void>(raise_mastery(session, mastery_for_gain(mastery_gain_type::poison),
+					                                      mastery_units_attempt));
+				      }
 				      // After the health call: bar first, number second (the funnel's), as every damage site.
 				      announce_status_tick(victim_id, tick.source.caster_id, outcome.damage, outcome.killed);
 				      note_tick("player", victim_id, tick.status_name, tick.rolled, magic_scale, outcome.damage,

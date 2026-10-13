@@ -808,6 +808,38 @@ anything the layer cannot express, that is a request to the `sql` agent, not a w
 - Still open: rank-bonus tiers vs per-point bonus, the shared total cap and header counter, the final art list,
   and whether masteries are raised only by use (section 11 recommends use only).
 
+### 7.8 The gain curve (user decisions, 2026-10-13)
+
+Supersedes the SSN curve and the caps in 7.6 for masteries; the one-function rule in 7.6 stands.
+
+- **Units.** Progress is a counter. A success adds 2, an attempt that fails adds 1, and no real target adds 0.
+
+  | Gain type | +2 | +1 | 0 |
+  |---|---|---|---|
+  | 0 attack | hit lands | miss on a real target | swing at empty air |
+  | 1 block | blow blocked | hit through the shield | no shield equipped |
+  | 2 magic cast | spell affects a target | cast at an empty tile in range | fizzle, no mana, out of range |
+  | 3 element resist | spell resisted | spell taken | - |
+  | 4 poison | tick resisted | tick took damage | - |
+
+- **Curve.** Steep (cubed). The cost of the step from mastery `n` to `n+1` is
+  `max(5, ceil(top_step_cost * ((n + 1) / 100)^3))` units. All masteries share it.
+- **Top step per mastery.** `masteries.top_step_cost` is a data column, seeded from the gain type:
+
+  | Gain type | Top step (units) |
+  |---|---|
+  | attack | 10000 |
+  | block | 5000 |
+  | cast | 5000 |
+  | element resist | 3000 |
+  | poison | 3000 |
+
+  The attack cost of 10000 means 5000 hits or 10000 misses for 99 to 100. One mastery is tuned by editing its row, never by code.
+- **Leftovers.** On a step, the leftover progress carries over. At 100, progress stops.
+- **Deferred.** The total mastery cap, the stat ceilings and any anti-farm rule. Hits on weak targets count for now.
+
+---
+
 ## 8. Phases
 
 **(P)** = coordinated pair, both sides land in one change set.

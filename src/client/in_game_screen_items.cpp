@@ -289,8 +289,9 @@ namespace hb::client
 			}
 		}
 		// Faction gate (HB-0463): the other side's item is refused up front; the server enforces it too.
+		// GM mode wears any side's item (HB-0492), as the server allows.
 		if (const panel_item* item = find_owned_item_by_guid(guid);
-		    item != nullptr && !game::faction_can_use(item->faction_restriction, static_cast<int>(m_player.get_faction())))
+		    item != nullptr && !m_self_gm_mode && !game::faction_can_use(item->faction_restriction, static_cast<int>(m_player.get_faction())))
 		{
 			show_notice(hb::shared::net::notice_code::item_wrong_faction);
 			return;
