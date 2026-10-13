@@ -1,6 +1,7 @@
 #include "in_game_screen.h"
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
+#include "content_box.h" // fill_rounded_rect + ui_corner_radius_tight: the ground label plate
 #include "content_cache.h"
 #include "entity_renderer.h"
 #include "font_cache.h" // the glyph-atlas size cache: post-scaled text takes its atlas from here
@@ -12,6 +13,7 @@
 #include "ui_effects.h" // ease_out_cubic - the damage number's climb
 
 #include "shared/game/entity_registry.h"
+#include "shared/game/item.h" // item_type::currency: a gold stack labels its amount
 #include "shared/game/relationship.h"
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
@@ -21,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -124,6 +127,7 @@ namespace hb::client
 
 	void in_game_screen::draw_ground_item_labels(renderer& target)
 	{
+		m_ground_label_plates.clear();
 		if (!ground_names_visible())
 		{
 			return;
@@ -133,7 +137,6 @@ namespace hb::client
 		const float world_scale = world_text_scale();
 		// The pinned face carries the logical metrics; the atlas is baked at the world scale. Resolved once.
 		font& label_font = m_context.font_regular;
-		font& draw_font = m_context.fonts.at(font_face::general, label_font.get_pixel_height(), world_scale);
 		const int origin_x = m_camera.origin_x();
 		const int origin_y = m_camera.origin_y();
 
@@ -155,6 +158,19 @@ namespace hb::client
 				slot.top = &gi;
 			}
 		}
+		// a smaller face than today (HB-0497); widths are cached per text and scale, so a frame only looks them up
+		font& draw_font = m_context.fonts.at(font_face::general,
+		                                     label_font.get_pixel_height() - ground_label_font_reduction, world_scale);
+		if (m_ground_label_width_scale != world_scale)
+		{
+			m_ground_label_widths.clear();
+			m_ground_label_width_scale = world_scale;
+		}
+		const float pad_x = static_cast<float>(ground_label_pad_x) * world_scale;
+		const float pad_y = static_cast<float>(ground_label_pad_y) * world_scale;
+		const float text_h = static_cast<float>(draw_font.get_line_height()) * world_scale;
+		std::vector<placed_label> labels;
+		labels.reserve(tiles.size());
 		for (const auto& [key, slot] : tiles)
 		{
 			if (slot.top == nullptr)
@@ -169,9 +185,25 @@ namespace hb::client
 			{
 				continue;
 			}
+			// a currency stack names its amount, the gold tooltip's grouped number (HB-0497)
+			const hb::shared::net::item_cache_row* def =
+				slot.top->item_id > 0 && slot.top->item_id <= std::numeric_limits<std::uint16_t>::max()
+					? m_context.content.item_of(static_cast<std::uint16_t>(slot.top->item_id))
+					: nullptr;
+			if (def != nullptr && def->item_type == static_cast<std::uint16_t>(hb::shared::game::item_type::currency))
+			{
+				text = item_text::currency_label(text, static_cast<int>(slot.top->quantity));
+			}
 			if (slot.count > 1)
 			{
 				text += ground_label_stack_ellipsis;
+			}
+			auto width = m_ground_label_widths.find(text);
+			if (width == m_ground_label_widths.end())
+			{
+				width = m_ground_label_widths
+				            .emplace(text, static_cast<float>(draw_font.measure_text(text)) * world_scale)
+				            .first;
 			}
 			// A world distance above the tile centre, so the label holds its place at any zoom.
 			const int world_cx = slot.top->tile_x * tile_pixels + tile_pixels / 2;
@@ -179,11 +211,64 @@ namespace hb::client
 			const float center_x = static_cast<float>(m_camera.to_screen_x(world_cx)) / zoom * overlay_scale;
 			const float top_y = static_cast<float>(m_camera.to_screen_y(world_cy)) / zoom
 			    - static_cast<float>(ground_label_gap_pixels) * world_scale;
-			// measured through the atlas it is DRAWN from, so a centred label centres on exactly what lands
-			const float x =
-				center_x - static_cast<float>(draw_font.measure_text(text)) * world_scale / 2.0f;
-			draw_font.draw_text_scaled(target, text, x + 1.0f, top_y + 1.0f, world_scale, creature_name_shadow);
-			draw_font.draw_text_scaled(target, text, x, top_y, world_scale, ground_label_color);
+			const float plate_w = width->second + pad_x * 2.0f;
+			labels.push_back(placed_label{std::move(text), slot.top->tile_x, slot.top->tile_y,
+			                              center_x - plate_w / 2.0f, top_y - pad_y, plate_w, text_h + pad_y * 2.0f});
+		}
+		separate_ground_labels(labels, static_cast<float>(ground_label_spacing) * world_scale);
+		m_ground_label_plates = std::move(labels);
+		const placed_label* hovered = ground_label_at(m_context.mouse_x, m_context.mouse_y);
+		for (const placed_label& label : m_ground_label_plates)
+		{
+			const rect plate{static_cast<int>(std::lround(label.left)), static_cast<int>(std::lround(label.top)),
+			                 static_cast<int>(std::lround(label.width)), static_cast<int>(std::lround(label.height))};
+			fill_rounded_rect(target, plate, ui_corner_radius_tight,
+			                  &label == hovered ? ground_label_plate_hover_color : ground_label_plate_color);
+			draw_font.draw_text_scaled(target, label.text, label.left + pad_x, label.top + pad_y, world_scale,
+			                           ground_label_color);
+		}
+	}
+
+	const in_game_screen::placed_label* in_game_screen::ground_label_at(int ui_x, int ui_y) const
+	{
+		const float x = static_cast<float>(ui_x);
+		const float y = static_cast<float>(ui_y);
+		// the last drawn is on top, so search back to front
+		for (auto label = m_ground_label_plates.rbegin(); label != m_ground_label_plates.rend(); ++label)
+		{
+			if (x >= label->left && x < label->left + label->width && y >= label->top && y < label->top + label->height)
+			{
+				return &*label;
+			}
+		}
+		return nullptr;
+	}
+
+	void in_game_screen::separate_ground_labels(std::vector<placed_label>& labels, float spacing)
+	{
+		// top to bottom, each plate settles below any earlier one it would overlap - Diablo 2's stacking, so a pile
+		// reads as a short column of names over the items rather than one smear
+		std::sort(labels.begin(), labels.end(),
+		          [](const placed_label& a, const placed_label& b) { return a.top < b.top; });
+		for (std::size_t index = 0; index < labels.size(); ++index)
+		{
+			placed_label& mine = labels[index];
+			bool moved = true;
+			while (moved)
+			{
+				moved = false;
+				for (std::size_t earlier = 0; earlier < index; ++earlier)
+				{
+					const placed_label& other = labels[earlier];
+					const bool across = mine.left < other.left + other.width && other.left < mine.left + mine.width;
+					const bool down = mine.top < other.top + other.height + spacing && other.top < mine.top + mine.height;
+					if (across && down)
+					{
+						mine.top = other.top + other.height + spacing;
+						moved = true;
+					}
+				}
+			}
 		}
 	}
 

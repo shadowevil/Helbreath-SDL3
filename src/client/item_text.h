@@ -62,6 +62,8 @@ namespace hb::client::item_text
 
 	// a currency stack's one line: its amount, bold
 	[[nodiscard]] std::string currency_amount(int quantity);
+	// a currency stack on the ground, plain text: "1,250 Gold" (HB-0497)
+	[[nodiscard]] std::string currency_label(std::string_view name, int quantity);
 
 	// lang.json names for the item enum codes (shared/game/item.h) as the wire sends them. Every function here
 	// returns "" for a line the tooltip should omit (an unknown or "none" code, an absent value).

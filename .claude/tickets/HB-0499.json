@@ -1,0 +1,18 @@
+{
+  "id": "HB-0499",
+  "summary": "Restore the six angel pendants (tier 0 only)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T17:06:19Z",
+  "updated": "2026-10-13T17:06:19Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: restore the angel pendants removed by the 0040 forge rebuild, base (tier 0) models only: the six pendants (Geburiel, Agiliel, Raziel, Jophiel, Raphael, Ruhiel), display_ids 341..346, each effect_id1 -> existing summon_pet t0 item_effects 12..17. New ids after 61. Tiers 1-4 stay out.\n"
+}

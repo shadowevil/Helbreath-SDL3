@@ -394,6 +394,13 @@ namespace hb::client
 				                m_context.archives);
 				return;
 			}
+			// HB-0497: a ground label takes the click over the world under it and walks to its own item's tile
+			// (the nudged plate still names that tile); the same move a click on the tile issues
+			if (const placed_label* label = ground_label_at(incoming.x, incoming.y); label != nullptr)
+			{
+				issue_move_to(label->tile_x, label->tile_y);
+				return;
+			}
 			m_left_held = true; // arm the held-action follow (update_held_left_action re-selects the mode by cursor)
 			// What you click is what you see: the pick first, and self-pickup only where our sprite is on top.
 			const cursor_pick hit = pick_at(incoming.x, incoming.y);
