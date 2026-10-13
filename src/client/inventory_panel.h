@@ -147,6 +147,8 @@ namespace hb::client
 		// the rows the item shows, top to bottom (layout B's order)
 		static std::vector<row_spec> build_rows(screen_context& ctx, const panel_item& item);
 		// the stats grid, requirements and effects sections of build_rows
+		// the binding and uniqueness lines, on every layout the item has (HB-0502, HB-0511)
+		static void add_binding_rows(std::vector<row_spec>& rows, const panel_item& item);
 		static void add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_requirement_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);
 		static void add_effect_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item);

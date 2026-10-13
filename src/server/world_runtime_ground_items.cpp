@@ -365,10 +365,11 @@ namespace hb::server
 			             item_id_local);
 			return;
 		}
-		// A bound item never leaves the character (HB-0502); GM mode may drop it.
-		if (!item_may_leave(session, *def, *found))
+		// A bound item never leaves the character (HB-0502), GM mode included (HB-0511).
+		if (!item_may_leave(*def, *found))
 		{
 			send_action_notice(session, hb::shared::net::notice_code::item_bound);
+			send_inventory_snapshot(session); // the client puts the dragged item back (HB-0511)
 			return;
 		}
 
@@ -389,6 +390,7 @@ namespace hb::server
 		if (placed == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
+			send_inventory_snapshot(session); // the client puts the dragged item back (HB-0511)
 			return;
 		}
 		// split the source: a full drop removes the row + inventory entry; a partial drop keeps the remainder
@@ -570,3 +572,4 @@ namespace hb::server
 		}
 	}
 } // namespace hb::server
+

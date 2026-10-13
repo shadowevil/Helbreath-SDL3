@@ -1,0 +1,20 @@
+{
+  "id": "HB-0511",
+  "summary": "Bound item drop: no prompt/sound on refusal, no GM bypass, bound state on every tooltip",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T18:38:55Z",
+  "updated": "2026-10-13T20:44:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0502"
+    ]
+  },
+  "body": "User 2026-10-13, after testing HB-0502:\n1. Dropping a soulbound item is refused by the server, but the client still shows the stack indicator (quantity prompt) and plays the drop sound. A refused drop must show neither.\n2. GM mode drops bound items. It must not: a bound item cannot be dropped by anyone until a GM unbinds it (HB-0505). GM bypass for bind is removed (unique / equip-limit bypass unchanged).\n3. Every item tooltip must display its bound state - every layout, including the condensed currency layout (Enemy Kill Token).\n"
+}

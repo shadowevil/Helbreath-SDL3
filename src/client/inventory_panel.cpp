@@ -45,6 +45,19 @@ namespace hb::client
 		}
 	}
 
+	void inventory_panel::add_binding_rows(std::vector<row_spec>& rows, const panel_item& item)
+	{
+		// binding and uniqueness read first, straight under the band
+		for (const std::string& line : {item_text::bind_line(item.bind_type, item.is_soulbound),
+		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit)})
+		{
+			if (!line.empty())
+			{
+				rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {}, tooltip_style::name_color});
+			}
+		}
+	}
+
 	void inventory_panel::add_stat_rows(std::vector<row_spec>& rows, screen_context& ctx, const panel_item& item)
 	{
 		const auto grid = [&rows](std::string_view label_key, std::string value, const color& value_ink)
@@ -190,6 +203,7 @@ namespace hb::client
 			// currency is one line: the name, and the amount growing leftward from the right edge
 			rows.push_back(row_spec{row_kind::currency, name, item_text::currency_amount(item.quantity),
 			                        tooltip_style::name_color, tooltip_style::name_color});
+			add_binding_rows(rows, item);
 			return rows;
 		}
 		rows.push_back(row_spec{row_kind::name, name, {}, tooltip_style::name_color});
@@ -198,15 +212,7 @@ namespace hb::client
 		{
 			rows.push_back(row_spec{row_kind::sub, sub, {}, tooltip_style::accent_color});
 		}
-		// HB-0502: binding and uniqueness read first, straight under the band
-		for (const std::string& line : {item_text::bind_line(item.bind_type, item.is_soulbound),
-		                                item_text::unique_line(item.is_unique, item.unique_equipped_limit)})
-		{
-			if (!line.empty())
-			{
-				rows.push_back(row_spec{row_kind::line, rich_text::escape(line), {}, tooltip_style::name_color});
-			}
-		}
+		add_binding_rows(rows, item);
 		add_stat_rows(rows, ctx, item);
 		add_requirement_rows(rows, ctx, item);
 		add_effect_rows(rows, ctx, item);

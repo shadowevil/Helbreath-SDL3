@@ -54,6 +54,9 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0055_angel_pendants_tier_0.sql` | The six tier-0 angel pendants back at ids 62..67 (display 341..346, neck, effect_id1 the summon_pet t0 rows 12..17, mastery -1, not for sale) with their enUS names and descriptions from 0033 (HB-0499, 2026-10-13). |
 | `0056_enemy_kill_token.sql` | The Enemy Kill Token, item 68: currency (item_type 4), unlimited stack, display 374, otherwise gold's values, not for sale; enUS name and description (HB-0501, 2026-10-13). |
 | `0057_enemy_kill_token_soulbound.sql` | The Enemy Kill Token (item 68) soulbound on pickup, `items.bind_type` 1 (HB-0502, 2026-10-13). |
+| `0058_angelic_pendant_sub_type.sql` | The six angel pendants (items 62..67) on `item_sub_type` 30 angelic_pendant (HB-0512, 2026-10-13). |
+| `0059_fish_material_and_shoes_sub_type.sql` | Item Forge proposals: Walleye (11) and Red Carp (12) `material_type` 8 fish; Shoes (36) `item_sub_type` 22 shoes (HB-0512, 2026-10-13). |
+| `0060_boots_sub_type.sql` | Boots (37) on `item_sub_type` 31 boots (HB-0514, 2026-10-13). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map

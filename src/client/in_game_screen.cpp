@@ -1390,6 +1390,11 @@ namespace hb::client
 		{
 			m_pending_pickup_item_id = 0; // no snapshot proved it in time: the pickup was refused or lost
 		}
+		m_pending_drop_seconds = std::max(0.0, m_pending_drop_seconds - step_seconds);
+		if (m_pending_drop_seconds <= 0.0)
+		{
+			m_pending_drop_sound_guid = 0; // no snapshot proved it in time: the drop was refused or lost
+		}
 		m_last_use_seconds = std::max(0.0, m_last_use_seconds - step_seconds);
 		// A held button's action follows the cursor; right takes priority when both are down.
 		if (m_right_held)
