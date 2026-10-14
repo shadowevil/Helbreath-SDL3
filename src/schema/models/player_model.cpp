@@ -178,6 +178,8 @@ namespace hb::shared::schema::models
 				// The PvP opt-in, hb::shared::game::engagement: 0 civilian, 1 combatant - an on/off flag, and
 				// .claude/design/combat_design.md documents no third value.
 				t.integer("engagement").defaults("0").flag();
+				// Unix seconds of the last switch at the city hall (HB-0519); NULL = never switched.
+				t.integer("engagement_changed_at").null();
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");

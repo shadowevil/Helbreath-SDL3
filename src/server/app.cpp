@@ -366,6 +366,16 @@ namespace hb::server
 			// keeps one stack per id - buys, buy-backs and pickups take only the stack's room.
 			check(world_runtime::self_test_shop_purchase_quantity(world, maps),
 			      "shop quantity: one stack per purchase and per item id, for buys, buy-backs and pickups");
+			check(world_runtime::self_test_currency_prices(world, maps),
+			      "currency prices: the cost wire, gold-only gold, shortfalls, mixed buys and buy-only vendors");
+			check(world_runtime::self_test_faction_shops(world, maps),
+			      "faction shops: own faction and GM mode only, and GM mode buys a faction ware");
+			check(world_runtime::self_test_sale_rules(world, maps),
+			      "sale rules: buy_rate scaling, unsellable but repairable, no-cost listings dropped");
+			check(world_runtime::self_test_city_tax_carry(world, maps),
+			      "city tax carry: fractions accrue to the treasury and survive a reload");
+			check(world_runtime::self_test_city_tax(world, maps),
+			      "city tax: rounding, the sale, buy and buy-back credits, repair on the after-tax value, no town");
 			// plans/completed/magic-shop.md sect. 8: the wire carries one verdict, so a multi-gate refusal's
 			// order is the message.
 			check(world_runtime::self_test_spell_learn_gate(), "magic shop learn gate refusals and their order");
@@ -489,6 +499,12 @@ namespace hb::server
 			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
 			check(world_runtime::self_test_gm_mode(world, maps),
 			      "gm mode: wire, enter notice, /gm, observer broadcast, world chat to all, audit detail");
+			check(world_runtime::self_test_citizenship(world, maps),
+			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
+			check(world_runtime::self_test_recall_scroll(world, maps),
+			      "recall scroll: a cast_on_self scroll recalls its reader and a refused one is kept");
+			check(world_runtime::self_test_engagement_switch(world, maps),
+			      "engagement switch: both directions, a traveler, the wrong town, the cooldown and the criminal");
 			check(world_runtime::self_test_map_and_world_points(world, maps),
 			      "map points: login, warp, logout and shutdown once each; world_every_second once a second");
 			// HB-0395 groundwork (server-A): the health, damage, attack, target, status, cost and creature-cast points.

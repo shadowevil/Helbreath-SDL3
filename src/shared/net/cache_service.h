@@ -72,6 +72,12 @@ namespace hb::shared::net
 		bool has_field = false;
 	};
 
+	// What a server applies to the rows it projects, never sent as itself (HB-0516).
+	struct cache_build_options
+	{
+		int city_tax_percent = 0; // items.value travels as after_city_tax(value, this)
+	};
+
 	// Server-side authority for the client cache (.claude/design/plans/partial/cache-system.md): owned resources
 	// read, serialized to canonical bytes and hashed; the client re-hashes what it stored, so both agree.
 	class cache_service
@@ -80,7 +86,7 @@ namespace hb::shared::net
 		// Loads the OWNED resources for each locale and hashes them; false only on a hard failure (an empty blob still
 		// hashes stably).
 		[[nodiscard]] bool load(hb::shared::db::database& world, std::span<const cache_resource> owned,
-		                        std::span<const std::string> locales);
+		                        std::span<const std::string> locales, const cache_build_options& options = {});
 
 		// The answer to a client handshake: UNCHANGED when the client's hash matches, else the fresh hash + bytes; a
 		// resource this service does not own answers UNCHANGED/0.
@@ -119,9 +125,14 @@ namespace hb::shared::net
 		{
 			return m_locales;
 		}
+		[[nodiscard]] const cache_build_options& options() const
+		{
+			return m_options;
+		}
 		[[nodiscard]] static rebuilt_set rebuild_all(hb::shared::db::database& world,
 		                                             std::span<const cache_resource> owned,
-		                                             std::span<const std::string> locales);
+		                                             std::span<const std::string> locales,
+		                                             const cache_build_options& options = {});
 		// One ready-to-send update per resource whose hash moved, carrying push_locale's bytes for a localized
 		// one. The caller sends each to every connected client that handles cache_update.
 		[[nodiscard]] std::vector<cache_update> apply_rebuild_all(rebuilt_set rebuilt, const std::string& push_locale);
@@ -168,6 +179,7 @@ namespace hb::shared::net
 		entry_map m_entries;
 		std::vector<cache_resource> m_owned;
 		std::vector<std::string> m_locales;
+		cache_build_options m_options;
 	};
 
 } // namespace hb::shared::net

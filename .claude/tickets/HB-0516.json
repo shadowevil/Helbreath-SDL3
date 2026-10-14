@@ -1,0 +1,20 @@
+{
+  "id": "HB-0516",
+  "summary": "City tax on shop buy/sell/buy-back, rate from server config, paid into the town treasury",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T21:09:50Z",
+  "updated": "2026-10-14T02:54:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0515"
+    ]
+  },
+  "body": "User 2026-10-13: a city tax on every shop sale and purchase, rate set in the server config (e.g. 3%).\n- Buying a 1000 gold item: the player pays 1000; 3% (30) goes to the city, the rest goes to the shop (gone).\n- Selling a 1000 gold item: 3% of the 1000 goes to the city; the player receives 970.\n- Buy-back follows the buying path: 3% of the price goes to the city.\nThe city's share is kept in a per-town treasury (the shop's town).\n"
+}

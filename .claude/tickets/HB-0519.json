@@ -1,0 +1,18 @@
+{
+  "id": "HB-0519",
+  "summary": "City hall: switch Civilian/Combatant",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T21:51:10Z",
+  "updated": "2026-10-14T02:54:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: switch Civilian <-> Combatant (PvP opt-in, game::engagement) at the city hall officer, as a conversation option. Both ways; own citizenship town hall only; cooldown between switches; a criminal cannot return to Civilian; Yes/No confirm popup.\n"
+}

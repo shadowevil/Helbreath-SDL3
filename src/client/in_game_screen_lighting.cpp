@@ -496,11 +496,11 @@ namespace hb::client
 					draw_caster_shadow(target, item, extra_seconds, shadow);
 				}
 			}
-			// Body only: the band itself is cast from the body sprite alone. Art that is off-view has nothing to
-			// stamp back (HB-0340: in the list for its shadow alone).
+			// The footprint includes worn gear (a cape pokes past the body), so none of it sits in its own shadow.
+			// Off-view art has nothing to stamp back (HB-0340: in the list for its shadow alone).
 			if (!item.shadow_only)
 			{
-				stamp_caster_silhouette(target, item, extra_seconds, {}, unshadowed);
+				stamp_caster_silhouette(target, item, extra_seconds, worn_of(item), unshadowed);
 			}
 		}
 	}

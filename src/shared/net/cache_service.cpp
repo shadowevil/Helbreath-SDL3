@@ -6,6 +6,7 @@
 #include "shared/game/gameobject.h"
 #include "shared/game/item.h"
 #include "shared/game/object_footprint.h"
+#include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/cache_catalog_columns.h"
@@ -203,7 +204,7 @@ namespace hb::shared::net
 
 		// the item_effects rows and the item DEFINITIONS the cache carries (HB-0388), each list sorted by id.
 		// Server-authority columns (cooldowns, max_usage) are not projected.
-		[[nodiscard]] item_catalog_cache load_items(cache_catalog_reader& world)
+		[[nodiscard]] item_catalog_cache load_items(cache_catalog_reader& world, const cache_build_options& options)
 		{
 			namespace game = hb::shared::game;
 			using effect_columns = item_effect_columns;
@@ -228,7 +229,7 @@ namespace hb::shared::net
 			bool mastery_range_warned = false; // one warning per load, however many rows are out of range
 			bool binding_range_warned = false; // HB-0502, likewise once per load
 			world.for_each("items", column_list(columns::names), {},
-			               [&catalog, &mastery_range_warned, &binding_range_warned](const live_row& record)
+			               [&catalog, &mastery_range_warned, &binding_range_warned, &options](const live_row& record)
 			{
 				item_cache_row row;
 				row.id = static_cast<std::uint16_t>(cell_int(record, columns::id));
@@ -248,8 +249,11 @@ namespace hb::shared::net
 				row.damage_max = static_cast<std::uint16_t>(cell_int(record, columns::damage_max));
 				row.defense = static_cast<std::uint16_t>(cell_int(record, columns::defense));
 				row.sex_restriction = static_cast<std::uint8_t>(cell_int(record, columns::sex_restriction));
-				row.sell_price = static_cast<std::int32_t>(cell_int(record, columns::sell_price));
-				row.buy_price = static_cast<std::int32_t>(cell_int(record, columns::buy_price));
+				// HB-0516: the after-tax unit value, what a shop actually pays; the rate itself never travels.
+				// HB-0516 / HB-0521: the after-tax unit payout at the default buy rate; the rate itself never travels.
+				row.sell_price = static_cast<std::int32_t>(hb::shared::game::after_city_tax(
+					static_cast<int>(cell_int(record, columns::value)), options.city_tax_percent));
+				row.is_sellable = cell_int(record, columns::is_sellable) != 0 ? 1 : 0;
 				row.max_durability = static_cast<std::uint16_t>(std::max<std::int64_t>(0, cell_int(record, columns::max_durability)));
 				row.ammo_sub_type = static_cast<std::uint8_t>(cell_int(record, columns::ammo_sub_type));
 				row.color_id = static_cast<std::uint16_t>(cell_int(record, columns::color_id));
@@ -966,7 +970,7 @@ namespace hb::shared::net
 
 		// serialize one locale-free STRUCTURE resource to its canonical bytes (each has its own loader + codec).
 		// Returns an empty blob for an unknown structure resource (never happens with the registered owned set).
-		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world,
+		[[nodiscard]] std::vector<std::uint8_t> serialize_structure(cache_catalog_reader& world, const cache_build_options& options,
 		                                                            cache_resource resource)
 		{
 			switch (resource)
@@ -974,7 +978,7 @@ namespace hb::shared::net
 			case cache_resource::archetype_presets:
 				return serialize_archetype_blob(load_archetype_presets(world));
 			case cache_resource::items:
-				return serialize_items_blob(load_items(world));
+				return serialize_items_blob(load_items(world, options));
 			case cache_resource::creatures:
 				return serialize_creatures_blob(load_creatures(world));
 			case cache_resource::npc_dialogue:
@@ -1035,12 +1039,13 @@ namespace hb::shared::net
 	}
 
 	bool cache_service::load(hb::shared::db::database& world, std::span<const cache_resource> owned,
-	                         std::span<const std::string> locales)
+	                         std::span<const std::string> locales, const cache_build_options& options)
 	{
+		m_options = options;
 		m_owned.assign(owned.begin(), owned.end());
 		m_locales.assign(locales.begin(), locales.end());
 		m_entries.clear();
-		rebuilt_set loaded = rebuild_all(world, m_owned, m_locales);
+		rebuilt_set loaded = rebuild_all(world, m_owned, m_locales, m_options);
 		if (!loaded.trusted)
 		{
 			log::warning("cache: a catalog read failed while loading (logged above) - serving what was read until "
@@ -1110,7 +1115,8 @@ namespace hb::shared::net
 
 	cache_service::rebuilt_set cache_service::rebuild_all(hb::shared::db::database& world,
 	                                                      std::span<const cache_resource> owned,
-	                                                      std::span<const std::string> locales)
+	                                                      std::span<const std::string> locales,
+	                                                      const cache_build_options& options)
 	{
 		const auto started = std::chrono::steady_clock::now();
 		cache_catalog_reader reader(world);
@@ -1134,7 +1140,7 @@ namespace hb::shared::net
 			built.resource = resource;
 			if (!is_localized(resource))
 			{
-				built.entries.emplace_back(std::string(), make_entry(serialize_structure(reader, resource)));
+				built.entries.emplace_back(std::string(), make_entry(serialize_structure(reader, options, resource)));
 				rebuilt.resources.push_back(std::move(built));
 				continue;
 			}

@@ -59,12 +59,12 @@ namespace hb::shared::game
 		return shop_saturate((scaled + shop_per_mille_unit / 2) / shop_per_mille_unit);
 	}
 
-	// Gold to fully restore an item: ceil(missing/max x sell_price x repair_rate); 0 when indestructible, whole or
+	// Gold to fully restore an item: ceil(missing/max x value x repair_rate); 0 when indestructible, whole or
 	// worthless (the server refuses a worthless one rather than repairing it free).
-	[[nodiscard]] inline int shop_repair_cost(int current_durability, int max_durability, int sell_price,
+	[[nodiscard]] inline int shop_repair_cost(int current_durability, int max_durability, int value,
 	                                          const shop_rates& rates)
 	{
-		if (max_durability <= 0 || sell_price <= 0)
+		if (max_durability <= 0 || value <= 0)
 		{
 			return 0;
 		}
@@ -74,10 +74,31 @@ namespace hb::shared::game
 			return 0;
 		}
 		// exact integer ceiling: missing x price x rate / (max x 1000)
-		const std::int64_t numerator = static_cast<std::int64_t>(max_durability - current) * sell_price *
+		const std::int64_t numerator = static_cast<std::int64_t>(max_durability - current) * value *
 		                               std::max(0, rates.repair_rate_per_mille);
 		const std::int64_t denominator = static_cast<std::int64_t>(max_durability) * shop_per_mille_unit;
 		return shop_saturate((numerator + denominator - 1) / denominator);
+	}
+
+	// THE CITY TAX (HB-0516): a server-only percentage of a shop sale, rounded down, credited to the shop's town. The
+	// rate never travels; the client sees only the after-tax sell value in its item cache and the gold that moves.
+	inline constexpr std::int64_t city_tax_percent_whole = 100;
+
+	// The tax a player is charged on a trade total at a percent, rounded down; 0 for a worthless amount. The town's
+	// treasury also keeps the fraction this drops and carries it to the next trade (world_runtime::credit_city_tax).
+	[[nodiscard]] constexpr std::int64_t city_tax_of(std::int64_t amount, int percent)
+	{
+		if (amount <= 0 || percent <= 0)
+		{
+			return 0;
+		}
+		return amount * percent / city_tax_percent_whole;
+	}
+
+	// One unit's sell value after the tax: what a shop pays per unit, and what the item cache shows.
+	[[nodiscard]] constexpr int after_city_tax(int value, int percent)
+	{
+		return value - static_cast<int>(city_tax_of(value, percent));
 	}
 
 } // namespace hb::shared::game

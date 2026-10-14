@@ -46,6 +46,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -140,8 +141,11 @@ namespace hb::server
 			m_assets_dir = assets_dir;
 		}
 		// HB-0477: applies any new hb_world / hb_gamedata data migrations on the cache reader, then runs a cache sweep
-		// (trigger "manual"). issuer names who asked in the log. No command calls it yet.
+		// (trigger "manual"). issuer names who asked in the log.
 		void request_content_reload(std::string_view issuer);
+		// /reload (HB-0477): the same, and the caller's chat_command_result is sent once that sweep applies, echoing
+		// request_id; a caller gone by then gets nothing.
+		void request_content_reload_for(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id);
 
 		void set_content_fingerprints(const content_fingerprints& loaded_at)
 		{
@@ -200,6 +204,8 @@ namespace hb::server
 		static constexpr std::string_view unit_ground_conjure = "conjured ground item";
 		static constexpr std::string_view unit_player_save = "player save";
 		static constexpr std::string_view unit_player_stats = "stat allocation";
+		static constexpr std::string_view unit_citizenship = "citizenship";
+		static constexpr std::string_view unit_engagement_switch = "engagement switch";
 		static constexpr std::string_view unit_inventory_move = "inventory move";
 		static constexpr std::string_view unit_equip = "equip";
 		static constexpr std::string_view unit_durability = "durability";
@@ -567,6 +573,8 @@ namespace hb::server
 			// is what the client last got in a vitals_update, so a change of either is pushed once.
 			int critical_strikes = 0;
 			double next_critical_strike_seconds = 0.0;
+			// HB-0519: the last civilian <-> combatant switch, unix seconds; nullopt = never (no cooldown).
+			std::optional<std::int64_t> engagement_changed_at;
 			int sent_critical_strikes = 0;
 			int sent_max_critical_strikes = 0;
 			double next_hp_regen_seconds = 0.0;
@@ -1490,7 +1498,11 @@ namespace hb::server
 		                     double now);
 		// Runs one item's use-effect; healing goes through apply_health_delta as a positive delta, so healing and
 		// damage share one entry point.
-		void apply_item_effect(client_session& session, const effect_definition& effect, double now);
+		// False when the effect refused (its notice sent): the use is then not spent (HB-0524).
+		[[nodiscard]] bool apply_item_effect(client_session& session, const effect_definition& effect, double now);
+		// HB-0524: an item casts spell_id on its user through the normal resolution - no mana, no wind-up, no learn
+		// gate; the silence and zone gates still refuse it with their notices. True when it resolved.
+		[[nodiscard]] bool cast_from_item(client_session& session, int spell_id, double now);
 		void apply_heal_item_effect(client_session& session, const effect_definition& effect, double now);
 		void apply_satiate_item_effect(client_session& session, const effect_definition& effect);
 		// restore_mana / restore_stamina (HB-0450): `pool` is the session's current MP or SP, `maximum` its max.
@@ -1598,7 +1610,8 @@ namespace hb::server
 		// its row and broadcast its vanish to observers who knew it.
 		void despawn_ground_items();
 		// Send the player a brief action-rejection reason (drop onto a full tile, pickup with a full bag, ...).
-		void send_action_notice(client_session& session, hb::shared::net::notice_code code);
+		void send_action_notice(client_session& session, hb::shared::net::notice_code code,
+		                        std::uint32_t subject_item_id = 0); // the item it names (HB-0506), 0 = none
 		// Build the appeared-message for a ground item (the one place the wire shape is filled, shared by the
 		// AOI stream and a fresh drop).
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
@@ -3149,6 +3162,21 @@ namespace hb::server
 		// held buy 5; a buy-back takes the stack's room and the pool keeps the rest; a pickup of 800 beside 500
 		// takes 500. FAILS when hb_world lacks the 0014/0015 bow, arrow, the potion or their shop rows.
 		[[nodiscard]] static bool self_test_shop_purchase_quantity(hb::shared::db::database& world, map_service& maps);
+		// HB-0516: the city tax at 3% - 1000 and 50 rounded down both ways; a sale pays the after-tax value and a
+		// buy or buy-back pays the list price, each crediting the town; repair prices from the after-tax value; a
+		// shop with no town credits nothing.
+		[[nodiscard]] static bool self_test_city_tax(hb::shared::db::database& world, map_service& maps);
+		// HB-0521: buy_rate scaling, an unsellable item that still repairs, and a listing with no cost row dropped.
+		[[nodiscard]] static bool self_test_sale_rules(hb::shared::db::database& world, map_service& maps);
+		// HB-0527: a faction shop refuses travelers and the other faction, opens for its own and for GM mode, and GM
+		// mode lists and buys a faction-restricted ware.
+		[[nodiscard]] static bool self_test_faction_shops(hb::shared::db::database& world, map_service& maps);
+		// HB-0516 carry: 3% of 15 credited 100 times is 45 gold, a 1000 x 1g trade is 30, and a remainder survives a
+		// reload of the stored row.
+		[[nodiscard]] static bool self_test_city_tax_carry(hb::shared::db::database& world, map_service& maps);
+		// HB-0506: the cost wire and its cap, gold counting the gold item only, a currency shortfall changing
+		// nothing, a mixed gold + token buy across stacks taxed on the gold part, and a buy-only vendor.
+		[[nodiscard]] static bool self_test_currency_prices(hb::shared::db::database& world, map_service& maps);
 		// The magic shop's learn gate and its order (magic-shop.md sect. 8): each refusal in turn, stats before gold
 		// (INT 90, 10,000 gold asking for Armor Break hears int_too_low), and the spell_learn_result wire values.
 		[[nodiscard]] static bool self_test_spell_learn_gate();
@@ -3186,6 +3214,13 @@ namespace hb::server
 		// HB-0479: the GM wire bytes, the world-enter self notice, /gm on/off/toggle/bad_value with its observer
 		// broadcast, GM world chat to everyone, a non-GM traveler still refused, and the probe's audit detail.
 		[[nodiscard]] static bool self_test_gm_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0515: the traveler cap, the hall town, each refusal notice and the grant.
+		[[nodiscard]] static bool self_test_citizenship(hb::shared::db::database& world, map_service& maps);
+		// HB-0519: both switch directions, a traveler, the wrong town, the cooldown, the criminal, the reach, and the
+		// enemy-faction attack gate opening and closing with it.
+		[[nodiscard]] static bool self_test_engagement_switch(hb::shared::db::database& world, map_service& maps);
+		// HB-0524: a cast_on_self scroll recalls its reader and is spent; a refused cast keeps the scroll.
+		[[nodiscard]] static bool self_test_recall_scroll(hb::shared::db::database& world, map_service& maps);
 #endif
 		// The whole-second ground windows (2026-09-16): dropped_at floors, both deadlines ceil, an exact second
 		// stays put, an unowned item has no protect deadline, and the load-time clamp.
@@ -3834,6 +3869,17 @@ namespace hb::server
 		// The player picked an offering: `talk` enters the tree at talk_node_id; shops arrive as their own open
 		// requests, and quest rows are inert until their slices land.
 		void handle_npc_offering(client_session& session, const hb::shared::net::npc_offering_request& request);
+		// HB-0515: a citizenship offering, confirmed on the client. A traveler at traveler_level_cap in range of the
+		// officer becomes a citizen of the hall's town; every refusal has its own notice. No GM bypass.
+		void handle_citizenship_request(client_session& session, const npc& officer);
+		// HB-0519: a citizen at their own town's officer switches civilian <-> combatant, once per
+		// city_hall.switch_cooldown_minutes; a criminal may not return to civilian. Every refusal has its notice.
+		void handle_engagement_request(client_session& session, const npc& officer, std::int64_t now_unix);
+		// The shared officer range check (citizenship and engagement): same map, within npc_interaction_range_tiles.
+		[[nodiscard]] static bool officer_in_reach(const client_session& session, const npc& officer);
+		// The faction town a map belongs to: a home map itself, else the home map among its teleport exits (a hall or
+		// a shop interior); nullopt when none.
+		[[nodiscard]] std::optional<hb::shared::game::faction> town_of_map(std::int64_t map_id) const;
 		// One of this creature's offerings by id, or nullptr.
 		[[nodiscard]] static const npc_offering* find_offering(const std::vector<npc_offering>& offerings,
 		                                                       std::uint32_t offering_id);
@@ -3889,7 +3935,7 @@ namespace hb::server
 		// Buy N of a ware: the shop stocks it, it is buyable, the gold covers it, and the bag has room ->
 		// debit gold, grant the items at full durability, snapshot the inventory.
 		void handle_shop_buy(client_session& session, const hb::shared::net::shop_buy_request& request);
-		// Sell an owned bag item: sellable (sell_price > 0, never currency) -> remove it, credit the gold,
+		// Sell an owned bag item: is_sellable, valued > 0 at this shop's buy rate, never currency -> remove it, credit the gold,
 		// track a buy-back row while the pool has room, audit-log, snapshot + shop_state.
 		void handle_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request);
 		// One refused sale: the notice that tells the player why, and the audit line naming the refusal (HB-0133).
@@ -3905,6 +3951,23 @@ namespace hb::server
 		// interaction range of its NPC (re-validated per action, as the plan demands). nullptr otherwise.
 		[[nodiscard]] const shop_definition* validate_shop_action(client_session& session,
 		                                                          std::uint32_t npc_guid);
+		// HB-0516: the town's share of a trade total, inside the trade's own unit. The treasury keeps the fraction
+		// a whole gold drops (hundredths) and adds it to the next trade; no town or no total does nothing.
+		// Server-side only: nothing here reaches a client.
+		void credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total, write_unit& unit);
+		// The stored treasury rows into memory (load_town_treasuries' half, shared with the reload self-test).
+		void resume_town_treasuries(const hb::shared::db::row_set& rows);
+		// One unit's sell value after the city tax: what a shop pays, what repair prices from, what the cache shows.
+		[[nodiscard]] int taxed_sell_price(const item_definition& def) const;
+		// HB-0527: a faction shop opens for its own faction only, and for any character in GM mode.
+		[[nodiscard]] static bool shop_serves(const client_session& session, const shop_definition& shop);
+		// A shop lists and sells a faction-restricted ware to its faction, and to any character in GM mode.
+		[[nodiscard]] bool shop_serves_item(const client_session& session, const item_definition& def) const;
+		// What THIS shop values one unit at before the tax (HB-0521): floor(value x buy_rate / 1000).
+		[[nodiscard]] static int shop_unit_value(const item_definition& def, const shop_definition& shop);
+		// Resume the town treasuries from hb_gamedata (gamedata migration 0001); a missing row reads as 0.
+		void load_town_treasuries(hb::shared::db::database& gamedata);
+		[[nodiscard]] static const row_shape& town_treasury_shape();
 		// The character's buy-back pool (newest first, capped at the shared pool max), as the wire rows - from
 		// the session's pool, which world enter loaded and every sale and buy-back keeps current.
 		[[nodiscard]] std::vector<hb::shared::net::shop_sold_row> load_buyback_rows(
@@ -3928,11 +3991,18 @@ namespace hb::server
 		                                                                      std::uint32_t npc_guid);
 
 		// --- gold + inventory mutation helpers (shared by the shop handlers) ---
-		// The gold the character carries (the summed quantity of every currency stack in the bag).
+		// The gold the character carries: the gold item's bag stacks only (another currency is never gold, HB-0506).
 		[[nodiscard]] std::int64_t player_gold(const client_session& session) const;
+		// The summed bag quantity of one currency item (gold or a token).
+		[[nodiscard]] std::int64_t player_currency(const client_session& session, int currency_item_id) const;
 		// Remove `amount` gold from the character's bag stacks, in bag order, its statements appended to `unit`
 		// (the caller's atomic unit). False (and untouched) when the character cannot cover it.
 		bool spend_gold(client_session& session, std::int64_t amount, write_unit& unit);
+		// The same for any currency item, across all its bag stacks.
+		bool spend_currency(client_session& session, int currency_item_id, std::int64_t amount, write_unit& unit);
+		// The first listing cost the character cannot cover for `quantity` units, or nullopt when all are covered.
+		[[nodiscard]] std::optional<int> missing_currency(const client_session& session, const shop_item& listing,
+		                                                  int quantity) const;
 		// One currency stack a gold debit touches: what is LEFT of it afterwards (0 = spent, its row removed).
 		struct gold_debit_step
 		{
@@ -3941,8 +4011,9 @@ namespace hb::server
 		};
 		// Which stacks a debit of `amount` takes and what each keeps, in bag order, touching nothing. nullopt
 		// when the character cannot cover it; empty for an amount <= 0.
-		[[nodiscard]] std::optional<std::vector<gold_debit_step>> plan_gold_debit(const client_session& session,
-		                                                                          std::int64_t amount) const;
+		[[nodiscard]] std::optional<std::vector<gold_debit_step>> plan_currency_debit(const client_session& session,
+		                                                                              int currency_item_id,
+		                                                                              std::int64_t amount) const;
 		// Appends a planned debit's statements to `unit`: an absolute quantity per touched stack, or its removal.
 		static void queue_gold_debit(const std::vector<gold_debit_step>& plan, hb::shared::util::unix_seconds now,
 		                             write_unit& unit);
@@ -4020,20 +4091,40 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t population() const;
 
+		// What the data migration pass did, for a waiting /reload: the count applied, and the first refusal.
+		struct migration_outcome
+		{
+			std::size_t applied = 0;
+			std::string refusal; // empty when every schema applied (or had nothing pending)
+		};
 		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): rebuilt on the cache reader, each changed resource
 		// pushed to every client. One sweep in flight, a call meanwhile runs one more; `reason` names it in the log.
 		void refresh_cache(std::string_view reason, bool apply_data_migrations = false);
 		// The sweep's completion, on the tick: reloads the server's own catalogs first, then swaps the cache set in
 		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
-		                       const std::string& reason);
+		                       const std::string& reason, const migration_outcome& migrations);
 		// Sends one changed cache resource to every connected client.
 		void push_cache_update(const hb::shared::net::cache_update& update);
 		// A sweep's changed resources: one as cache_update, more as cache_update_batch, split under the payload cap.
 		void push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates);
 		// On the cache reader: applies new hb_world, then hb_gamedata data migrations, logging each verdict.
-		static void apply_new_data_migrations(hb::shared::db::connection& connection,
-		                                      const std::filesystem::path& assets_dir);
+		static migration_outcome apply_new_data_migrations(hb::shared::db::connection& connection,
+		                                                   const std::filesystem::path& assets_dir);
+		// A /reload caller waiting on a sweep: whom to answer, and the request to echo.
+		struct reload_waiter
+		{
+			std::uint64_t accept_sequence = 0;
+			std::uint16_t command_id = 0;
+			std::uint16_t request_id = 0;
+		};
+		// The finished sweep's answer to each of `waiters` still connected (HB-0477).
+		void answer_reload_waiters(std::vector<reload_waiter> waiters, const migration_outcome& migrations,
+		                           const sweep_result& result);
+		// The ok / failed chat_command_result one waiter receives.
+		[[nodiscard]] static hb::shared::net::chat_command_result reload_reply(const reload_waiter& waiter,
+		                                                                       const migration_outcome& migrations,
+		                                                                       const sweep_result& result);
 
 		// --- live state that holds copies of a catalog, refreshed right after its swap (HB-0253) ---
 		void on_content_reloaded(content_group group);
@@ -4130,7 +4221,16 @@ namespace hb::server
 		chat_tuning m_chat_tuning;         // the chat rate limit
 		script_tuning m_script_tuning;     // the script state write cadence
 		summon_tuning m_summon_tuning;     // how long a summon lasts
+		city_hall_tuning m_city_hall_tuning; // HB-0519: the engagement switch cooldown
 		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
+		int m_city_tax_percent = 0; // HB-0516, read once at boot; server-only, never sent
+		// A town's treasury as last written: whole gold, and the carried fraction in hundredths (0..99).
+		struct town_treasury
+		{
+			std::int64_t gold = 0;
+			std::int64_t tax_remainder = 0;
+		};
+		std::map<hb::shared::game::faction, town_treasury> m_town_treasuries;
 		level_table m_levels;          // the per-level requirement table, built from m_leveling at construction
 		// The reload watcher, when the process has one (app.cpp owns it); polled between ticks.
 		config_reloader* m_config_reloader = nullptr;
@@ -4225,6 +4325,9 @@ namespace hb::server
 		// A refresh asked for while a sweep was in flight, by this reason; it runs once that sweep lands.
 		std::optional<std::string> m_cache_sweep_follow_up;
 		bool m_cache_sweep_follow_up_migrates = false; // the waiting refresh also applies data migrations
+		// /reload callers (HB-0477): those the in-flight migrating sweep answers, and those the next one will.
+		std::vector<reload_waiter> m_reload_waiters_in_flight;
+		std::vector<reload_waiter> m_reload_waiters_next;
 		std::filesystem::path m_assets_dir;            // set_assets_dir; data migrations live under it
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.

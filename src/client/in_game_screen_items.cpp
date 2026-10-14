@@ -52,6 +52,7 @@ namespace hb::client
 		entry.sex_restriction = static_cast<int>(def.sex_restriction);
 		entry.faction_restriction = static_cast<int>(def.faction_restriction);
 		entry.sell_price = def.sell_price;
+		entry.sellable = def.is_sellable != 0;
 		entry.mastery_id = static_cast<int>(def.mastery_id);
 		entry.unique_equipped_limit = static_cast<int>(def.unique_equipped_limit);
 		entry.is_unique = def.is_unique != 0;
@@ -142,7 +143,7 @@ namespace hb::client
 		{
 			m_pending_drop_guid = payload.guid;
 			m_dialogs.open(dialog_id::drop_confirm);
-			if (auto* confirm = m_dialogs.find_as<drop_confirm_dialog>(dialog_id::drop_confirm))
+			if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::drop_confirm))
 			{
 				rich_text::template_text message = drop_confirm_message(payload.guid);
 				confirm->set_message(std::move(message.text), std::move(message.arguments));

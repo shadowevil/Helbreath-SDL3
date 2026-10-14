@@ -25,7 +25,7 @@ namespace hb::client
 		bool show_skip = false; // draw the "skip this dialog" checkbox
 	};
 
-	// The shop's modal Yes/No confirm (modeled on drop_confirm_dialog): prompt, item box + name, boxed price, the
+	// The shop's modal Yes/No confirm (modeled on yes_no_dialog): prompt, item box + name, boxed price, the
 	// optional skip checkbox; the outcome goes to the callback the spawning dialog wires in.
 	class shop_confirm_dialog : public notification_dialog
 	{

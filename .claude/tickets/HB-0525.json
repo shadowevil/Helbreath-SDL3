@@ -1,0 +1,20 @@
+{
+  "id": "HB-0525",
+  "summary": "Selling an unsellable item (sell value 0) opens a 'free' sell confirm instead of refusing",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T01:20:58Z",
+  "updated": "2026-10-14T01:23:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0520"
+    ]
+  },
+  "body": ""
+}

@@ -541,6 +541,11 @@ namespace hb::server
 			                                  "seconds"),
 			                       "players who arrive after the change"));
 
+			keys.push_back(integer_key("city_hall.switch_cooldown_minutes", city_hall_tuning{}.switch_cooldown_minutes,
+			                           0.0, one_day_minutes, reload_class::live,
+			                           "Minutes a citizen must wait between switching civilian and combatant at the "
+			                           "city hall. 0 = no wait.",
+			                           "minutes"));
 			keys.push_back(for_new(integer_key("summons.lifetime_minutes", summon_tuning{}.lifetime_minutes, 1.0,
 			                                   one_day_minutes, reload_class::new_only,
 			                                   "How long a summon lasts after it is conjured, whatever its spell "
@@ -577,6 +582,11 @@ namespace hb::server
 			                          reload_class::live,
 			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
 			                          "to 0.001. A change closes every open shop."));
+			keys.push_back(integer_key("shop.city_tax_percent", world_config::default_city_tax_percent, 0.0,
+			                           percent_whole, reload_class::restart,
+			                           "The town's cut of every shop sale, in percent, rounded down: a sale pays the "
+			                           "player the rest, a purchase credits it from the price paid. Server-only.",
+			                           "percent"));
 		}
 
 		[[nodiscard]] std::vector<config::block_note> world_block_notes()
@@ -756,6 +766,8 @@ namespace hb::server
 		built.chat.rate_period_seconds = chat.value("rate_period_seconds", built.chat.rate_period_seconds);
 		built.chat.rate_burst = chat.value("rate_burst", built.chat.rate_burst);
 		built.summons.lifetime_minutes = block("summons").value("lifetime_minutes", built.summons.lifetime_minutes);
+		built.city_hall.switch_cooldown_minutes =
+			block("city_hall").value("switch_cooldown_minutes", built.city_hall.switch_cooldown_minutes);
 		built.scripts.state_save_seconds =
 			block("scripts").value("state_save_seconds", built.scripts.state_save_seconds);
 		built.scripts.modifier_chance_percent =
@@ -766,6 +778,8 @@ namespace hb::server
 		rates.buyback_markup_per_mille =
 			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
 		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
+		built.city_tax_percent = std::clamp(shop.value("city_tax_percent", built.city_tax_percent), 0,
+		                                    static_cast<int>(percent_whole));
 
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
@@ -959,7 +973,8 @@ namespace hb::server
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
 			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
-			       left.shop == right.shop &&
+			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
+			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}
 

@@ -13,33 +13,33 @@ refresh these archives, update the pinned commit below in the same change set.
 | | |
 |---|---|
 | Source | `https://github.com/shadowevil/schemata` (locally `source/entityframeworkcpp`) |
-| Tag | `v0.1.0-rc.19` |
-| Commit | `9abe4264d799dccd6cb5c3cd1ba338518bc01b7f` (committed 2026-10-13T08:18:21-05:00) |
-| Vendored | 2026-10-13 (from rc.18, which was vendored 2026-10-12; HB-0489) |
+| Tag | `v0.1.0-rc.20` |
+| Commit | `a57b643036eec0c8f96a808ea7306977cf9ff7b4` (committed 2026-10-13T20:49:40-05:00) |
+| Vendored | 2026-10-13 (from rc.19, vendored the same day for HB-0489; HB-0521) |
 | Version | Schemata 0.1.0 (CMake reports the release without its `-rc` suffix) |
 | Backends | `sch_mysql` only (MySQL client from `external/mysql`). `sch_sqlite` was vendored until MySQL plan P6 removed it, 2026-09-30 |
 | Built with | MSVC 19.51.36260.0, Windows SDK 10.0.26100.0, x64, CMake generator "Visual Studio 18 2026" |
-| Previously | `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
+| Previously | `v0.1.0-rc.19` (`9abe4264`, 2026-10-13, HB-0489), `v0.1.0-rc.18` (`48f4e40c`, 2026-10-12), `v0.1.0-rc.17` (`1fea276d`, 2026-10-11, HB-0451), `v0.1.0-rc.16` (`eb0a1b8a`, 2026-10-01, HB-0257), `v0.1.0-rc.15` (`c008a826`, 2026-10-01, HB-0250), `v0.1.0-rc.14` (`dd9de4c6`, 2026-09-30, HB-0183, straight from rc.11: rc.12 `18797b3e` and rc.13 `dd561117` were never vendored), `v0.1.0-rc.11` (`fed066f9`, 2026-09-29), `v0.1.0-rc.10` (`1da362e9`, 2026-09-29), `v0.1.0-rc.8` (`8f169a9c`, 2026-09-29), `v0.1.0-rc.7` (`2f62d209`, 2026-09-29), `v0.1.0-rc.5` (`3419710f`), `v0.1.0-rc.4` (`a0c07d0`) and `v0.1.0-rc.3` (`fbbbb1a`), 2026-09-16; `v0.1.0-rc.1` (`09900071`), 2026-09-15 |
 
 The archives vendored now (sha256; configure printed `sch_sqlite : disabled`, `sch_mysql : enabled`,
 `sch_mariadb : disabled`, and both configurations built with 0 warnings):
 
 | file | sha256 |
 |---|---|
-| `lib/x64/debug/sch_cored.lib` | `a3c4cd8b108dcca3f2421832718c89eed03b3b3953bd0d410d18e502b6c16183` |
-| `lib/x64/debug/sch_cored.pdb` | `bbe71aee7d51eb17b18cf39396850d30656ea27b1524e5c98b3f127ec64e92a6` |
-| `lib/x64/debug/sch_mysqld.lib` | `40eaf7727dd66152ed65aa3ad95be1d60a03b42c9c11ddbbe24bd0621da2a0e1` |
-| `lib/x64/debug/sch_mysqld.pdb` | `2ce0ca002b656385045b822ce3b5768b04cb72cff1266dbaabc6c91c4019bdf1` |
-| `lib/x64/release/sch_core.lib` | `292fd3d7491aa390696dbaed9eb3816f38340c6d88c10df230f544cbb2b36268` |
-| `lib/x64/release/sch_core.pdb` | `6b95f3db912c050c79377ee1660bc83b215186dd66149c634a031660b614057e` |
-| `lib/x64/release/sch_mysql.lib` | `e57622316d14982efd6be977aae42fabd270e5bba2b925a1c48b8caa55384171` |
-| `lib/x64/release/sch_mysql.pdb` | `b1a759522d8c0410ed180651aaa3d47be45ee0027bd997c20ed1be07f570eee8` |
+| `lib/x64/debug/sch_cored.lib` | `e3c3f0a20caae75c9c33d520936dea41da55295d595d8ef6dc544cbdc7cf1745` |
+| `lib/x64/debug/sch_cored.pdb` | `2bc4727b0fb46b2b93c4abd184aad5e341ce001fe9e2163630fa9099533734ed` |
+| `lib/x64/debug/sch_mysqld.lib` | `3d6db64790e9d48d557569f5b7f5d20c6e413a7a8f5c5f1186c214b053f59a2b` |
+| `lib/x64/debug/sch_mysqld.pdb` | `3804fe35ad12291b5bd40fb4564baa59577946d1dcc15fc5982b981a638d6b36` |
+| `lib/x64/release/sch_core.lib` | `4cf7defed7e39024d62487ed3a6ac0ea87e7a199e9a3a4b9121391eb06c77a7f` |
+| `lib/x64/release/sch_core.pdb` | `84cb2abd595168433120109a03330d398354fb3634e69200b14b8653f717a05b` |
+| `lib/x64/release/sch_mysql.lib` | `d3e1a3a0e0c729261e0dc9399b951e3abb87defcd509c70b52b7b37700361c9a` |
+| `lib/x64/release/sch_mysql.pdb` | `849c9aedcf574bffd9c12b444912626aaf715a281b391ce4ef80ef0a8056b759` |
 
 The tags are annotated, so a tag object's own SHA is not the commit's. Pin the TAG when
 re-fetching, never a branch, and confirm what it peels to before building:
 
 ```bash
-git -C <schemata> rev-parse "v0.1.0-rc.19^{commit}"   # expect 9abe4264d799dccd6cb5c3cd1ba338518bc01b7f
+git -C <schemata> rev-parse "v0.1.0-rc.20^{commit}"   # expect a57b643036eec0c8f96a808ea7306977cf9ff7b4
 ```
 
 Run that in Git Bash, not PowerShell - PowerShell mangles `^{commit}` and will hand you the
@@ -47,13 +47,13 @@ WRONG commit without erroring.
 
 Build from an export of the tag, not from the checkout, so a checkout that has moved on (the
 upstream repo is usually mid-work) cannot leak into the archives. The build tree lives inside this
-repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.19 was built in the sql
-agent's scratch, `working/.claude-working/sql/sv19` (rc.18 in `.../sv18`, rc.17 in `.../sv17`, rc.16 in `.../sv16`, rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
+repo - writes outside the project are refused (CLAUDE.md), so not `$TEMP`. rc.20 was built in the sql
+agent's scratch, `working/.claude-working/sql/sv20` (rc.19 in `.../sv19`, rc.18 in `.../sv18`, rc.17 in `.../sv17`, rc.16 in `.../sv16`, rc.15 in `.../sv15`, rc.14 in `.../sv14`; earlier refreshes used
 `build/sv<NN>`; all are gitignored):
 
 ```bash
-mkdir -p working/.claude-working/sql/sv19/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
-git -C <schemata> archive "v0.1.0-rc.19" | tar -x -m -C working/.claude-working/sql/sv19/src
+mkdir -p working/.claude-working/sql/sv20/src   # a fresh directory per refresh (sv<NN> for rc.<NN>): deletes are never recursive
+git -C <schemata> archive "v0.1.0-rc.20" | tar -x -m -C working/.claude-working/sql/sv20/src
 ```
 
 and pass that `src` directory as `<schemata>` below.
@@ -80,7 +80,7 @@ Release, from PowerShell (rc.15's, with `sv16`):
 ```powershell
 $env:MSBUILDDISABLENODEREUSE = '1'   # what actually keeps MSBuild nodes from lingering: see the note below
 $repo = "<repo>"            # absolute: the cmake -D paths below must be absolute
-$sv = "$repo\working\.claude-working\sql\sv19"   # the same directory the archive was extracted under
+$sv = "$repo\working\.claude-working\sql\sv20"   # the same directory the archive was extracted under
 cmake -S "$sv\src" -B "$sv\b" -G "Visual Studio 18 2026" -A x64 `
   -D SCHEMATA_BUILD_MYSQL=ON -D SCHEMATA_BUILD_MARIADB=OFF -D SCHEMATA_BUILD_SQLITE=OFF `
   -D SCHEMATA_BUILD_TESTS=OFF -D SCHEMATA_BUILD_SCAFFOLD=OFF -D SCHEMATA_BUILD_EXAMPLES=OFF `
@@ -103,7 +103,7 @@ length before writing its `.tlog` files, so a build directory nested deep under 
 `working\.claude-working\sql\sv14\b` (rc.14, 2026-09-30) and `...\sv15\b` / `...\sv16\b` (rc.15 and rc.16, 2026-10-01); a session
 scratch directory under `%TEMP%` was not (2026-09-16).
 
-Configure must print these three lines (measured on rc.16, 2026-10-01 (rc.18 and rc.19 printed the same), after `-- Schemata 0.1.0` and
+Configure must print these three lines (measured on rc.16, 2026-10-01 (rc.18, rc.19 and rc.20 printed the same), after `-- Schemata 0.1.0` and
 `Compiler : MSVC 19.51.36257.0`; both configurations then built with no warning line in either log). Read them rather than assuming - a `skipped` line means
 the archive was never built and the link failure later will not say so:
 
@@ -142,7 +142,7 @@ backend, so nothing here can include it. rc.14 copied with
 `schema/migration_files.h`, `schema/snapshot.h`. rc.16 added and removed none and changed two: `driver/driver.h`
 (`StatementCacheOptions::max_partial_bulk_statements`) and `query/bulk.h`. rc.17 added and removed none and changed
 four: `model/model.h`, `schema/differ.h`, `schema/snapshot.h` (`SnapshotTable::canonical_checks`) and `sql/ddl.h`
-(`replace_check_sql()`). rc.18 added and removed none and changed two: `schema/differ.h` (`OperationKind::reorder_columns`, `DiffOptions::reorder_columns`, `SchemaOperation::column_moves` / `notice_if_refused`, `SchemaDiff::notices`) and `sql/ddl.h` (`add_column_sql(..., after)`, `reorder_columns_sql()`). rc.19 added and removed none and changed four: `model/model.h`, `schema/differ.h` (`DiffOptions`/`SchemaOperation` for deferred keys), `schema/manage.h` (`DeferredForeignKey`, `EnsureResult::deferred_foreign_keys`, `StartupResult`, `migrate_and_ensure()`) and `schema/migrate.h`.
+(`replace_check_sql()`). rc.18 added and removed none and changed two: `schema/differ.h` (`OperationKind::reorder_columns`, `DiffOptions::reorder_columns`, `SchemaOperation::column_moves` / `notice_if_refused`, `SchemaDiff::notices`) and `sql/ddl.h` (`add_column_sql(..., after)`, `reorder_columns_sql()`). rc.19 added and removed none and changed four: `model/model.h`, `schema/differ.h` (`DiffOptions`/`SchemaOperation` for deferred keys), `schema/manage.h` (`DeferredForeignKey`, `EnsureResult::deferred_foreign_keys`, `StartupResult`, `migrate_and_ensure()`) and `schema/migrate.h`. rc.20 added and removed none and changed five: `model/entity.h` (`ColumnBuilder::renamed_from`), `model/model.h` (`Column::renamed_from`), `schema/differ.h`, `schema/migrate.h` (expand/contract docs) and `sql/ddl.h`.
 
 No licence file ships here. Schemata is our own code, and the MySQL client is `external/mysql`, which
 carries its own `LICENSE`. The vendored headers still mention SQLite as upstream documentation; they are
@@ -179,6 +179,13 @@ their "Upgrading from" notes against these numbers on every refresh:
   fingerprint, so it is for ONE run, never every start. Not wired into our code yet (see the PM report for the
   proposed `--reorder-columns` boot option).
 - The session already needs CREATE TEMPORARY TABLES (rc.17 note below); rc.18 adds no new privilege.
+
+## what rc.20 changes for us (SCH-0041, SCH-0042)
+
+- **A column rename is declared in the model** (`renamed_from`, our `table_builder::renamed_from`): `ensure_schema()` runs
+  `RENAME COLUMN` in place, not destructive; CHECKs, indexes and foreign keys follow. First use: `items.sell_price` ->
+  `value` (HB-0521). Safe to leave declared after it has run.
+- **ABI**: `Column` gained a member - rebuild everything linking Schemata.
 
 ## what rc.19 changes for us (SCH-0039)
 

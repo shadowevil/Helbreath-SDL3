@@ -306,6 +306,7 @@ namespace hb::shared::game
 		for (const chat_command_def* command : rows)
 		{
 			writer.write_u16(command->id);
+			writer.write_u8(static_cast<std::uint8_t>(command->category));
 			writer.write_string(command->invoker);
 			writer.write_string(command->description_key);
 			const std::vector<const chat_command_parameter_def*> visible = visible_parameters(*command, role_level);
@@ -332,6 +333,7 @@ namespace hb::shared::game
 		{
 			chat_command_def command;
 			command.id = reader.read_u16();
+			command.category = chat_command_category_of(reader.read_u8());
 			command.invoker = reader.read_string();
 			command.description_key = reader.read_string();
 			const std::size_t parameter_count = reader.read_u8();

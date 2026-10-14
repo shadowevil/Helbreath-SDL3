@@ -1,0 +1,18 @@
+{
+  "id": "HB-0517",
+  "summary": "NPC builder: compose NPCs from player models and item art",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T21:28:04Z",
+  "updated": "2026-10-14T02:56:47Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-13: a tool to build new NPC characters from the player body models and worn item art (by display_id), baked into NPC frames that reuse the player animations.\n\nDecisions: Python baker + local web editor with live preview; per-NPC choice of peace/combat stand+walk and melee/bow attack mapped onto the 5 creature actions; output is loose files (sheets + pivots) the user imports via the Workbench.\n"
+}

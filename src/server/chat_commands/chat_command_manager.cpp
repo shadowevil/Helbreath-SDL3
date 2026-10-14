@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -24,6 +25,7 @@ namespace hb::server::chat_commands
 			static constexpr hb::shared::db::column_index invoker = 1;
 			static constexpr hb::shared::db::column_index role_level = 2;
 			static constexpr hb::shared::db::column_index description_key = 3;
+			static constexpr hb::shared::db::column_index category = 4;
 		};
 		struct parameter_columns
 		{
@@ -84,7 +86,7 @@ namespace hb::server::chat_commands
 		try
 		{
 			const hb::shared::db::row_set commands =
-				world.select_rows("chat_commands", {"id", "invoker", "role_level", "description_key"}, {});
+				world.select_rows("chat_commands", {"id", "invoker", "role_level", "description_key", "category"}, {});
 			if (read_failed(world))
 			{
 				return std::nullopt;
@@ -104,6 +106,15 @@ namespace hb::server::chat_commands
 				command.invoker = row.text(command_columns::invoker);
 				command.role_level = static_cast<std::uint16_t>(row.int64(command_columns::role_level));
 				command.description_key = row.text(command_columns::description_key);
+				const std::int64_t category = row.int64(command_columns::category);
+				const bool fits_byte = category >= 0 && category <= std::numeric_limits<std::uint8_t>::max();
+				command.category = fits_byte
+					? hb::shared::game::chat_command_category_of(static_cast<std::uint8_t>(category))
+					: hb::shared::game::chat_command_category::general;
+				if (static_cast<std::int64_t>(command.category) != category)
+				{
+					hb::log::warning("chat command {}: unknown category {}, listed as general", command.id, category);
+				}
 				by_id.emplace(command.id, std::move(command));
 			}
 			for (const hb::shared::db::row_set::row_view row : parameters)
@@ -216,6 +227,7 @@ namespace hb::server::chat_commands
 		using hb::shared::net::chat_command_notice;
 		resolution resolved;
 		resolved.reply.command_id = request.command_id;
+		resolved.reply.request_id = request.request_id;
 		resolved.reply.code = chat_command_notice::unknown_command;
 		const chat_command_def* command = find(request.command_id);
 		if (command == nullptr)

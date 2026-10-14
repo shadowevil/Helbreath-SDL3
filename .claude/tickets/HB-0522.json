@@ -1,0 +1,23 @@
+{
+  "id": "HB-0522",
+  "summary": "Schemata gap: model-declared column rename (blocks HB-0521 sell_price -> value)",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-14T00:30:21Z",
+  "updated": "2026-10-14T00:31:04Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "external/schemata/include/schemata/schema/migrate.h:17",
+      "external/schemata/include/schemata/model/model.h:183"
+    ],
+    "tickets": [
+      "HB-0521"
+    ]
+  },
+  "body": "## Gap (Schemata v0.1.0-rc.19, read from its headers, not source)\n\nThe model cannot declare a column rename. `model/model.h:183` lets a table say a KEY is an old key under a new name, but no\ncolumn equivalent exists. `schema/migrate.h:17` says a differ cannot tell a rename from a drop plus an add, and leaves the\nrename to a hand-written migration (`ALTER TABLE ... RENAME COLUMN`). Our rule allows data statements only in a migration,\nso the only path left is a destructive drop + add (data lost, `--allow-destructive-schema` + `__pd_` copy).\n\n**Requirement:** a model-declared column rename, e.g. `column(\"value\").renamed_from(\"sell_price\")`, that `ensure_schema()`\napplies in place as `RENAME COLUMN` (MySQL 8.4: no rebuild, data kept), counts as non-destructive, and drops from the\ndiff once the old name is gone. It mirrors the existing key rename.\n\n**Measured case:** HB-0521 renames `items.sell_price` to `value` in place. Declared today, the diff is drop `sell_price`\n+ add `value`, which is refused on an ordinary boot as destructive.\n\n## Second note: a data move across a schema pass (same change, HB-0521)\n\nHB-0521 also moves data from columns the same change drops (`items.buy_price`, `shop_items.gold_price`) into rows\n(`shop_item_costs`, currency 1), while retiring the CHECK `currency_item_id <> 1`. No single phase can do it:\n- before_schema: the old columns exist, but the old CHECK still refuses the currency 1 rows;\n- after_schema: the old columns are already dropped.\n\nThe project worked around nothing; HB-0521 waits. Worth deciding in Schemata: either retiring a CHECK in a phase that runs\nbefore the drops (a mid-pass hook: add/retire constraints, run before_schema data, then drop columns), or documenting that a\ncolumn drop carrying data needs two releases. Separately, a world reshape of baseline-seeded columns needs a new baseline in\nthe new shape, since the old baseline (0051) inserts the dropped columns; that part is ours.\n\n## Status\n\nHB-0521: no migrations written; waits for the Schemata release. PM files the R-number and the report in\n`.claude/design/plans/mysql_transition/schemata_reports/`.\n\nSchemata reply 2026-10-13: SCH-0041 column rename, in progress, targeted rc.20 (C:/Users/ShadowEvil/source/entityframeworkcpp/.claude/tickets/SCH-0041.json). SCH-0042: data move across a schema pass -> expand/contract over two releases (add + after_schema backfill in N, drop old columns in N+1); no mid-pass data hook.\n"
+}

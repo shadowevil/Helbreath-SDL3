@@ -1,0 +1,18 @@
+{
+  "id": "HB-0523",
+  "summary": "Show the pet angel in the Character window doll",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T00:34:38Z",
+  "updated": "2026-10-14T00:34:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: show the floating pet angel (angelic pendants) in the Character window doll. Deferred.\nProposal (client agent): angel off the right shoulder inside the doll box, idle 4 frames @166ms + ~1px bob, no rings/sparks/glow, only while a pendant is worn, non-interactive (skipped in doll_item_at).\nSize: tutelary_angel1 ~13x33, tutelary_angel6 ~71x60 (wider than the 63px doll). Options: A native small tiers + Lanczos-baked large tiers capped ~40px tall (recommended); B all tiers baked to one size; C native only.\nEffort ~1 day with the bake (sprites/pet_doll/<name> in general.hba).\n"
+}

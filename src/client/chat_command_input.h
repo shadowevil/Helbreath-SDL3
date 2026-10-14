@@ -36,6 +36,19 @@ namespace hb::client
 		[[nodiscard]] static std::vector<std::string> matching_invokers(const chat_command_defs& commands,
 		                                                                std::string_view prefix);
 
+		// HB-0529 palette: how well a typed query matches a command's invoker and its description text.
+		// -1 = no match, 0 = an empty query (everything), higher = better (invoker prefix, invoker substring,
+		// description substring, then loose in-order letters of either).
+		[[nodiscard]] static int match_score(std::string_view query, std::string_view invoker,
+		                                     std::string_view description);
+		// The 0-based parameter the caret is on, for `typed` (no leading '/') once its invoker is resolved: the
+		// finished words after the invoker, held at the last parameter (a text_rest one swallows the rest).
+		[[nodiscard]] static std::size_t argument_index(std::string_view typed,
+		                                                const hb::shared::game::chat_command_def& entry);
+		// The grey completion of the word being typed: the rest of an invoker, or of a boolean parameter's word
+		// (on / off / yes / no / true / false). Empty when nothing completes it.
+		[[nodiscard]] static std::string ghost_suffix(const chat_command_defs& commands, std::string_view typed);
+
 #ifdef DEF_CLAUDE_TESTING
 		static bool self_test();
 #endif

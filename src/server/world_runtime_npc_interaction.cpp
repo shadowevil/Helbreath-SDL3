@@ -1,4 +1,5 @@
 #include "world_runtime.h"
+#include "persistence_player.h"
 
 #include "shared/game/dialogue.h"
 #include "shared/game/item.h"
@@ -8,7 +9,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 // The world runtime's NPC dialogue and click-to-use game objects.
@@ -95,6 +98,16 @@ namespace hb::server
 		{
 			return;
 		}
+		if (found->kind == static_cast<int>(game::offering_kind::citizenship))
+		{
+			handle_citizenship_request(session, *target);
+			return;
+		}
+		if (found->kind == static_cast<int>(game::offering_kind::engagement))
+		{
+			handle_engagement_request(session, *target, hb::shared::util::to_db(hb::shared::util::now_unix_seconds()));
+			return;
+		}
 		if (found->kind != static_cast<int>(game::offering_kind::talk))
 		{
 			return; // shop/quest/repair are later slices: accepted-but-inert rows
@@ -108,6 +121,140 @@ namespace hb::server
 		state.npc_guid = request.npc_guid;
 		state.node_id = session.talk_node_id;
 		session.conn.queue_message(state.serialize());
+	}
+
+	std::optional<hb::shared::game::faction> world_runtime::town_of_map(std::int64_t map_id) const
+	{
+		if (map_id == m_aresden_home_map_id)
+		{
+			return hb::shared::game::faction::aresden;
+		}
+		if (map_id == m_elvine_home_map_id)
+		{
+			return hb::shared::game::faction::elvine;
+		}
+		for (const std::int64_t exit_map : m_maps.dest_maps_of(map_id))
+		{
+			if (exit_map == m_aresden_home_map_id)
+			{
+				return hb::shared::game::faction::aresden;
+			}
+			if (exit_map == m_elvine_home_map_id)
+			{
+				return hb::shared::game::faction::elvine;
+			}
+		}
+		return std::nullopt;
+	}
+
+	void world_runtime::handle_citizenship_request(client_session& session, const npc& officer)
+	{
+		namespace game = hb::shared::game;
+		using hb::shared::net::notice_code;
+		const auto refuse = [&](notice_code code, std::string_view why)
+		{
+			send_action_notice(session, code);
+			log::info("citizenship: '{}' (character {}) REFUSED at officer {} - {}", session.name, session.character_id,
+			          officer.entity.id(), why);
+		};
+		if (session.entity.get_faction() != game::faction::traveler)
+		{
+			refuse(notice_code::not_traveler, "already a citizen");
+			return;
+		}
+		if (session.stats.level < game::traveler_level_cap)
+		{
+			refuse(notice_code::below_level_cap, std::format("level {} below the cap", session.stats.level));
+			return;
+		}
+		if (!officer_in_reach(session, officer))
+		{
+			refuse(notice_code::officer_out_of_range, "out of reach");
+			return;
+		}
+		const std::optional<game::faction> town = town_of_map(officer.map_id);
+		if (!town.has_value())
+		{
+			refuse(notice_code::no_hall_town, std::format("map {} leads to no faction town", officer.map_id));
+			return;
+		}
+		session.entity.set_faction(*town);
+		// A new citizen starts civilian (user rule, HB-0519); engagement_changed_at stays unset, so enlisting is open.
+		session.entity.set_engagement(game::engagement::civilian);
+		write_unit unit = atomic_unit(unit_citizenship);
+		unit.ops.push_back(character_row_update(
+			session.character_id, {{"faction", static_cast<std::int64_t>(*town)},
+			                       {"engagement", static_cast<std::int64_t>(game::engagement::civilian)}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
+		broadcast_status(session); // the player and every observer read the new faction
+		// The banked experience counts again now that the cap is lifted.
+		if (settle_level(session))
+		{
+			send_experience(session);
+			send_stats_updated(session);
+		}
+		send_action_notice(session, notice_code::citizenship_granted);
+		end_npc_interaction(session, true);
+		log::info("citizenship: '{}' (character {}) became a citizen of faction {} at officer {}", session.name,
+		          session.character_id, static_cast<int>(*town), officer.entity.id());
+	}
+
+	bool world_runtime::officer_in_reach(const client_session& session, const npc& officer)
+	{
+		const int distance = hb::shared::game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+		                                                          officer.entity.tile_x(), officer.entity.tile_y());
+		return officer.map_id == session.map_id && distance <= hb::shared::game::npc_interaction_range_tiles;
+	}
+
+	void world_runtime::handle_engagement_request(client_session& session, const npc& officer, std::int64_t now_unix)
+	{
+		namespace game = hb::shared::game;
+		using hb::shared::net::notice_code;
+		constexpr std::int64_t seconds_per_minute = 60;
+		const auto refuse = [&](notice_code code, std::string_view why)
+		{
+			send_action_notice(session, code);
+			log::info("engagement: '{}' (character {}) REFUSED at officer {} - {}", session.name, session.character_id,
+			          officer.entity.id(), why);
+		};
+		if (!officer_in_reach(session, officer))
+		{
+			refuse(notice_code::officer_out_of_range, "out of reach");
+			return;
+		}
+		const std::optional<game::faction> town = town_of_map(officer.map_id);
+		if (session.entity.get_faction() == game::faction::traveler || !town.has_value() ||
+		    *town != session.entity.get_faction())
+		{
+			refuse(notice_code::not_hall_citizen, "not a citizen of this hall's town");
+			return;
+		}
+		const std::int64_t cooldown_seconds =
+			static_cast<std::int64_t>(std::max(0, m_city_hall_tuning.switch_cooldown_minutes)) * seconds_per_minute;
+		if (session.engagement_changed_at.has_value() && now_unix - *session.engagement_changed_at < cooldown_seconds)
+		{
+			refuse(notice_code::switch_cooldown, "switched too recently");
+			return;
+		}
+		const bool to_combatant = session.entity.get_engagement() == game::engagement::civilian;
+		if (!to_combatant && session.entity.get_criminal_count() > 0)
+		{
+			refuse(notice_code::criminal_cannot_return, "a criminal may not return to civilian");
+			return;
+		}
+		const game::engagement next = to_combatant ? game::engagement::combatant : game::engagement::civilian;
+		session.entity.set_engagement(next);
+		session.engagement_changed_at = now_unix;
+		write_unit unit = atomic_unit(unit_engagement_switch);
+		unit.ops.push_back(character_row_update(session.character_id,
+		                                        {{"engagement", static_cast<std::int64_t>(next)},
+		                                         {"engagement_changed_at", now_unix}}));
+		enqueue_player_unit(session.character_id, std::move(unit));
+		broadcast_status(session); // entity_status_changed: the relationship colour and attack gate on every client
+		send_action_notice(session, to_combatant ? notice_code::enlisted_combatant : notice_code::returned_civilian);
+		end_npc_interaction(session, true);
+		log::info("engagement: '{}' (character {}) is now {}", session.name, session.character_id,
+		          to_combatant ? "a combatant" : "a civilian");
 	}
 
 	// A forged id for another NPC's row finds nothing: only this creature's offerings are searched.

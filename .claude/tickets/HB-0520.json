@@ -1,0 +1,18 @@
+{
+  "id": "HB-0520",
+  "summary": "NPCs: The Aresden Knight and The Elvine Knight",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T23:46:18Z",
+  "updated": "2026-10-14T02:54:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: add two NPCs, \"The Aresden Knight\" and \"The Elvine Knight\", for the city halls (placement TBD).\nPortrait sources: working/UI Assets/npc_portraits/{aresden,elvine}_knight/*.png (1087x1447 full body; needs scaled body + head-shot face like william).\nSprites: working/npc_builds/the_{aresden,elvine}_knight (NPC builder bakes, 5 creature sheets + frames json).\n"
+}

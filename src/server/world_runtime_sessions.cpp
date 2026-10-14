@@ -165,6 +165,7 @@ namespace hb::server
 		session.entity.set_faction(player_faction);
 		session.entity.set_engagement(
 			static_cast<hb::shared::game::engagement>(static_cast<std::uint8_t>(row.engagement)));
+		session.engagement_changed_at = row.engagement_changed_at;
 		// A count, never a flag (was is_criminal until the standards wave). A traveler is never a criminal (user,
 		// 2026-10-07): a stored count on one is dropped, said once, and saved as 0 with the character.
 		const bool traveler = player_faction == hb::shared::game::faction::traveler;
@@ -788,10 +789,12 @@ namespace hb::server
 		                                                                                              : nullptr;
 	}
 
-	void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code)
+	void world_runtime::send_action_notice(client_session& session, hb::shared::net::notice_code code,
+	                                       std::uint32_t subject_item_id)
 	{
 		hb::shared::net::action_notice notice;
 		notice.code = static_cast<std::uint16_t>(code);
+		notice.subject_item_id = subject_item_id;
 		session.conn.queue_message(notice.serialize());
 	}
 

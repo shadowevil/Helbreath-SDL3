@@ -1,0 +1,18 @@
+{
+  "id": "HB-0518",
+  "summary": "db_migrate_verify misses live-upgrade failures",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-13T21:36:19Z",
+  "updated": "2026-10-14T03:14:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "db_migrate_verify only builds fresh schemas, so a CHECK widened without retire_check passes verify but fails the live DEV boot (HB-0515 0061, 2026-10-13: npc_offerings_chk_1). Add a live-copy upgrade step: copy hb_world, boot against it, assert migrations apply.\n"
+}

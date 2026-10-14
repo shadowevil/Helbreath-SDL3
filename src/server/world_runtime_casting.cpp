@@ -159,7 +159,7 @@ namespace hb::server
 		}
 		// The debit and the book row are one atomic unit (magic-shop.md sect. 8; db_off_tick 3d): they land
 		// together or not at all, and the session changes now since nothing waits on MySQL.
-		const std::optional<std::vector<gold_debit_step>> debit = plan_gold_debit(session, gold_cost);
+		const std::optional<std::vector<gold_debit_step>> debit = plan_currency_debit(session, hb::shared::game::gold_item_id, gold_cost);
 		if (!debit.has_value())
 		{
 			log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
@@ -800,6 +800,53 @@ namespace hb::server
 			session.entity.set_direction(static_cast<std::uint8_t>(game::direction_from_delta(
 				aim_x - session.entity.tile_x(), aim_y - session.entity.tile_y())));
 		}
+	}
+
+	bool world_runtime::cast_from_item(client_session& session, int spell_id, double now)
+	{
+		namespace game = hb::shared::game;
+		using hb::shared::net::notice_code;
+		const spell_definition* spell = m_spells.definition_of(spell_id);
+		if (spell == nullptr || spell->behaviour == static_cast<int>(game::spell_behaviour::unimplemented))
+		{
+			log::warning("item cast: player {} used an item naming spell {}, which is not castable", session.entity.id(),
+			             spell_id);
+			send_action_notice(session, notice_code::cast_failed);
+			return false;
+		}
+		if (gates_of(session.statuses).blocks_cast)
+		{
+			send_action_notice(session, notice_code::status_forbids);
+			return false;
+		}
+		const game::map_data* map = m_maps.map_of(session.map_id);
+		if (map == nullptr)
+		{
+			return false; // a server-side state fault; nothing the player did
+		}
+		const int x = session.entity.tile_x();
+		const int y = session.entity.tile_y();
+		const bool zone_forbids = !m_maps.damage_allowed(session.map_id) || map->is_nodamage(x, y);
+		if (zone_refuses_spell(spell->category, zone_forbids, spell->castable_in_no_damage_zone))
+		{
+			send_action_notice(session, notice_code::magic_forbidden);
+			return false;
+		}
+		// The item replaces any arm in hand, then resolves at once on the user: the item is the whole cost.
+		cancel_cast(session, std::nullopt, now);
+		session.cast_id = m_next_cast_id++;
+		session.cast_spell_id = spell->id;
+		session.cast_mana_cost = 0;
+		session.cast_target_id = session.entity.id();
+		session.cast_tile_x = x;
+		session.cast_tile_y = y;
+		session.cast_safe_attack = true;
+		session.cast_force_held = false;
+		resolve_spell_cast(session, *spell, now);
+		advance_pending_casts(now); // its t = 0 beats land now, as a released cast's would on this poll
+		log::info("item cast: player {} ('{}') cast '{}' from an item", session.entity.id(), session.name,
+		          spell->spell_name);
+		return true;
 	}
 
 	void world_runtime::handle_spell_cancel(client_session& session, const hb::shared::net::spell_cancel_request&,

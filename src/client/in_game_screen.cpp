@@ -46,6 +46,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -120,8 +121,34 @@ namespace hb::client
 				send_spell_shop_open_request(guid, id);
 				return;
 			}
+			if (kind == game::offering_kind::citizenship)
+			{
+				ask_citizenship(guid, id);
+				return;
+			}
+			if (kind == game::offering_kind::engagement)
+			{
+				ask_engagement(guid, id);
+				return;
+			}
 			send_npc_offering_request(guid, id);
 		};
+		// HB-0515: the citizenship offering shows only to a Traveler at the level cap (the server re-checks)
+		m_npc_bar.m_offering_shown = [this](game::offering_kind kind)
+		{
+			if (kind == game::offering_kind::engagement)
+			{
+				// HB-0519: the civilian / combatant switch is a citizen's (the server re-checks the town)
+				return m_context.wearer_faction != static_cast<int>(game::faction::traveler);
+			}
+			if (kind != game::offering_kind::citizenship)
+			{
+				return true;
+			}
+			return m_context.wearer_faction == static_cast<int>(game::faction::traveler) &&
+			       m_vitals.level >= game::traveler_level_cap;
+		};
+		m_npc_bar.m_is_combatant = [this]() { return m_player.get_engagement() == game::engagement::combatant; };
 		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
 		{ send_npc_choice_request(guid, id); };
 		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
@@ -133,8 +160,9 @@ namespace hb::client
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
 		{ return m_context.content.localization().resolve(key, key); };
-		m_chat.m_on_command = [this](std::uint16_t command_id, const std::vector<std::string>& args)
-		{ send_chat_command_request(command_id, args); };
+		m_chat.m_on_command = [this](std::uint16_t command_id, std::uint16_t request_id,
+		                             const std::vector<std::string>& args)
+		{ return send_chat_command_request(command_id, request_id, args); };
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
 #ifdef DEF_CLAUDE_TESTING
@@ -616,7 +644,7 @@ namespace hb::client
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
 	}
 
-	void in_game_screen::show_notice(hb::shared::net::notice_code code)
+	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id)
 	{
 		std::string_view id;
 		switch (code)
@@ -727,6 +755,56 @@ namespace hb::client
 		case hb::shared::net::notice_code::item_unique_held:
 			id = "world.notice.item_unique_held";
 			break;
+		// HB-0515 citizenship: granted (31) names the new town once entity_status_changed brings it; 32-35 refuse
+		case hb::shared::net::notice_code::citizenship_granted:
+			m_citizenship_granted_pending = true;
+			report_citizenship();
+			return;
+		case hb::shared::net::notice_code::not_traveler:
+			id = "world.notice.not_traveler";
+			break;
+		case hb::shared::net::notice_code::below_level_cap:
+			id = "world.notice.below_level_cap";
+			break;
+		case hb::shared::net::notice_code::officer_out_of_range:
+			id = "world.notice.officer_out_of_range";
+			break;
+		case hb::shared::net::notice_code::no_hall_town:
+			id = "world.notice.no_hall_town";
+			break;
+		// HB-0519 engagement switch at the city hall: 36 / 37 confirm, 38-40 refuse
+		case hb::shared::net::notice_code::enlisted_combatant:
+			m_status_feed.push(status_kind::progress, "world.notice.enlisted_combatant");
+			return;
+		case hb::shared::net::notice_code::returned_civilian:
+			m_status_feed.push(status_kind::progress, "world.notice.returned_civilian");
+			return;
+		case hb::shared::net::notice_code::not_hall_citizen:
+			id = "world.notice.not_hall_citizen";
+			break;
+		case hb::shared::net::notice_code::switch_cooldown:
+			id = "world.notice.switch_cooldown";
+			break;
+		case hb::shared::net::notice_code::criminal_cannot_return:
+			id = "world.notice.criminal_cannot_return";
+			break;
+		// HB-0506: a shop cost the bag cannot cover; the notice names the currency item
+		// HB-0527: a faction shop refuses another faction's player or a Traveler
+		case hb::shared::net::notice_code::shop_wrong_faction:
+			id = "world.notice.shop_wrong_faction";
+			break;
+		case hb::shared::net::notice_code::not_enough_currency:
+		{
+			// the cache row carries the internal name that keys the item's localized name
+			const hb::shared::net::item_cache_row* currency =
+				subject_item_id <= std::numeric_limits<std::uint16_t>::max()
+					? m_context.content.item_of(static_cast<std::uint16_t>(subject_item_id))
+					: nullptr;
+			m_status_feed.push(status_kind::warning, "world.notice.not_enough_currency",
+			                   {item_display_name(static_cast<int>(subject_item_id),
+			                                      currency != nullptr ? currency->item_name : std::string_view{})});
+		}
+			return;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show

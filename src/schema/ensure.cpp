@@ -460,9 +460,13 @@ namespace hb::shared::schema
 	}
 
 	bool apply_pending_data_migrations(hb::shared::db::connection& shared, schema_kind kind,
-	                                   const std::filesystem::path& assets_root, std::string& report)
+	                                   const std::filesystem::path& assets_root, std::string& report, std::size_t* applied_count)
 	{
 		report.clear();
+		if (applied_count != nullptr)
+		{
+			*applied_count = 0;
+		}
 		const std::string& name = shared.schema_name(kind);
 		schemata::DirectoryListing migrations;
 		if (!collect_data_migrations(assets_root, kind, name, migrations))
@@ -509,6 +513,10 @@ namespace hb::shared::schema
 				report += report.empty() ? id : std::format(", {}", id);
 			}
 			report = std::format("applied {} data migration(s): {}", result.applied.size(), report);
+			if (applied_count != nullptr)
+			{
+				*applied_count = result.applied.size();
+			}
 			log::info("{}: {}", name, report);
 			return true;
 		}

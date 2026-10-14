@@ -116,6 +116,8 @@ namespace hb::client::item_text
 			return lang::localized("item.subtype.fencing");
 		case hb::shared::game::item_sub_type::angelic_pendant:
 			return lang::localized("item.subtype.angelic_pendant");
+		case hb::shared::game::item_sub_type::scroll:
+			return lang::localized("item.subtype.scroll");
 		case hb::shared::game::item_sub_type::pickaxe:
 			return lang::localized("item.subtype.pickaxe");
 		case hb::shared::game::item_sub_type::hammer:
@@ -166,6 +168,8 @@ namespace hb::client::item_text
 			return lang::localized("item.material.bread");
 		case hb::shared::game::material_type::fish:
 			return lang::localized("item.material.fish");
+		case hb::shared::game::material_type::paper:
+			return lang::localized("item.material.paper");
 		case hb::shared::game::material_type::none:
 		default:
 			return {};
@@ -279,6 +283,17 @@ namespace hb::client::item_text
 		const std::string_view value_key =
 			effect_is_penalty(effect.kind) ? "item.tooltip.value.penalty" : "item.tooltip.value.effect";
 		// escape() guards the placeholders' underscores, so they are looked up in their escaped spelling
+		if (static_cast<hb::shared::game::item_effect>(effect.kind) == hb::shared::game::item_effect::cast_on_self)
+		{
+			// HB-0524: value_min names the spell the item casts on its user; its name comes from the cache
+			const hb::shared::net::spell_cache_row* spell =
+				content.spell_of(static_cast<std::uint16_t>(std::max(0, effect.value_min)));
+			const std::string spell_name =
+				spell != nullptr
+					? content.localization().resolve(loc::ns_spell, spell->spell_name, loc::field_name, spell->spell_name)
+					: std::string{};
+			lang::inject(body, rich_text::escape("{spell}"), rich_text::escape(spell_name));
+		}
 		lang::inject(body, rich_text::escape("{value_min}"), filled(value_key, "{n}", std::to_string(effect.value_min)));
 		lang::inject(body, rich_text::escape("{value_max}"), filled(value_key, "{n}", std::to_string(effect.value_max)));
 		const std::string trigger = effect_trigger_label(effect.trigger);

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,10 +29,32 @@ namespace hb::server
 
 	namespace units = hb::shared::units;
 
+	namespace
+	{
+		// the /reload replies' text keys (hb_world localization, HB-0477): {0} groups reloaded, {1} migrations
+		// applied, {2} cache resources pushed, and for the partial one {3} the refused groups
+		constexpr std::string_view reload_ok_key = "chatcmd.reload.ok";
+		constexpr std::string_view reload_partial_key = "chatcmd.reload.ok_partial";
+		constexpr std::string_view reload_dropped_reason = "a catalog read failed; nothing was reloaded";
+		constexpr std::string_view refused_group_separator = ", ";
+	} // namespace
+
 	void world_runtime::request_content_reload(std::string_view issuer)
 	{
 		log::info("content: reload requested by {} - new data migrations first, then a cache sweep", issuer);
 		refresh_cache(cache_sweep_trigger_manual, true);
+	}
+
+	void world_runtime::request_content_reload_for(std::int64_t character_id, std::uint16_t command_id,
+	                                               std::uint16_t request_id)
+	{
+		const client_session* caller = find_session_by_character(character_id);
+		if (caller == nullptr)
+		{
+			return;
+		}
+		m_reload_waiters_next.push_back(reload_waiter{caller->accept_sequence, command_id, request_id});
+		request_content_reload(caller->name);
 	}
 
 	void world_runtime::refresh_cache(std::string_view reason, bool apply_data_migrations)
@@ -46,16 +69,23 @@ namespace hb::server
 		// The owned set is read and hashed on the reader thread, never the tick (db_off_tick 1.4) or the writer
 		// (sect. 7): hb_world is read-only after boot. The job copies values; the completion runs on the tick (R5).
 		m_cache_sweep_in_flight = true;
+		if (apply_data_migrations)
+		{
+			// this sweep migrates, so it answers every /reload asked for until now
+			m_reload_waiters_in_flight = std::move(m_reload_waiters_next);
+			m_reload_waiters_next.clear();
+		}
 		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),
-			[this, owned = m_cache.owned(), locales = m_cache.locales(), serving = m_content_fingerprints,
+			[this, owned = m_cache.owned(), locales = m_cache.locales(), options = m_cache.options(), serving = m_content_fingerprints,
 			 trigger = std::string(reason), migrate = apply_data_migrations,
 			 assets_dir = m_assets_dir](hb::shared::db::connection& connection) -> persistence_completion
 			{
 				using hb::shared::net::cache_service;
+				migration_outcome migrations;
 				if (migrate)
 				{
-					apply_new_data_migrations(connection, assets_dir);
+					migrations = apply_new_data_migrations(connection, assets_dir);
 				}
 				cache_service::rebuilt_set rebuilt; // untrusted until a rebuild returns
 				content_build content;              // and so is this
@@ -64,7 +94,7 @@ namespace hb::server
 					hb::shared::db::database& world = connection.view(hb::shared::db::schema_kind::world);
 					// The client blobs FIRST, the server's catalogs after (HB-0253): whatever a blob holds, the
 					// catalog read after it holds too, so a client is never shown a row the server did not load.
-					rebuilt = cache_service::rebuild_all(world, owned, locales);
+					rebuilt = cache_service::rebuild_all(world, owned, locales, options);
 					content = content_reload::build(world, serving);
 				}
 				catch (const std::exception& failure)
@@ -72,8 +102,9 @@ namespace hb::server
 					rebuilt.trusted = false;
 					log::error("cache: {} sweep failed on the reader: {}", trigger, failure.what());
 				}
-				return [this, rebuilt = std::move(rebuilt), content = std::move(content), trigger]() mutable
-				{ apply_cache_sweep(std::move(rebuilt), std::move(content), trigger); };
+				return [this, rebuilt = std::move(rebuilt), content = std::move(content), trigger,
+				        migrations = std::move(migrations)]() mutable
+				{ apply_cache_sweep(std::move(rebuilt), std::move(content), trigger, migrations); };
 			}});
 	}
 
@@ -127,31 +158,39 @@ namespace hb::server
 		}
 	}
 
-	void world_runtime::apply_new_data_migrations(hb::shared::db::connection& connection,
-	                                              const std::filesystem::path& assets_dir)
+	world_runtime::migration_outcome world_runtime::apply_new_data_migrations(hb::shared::db::connection& connection,
+	                                                                          const std::filesystem::path& assets_dir)
 	{
+		migration_outcome outcome;
 		// On the cache reader: the call may wait on the migrate lock, and it needs a connection with no open
 		// transaction, which a reader job between reads has.
 		for (const hb::shared::db::schema_kind kind :
 		     {hb::shared::db::schema_kind::world, hb::shared::db::schema_kind::gamedata})
 		{
 			std::string report;
+			std::size_t applied_count = 0;
 			const bool applied =
-				hb::shared::schema::apply_pending_data_migrations(connection, kind, assets_dir, report);
+				hb::shared::schema::apply_pending_data_migrations(connection, kind, assets_dir, report, &applied_count);
 			const std::string_view label = kind == hb::shared::db::schema_kind::world ? "hb_world" : "hb_gamedata";
 			if (applied)
 			{
 				log::info("content: {} data migrations - {}", label, report);
+				outcome.applied += applied_count;
 			}
 			else
 			{
 				log::warning("content: {} data migrations not applied - {}", label, report);
+				if (outcome.refusal.empty())
+				{
+					outcome.refusal = std::format("{}: {}", label, report);
+				}
 			}
 		}
+		return outcome;
 	}
 
 	void world_runtime::apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
-	                                      const std::string& reason)
+	                                      const std::string& reason, const migration_outcome& migrations)
 	{
 		m_cache_sweep_in_flight = false;
 
@@ -176,6 +215,8 @@ namespace hb::server
 			             "swapped or pushed",
 			             reason);
 		}
+		answer_reload_waiters(std::move(m_reload_waiters_in_flight), migrations, result);
+		m_reload_waiters_in_flight.clear();
 		if (m_cache_sweep_follow_up.has_value())
 		{
 			const std::string follow_up = std::move(*m_cache_sweep_follow_up);
@@ -184,6 +225,63 @@ namespace hb::server
 			m_cache_sweep_follow_up_migrates = false;
 			refresh_cache(follow_up, migrates);
 		}
+	}
+
+	void world_runtime::answer_reload_waiters(std::vector<reload_waiter> waiters, const migration_outcome& migrations,
+	                                          const sweep_result& result)
+	{
+		for (const reload_waiter& waiter : waiters)
+		{
+			client_session* caller = find_session_by_sequence(waiter.accept_sequence);
+			if (caller == nullptr)
+			{
+				continue; // logged out meanwhile: nobody to answer
+			}
+			caller->conn.queue_message(reload_reply(waiter, migrations, result).serialize());
+		}
+	}
+
+	hb::shared::net::chat_command_result world_runtime::reload_reply(const reload_waiter& waiter,
+	                                                                 const migration_outcome& migrations,
+	                                                                 const sweep_result& result)
+	{
+		namespace net = hb::shared::net;
+		net::chat_command_result reply;
+		reply.command_id = waiter.command_id;
+		reply.request_id = waiter.request_id;
+		if (!migrations.refusal.empty() || result.dropped)
+		{
+			// the refusal text says "restart required: ..." itself
+			reply.code = net::chat_command_notice::command_failed;
+			std::string reason = result.dropped ? std::string(reload_dropped_reason) : migrations.refusal;
+			if (reason.size() > net::chat_command_result::max_argument_size)
+			{
+				reason.resize(net::chat_command_result::max_argument_size);
+			}
+			reply.arguments = {std::move(reason)};
+			return reply;
+		}
+		std::string refused;
+		for (const content_group group : all_content_groups)
+		{
+			if (result.verdicts[content_group_index(group)] != reload_verdict::refused)
+			{
+				continue;
+			}
+			if (!refused.empty())
+			{
+				refused += refused_group_separator;
+			}
+			refused += content_group_name(group);
+		}
+		reply.arguments = {std::string(refused.empty() ? reload_ok_key : reload_partial_key),
+		                   std::to_string(result.reloaded), std::to_string(migrations.applied),
+		                   std::to_string(result.pushed)};
+		if (!refused.empty())
+		{
+			reply.arguments.push_back(std::move(refused));
+		}
+		return reply;
 	}
 
 	void world_runtime::on_content_reloaded(content_group group)

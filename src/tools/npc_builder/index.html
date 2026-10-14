@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NPC builder</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+	<h1>NPC builder</h1>
+	<span id="status" class="status"></span>
+</header>
+<main>
+	<section class="panel preview-panel">
+		<h2>Preview</h2>
+		<div class="tabs" id="action-tabs"></div>
+		<div class="tabs"><button id="doll-tab" type="button">Doll (equipped view)</button>
+			<button id="doll-save" type="button" hidden>Save doll PNG</button></div>
+		<div class="stage"><canvas id="stage" width="360" height="300"></canvas></div>
+		<div class="row">
+			<div class="compass" id="compass"></div>
+			<div class="col">
+				<label class="inline"><input type="checkbox" id="play" checked> play</label>
+				<label>speed <input type="range" id="speed" min="30" max="400" value="90"></label>
+				<label>zoom <input type="range" id="zoom" min="1" max="6" value="3"></label>
+				<label class="inline"><input type="checkbox" id="guides" checked> anchor</label>
+			</div>
+		</div>
+		<div id="notes" class="notes"></div>
+		<div id="frame-info" class="notes"></div>
+	</section>
+
+	<section class="panel">
+		<h2>Body</h2>
+		<div class="grid">
+			<label>Name <input id="name" maxlength="40"></label>
+			<label>Sex <select id="sex"><option>male</option><option>female</option></select></label>
+			<label>Hair style <select id="hair_style"></select></label>
+			<label class="inline"><input type="checkbox" id="underwear"> underwear</label>
+		</div>
+		<h3>Skin</h3><div class="swatches" id="skin-swatches"></div>
+		<h3>Hair colour</h3><div class="swatches" id="hair-swatches"></div>
+		<h3>Underwear colour</h3><div class="swatches" id="underwear-swatches"></div>
+	</section>
+
+	<section class="panel">
+		<h2>Actions</h2>
+		<p class="hint">Which player animation each creature action uses.</p>
+		<div class="grid" id="action-map"></div>
+	</section>
+
+	<section class="panel">
+		<h2>Worn items</h2>
+		<ul class="worn" id="worn"></ul>
+		<h3>Add by display id</h3>
+		<input id="item-search" placeholder="search id, name or model" autocomplete="off">
+		<ul class="picker" id="picker"></ul>
+	</section>
+
+	<section class="panel">
+		<h2>Recipe</h2>
+		<div class="row wrap">
+			<button id="save">Save recipe</button>
+			<select id="load"><option value="">Load...</option></select>
+			<button id="bake" class="primary">Bake</button>
+		</div>
+		<pre id="bake-report" class="report"></pre>
+	</section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

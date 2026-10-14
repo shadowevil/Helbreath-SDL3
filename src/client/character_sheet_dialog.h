@@ -183,14 +183,14 @@ namespace hb::client
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
 		static constexpr int panel_height = 392;
 
-		// --- doll draw layers, back to front (equip_layer_order); the cape draws OVER the armour, its cutout
-		// letting the figure show through ---
-		static constexpr int layer_leggings = 1;
-		static constexpr int layer_shirt = 2;
-		static constexpr int layer_feet = 3;
-		static constexpr int layer_chest_armor = 4;
-		static constexpr int layer_helm = 5;
-		static constexpr int layer_cape = 6;
+		// --- doll draw layers, back to front (equip_layer_order); shirt first, then the cape, under the
+		// armour and helm (user order) ---
+		static constexpr int layer_cape = 2;
+		static constexpr int layer_leggings = 3;
+		static constexpr int layer_shirt = 1;
+		static constexpr int layer_feet = 4;
+		static constexpr int layer_chest_armor = 5;
+		static constexpr int layer_helm = 6;
 		static constexpr int layer_main_hand = 7;
 		static constexpr int layer_off_hand = 8;
 		static constexpr int layer_undrawn = layer_chest_armor; // an accessory with no doll overlay: the order is moot

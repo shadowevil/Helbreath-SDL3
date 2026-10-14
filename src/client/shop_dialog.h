@@ -27,11 +27,22 @@ namespace hb::client
 	class font;
 	class text_box;
 
-	// One item on offer in the Buy tab: the item and its unit buy price (-1 = not buyable, 0 = "Free").
+	// One item cost of a ware (HB-0506): the currency item (icon + name from the items cache), the amount per unit
+	// and how many of it the bag holds (red when the held count cannot cover the quantity).
+	struct shop_cost_entry
+	{
+		panel_item currency;
+		int amount = 0;
+		int held = 0;
+	};
+
+	// One item on offer in the Buy tab: the item and its unit gold price (-1 = no gold part, 0 = "Free" when it has
+	// no item costs either).
 	struct shop_stock_entry
 	{
 		panel_item item;
 		int buy_price = -1;
+		std::vector<shop_cost_entry> costs; // the item costs beside (or instead of) the gold
 		// the most one Buy takes: shop_purchase_max, and for a stackable ware the room left in its one bag stack
 		// (0 = full: Buy is disabled). A ware that does not stack draws no stepper and buys one per press.
 		int purchase_max = 1;
@@ -53,15 +64,21 @@ namespace hb::client
 	public:
 		static void draw(renderer& target, screen_context& ctx, int x, int y, int price, bool affordable = true);
 		[[nodiscard]] static int width(screen_context& ctx, int price); // the same width, 0 when nothing draws
+		// Any currency item the same way gold draws: its icon (centred on the label line) + the amount, so every
+		// currency of a listing reads "<icon> <amount>" on one shared line (HB-0528).
+		static void draw_currency(renderer& target, screen_context& ctx, int x, int y, std::uint32_t currency_item_id,
+		                          std::string_view amount_text, const color& ink);
+		[[nodiscard]] static int currency_width(screen_context& ctx, std::uint32_t currency_item_id,
+		                                        std::string_view amount_text);
 
 	private:
 		// gold is a plain item; this is its coin's display id for a run before the items cache lands
 		static constexpr int fallback_coin_display_id = 32;
 		static constexpr int coin_gap = 3; // between the coin and the amount
 
-		[[nodiscard]] static int coin_display_id(screen_context& ctx);
-		// the coin scaled to the label line height; {0, 0} while its display cannot resolve
-		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx);
+		[[nodiscard]] static int coin_display_id(screen_context& ctx, std::uint32_t currency_item_id);
+		// the icon scaled to the label line height; {0, 0} while its display cannot resolve
+		[[nodiscard]] static std::pair<int, int> coin_dims(screen_context& ctx, std::uint32_t currency_item_id);
 	};
 
 	// Draws the item's pack sprite fitted inside `area` (down-only, aspect-kept, centred, unclipped), so an item
@@ -94,12 +111,14 @@ namespace hb::client
 		{
 			m_can_buy = can_buy;
 			m_can_sell = can_sell;
-			m_can_repair = can_repair;
+			m_can_repair = can_repair && can_sell; // a buy-only shop (can_sell 0) also hides Repair
 		}
 
 		// The owner sends the real request: sell gets the dropped bag guid, buy_back the sold-pool index, buy the
 		// ware index + quantity; skip_change reports the "skip this dialog" tick for the owner to persist.
 		void set_sell_handler(std::function<void(std::uint64_t guid)> handler) { m_on_sell = std::move(handler); }
+		// A drop the merchant would never pay for (sale value 0): refused before any confirm or packet (HB-0525)
+		void set_sell_refused_handler(std::function<void()> handler) { m_on_sell_refused = std::move(handler); }
 		void set_buyback_handler(std::function<void(int sold_index)> handler) { m_on_buyback = std::move(handler); }
 		void set_buy_handler(std::function<void(int stock_index, int quantity)> handler) { m_on_buy = std::move(handler); }
 		void set_skip_change_handler(std::function<void(bool skip)> handler) { m_on_skip_change = std::move(handler); }
@@ -159,6 +178,7 @@ namespace hb::client
 		{
 			m_hover_index = -1;
 			m_buyback_hover = false;
+			m_hover_cost_valid = false;
 		}
 
 	private:
@@ -247,7 +267,12 @@ namespace hb::client
 		// for a Buy ware, the +/- stepper. Only the button and steppers act.
 		void render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 		                 int unit_price, int quantity, bool with_stepper, bool affordable, std::string_view button_label,
-		                 bool card_hovered, bool button_enabled = true);
+		                 bool card_hovered, bool button_enabled = true,
+		                 const std::vector<shop_cost_entry>* costs = nullptr);
+		// The "amount x currency name" chips of a ware's item costs: width of one, and drawing it (icon + text)
+		[[nodiscard]] static std::string cost_text(const shop_cost_entry& cost, int quantity);
+		[[nodiscard]] static bool costs_affordable(const std::vector<shop_cost_entry>& costs, int quantity);
+		static constexpr int cost_chip_gap = 8;  // between two chips, and between the chips and the gold price
 		// A Buy ware's stepper shows for a stackable ware with room in its stack; Buy acts while there is room.
 		[[nodiscard]] static bool ware_has_stepper(const shop_stock_entry& entry)
 		{
@@ -295,6 +320,7 @@ namespace hb::client
 		std::vector<shop_sold_entry> m_sold;
 		std::vector<int> m_stock_qty; // per-ware buy quantity (parallel to m_stock), default 1
 		std::function<void(std::uint64_t)> m_on_sell;
+		std::function<void()> m_on_sell_refused;
 		std::function<void(int)> m_on_buyback;
 		std::function<void(int, int)> m_on_buy;
 		std::function<void(bool)> m_on_skip_change;
@@ -335,6 +361,8 @@ namespace hb::client
 		rect m_buyback_slot{};          // Buy tab stationary buy-back slot (last computed footer slot)
 
 		int m_hover_index = -1;    // displayed card under the cursor, -1 = none (drives the tooltip)
+		panel_item m_hover_cost;       // the currency chip under the cursor (quantity = its total), for its tooltip
+		bool m_hover_cost_valid = false;
 		bool m_buyback_hover = false; // the cursor is over the Buy tab's buy-back slot (front sold item)
 	};
 

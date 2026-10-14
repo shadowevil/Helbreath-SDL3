@@ -1,0 +1,20 @@
+{
+  "id": "HB-0526",
+  "summary": "HB-0521 contract step: drop items.buy_price and shop_items.gold_price",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-14T02:09:41Z",
+  "updated": "2026-10-14T03:45:11Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0521"
+    ]
+  },
+  "body": "The expand step (world 0068 baseline, 0069 data) ships `items.value`, `is_sellable`, `shops.buy_rate` and gold as currency 1 in\n`shop_item_costs`, and keeps `items.buy_price` and `shop_items.gold_price` in place. The contract step, in a LATER release:\n1. once the server reads only `shop_item_costs` (and no tool reads them: forge_drift.py, the client cache columns), drop both\n   columns from the world model - destructive, so a DEV boot with `--allow-destructive-schema` (a `__pd_` copy);\n2. a new world baseline without them, since 0068 inserts both by name and a fresh schema would refuse it.\n"
+}

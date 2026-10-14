@@ -193,16 +193,19 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 	}
 
-	void in_game_screen::send_chat_command_request(std::uint16_t command_id, const std::vector<std::string>& args)
+	bool in_game_screen::send_chat_command_request(std::uint16_t command_id, std::uint16_t request_id,
+	                                               const std::vector<std::string>& args)
 	{
 		if (!m_networked)
 		{
-			return; // commands are server-run; a local test has no server to answer
+			return false; // commands are server-run; a local test has no server to answer
 		}
 		hb::shared::net::chat_command_request request;
 		request.command_id = command_id;
+		request.request_id = request_id;
 		request.arguments = args;
 		m_connection.queue(request.serialize());
+		return true;
 	}
 
 	void in_game_screen::poll_network()
@@ -591,6 +594,7 @@ namespace hb::client
 							if (is_self)
 							{
 								m_context.wearer_faction = static_cast<int>(status->faction);
+								report_citizenship(); // a granted notice waiting on the new town (HB-0515)
 							}
 							// Engagement and criminal are player-only state.
 							if (is_self || (remote != nullptr && !remote->is_creature))
@@ -1024,7 +1028,7 @@ namespace hb::client
 					{
 						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 						apply_cast_notice(code);
-						show_notice(code);
+						show_notice(code, notice->subject_item_id);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)
 						if (m_object_request_in_flight != 0)
@@ -1310,7 +1314,7 @@ namespace hb::client
 					// the answer to our command, to us only: a local system line, never chat
 					if (const auto result = hb::shared::net::chat_command_result::deserialize(incoming))
 					{
-						m_chat.receive_command_result(static_cast<std::uint16_t>(result->code), result->arguments);
+						m_chat.receive_command_result(result->request_id, static_cast<std::uint16_t>(result->code), result->arguments);
 					}
 				}
 				else if (id == hb::shared::net::message_id::chat_rejected)

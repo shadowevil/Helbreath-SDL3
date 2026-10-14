@@ -22,10 +22,11 @@ from hb_driver import player_db  # noqa: E402  (shares the MySQL credential path
 
 WORLD_SCHEMA = "hb_world"
 NAME_LOCALE = "enUS"
-# Forge field -> items column, compared as integers; the Forge stores is_equippable as a bool
+# Items columns, each compared as an integer with the Forge field of the same name; the Forge stores flags
+# (is_equippable, is_sellable) as bools. Buy prices live per shop (shop_item_costs), so items has none to compare.
 COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_type", "item_sub_type",
 	"is_equippable", "max_stack", "max_usage", "max_durability", "damage_min", "damage_max", "defense",
-	"mastery_id", "sex_restriction", "sell_price", "buy_price", "bind_type", "is_unique", "unique_equipped_limit")
+	"mastery_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit")
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
 EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type"), ("value_min", "value_min"),
 	("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"))
