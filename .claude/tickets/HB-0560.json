@@ -1,0 +1,20 @@
+{
+  "id": "HB-0560",
+  "summary": "UI kit: author the chat dialog widgets, then a kit compliance sweep",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "user",
+  "created": "2026-10-14T17:02:59Z",
+  "updated": "2026-10-14T17:02:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The chat dialog design introduces UI widgets the kit does not have yet. Per the user, they go into the UI KIT: authored there once, reused everywhere, and never hand-rolled inside a dialog (coding_standards/ui-kit.md sect. 14).\n\nNew kit pieces:\n- **Resizable dialog frame:** a corner grip sprite, a minimum size, and a remembered size and position.\n- **Toggle chips:** a clickable on/off chip in the channel colour. Today the chip exists only as a label on the chat input.\n- **Unread count badge.**\n- **Online/offline presence dot.**\n- **Two-pane layout:** a selectable list beside a detail pane.\n- **Icon-only square buttons:** send, message and remove, using the kit's icon font.\n- **Input field:** placeholder text and a send button.\n- **Conversation lines or bubbles** for the Messages pane.\n- **Bottom section tabs:** shared with the Settings menu's existing tabs, and moved into the kit if they are not there already.\n\nEvery piece follows the user rules:\n- the kit radii only (tight, tooltip, wide);\n- borders of 1-2 px;\n- a nine-slice of one small bake, so a new size costs nothing;\n- colours from ui_colors.h and fonts from screen_context;\n- sharp scaling only (nearest-neighbour or Lanczos);\n- static layout measured once, not every frame.\n\n**Compliance sweep:** once the pieces land, audit the existing dialogs for hand-rolled copies of any of them and move those onto the kit. One case is already known: the stamina and hunger tooltips are hand-drawn and draw beneath modals (found during HB-0423).\n"
+}

@@ -37,6 +37,22 @@ namespace hb::server
 			shop.faction_restriction = static_cast<int>(shops_columns.integer(row, "faction_restriction"));
 			m_shops.emplace(shop.id, std::move(shop));
 		}
+		// HB-0564: the cached sell_price is one value per item at the 1000 rate, so another rate would pay a price
+		// the client never shows; refused until a per-shop price carrier exists (the HB-0564 follow-up ticket).
+		bool rates_shown = true;
+		for (const auto& [shop_id, shop] : m_shops)
+		{
+			if (shop.buy_rate_per_mille != hb::shared::game::shop_per_mille_unit)
+			{
+				log::error("shops: shop {} '{}' has buy_rate {} - only {} can be shown to the client", shop_id,
+				           shop.internal_name, shop.buy_rate_per_mille, hb::shared::game::shop_per_mille_unit);
+				rates_shown = false;
+			}
+		}
+		if (!rates_shown)
+		{
+			return false;
+		}
 
 		std::size_t listing_count = 0;
 		const hb::shared::db::row_set shop_items_rows =

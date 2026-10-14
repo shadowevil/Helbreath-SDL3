@@ -1,0 +1,21 @@
+{
+  "id": "HB-0564",
+  "summary": "Shop tax: selling credits 1000 while the tooltip shows 970; buy-back costs 1116",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T17:04:36Z",
+  "updated": "2026-10-14T17:31:53Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0516",
+      "HB-0538"
+    ]
+  },
+  "body": "User report, 2026-10-14, with a screenshot of the Magic Wand MS.0 in the shop's buy-back list.\n\n- **Sell price:** the item tooltip shows a sell value of 970 gold, which looks like 1000 minus the 3% city tax. Actually selling the item credits 1000 gold, so the displayed value and the credited value disagree.\n- **Buy-back price:** buying the item back costs 1,116 gold. That is more than the sale paid out, so the user feels buy-back now costs too much.\n\nFind out which of these is the bug:\n- the tax is not applied on the sell path;\n- the tooltip applies tax but the sale does not;\n- the buy-back price is built from the wrong base (for example, the pre-tax value plus tax, or a markup);\n- or a mix of these.\n\nCheck whether HB-0537 (buy-back pool), HB-0538 (buy-back per shop) or HB-0531 (failed charge) changed any of these paths.\n\nThe rules from HB-0516 and HB-0521:\n- a shop values each unit at floor(value x buy_rate / 1000);\n- it taxes the whole stack total once, rounding down;\n- the tax goes to the shop map's town treasury, and the fraction carries over in tax_remainder;\n- repair and the cache `sell_price` use the after-tax value.\n\nThe user decides what buy-back should cost (refund the amount received, or something else) once the root cause is known.\n\nInvestigation (Opus, 2026-10-14). No edits were made.\n\n**Sell path.** Selling credits 970, the same as the tooltip. The log at bin/server/worldserver.log:1884-1902 shows \"SOLD ... for 970\". buyback_history.sale_value also reads 970. The figure of 1000 in the report needs to be checked against a reading of gold before and after the sale.\n\n**Buy-back price.** 1116 is 970 x the 15% markup, `default_buyback_markup_per_mille` = 1150 (shop.h:20, `shop_buyback_price` at shop.h:44-52). The markup is applied to an amount that has already been taxed.\n\n**Double tax.** The buy-back is taxed again at world_runtime_shops.cpp:798, 33 gold to the treasury. A full sell-then-buy-back round trip costs 146: 63 in tax and 83 in markup.\n\n**Latent gaps** (the wand does not hit either):\n- The client's sell confirm (in_game_screen_shop.cpp:77) taxes each unit. The server taxes the stack total once.\n- The cache `sell_price` ignores `buy_rate`. Every shop is at 1000 today, so nothing shows wrong yet.\n\n**Options for the user:**\n- (a) Refund exactly the sale value, with no buy-back tax and no markup.\n- (b) The value plus the tax again.\n- (c) Keep the markup but drop the second tax.\n"
+}

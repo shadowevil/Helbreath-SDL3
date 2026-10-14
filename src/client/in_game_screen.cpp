@@ -38,6 +38,7 @@
 #include "shared/util/units.h"
 
 #include <algorithm>
+#include <map>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -865,35 +866,80 @@ namespace hb::client
 		return item_text::display_name(m_context.content, internal_name, item_id);
 	}
 
-	void in_game_screen::report_pickup(const std::vector<panel_item>& bag_before)
+	std::int64_t in_game_screen::bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id)
 	{
-		if (m_pending_pickup_item_id == 0)
+		std::int64_t total = 0;
+		for (const panel_item& item : bag)
 		{
-			return;
-		}
-		const auto count_of = [this](const std::vector<panel_item>& bag)
-		{
-			std::int64_t total = 0;
-			for (const panel_item& item : bag)
+			if (item.item_id == static_cast<int>(item_id))
 			{
-				if (item.item_id == static_cast<int>(m_pending_pickup_item_id))
-				{
-					total += item.quantity;
-				}
+				total += item.quantity;
 			}
-			return total;
-		};
-		const std::int64_t gained = count_of(m_owned_items) - count_of(bag_before);
-		if (gained <= 0)
-		{
-			return; // a snapshot from something else (a move, an equip): the pickup is still pending
 		}
-		// HB-0496: the pick-up sound waits for the server's confirmation, so a refused grab stays silent
-		m_context.audio.play(sound_bindings::event("item_obtained"));
-		const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
-		m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
-		m_pending_pickup_item_id = 0;
-		m_pending_pickup_seconds = 0.0;
+		return total;
+	}
+
+	void in_game_screen::report_bag_gains(const std::vector<panel_item>& bag_before)
+	{
+		// one gain is claimed once: buys first, oldest first, then a pickup takes what is left
+		std::map<std::uint32_t, std::int64_t> claimed;
+		const auto unclaimed = [&](std::uint32_t item_id)
+		{
+			return bag_count_of(m_owned_items, item_id) - bag_count_of(bag_before, item_id) - claimed[item_id];
+		};
+		bool obtained = false;
+		for (auto it = m_pending_purchases.begin(); it != m_pending_purchases.end();)
+		{
+			const std::int64_t gain = unclaimed(it->item_id);
+			if (gain <= 0)
+			{
+				++it;
+				continue;
+			}
+			claimed[it->item_id] += std::min(gain, it->quantity);
+			it = m_pending_purchases.erase(it);
+			obtained = true;
+		}
+		if (m_pending_pickup_item_id != 0)
+		{
+			const std::int64_t gained = unclaimed(m_pending_pickup_item_id);
+			if (gained > 0)
+			{
+				const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
+				m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
+				m_pending_pickup_item_id = 0;
+				m_pending_pickup_seconds = 0.0;
+				obtained = true;
+			}
+		}
+		// HB-0496 / HB-0558: the sound waits for the server's proof, once per snapshot
+		if (obtained)
+		{
+			m_context.audio.play(sound_bindings::event("item_obtained"));
+		}
+	}
+
+	void in_game_screen::queue_pending_purchase(std::uint32_t item_id, std::int64_t quantity)
+	{
+		if (m_pending_purchases.size() >= max_pending_purchases)
+		{
+			m_pending_purchases.erase(m_pending_purchases.begin());
+		}
+		m_pending_purchases.push_back({item_id, quantity, pickup_report_window_seconds});
+	}
+
+	void in_game_screen::drop_refused_purchase(hb::shared::net::notice_code code)
+	{
+		using hb::shared::net::notice_code;
+		// the server answers shop requests in order, so a buy refusal belongs to the oldest pending buy
+		const bool buy_refusal = code == notice_code::item_wrong_faction || code == notice_code::item_unique_held ||
+		                         code == notice_code::inventory_full || code == notice_code::cannot_afford ||
+		                         code == notice_code::not_enough_currency || code == notice_code::item_gone ||
+		                         code == notice_code::shop_wrong_faction;
+		if (buy_refusal && m_shop_npc_guid != 0 && !m_pending_purchases.empty())
+		{
+			m_pending_purchases.erase(m_pending_purchases.begin());
+		}
 	}
 
 	void in_game_screen::report_health()
@@ -1477,6 +1523,11 @@ namespace hb::client
 		{
 			m_pending_pickup_item_id = 0; // no snapshot proved it in time: the pickup was refused or lost
 		}
+		for (pending_purchase& purchase : m_pending_purchases)
+		{
+			purchase.seconds -= step_seconds;
+		}
+		std::erase_if(m_pending_purchases, [](const pending_purchase& purchase) { return purchase.seconds <= 0.0; });
 		m_pending_drop_seconds = std::max(0.0, m_pending_drop_seconds - step_seconds);
 		if (m_pending_drop_seconds <= 0.0)
 		{

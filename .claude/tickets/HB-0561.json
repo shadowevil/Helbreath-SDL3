@@ -1,0 +1,23 @@
+{
+  "id": "HB-0561",
+  "summary": "Chat dialog: shell, resizing, channel chips and history; opens from the action bar",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-14T17:02:59Z",
+  "updated": "2026-10-14T17:02:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0423"
+    ]
+  },
+  "body": "Build the chat dialog's shell and its Chat section, following the design ticket:\n- the frame and resizing;\n- the bottom tabs, with Messages and Social present but empty until their tickets land;\n- channel toggle chips that filter a merged, timestamped history;\n- an input line that names the channel you are sending to.\n\nWire the action bar's fifth button (\"Chat History\", HB-0423) to open the dialog.\n\nOnly the say and faction channels exist today. The Party, Guild and Town chips appear once those channels exist. System carries the notices.\n\nThe dialog uses kit widgets only, so it depends on the kit ticket.\n"
+}

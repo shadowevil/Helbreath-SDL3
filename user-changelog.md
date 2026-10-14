@@ -6,7 +6,10 @@
 - A character saved somewhere invalid now arrives at their home town instead of being unable to log in.
 - Monsters naming an unknown spell no longer risk crashing the server.
 
+- Buying back an item now costs exactly what you sold it for, and selling a stack pays exactly the price shown.
+
 **Added**
+- Buying from a shop plays the pickup sound.
 - Action bar buttons show a tooltip naming what they open.
 
 **Changed**

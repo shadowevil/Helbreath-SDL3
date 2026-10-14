@@ -3993,6 +3993,8 @@ namespace hb::server
 		// a whole gold drops (hundredths) and adds it to the next trade; no town or no total does nothing.
 		// Server-side only: nothing here reaches a client.
 		void credit_city_tax(std::optional<hb::shared::game::faction> town, std::int64_t trade_total, write_unit& unit);
+		// Whole gold into a town treasury inside the trade's unit, the carry untouched (a sale's share, HB-0564).
+		void deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold, write_unit& unit);
 		// The stored treasury rows into memory (load_town_treasuries' half, shared with the reload self-test).
 		void resume_town_treasuries(const hb::shared::db::row_set& rows);
 		// One unit's sell value after the city tax: what a shop pays, what repair prices from, what the cache shows.

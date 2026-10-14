@@ -3781,8 +3781,9 @@ namespace hb::server
 		check(held(potion_id) == potion_stack && rows_of(potion_id) == 1 && player.buyback_pool.size() == 1 &&
 		          player.buyback_pool.front().quantity == pooled_potions - potion_buyback_room &&
 		          player.buyback_pool.front().sale_value == pooled_sale_value - share &&
-		          gold() == gold_before - game::shop_buyback_price(share, sim.m_shop_rates),
-		      "shop quantity: a buy-back of 30 beside a 40 stack takes 10, charges for 10, and the pool keeps 20");
+		          gold() == gold_before - share,
+		      "shop quantity: a buy-back of 30 beside a 40 stack takes 10, charges exactly their share of the sale, "
+		      "and the pool keeps 20");
 		gold_before = gold();
 		mark = player.conn.queued_bytes().size();
 		buy_back();
@@ -4045,6 +4046,51 @@ namespace hb::server
 		check(refused && still_held && quote > 0 && repaired != player.inventory.end() &&
 		          repaired->current_durability == keepsake_durability && sim.player_gold(player) == gold_before - quote,
 		      "sale rules: an unsellable item is refused with not_sellable, yet repairs at the quote priced on its value");
+
+		// HB-0564: A STACK SALE pays exactly the shown after-tax unit price x quantity; the town takes the rest of
+		// the trade total, its carry untouched. 50 beads at 34: 33 shown each, 1650 paid, the town takes 50 of the 1700
+		// (taxing the total once would have paid 1649, one gold off what the client showed).
+		constexpr int bead_id = 9523;
+		constexpr int bead_value = 34;
+		constexpr int bead_stack = 100;
+		constexpr std::uint32_t beads_sold = 50;
+		constexpr std::uint64_t bead_guid = 52104;
+		item_definition bead;
+		bead.id = bead_id;
+		bead.item_name = "self_test_bead";
+		bead.item_type = static_cast<int>(game::item_type::consumable);
+		bead.value = bead_value;
+		bead.max_stack = bead_stack;
+		rig.items.self_test_define(bead);
+		rig.shops.self_test_add_listing(full_rate, {});
+		player.shop_id = static_cast<std::uint32_t>(full_rate.id);
+		sim.m_aresden_home_map_id = found_field->identity.id;
+		carry(bead_guid, bead_id, beads_sold, 0);
+		town_treasury& treasury = sim.m_town_treasuries[game::faction::aresden];
+		const std::int64_t treasury_before = treasury.gold;
+		const std::int64_t carry_before = treasury.tax_remainder;
+		gold_before = sim.player_gold(player);
+		sell.guid = bead_guid;
+		sell.quantity = beads_sold;
+		sim.handle_shop_sell(player, sell);
+		const std::int64_t shown_each = game::after_city_tax(bead_value, rate);
+		const std::int64_t stack_paid = shown_each * beads_sold;
+		const std::int64_t stack_total = static_cast<std::int64_t>(bead_value) * beads_sold;
+		check(sim.player_gold(player) == gold_before + stack_paid &&
+		          treasury.gold == treasury_before + (stack_total - stack_paid) && treasury.tax_remainder == carry_before &&
+		          !player.buyback_pool.empty() && player.buyback_pool.back().sale_value == stack_paid,
+		      "sale rules: a stack sale pays the shown unit price x quantity, the town takes the rest, the carry stays");
+
+		// THE BUY-BACK costs exactly what the seller received, and sends the town nothing.
+		const std::int64_t treasury_at_sale = treasury.gold;
+		gold_before = sim.player_gold(player);
+		net::shop_buyback_request back;
+		back.npc_guid = keeper_guid;
+		back.buyback_id = static_cast<std::uint64_t>(player.buyback_pool.back().id);
+		sim.handle_shop_buyback(player, back);
+		check(sim.player_gold(player) == gold_before - stack_paid && treasury.gold == treasury_at_sale &&
+		          treasury.tax_remainder == carry_before && sim.player_currency(player, bead_id) == static_cast<std::int64_t>(beads_sold),
+		      "sale rules: a buy-back charges exactly the sale value, no markup, and credits no treasury");
 		return check.ok();
 	}
 	bool world_runtime::self_test_faction_shops(hb::shared::db::database& world, map_service& maps)
@@ -4321,11 +4367,10 @@ namespace hb::server
 		sell_potions.guid = potions != nullptr ? potions->guid : 0;
 		sell_potions.quantity = potions_bought;
 		sim.handle_shop_sell(player, sell_potions);
-		// The whole stack is taxed once on its total (HB-0516 ruling), never per unit.
+		// HB-0564: paid the shown after-tax unit price x qty; the town takes the rest whole, its carry untouched.
 		const std::int64_t sale_total = static_cast<std::int64_t>(potion->value) * potions_bought;
-		const std::int64_t sale_tax = game::city_tax_of(sale_total, rate);
-		const std::int64_t paid = sale_total - sale_tax;
-		check(potions != nullptr && gold() == gold_before + paid && treasury() == held_before + carried_credit(sale_total) &&
+		const std::int64_t paid = static_cast<std::int64_t>(game::after_city_tax(potion->value, rate)) * potions_bought;
+		check(potions != nullptr && gold() == gold_before + paid && treasury() == held_before + (sale_total - paid) &&
 		          !player.buyback_pool.empty() && player.buyback_pool.back().sale_value == paid,
 		      "city tax: a sale pays qty x the after-tax value, the town takes the rest, and the pool keeps what was "
 		      "paid");
@@ -4334,9 +4379,9 @@ namespace hb::server
 			return check.ok();
 		}
 
-		// BUY-BACK: the marked-up price paid, floor(price x 3%) to the town.
+		// BUY-BACK (HB-0564): exactly the sale value paid, nothing to the town.
 		const buyback_pool_row pooled = player.buyback_pool.back();
-		const std::int64_t buyback_price = game::shop_buyback_price(pooled.sale_value, sim.m_shop_rates);
+		const std::int64_t buyback_price = pooled.sale_value;
 		gold_before = gold();
 		held_before = treasury();
 		net::shop_buyback_request buy_back;
@@ -4344,8 +4389,8 @@ namespace hb::server
 		buy_back.buyback_id = static_cast<std::uint64_t>(pooled.id);
 		sim.handle_shop_buyback(player, buy_back);
 		check(gold() == gold_before - buyback_price &&
-		          treasury() == held_before + carried_credit(buyback_price),
-		      "city tax: a buy-back pays its price and credits floor(price x 3%) to the town");
+		          treasury() == held_before,
+		      "city tax: a buy-back pays exactly the sale value and credits nothing to the town");
 
 		// REPAIR prices from the after-tax value, the number the client's quote reads from its cache.
 		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
@@ -11787,12 +11832,12 @@ namespace hb::server
 
 		// 9. SHOP RATES: the rules carry them, an open shop is closed, and the server prices with them.
 		constexpr std::uint32_t shop_npc_guid = 99;
-		constexpr std::int32_t steeper_markup = 1300;
-		constexpr int sale_value = 100;
-		constexpr int steeper_price = 130;
+		constexpr std::int32_t steeper_repair = 800;
+		constexpr int repaired_value = 100;
+		constexpr int steeper_price = 80; // a broken 100-gold item at 0.8
 		first.talk_npc_guid = shop_npc_guid;
 		first.shop_id = 1;
-		tuned.shop.buyback_markup_per_mille = steeper_markup;
+		tuned.shop.repair_rate_per_mille = steeper_repair;
 		mark = since(first);
 		sim.apply_config(tuned);
 		const std::vector<net::message> after_shop = self_test_queued_messages(first, mark);
@@ -11802,23 +11847,22 @@ namespace hb::server
 			shop_rules != nullptr ? net::world_rules::deserialize(*shop_rules) : std::nullopt;
 		check(first.shop_id == 0 && first.talk_npc_guid == 0 && shop_ids.size() == 2 &&
 		          shop_ids[0] == net::message_id::world_rules && shop_ids[1] == net::message_id::npc_interact_end &&
-		          shop_pushed.has_value() && shop_pushed->shop_buyback_markup_per_mille == steeper_markup &&
-		          game::shop_buyback_price(sale_value, sim.m_shop_rates) == steeper_price,
+		          shop_pushed.has_value() && shop_pushed->shop_repair_rate_per_mille == steeper_repair &&
+		          game::shop_repair_cost(0, 1, repaired_value, sim.m_shop_rates) == steeper_price,
 		      "config push: a shop-rate change sends the rates, then closes the open shop; the server prices with them");
 
-		// 10. THE SHARED PRICES: integer per-mille maths, half up, ceiling for repairs, a worthless sale free.
+		// 10. THE SHARED PRICES: a buy-back is the sale value exactly (HB-0564), ceiling for repairs, a worthless sale free.
 		const game::shop_rates rates;
-		constexpr int odd_sale = 10;      // 11.5 rounds up to 12
-		constexpr int odd_buyback = 12;
+		constexpr int odd_sale = 10;
 		constexpr int sell_price = 7;
 		constexpr int max_durability = 3;
 		constexpr int two_left = 2;       // one point missing: 1/3 x 7 x 0.5 = 1.17 -> 2
 		constexpr int repair_one = 2;
-		check(game::shop_buyback_price(odd_sale, rates) == odd_buyback && game::shop_buyback_price(0, rates) == 0 &&
+		check(game::shop_buyback_price(odd_sale, rates) == odd_sale && game::shop_buyback_price(0, rates) == 0 &&
 		          game::shop_repair_cost(two_left, max_durability, sell_price, rates) == repair_one &&
 		          game::shop_repair_cost(max_durability, max_durability, sell_price, rates) == 0 &&
 		          game::shop_repair_cost(0, 0, sell_price, rates) == 0,
-		      "shop prices: buy-back rounds half up, repair is an exact ceiling, whole or indestructible costs nothing");
+		      "shop prices: buy-back is the sale value, repair is an exact ceiling, whole or indestructible costs nothing");
 
 		// 11. STAT ENFORCEMENT (user, 2026-10-03): any failing build goes back to the base with every point unspent.
 		constexpr int level_three = 3;

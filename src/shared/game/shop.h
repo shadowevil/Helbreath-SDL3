@@ -17,7 +17,8 @@ namespace hb::shared::game
 	// values and sends them in world_rules, so both sides price with the same integers.
 	struct shop_rates
 	{
-		static constexpr std::int32_t default_buyback_markup_per_mille = 1150; // a buy-back costs 15% more than the sale
+		// HB-0564: a buy-back costs exactly the sale value; kept only for the world_rules slot, sent as a neutral 1000
+		static constexpr std::int32_t default_buyback_markup_per_mille = 1000;
 		static constexpr std::int32_t default_repair_rate_per_mille = 500;     // a broken item costs half its sell value
 
 		std::int32_t buyback_markup_per_mille = default_buyback_markup_per_mille;
@@ -40,15 +41,11 @@ namespace hb::shared::game
 		return static_cast<int>(std::clamp<std::int64_t>(cost, 0, std::numeric_limits<int>::max()));
 	}
 
-	// Gold to buy a sold item back: sale_value x markup, rounded half up; 0 for a worthless sale.
-	[[nodiscard]] inline int shop_buyback_price(int sale_value, const shop_rates& rates)
+	// Gold to buy a sold item back (HB-0564): exactly what the seller received - no markup, no second city tax; 0
+	// for a worthless sale.
+	[[nodiscard]] constexpr int shop_buyback_price(int sale_value, const shop_rates&)
 	{
-		if (sale_value <= 0)
-		{
-			return 0;
-		}
-		const std::int64_t scaled = static_cast<std::int64_t>(sale_value) * std::max(0, rates.buyback_markup_per_mille);
-		return shop_saturate((scaled + shop_per_mille_unit / 2) / shop_per_mille_unit);
+		return std::max(0, sale_value);
 	}
 
 	// Gold to fully restore an item: ceil(missing/max x value x repair_rate); 0 when indestructible, whole or

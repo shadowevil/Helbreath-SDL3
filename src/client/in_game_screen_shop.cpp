@@ -279,6 +279,7 @@ namespace hb::client
 		const int max_quantity = hb::shared::game::shop_purchase_max(definition != nullptr ? definition->max_stack : 1);
 		request.quantity = static_cast<std::uint32_t>(std::clamp(quantity, 1, max_quantity));
 		m_connection.queue(request.serialize());
+		queue_pending_purchase(static_cast<std::uint32_t>(item_id), request.quantity);
 	}
 
 	void in_game_screen::send_shop_sell_request(std::uint64_t guid, int quantity)
@@ -304,6 +305,12 @@ namespace hb::client
 		request.npc_guid = m_shop_npc_guid;
 		request.buyback_id = buyback_id;
 		m_connection.queue(request.serialize());
+		const auto row = std::find_if(m_shop_sold.begin(), m_shop_sold.end(),
+		                              [buyback_id](const auto& sold) { return sold.buyback_id == buyback_id; });
+		if (row != m_shop_sold.end())
+		{
+			queue_pending_purchase(row->item_id, row->quantity);
+		}
 	}
 
 	void in_game_screen::send_shop_repair_request(std::uint64_t guid, bool repair_all)

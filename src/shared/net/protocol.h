@@ -689,7 +689,7 @@ namespace hb::shared::net
 		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
 		std::int32_t defense_k = 0;                     // mitigation = min(cap, defense / (defense + k))
 		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
-		std::int32_t shop_buyback_markup_per_mille = 0; // a buy-back costs the sale value times this, 1150 = x1.15
+		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
 		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
 		std::int32_t ranged_max_range_tiles = 0;

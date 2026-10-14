@@ -410,6 +410,8 @@ namespace hb::client
 		static constexpr int health_danger_percent = 20;
 		// a pickup's feed line waits this long for the snapshot that proves it; a refusal never sends one
 		static constexpr double pickup_report_window_seconds = 3.0;
+		// HB-0558: buys awaiting proof; past this the oldest is dropped (more than a burst of clicks can queue)
+		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
@@ -2154,8 +2156,8 @@ namespace hb::client
 		void show_notice_text(std::string text, status_kind kind);
 		// HB-0480: the status feed, top-centre; every general status line goes here
 		status_feed m_status_feed{m_context};
-		// the feed's own derived lines: a pickup proven by the next snapshot, a level gained, hunger crossing down
-		void report_pickup(const std::vector<panel_item>& bag_before);
+		// the feed's own derived lines: a pickup or buy proven by the next snapshot, a level gained, hunger crossing down
+		void report_bag_gains(const std::vector<panel_item>& bag_before);
 		void report_hunger();
 		void report_health();
 		bool m_health_danger_armed = true;
@@ -2163,6 +2165,17 @@ namespace hb::client
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
 		double m_pending_pickup_seconds = 0.0;        // left in its report window
+		// HB-0558: sent buys and buy-backs awaiting the snapshot that proves them, oldest first
+		struct pending_purchase
+		{
+			std::uint32_t item_id = 0;
+			std::int64_t quantity = 0; // how many the request should add
+			double seconds = 0.0;      // left in its report window
+		};
+		std::vector<pending_purchase> m_pending_purchases;
+		void queue_pending_purchase(std::uint32_t item_id, std::int64_t quantity);
+		void drop_refused_purchase(hb::shared::net::notice_code code);
+		[[nodiscard]] static std::int64_t bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id);
 		// HB-0511: a sent drop, proven by the next snapshot holding less of it (the drop sound waits for that)
 		void report_drop();
 		std::uint64_t m_pending_drop_sound_guid = 0;  // the item a sent drop should remove (0 = none pending)

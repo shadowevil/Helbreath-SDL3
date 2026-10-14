@@ -59,7 +59,6 @@ namespace hb::server
 		constexpr double level_high = 10'000.0;
 		// A stat travels as a u16 (world_enter_response.stats, stats_updated): no cap above it can be shown (HB-0313).
 		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
-		constexpr double shop_markup_low = 1.0; // below it selling and buying back earns gold
 		constexpr double shop_rate_high = 10.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
@@ -578,10 +577,6 @@ namespace hb::server
 			                       "creatures that spawn after the change"));
 
 			const hb::shared::game::shop_rates shop;
-			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
-			                          shop_rate_high, reload_class::live,
-			                          "A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A "
-			                          "change closes every open shop."));
 			keys.push_back(number_key("shop.repair_rate", rate_of(shop.repair_rate_per_mille), 0.0, shop_rate_high,
 			                          reload_class::live,
 			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
@@ -779,8 +774,6 @@ namespace hb::server
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;
-		rates.buyback_markup_per_mille =
-			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
 		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
 		built.city_tax_percent = std::clamp(shop.value("city_tax_percent", built.city_tax_percent), 0,
 		                                    static_cast<int>(percent_whole));
@@ -1195,15 +1188,11 @@ namespace hb::server
 		check(wide_faults.size() == 1 && wire_faults.empty(),
 		      "config: a per-stat cap ranges up to 65535, what a stat can be on the wire");
 		// The shop rates are rounded to the per-mille numbers world_rules sends.
-		constexpr double unrounded_markup = 1.2346;
-		constexpr double quarter = 0.25;
-		nlohmann::json priced = with("shop.buyback_markup", unrounded_markup);
-		hb::shared::config::key_table::set_value(priced, "shop.repair_rate", quarter);
+		constexpr double unrounded_quarter = 0.2504;
+		const nlohmann::json priced = with("shop.repair_rate", unrounded_quarter);
 		const world_config priced_config = build_world_config(priced);
-		constexpr std::int32_t rounded_markup = 1235;
 		constexpr std::int32_t quarter_rate = 250;
 		check(build_world_config(defaults).shop == hb::shared::game::shop_rates{} &&
-		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
 		          priced_config.shop.repair_rate_per_mille == quarter_rate,
 		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
 		// HB-0318: a refused cap taken back out of the file (seen holds the refused value, the file the running one)

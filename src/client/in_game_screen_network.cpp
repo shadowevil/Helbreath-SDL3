@@ -1028,6 +1028,7 @@ namespace hb::client
 					{
 						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 						apply_cast_notice(code);
+						drop_refused_purchase(code);
 						show_notice(code, notice->subject_item_id);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)
@@ -1171,7 +1172,7 @@ namespace hb::client
 								m_owned_items.push_back(std::move(entry));
 							}
 						}
-						report_pickup(bag_before);
+						report_bag_gains(bag_before);
 						report_drop();
 						m_context.worn_item_ids.clear();
 						for (const panel_item& worn : m_equipped_items)

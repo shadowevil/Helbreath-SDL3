@@ -1,7 +1,7 @@
 {
   "id": "HB-0558",
   "summary": "No sound when buying an item from a shop",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "user",
   "created": "2026-10-14T16:39:06Z",
-  "updated": "2026-10-14T16:39:06Z",
+  "updated": "2026-10-14T17:31:53Z",
   "links": {
     "commits": [],
     "files": [],

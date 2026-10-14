@@ -164,14 +164,22 @@ namespace hb::server
 		// The exact share in hundredths, plus the fraction carried from earlier trades (user ruling, HB-0516).
 		town_treasury& held = m_town_treasuries[*town];
 		const std::int64_t exact = trade_total * m_city_tax_percent + held.tax_remainder;
-		const std::int64_t credited = exact / hb::shared::game::city_tax_percent_whole;
-		held.gold += credited;
 		held.tax_remainder = exact % hb::shared::game::city_tax_percent_whole;
+		deposit_town_gold(town, exact / hb::shared::game::city_tax_percent_whole, unit);
+	}
+
+	void world_runtime::deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold,
+	                                      write_unit& unit)
+	{
+		if (!town.has_value() || gold < 0)
+		{
+			return;
+		}
+		town_treasury& held = m_town_treasuries[*town];
+		held.gold += gold;
 		// Absolute values in the trade's own unit: a missing row comes back, and a replay lands the same values.
 		unit.ops.push_back(shaped_row(write_kind::overwrite, town_treasury_shape(),
 		                              {static_cast<std::int64_t>(*town), held.gold, held.tax_remainder}));
-		log::debug("shop: town {} treasury +{} -> {} (carry {}/100)", static_cast<int>(*town), credited, held.gold,
-		           held.tax_remainder);
 	}
 
 	int world_runtime::taxed_sell_price(const item_definition& def) const
@@ -659,10 +667,11 @@ namespace hb::server
 			quantity = stack;
 		}
 		const bool sell_all = quantity >= stack;
-		// HB-0516: the whole stack is taxed once, on the trade total, never per unit (user ruling).
+		// HB-0564: the player is paid exactly what the client shows - the after-tax unit price x quantity - since the
+		// rate never reaches the client; the town takes the rest of the trade total.
 		const std::int64_t sale_total = static_cast<std::int64_t>(unit_value) * quantity;
-		const std::int64_t city_tax = hb::shared::game::city_tax_of(sale_total, m_city_tax_percent);
-		const std::int64_t credit = sale_total - city_tax;
+		const std::int64_t credit =
+			static_cast<std::int64_t>(hb::shared::game::after_city_tax(unit_value, m_city_tax_percent)) * quantity;
 		// The purse takes gold only up to its cap: a sale whose credit would not fit is refused before anything
 		// changes, so no gold is ever dropped in silence.
 		if (!gold_fits(session, credit))
@@ -704,7 +713,7 @@ namespace hb::server
 			session.buyback_pool.push_back(row);
 		}
 		grant_gold(session, credit, gold_source::sale, unit);
-		credit_city_tax(town_of_map(session.map_id), sale_total, unit);
+		deposit_town_gold(town_of_map(session.map_id), sale_total - credit, unit);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
@@ -774,7 +783,7 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 			return; // refused before the charge; the row stays in the pool
 		}
-		// The taken share of the sale, rounded down (the paid value x taken, as the sale was priced), at the usual markup.
+		// The taken share of the sale, rounded down; it costs exactly what the seller received (HB-0564), untaxed.
 		const int taken_sale_value = static_cast<int>(static_cast<std::int64_t>(sale_value) * taken / quantity);
 		const std::int64_t price = hb::shared::game::shop_buyback_price(taken_sale_value, m_shop_rates);
 		if (player_gold(session) < price)
@@ -795,7 +804,6 @@ namespace hb::server
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
 		                               pooled->is_soulbound);
-		credit_city_tax(town_of_map(session.map_id), price, unit);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;
