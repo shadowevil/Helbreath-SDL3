@@ -65,6 +65,8 @@ namespace hb::shared::schema::models
 				t.integer("role_level");
 				// Text: localization key of the description.
 				t.text("description_key").max_length(chat_command_description_key_max_length);
+				// The help list's group, chat_command_category: 0 general, 1 admin, 2 movement, 3 items, 4 social (HB-0529).
+				t.integer("category").defaults("0").check("category IN (0, 1, 2, 3, 4)");
 				t.references("role_level", "roles", "role_level", schemata::ReferentialAction::no_action);
 				t.index("idx_chat_commands_role_level", {"role_level"});
 				model.add_table(t.take());
@@ -375,9 +377,7 @@ namespace hb::shared::schema::models
 				t.integer("value").defaults("100").renamed_from("sell_price");
 				// 0 = no shop buys it (currency, hero gear, worthless items).
 				t.integer("is_sellable").defaults("1").flag();
-				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price. Superseded by shop_item_costs gold rows
-				// (0069) and dropped in a later release (expand/contract).
-				t.integer("buy_price").defaults("-1");
+				// What a shop CHARGES is its listing's shop_item_costs rows (gold = currency 1); buy_price was dropped (HB-0526).
 				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_items_mastery_id", {"mastery_id"});
 				t.table_check("ck_items_ammo_on_weapons_only",
@@ -609,9 +609,7 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.integer("shop_id");
 				t.integer("item_id");
-				// Price (HB-0506): this listing's gold; NULL = the item's items.buy_price. Superseded by the shop_item_costs
-				// gold row (currency 1, HB-0521) and dropped in a later release.
-				t.integer("gold_price").null().check("gold_price >= 0");
+				// The listing's price is its shop_item_costs rows, gold among them; gold_price was dropped (HB-0526).
 				t.integer("sort_order").defaults("0");
 				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
 				t.references("shop_id", "shops", "id", schemata::ReferentialAction::cascade);

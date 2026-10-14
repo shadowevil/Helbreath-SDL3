@@ -1,14 +1,14 @@
 {
   "id": "HB-0517",
   "summary": "NPC builder: compose NPCs from player models and item art",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-13T21:28:04Z",
-  "updated": "2026-10-13T21:28:04Z",
+  "updated": "2026-10-14T02:56:47Z",
   "links": {
     "commits": [],
     "files": [],

@@ -780,6 +780,7 @@ namespace hb::client
 
 		// The NPC bar after the HUD, as handle_event reaches it; its rects are already logical.
 		m_npc_bar.agent_widgets(screen_widgets, live);
+		m_chat.agent_widgets(screen_widgets); // HB-0529: the chat input and its command palette
 		constexpr std::string_view screen_owner = "screen:in_game";
 		set_widget_owner(screen_widgets, 0, screen_owner); // the dialog entries already name themselves
 

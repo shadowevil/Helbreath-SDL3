@@ -1,14 +1,14 @@
 {
   "id": "HB-0518",
   "summary": "db_migrate_verify misses live-upgrade failures",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-13T21:36:19Z",
-  "updated": "2026-10-13T21:36:19Z",
+  "updated": "2026-10-14T03:14:28Z",
   "links": {
     "commits": [],
     "files": [],

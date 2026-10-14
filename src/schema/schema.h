@@ -100,9 +100,11 @@ namespace hb::shared::schema
 
 	// Applies the data migrations on disk not yet recorded, while the server runs: each in its own transaction, never a
 	// model diff, never a destructive change. False with report "restart required: <why>" when a schema pass is due, a file
-	// runs before the schema pass, or a recorded file changed; true with the applied ids listed otherwise.
+	// runs before the schema pass, or a recorded file changed; true with the applied ids listed otherwise. `applied_count`,
+	// when given, is set to the number applied (0 on false).
 	[[nodiscard]] bool apply_pending_data_migrations(hb::shared::db::connection& shared, hb::shared::db::schema_kind kind,
-	                                                 const std::filesystem::path& assets_root, std::string& report);
+	                                                 const std::filesystem::path& assets_root, std::string& report,
+	                                                 std::size_t* applied_count = nullptr);
 
 	// A SECOND connection of a process whose first already ensured (db_off_tick C1): attaches all three WITHOUT ensuring,
 	// after read-only stamp and fingerprint checks; call it on the thread that owns `secondary`.

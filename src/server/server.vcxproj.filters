@@ -205,6 +205,9 @@
     <ClCompile Include="chat_commands\cmd_gm.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_reload.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\chat_command_manager.cpp">
       <Filter>helbreath\chat\commands</Filter>
     </ClCompile>
@@ -450,6 +453,9 @@
       <Filter>helbreath\chat\commands</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_gm.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_reload.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\chat_command_id.h">

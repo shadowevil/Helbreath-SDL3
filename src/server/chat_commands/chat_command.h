@@ -43,6 +43,7 @@ namespace hb::server::chat_commands
 		std::int64_t account_id = 0;
 		std::uint16_t role_level = hb::shared::game::player_role_level;
 		std::string_view caller_name;
+		std::uint16_t request_id = 0; // the request's, for a command that answers later (HB-0477)
 	};
 
 	// One item row a command created, for the audit (hb_player chat_command_log_items).
@@ -62,6 +63,8 @@ namespace hb::server::chat_commands
 		std::vector<std::string> args;
 		std::optional<std::int64_t> target_character_id;
 		std::vector<chat_command_created_item> created_items;
+		// The command answers later itself, echoing context.request_id; nothing is sent at dispatch (HB-0477).
+		bool deferred = false;
 	};
 
 	// HB-0478: one chat command. Its arguments arrive already validated against its hb_world rows by the shared

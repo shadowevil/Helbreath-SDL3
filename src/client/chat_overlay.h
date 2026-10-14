@@ -6,8 +6,13 @@
 #include "screen.h" // screen_context (fonts, the live settings) + the event vocabulary
 #include "text_box.h"
 
+#ifdef DEF_CLAUDE_TESTING
+#include "agent_widget.h"
+#endif
+
 #include "shared/game/entity.h"  // game::faction - the speaker's side, for the traveler's tag
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
+#include "shared/util/claude_testing.h"
 
 #include <array>
 #include <cmath>
@@ -52,13 +57,17 @@ namespace hb::client
 		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
 		std::function<const chat_command_defs*()> m_commands;
 		std::function<std::string(const std::string& key)> m_resolve_text;
-		std::function<void(std::uint16_t command_id, const std::vector<std::string>& args)> m_on_command;
+		// HB-0529: sends the request under this request_id; false = nothing went out (no link), so nothing waits
+		std::function<bool(std::uint16_t command_id, std::uint16_t request_id, const std::vector<std::string>& args)>
+			m_on_command;
 		// the unknown-invoker notice code, and the codes whose {0} is a name_key to localize
 
 
-		// The server's answer to a command: a local system line from chatcmd.notice.<code>, {0}..{3} = args.
-		// An ok goes to m_on_status (the status feed, HB-0480); an error stays in the log.
-		void receive_command_result(std::uint16_t code, const std::vector<std::string>& args);
+		// The server's answer to command request `request_id` (HB-0529): text from chatcmd.notice.<code>,
+		// {0}..{3} = args. A reply to anything but the request the input waits on is stale: an ok still reaches
+		// m_on_status, an error is dropped. The waiting request's ok closes the input and goes to m_on_status
+		// (the status feed, HB-0480); its error keeps the line and shows under the input, never in the log.
+		void receive_command_result(std::uint16_t request_id, std::uint16_t code, const std::vector<std::string>& args);
 		// Where a command's ok reply goes; unset = into the log like an error.
 		std::function<void(std::string text)> m_on_status;
 
@@ -281,9 +290,23 @@ namespace hb::client
 		// HB-0479: an ok whose arguments[0] carries this prefix names its own loc key in place of chatcmd.notice.0
 		static constexpr std::string_view command_key_prefix = "chatcmd.";
 		static constexpr std::uint16_t command_code_unknown = 1;  // chat_command_notice::unknown_command
+		static constexpr std::uint16_t command_code_failed = 6;   // chat_command_notice::command_failed
+		static constexpr std::string_view id_command_failed_reason = "chatcmd.notice.6_reason"; // "... failed: {0}"
 		static constexpr std::uint16_t command_code_missing = 2;  // chat_command_notice::missing_argument
 		static constexpr std::uint16_t command_code_bad_value = 3; // chat_command_notice::bad_value
 		static constexpr std::size_t command_notice_max_args = 4;
+		// HB-0529 palette: category headers by chat_command_category value (general, admin, movement, items,
+		// social), the section for recently used commands, and the strip's states
+		static constexpr std::array<std::string_view, 5> command_category_keys = {
+			"chat.command.category.general", "chat.command.category.admin", "chat.command.category.movement",
+			"chat.command.category.items", "chat.command.category.social"};
+		static constexpr std::string_view id_command_recent = "chat.command.category.recent";
+		static constexpr std::string_view id_command_sending = "chat.command.sending";
+		static constexpr std::string_view id_command_none_match = "chat.command.none_match";
+		static constexpr std::string_view id_command_none_available = "chat.command.none_available";
+		static constexpr std::size_t command_recent_limit = 5;  // recently used commands listed first
+		static constexpr std::uint8_t ghost_alpha = 110;        // the grey completion after the typed text
+		static constexpr int command_underline_px = 1;          // the current argument's underline in the hint
 		// HB-0479: the gap between the gm_tag and the line it leads
 		static constexpr int gm_tag_gap = 2;
 		// the chat gm_tag stands this share of the text height, centred on the row (user, 2026-10-12: 25% smaller,
@@ -396,6 +419,25 @@ namespace hb::client
 		bool handle_invoker_text(char typed);
 		// a typed line in command mode: resolve the invoker, answer an unknown one locally, send the rest
 		void submit_command(const std::string& typed);
+		// the localized text of a command notice (the shared formatting of the server's and the local verdicts)
+		[[nodiscard]] std::string format_command_notice(std::uint16_t code, const std::vector<std::string>& args) const;
+		// the strip under the input: sending / the refusal / the live parse error; empty = nothing to say
+		[[nodiscard]] std::string command_strip_text() const;
+		// the grey completion of the word being typed (empty unless the caret is at the end of the line)
+		[[nodiscard]] std::string command_ghost() const;
+		void note_recent_command(std::uint16_t command_id);
+#ifdef DEF_CLAUDE_TESTING
+	public:
+		// HB-0529 bridge surface: the input line, the palette rows (the pick marked), the hint / error strip and the
+		// grey ghost, so a test reads what the player would
+		void agent_widgets(std::vector<agent_widget>& out) const;
+
+	private:
+#endif
+		// the ok line of a reply: its own cached text when it names a key, else the generic notice
+		[[nodiscard]] std::string command_ok_text(const std::vector<std::string>& args) const;
+		// a command text's {0}..{3} filled from `values` (extra placeholders stay empty)
+		[[nodiscard]] static std::string fill_command_slots(const std::string& pattern, const std::vector<std::string>& values);
 		// a local system line (a notice that is not a chat_reject)
 		void append_system_line(std::string text);
 		// a command reply's line: an ok to m_on_status when wired, anything else to the log
@@ -571,7 +613,9 @@ namespace hb::client
 		void draw_picker(renderer& target, const chat_faces& faces);
 		// The dropdown frame the emoji picker and the command panel share: `rows` rows under the input line,
 		// the log's width; fills and outlines it and returns the panel.
-		rect draw_dropdown_frame(renderer& target, int content_height) const;
+		rect draw_dropdown_frame(renderer& target, int content_height, int top_offset = 0) const;
+		// HB-0529: the one-line strip under the input (sending / refusal / live parse error); its height, 0 = none
+		int draw_command_strip(renderer& target, const chat_faces& face_set);
 		// the selected row's wash inside a dropdown panel
 		void draw_dropdown_selection(renderer& target, const rect& panel, int row_y, int row_height) const;
 		void draw_picker_row(renderer& target, const chat_faces& face_set, const std::string& shortcode,
@@ -676,9 +720,17 @@ namespace hb::client
 		double m_scale_settle_seconds = 0.0;
 
 		// --- the command panel (HB-0479): one row per match, or the resolved command and its parameters ---
+		// one piece of the resolved command's syntax line; the one under the caret is underlined (HB-0529)
+		struct syntax_piece
+		{
+			std::string text;
+			bool current = false;
+		};
 		struct command_row
 		{
 			std::string syntax;                    // "/gm [on|off]" or a parameter's "<name>" / "[name]"
+			std::vector<syntax_piece> pieces;      // the resolved header row only: the syntax split per argument
+			bool header = false;                   // a category header: drawn, never picked
 			rich_text::block description;          // from the loc cache, laid out to the panel ONCE
 			std::string invoker;                   // a match row's invoker (Tab completes it); empty on a parameter row
 			int top = 0;                           // from the content top, in px
@@ -690,6 +742,16 @@ namespace hb::client
 		int m_command_content_height = 0; // every row stacked, measured with the rows
 		int m_command_scroll = 0;        // px from the content top to the view top
 		std::string m_command_key;       // what the rows were built from; a different key rebuilds them
+		std::string m_command_empty_query; // no command matches this query (empty = the list has rows)
+		bool m_command_none_available = false; // the session holds no commands at all: the panel says so
+		rect m_command_strip{};                // the strip under the input, measured in render (empty = none shown)
+		// HB-0529: the request the input waits on (0 = none), the next id to send, and the line under the input
+		std::uint16_t m_command_pending_id = 0;
+		std::uint16_t m_next_request_id = 1;
+		std::string m_command_error;         // the localized refusal, shown under the input while the line stays
+		std::string m_command_error_value;   // the field text the refusal was about; editing the line clears it
+		std::string m_command_live_error;    // the shared parser's verdict on the current line, per keystroke
+		std::vector<std::uint16_t> m_command_recent; // command ids, newest first
 		rect m_command_panel{};          // measured in render, hit-tested on the next event
 		bool m_viewer_gm = false;        // HB-0479: set_viewer_gm
 

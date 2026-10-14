@@ -33,12 +33,20 @@
 #   8  duplicate-prefix abort - two data migrations at one NNNN refuse the boot.
 #   9  the name guard - a name outside the admitted set (the live hb_world / hb_player / hb_gamedata, or
 #      hb_verify_*) is refused BEFORE connecting.
+#  10  the LIVE upgrade (HB-0518): the live hb_world / hb_player / hb_gamedata are dumped (read only) into
+#      hb_verify_upgrade_<stamp>_* copies, their cross-schema keys re-pointed at the copies, and the pair boots
+#      on them. Steps 3-9 build fresh schemas, which never meet an old CHECK left beside a widened one (0061,
+#      npc_offerings_chk_1); this boots what the next live boot will boot. An ordinary boot first: when the
+#      model change is destructive it must be refused, and the DEV opt-in (--allow-destructive-schema, both
+#      servers) must then serve. Every data migration a fresh schema runs must end recorded. The copies and
+#      their __pd_ copies are dropped, on failure too. The live schemas are only ever read.
 #
 # Every expected value is derived from stage/server/db/, never hardcoded. Assertions read the schemas and
 # the exit codes; a log line is asserted only where the point is that something is NAMED (an ERROR line
 # holding the column, the migration id, the schema name), so wording changes in the facade do not break it.
 #
-# The run owns hb_verify_migrate_<UTC stamp>_{world,player,gamedata} (+ the `__pd_` copy step 6 makes). Every
+# The run owns hb_verify_migrate_<UTC stamp>_{world,player,gamedata} (+ the `__pd_` copy step 6 makes) and
+# hb_verify_upgrade_<UTC stamp>_* (step 10, + its `__pd_` copies). Every
 # hb_verify_ schema older than 24 h is swept first, and this run's are dropped at the end, on failure too.
 #
 #   db_migrate_verify.ps1 [-Configuration Debug] [-NoBuild]
@@ -93,6 +101,10 @@ $driftColumn = 'verify_drift_probe'
 # instead of creating a stray schema on the DEV server.
 $deadPort = 9
 $guardPrefix = 'hb_prod_verifyguard'
+# Step 10's source: the live schemas, the same names in every channel (only ever read).
+$liveSchemas = [ordered]@{ world = 'hb_world'; player = 'hb_player'; gamedata = 'hb_gamedata' }
+# Load order for the copies: parents first (player points into world, gamedata into both).
+$upgradeOrder = @('world', 'player', 'gamedata')
 # MySQL's "Cannot add or update a child row: a foreign key constraint fails".
 $foreignKeyRefusal = 'ERROR 1452'
 $probeName = 'vprobe'
@@ -287,12 +299,13 @@ function Write-WorldJson($names) {
 $exitCode = 1
 $connection = $null
 $names = $null
+$upgrade = $null
 $copies = @()
 # thrown by -LintOnly / -WriteChainManifest to leave through the finally below with success
 $finishedEarly = 'db_migrate_verify: finished early'
 try {
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[1/9] static lints - the frozen legacy chain and the live data migrations, all three schemas'
+	Write-Output '[1/10] static lints - the frozen legacy chain and the live data migrations, all three schemas'
 
 	$kinds = @('player', 'world', 'gamedata')
 	$legacyCountFor = @{}
@@ -414,16 +427,16 @@ try {
 
 	if ($LintOnly)
 	{
-		Write-Output 'PASS (lint only): step 1 passed; steps 2-9 not run'
+		Write-Output 'PASS (lint only): step 1 passed; steps 2-10 not run'
 		throw $finishedEarly
 	}
 
 	# -----------------------------------------------------------------------------------------------
 	if ($NoBuild) {
-		Write-Output "[2/9] using the existing loginserver + worldserver build ($Configuration)"
+		Write-Output "[2/10] using the existing loginserver + worldserver build ($Configuration)"
 	}
 	else {
-		Write-Output "[2/9] building loginserver + worldserver ($Configuration)"
+		Write-Output "[2/10] building loginserver + worldserver ($Configuration)"
 		foreach ($project in @('loginserver\loginserver.vcxproj', 'server\server.vcxproj')) {
 			& $MSBuild (Join-Path $repoRoot "src\$project") `
 				/p:Configuration=$Configuration /p:Platform=$platform "/p:SolutionDir=$repoRoot\" /m /v:minimal /nologo /nodeReuse:false
@@ -434,7 +447,7 @@ try {
 	if (-not (Test-Path $worldExe)) { Fail "worldserver.exe not found at $worldExe" }
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[3/9] a cold pair boot on fresh hb_verify_ schemas - all three built from the model'
+	Write-Output '[3/10] a cold pair boot on fresh hb_verify_ schemas - all three built from the model'
 
 	$connection = Get-HbDbConnection
 	$script:jsonConnection = $connection
@@ -476,7 +489,7 @@ try {
 	}
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[4/9] an unchanged reboot of the pair is a no-op'
+	Write-Output '[4/10] an unchanged reboot of the pair is a no-op'
 
 	$before = @{}
 	foreach ($kind in $kinds) { $before[$kind] = Get-SchemaState $names.$kind }
@@ -492,7 +505,7 @@ try {
 	Write-Output '      no DDL, no history row, no fingerprint change in any schema'
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[5/9] cross-schema keys: X1-X11 + X13, one refused orphan per schema pair, one cascade'
+	Write-Output '[5/10] cross-schema keys: X1-X11 + X13, one refused orphan per schema pair, one cascade'
 
 	$kindOf = @{ $names.world = 'world'; $names.player = 'player'; $names.gamedata = 'gamedata' }
 	$found = @{}
@@ -549,7 +562,7 @@ try {
 	Write-Output "      delete character $character -> its buy-back row gone from gamedata (X4 CASCADE)"
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[6/9] a destructive drift in player: refused by name, then applied under the DEV opt-in after a __pd_ copy'
+	Write-Output '[6/10] a destructive drift in player: refused by name, then applied under the DEV opt-in after a __pd_ copy'
 
 	# A schema an OLDER model built: one column the current model does not have. The recorded model
 	# fingerprint is removed too, as a model change would leave it stale - otherwise the matching
@@ -587,7 +600,7 @@ try {
 	$copies = @()
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[7/9] drift detection - an EDITED applied data migration must be refused by name'
+	Write-Output '[7/10] drift detection - an EDITED applied data migration must be refused by name'
 
 	# The data migration's CONTENT hash is what Schemata records and compares (contract sect. 4.1), so any
 	# byte edit of an applied file is refused, fatally. The edit is made to the copy in the throwaway run
@@ -623,7 +636,7 @@ try {
 	Write-Output '      restored file boots again, no ERROR'
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[8/9] duplicate-prefix abort - two data migrations at one NNNN must refuse'
+	Write-Output '[8/10] duplicate-prefix abort - two data migrations at one NNNN must refuse'
 
 	$dupPrefix = $victimId.Substring(0, 4)
 	$dupPath = Join-Path $testDir "db\world\data\${dupPrefix}_duplicate_probe.sql"
@@ -634,7 +647,7 @@ try {
 	Write-Output "      duplicate prefix $dupPrefix refused and boot aborted"
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[9/9] the name guard - a schema name outside the admitted set is refused before connecting'
+	Write-Output '[9/10] the name guard - a schema name outside the admitted set is refused before connecting'
 
 	$guard = [pscustomobject]@{ world = "${guardPrefix}_world"; player = "${guardPrefix}_player"; gamedata = "${guardPrefix}_gamedata" }
 	$script:jsonConnection = @{ host = $connection.host; port = $deadPort; user = $connection.user; password = $connection.password }
@@ -650,9 +663,67 @@ try {
 	Write-WorldJson $names
 
 	# -----------------------------------------------------------------------------------------------
+	Write-Output '[10/10] the live upgrade - copies of the live schemas booted by this build'
+
+	$upgrade = New-VerifySchemaNames -Script upgrade
+	Write-Output "      copies $($upgrade.world), _player, _gamedata"
+	foreach ($kind in $upgradeOrder) {
+		$live = $liveSchemas[$kind]
+		if (-not (Test-VerifySchemaExists $live $connection)) { Fail "the live schema $live does not exist - nothing to upgrade" }
+		$dumpFile = Join-Path $testDir "upgrade_$kind.sql"
+		Invoke-HbMysqlProcess -Tool 'mysqldump.exe' -Connection $connection -Arguments @(
+			'--default-character-set=utf8mb4', '--single-transaction', '--set-gtid-purged=OFF', "--result-file=$dumpFile", $live) | Out-Null
+		# Cross-schema keys name their parent schema: point them at the copies, never at the live schemas.
+		$utf8 = New-Object System.Text.UTF8Encoding $false
+		$text = [System.IO.File]::ReadAllText($dumpFile, $utf8)
+		foreach ($other in $upgradeOrder) {
+			$text = $text.Replace(('`{0}`.' -f $liveSchemas[$other]), ('`{0}`.' -f $upgrade.$other))
+		}
+		[System.IO.File]::WriteAllText($dumpFile, $text, $utf8)
+		Invoke-HbMysql -Connection $connection -AllowWrite -NoBinlog -Query (
+			"CREATE DATABASE ``$($upgrade.$kind)`` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin") | Out-Null
+		Invoke-HbMysql -Connection $connection -AllowWrite -Schema $upgrade.$kind -InputFile $dumpFile | Out-Null
+		Remove-Item -LiteralPath $dumpFile
+		$liveIds = @(Get-VerifyAppliedDataMigrations -Schema $upgrade.$kind -Connection $connection)
+		Write-Output ("      {0,-9} copied from {1}: {2} data migration(s) already recorded" -f $kind, $live, $liveIds.Count)
+	}
+	$leaked = Invoke-VerifyScalar -Connection $connection -Query ("SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA IN " +
+		"('$($upgrade.world)', '$($upgrade.player)', '$($upgrade.gamedata)') AND REFERENCED_TABLE_SCHEMA IN ('hb_world', 'hb_player', 'hb_gamedata')")
+	if ([int]$leaked -ne 0) { Fail "a copy still holds $leaked key column(s) pointing at a live schema" }
+
+	Write-WorldJson $upgrade
+	Write-VerifyServerConfig -Path (Join-Path $testDir 'loginserver.json') -Settings $loginSettings -Names $upgrade -Connection $connection
+	$pair = Invoke-VerifyServerPair -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe -RunSeconds 2
+	if ($pair.timed_out) { Fail 'the upgrade pair did not exit within the timeout (stopped)' }
+	$served = ($pair.world_log -match [regex]::Escape($worldListening)) -and ($pair.login_log -match [regex]::Escape($loginListening))
+	if ($served) {
+		Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.world_exit; log = $pair.world_log }) $worldListening 'world server, live upgrade'
+		Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, live upgrade'
+		Write-Output '      an ordinary boot upgrades the live schemas: no DEV opt-in needed'
+	}
+	else {
+		$refusal = Get-VerifyFirstError ($pair.world_log + "`n" + $pair.login_log)
+		if ($refusal -notmatch 'destructive') { Fail "the live upgrade was refused, and not as destructive: $refusal" }
+		Write-Output "      an ordinary boot refuses (destructive): $($refusal.Substring(0, [math]::Min(140, $refusal.Length)))"
+		$pair = Invoke-VerifyServerPair -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe -RunSeconds 2 `
+			-WorldArguments @('--allow-destructive-schema') -LoginArguments @('--allow-destructive-schema')
+		if ($pair.timed_out) { Fail 'the opt-in upgrade pair did not exit within the timeout (stopped)' }
+		Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.world_exit; log = $pair.world_log }) $worldListening 'world server, live upgrade, DEV opt-in'
+		Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, live upgrade, DEV opt-in'
+		Write-Output '      the DEV opt-in upgrades them: the live boot needs --allow-destructive-schema'
+	}
+	foreach ($kind in $kinds) {
+		$recorded = @(Get-VerifyAppliedDataMigrations -Schema $upgrade.$kind -Connection $connection)
+		$missing = @($dataIdsFor[$kind] | Where-Object { $recorded -notcontains $_ })
+		if ($missing.Count -gt 0) { Fail "$($upgrade.$kind) did not apply $($missing -join ', ')" }
+		Write-Output ("      {0,-9} upgraded: {1} data migration(s) recorded, none pending" -f $kind, $recorded.Count)
+	}
+	Write-WorldJson $names
+
+	# -----------------------------------------------------------------------------------------------
 	$total = $legacyCountFor['player'] + $legacyCountFor['world'] + $legacyCountFor['gamedata']
 	Write-Output ''
-	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, deleted migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting" -f $total, $crossSchemaKeys.Count)
+	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, deleted migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting, the live schemas' copies upgraded by this build" -f $total, $crossSchemaKeys.Count)
 	$exitCode = 0
 }
 catch {
@@ -670,6 +741,19 @@ finally {
 			# the __pd_ copies too: anything under this run's player prefix that the steps left behind
 			$left = @(Invoke-HbMysql -Connection $connection -Query "SHOW DATABASES LIKE '$($names.player -replace '_', '\_')\_\_pd\_%'")
 			Remove-VerifySchemas -Names (@($names.gamedata, $names.player, $names.world) + $left) -Connection $connection | ForEach-Object { Write-Output "      $_" }
+			if ($null -ne $upgrade) {
+				# step 10's copies and any __pd_ copy a DEV opt-in boot made of them
+				$upgradeLeft = @()
+				foreach ($kind in @('gamedata', 'player', 'world')) {
+					$upgradeLeft += @(Invoke-HbMysql -Connection $connection -Query "SHOW DATABASES LIKE '$($upgrade.$kind -replace '_', '\_')\_\_pd\_%'")
+					if (Test-VerifySchemaExists $upgrade.$kind $connection) {
+						$upgradeLeft += $upgrade.$kind
+					}
+				}
+				if ($upgradeLeft.Count -gt 0) {
+					Remove-VerifySchemas -Names $upgradeLeft -Connection $connection | ForEach-Object { Write-Output "      $_" }
+				}
+			}
 		}
 		catch {
 			Write-Output "FAIL: could not drop this run's schemas: $($_.Exception.Message)"

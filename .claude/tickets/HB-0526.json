@@ -1,14 +1,14 @@
 {
   "id": "HB-0526",
   "summary": "HB-0521 contract step: drop items.buy_price and shop_items.gold_price",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "sql",
   "target_patch": "next",
   "tags": [],
   "author": "sql",
   "created": "2026-10-14T02:09:41Z",
-  "updated": "2026-10-14T02:09:41Z",
+  "updated": "2026-10-14T03:45:11Z",
   "links": {
     "commits": [],
     "files": [],

@@ -1381,6 +1381,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u16(command_id);
+		writer.write_u16(request_id);
 		write_short_strings(writer, arguments, max_arguments, max_argument_size);
 		return writer.take();
 	}
@@ -1392,6 +1393,7 @@ namespace hb::shared::net
 			read_message<chat_command_request>(received, [&well_formed](payload_reader& reader, auto& value)
 		{
 			value.command_id = reader.read_u16();
+			value.request_id = reader.read_u16();
 			well_formed = read_short_strings(reader, value.arguments, max_arguments) && reader.remaining() == 0;
 		});
 		if (!well_formed)
@@ -1405,6 +1407,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u16(command_id);
+		writer.write_u16(request_id);
 		writer.write_u16(static_cast<std::uint16_t>(code));
 		write_short_strings(writer, arguments, max_arguments, max_argument_size);
 		return writer.take();
@@ -1417,6 +1420,7 @@ namespace hb::shared::net
 			read_message<chat_command_result>(received, [&well_formed](payload_reader& reader, auto& value)
 		{
 			value.command_id = reader.read_u16();
+			value.request_id = reader.read_u16();
 			value.code = static_cast<chat_command_notice>(reader.read_u16());
 			well_formed = read_short_strings(reader, value.arguments, max_arguments) && reader.remaining() == 0;
 		});

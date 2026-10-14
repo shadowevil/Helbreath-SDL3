@@ -67,6 +67,10 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0068_items_value_baseline.sql` | A BASELINE: the content through 0067 with `items.sell_price` renamed `value` (Schemata rc.20 `renamed_from`), since 0051 inserts `sell_price` by name (HB-0521, 2026-10-13). |
 | `0069_item_value_sellable_and_gold_costs.sql` | Pricing reshape, expand step: `is_sellable` 0 on currency, hero gear 21-34 and worthless items; hero `value` 12500; a gold row (currency 1) in `shop_item_costs` for every listing from `gold_price` or `buy_price` (HB-0521, 2026-10-13). |
 | `0070_knight_shop_factions.sql` | The knights' shops serve their own town only: `shops.faction_restriction` 3 on shop 4, 4 on shop 5 (HB-0527, 2026-10-13). |
+| `0071_drop_buy_price_baseline.sql` | A BASELINE: the content through 0070 without `items.buy_price` and `shop_items.gold_price`, dropped by HB-0526 (the contract step of HB-0521), since 0068 inserts both by name (2026-10-13). |
+| `0072_gm_command_admin_category.sql` | `/gm` (chat command 1) in `chat_commands.category` 1 admin (HB-0529, 2026-10-13). |
+| `0073_reload_command.sql` | The `/reload` chat command (id 2, admin category, role level 50, no parameters) and its enUS description and replies (HB-0477, 2026-10-13). |
+| `0074_gm_boolean_and_reload_replies.sql` | `/gm`'s state parameter `value_kind` 9 bool (was 3 text_word); `/reload` replies count reloaded cache resources (HB-0529, HB-0477, 2026-10-13). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map

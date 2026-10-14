@@ -16,11 +16,8 @@ namespace hb::server::chat_commands
 		                                          std::span<const hb::shared::game::parsed_argument> args) override;
 
 	private:
-		static constexpr std::string_view word_on = "on";
-		static constexpr std::string_view word_off = "off";
 		static constexpr std::string_view reply_on_key = "chatcmd.gm.ok.on";
 		static constexpr std::string_view reply_off_key = "chatcmd.gm.ok.off";
-		static constexpr std::string_view state_name_key = "chatcmd.gm.param.state";
 	};
 
 } // namespace hb::server::chat_commands

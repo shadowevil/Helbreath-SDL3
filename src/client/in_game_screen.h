@@ -2384,7 +2384,8 @@ namespace hb::client
 		chat_overlay m_chat{m_context};
 		void send_chat_request(hb::shared::net::chat_channel channel, const std::string& text);
 		// HB-0478: a resolved command (id + raw argument words) to the world server
-		void send_chat_command_request(std::uint16_t command_id, const std::vector<std::string>& args);
+		bool send_chat_command_request(std::uint16_t command_id, std::uint16_t request_id,
+		                               const std::vector<std::string>& args);
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};

@@ -40,6 +40,7 @@ namespace hb::server
 		constexpr chat_commands::chat_command_created_item probe_item{.player_item_id = 9001, .item_id = 11,
 		                                                              .quantity = 3, .color_id = 2};
 		constexpr std::int64_t probe_log_id = 500;
+		constexpr std::uint16_t probe_request_id = 0x0304; // HB-0529: distinct bytes, so the order shows on the wire
 
 		// The probe: answers ok with its first argument echoed, so a run is visible in the reply.
 		class probe_command final : public chat_commands::chat_command
@@ -78,6 +79,7 @@ namespace hb::server
 		{
 			net::chat_command_request request;
 			request.command_id = probe_id;
+			request.request_id = probe_request_id;
 			request.arguments = std::move(arguments);
 			return request;
 		}
@@ -89,17 +91,18 @@ namespace hb::server
 			      "chat command wire: ids 0x0202 / 0x0203");
 			const net::chat_command_request request = request_of({"12", "red"});
 			const net::message wire = request.serialize();
-			const std::vector<std::uint8_t> expected = {0x02, 0x02, 0xFF, 0xFF, 2, 2, '1', '2', 3, 'r', 'e', 'd'};
-			check(wire.payload == expected, "chat command wire: u16 id, u8 count, then u8 length + bytes");
+			const std::vector<std::uint8_t> expected = {0x02, 0x02, 0xFF, 0xFF, 0x04, 0x03, 2, 2, '1', '2', 3, 'r', 'e', 'd'};
+			check(wire.payload == expected, "chat command wire: u16 id, u16 request_id, u8 count, then u8 length + bytes");
 			const auto back = net::chat_command_request::deserialize(wire);
-			check(back.has_value() && back->command_id == probe_id && back->arguments == request.arguments,
+			check(back.has_value() && back->command_id == probe_id && back->request_id == probe_request_id &&
+			          back->arguments == request.arguments,
 			      "chat command wire: the request round-trips");
 			net::message trailing = wire;
 			trailing.payload.push_back(0);
 			check(!net::chat_command_request::deserialize(trailing).has_value(),
 			      "chat command wire: a trailing byte is refused");
 			net::message over = wire;
-			over.payload[4] = static_cast<std::uint8_t>(net::chat_command_request::max_arguments + 1);
+			over.payload[6] = static_cast<std::uint8_t>(net::chat_command_request::max_arguments + 1);
 			check(!net::chat_command_request::deserialize(over).has_value(),
 			      "chat command wire: more than 8 arguments is refused");
 			net::message short_argument = wire;
@@ -109,10 +112,12 @@ namespace hb::server
 
 			net::chat_command_result result;
 			result.command_id = probe_id;
+			result.request_id = probe_request_id;
 			result.code = net::chat_command_notice::bad_value;
 			result.arguments = {"amount", "x"};
 			const auto result_back = net::chat_command_result::deserialize(result.serialize());
 			check(result_back.has_value() && result_back->code == net::chat_command_notice::bad_value &&
+			          result_back->request_id == probe_request_id &&
 			          result_back->arguments == result.arguments,
 			      "chat command wire: the result round-trips");
 			check(static_cast<int>(net::chat_command_notice::command_failed) == 6 &&
@@ -162,6 +167,7 @@ namespace hb::server
 			game::chat_command_def admin = probe_def(admin_role);
 			admin.id = orphan_row_id;
 			admin.invoker = "admin";
+			admin.category = game::chat_command_category::admin;
 			commands.push_back(admin);
 			const auto player = game::parse_chat_commands_blob(game::serialize_chat_commands_blob(commands, 0));
 			check(player.has_value() && player->size() == 1 && player->front().id == probe_id &&
@@ -172,6 +178,17 @@ namespace hb::server
 			          full->front().parameters[1].name_key == "tint" &&
 			          full->front().parameters[1].value_kind == game::chat_value_kind::text_word,
 			      "chat commands blob: an admin gets every row and parameter, round-tripped");
+			// rows travel sorted by id: the admin row (1234) before the probe (0xFFFF)
+			check(full.has_value() && full->size() == 2 && full->front().category == game::chat_command_category::admin &&
+			          full->back().category == game::chat_command_category::general,
+			      "chat commands blob: each row's category round-trips (HB-0529)");
+			std::vector<std::uint8_t> odd = game::serialize_chat_commands_blob(commands, 0);
+			constexpr std::size_t first_category_at = 4; // u16 count, then the row's u16 id
+			odd[first_category_at] = game::last_chat_command_category + 1;
+			const auto odd_back = game::parse_chat_commands_blob(odd);
+			check(odd_back.has_value() && odd_back->size() == 1 &&
+			          odd_back->front().category == game::chat_command_category::general,
+			      "chat commands blob: an unknown category lists as general");
 			std::vector<std::uint8_t> bytes = game::serialize_chat_commands_blob(commands, 0);
 			bytes.push_back(0);
 			check(!game::parse_chat_commands_blob(bytes).has_value(), "chat commands blob: a trailing byte is refused");
@@ -208,6 +225,8 @@ namespace hb::server
 			const chat_command_manager::resolution runs = open.resolve(request_of({"5"}), game::player_role_level);
 			check(runs.reason == chat_command_reason::ok && runs.args.size() == 1 && open.find(probe_id) != nullptr,
 			      "chat command resolve: a valid request resolves ok");
+			check(runs.reply.request_id == probe_request_id && hidden.reply.request_id == probe_request_id,
+			      "chat command resolve: the reply echoes the request_id (HB-0529)");
 
 			chat_command_manager orphans;
 			orphans.add<probe_command>(chat_command_id::self_test_probe);
@@ -382,12 +401,24 @@ namespace hb::server
 		// the command: off, on (any case), toggle, bad_value
 		chat_commands::cmd_gm command;
 		chat_commands::chat_command_context context{sim, gm_character, 0, game::gm_role_level, "gm"};
-		const auto run = [&command, &context](std::vector<std::string> words)
+		// /gm [state:boolean] as hb_world defines it (0074): the shared parser judges the word, as dispatch does
+		game::chat_command_def gm_def;
+		gm_def.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::gm);
+		gm_def.invoker = "gm";
+		gm_def.role_level = game::gm_role_level;
+		gm_def.parameters.push_back(game::chat_command_parameter_def{
+			0, game::chat_value_kind::boolean, true, game::gm_role_level, "chatcmd.gm.param.state", ""});
+		const auto run = [&command, &context, &gm_def](std::vector<std::string> words)
 		{
 			std::vector<game::parsed_argument> args;
-			for (std::string& word : words)
+			const game::chat_command_parse_result parsed =
+				game::validate_chat_command(words, gm_def, game::gm_role_level, args);
+			if (parsed.code != net::chat_command_notice::ok)
 			{
-				args.push_back(game::parsed_argument{game::chat_value_kind::text_word, std::move(word), 0});
+				chat_commands::chat_command_result refused;
+				refused.code = parsed.code;
+				refused.args = parsed.notice_arguments;
+				return refused;
 			}
 			return command.execute(context, args);
 		};
@@ -418,6 +449,10 @@ namespace hb::server
 		check(bad.code == net::chat_command_notice::bad_value && gm.gm_mode && bad.args.size() == 2 &&
 		          bad.args[1] == "maybe",
 		      "gm mode: any other word is bad_value and changes nothing");
+		const chat_commands::chat_command_result by_no = run({"no"});
+		const chat_commands::chat_command_result by_one = run({"1"});
+		check(by_no.code == net::chat_command_notice::ok && by_one.code == net::chat_command_notice::ok && gm.gm_mode,
+		      "gm mode: every boolean word works (no, then 1)");
 		chat_commands::chat_command_context absent{sim, absent_character, 0, game::gm_role_level, "nobody"};
 		check(command.execute(absent, {}).code == net::chat_command_notice::command_failed,
 		      "gm mode: a caller no longer in the world fails without a change");
@@ -484,6 +519,48 @@ namespace hb::server
 		check(detail.target_character_id == probe_target_character && detail.created_items.size() == 1 &&
 		          unit.atomic && unit.ops.size() == 2 && unit.ops[1].table == chat_command_log_items_table,
 		      "gm mode: a probe's target and created item reach the audit unit");
+
+		// HB-0477: /reload answers later, once its sweep applies, to the caller still connected
+		constexpr std::uint16_t reload_request = 0x0A0B;
+		constexpr std::size_t migrations_applied = 2;
+		// the GM's own accept sequence (the session list is ordered by it); one past every session's is nobody's
+		const std::uint64_t gm_sequence = gm.accept_sequence;
+		const std::uint64_t gone_sequence = sim.m_clients.back().accept_sequence + 1;
+		check(sim.find_session_by_sequence(gm_sequence) == &gm, "reload: the caller is found by its accept sequence");
+		const std::uint16_t reload_id = static_cast<std::uint16_t>(chat_commands::chat_command_id::reload);
+		sweep_result swept;
+		swept.reloaded = 3;
+		swept.pushed = 1;
+		const migration_outcome migrated{.applied = migrations_applied, .refusal = {}};
+		gm_mark = mark_of(gm);
+		sim.answer_reload_waiters({reload_waiter{gm_sequence, reload_id, reload_request},
+		                           reload_waiter{gone_sequence, reload_id, reload_request}},
+		                          migrated, swept);
+		const std::vector<net::message> answers = received(gm, gm_mark, net::message_id::chat_command_result);
+		const std::optional<net::chat_command_result> answer =
+			answers.size() == 1 ? net::chat_command_result::deserialize(answers[0]) : std::nullopt;
+		check(answer.has_value() && answer->request_id == reload_request && answer->command_id == reload_id &&
+		          answer->code == net::chat_command_notice::ok &&
+		          answer->arguments == std::vector<std::string>{"chatcmd.reload.ok", "3", "2", "1"},
+		      "reload: the deferred result reaches the caller once, echoing its request_id; a gone caller gets nothing");
+		sweep_result partly = swept;
+		partly.verdicts[content_group_index(content_group::shops)] = reload_verdict::refused;
+		const net::chat_command_result partial =
+			reload_reply(reload_waiter{gm_sequence, reload_id, reload_request}, migrated, partly);
+		check(partial.code == net::chat_command_notice::ok && partial.arguments.size() == 5 &&
+		          partial.arguments[0] == "chatcmd.reload.ok_partial" &&
+		          partial.arguments[4] == content_group_name(content_group::shops),
+		      "reload: a refused group still answers ok, naming the group");
+		const net::chat_command_result refused = reload_reply(
+			reload_waiter{gm_sequence, reload_id, reload_request},
+			migration_outcome{.applied = 0, .refusal = "hb_world: restart required: a schema pass is due"}, swept);
+		check(refused.code == net::chat_command_notice::command_failed && refused.arguments.size() == 1 &&
+		          refused.arguments[0].find("restart required") != std::string::npos,
+		      "reload: a migration needing a restart answers command_failed with the reason");
+		chat_commands::chat_command_result deferred;
+		deferred.deferred = true;
+		check(deferred.deferred && !chat_commands::chat_command_result{}.deferred,
+		      "reload: a command answers at dispatch unless it marks itself deferred");
 		return check.ok();
 	}
 

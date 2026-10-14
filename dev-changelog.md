@@ -1,4 +1,4 @@
-## Citizenship, city tax, City Hall knights and vendor pricing
+## Citizenship, city tax, City Hall knights, vendor pricing and a command palette
 
 ### SQL
 - Added: world 0061 adds William, the City Hall Officer, with his conversation and citizenship offering; the old `npc_offerings` kind CHECK is retired via `retire_check` (HB-0515).
@@ -11,6 +11,10 @@
 - Changed: `items.sell_price` renamed in place to `items.value`; added `items.is_sellable` (default 1) and `shops.buy_rate` (per mille, default 1000); gold is an ordinary `shop_item_costs` row (currency 1) (HB-0521).
 - Added: world 0068 is a new baseline in the renamed shape; world 0069 marks currency, hero and worthless items unsellable, values hero gear at 12500 and backfills a gold cost row for every listing; `items.buy_price` and `shop_items.gold_price` stay until HB-0526 (HB-0521).
 - Added: `shops.faction_restriction` (0 anyone, 3 Aresden, 4 Elvine), and world 0070 restricts shop 4 to Aresden and shop 5 to Elvine (HB-0527).
+- Removed: `items.buy_price` and `shop_items.gold_price` (the HB-0521 contract step, a DEV destructive boot); world 0071 is a new baseline without them (HB-0526).
+- Added: `chat_commands.category` (0 general, 1 admin, 2 movement, 3 items, 4 social); world 0072 files `/gm` under admin (HB-0529).
+- Added: world 0073 seeds `/reload` (id 2, admin, role 50) and its replies; world 0074 makes `/gm`'s parameter boolean (value_kind 9) and counts cache resources in the reload reply (HB-0477, HB-0529).
+- Changed: `schema::apply_pending_data_migrations` can return the applied count through an optional out-parameter (HB-0477).
 
 ### Server (login/world)
 - Fixed: tokens were counted as gold when pricing vendor listings (HB-0506).
@@ -23,6 +27,9 @@
 - Changed: the item cache row drops `buy_price` and gains `u8 is_sellable` (HB-0521).
 - Added: a faction shop opens only for its own citizens, otherwise notice 42 `shop_wrong_faction`; GM mode opens any faction shop and lists, buys and buys back faction-restricted wares (HB-0527).
 - Added: self-tests for the sale rules, the tax carry and faction shops.
+- Added: `chat_command_request`/`chat_command_result` carry a `u16 request_id` echoed on every path; resource 19 rows carry `u8 category`; `chat_command_result::max_arguments` is 5 (HB-0529).
+- Added: `/reload` (GM) applies pending data migrations, runs the content sweep and answers the caller when it finishes with groups, migrations and cache resources, or `command_failed` with the restart reason; chat commands can defer their result (HB-0477).
+- Changed: `/gm` reads a parsed boolean and still toggles when omitted (HB-0529).
 
 ### Client
 - Fixed: the Character window doll draws the cape behind armour (layer constants in `character_sheet_dialog.h`), and the lamp shadow cutout excludes worn gear, so shadows no longer show through capes (HB-0520).
@@ -35,10 +42,15 @@
 - Added: notice 42 shows "This merchant serves only the citizens of their own town." (HB-0527).
 - Changed: shop costs draw every currency as `<icon> <amount>` on one line via `gold_price::draw_currency`, with a hover tooltip naming non-gold currencies (HB-0528).
 - Changed: the tooltip hides the price of unsellable items; repair still quotes from `sell_price` (HB-0521).
+- Added: the command palette on `/`: commands grouped by category with Recent first, fuzzy search over invoker and description, ghost completion, the current argument underlined, live per-argument validation, and "No commands available"/"No commands match" states (HB-0529).
+- Changed: a sent command keeps the input open ("Sending...") until its matching reply; errors stay under the line instead of the chat log; ok texts fill `{0}..` from the reply args and `command_failed` shows its reason (HB-0477, HB-0529).
+- Added: `DEF_CLAUDE_TESTING` bridge widgets for the chat input and palette plus `chat_command_sending`/`chat_command_reply` journal events (HB-0529).
 - Removed: the unused `shop.cost_line` lang key (HB-0528).
 
 ### Project
 - Added: `src/tools/npc_builder/` bakes NPCs from player bodies and gear, with a local web editor and an equipped doll view (HB-0517).
-- Changed: `forge_drift.py` compares `value` and `is_sellable`; `extract_world_seed.py` adapts `sell_price` to `value` (HB-0521).
+- Changed: `forge_drift.py` compares `value` and `is_sellable`; `extract_world_seed.py` adapts `sell_price` to `value` and drops the retired price columns (HB-0521, HB-0526).
+- Added: `db_migrate_verify.ps1` step 10 boots copies of the live schemas with the new build, catching live-only upgrade failures (HB-0518).
+- Added: `dev_servers.ps1 -AllowDestructiveSchema` passes `--allow-destructive-schema` to the first start only.
 
-Summary: City Hall citizenship and engagement switching, a carried city tax and town treasuries, the faction knights' hero shops, the value/is_sellable pricing reshape on Schemata rc.20, and the Recall Scroll. (2026-10-13)
+Summary: City Hall citizenship and engagement switching, a carried city tax and town treasuries, the faction knights' hero shops, the value/is_sellable pricing reshape on Schemata rc.20, the Recall Scroll, a command palette and in-game content hot reload. (2026-10-13)

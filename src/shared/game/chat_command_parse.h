@@ -32,6 +32,27 @@ namespace hb::shared::game
 	inline constexpr std::uint8_t first_chat_value_kind = 1;
 	inline constexpr std::uint8_t last_chat_value_kind = 9;
 
+	// The palette group a command lists under (hb_world chat_commands.category, HB-0529). Never renumber a value.
+	enum class chat_command_category : std::uint8_t
+	{
+		general = 0,
+		admin = 1,
+		movement = 2,
+		items = 3,
+		social = 4,
+	};
+	inline constexpr std::uint8_t last_chat_command_category = 4;
+
+	// A stored category byte; an unknown value lists as general.
+	[[nodiscard]] constexpr chat_command_category chat_command_category_of(std::uint8_t value)
+	{
+		if (value > last_chat_command_category)
+		{
+			return chat_command_category::general;
+		}
+		return static_cast<chat_command_category>(value);
+	}
+
 	// The leading byte that makes a chat line a command.
 	inline constexpr char chat_command_prefix = '/';
 	// The lowest role: a player. A missing character_roles row, or is_gm_available = 0, means this.
@@ -52,6 +73,7 @@ namespace hb::shared::game
 	struct chat_command_def
 	{
 		std::uint16_t id = 0;
+		chat_command_category category = chat_command_category::general;
 		std::string invoker; // without the leading '/'
 		std::uint16_t role_level = player_role_level; // server only: not in the cache blob (the blob is filtered)
 		std::string description_key;
@@ -98,7 +120,7 @@ namespace hb::shared::game
 	                                                              std::uint16_t role_level,
 	                                                              std::vector<parsed_argument>& out);
 
-	// Cache resource chat_commands (19), little-endian: u16 row count, then per row u16 id, string invoker, string
+	// Cache resource chat_commands (19), little-endian: u16 row count, then per row u16 id, u8 category, string invoker, string
 	// description_key, u8 param_count, then per param u8 position, u8 value_kind, u8 is_optional, string name_key,
 	// string description_key. A string is u16 length + bytes. Rows are only those at or below the session's role,
 	// each with only its parameters at or below it; the role levels themselves never travel.

@@ -26,10 +26,14 @@
 #
 # -NoDeploy restarts the copies already in bin/server without copying the build over them: use it when
 # build/bin holds another agent's unverified server build and the live pair must not pick it up.
+#
+# -AllowDestructiveSchema passes --allow-destructive-schema to the FIRST start only, for a boot that must drop
+# columns (the DEV opt-in; the server keeps a __pd_ copy first). Restarts after that run without it.
 
 param(
 	[ValidateSet('Debug', 'Release')][string]$Configuration = 'Debug',
 	[switch]$NoDeploy,
+	[switch]$AllowDestructiveSchema,
 	[int]$CrashLoopCount = 3,
 	[int]$CrashLoopWindowSeconds = 30,
 	[int]$RestartBackoffSeconds = 2
@@ -168,8 +172,14 @@ while ($true) {
 	Assert-MySqlReachable
 
 	# together: each waits for the other's schemas, and the login server retries its link until the world answers
-	$world = Start-Process -FilePath (Join-Path $serverDir 'worldserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
-	$login = Start-Process -FilePath (Join-Path $serverDir 'loginserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden
+	$serverArgs = @{}
+	if ($AllowDestructiveSchema) {
+		$serverArgs = @{ ArgumentList = '--allow-destructive-schema' }
+		Log 'this start allows destructive schema changes (--allow-destructive-schema)'
+		$AllowDestructiveSchema = $false
+	}
+	$world = Start-Process -FilePath (Join-Path $serverDir 'worldserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden @serverArgs
+	$login = Start-Process -FilePath (Join-Path $serverDir 'loginserver.exe') -WorkingDirectory $serverDir -PassThru -WindowStyle Hidden @serverArgs
 	Log ('servers up (world pid {0}, login pid {1})' -f $world.Id, $login.Id)
 
 	while (-not $world.HasExited -and -not $login.HasExited) { Start-Sleep -Seconds 1 }

@@ -141,8 +141,11 @@ namespace hb::server
 			m_assets_dir = assets_dir;
 		}
 		// HB-0477: applies any new hb_world / hb_gamedata data migrations on the cache reader, then runs a cache sweep
-		// (trigger "manual"). issuer names who asked in the log. No command calls it yet.
+		// (trigger "manual"). issuer names who asked in the log.
 		void request_content_reload(std::string_view issuer);
+		// /reload (HB-0477): the same, and the caller's chat_command_result is sent once that sweep applies, echoing
+		// request_id; a caller gone by then gets nothing.
+		void request_content_reload_for(std::int64_t character_id, std::uint16_t command_id, std::uint16_t request_id);
 
 		void set_content_fingerprints(const content_fingerprints& loaded_at)
 		{
@@ -4088,20 +4091,40 @@ namespace hb::server
 
 		[[nodiscard]] std::size_t population() const;
 
+		// What the data migration pass did, for a waiting /reload: the count applied, and the first refusal.
+		struct migration_outcome
+		{
+			std::size_t applied = 0;
+			std::string refusal; // empty when every schema applied (or had nothing pending)
+		};
 		// THE ONE WAY THE WORLD CACHE IS REFRESHED (db_off_tick P5): rebuilt on the cache reader, each changed resource
 		// pushed to every client. One sweep in flight, a call meanwhile runs one more; `reason` names it in the log.
 		void refresh_cache(std::string_view reason, bool apply_data_migrations = false);
 		// The sweep's completion, on the tick: reloads the server's own catalogs first, then swaps the cache set in
 		// and pushes what changed (HB-0253). A refused catalog keeps its cache resources back.
 		void apply_cache_sweep(hb::shared::net::cache_service::rebuilt_set rebuilt, content_build content,
-		                       const std::string& reason);
+		                       const std::string& reason, const migration_outcome& migrations);
 		// Sends one changed cache resource to every connected client.
 		void push_cache_update(const hb::shared::net::cache_update& update);
 		// A sweep's changed resources: one as cache_update, more as cache_update_batch, split under the payload cap.
 		void push_cache_updates(const std::vector<hb::shared::net::cache_update>& updates);
 		// On the cache reader: applies new hb_world, then hb_gamedata data migrations, logging each verdict.
-		static void apply_new_data_migrations(hb::shared::db::connection& connection,
-		                                      const std::filesystem::path& assets_dir);
+		static migration_outcome apply_new_data_migrations(hb::shared::db::connection& connection,
+		                                                   const std::filesystem::path& assets_dir);
+		// A /reload caller waiting on a sweep: whom to answer, and the request to echo.
+		struct reload_waiter
+		{
+			std::uint64_t accept_sequence = 0;
+			std::uint16_t command_id = 0;
+			std::uint16_t request_id = 0;
+		};
+		// The finished sweep's answer to each of `waiters` still connected (HB-0477).
+		void answer_reload_waiters(std::vector<reload_waiter> waiters, const migration_outcome& migrations,
+		                           const sweep_result& result);
+		// The ok / failed chat_command_result one waiter receives.
+		[[nodiscard]] static hb::shared::net::chat_command_result reload_reply(const reload_waiter& waiter,
+		                                                                       const migration_outcome& migrations,
+		                                                                       const sweep_result& result);
 
 		// --- live state that holds copies of a catalog, refreshed right after its swap (HB-0253) ---
 		void on_content_reloaded(content_group group);
@@ -4302,6 +4325,9 @@ namespace hb::server
 		// A refresh asked for while a sweep was in flight, by this reason; it runs once that sweep lands.
 		std::optional<std::string> m_cache_sweep_follow_up;
 		bool m_cache_sweep_follow_up_migrates = false; // the waiting refresh also applies data migrations
+		// /reload callers (HB-0477): those the in-flight migrating sweep answers, and those the next one will.
+		std::vector<reload_waiter> m_reload_waiters_in_flight;
+		std::vector<reload_waiter> m_reload_waiters_next;
 		std::filesystem::path m_assets_dir;            // set_assets_dir; data migrations live under it
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.

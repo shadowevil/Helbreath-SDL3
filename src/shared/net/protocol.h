@@ -1182,8 +1182,8 @@ namespace hb::shared::net
 	};
 
 	// Client -> server: run this command. The client resolved the invoker to its id from the chat_commands cache; an
-	// invoker it does not know is answered locally and never sent. Layout: u16 command_id, u8 arg_count
-	// (<= max_arguments), then per argument u8 length + bytes. The whole payload stays within chat_text_size bytes
+	// invoker it does not know is answered locally and never sent. Layout: u16 command_id, u16 request_id,
+	// u8 arg_count (<= max_arguments), then per argument u8 length + bytes. The whole payload stays within chat_text_size bytes
 	// of arguments; deserialize refuses more arguments, or trailing bytes.
 	struct chat_command_request
 	{
@@ -1192,22 +1192,24 @@ namespace hb::shared::net
 		static constexpr std::size_t max_argument_size = 0xFF; // a u8 length
 
 		std::uint16_t command_id = 0;
+		std::uint16_t request_id = 0; // client-chosen, echoed in the result
 		std::vector<std::string> arguments;
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<chat_command_request> deserialize(const message& received);
 	};
 
-	// Server -> the CALLER ONLY: the outcome. Layout: u16 command_id, u16 code (chat_command_notice), u8 arg_count
+	// Server -> the CALLER ONLY: the outcome. Layout: u16 command_id, u16 request_id (the request's), u16 code (chat_command_notice), u8 arg_count
 	// (<= max_arguments), then per argument u8 length + bytes. Arguments are raw values, never localized; they fill
 	// {0}..{3} of the notice template.
 	struct chat_command_result
 	{
 		static constexpr message_id id = message_id::chat_command_result;
-		static constexpr std::size_t max_arguments = 4;
+		static constexpr std::size_t max_arguments = 5; // a text key + up to four values (HB-0477 /reload partial)
 		static constexpr std::size_t max_argument_size = 0xFF;
 
 		std::uint16_t command_id = 0;
+		std::uint16_t request_id = 0;
 		chat_command_notice code = chat_command_notice::ok;
 		std::vector<std::string> arguments;
 

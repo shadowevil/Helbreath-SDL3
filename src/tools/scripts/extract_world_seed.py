@@ -71,7 +71,9 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
   * npc_offerings  ref_id -> talk_node_id (kind 1), shop_id (kind 2), spell_shop_id (kind 5). A
                    ref_id on any other kind has nowhere to go and stops the extraction.
   * status_effects display_id '' -> NULL (NULL is what unset means).
-  * items          (HB-0521) sell_price -> value, the same values under the renamed column.
+  * items          (HB-0521) sell_price -> value, the same values under the renamed column; (HB-0526) buy_price
+                   dropped (its price is the listings' shop_item_costs gold rows).
+  * shop_items     (HB-0526) gold_price dropped, for the same reason.
   * gameobjects    (HB-0321) the old placements table (id, object_id, map_id, x_pos, y_pos) is SPLIT into
                    the catalog gameobjects (id, display_id, category), gameobject_spawns
                    (object_id -> gameobject_id) and an empty gameobject_footprints. One catalog row per
@@ -462,11 +464,24 @@ def adapt_status_effects(source, table, columns, rows):
     return columns, new_rows
 
 
-def adapt_items(source, table, columns, rows):
-    """HB-0521: items.sell_price was renamed value in place (Schemata renamed_from); the rows are unchanged."""
-    if "sell_price" not in columns:
+def drop_columns(columns, rows, dropped):
+    """`columns` and `rows` without the columns named in `dropped` (a column the current model no longer has)."""
+    keep = [i for i, name in enumerate(columns) if name not in dropped]
+    if len(keep) == len(columns):
         return columns, rows
-    return [("value" if name == "sell_price" else name) for name in columns], rows
+    return [columns[i] for i in keep], [tuple(row[i] for i in keep) for row in rows]
+
+
+def adapt_items(source, table, columns, rows):
+    """HB-0521: items.sell_price was renamed value in place (Schemata renamed_from); HB-0526: buy_price was dropped,
+    its price being the listings' shop_item_costs gold rows."""
+    columns = [("value" if name == "sell_price" else name) for name in columns]
+    return drop_columns(columns, rows, {"buy_price"})
+
+
+def adapt_shop_items(source, table, columns, rows):
+    """HB-0526: shop_items.gold_price was dropped; the listing's gold is its shop_item_costs currency 1 row."""
+    return drop_columns(columns, rows, {"gold_price"})
 
 
 def gameobject_categories():
@@ -579,6 +594,7 @@ ADAPTERS = {
     "npc_offerings": adapt_npc_offerings,
     "status_effects": adapt_status_effects,
     "items": adapt_items,
+    "shop_items": adapt_shop_items,
     "gameobject_spawns": adapt_map_references,
     "map_teleports": adapt_map_references,
 }

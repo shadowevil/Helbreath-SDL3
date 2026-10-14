@@ -193,16 +193,19 @@ namespace hb::client
 		m_connection.queue(request.serialize());
 	}
 
-	void in_game_screen::send_chat_command_request(std::uint16_t command_id, const std::vector<std::string>& args)
+	bool in_game_screen::send_chat_command_request(std::uint16_t command_id, std::uint16_t request_id,
+	                                               const std::vector<std::string>& args)
 	{
 		if (!m_networked)
 		{
-			return; // commands are server-run; a local test has no server to answer
+			return false; // commands are server-run; a local test has no server to answer
 		}
 		hb::shared::net::chat_command_request request;
 		request.command_id = command_id;
+		request.request_id = request_id;
 		request.arguments = args;
 		m_connection.queue(request.serialize());
+		return true;
 	}
 
 	void in_game_screen::poll_network()
@@ -1311,7 +1314,7 @@ namespace hb::client
 					// the answer to our command, to us only: a local system line, never chat
 					if (const auto result = hb::shared::net::chat_command_result::deserialize(incoming))
 					{
-						m_chat.receive_command_result(static_cast<std::uint16_t>(result->code), result->arguments);
+						m_chat.receive_command_result(result->request_id, static_cast<std::uint16_t>(result->code), result->arguments);
 					}
 				}
 				else if (id == hb::shared::net::message_id::chat_rejected)

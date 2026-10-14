@@ -80,7 +80,7 @@ namespace hb::server
 			if (reason == chat_command_reason::ok)
 			{
 				chat_commands::chat_command_context context{*this, session.character_id, session.account_id, role,
-				                                            session.name};
+				                                            session.name, request.request_id};
 				detail = m_chat_commands.execute(request.command_id, context, resolved.args);
 				reply.code = detail.code;
 				reply.arguments = detail.args;
@@ -96,7 +96,11 @@ namespace hb::server
 		}
 		log::debug("chat command {} from '{}' (role {}): reason {}", request.command_id, session.name, role,
 		           static_cast<std::uint16_t>(reason));
-		session.conn.queue_message(reply.serialize());
+		reply.request_id = request.request_id; // every path, rate_limited included, answers the request it came from
+		if (!detail.deferred)
+		{
+			session.conn.queue_message(reply.serialize()); // a deferred command answers itself later
+		}
 		if (role > hb::shared::game::player_role_level)
 		{
 			enqueue_player_unit(session.character_id, chat_command_audit_unit(session, request, reason, detail,

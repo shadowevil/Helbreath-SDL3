@@ -1,0 +1,20 @@
+{
+  "id": "HB-0529",
+  "summary": "Command palette: / opens a searchable, categorised command list; picking one drops into an inline input with ghost completion, live validation, and a line that stays open until the server answers",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T03:06:00Z",
+  "updated": "2026-10-14T03:45:43Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0494"
+    ]
+  },
+  "body": ""
+}

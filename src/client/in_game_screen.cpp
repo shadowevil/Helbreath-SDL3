@@ -160,8 +160,9 @@ namespace hb::client
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
 		{ return m_context.content.localization().resolve(key, key); };
-		m_chat.m_on_command = [this](std::uint16_t command_id, const std::vector<std::string>& args)
-		{ send_chat_command_request(command_id, args); };
+		m_chat.m_on_command = [this](std::uint16_t command_id, std::uint16_t request_id,
+		                             const std::vector<std::string>& args)
+		{ return send_chat_command_request(command_id, request_id, args); };
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
 #ifdef DEF_CLAUDE_TESTING

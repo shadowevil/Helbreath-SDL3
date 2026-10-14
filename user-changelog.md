@@ -1,4 +1,4 @@
-## Citizenship, city tax, City Hall knights and vendor pricing
+## Citizenship, city tax, City Hall knights, vendor pricing and a command palette
 
 **Fixed**
 - Shadows no longer show through capes, and the Character window draws capes behind armour.
@@ -14,9 +14,11 @@
 - A 3% city tax on shop trades now fills each town's treasury.
 - The Aresden Knight and The Elvine Knight stand in their city halls and sell their town's hero gear for 25,000 gold and 25 Enemy Kill Tokens, to their own citizens only.
 - The Recall Scroll returns you to your home town or beginner zone.
+- Typing / opens a searchable command list with suggestions, completion and mistakes flagged as you type; a failed command keeps your line so you can fix it.
+- Game Masters can reload game content with /reload, and players see the changes without logging out.
 
 **Changed**
 - Shop prices show every currency as an icon and amount on one line; hover a currency to see its name.
 - Hero gear and currencies can no longer be sold to shops.
 
-Summary: Travelers can become citizens and choose how they fight, towns now collect a small tax, and each city hall has a knight selling hero gear. (2026-10-13)
+Summary: Travelers can become citizens and choose how they fight, towns collect a small tax, each city hall has a knight selling hero gear, and commands are easier to find and use. (2026-10-13)
