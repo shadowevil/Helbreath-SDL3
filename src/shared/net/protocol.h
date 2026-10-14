@@ -947,11 +947,23 @@ namespace hb::shared::net
 	inline constexpr std::size_t max_shop_sold = 16;
 
 	// one buyable ware of an open shop: which item, and the authoritative unit price the server will charge
-	// (items.buy_price; 0 = free, never negative here - unbuyable rows are not sent).
+	// (its shop_item_costs rows, HB-0521; a listing with none is never loaded).
+	// upper bound on the non-gold costs one listing carries (a u8 count; HB-0506)
+	inline constexpr std::size_t max_shop_costs = 4;
+
+	// one non-gold part of a listing's price: amount x a currency item (hb_world shop_item_costs, HB-0506)
+	struct shop_cost_row
+	{
+		std::uint32_t currency_item_id = 0;
+		std::uint32_t amount = 0;
+	};
+
+	// buy_price is the listing's GOLD part (0 = no gold); costs are the other currencies, each per unit.
 	struct shop_stock_row
 	{
 		std::uint32_t item_id = 0;
 		std::int32_t buy_price = 0;
+		std::vector<shop_cost_row> costs; // <= max_shop_costs
 	};
 
 	// one buy-back pool row: the durable id the client hands back, what was sold and what the shop paid; newest first
@@ -1375,10 +1387,11 @@ namespace hb::shared::net
 		std::uint16_t defense = 0;        // defense for an ARMOR/CLOTHING item (0 otherwise, enforced server-side);
 		                                  // shown in the tooltip + summed into the wearer's total defense on the sheet
 		std::uint8_t sex_restriction = 0; // sex_requirement enum (0 = any); the client blocks a wrong-sex equip too
-		// shop economics (.claude/design/plans/completed/shop-dialog.md): sale value (0 = not sellable), buy price
-		// (-1 = not buyable, 0 = free) and full durability (0 = indestructible)
+		// shop economics (HB-0521): the after-tax unit payout at the default buy rate - what a sale pays and what a
+		// repair is priced from (0 = worthless) - whether any shop buys it, and full durability (0 = indestructible).
+		// A buy price is per listing (shop_open), never per item.
 		std::int32_t sell_price = 100;
-		std::int32_t buy_price = -1;
+		std::uint8_t is_sellable = 1;
 		std::uint16_t max_durability = 0;
 		// HB-0464: on a ranged weapon the item_sub_type of the ammunition it fires; 0 = not a ranged weapon
 		std::uint8_t ammo_sub_type = 0;
@@ -2280,6 +2293,19 @@ namespace hb::shared::net
 		item_bound = 28,         // drop refused: the item is soulbound or account-bound (HB-0502)
 		item_equip_limit = 29,   // equip refused: unique_equipped_limit of this item already worn (HB-0502)
 		item_unique_held = 30,   // pickup, shop buy or grant refused: a unique item already held (HB-0502)
+		// HB-0515 citizenship at a city hall officer:
+		citizenship_granted = 31, // you are now a citizen of the hall's town (your faction changed)
+		not_traveler = 32,        // refused: only a traveler may request citizenship
+		below_level_cap = 33,     // refused: citizenship needs game::traveler_level_cap
+		officer_out_of_range = 34, // refused: too far from the officer (13 out_of_range is the spell aim's)
+		no_hall_town = 35,        // refused: this hall leads to no faction town (a content fault)
+		enlisted_combatant = 36,  // HB-0519: you are now a combatant (PvP opted in)
+		returned_civilian = 37,   // HB-0519: you are a civilian again
+		not_hall_citizen = 38,    // refused: you are not a citizen of this hall's town
+		switch_cooldown = 39,     // refused: switched too recently (city_hall.switch_cooldown_minutes)
+		criminal_cannot_return = 40, // refused: a criminal may not return to civilian
+		not_enough_currency = 41, // HB-0506: shop refused - not enough of action_notice.subject_item_id
+		shop_wrong_faction = 42,  // HB-0527: this shop serves another faction's citizens only
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2289,6 +2315,7 @@ namespace hb::shared::net
 		static constexpr message_id id = message_id::action_notice;
 
 		std::uint16_t code = 0; // notice_code
+		std::uint32_t subject_item_id = 0; // the item a notice names (not_enough_currency); 0 = none
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<action_notice> deserialize(const message& received);

@@ -28,18 +28,18 @@ namespace hb::client
 {
 	// --------------------------------------------------------------- gold_price
 
-	int gold_price::coin_display_id(screen_context& ctx)
+	int gold_price::coin_display_id(screen_context& ctx, std::uint32_t currency_item_id)
 	{
-		// the currency is a plain item, so its icon is authored data in the items cache
-		const hb::shared::net::item_cache_row* gold =
-			ctx.content.item_of(static_cast<std::uint16_t>(hb::shared::game::gold_item_id));
-		return gold != nullptr ? static_cast<int>(gold->display_id) : fallback_coin_display_id;
+		// a currency is a plain item, so its icon is authored data in the items cache
+		const hb::shared::net::item_cache_row* currency =
+			ctx.content.item_of(static_cast<std::uint16_t>(currency_item_id));
+		return currency != nullptr ? static_cast<int>(currency->display_id) : fallback_coin_display_id;
 	}
 
-	std::pair<int, int> gold_price::coin_dims(screen_context& ctx)
+	std::pair<int, int> gold_price::coin_dims(screen_context& ctx, std::uint32_t currency_item_id)
 	{
 		const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-		const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
+		const int frame = item_catalog::frame_for(coin_display_id(ctx, currency_item_id), sex, false);
 		if (frame < 0)
 		{
 			return {0, 0};
@@ -69,20 +69,40 @@ namespace hb::client
 			f.draw_text_shadowed(target, lang::get("shop.free"), x, y, ui_colors::gold_label, ui_colors::text_shadow);
 			return;
 		}
+		draw_currency(target, ctx, x, y, hb::shared::game::gold_item_id, item_text::grouped_number(price),
+		              affordable ? ui_colors::gold_label : ui_colors::requirement_unmet);
+	}
+
+	void gold_price::draw_currency(renderer& target, screen_context& ctx, int x, int y,
+	                               std::uint32_t currency_item_id, std::string_view amount_text, const color& ink)
+	{
+		font& f = ctx.dialog_font_label;
 		int cursor_x = x;
-		if (const auto [cw, ch] = coin_dims(ctx); cw > 0)
+		// icon centre on the line's centre whatever its height, the amount on the shared text line y
+		if (const auto [cw, ch] = coin_dims(ctx, currency_item_id); cw > 0)
 		{
 			const int sex = ctx.wearer_sex >= 0 ? ctx.wearer_sex : 0;
-			const int frame = item_catalog::frame_for(coin_display_id(ctx), sex, false);
+			const int display_id = coin_display_id(ctx, currency_item_id);
+			const int frame = item_catalog::frame_for(display_id, sex, false);
 			const int line = f.get_line_height();
 			const item_art::frame_ref coin =
-				item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, coin_display_id(ctx),
-				                  frame, item_art::color_of_item(ctx.content, hb::shared::game::gold_item_id));
+				item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, display_id, frame,
+				                  item_art::color_of_item(ctx.content, static_cast<int>(currency_item_id)));
 			coin.art->draw_scaled(target, coin.frame, rect{cursor_x, y + (line - ch) / 2, cw, ch});
 			cursor_x += cw + coin_gap;
 		}
-		const color amount = affordable ? ui_colors::gold_label : ui_colors::requirement_unmet;
-		f.draw_text_shadowed(target, item_text::grouped_number(price), cursor_x, y, amount, ui_colors::text_shadow);
+		f.draw_text_shadowed(target, amount_text, cursor_x, y, ink, ui_colors::text_shadow);
+	}
+
+	int gold_price::currency_width(screen_context& ctx, std::uint32_t currency_item_id, std::string_view amount_text)
+	{
+		int w = 0;
+		if (const auto [cw, ch] = coin_dims(ctx, currency_item_id); cw > 0)
+		{
+			static_cast<void>(ch);
+			w += cw + coin_gap;
+		}
+		return w + ctx.dialog_font_label.measure_text(amount_text);
 	}
 
 	int gold_price::width(screen_context& ctx, int price)
@@ -96,13 +116,7 @@ namespace hb::client
 		{
 			return f.measure_text(lang::get("shop.free"));
 		}
-		int w = 0;
-		if (const auto [cw, ch] = coin_dims(ctx); cw > 0)
-		{
-			static_cast<void>(ch);
-			w += cw + coin_gap;
-		}
-		return w + f.measure_text(item_text::grouped_number(price));
+		return currency_width(ctx, hb::shared::game::gold_item_id, item_text::grouped_number(price));
 	}
 
 	// --------------------------------------------------------------- shared helpers
@@ -486,7 +500,7 @@ namespace hb::client
 	{
 		if (page == page_buy)
 		{
-			return row_h + footer_extra; // the stationary buy-back slot band
+			return m_can_sell ? row_h + footer_extra : 0; // the stationary buy-back slot band (none in a buy-only shop)
 		}
 		if (page == page_repair)
 		{
@@ -611,9 +625,27 @@ namespace hb::client
 		return type + " - " + sub;
 	}
 
+	std::string shop_dialog::cost_text(const shop_cost_entry& cost, int quantity)
+	{
+		return item_text::grouped_number(static_cast<std::int64_t>(cost.amount) * std::max(1, quantity));
+	}
+
+	bool shop_dialog::costs_affordable(const std::vector<shop_cost_entry>& costs, int quantity)
+	{
+		for (const shop_cost_entry& cost : costs)
+		{
+			if (cost.held < cost.amount * std::max(1, quantity))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
 	void shop_dialog::render_card(renderer& target, screen_context& ctx, const rect& card, const panel_item& item,
 	                              int unit_price, int quantity, bool with_stepper, bool affordable,
-	                              std::string_view button_label, bool card_hovered, bool button_enabled)
+	                              std::string_view button_label, bool card_hovered, bool button_enabled,
+	                              const std::vector<shop_cost_entry>* costs)
 	{
 		target.fill_rect(card, card_fill);
 		draw_outline(target, card, card_hovered ? card_border_hover : card_border);
@@ -631,10 +663,39 @@ namespace hb::client
 		const int price_w = gold_price::width(ctx, display_price);
 		const int price_x = card.x + card.width - card_pad - price_w;
 		gold_price::draw(target, ctx, price_x, card.y + card_text_top, display_price, affordable);
+		// the item costs (HB-0506) run leftward from the gold price (or the card edge when there is none)
+		int chips_left = price_w > 0 ? price_x - cost_chip_gap : card.x + card.width - card_pad;
+		if (costs != nullptr)
+		{
+			int hover_x = 0;
+			int hover_y = 0;
+			cursor_local_point(ctx, hover_x, hover_y);
+			for (auto it = costs->rbegin(); it != costs->rend(); ++it)
+			{
+				// every currency draws like gold: "<icon> <amount>", red when the bag cannot cover it
+				const std::string amount_text = cost_text(*it, quantity);
+				const std::uint32_t currency_id = static_cast<std::uint32_t>(it->currency.item_id);
+				const int chip_w = gold_price::currency_width(ctx, currency_id, amount_text);
+				chips_left -= chip_w;
+				const int total = it->amount * std::max(1, quantity);
+				gold_price::draw_currency(target, ctx, chips_left, card.y + card_text_top, currency_id, amount_text,
+				                          it->held >= total ? ui_colors::gold_label : ui_colors::requirement_unmet);
+				const rect chip{chips_left, card.y + card_text_top, chip_w, small_font.get_line_height()};
+				if (chip.contains(hover_x, hover_y))
+				{
+					m_hover_cost = it->currency;
+					m_hover_cost.quantity = total; // the tooltip names it and shows the amount
+					m_hover_cost_valid = true;
+				}
+				chips_left -= cost_chip_gap;
+			}
+		}
 
 		// the name (localized like the tooltip, ellipsised so it never runs under the price) + the
 		// "type - sub-type" line a few px below it
-		const int name_right = price_w > 0 ? price_x - name_price_gap : card.x + card.width - card_pad;
+		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
+		                           ? chips_left + cost_chip_gap - name_price_gap
+		                           : card.x + card.width - card_pad;
 		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name, item.item_id),
 		                                           std::max(0, name_right - text_x));
 		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
@@ -689,7 +750,7 @@ namespace hb::client
 			                false);
 			return;
 		}
-		if (page != page_buy)
+		if (page != page_buy || !m_can_sell)
 		{
 			return;
 		}
@@ -743,7 +804,7 @@ namespace hb::client
 			}
 			return false;
 		}
-		if (page != page_buy)
+		if (page != page_buy || !m_can_sell)
 		{
 			return false;
 		}
@@ -823,6 +884,7 @@ namespace hb::client
 				                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
 				return;
 			}
+			m_hover_cost_valid = false;
 			for (int i = 0; i < m_stock_rows.item_count() && i < static_cast<int>(m_filtered_stock.size()); ++i)
 			{
 				const std::size_t ware = m_filtered_stock[static_cast<std::size_t>(i)];
@@ -831,7 +893,7 @@ namespace hb::client
 				const int total = e.buy_price < 0 ? -1 : e.buy_price * std::max(1, qty);
 				const bool affordable = total < 0 || m_gold >= total;
 				render_card(target, ctx, m_stock_rows.item_rect(i), e.item, e.buy_price, qty, ware_has_stepper(e),
-				            affordable, lang::get("shop.buy"), i == m_hover_index, e.purchase_max > 0);
+				            affordable, lang::get("shop.buy"), i == m_hover_index, e.purchase_max > 0, &e.costs);
 			}
 			return;
 		}
@@ -955,6 +1017,11 @@ namespace hb::client
 			inventory_panel::render_item_tooltip(target, ctx, m_sold.front().item);
 			return;
 		}
+		if (active_page() == page_buy && m_hover_cost_valid)
+		{
+			inventory_panel::render_item_tooltip(target, ctx, m_hover_cost); // a hovered currency names itself
+			return;
+		}
 		if (m_hover_index < 0)
 		{
 			return;
@@ -976,6 +1043,7 @@ namespace hb::client
 		{
 			return true; // any item can be dropped to repair (a bag item, or one grabbed off the paper doll)
 		}
+		// an unsellable item is still accepted here: accept_drop refuses it with the status notice (HB-0521/0525)
 		return active_page() == page_sell && payload.source_kind == drag_source_kind::bag_slot;
 	}
 
@@ -1001,9 +1069,15 @@ namespace hb::client
 		item.guid = payload.guid;
 		item.display_id = payload.display_id;
 		int sale_value = default_sell_price;
-		if (m_resolve_sell_item)
+		if (m_resolve_sell_item && m_resolve_sell_item(payload.guid, item, sale_value) &&
+		    (!item.sellable || sale_value <= 0))
 		{
-			m_resolve_sell_item(payload.guid, item, sale_value);
+			// worthless to the merchant (a hero item): no confirm reading "free", no sell packet - skip-confirm too
+			if (m_on_sell_refused)
+			{
+				m_on_sell_refused();
+			}
+			return true;
 		}
 		if (m_skip_sell_confirm)
 		{

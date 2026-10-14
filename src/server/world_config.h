@@ -78,6 +78,15 @@ namespace hb::server
 	};
 
 	// worldserver.json "summons" (HB-0412): the lifetime of every conjured creature.
+	// The city hall officer's rules (HB-0519).
+	struct city_hall_tuning
+	{
+		// Minutes between two civilian <-> combatant switches (user, 2026-10-13).
+		int switch_cooldown_minutes = 60;
+
+		[[nodiscard]] bool operator==(const city_hall_tuning&) const = default;
+	};
+
 	struct summon_tuning
 	{
 		// Minutes a summon lasts from the moment it is conjured (user, 2026-10-08: "a time limit of 10m per summon").
@@ -120,7 +129,11 @@ namespace hb::server
 		chat_tuning chat;
 		script_tuning scripts;
 		summon_tuning summons;
+		city_hall_tuning city_hall;
 		hb::shared::game::shop_rates shop; // rounded to per-mille as built, the numbers world_rules sends
+		// HB-0516: shop.city_tax_percent, server-only - never in world_rules, a packet or a notice
+		static constexpr int default_city_tax_percent = 3;
+		int city_tax_percent = default_city_tax_percent;
 		std::size_t max_players = 500;
 	};
 

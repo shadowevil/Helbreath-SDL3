@@ -105,6 +105,7 @@ namespace hb::client
 		}
 		const content_cache& content = m_context.content;
 		m_last_content_generation = content_revision(); // strings below are resolved against this revision
+		m_last_combatant = m_is_combatant && m_is_combatant();
 		const content_localization& strings = content.localization();
 
 		// name + role resolve through loc_creature ('creature.<internal>.name/.role'); the raw internal
@@ -172,7 +173,7 @@ namespace hb::client
 		return rich_text::faces{m_context.font_regular, nullptr, nullptr, &m_context.font_emoji};
 	}
 
-	std::string_view npc_dialogue_bar::offering_label_id(hb::shared::game::offering_kind kind)
+	std::string_view npc_dialogue_bar::offering_label_id(hb::shared::game::offering_kind kind, bool combatant)
 	{
 		// hidden kinds (quest) wait for their slices rather than show dead buttons; repair is a shop flag now
 		switch (kind)
@@ -183,6 +184,10 @@ namespace hb::client
 			return "npc.action.shop";
 		case hb::shared::game::offering_kind::spell_shop:
 			return "npc.action.spell_shop";
+		case hb::shared::game::offering_kind::citizenship:
+			return "npc.offering.citizenship";
+		case hb::shared::game::offering_kind::engagement:
+			return combatant ? "npc.offering.engagement_return" : "npc.offering.engagement_enlist";
 		default:
 			return {};
 		}
@@ -205,9 +210,9 @@ namespace hb::client
 		{
 			for (const hb::shared::net::npc_offering_row& offering : content.offerings_of(m_creature_id))
 			{
-				const std::string_view label_id =
-					offering_label_id(static_cast<hb::shared::game::offering_kind>(offering.kind));
-				if (label_id.empty())
+				const auto kind = static_cast<hb::shared::game::offering_kind>(offering.kind);
+				const std::string_view label_id = offering_label_id(kind, m_last_combatant);
+				if (label_id.empty() || (m_offering_shown && !m_offering_shown(kind)))
 				{
 					continue;
 				}
@@ -348,17 +353,28 @@ namespace hb::client
 			const auto chosen = buttons.get_frame(button.base_frame);
 			button.area.width = chosen.logical_width();
 			button.area.height = chosen.logical_height();
-			row_w += button.area.width;
 			btn_h_max = std::max(btn_h_max, button.area.height);
 		}
-		if (!layout.buttons.empty())
+		// the buttons start at the text column and wrap to further rows when they overrun it: none is dropped
+		// and none runs under the portrait (HB-0522)
+		std::vector<int> row_of(layout.buttons.size(), 0);
+		int row_count = layout.buttons.empty() ? 0 : 1;
+		for (std::size_t i = 0; i < layout.buttons.size(); ++i)
 		{
-			row_w += bar_btn_gap * (static_cast<int>(layout.buttons.size()) - 1);
+			const int w = layout.buttons[i].area.width;
+			if (i > 0 && row_w > 0 && row_w + bar_btn_gap + w > layout.msg_w)
+			{
+				++row_count;
+				row_w = 0;
+			}
+			row_w += (row_w > 0 ? bar_btn_gap : 0) + w;
+			row_of[i] = row_count - 1;
 		}
+		const int rows_h = row_count > 0 ? row_count * btn_h_max + (row_count - 1) * bar_btn_gap : 0;
 
 		// the interior grows to hold whichever is taller: the medallion or name + dialogue + buttons
 		const int text_block_h = name_h + bar_name_gap + static_cast<int>(layout.body.rows.size()) * line_h
-		                         + bar_text_button_gap + btn_h_max;
+		                         + bar_text_button_gap + rows_h;
 		const int medallion_row_h = med_h + 2 * portrait_frame_px;
 		const int content_h = std::max(medallion_row_h, text_block_h);
 		const int panel_h = border_t + content_pad + content_h + content_pad + border_b;
@@ -372,13 +388,21 @@ namespace hb::client
 		layout.name_y = interior_y;
 		layout.msg_y = layout.name_y + name_h + bar_name_gap;
 
-		// one row, right-aligned along the interior bottom (bottoms aligned: the kit frames differ by a pixel)
-		int bx = interior_right - row_w;
-		const int row_bottom = interior_y + content_h;
-		for (bar_button& button : layout.buttons)
+		// rows from the text column, the last row on the interior bottom (bottoms aligned: the kit frames differ
+		// by a pixel)
+		const int rows_top = interior_y + content_h - rows_h;
+		int bx = layout.text_x;
+		int current_row = 0;
+		for (std::size_t i = 0; i < layout.buttons.size(); ++i)
 		{
+			bar_button& button = layout.buttons[i];
+			if (row_of[i] != current_row)
+			{
+				current_row = row_of[i];
+				bx = layout.text_x;
+			}
 			button.area.x = bx;
-			button.area.y = row_bottom - button.area.height;
+			button.area.y = rows_top + current_row * (btn_h_max + bar_btn_gap) + btn_h_max - button.area.height;
 			bx += button.area.width + bar_btn_gap;
 		}
 		m_layout = std::move(layout);
@@ -478,7 +502,8 @@ namespace hb::client
 		m_typewriter.update(step_seconds);
 		m_caret_seconds += step_seconds;
 		// re-resolve only when a live cache push bumped the generation, not every frame
-		if (content_revision() != m_last_content_generation)
+		const bool combatant = m_is_combatant && m_is_combatant();
+		if (content_revision() != m_last_content_generation || combatant != m_last_combatant)
 		{
 			refresh_content();
 		}

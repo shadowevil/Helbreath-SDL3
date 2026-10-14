@@ -97,7 +97,7 @@
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="connection_lost_dialog.cpp" />
     <ClCompile Include="mailbox_dialog.cpp" />
-    <ClCompile Include="drop_confirm_dialog.cpp" />
+    <ClCompile Include="yes_no_dialog.cpp" />
     <ClCompile Include="quantity_dialog.cpp" />
     <ClCompile Include="npc_dialogue_bar.cpp" />
     <ClCompile Include="clipboard.cpp" />
@@ -258,7 +258,7 @@
     <ClInclude Include="dialog.h" />
     <ClInclude Include="connection_lost_dialog.h" />
     <ClInclude Include="mailbox_dialog.h" />
-    <ClInclude Include="drop_confirm_dialog.h" />
+    <ClInclude Include="yes_no_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="dialog_id.h" />
     <ClInclude Include="drag_broker.h" />

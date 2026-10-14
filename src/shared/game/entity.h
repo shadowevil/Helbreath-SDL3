@@ -23,6 +23,10 @@ namespace hb::shared::game
 		elvine = 4,   // players + Elvine NPCs/guards
 	};
 
+	// A traveler levels no further than this until it becomes a citizen (HB-0515); its experience banks to one
+	// point short of the next level, which citizenship then grants.
+	inline constexpr int traveler_level_cap = 19;
+
 	// A town faction's internal name; its home town map carries the same name.
 	inline constexpr std::string_view aresden_faction_name = "aresden";
 	inline constexpr std::string_view elvine_faction_name = "elvine";

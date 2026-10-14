@@ -161,6 +161,14 @@ namespace hb::shared::schema::models
 			return *this;
 		}
 
+		// The column's old name: ensure_schema renames it in place (RENAME COLUMN, rows kept, not destructive) and the
+		// declaration is a no-op once it has run (Schemata rc.20, SCH-0041).
+		table_builder& renamed_from(std::string old_name)
+		{
+			last().renamed_from = std::move(old_name);
+			return *this;
+		}
+
 		// -- table level.
 
 		// A CHECK over the row rather than one column. `name` is written into a database this model builds and takes no

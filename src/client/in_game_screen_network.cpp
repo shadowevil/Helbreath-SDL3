@@ -591,6 +591,7 @@ namespace hb::client
 							if (is_self)
 							{
 								m_context.wearer_faction = static_cast<int>(status->faction);
+								report_citizenship(); // a granted notice waiting on the new town (HB-0515)
 							}
 							// Engagement and criminal are player-only state.
 							if (is_self || (remote != nullptr && !remote->is_creature))
@@ -1024,7 +1025,7 @@ namespace hb::client
 					{
 						const auto code = static_cast<hb::shared::net::notice_code>(notice->code);
 						apply_cast_notice(code);
-						show_notice(code);
+						show_notice(code, notice->subject_item_id);
 #ifdef DEF_CLAUDE_TESTING
 						// an object request answered with a refusal (range, level, faction, item, cooldown)
 						if (m_object_request_in_flight != 0)

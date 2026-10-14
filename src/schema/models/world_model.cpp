@@ -245,7 +245,7 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::cure_poison)));
+				                                    static_cast<int>(game::item_effect::cast_on_self)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
@@ -257,6 +257,9 @@ namespace hb::shared::schema::models
 				// The range before cure_poison (HB-0466).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::restore_stamina)));
+				// The range before cast_on_self (HB-0524).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::cure_poison)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
@@ -368,8 +371,12 @@ namespace hb::shared::schema::models
 				t.integer("unique_equipped_limit").defaults("0").check("unique_equipped_limit >= 0");
 				t.integer("is_unique").defaults("0").flag();
 				t.integer("bind_type").defaults("0").check("bind_type BETWEEN 0 AND 3");
-				t.integer("sell_price").defaults("100");
-				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price.
+				// Price (HB-0521). value: what a shop pays for it, scaled by shops.buy_rate; was sell_price.
+				t.integer("value").defaults("100").renamed_from("sell_price");
+				// 0 = no shop buys it (currency, hero gear, worthless items).
+				t.integer("is_sellable").defaults("1").flag();
+				// -1 = NOT FOR SALE: a real state a shop reads, not an unset price. Superseded by shop_item_costs gold rows
+				// (0069) and dropped in a later release (expand/contract).
 				t.integer("buy_price").defaults("-1");
 				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_items_mastery_id", {"mastery_id"});
@@ -485,8 +492,12 @@ namespace hb::shared::schema::models
 				table_builder t("npc_offerings");
 				t.integer("id").key().rowid();
 				t.integer("creature_id");
-				// offering_kind (shared/game/dialogue.h): 1 talk, 2 shop, 3 quest, 4 repair, 5 spell_shop.
-				t.integer("kind").check("kind BETWEEN 1 AND 5");
+				// offering_kind (shared/game/dialogue.h): 1 talk, 2 shop, 3 quest, 4 repair, 5 spell_shop, 6 citizenship,
+				// 7 engagement (the civilian / combatant switch).
+				t.integer("kind").check("kind BETWEEN 1 AND 7");
+				// Each widening retires the old range so a live schema drops it: 1..5 (HB-0515), 1..6 (HB-0519).
+				t.retire_check("kind BETWEEN 1 AND 5");
+				t.retire_check("kind BETWEEN 1 AND 6");
 				// One typed reference per kind, set on its own kind's rows and NULL on every other (the six CHECKs
 				// below).
 				t.integer("talk_node_id").null();
@@ -505,7 +516,8 @@ namespace hb::shared::schema::models
 				t.table_check("ck_npc_offerings_shop_only_on_shop", "shop_id IS NULL OR kind = 2");
 				t.table_check("ck_npc_offerings_spell_shop_only_on_spell_shop",
 				              "spell_shop_id IS NULL OR kind = 5");
-				// ...and the key that matches the kind is set: quest (3) and repair (4) carry none.
+				// ...and the key that matches the kind is set: quest (3), repair (4), citizenship (6) and
+				// engagement (7) carry none.
 				t.table_check("ck_npc_offerings_talk_node_on_talk", "kind <> 1 OR talk_node_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_shop_on_shop", "kind <> 2 OR shop_id IS NOT NULL");
 				t.table_check("ck_npc_offerings_spell_shop_on_spell_shop", "kind <> 5 OR spell_shop_id IS NOT NULL");
@@ -597,11 +609,29 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.integer("shop_id");
 				t.integer("item_id");
+				// Price (HB-0506): this listing's gold; NULL = the item's items.buy_price. Superseded by the shop_item_costs
+				// gold row (currency 1, HB-0521) and dropped in a later release.
+				t.integer("gold_price").null().check("gold_price >= 0");
 				t.integer("sort_order").defaults("0");
 				t.references("item_id", "items", "id", schemata::ReferentialAction::no_action);
 				t.references("shop_id", "shops", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_shop_items_shop_id", {"shop_id"});
 				t.index("idx_shop_items_item_id", {"item_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0506: what a listing costs - `amount` of each currency item, every row paid together. Gold is currency
+				// 1 like any other (HB-0521); the old CHECK keeping it out is retired.
+				table_builder t("shop_item_costs");
+				t.integer("shop_item_id").key();
+				t.integer("currency_item_id").key();
+				t.retire_check("currency_item_id <> 1");
+				t.integer("amount").check("amount > 0");
+				t.references("shop_item_id", "shop_items", "id", schemata::ReferentialAction::cascade);
+				t.references("currency_item_id", "items", "id", schemata::ReferentialAction::no_action);
+				// currency_item_id is second in the key, so its foreign key needs an index of its own.
+				t.index("idx_shop_item_costs_currency_item_id", {"currency_item_id"});
 				model.add_table(t.take());
 			}
 
@@ -612,6 +642,13 @@ namespace hb::shared::schema::models
 				t.integer("can_buy").defaults("1").flag();
 				t.integer("can_sell").defaults("1").flag();
 				t.integer("can_repair").defaults("0").flag();
+				// The only game::faction that may trade here (aresden, elvine); 0 = anyone, as items.faction_restriction (HB-0527).
+				t.integer("faction_restriction")
+					.defaults("0")
+					.check(std::format("faction_restriction IN (0, {}, {})", static_cast<int>(game::faction::aresden),
+				                       static_cast<int>(game::faction::elvine)));
+				// What the shop pays for an item, per mille of items.value; 1000 = full value (HB-0521).
+				t.integer("buy_rate").defaults("1000").check("buy_rate >= 0");
 				model.add_table(t.take());
 			}
 

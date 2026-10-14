@@ -377,9 +377,9 @@ namespace hb::server
 			}));
 
 		// run the effect, arm the cooldown, then consume one usage of the unit and re-send the inventory
-		if (apply_effect)
+		if (apply_effect && !apply_item_effect(session, *effect, now))
 		{
-			apply_item_effect(session, *effect, now);
+			return; // refused with its own notice (HB-0524): no cooldown, nothing spent
 		}
 		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
 		if (use_up)
@@ -389,11 +389,13 @@ namespace hb::server
 		send_inventory_snapshot(session);
 	}
 
-	void world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now)
+	bool world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now)
 	{
 		namespace game = hb::shared::game;
 		switch (static_cast<game::item_effect>(effect.kind))
 		{
+		case game::item_effect::cast_on_self:
+			return cast_from_item(session, effect.value_min, now);
 		case game::item_effect::heal:
 			apply_heal_item_effect(session, effect, now);
 			break;
@@ -417,6 +419,7 @@ namespace hb::server
 		default:
 			break;
 		}
+		return true;
 	}
 
 	hb::shared::game::equip_position world_runtime::resolve_equip_target(const client_session& session,

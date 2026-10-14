@@ -1,23 +1,44 @@
-## Bound item fixes and Forge sync
-
-### Client
-- Fixed: dropping a bound item is refused locally before the confirm, quantity prompt, sound or request, with the item_bound status line; GM mode included (HB-0511).
-- Fixed: the drop sound plays only once the server's inventory snapshot confirms the drop, and the bag no longer hides an item optimistically, so a refused drop neither thuds nor makes the item vanish (HB-0511).
-- Fixed: the condensed currency tooltip shows the binding line (Enemy Kill Token reads Soulbound); the bind and unique lines come from one shared helper for every layout (HB-0511).
-- Added: sub-type 30 shows as "Angelic Pendant" and 31 as "Boots" on the tooltip sub line; lang `item.subtype.feet` retired (HB-0512, HB-0514).
-
-### Server
-- Fixed: GM mode no longer drops a bound item; only the future GM unbind command (HB-0505) frees it (HB-0511).
-- Fixed: a refused drop (bound item or full tile) re-sends the inventory so the client restores the item (HB-0511).
-- Added: item sub-types 30 `angelic_pendant` and 31 `boots`; 4 is retired as `retired_feet` and never reused (HB-0512, HB-0514).
+## Citizenship, city tax, City Hall knights and vendor pricing
 
 ### SQL
-- Changed: world 0058 puts the six angel pendants (62-67) on sub-type 30 (HB-0512).
-- Changed: world 0059 sets Walleye and Red Carp to material 8 (fish) and Shoes to sub-type 22, Forge proposals that never landed (HB-0512, HB-0513).
-- Changed: world 0060 moves Boots (37) to sub-type 31 (HB-0514).
+- Added: world 0061 adds William, the City Hall Officer, with his conversation and citizenship offering; the old `npc_offerings` kind CHECK is retired via `retire_check` (HB-0515).
+- Added: world 0062 adds William's Civilian/Combatant engagement offering, and `characters.engagement_changed_at` (nullable, NULL = never switched) (HB-0519).
+- Added: gamedata 0001 seeds `town_treasuries` (faction, gold); `town_treasuries.tax_remainder` (hundredths of a gold, CHECK 0-99) carries the city tax's dropped fraction (HB-0516).
+- Added: `shop_item_costs` and `shop_items.gold_price` give vendor listings multi-currency prices (HB-0506).
+- Added: world 0063-0066 add The Aresden Knight and The Elvine Knight (creatures 102/103) at (33,44) in cityhall_1/cityhall_2, their conversations, buy-only shops 4/5 and hero gear pricing (HB-0520).
+- Added: world 0067 adds the Recall Scroll (item 70: scroll 32, paper 9, `cast_on_self` effect 48 casting Recall, spell 56) (HB-0524).
+- Changed: Schemata vendored at v0.1.0-rc.20 (SCH-0041 `renamed_from` column rename, SCH-0042 expand/contract docs), with `table_builder::renamed_from` in `models.h` (HB-0521).
+- Changed: `items.sell_price` renamed in place to `items.value`; added `items.is_sellable` (default 1) and `shops.buy_rate` (per mille, default 1000); gold is an ordinary `shop_item_costs` row (currency 1) (HB-0521).
+- Added: world 0068 is a new baseline in the renamed shape; world 0069 marks currency, hero and worthless items unsellable, values hero gear at 12500 and backfills a gold cost row for every listing; `items.buy_price` and `shop_items.gold_price` stay until HB-0526 (HB-0521).
+- Added: `shops.faction_restriction` (0 anyone, 3 Aresden, 4 Elvine), and world 0070 restricts shop 4 to Aresden and shop 5 to Elvine (HB-0527).
+
+### Server (login/world)
+- Fixed: tokens were counted as gold when pricing vendor listings (HB-0506).
+- Fixed: `item_effect_key` maps `cast_on_self`, so its tooltip line and effect description bind (HB-0524).
+- Added: citizenship at William for a level-19 Traveler, raising them to level 20 and setting engagement to civilian (HB-0515).
+- Added: Civilian/Combatant switching at the player's own town hall, with cooldown `city_hall.switch_cooldown_minutes` (default 60); a criminal cannot return to Civilian (HB-0519).
+- Added: city tax `shop.city_tax_percent` (3%), charged on the whole trade total and rounded down, credited to the shop map's town treasury with the fraction carried in `tax_remainder`; the rate never travels to the client (HB-0516).
+- Changed: a shop values each unit at floor(value x `buy_rate` / 1000), taxes the stack total once, and refuses unsellable or worthless items; repair and the cache `sell_price` use the after-tax value (HB-0521).
+- Changed: a listing's price is only its `shop_item_costs` rows, gold being currency 1; a listing with no cost row is dropped (HB-0521).
+- Changed: the item cache row drops `buy_price` and gains `u8 is_sellable` (HB-0521).
+- Added: a faction shop opens only for its own citizens, otherwise notice 42 `shop_wrong_faction`; GM mode opens any faction shop and lists, buys and buys back faction-restricted wares (HB-0527).
+- Added: self-tests for the sale rules, the tax carry and faction shops.
+
+### Client
+- Fixed: the Character window doll draws the cape behind armour (layer constants in `character_sheet_dialog.h`), and the lamp shadow cutout excludes worn gear, so shadows no longer show through capes (HB-0520).
+- Fixed: NPC dialogue bar buttons wrap instead of overflowing (HB-0520).
+- Fixed: the item tooltip no longer draws an empty divider band, and `cast_on_self` shows "Casts {spell} on you." (HB-0524).
+- Fixed: dropping an unsellable or worthless item on a shop is refused without a sell confirm and posts `world.notice.not_sellable` (HB-0525).
+- Fixed: the `not_enough_currency` notice names the currency (HB-0521).
+- Added: a Yes/No confirm (`yes_no_dialog`, replacing `drop_confirm_dialog`) for the engagement switch (HB-0519).
+- Added: the knights' portraits and conversations, and shop listings priced in several currencies (HB-0506, HB-0520).
+- Added: notice 42 shows "This merchant serves only the citizens of their own town." (HB-0527).
+- Changed: shop costs draw every currency as `<icon> <amount>` on one line via `gold_price::draw_currency`, with a hover tooltip naming non-gold currencies (HB-0528).
+- Changed: the tooltip hides the price of unsellable items; repair still quotes from `sell_price` (HB-0521).
+- Removed: the unused `shop.cost_line` lang key (HB-0528).
 
 ### Project
-- Branch `dev-19-bound-drop-fixes`: no version change (client 0.5.3-alpha, server 0.4.1-alpha, sql 0.3.0-alpha).
-- Added: `src/tools/item_editor/forge_drift.py` lists every difference between the Item Forge drafts and the live hb_world items; exit 1 on drift (HB-0513).
+- Added: `src/tools/npc_builder/` bakes NPCs from player bodies and gear, with a local web editor and an equipped doll view (HB-0517).
+- Changed: `forge_drift.py` compares `value` and `is_sellable`; `extract_world_seed.py` adapts `sell_price` to `value` (HB-0521).
 
-Summary: Bound items cannot be dropped by anyone; new sub-types for pendants and boots; Forge drift check. (2026-10-13)
+Summary: City Hall citizenship and engagement switching, a carried city tax and town treasuries, the faction knights' hero shops, the value/is_sellable pricing reshape on Schemata rc.20, and the Recall Scroll. (2026-10-13)

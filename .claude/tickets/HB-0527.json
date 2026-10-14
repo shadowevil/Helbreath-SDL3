@@ -1,0 +1,20 @@
+{
+  "id": "HB-0527",
+  "summary": "Faction shops: GM bypass for faction-restricted listings; only the shop's own faction may open a knight shop",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T02:30:38Z",
+  "updated": "2026-10-14T02:54:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0520"
+    ]
+  },
+  "body": ""
+}

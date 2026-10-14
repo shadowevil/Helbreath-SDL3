@@ -152,7 +152,7 @@ namespace hb::server
 		armor.item_type = static_cast<int>(game::item_type::armor);
 		armor.is_equippable = true;
 		armor.max_durability = armor_durability;
-		armor.sell_price = armor_sell_price;
+		armor.value = armor_sell_price;
 		rig.items.self_test_define(armor);
 		item_definition potion;
 		potion.id = potion_id;
@@ -176,7 +176,7 @@ namespace hb::server
 			for (const shop_item& listing : rig.shops.items_of(candidate->id))
 			{
 				const item_definition* ware = rig.items.definition_of(listing.item_id);
-				if (ware != nullptr && ware->buy_price >= 0 && ware->id != game::gold_item_id)
+				if (ware != nullptr && ware->id != game::gold_item_id)
 				{
 					shop = candidate;
 					ware_id = listing.item_id;

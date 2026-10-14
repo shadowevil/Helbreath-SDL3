@@ -19,6 +19,10 @@ namespace hb::shared::game
 		// the Wizard Tower magic shop (.claude/design/plans/completed/magic-shop.md sect. 6): spell_shop_id names hb_world
 		// spell_shops.id, and the client opens it with spell_shop_open_request, never through the item shop's path
 		spell_shop = 5,
+		// HB-0515: a traveler at traveler_level_cap becomes a citizen of the hall's town (no typed key)
+		citizenship = 6,
+		// HB-0519: a citizen switches civilian <-> combatant at the officer of their own town (no typed key)
+		engagement = 7,
 	};
 
 	// What picking a talk-tree choice does: branch to next_node_id, or end the conversation.

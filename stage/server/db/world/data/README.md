@@ -57,6 +57,16 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0058_angelic_pendant_sub_type.sql` | The six angel pendants (items 62..67) on `item_sub_type` 30 angelic_pendant (HB-0512, 2026-10-13). |
 | `0059_fish_material_and_shoes_sub_type.sql` | Item Forge proposals: Walleye (11) and Red Carp (12) `material_type` 8 fish; Shoes (36) `item_sub_type` 22 shoes (HB-0512, 2026-10-13). |
 | `0060_boots_sub_type.sql` | Boots (37) on `item_sub_type` 31 boots (HB-0514, 2026-10-13). |
+| `0061_william_city_hall_officer.sql` | William (60) becomes the City Hall Officer: citizenship offering 3961 (kind 6), talk topics renamed to citizenship/town plus a new taxes topic (node 3954, choices 3973/3976), new texts, the six harvest/gate texts removed (HB-0515, 2026-10-13). |
+| `0062_william_engagement_offering.sql` | William (60) gains the engagement offering 3962 (kind 7, civilian / combatant switch), after citizenship (HB-0519, 2026-10-13). |
+| `0063_city_hall_knights.sql` | The city hall knights: creatures 102 aresden_knight (display 82, faction 3) and 103 elvine_knight (display 83, faction 4) on William's values, spawns 285/286 at (33, 44) facing 3 on cityhall_1/cityhall_2, one greeting and one talk node each, enUS names, roles and lines (HB-0520, 2026-10-13). |
+| `0064_city_hall_knight_conversations.sql` | The city hall knights' conversations: four topics each (who, god, seal, advice) on William's pattern, nodes 3957-3964, choices 3977-3992, enUS lines (HB-0520, 2026-10-13). |
+| `0065_city_hall_knight_shops.sql` | The knights' buy-only shops 4 and 5: hero gear 21-33 odd / 22-34 even at gold 0 plus 25 enemy_kill_token each (`shop_item_costs`), listings 302-315, shop offerings 4106/4107 (HB-0520, HB-0506, 2026-10-13). |
+| `0066_hero_gear_pricing.sql` | Hero gear 21-34 `sell_price` 1000 -> 0 (`buy_price` stays -1), and the knights' listings at `gold_price` 25000 alongside the 25-token cost (HB-0520, HB-0506, 2026-10-13). |
+| `0067_recall_scroll.sql` | The Recall Scroll, item 70 (sub-type 32 scroll, material 9 paper), and its effect 48 `cast_recall` (kind 10 cast_on_self, value_min 56 Recall) with enUS name and description (HB-0524, 2026-10-13). |
+| `0068_items_value_baseline.sql` | A BASELINE: the content through 0067 with `items.sell_price` renamed `value` (Schemata rc.20 `renamed_from`), since 0051 inserts `sell_price` by name (HB-0521, 2026-10-13). |
+| `0069_item_value_sellable_and_gold_costs.sql` | Pricing reshape, expand step: `is_sellable` 0 on currency, hero gear 21-34 and worthless items; hero `value` 12500; a gold row (currency 1) in `shop_item_costs` for every listing from `gold_price` or `buy_price` (HB-0521, 2026-10-13). |
+| `0070_knight_shop_factions.sql` | The knights' shops serve their own town only: `shops.faction_restriction` 3 on shop 4, 4 on shop 5 (HB-0527, 2026-10-13). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0521",
+  "summary": "Item pricing reshape: value + is_sellable, prices per vendor",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T00:25:37Z",
+  "updated": "2026-10-14T02:54:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0506"
+    ]
+  },
+  "body": "User 2026-10-13: reshape item pricing.\n- items.sell_price -> items.value (base worth; existing sell_price carried over). Drives repair always, and selling when sellable.\n- items.is_sellable flag (default 1). 0 = never sellable, still repairable. Currency items and hero items 21-34 are 0.\n- items.buy_price dropped. Every buy price lives per vendor listing in shop_item_costs, gold included as currency 1. shop_items.gold_price dropped.\n- shops.buy_rate (per mille, default 1000 = today's behaviour): a vendor pays value x buy_rate, then city tax.\n- Repair = missing/max x value x repair_rate (unchanged formula, new column).\n- Hero items: value 12500 (PM default, half the gold price; user may change).\n"
+}

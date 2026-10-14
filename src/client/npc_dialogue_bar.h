@@ -39,6 +39,10 @@ namespace hb::client
 
 		// bar -> wire: the owner points these at its send_npc_* helpers once, right after construction
 		std::function<void(std::uint32_t npc_guid, std::uint32_t offering_id)> m_on_offering;
+		// whether an offering of this kind shows for our player (citizenship asks for a capped Traveler); unset = all
+		std::function<bool(hb::shared::game::offering_kind kind)> m_offering_shown;
+		// HB-0519: whether our player is a combatant; the engagement button's label follows it (unset = civilian)
+		std::function<bool()> m_is_combatant;
 		std::function<void(std::uint32_t npc_guid, std::uint32_t choice_id)> m_on_choice;
 		std::function<void(std::uint32_t npc_guid)> m_on_leave;
 
@@ -110,7 +114,7 @@ namespace hb::client
 #endif
 		void return_to_menu(); // the talk root's Back: the offering menu again, same rolled greeting
 		// the lang id of a functional offering's label; empty for a kind that stays hidden (quest)
-		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind);
+		[[nodiscard]] static std::string_view offering_label_id(hb::shared::game::offering_kind kind, bool combatant);
 		// the dialogue body's faces: regular, synthetic bold / italic, the emoji atlas
 		[[nodiscard]] rich_text::faces body_faces() const;
 		bool handle_release(const event& incoming);
@@ -140,7 +144,7 @@ namespace hb::client
 			std::string_view internal_name;
 			int slot = 0;
 		};
-		static constexpr std::array<portrait_entry, 7> portrait_slots = {{
+		static constexpr std::array<portrait_entry, 9> portrait_slots = {{
 			{"gail", 0},
 			{"gandalf", 1},
 			{"howard", 2},
@@ -148,6 +152,8 @@ namespace hb::client
 			{"shopkeeper_weapon", 4}, // Marta
 			{"tom", 5},
 			{"william", 6},
+			{"aresden_knight", 7}, // HB-0520 city hall knights
+			{"elvine_knight", 8},
 		}};
 
 		static constexpr int sprites_per_portrait = 2; // body, face
@@ -217,6 +223,7 @@ namespace hb::client
 
 		// the content_revision the strings were resolved against; update() re-resolves when it advances
 		std::uint64_t m_last_content_generation = 0;
+		bool m_last_combatant = false; // the engagement the button labels were resolved against
 	};
 
 } // namespace hb::client

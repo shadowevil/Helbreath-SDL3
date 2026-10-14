@@ -50,6 +50,8 @@ namespace hb::client
 		int max_durability = 0;
 		// what a shop pays for ONE unit (0 = not sellable): the same number the server charges with
 		int sell_price = 0;
+		// HB-0521: false = no shop buys it (the tooltip hides the price; sell_price still quotes repairs)
+		bool sellable = true;
 		// the mastery wielding it trains (masteries.id; HB-0493), shown as the tooltip's Mastery row; -1 = none
 		int mastery_id = -1;
 		// HB-0502: how many may be worn (0 = no limit), at most one held, and game::item_bind

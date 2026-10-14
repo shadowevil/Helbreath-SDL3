@@ -56,10 +56,10 @@ namespace hb::server
 		// max_usage is activations survived before destruction.
 		std::array<int, hb::shared::game::item_effect_slot_count> effect_ids{};
 		int max_usage = 0;
-		// Shop economics (plans/completed/shop-dialog.md): sell_price 0 = not sellable, buy_price -1 = not
-		// buyable, max_durability 0 = indestructible.
-		int sell_price = 100;
-		int buy_price = -1;
+		// Shop economics (HB-0521): value prices a sale (times the shop's buy_rate) and a repair; is_sellable = no
+		// shop buys it; max_durability 0 = indestructible. A buy price is per listing (shop_item_costs).
+		int value = 100;
+		bool is_sellable = true;
 		int max_durability = 0;
 		std::unordered_map<std::string, std::string> names;        // locale -> display name
 		std::unordered_map<std::string, std::string> descriptions; // locale -> description

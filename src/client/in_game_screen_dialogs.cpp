@@ -91,8 +91,23 @@ namespace hb::client
 		m_dialogs.register_dialog(dialog_id::connection_lost, [this]()
 		                          { return std::make_unique<connection_lost_dialog>([this]() { leave_to_menu(); }); });
 		m_dialogs.register_dialog(dialog_id::drop_confirm, [this]()
-		                          { return std::make_unique<drop_confirm_dialog>(
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::drop_confirm, "world.drop_confirm_title",
+		                                             "world.drop_confirm_yes", "world.drop_confirm_no",
+		                                             "world.drop_confirm_dont_ask"},
 		                                [this](bool confirmed, bool dont_ask) { on_drop_confirm(confirmed, dont_ask); }); });
+		// HB-0515: the city hall's "become a citizen?" Yes/No; Yes sends the offering
+		m_dialogs.register_dialog(dialog_id::citizenship_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::citizenship_confirm, "npc.citizenship_confirm_title",
+		                                             "npc.citizenship_confirm_yes", "npc.citizenship_confirm_no", {}},
+		                                [this](bool confirmed, bool) { on_citizenship_confirm(confirmed); }); });
+		// HB-0519: the city hall's civilian / combatant switch Yes/No; Yes sends the offering
+		m_dialogs.register_dialog(dialog_id::engagement_confirm, [this]()
+		                          { return std::make_unique<yes_no_dialog>(
+		                                yes_no_spec{dialog_id::engagement_confirm, "npc.engagement_confirm_title",
+		                                             "npc.engagement_confirm_yes", "npc.engagement_confirm_no", {}},
+		                                [this](bool confirmed, bool) { on_engagement_confirm(confirmed); }); });
 		// one amount-picker instance serves every use (drop / sell / future transfers); each open sets its own
 		// result callback via set_on_result, so there is no need for a second registration or dialog_id.
 		m_dialogs.register_dialog(dialog_id::quantity, [this]()

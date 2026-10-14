@@ -2040,9 +2040,9 @@ namespace hb::server
 		const std::vector<std::uint8_t> blob = net::serialize_items_blob(arrow_catalog);
 		const std::vector<net::item_cache_row> parsed = net::parse_items_blob(blob).items;
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
-		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields) plus its
-		// name, then the empty set list's u16 count (HB-0465).
-		constexpr std::size_t item_row_fixed_bytes = 49;
+		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields;
+		// HB-0521 the i32 buy_price became a u8 is_sellable) plus its name, then the empty set list's u16 count (HB-0465).
+		constexpr std::size_t item_row_fixed_bytes = 46;
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
 		// from the end: the set count, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
@@ -2877,7 +2877,7 @@ namespace hb::server
 			for (const shop_item& listing : rig.shops.items_of(candidate->id))
 			{
 				const item_definition* listed = rig.items.definition_of(listing.item_id);
-				if (listed != nullptr && listed->buy_price >= 0 && listed->id != game::gold_item_id)
+				if (listed != nullptr && listed->id != game::gold_item_id)
 				{
 					shop = candidate;
 					ware = listed;
@@ -3288,6 +3288,188 @@ namespace hb::server
 		return check.ok();
 	}
 
+
+	bool world_runtime::self_test_currency_prices(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		// THE WIRE: costs ride each stock row, capped at max_shop_costs; the notice carries its subject.
+		net::shop_open sent;
+		net::shop_stock_row wide;
+		wide.item_id = 1;
+		for (std::uint32_t c = 0; c < net::max_shop_costs + 1; ++c)
+		{
+			wide.costs.push_back(net::shop_cost_row{.currency_item_id = 100 + c, .amount = c + 1});
+		}
+		sent.stock.push_back(wide);
+		net::shop_stock_row after;
+		after.item_id = 2;
+		after.buy_price = 7;
+		sent.stock.push_back(after);
+		const std::optional<net::shop_open> read = net::shop_open::deserialize(sent.serialize());
+		net::action_notice named;
+		named.code = static_cast<std::uint16_t>(net::notice_code::not_enough_currency);
+		named.subject_item_id = 68;
+		const std::optional<net::action_notice> named_back = net::action_notice::deserialize(named.serialize());
+		check(read.has_value() && read->stock.size() == 2 && read->stock[0].costs.size() == net::max_shop_costs &&
+		          read->stock[0].costs[0].currency_item_id == 100 && read->stock[1].item_id == 2 &&
+		          read->stock[1].buy_price == 7 && read->stock[1].costs.empty() && named_back.has_value() &&
+		          named_back->subject_item_id == 68,
+		      "currency prices: a stock row carries at most max_shop_costs costs and the next row reads intact; a "
+		      "notice carries its subject item");
+
+		constexpr int potion_id = 41;
+		constexpr int token_id = 68;
+		constexpr int vendor_shop_id = 9506;
+		constexpr int listing_gold = 25'000;
+		constexpr int listing_tokens = 25;
+		constexpr int rate = 3;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t player_id = 506;
+		constexpr std::int64_t player_character = 5061;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 5061;
+		constexpr std::uint64_t gold_guid = 50601;
+		constexpr std::uint64_t token_stack_a = 50602;
+		constexpr std::uint64_t token_stack_b = 50603;
+		constexpr std::int64_t minted_guid_floor = 6200;
+		constexpr std::uint32_t tokens_in_a = 20;
+		constexpr std::uint32_t tokens_in_b = 10;
+		constexpr std::int64_t gold_carried = 30'000;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const item_definition* potion = rig.loaded ? rig.items.definition_of(potion_id) : nullptr;
+		const item_definition* token = rig.loaded ? rig.items.definition_of(token_id) : nullptr;
+		const bool ready = found_field.has_value() && potion != nullptr && token != nullptr &&
+		                   token->item_type == static_cast<int>(game::item_type::currency);
+		check(ready, "currency prices: the catalogs load, a clear field, the potion and the Enemy Kill Token (currency)");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		// A buy-only vendor: one potion for 25000 gold + 25 tokens.
+		shop_definition vendor;
+		vendor.id = vendor_shop_id;
+		vendor.internal_name = "self_test_vendor";
+		vendor.can_buy = true;
+		vendor.can_sell = false;
+		vendor.can_repair = false;
+		shop_item ware;
+		ware.id = vendor_shop_id;
+		ware.shop_id = vendor_shop_id;
+		ware.item_id = potion_id;
+		ware.gold_price = listing_gold;
+		ware.costs.push_back(listing_cost{.currency_item_id = token_id, .amount = listing_tokens});
+		rig.shops.self_test_add_listing(vendor, {ware});
+
+		world_runtime& sim = *rig.sim;
+		sim.m_city_tax_percent = rate;
+		sim.m_aresden_home_map_id = found_field->identity.id;
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		const auto carry = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = quantity;
+			row.location = location_inventory;
+			player.inventory.push_back(row);
+		};
+		carry(gold_guid, game::gold_item_id, static_cast<std::uint32_t>(gold_carried));
+		carry(token_stack_a, token_id, tokens_in_a);
+		static_cast<void>(
+			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(vendor_shop_id);
+
+		// THE GOLD FIX: tokens are currency, but never gold.
+		check(sim.player_gold(player) == gold_carried && sim.player_currency(player, token_id) == tokens_in_a,
+		      "currency prices: gold counts the gold item only - Enemy Kill Tokens are never counted as gold");
+
+		const auto potions = [&]() { return sim.player_currency(player, potion_id); };
+		const auto last_notice = [&](std::size_t mark)
+		{
+			std::optional<net::action_notice> last;
+			for (const net::message& message : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(message))
+				{
+					last = notice;
+				}
+			}
+			return last;
+		};
+		net::shop_buy_request buy;
+		buy.npc_guid = keeper_guid;
+		buy.item_id = static_cast<std::uint32_t>(potion_id);
+		buy.quantity = 1;
+
+		// A SHORTFALL: 20 tokens of 25 refuse with not_enough_currency naming the token, and nothing changes.
+		std::size_t mark = player.conn.queued_bytes().size();
+		sim.handle_shop_buy(player, buy);
+		const std::optional<net::action_notice> short_notice = last_notice(mark);
+		check(short_notice.has_value() &&
+		          short_notice->code == static_cast<std::uint16_t>(net::notice_code::not_enough_currency) &&
+		          short_notice->subject_item_id == static_cast<std::uint32_t>(token_id) &&
+		          sim.player_gold(player) == gold_carried && sim.player_currency(player, token_id) == tokens_in_a &&
+		          potions() == 0,
+		      "currency prices: 20 of 25 tokens refuse with not_enough_currency naming the token, nothing spent");
+
+		// MULTI-STACK, MIXED: 20 + 10 tokens pay 25 across both stacks, 25000 gold is paid, and the town gets 3%
+		// of the gold part only.
+		carry(token_stack_b, token_id, tokens_in_b);
+		const std::int64_t treasury_before = sim.m_town_treasuries[game::faction::aresden].gold;
+		sim.handle_shop_buy(player, buy);
+		check(potions() == 1 && sim.player_gold(player) == gold_carried - listing_gold &&
+		          sim.player_currency(player, token_id) == tokens_in_a + tokens_in_b - listing_tokens &&
+		          sim.m_town_treasuries[game::faction::aresden].gold ==
+		              treasury_before + game::city_tax_of(listing_gold, rate),
+		      "currency prices: 25000 gold + 25 tokens are taken across two token stacks, and only the gold part is "
+		      "taxed");
+
+		// BUY-ONLY: no sell, no repair and no buy-back at this vendor.
+		buyback_pool_row pooled;
+		pooled.id = 950601;
+		pooled.item_id = potion_id;
+		pooled.quantity = 1;
+		pooled.sale_value = 1;
+		player.buyback_pool.push_back(pooled);
+		const net::inventory_item* bought = nullptr;
+		for (const net::inventory_item& row : player.inventory)
+		{
+			if (row.item_id == static_cast<std::uint32_t>(potion_id))
+			{
+				bought = &row;
+			}
+		}
+		const std::int64_t gold_before = sim.player_gold(player);
+		net::shop_sell_request sell;
+		sell.npc_guid = keeper_guid;
+		sell.guid = bought != nullptr ? bought->guid : 0;
+		sell.quantity = 1;
+		mark = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, sell);
+		const std::optional<net::action_notice> sell_notice = last_notice(mark);
+		net::shop_buyback_request back;
+		back.npc_guid = keeper_guid;
+		back.buyback_id = static_cast<std::uint64_t>(pooled.id);
+		sim.handle_shop_buyback(player, back);
+		net::shop_repair_request repair;
+		repair.npc_guid = keeper_guid;
+		repair.repair_all = 1;
+		sim.handle_shop_repair(player, repair);
+		check(sell_notice.has_value() && sell_notice->code == static_cast<std::uint16_t>(net::notice_code::not_sellable) &&
+		          potions() == 1 && player.buyback_pool.size() == 1 && sim.player_gold(player) == gold_before,
+		      "currency prices: a buy-only vendor refuses a sale, a buy-back and a repair, nothing moved");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_shop_purchase_quantity(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;
@@ -3356,6 +3538,12 @@ namespace hb::server
 		}
 
 		world_runtime& sim = *rig.sim;
+		// HB-0521: a listing's gold is its currency-1 cost row
+		const auto gold_of = [&rig](int shop_id, int item_id)
+		{
+			const shop_item* listing = rig.shops.listing_of(shop_id, item_id);
+			return listing != nullptr ? listing->gold_price : 0;
+		};
 		const game::tile_coord centre = found_field->centre;
 		sim.m_clients.reserve(1); // the session is held by reference below
 		client_session& player =
@@ -3435,7 +3623,7 @@ namespace hb::server
 		// 1. PAST A STACK is clamped, not refused: 1500 arrows into an empty bag buy one stack of 1000, charged 1000.
 		buy(arrow_id, over_one_stack);
 		check(held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
-		          gold() == gold_carried - arrow_stack * arrow->buy_price,
+		          gold() == gold_carried - arrow_stack * gold_of(smithy_shop_id, arrow_id),
 		      "shop quantity: 1500 arrows are clamped to one stack of 1000, charged for 1000");
 		// 2. A FULL STACK takes no more (HB-0376): refused with inventory_full, nothing charged.
 		std::int64_t gold_before = gold();
@@ -3448,7 +3636,7 @@ namespace hb::server
 		gold_before = gold();
 		buy(arrow_id, arrow_stack);
 		check(held(arrow_id) == arrow_stack && rows_of(arrow_id) == 1 &&
-		          gold() == gold_before - arrow_room * arrow->buy_price,
+		          gold() == gold_before - arrow_room * gold_of(smithy_shop_id, arrow_id),
 		      "shop quantity: with 990 arrows held, 1000 asked buys only 10, into the one stack");
 		// 4. NOTHING asked for buys one.
 		drop_all(arrow_id);
@@ -3457,7 +3645,7 @@ namespace hb::server
 		// 5. A NON-STACKING ITEM buys one at a time, however many are asked for, and several may be carried.
 		gold_before = gold();
 		buy(long_bow_id, many_bows);
-		check(held(long_bow_id) == 1 && gold() == gold_before - bow->buy_price,
+		check(held(long_bow_id) == 1 && gold() == gold_before - gold_of(smithy_shop_id, long_bow_id),
 		      "shop quantity: 5 Long Bows asked for buy exactly 1, charged for 1");
 		buy(long_bow_id, 1);
 		check(rows_of(long_bow_id) == 2,
@@ -3470,12 +3658,12 @@ namespace hb::server
 		gold_before = gold();
 		buy(potion_id, potion_stack);
 		check(held(potion_id) == potion_stack && rows_of(potion_id) == 1 &&
-		          gold() == gold_before - potion_room * potion->buy_price,
+		          gold() == gold_before - potion_room * gold_of(general_shop_id, potion_id),
 		      "shop quantity: with 45 potions held, 50 asked buys only 5, into the one stack");
 
 		// 7. BUY-BACK IS A PURCHASE: a pooled 30 potions beside a 40 stack take 10, charged for that share; the
 		// row keeps 20 and the rest of the sale; a full stack refuses; with the stack gone the rest comes back.
-		const int pooled_sale_value = pooled_potions * potion->sell_price;
+		const int pooled_sale_value = pooled_potions * potion->value;
 		buyback_pool_row pooled;
 		pooled.id = pooled_buyback_id;
 		pooled.item_id = potion_id;
@@ -3555,7 +3743,7 @@ namespace hb::server
 			request.quantity = 1;
 			sim.handle_shop_sell(player, request);
 		};
-		const bool sale_ready = purse_stack != nullptr && bow_row != nullptr && bow->sell_price > purse_room_short;
+		const bool sale_ready = purse_stack != nullptr && bow_row != nullptr && sim.taxed_sell_price(*bow) > purse_room_short;
 		check(sale_ready, "shop quantity: a gold stack and a Long Bow worth more than 50 are held for the sale");
 		if (!sale_ready)
 		{
@@ -3569,7 +3757,8 @@ namespace hb::server
 		          player.buyback_pool.size() == pool_before && told_full(mark),
 		      "shop quantity: a sale whose gold would pass the purse cap is refused with inventory_full, nothing "
 		      "moved");
-		stack_of(game::gold_item_id)->quantity = static_cast<std::uint32_t>(unlimited_stack_cap - bow->sell_price);
+		stack_of(game::gold_item_id)->quantity =
+			static_cast<std::uint32_t>(unlimited_stack_cap - sim.taxed_sell_price(*bow)); // HB-0516: paid after tax
 		sell_bow();
 		check(rows_of(long_bow_id) == bows_before - 1 && gold() == unlimited_stack_cap,
 		      "shop quantity: a sale that fills the purse exactly is paid in full");
@@ -3616,6 +3805,488 @@ namespace hb::server
 		const net::inventory_item* topped = stack_of(potion_id);
 		check(bound_stack != nullptr && topped != nullptr && topped->quantity > 1 && topped->is_soulbound == 1,
 		      "shop quantity: an unbound share merged into a bound stack never clears is_soulbound");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_sale_rules(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 2;
+		constexpr int item_value = 1000;
+		constexpr int half_rate = 500;
+		constexpr int rate = 3;
+		constexpr int sell_shop_id = 9521;
+		constexpr int priced_listing = 95211;
+		constexpr int unpriced_listing = 95212;
+		constexpr int keepsake_id = 9521;
+		constexpr int trinket_id = 9522;
+		constexpr int keepsake_durability = 10;
+		constexpr std::uint32_t player_id = 521;
+		constexpr std::int64_t player_character = 5211;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 5211;
+		constexpr std::uint64_t gold_guid = 52101;
+		constexpr std::uint64_t keepsake_guid = 52102;
+		constexpr std::uint64_t trinket_guid = 52103;
+		constexpr std::int64_t gold_carried = 10'000;
+		constexpr std::int64_t minted_guid_floor = 6300;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && found_field.has_value(), "sale rules: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !found_field.has_value())
+		{
+			return check.ok();
+		}
+		// A keepsake no shop buys but a smith repairs, and a trinket worth 1000.
+		item_definition keepsake;
+		keepsake.id = keepsake_id;
+		keepsake.item_name = "self_test_keepsake";
+		keepsake.item_type = static_cast<int>(game::item_type::armor);
+		keepsake.equip_position = static_cast<int>(game::equip_position::body);
+		keepsake.is_equippable = true;
+		keepsake.value = item_value;
+		keepsake.is_sellable = false;
+		keepsake.max_durability = keepsake_durability;
+		rig.items.self_test_define(keepsake);
+		item_definition trinket;
+		trinket.id = trinket_id;
+		trinket.item_name = "self_test_trinket";
+		trinket.item_type = static_cast<int>(game::item_type::consumable);
+		trinket.value = item_value;
+		rig.items.self_test_define(trinket);
+
+		// A half-rate shop that buys and repairs, with one priced and one unpriced listing.
+		shop_definition shop;
+		shop.id = sell_shop_id;
+		shop.internal_name = "self_test_half_rate";
+		shop.can_sell = true;
+		shop.can_repair = true;
+		shop.buy_rate_per_mille = half_rate;
+		shop_item priced;
+		priced.id = priced_listing;
+		priced.shop_id = sell_shop_id;
+		priced.item_id = trinket_id;
+		priced.gold_price = item_value;
+		shop_item unpriced = priced;
+		unpriced.id = unpriced_listing;
+		unpriced.gold_price = 0;
+		rig.shops.self_test_add_listing(shop, {priced, unpriced});
+		const std::size_t dropped = rig.shops.self_test_prune(sell_shop_id, {priced_listing});
+		check(dropped == 1 && rig.shops.items_of(sell_shop_id).size() == 1 &&
+		          rig.shops.listing_of(sell_shop_id, trinket_id) != nullptr &&
+		          rig.shops.listing_of(sell_shop_id, trinket_id)->id == priced_listing,
+		      "sale rules: a listing with no cost row is dropped, never sold free; the priced one stays");
+
+		world_runtime& sim = *rig.sim;
+		sim.m_city_tax_percent = rate;
+		const shop_definition* held_shop = rig.shops.shop_of(sell_shop_id);
+		const int half_value = shop_unit_value(trinket, *held_shop);
+		shop_definition full_rate = *held_shop;
+		full_rate.buy_rate_per_mille = static_cast<std::int32_t>(game::shop_per_mille_unit);
+		const int full_value = shop_unit_value(trinket, full_rate);
+		const std::int64_t half_paid = half_value - game::city_tax_of(half_value, rate);
+		check(half_value == item_value * half_rate / game::shop_per_mille_unit && full_value == item_value &&
+		          full_value - game::city_tax_of(full_value, rate) == sim.taxed_sell_price(trinket),
+		      "sale rules: a 500 buy rate values a unit at half; 1000 pays the cached after-tax value");
+
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		const auto carry = [&player](std::uint64_t guid, int item_id, std::uint32_t quantity, std::uint16_t wear)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = quantity;
+			row.current_durability = wear;
+			row.max_durability = static_cast<std::uint16_t>(keepsake_durability);
+			row.location = location_inventory;
+			player.inventory.push_back(row);
+		};
+		carry(gold_guid, game::gold_item_id, static_cast<std::uint32_t>(gold_carried), 0);
+		carry(keepsake_guid, keepsake_id, 1, 0);
+		carry(trinket_guid, trinket_id, 1, 0);
+		static_cast<void>(
+			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
+
+		// The half-rate sale pays half the value, less the tax on the trade.
+		std::int64_t gold_before = sim.player_gold(player);
+		net::shop_sell_request sell;
+		sell.npc_guid = keeper_guid;
+		sell.guid = trinket_guid;
+		sell.quantity = 1;
+		sim.handle_shop_sell(player, sell);
+		check(sim.player_gold(player) == gold_before + half_paid,
+		      "sale rules: a sale at the half-rate shop pays floor(value x 500 / 1000) less the city tax");
+
+		// The keepsake: refused at sale, yet repaired, priced on its value.
+		gold_before = sim.player_gold(player);
+		sell.guid = keepsake_guid;
+		const std::size_t mark = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, sell);
+		bool refused = false;
+		for (const net::message& message : self_test_queued_messages(player, mark))
+		{
+			const std::optional<net::action_notice> notice = net::action_notice::deserialize(message);
+			refused = refused || (notice.has_value() &&
+			                      notice->code == static_cast<std::uint16_t>(net::notice_code::not_sellable));
+		}
+		const auto keepsake_row = sim.find_inventory_item(player, keepsake_guid);
+		const bool still_held = keepsake_row != player.inventory.end();
+		const int quote = game::shop_repair_cost(0, keepsake_durability, sim.taxed_sell_price(keepsake), sim.m_shop_rates);
+		net::shop_repair_request repair;
+		repair.npc_guid = keeper_guid;
+		repair.guid = keepsake_guid;
+		sim.handle_shop_repair(player, repair);
+		const auto repaired = sim.find_inventory_item(player, keepsake_guid);
+		check(refused && still_held && quote > 0 && repaired != player.inventory.end() &&
+		          repaired->current_durability == keepsake_durability && sim.player_gold(player) == gold_before - quote,
+		      "sale rules: an unsellable item is refused with not_sellable, yet repairs at the quote priced on its value");
+		return check.ok();
+	}
+	bool world_runtime::self_test_faction_shops(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 2;
+		constexpr int knight_shop_id = 9527;
+		constexpr int hero_item_id = 9527;
+		constexpr int hero_gold = 100;
+		constexpr std::uint32_t player_id = 527;
+		constexpr std::int64_t player_character = 5271;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 5271;
+		constexpr std::uint64_t gold_guid = 52701;
+		constexpr std::int64_t gold_carried = 1'000;
+		constexpr std::int64_t minted_guid_floor = 6400;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "faction shops: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		item_definition hero;
+		hero.id = hero_item_id;
+		hero.item_name = "self_test_hero_item";
+		hero.item_type = static_cast<int>(game::item_type::consumable);
+		hero.faction_restriction = static_cast<int>(game::faction::aresden);
+		rig.items.self_test_define(hero);
+		shop_definition knight;
+		knight.id = knight_shop_id;
+		knight.internal_name = "self_test_knight";
+		knight.can_sell = false;
+		knight.faction_restriction = static_cast<int>(game::faction::aresden);
+		shop_item ware;
+		ware.id = knight_shop_id;
+		ware.shop_id = knight_shop_id;
+		ware.item_id = hero_item_id;
+		ware.gold_price = hero_gold;
+		rig.shops.self_test_add_listing(knight, {ware});
+
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		const shop_definition* held = rig.shops.shop_of(knight_shop_id);
+		const auto opens_as = [&](game::faction faction, bool gm)
+		{
+			player.entity.set_faction(faction);
+			player.gm_mode = gm;
+			return shop_serves(player, *held) && sim.shop_serves_item(player, hero);
+		};
+		const bool traveler = opens_as(game::faction::traveler, false);
+		const bool elvine = opens_as(game::faction::elvine, false);
+		const bool aresden = opens_as(game::faction::aresden, false);
+		const bool gm_traveler = opens_as(game::faction::traveler, true);
+		shop_definition open_shop = *held;
+		open_shop.faction_restriction = 0;
+		player.gm_mode = false;
+		check(!traveler && !elvine && aresden && gm_traveler && shop_serves(player, open_shop),
+		      "faction shops: the Aresden shop refuses a traveler and an Elvine citizen, opens for Aresden and for a GM "
+		      "traveler; an unrestricted shop opens for anyone");
+
+		// GM mode BUYS the Aresden ware as a traveler; without it the same buy is refused as the wrong faction.
+		net::inventory_item purse;
+		purse.guid = gold_guid;
+		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.quantity = static_cast<std::uint32_t>(gold_carried);
+		purse.location = location_inventory;
+		player.inventory.push_back(purse);
+		static_cast<void>(
+			sim.add_npc(self_test_creature(keeper_guid, field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(knight_shop_id);
+		net::shop_buy_request buy;
+		buy.npc_guid = keeper_guid;
+		buy.item_id = static_cast<std::uint32_t>(hero_item_id);
+		buy.quantity = 1;
+		player.entity.set_faction(game::faction::traveler);
+		sim.handle_shop_buy(player, buy);
+		const std::int64_t refused_held = sim.player_currency(player, hero_item_id);
+		player.gm_mode = true;
+		sim.handle_shop_buy(player, buy);
+		player.gm_mode = false;
+		check(refused_held == 0 && sim.player_currency(player, hero_item_id) == 1 &&
+		          sim.player_gold(player) == gold_carried - hero_gold,
+		      "faction shops: a traveler cannot buy the Aresden ware, the same traveler in GM mode can");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_city_tax_carry(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		hb::shared::util::self_test_checks check;
+		constexpr int rate = 3;
+		constexpr std::int64_t small_sale = 15;
+		constexpr int small_sales = 100;
+		constexpr std::int64_t small_sales_gold = 45; // 3% of 1500
+		constexpr std::int64_t stack_total = 1000;    // 1000 x 1g in one trade
+		constexpr std::int64_t stack_gold = 30;
+		constexpr std::int64_t one_sale_carry = 45;   // 3% of 15 = 0.45 gold
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "city tax carry: the catalogs load");
+		if (!rig.loaded)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_city_tax_percent = rate;
+		const std::optional<game::faction> aresden = game::faction::aresden;
+		const std::optional<game::faction> elvine = game::faction::elvine;
+		write_unit unit;
+		for (int sale = 0; sale < small_sales; ++sale)
+		{
+			sim.credit_city_tax(aresden, small_sale, unit);
+		}
+		sim.credit_city_tax(elvine, stack_total, unit);
+		check(sim.m_town_treasuries[game::faction::aresden].gold == small_sales_gold &&
+		          sim.m_town_treasuries[game::faction::aresden].tax_remainder == 0 &&
+		          sim.m_town_treasuries[game::faction::elvine].gold == stack_gold &&
+		          game::city_tax_of(small_sale, rate) == 0,
+		      "city tax carry: 3% of 15 credited 100 times is 45 gold though each is charged 0; 1000 x 1g is 30");
+
+		// A REMAINDER SURVIVES A RELOAD: one 15 sale leaves 45/100, the stored row reads back, and the next sale
+		// completes a gold (0.45 + 0.45 + 0.45 = 1.35).
+		sim.m_town_treasuries.clear();
+		write_unit sale;
+		sim.credit_city_tax(aresden, small_sale, sale);
+		const bool written = !sale.ops.empty() && sale.ops.back().row.size() == town_treasury_shape().columns.size();
+		hb::shared::db::row_set stored(town_treasury_shape().columns);
+		if (written)
+		{
+			stored.append(sale.ops.back().row);
+		}
+		sim.m_town_treasuries.clear();
+		sim.resume_town_treasuries(stored);
+		const std::int64_t resumed_carry = sim.m_town_treasuries[game::faction::aresden].tax_remainder;
+		write_unit next;
+		sim.credit_city_tax(aresden, small_sale, next);
+		sim.credit_city_tax(aresden, small_sale, next);
+		check(written && resumed_carry == one_sale_carry && sim.m_town_treasuries[game::faction::aresden].gold == 1 &&
+		          sim.m_town_treasuries[game::faction::aresden].tax_remainder == 35,
+		      "city tax carry: the stored row carries tax_remainder, a reload resumes it, and the carry completes a gold");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_city_tax(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int rate = 3;
+		constexpr std::int64_t large = 1000;
+		constexpr std::int64_t small = 50;
+		constexpr std::int64_t large_tax = 30;
+		constexpr std::int64_t small_tax = 1;
+		// THE MATH, pure: rounded down both ways, and nothing at 0%.
+		check(game::city_tax_of(large, rate) == large_tax &&
+		          game::after_city_tax(static_cast<int>(large), rate) == large - large_tax &&
+		          game::city_tax_of(small, rate) == small_tax &&
+		          game::after_city_tax(static_cast<int>(small), rate) == small - small_tax &&
+		          game::city_tax_of(large, 0) == 0 && game::after_city_tax(1, rate) == 1,
+		      "city tax: at 3% 1000 -> 30 tax / 970 paid and 50 -> 1 / 49, rounded down; 0% takes nothing");
+		constexpr std::int64_t stack_units = 1000;
+		constexpr std::int64_t one_gold = 1;
+		const std::int64_t stack_total = stack_units * one_gold;
+		check(game::city_tax_of(stack_total, rate) == 30 && stack_total - game::city_tax_of(stack_total, rate) == 970 &&
+		          stack_units * game::city_tax_of(one_gold, rate) == 0,
+		      "city tax: a 1000 x 1g stack is taxed 30 on its total and pays 970 - never 1 per unit");
+
+		constexpr int long_bow_id = 6;
+		constexpr int potion_id = 41;
+		constexpr int smithy_shop_id = 2;
+		constexpr int general_shop_id = 1;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t potions_bought = 10;
+		constexpr std::uint32_t player_id = 77;
+		constexpr std::int64_t player_character = 177;
+		constexpr std::uint32_t keeper_guid = creature_guid_base + 77;
+		constexpr std::uint64_t gold_guid = 1102;
+		constexpr std::int64_t gold_carried = 100'000;
+		constexpr std::int64_t minted_guid_floor = 6100;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const item_definition* bow = rig.loaded ? rig.items.definition_of(long_bow_id) : nullptr;
+		const item_definition* potion = rig.loaded ? rig.items.definition_of(potion_id) : nullptr;
+		const bool ready = found_field.has_value() && bow != nullptr && potion != nullptr && potion->value > 0 &&
+		                   bow->value > 0 && bow->max_durability > 1;
+		check(ready, "city tax: the catalogs load, a clear field, and the seeded bow and potion sell");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_city_tax_percent = rate;
+		// The field stands in for Aresden, so its shops are the town's.
+		sim.m_aresden_home_map_id = found_field->identity.id;
+		const game::tile_coord centre = found_field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, found_field->identity, centre.x, centre.y);
+		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
+		net::inventory_item purse;
+		purse.guid = gold_guid;
+		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.quantity = static_cast<std::uint32_t>(gold_carried);
+		purse.location = location_inventory;
+		player.inventory.push_back(purse);
+		static_cast<void>(
+			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
+		player.talk_npc_guid = keeper_guid;
+		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
+
+		const auto gold = [&player]()
+		{
+			std::int64_t total = 0;
+			for (const net::inventory_item& row : player.inventory)
+			{
+				if (row.item_id == static_cast<std::uint32_t>(game::gold_item_id))
+				{
+					total += row.quantity;
+				}
+			}
+			return total;
+		};
+		const auto stack_of = [&player](int item_id) -> net::inventory_item*
+		{
+			for (net::inventory_item& row : player.inventory)
+			{
+				if (row.item_id == static_cast<std::uint32_t>(item_id) && row.location == location_inventory)
+				{
+					return &row;
+				}
+			}
+			return nullptr;
+		};
+		const auto treasury = [&sim]() { return sim.m_town_treasuries[game::faction::aresden].gold; };
+		// The treasury's own carry, modelled: each trade's exact hundredths plus the carried fraction (HB-0516).
+		std::int64_t carry = 0;
+		const auto carried_credit = [&carry](std::int64_t total)
+		{
+			const std::int64_t exact = total * rate + carry;
+			carry = exact % game::city_tax_percent_whole;
+			return exact / game::city_tax_percent_whole;
+		};
+
+		// BUY: the list price paid, floor(price x 3%) to the town.
+		std::int64_t gold_before = gold();
+		std::int64_t held_before = treasury();
+		net::shop_buy_request buy_potions;
+		buy_potions.npc_guid = keeper_guid;
+		buy_potions.item_id = static_cast<std::uint32_t>(potion_id);
+		buy_potions.quantity = potions_bought;
+		sim.handle_shop_buy(player, buy_potions);
+		const shop_item* potion_listing = rig.shops.listing_of(general_shop_id, potion_id);
+		const std::int64_t cost =
+			static_cast<std::int64_t>(potion_listing != nullptr ? potion_listing->gold_price : 0) * potions_bought;
+		check(gold() == gold_before - cost && treasury() == held_before + carried_credit(cost),
+		      "city tax: a buy pays the list price and credits floor(price x 3%) to the town");
+
+		// SELL: the player gets qty x the after-tax unit value, the town qty x the unit tax.
+		const net::inventory_item* potions = stack_of(potion_id);
+		gold_before = gold();
+		held_before = treasury();
+		net::shop_sell_request sell_potions;
+		sell_potions.npc_guid = keeper_guid;
+		sell_potions.guid = potions != nullptr ? potions->guid : 0;
+		sell_potions.quantity = potions_bought;
+		sim.handle_shop_sell(player, sell_potions);
+		// The whole stack is taxed once on its total (HB-0516 ruling), never per unit.
+		const std::int64_t sale_total = static_cast<std::int64_t>(potion->value) * potions_bought;
+		const std::int64_t sale_tax = game::city_tax_of(sale_total, rate);
+		const std::int64_t paid = sale_total - sale_tax;
+		check(potions != nullptr && gold() == gold_before + paid && treasury() == held_before + carried_credit(sale_total) &&
+		          !player.buyback_pool.empty() && player.buyback_pool.back().sale_value == paid,
+		      "city tax: a sale pays qty x the after-tax value, the town takes the rest, and the pool keeps what was "
+		      "paid");
+		if (player.buyback_pool.empty())
+		{
+			return check.ok();
+		}
+
+		// BUY-BACK: the marked-up price paid, floor(price x 3%) to the town.
+		const buyback_pool_row pooled = player.buyback_pool.back();
+		const std::int64_t buyback_price = game::shop_buyback_price(pooled.sale_value, sim.m_shop_rates);
+		gold_before = gold();
+		held_before = treasury();
+		net::shop_buyback_request buy_back;
+		buy_back.npc_guid = keeper_guid;
+		buy_back.buyback_id = static_cast<std::uint64_t>(pooled.id);
+		sim.handle_shop_buyback(player, buy_back);
+		check(gold() == gold_before - buyback_price &&
+		          treasury() == held_before + carried_credit(buyback_price),
+		      "city tax: a buy-back pays its price and credits floor(price x 3%) to the town");
+
+		// REPAIR prices from the after-tax value, the number the client's quote reads from its cache.
+		player.shop_id = static_cast<std::uint32_t>(smithy_shop_id);
+		net::shop_buy_request buy_bow;
+		buy_bow.npc_guid = keeper_guid;
+		buy_bow.item_id = static_cast<std::uint32_t>(long_bow_id);
+		buy_bow.quantity = 1;
+		sim.handle_shop_buy(player, buy_bow);
+		net::inventory_item* owned_bow = stack_of(long_bow_id);
+		const shop_definition* smithy = rig.shops.shop_of(smithy_shop_id);
+		check(owned_bow != nullptr && smithy != nullptr && smithy->can_repair,
+		      "city tax: a bow is bought at the smithy, which repairs");
+		if (owned_bow == nullptr || smithy == nullptr || !smithy->can_repair)
+		{
+			return check.ok();
+		}
+		owned_bow->current_durability = 0;
+		const int quote = game::shop_repair_cost(0, static_cast<int>(owned_bow->max_durability),
+		                                         game::after_city_tax(bow->value, rate), sim.m_shop_rates);
+		gold_before = gold();
+		net::shop_repair_request repair;
+		repair.npc_guid = keeper_guid;
+		repair.guid = owned_bow->guid;
+		sim.handle_shop_repair(player, repair);
+		check(quote > 0 && gold() == gold_before - quote,
+		      "city tax: a repair charges shop_repair_cost on the after-tax sell value, the client's quote");
+
+		// NO TOWN: the player-side math is the same, and nothing is credited.
+		sim.m_aresden_home_map_id = no_map_id;
+		gold_before = gold();
+		held_before = treasury();
+		net::shop_sell_request sell_bow;
+		sell_bow.npc_guid = keeper_guid;
+		sell_bow.guid = stack_of(long_bow_id)->guid;
+		sell_bow.quantity = 1;
+		sim.handle_shop_sell(player, sell_bow);
+		check(gold() == gold_before + game::after_city_tax(bow->value, rate) && treasury() == held_before,
+		      "city tax: a shop with no town pays the same after-tax value and credits nothing");
 		return check.ok();
 	}
 

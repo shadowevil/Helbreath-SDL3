@@ -1152,6 +1152,13 @@ namespace hb::shared::net
 		{
 			writer.write_u32(stock[i].item_id);
 			writer.write_i32(stock[i].buy_price);
+			const std::size_t cost_count = std::min(stock[i].costs.size(), max_shop_costs);
+			writer.write_u8(static_cast<std::uint8_t>(cost_count));
+			for (std::size_t c = 0; c < cost_count; ++c)
+			{
+				writer.write_u32(stock[i].costs[c].currency_item_id);
+				writer.write_u32(stock[i].costs[c].amount);
+			}
 		}
 		write_shop_sold_rows(writer, sold);
 		return writer.take();
@@ -1173,7 +1180,19 @@ namespace hb::shared::net
 				shop_stock_row row;
 				row.item_id = reader.read_u32();
 				row.buy_price = reader.read_i32();
-				open.stock.push_back(row);
+				// every sent cost is read, so a malformed count never shifts the rows after it; past the cap is dropped
+				const std::size_t cost_count = reader.read_u8();
+				for (std::size_t c = 0; c < cost_count; ++c)
+				{
+					shop_cost_row cost;
+					cost.currency_item_id = reader.read_u32();
+					cost.amount = reader.read_u32();
+					if (row.costs.size() < max_shop_costs)
+					{
+						row.costs.push_back(cost);
+					}
+				}
+				open.stock.push_back(std::move(row));
 			}
 			open.sold = read_shop_sold_rows(reader);
 		});
@@ -2051,7 +2070,7 @@ namespace hb::shared::net
 			writer.write_u16(row.defense);
 			writer.write_u8(row.sex_restriction);
 			writer.write_i32(row.sell_price);
-			writer.write_i32(row.buy_price);
+			writer.write_u8(row.is_sellable);
 			writer.write_u16(row.max_durability);
 			writer.write_u8(row.ammo_sub_type);
 			writer.write_u16(row.color_id); // appended (HB-0450)
@@ -2120,7 +2139,7 @@ namespace hb::shared::net
 			row.defense = reader.read_u16();
 			row.sex_restriction = reader.read_u8();
 			row.sell_price = reader.read_i32();
-			row.buy_price = reader.read_i32();
+			row.is_sellable = reader.read_u8();
 			row.max_durability = reader.read_u16();
 			row.ammo_sub_type = reader.read_u8();
 			row.color_id = reader.read_u16();
@@ -3392,6 +3411,7 @@ namespace hb::shared::net
 	{
 		payload_writer writer(id);
 		writer.write_u16(code);
+		writer.write_u32(subject_item_id);
 		return writer.take();
 	}
 
@@ -3400,6 +3420,7 @@ namespace hb::shared::net
 		return read_message<action_notice>(received, [](payload_reader& reader, auto& value)
 		{
 			value.code = reader.read_u16();
+			value.subject_item_id = reader.read_u32();
 		});
 	}
 

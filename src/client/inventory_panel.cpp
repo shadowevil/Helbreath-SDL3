@@ -224,8 +224,12 @@ namespace hb::client
 		{
 			rows.erase(body);
 		}
-		rows.push_back(row_spec{row_kind::footer, item_text::footer_material(item.material_type),
-		                        item_text::footer_price(item.sell_price, item.quantity), tooltip_style::label_color,
+		// with no body between the band and the footer, the band's own rule is the divider: the footer then reads as a
+		// plain two-column line, so no empty band is left between two rules
+		const bool has_body = std::any_of(rows.begin(), rows.end(), [](const row_spec& row)
+		                                  { return row.kind != row_kind::name && row.kind != row_kind::sub; });
+		rows.push_back(row_spec{has_body ? row_kind::footer : row_kind::grid, item_text::footer_material(item.material_type),
+		                        item_text::footer_price(item.sellable ? item.sell_price : 0, item.quantity), tooltip_style::label_color,
 		                        tooltip_style::label_color});
 		namespace loc = hb::shared::game::localization;
 		const std::string description =

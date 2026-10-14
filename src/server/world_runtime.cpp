@@ -138,8 +138,8 @@ namespace hb::server
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
-		  m_script_tuning(config.scripts), m_summon_tuning(config.summons),
-		  m_shop_rates(config.shop),
+		  m_script_tuning(config.scripts), m_summon_tuning(config.summons), m_city_hall_tuning(config.city_hall),
+		  m_shop_rates(config.shop), m_city_tax_percent(config.city_tax_percent),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
@@ -162,7 +162,8 @@ namespace hb::server
 			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command,
 			hb::shared::net::cache_resource::masteries,      hb::shared::net::cache_resource::loc_mastery};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
-		if (!m_cache.load(world, cache_owned, cache_locales))
+		if (!m_cache.load(world, cache_owned, cache_locales,
+		                  hb::shared::net::cache_build_options{.city_tax_percent = m_city_tax_percent}))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
@@ -345,6 +346,7 @@ namespace hb::server
 		m_chat_tuning = config.chat;
 		m_script_tuning = config.scripts;
 		m_summon_tuning = config.summons;
+		m_city_hall_tuning = config.city_hall;
 		m_scripts.set_modifier_chance_percent(config.scripts.modifier_chance_percent);
 		m_max_players = config.max_players;
 		bool radius_follows_config = true;
@@ -622,6 +624,7 @@ namespace hb::server
 
 		// resume persisted ground items; not regenerable from hb_world, so a wiped gamedata starts clean
 		load_ground_items(gamedata);
+		load_town_treasuries(gamedata);
 
 		// The boot reads end here: from the loop on, every database call is a persistence job (db_off_tick P4).
 

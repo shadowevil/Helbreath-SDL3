@@ -216,7 +216,7 @@
     <ClCompile Include="mailbox_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
-    <ClCompile Include="drop_confirm_dialog.cpp">
+    <ClCompile Include="yes_no_dialog.cpp">
       <Filter>helbreath\dialogs\drag_drop</Filter>
     </ClCompile>
     <ClCompile Include="quantity_dialog.cpp">
@@ -652,7 +652,7 @@
     <ClInclude Include="mailbox_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
-    <ClInclude Include="drop_confirm_dialog.h">
+    <ClInclude Include="yes_no_dialog.h">
       <Filter>helbreath\dialogs\drag_drop</Filter>
     </ClInclude>
     <ClInclude Include="quantity_dialog.h">

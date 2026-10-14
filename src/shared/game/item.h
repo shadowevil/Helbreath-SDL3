@@ -107,6 +107,7 @@ namespace hb::shared::game
 		meat = 6,    // meat food
 		bread = 7,   // bread food
 		fish = 8,    // fish food
+		paper = 9,   // scrolls (HB-0524)
 		// chain, plate, ... added as items need them
 	};
 
@@ -161,6 +162,7 @@ namespace hb::shared::game
 		fencing = 29,        // weapon (rapier, ...); the sword family (HB-0491)
 		angelic_pendant = 30, // armor, neck slot; the six angel pendants (HB-0512)
 		boots = 31,           // armor, feet slot (HB-0514)
+		scroll = 32,          // consumable read from the bag; its effect casts a spell (HB-0524)
 		// sword, axe, plate, ... added as items need them
 	};
 
@@ -264,6 +266,7 @@ namespace hb::shared::game
 		restore_mana = 7,       // on_item_use: restore MP by a rolled amount in [value_min, value_max] (HB-0450)
 		restore_stamina = 8,    // on_item_use: restore SP by a rolled amount in [value_min, value_max] (HB-0450)
 		cure_poison = 9,        // on_item_use: removes the poison status (HB-0466)
+		cast_on_self = 10,      // on_item_use: casts spell value_min on the user, free of mana and wind-up (HB-0524)
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -274,7 +277,7 @@ namespace hb::shared::game
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
 		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
-		item_effect::restore_stamina, item_effect::cure_poison};
+		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -299,6 +302,8 @@ namespace hb::shared::game
 			return "restore_stamina";
 		case item_effect::cure_poison:
 			return "cure_poison";
+		case item_effect::cast_on_self:
+			return "cast_on_self";
 		case item_effect::none:
 			break;
 		}

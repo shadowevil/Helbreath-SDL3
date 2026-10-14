@@ -1,6 +1,10 @@
 #include "schema/models/models.h"
+#include "shared/game/entity.h"
 
-// gamedata - runtime state a running world produces: schema only, no seed, rebuilt by dropping it. Every reference out of
+#include <format>
+
+// gamedata - runtime state a running world produces: schema, plus a seed only for rows that must exist from the start
+// (town_treasuries); rebuilt by dropping it. Every reference out of
 // it is a cross-schema key by integer id; ensured LAST (.claude/design/plans/mysql_transition.md sect. 2.6).
 
 namespace hb::shared::schema::models
@@ -110,6 +114,19 @@ namespace hb::shared::schema::models
 				t.references_in("creature_id", "world", "creatures", "id", schemata::ReferentialAction::cascade);
 				t.index("idx_spawned_creatures_spawn_id", {"spawn_id"});
 				t.index("idx_spawned_creatures_creature_id", {"creature_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0516: each town's city-tax treasury. One row per town, keyed by its game::faction (aresden 3, elvine 4),
+				// seeded at 0 by data migration 0001; a sale adds its tax with UPDATE ... WHERE faction = ?.
+				namespace game = hb::shared::game;
+				table_builder t("town_treasuries");
+				t.integer("faction").key().check(std::format("faction IN ({}, {})", static_cast<int>(game::faction::aresden),
+				                                              static_cast<int>(game::faction::elvine)));
+				t.integer("gold").defaults("0").check("gold >= 0");
+				// The uncollected fraction of a gold, in hundredths, carried to the next sale (HB-0516).
+				t.integer("tax_remainder").defaults("0").check("tax_remainder BETWEEN 0 AND 99");
 				model.add_table(t.take());
 			}
 

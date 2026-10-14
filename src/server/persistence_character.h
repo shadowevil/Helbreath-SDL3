@@ -97,6 +97,7 @@ namespace hb::server
 		std::int64_t hunger = 0;
 		std::int64_t faction = 0;
 		std::int64_t engagement = 0;
+		std::optional<std::int64_t> engagement_changed_at; // HB-0519: unix seconds; NULL = never switched
 		std::int64_t criminal_count = 0;
 		// NULL = never saved (a fresh character), which starts full.
 		std::optional<std::int64_t> cur_hp;

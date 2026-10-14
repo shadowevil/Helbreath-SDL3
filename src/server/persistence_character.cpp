@@ -41,6 +41,7 @@ namespace hb::server
 			parsed.hunger = stored.integer("hunger");
 			parsed.faction = stored.integer("faction");
 			parsed.engagement = stored.integer("engagement");
+			parsed.engagement_changed_at = stored.nullable_integer("engagement_changed_at");
 			parsed.criminal_count = stored.integer("criminal_count");
 			parsed.cur_hp = stored.nullable_integer("cur_hp");
 			parsed.cur_mp = stored.nullable_integer("cur_mp");
@@ -92,7 +93,7 @@ namespace hb::server
 				schema_kind::player, std::string(characters_table),
 				{"account_id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength",
 				 "vitality", "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level",
-				 "hunger", "faction", "engagement", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
+				 "hunger", "faction", "engagement", "engagement_changed_at", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
 				 "experience"},
 				{{"id", character_id}});
 			if (!character.has_value())

@@ -67,8 +67,8 @@ namespace hb::server
 				def.effect_ids[slot] = static_cast<int>(items_columns.integer(row, effect_slot_columns[slot]));
 			}
 			def.max_usage = static_cast<int>(items_columns.integer(row, "max_usage"));
-			def.sell_price = static_cast<int>(items_columns.integer(row, "sell_price"));
-			def.buy_price = static_cast<int>(items_columns.integer(row, "buy_price"));
+			def.value = static_cast<int>(items_columns.integer(row, "value"));
+			def.is_sellable = items_columns.integer(row, "is_sellable") != 0;
 			def.max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
 			m_definitions.emplace(def.id, std::move(def));
 		}

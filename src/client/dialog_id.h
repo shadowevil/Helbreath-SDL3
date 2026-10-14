@@ -19,6 +19,8 @@ namespace hb::client
 		entering,       // the connecting/entering-world popup (spawned modal, not registry-opened)
 		connection_lost, // the modal "connection lost" notice over the frozen world, with its OK button
 		drop_confirm,   // "drop this item?" confirmation modal (Yes/No + don't-ask-again)
+		citizenship_confirm, // the city hall's "become a citizen?" Yes/No (HB-0515)
+		engagement_confirm,  // the city hall's civilian / combatant switch Yes/No (HB-0519)
 		quantity,       // "how many?" amount picker modal (numeric field + -/+ steppers): drop / sell / transfer
 		revive,         // "You have died" window: a movable, non-closable prompt with the single Revive action
 		resurrect_offer, // "<caster> offers to raise you": the dead player's Yes/No, with its own lapse countdown
@@ -55,6 +57,10 @@ namespace hb::client
 			return "connection_lost";
 		case dialog_id::drop_confirm:
 			return "drop_confirm";
+		case dialog_id::citizenship_confirm:
+			return "citizenship_confirm";
+		case dialog_id::engagement_confirm:
+			return "engagement_confirm";
 		case dialog_id::quantity:
 			return "quantity";
 		case dialog_id::revive:

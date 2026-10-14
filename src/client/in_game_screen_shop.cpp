@@ -52,6 +52,7 @@ namespace hb::client
 			                       }
 			                       send_shop_sell_request(guid, 1);
 		                       });
+		shop->set_sell_refused_handler([this]() { show_local_notice("world.notice.not_sellable", status_kind::warning); });
 		shop->set_buyback_handler([this](int sold_index)
 		                          {
 			                          if (sold_index >= 0 && sold_index < static_cast<int>(m_shop_sold.size()))
@@ -167,7 +168,16 @@ namespace hb::client
 		{
 			shop_stock_entry entry;
 			entry.item = make_shop_panel_item(row.item_id, 1);
-			entry.buy_price = row.buy_price;
+			// HB-0506: the gold part shows only when it is more than 0 - or the ware has no item cost at all (Free)
+			entry.buy_price = (row.buy_price == 0 && !row.costs.empty()) ? -1 : row.buy_price;
+			for (const hb::shared::net::shop_cost_row& cost : row.costs)
+			{
+				shop_cost_entry cost_entry;
+				cost_entry.currency = make_shop_panel_item(cost.currency_item_id, 1);
+				cost_entry.amount = static_cast<int>(cost.amount);
+				cost_entry.held = bag_quantity_of(cost.currency_item_id);
+				entry.costs.push_back(std::move(cost_entry));
+			}
 			const hb::shared::net::item_cache_row* definition =
 				m_context.content.item_of(static_cast<std::uint16_t>(row.item_id));
 			const int max_stack = definition != nullptr ? definition->max_stack : 1;

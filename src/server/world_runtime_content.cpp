@@ -48,7 +48,7 @@ namespace hb::server
 		m_cache_sweep_in_flight = true;
 		m_cache_reader.enqueue(read_job{
 			std::string(job_cache_recheck),
-			[this, owned = m_cache.owned(), locales = m_cache.locales(), serving = m_content_fingerprints,
+			[this, owned = m_cache.owned(), locales = m_cache.locales(), options = m_cache.options(), serving = m_content_fingerprints,
 			 trigger = std::string(reason), migrate = apply_data_migrations,
 			 assets_dir = m_assets_dir](hb::shared::db::connection& connection) -> persistence_completion
 			{
@@ -64,7 +64,7 @@ namespace hb::server
 					hb::shared::db::database& world = connection.view(hb::shared::db::schema_kind::world);
 					// The client blobs FIRST, the server's catalogs after (HB-0253): whatever a blob holds, the
 					// catalog read after it holds too, so a client is never shown a row the server did not load.
-					rebuilt = cache_service::rebuild_all(world, owned, locales);
+					rebuilt = cache_service::rebuild_all(world, owned, locales, options);
 					content = content_reload::build(world, serving);
 				}
 				catch (const std::exception& failure)

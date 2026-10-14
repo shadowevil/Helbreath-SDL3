@@ -145,8 +145,14 @@ namespace hb::server
 		std::uint64_t into = session.experience + amount;
 		bool leveled = false;
 
+		// A traveler stops at traveler_level_cap until it becomes a citizen (HB-0515).
+		const bool traveler = session.entity.get_faction() == hb::shared::game::faction::traveler;
+		const int level_ceiling =
+			traveler ? std::min(m_levels.max_level(), hb::shared::game::traveler_level_cap) : m_levels.max_level();
+
 		// Cross every level the total reaches; bracket() is 0 at the cap, which stops the loop.
-		for (std::uint64_t need = m_levels.bracket(level); need > 0 && into >= need; need = m_levels.bracket(level))
+		for (std::uint64_t need = m_levels.bracket(level); level < level_ceiling && need > 0 && into >= need;
+		     need = m_levels.bracket(level))
 		{
 			into -= need;
 			++level;
@@ -156,6 +162,12 @@ namespace hb::server
 		{
 			level = m_levels.max_level();
 			into = 0; // a capped character banks no overflow - the bar sits full with nothing more to earn
+		}
+		else if (level >= level_ceiling)
+		{
+			// A traveler at its cap banks up to the full next bracket; citizenship then settles the level.
+			const std::uint64_t next = m_levels.bracket(level);
+			into = next > 0 ? std::min(into, next) : 0;
 		}
 
 		session.stats.level = level;

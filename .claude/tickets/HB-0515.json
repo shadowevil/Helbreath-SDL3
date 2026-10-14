@@ -1,0 +1,18 @@
+{
+  "id": "HB-0515",
+  "summary": "Citizenship via the city-hall NPC (Request Citizenship for level-19 Travelers)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-13T20:57:45Z",
+  "updated": "2026-10-14T02:53:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-13: citizenship through the city-hall NPC. A Traveler at level 19 sees a 'Request Citizenship' option when first talking to him, alongside his general talking points. This NPC will later also be the quest giver.\n"
+}

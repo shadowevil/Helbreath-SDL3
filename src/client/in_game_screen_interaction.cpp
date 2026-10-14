@@ -4,6 +4,7 @@
 #include "angles.h" // degrees_per_radian (the arrow's turn)
 #include "asset_archives.h" // loaded_sprite (the arrow's sheet)
 #include "content_cache.h"
+#include "lang.h"
 #include "sprite.h"
 
 #include "shared/game/creature.h" // creature_action (a creature's dying pose)
@@ -1192,6 +1193,66 @@ namespace hb::client
 		request.npc_guid = npc_guid;
 		request.offering_id = offering_id;
 		m_connection.queue(request.serialize());
+	}
+
+	void in_game_screen::ask_citizenship(std::uint32_t npc_guid, std::uint32_t offering_id)
+	{
+		// the hall's town comes from its map on the server, so the question names no town; the granted line does
+		m_citizenship_npc_guid = npc_guid;
+		m_citizenship_offering_id = offering_id;
+		m_dialogs.open(dialog_id::citizenship_confirm);
+		if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::citizenship_confirm))
+		{
+			confirm->set_message(std::string(lang::get("npc.citizenship_confirm")));
+		}
+	}
+
+	void in_game_screen::on_citizenship_confirm(bool confirmed)
+	{
+		if (confirmed && m_citizenship_npc_guid != 0)
+		{
+			send_npc_offering_request(m_citizenship_npc_guid, m_citizenship_offering_id);
+		}
+		m_citizenship_npc_guid = 0;
+		m_citizenship_offering_id = 0;
+	}
+
+	void in_game_screen::ask_engagement(std::uint32_t npc_guid, std::uint32_t offering_id)
+	{
+		m_engagement_npc_guid = npc_guid;
+		m_engagement_offering_id = offering_id;
+		m_dialogs.open(dialog_id::engagement_confirm);
+		if (auto* confirm = m_dialogs.find_as<yes_no_dialog>(dialog_id::engagement_confirm))
+		{
+			const bool combatant = m_player.get_engagement() == hb::shared::game::engagement::combatant;
+			confirm->set_message(std::string(lang::get(combatant ? "npc.engagement_confirm_return"
+			                                                     : "npc.engagement_confirm_enlist")));
+		}
+	}
+
+	void in_game_screen::on_engagement_confirm(bool confirmed)
+	{
+		if (confirmed && m_engagement_npc_guid != 0)
+		{
+			send_npc_offering_request(m_engagement_npc_guid, m_engagement_offering_id);
+		}
+		m_engagement_npc_guid = 0;
+		m_engagement_offering_id = 0;
+	}
+
+	void in_game_screen::report_citizenship()
+	{
+		// the granted notice and the new faction may land in either order; the line waits for both
+		if (!m_citizenship_granted_pending ||
+		    m_context.wearer_faction == static_cast<int>(hb::shared::game::faction::traveler))
+		{
+			return;
+		}
+		m_citizenship_granted_pending = false;
+		const std::string_view town_id = m_context.wearer_faction == static_cast<int>(hb::shared::game::faction::aresden)
+		                                     ? "world.faction.aresden"
+		                                     : "world.faction.elvine";
+		m_status_feed.push(status_kind::progress, "feed.citizenship_granted", {std::string(lang::get(town_id))});
 	}
 
 	void in_game_screen::send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id)

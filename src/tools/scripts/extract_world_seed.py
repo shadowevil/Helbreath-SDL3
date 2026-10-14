@@ -71,6 +71,7 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
   * npc_offerings  ref_id -> talk_node_id (kind 1), shop_id (kind 2), spell_shop_id (kind 5). A
                    ref_id on any other kind has nowhere to go and stops the extraction.
   * status_effects display_id '' -> NULL (NULL is what unset means).
+  * items          (HB-0521) sell_price -> value, the same values under the renamed column.
   * gameobjects    (HB-0321) the old placements table (id, object_id, map_id, x_pos, y_pos) is SPLIT into
                    the catalog gameobjects (id, display_id, category), gameobject_spawns
                    (object_id -> gameobject_id) and an empty gameobject_footprints. One catalog row per
@@ -213,6 +214,8 @@ TABLE_ORDER = [
     "npc_talk_choices",
     "shops",
     "shop_items",
+    # HB-0506: a listing's non-gold costs, after the listings and items they name.
+    "shop_item_costs",
     "status_effects",
     "status_effect_damage_modifiers",
     "spell_outcome_sets",
@@ -459,6 +462,13 @@ def adapt_status_effects(source, table, columns, rows):
     return columns, new_rows
 
 
+def adapt_items(source, table, columns, rows):
+    """HB-0521: items.sell_price was renamed value in place (Schemata renamed_from); the rows are unchanged."""
+    if "sell_price" not in columns:
+        return columns, rows
+    return [("value" if name == "sell_price" else name) for name in columns], rows
+
+
 def gameobject_categories():
     """gameobject_category's name -> stored value, read from src/shared/game/gameobject.h."""
     with open(GAMEOBJECT_HEADER, encoding="utf-8") as handle:
@@ -568,6 +578,7 @@ ADAPTERS = {
     "gameobjects": adapt_gameobjects,
     "npc_offerings": adapt_npc_offerings,
     "status_effects": adapt_status_effects,
+    "items": adapt_items,
     "gameobject_spawns": adapt_map_references,
     "map_teleports": adapt_map_references,
 }

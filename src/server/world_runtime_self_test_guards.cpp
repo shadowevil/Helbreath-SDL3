@@ -2,6 +2,7 @@
 
 #include "scripts/entity/attack_modules/spellcasting_module.h"
 #include "scripts/probe_scripts.h"
+#include "shared/game/dialogue.h"
 
 #include "shared/util/self_test.h"
 #include "shared/util/units.h"
@@ -1403,9 +1404,9 @@ namespace hb::server
 		owner.current_sp = pool_near_full;
 		restore.kind = static_cast<int>(game::item_effect::restore_mana);
 		owner_mark = owner.conn.queued_bytes().size();
-		sim.apply_item_effect(owner, restore, now);
+		static_cast<void>(sim.apply_item_effect(owner, restore, now));
 		restore.kind = static_cast<int>(game::item_effect::restore_stamina);
-		sim.apply_item_effect(owner, restore, now);
+		static_cast<void>(sim.apply_item_effect(owner, restore, now));
 		bool vitals_sent = false;
 		for (const net::message& sent : self_test_queued_messages(owner, owner_mark))
 		{
@@ -1914,6 +1915,316 @@ namespace hb::server
 		sim.reap_dead_creatures(now + sim.m_combat.corpse_linger_seconds + 1.0);
 		check(sim.find_npc(ids[0]) == nullptr && sim.find_npc(ids[1]) == nullptr && sim.find_npc(wild_guid) != nullptr,
 		      "summon logout: after the linger the dismissed summons are reaped and nothing else is");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_citizenship(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 515;
+		constexpr std::int64_t player_character = 5151;
+		constexpr std::uint32_t officer_guid = creature_guid_base + 5151;
+		constexpr std::uint64_t plenty = 100'000'000; // far past the 19 -> 20 bracket
+		constexpr int far_tiles = game::npc_interaction_range_tiles + 1;
+		const std::string_view aresden_hall = "cityhall_1";
+		const std::string_view elvine_hall = "cityhall_2";
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const std::optional<std::int64_t> hall_one = maps.id_of(aresden_hall);
+		const std::optional<std::int64_t> hall_two = maps.id_of(elvine_hall);
+		const bool ready = rig.loaded && field.has_value() && hall_one.has_value() && hall_two.has_value();
+		check(ready, "citizenship: the catalogs load, both city halls exist and a map has clear ground");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		check(sim.town_of_map(*hall_one) == game::faction::aresden &&
+		          sim.town_of_map(*hall_two) == game::faction::elvine && !sim.town_of_map(field->identity.id).has_value(),
+		      "citizenship: cityhall_1 leads to Aresden, cityhall_2 to Elvine, open ground to no town");
+
+		const game::tile_coord centre = field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
+		player.entity.set_faction(game::faction::traveler);
+		player.stats.level = game::traveler_level_cap;
+		player.experience = 0;
+		const std::uint64_t bracket = sim.m_levels.bracket(game::traveler_level_cap);
+		static_cast<void>(sim.advance_experience(player, plenty));
+		check(player.stats.level == game::traveler_level_cap && bracket > 0 && player.experience == bracket,
+		      "citizenship: a traveler at the cap stays at 19 and banks the full bracket to level 20, overflow discarded");
+
+		npc officer = self_test_creature(officer_guid, field->identity.id, centre.x + 1, centre.y);
+		const auto notice_of = [&](const auto& call)
+		{
+			const std::size_t mark = player.conn.queued_bytes().size();
+			call();
+			std::uint16_t code = 0;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					code = notice->code;
+				}
+			}
+			return code;
+		};
+		const auto code_of = [](net::notice_code code) { return static_cast<std::uint16_t>(code); };
+		const std::uint16_t no_town = notice_of([&] { sim.handle_citizenship_request(player, officer); });
+		player.map_id = *hall_one;
+		officer.map_id = *hall_one;
+		officer.entity.set_tile(static_cast<std::int16_t>(centre.x + far_tiles), static_cast<std::int16_t>(centre.y));
+		const std::uint16_t too_far = notice_of([&] { sim.handle_citizenship_request(player, officer); });
+		officer.entity.set_tile(static_cast<std::int16_t>(centre.x + 1), static_cast<std::int16_t>(centre.y));
+		player.stats.level = game::traveler_level_cap - 1;
+		const std::uint16_t too_low = notice_of([&] { sim.handle_citizenship_request(player, officer); });
+		player.stats.level = game::traveler_level_cap;
+		player.gm_mode = true; // no GM bypass: the same rules apply
+		player.entity.set_engagement(game::engagement::combatant); // HB-0519: citizenship resets it to civilian
+		const std::uint16_t granted = notice_of([&] { sim.handle_citizenship_request(player, officer); });
+		player.gm_mode = false;
+		const bool now_aresden = player.entity.get_faction() == game::faction::aresden;
+		const bool leveled_at_once = player.stats.level == game::traveler_level_cap + 1;
+		check(player.entity.get_engagement() == game::engagement::civilian && !player.engagement_changed_at.has_value(),
+		      "citizenship: a new citizen is a civilian, with no switch time, so enlisting is open at once");
+		const std::uint16_t again = notice_of([&] { sim.handle_citizenship_request(player, officer); });
+		check(no_town == code_of(net::notice_code::no_hall_town) &&
+		          too_far == code_of(net::notice_code::officer_out_of_range) &&
+		          too_low == code_of(net::notice_code::below_level_cap) &&
+		          granted == code_of(net::notice_code::citizenship_granted) && now_aresden &&
+		          again == code_of(net::notice_code::not_traveler),
+		      "citizenship: no town, too far and below the cap each refuse with their own notice; at the cap the "
+		      "Aresden hall grants Aresden; a citizen asking again is refused as not a traveler");
+		check(leveled_at_once, "citizenship: a full-bank traveler is level 20 right after the grant");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_engagement_switch(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 3;
+		constexpr std::uint32_t player_id = 519;
+		constexpr std::int64_t player_character = 5191;
+		constexpr std::uint32_t enemy_id = 520;
+		constexpr std::int64_t enemy_character = 5201;
+		constexpr std::uint32_t officer_guid = creature_guid_base + 5191;
+		constexpr std::int64_t start_unix = 1'000'000;
+		constexpr std::int64_t seconds_per_minute = 60;
+		const std::string_view aresden_hall = "cityhall_1";
+		const std::string_view elvine_hall = "cityhall_2";
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const std::optional<std::int64_t> hall_one = maps.id_of(aresden_hall);
+		const std::optional<std::int64_t> hall_two = maps.id_of(elvine_hall);
+		const bool ready = rig.loaded && field.has_value() && hall_one.has_value() && hall_two.has_value();
+		check(ready, "engagement switch: the catalogs load, both city halls exist and a map has clear ground");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_clients.reserve(2);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
+		client_session& enemy =
+			sim.self_test_enter_player(enemy_id, enemy_character, field->identity, centre.x, centre.y + 1);
+		enemy.entity.set_faction(game::faction::elvine);
+		enemy.entity.set_engagement(game::engagement::combatant);
+		npc officer = self_test_creature(officer_guid, *hall_one, centre.x + 1, centre.y);
+		player.map_id = *hall_one;
+		player.entity.set_engagement(game::engagement::civilian);
+		const std::int64_t cooldown = static_cast<std::int64_t>(sim.m_city_hall_tuning.switch_cooldown_minutes) *
+		                              seconds_per_minute;
+
+		const auto notice_of = [&](std::int64_t now_unix)
+		{
+			const std::size_t mark = player.conn.queued_bytes().size();
+			sim.handle_engagement_request(player, officer, now_unix);
+			std::uint16_t code = 0;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::action_notice> notice = net::action_notice::deserialize(sent))
+				{
+					code = notice->code;
+				}
+			}
+			return code;
+		};
+		const auto code_of = [](net::notice_code code) { return static_cast<std::uint16_t>(code); };
+		const auto may_attack = [&]()
+		{
+			return game::attack_permission_of(game::identity_of_player(player.entity),
+			                                  game::identity_of_player(enemy.entity),
+			                                  sim.m_combat.pvp) != game::attack_permission::forbidden;
+		};
+
+		// A traveler is refused.
+		player.entity.set_faction(game::faction::traveler);
+		const std::uint16_t traveler = notice_of(start_unix);
+		// The wrong town: an Aresden citizen at the Elvine hall.
+		player.entity.set_faction(game::faction::aresden);
+		officer.map_id = *hall_two;
+		player.map_id = *hall_two;
+		const std::uint16_t wrong_town = notice_of(start_unix);
+		officer.map_id = *hall_one;
+		player.map_id = *hall_one;
+		check(traveler == code_of(net::notice_code::not_hall_citizen) &&
+		          wrong_town == code_of(net::notice_code::not_hall_citizen) &&
+		          player.entity.get_engagement() == game::engagement::civilian && !player.engagement_changed_at.has_value(),
+		      "engagement switch: a traveler and a citizen at another town's hall are refused as not_hall_citizen");
+
+		// Civilian -> combatant at the own hall, never switched before: allowed, and the attack gate opens.
+		const bool gate_closed = !may_attack();
+		player.gm_mode = true; // no GM bypass, and no GM block either
+		const std::uint16_t enlisted = notice_of(start_unix);
+		player.gm_mode = false;
+		check(gate_closed && enlisted == code_of(net::notice_code::enlisted_combatant) &&
+		          player.entity.get_engagement() == game::engagement::combatant &&
+		          player.engagement_changed_at == start_unix && may_attack(),
+		      "engagement switch: a civilian enlists at their own hall, the switch time is kept, and the enemy-faction "
+		      "attack gate opens");
+
+		// The cooldown: one second short refuses, the full wait allows.
+		const std::uint16_t too_soon = notice_of(start_unix + cooldown - 1);
+		check(cooldown > 0 && too_soon == code_of(net::notice_code::switch_cooldown) &&
+		          player.entity.get_engagement() == game::engagement::combatant,
+		      "engagement switch: a second switch inside the cooldown is refused with switch_cooldown");
+
+		// A criminal may not return to civilian.
+		player.entity.set_criminal_count(1);
+		const std::uint16_t criminal = notice_of(start_unix + cooldown);
+		player.entity.set_criminal_count(0);
+		check(criminal == code_of(net::notice_code::criminal_cannot_return) &&
+		          player.entity.get_engagement() == game::engagement::combatant,
+		      "engagement switch: a criminal combatant is refused with criminal_cannot_return");
+
+		// Combatant -> civilian after the wait: allowed, and the gate closes again.
+		const std::uint16_t returned = notice_of(start_unix + cooldown);
+		check(returned == code_of(net::notice_code::returned_civilian) &&
+		          player.entity.get_engagement() == game::engagement::civilian &&
+		          player.engagement_changed_at == start_unix + cooldown && !may_attack(),
+		      "engagement switch: after the cooldown a combatant returns to civilian and the attack gate closes");
+
+		// Out of reach.
+		officer.entity.set_tile(static_cast<std::int16_t>(centre.x + game::npc_interaction_range_tiles + 1),
+		                        static_cast<std::int16_t>(centre.y));
+		const std::uint16_t far = notice_of(start_unix + cooldown * 2);
+		check(far == code_of(net::notice_code::officer_out_of_range),
+		      "engagement switch: out of the officer's reach is refused with officer_out_of_range");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_recall_scroll(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+		constexpr int recall_spell_id = 56;
+		constexpr int missing_spell_id = 59'999;
+		constexpr int scroll_id = 9524;
+		constexpr int dud_scroll_id = 9525;
+		constexpr int recall_effect_id = 9524;
+		constexpr int dud_effect_id = 9525;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t player_id = 524;
+		constexpr std::int64_t player_character = 5241;
+		constexpr std::uint64_t scroll_guid = 52401;
+		constexpr std::uint64_t dud_guid = 52402;
+		constexpr std::uint32_t scrolls_held = 2;
+		constexpr double late = 60.0; // past every beat of the cast
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		const spell_definition* recall = rig.loaded ? rig.spells.definition_of(recall_spell_id) : nullptr;
+		const bool ready = field.has_value() && recall != nullptr && recall->spell_name == "recall";
+		check(ready, "recall scroll: the catalogs load, a clear field, and spell 56 is recall");
+		if (!ready)
+		{
+			return check.ok();
+		}
+		// Its tooltip line is keyed by kind (effect.cast_on_self.description), both ways.
+		check(game::item_effect_key(game::item_effect::cast_on_self) == "cast_on_self" &&
+		          game::item_effect_of_key("cast_on_self") == game::item_effect::cast_on_self,
+		      "recall scroll: cast_on_self has its localization key, and the key maps back to the kind");
+		const auto define = [&rig](int item_id, int effect_id, int spell_id)
+		{
+			effect_definition effect;
+			effect.id = effect_id;
+			effect.effect_name = "self_test_cast_on_self";
+			effect.kind = static_cast<int>(game::item_effect::cast_on_self);
+			effect.trigger = static_cast<int>(game::effect_trigger::on_item_use);
+			effect.value_min = spell_id;
+			effect.value_max = spell_id;
+			rig.items.self_test_define_effect(effect);
+			item_definition scroll;
+			scroll.id = item_id;
+			scroll.item_name = "self_test_scroll";
+			scroll.item_type = static_cast<int>(game::item_type::consumable);
+			scroll.item_sub_type = static_cast<int>(game::item_sub_type::scroll);
+			scroll.material_type = static_cast<int>(game::material_type::paper);
+			scroll.max_stack = static_cast<int>(scrolls_held);
+			scroll.max_usage = 1;
+			scroll.effect_ids.front() = effect_id;
+			rig.items.self_test_define(scroll);
+		};
+		define(scroll_id, recall_effect_id, recall_spell_id);
+		define(dud_scroll_id, dud_effect_id, missing_spell_id);
+
+		world_runtime& sim = *rig.sim;
+		const game::tile_coord centre = field->centre;
+		sim.m_clients.reserve(1);
+		client_session& player =
+			sim.self_test_enter_player(player_id, player_character, field->identity, centre.x, centre.y);
+		const auto carry = [&player](std::uint64_t guid, int item_id)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(item_id);
+			row.quantity = scrolls_held;
+			row.location = location_inventory;
+			player.inventory.push_back(row);
+		};
+		carry(scroll_guid, scroll_id);
+		carry(dud_guid, dud_scroll_id);
+		const auto held = [&](std::uint64_t guid) -> std::uint32_t
+		{
+			const auto found = sim.find_inventory_item(player, guid);
+			return found != player.inventory.end() ? found->quantity : 0;
+		};
+
+		// A refused cast keeps the scroll: a spell the catalog cannot cast answers cast_failed.
+		player.current_mp = 0;
+		const std::size_t mark = player.conn.queued_bytes().size();
+		sim.handle_use_item(player, net::use_item_request{.guid = dud_guid}, 0.0);
+		bool failed = false;
+		for (const net::message& message : self_test_queued_messages(player, mark))
+		{
+			const std::optional<net::action_notice> notice = net::action_notice::deserialize(message);
+			failed = failed || (notice.has_value() &&
+			                    notice->code == static_cast<std::uint16_t>(net::notice_code::cast_failed));
+		}
+		check(failed && held(dud_guid) == scrolls_held,
+		      "recall scroll: a scroll whose spell cannot be cast answers cast_failed and is not spent");
+
+		// The recall scroll: no mana, no wind-up, no learned spell - the reader leaves the field and one scroll goes.
+		const std::int64_t from_map = player.map_id;
+		const int from_x = player.entity.tile_x();
+		const int from_y = player.entity.tile_y();
+		sim.handle_use_item(player, net::use_item_request{.guid = scroll_guid}, 0.0);
+		sim.advance_pending_casts(late);
+		const bool moved = player.map_id != from_map || player.entity.tile_x() != from_x ||
+		                   player.entity.tile_y() != from_y;
+		check(moved && held(scroll_guid) == scrolls_held - 1 && player.current_mp == 0 && !player.cast_armed,
+		      "recall scroll: reading it at 0 MP recalls the reader at once and spends one scroll");
 		return check.ok();
 	}
 

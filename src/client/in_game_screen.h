@@ -2146,7 +2146,7 @@ namespace hb::client
 		// time), or 0 if the clock has not synced yet. Used for the owner-window fade.
 		[[nodiscard]] std::uint64_t server_now_ms() const;
 		// A refused action's reason on the status feed (HB-0480): the wire code mapped to a lang.json line.
-		void show_notice(hb::shared::net::notice_code code);
+		void show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id = 0);
 		// A LOCAL event's status line (the force-attack latch, a client-side refusal), by lang.json id.
 		void show_local_notice(std::string_view lang_id, status_kind kind);
 		// A composed status line (the Scan readout, a script_text) on the feed.
@@ -2295,6 +2295,18 @@ namespace hb::client
 		// id-only request senders (no-ops when not networked, like every other send_*)
 		void send_npc_interact_request(std::uint32_t npc_guid);
 		void send_npc_offering_request(std::uint32_t npc_guid, std::uint32_t offering_id);
+		// HB-0515 citizenship: the Yes/No first, then the offering; the granted line once the new faction is known
+		void ask_citizenship(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void on_citizenship_confirm(bool confirmed);
+		void report_citizenship();
+		// HB-0519: the civilian / combatant switch's Yes/No (the question depends on our current engagement)
+		void ask_engagement(std::uint32_t npc_guid, std::uint32_t offering_id);
+		void on_engagement_confirm(bool confirmed);
+		std::uint32_t m_engagement_npc_guid = 0;       // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_engagement_offering_id = 0;    // its engagement offering
+		std::uint32_t m_citizenship_npc_guid = 0;      // the hall NPC the open confirm asks about (0 = none)
+		std::uint32_t m_citizenship_offering_id = 0;   // its citizenship offering
+		bool m_citizenship_granted_pending = false;    // notice 31 arrived; the line waits for the new faction
 		void send_npc_choice_request(std::uint32_t npc_guid, std::uint32_t choice_id);
 		void send_npc_leave_request(std::uint32_t npc_guid);
 		// queued click-to-talk: the interactable NPC we are walking toward (0 = none); update() sends the
