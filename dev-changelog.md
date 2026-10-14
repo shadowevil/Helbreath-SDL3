@@ -30,6 +30,7 @@
 - Added: `chat_command_request`/`chat_command_result` carry a `u16 request_id` echoed on every path; resource 19 rows carry `u8 category`; `chat_command_result::max_arguments` is 5 (HB-0529).
 - Added: `/reload` (GM) applies pending data migrations, runs the content sweep and answers the caller when it finishes with groups, migrations and cache resources, or `command_failed` with the restart reason; chat commands can defer their result (HB-0477).
 - Changed: `/gm` reads a parsed boolean and still toggles when omitted (HB-0529).
+- Fixed: content reload fingerprints now cover every table each loader reads: `shop_item_costs` and `items` for shops, item sets and localization for items, localization for spells, so price-only and text-only edits reload (HB-0530).
 
 ### Client
 - Fixed: the Character window doll draws the cape behind armour (layer constants in `character_sheet_dialog.h`), and the lamp shadow cutout excludes worn gear, so shadows no longer show through capes (HB-0520).

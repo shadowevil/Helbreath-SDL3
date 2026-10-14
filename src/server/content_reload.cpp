@@ -134,7 +134,11 @@ namespace hb::server
 	{
 		// Each list is what the group's loader reads; a table edit outside it cannot change what the server computes.
 		static const std::array<std::vector<table_read>, content_group_count> tables = {
-			std::vector<table_read>{{"items", {}}, {"item_effects", {}}},
+			std::vector<table_read>{{"items", {}},
+		                            {"item_effects", {}},
+		                            {"item_set_definitions", {}},
+		                            {"item_sets", {}},
+		                            {"localization", {}}},
 			std::vector<table_read>{{"creatures", {}},
 		                            {"creature_spawns", {}},
 		                            {"map_creature_limits", {}},
@@ -146,10 +150,14 @@ namespace hb::server
 		                            {"spell_aspects", {}},
 		                            {"aspects", {}},
 		                            {"status_effects", {}},
-		                            {"status_effect_damage_modifiers", {}}},
+		                            {"status_effect_damage_modifiers", {}},
+		                            {"localization", {}}},
 			std::vector<table_read>{
 				{"npc_offerings", {}}, {"npc_greetings", {}}, {"npc_talk_nodes", {}}, {"npc_talk_choices", {}}},
-			std::vector<table_read>{{"shops", {}}, {"shop_items", {}}},
+			std::vector<table_read>{{"shops", {}},
+		                            {"shop_items", {}},
+		                            {"shop_item_costs", {}},
+		                            {"items", {"id", "item_type"}}},
 			std::vector<table_read>{{"spell_shops", {}}, {"spell_shop_spells", {}}},
 			std::vector<table_read>{{"gameobjects", {"id", "display_id", "category"}},
 		                            {"gameobject_use_rules", {}},

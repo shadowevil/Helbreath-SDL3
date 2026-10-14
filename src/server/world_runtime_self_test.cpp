@@ -11028,6 +11028,30 @@ namespace hb::server
 		          events[0] == "swap shops" && shop != nullptr && shop->can_repair == (new_can_repair != 0),
 		      "content reload: a changed shop row reaches the shop catalog on the same check, with nothing pushed");
 
+		// 5b. A PRICE ONLY (HB-0530): every price lives in shop_item_costs, so a cost edit alone must reload the shops.
+		const hb::shared::db::row_set cost_rows =
+			world.select_rows("shop_item_costs", {"shop_item_id", "currency_item_id", "amount"}, {});
+		check(!cost_rows.empty(), "content reload: the verify world holds a shop cost row to edit");
+		if (!cost_rows.empty())
+		{
+			const std::int64_t cost_listing = cost_rows[0].int64(0);
+			const std::int64_t cost_currency = cost_rows[0].int64(1);
+			const std::int64_t cost_amount = cost_rows[0].int64(2);
+			const hb::shared::db::where cost_key = {{"shop_item_id", cost_listing}, {"currency_item_id", cost_currency}};
+			const auto set_cost = [&world, &cost_key](std::int64_t amount)
+			{ return world.update("shop_item_costs", {{"amount", amount}}, cost_key) == 1; };
+			const std::optional<std::uint64_t> shops_before = fingerprints[content_group_index(content_group::shops)];
+			const bool cost_edited = set_cost(cost_amount + 1);
+			const sweep_result cost_sweep = run_check();
+			check(cost_edited && cost_sweep.reloaded == 1 && events.size() == 1 && events[0] == "swap shops" &&
+			          fingerprints[content_group_index(content_group::shops)] != shops_before,
+			      "content reload: a cost-only edit moves the shops fingerprint and reloads the shop catalog");
+			const bool cost_restored = set_cost(cost_amount);
+			const sweep_result cost_back = run_check();
+			check(cost_restored && cost_back.reloaded == 1 && cost_back.refused == 0,
+			      "content reload: the cost, put back, reloads cleanly");
+		}
+
 		// 6. A ROW THE CATALOG REFUSES (defense on a weapon), with a damage edit riding along: neither side moves.
 		const std::int64_t refused_damage_max = new_damage_max + second_damage_step;
 		const bool fault_edited =
