@@ -1,6 +1,8 @@
 #include "npc_dialogue_bar.h"
 
+#include "asset_archives.h"
 #include "asset_ids.h"
+#include "client_config.h"
 #include "sound_manager.h"
 #include "content_box.h"
 #include "content_cache.h"
@@ -14,9 +16,12 @@
 #include "shared/util/log.h"
 #include "shared/util/units.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,25 +41,79 @@ namespace hb::client
 		{
 			return;
 		}
+		if (!m_portrait_slots_read)
+		{
+			m_portrait_slots_read = true;
+			load_portrait_slots();
+		}
 		// dense art drawn at UI size: each face resampled sharp to its exact pixels, never filtered LINEAR (HB-0295)
 		m_portraits_loaded = m_portraits.load_sharp_group(m_context.target, m_context.archives, portraits_group, 0,
 		                                                  portrait_bake_density, m_context.resampler, nullptr);
 		if (!m_portraits_loaded)
 		{
 			hb::log::warning("npc dialogue: npc_portraits.pak failed to load - conversations show no face");
+			return;
+		}
+		drop_slots_without_art();
+	}
+
+	void npc_dialogue_bar::drop_slots_without_art()
+	{
+		for (auto entry = m_portrait_slots.begin(); entry != m_portrait_slots.end();)
+		{
+			if (m_portraits.find(face_sprite_of(entry->second)) == nullptr)
+			{
+				hb::log::warning("npc dialogue: portrait slot {} for '{}' has no art, shows no face", entry->second,
+				                 entry->first);
+				entry = m_portrait_slots.erase(entry);
+				continue;
+			}
+			++entry;
+		}
+	}
+
+	void npc_dialogue_bar::load_portrait_slots()
+	{
+		const std::vector<std::uint8_t> bytes = m_context.archives.read_data(portrait_slots_path);
+		if (bytes.empty())
+		{
+			hb::log::warning("npc dialogue: no {} in the archive set - conversations show no face", portrait_slots_path);
+			return;
+		}
+		try
+		{
+			const nlohmann::json document = client_config::parse_with_comments(bytes.begin(), bytes.end());
+			const auto table = document.find("portraits");
+			if (table == document.end() || !table->is_object())
+			{
+				hb::log::warning("npc dialogue: {} has no \"portraits\" object", portrait_slots_path);
+				return;
+			}
+			for (const auto& [internal_name, slot] : table->items())
+			{
+				if (!slot.is_number_integer() || slot.get<std::int64_t>() < 0 ||
+				    slot.get<std::int64_t>() > max_portrait_slot)
+				{
+					hb::log::warning("npc dialogue: portrait slot for '{}' is not a slot number, skipped", internal_name);
+					continue;
+				}
+				m_portrait_slots[internal_name] = slot.get<int>();
+			}
+		}
+		catch (const std::exception& error)
+		{
+			hb::log::error("npc dialogue: {} parse failed: {}", portrait_slots_path, error.what());
 		}
 	}
 
 	int npc_dialogue_bar::face_slot_of(const std::string& internal_name) const
 	{
-		for (const portrait_entry& entry : portrait_slots)
+		const auto found = m_portrait_slots.find(internal_name);
+		if (found == m_portrait_slots.end())
 		{
-			if (internal_name == entry.internal_name)
-			{
-				return entry.slot;
-			}
+			return no_face_slot;
 		}
-		return -1;
+		return found->second;
 	}
 
 	void npc_dialogue_bar::open_menu(std::uint32_t npc_guid, std::uint16_t creature_id,
@@ -312,8 +371,11 @@ namespace hb::client
 		{
 			const hb::shared::sprite_sheet::sprite_frame face =
 				m_portraits[face_sprite_of(face_slot)].get_frame(0);
-			med_w = static_cast<int>(std::lround(static_cast<float>(med_h) * face.logical_width()
-			                                     / face.logical_height()));
+			if (face.logical_height() > 0)
+			{
+				med_w = static_cast<int>(std::lround(static_cast<float>(med_h) * face.logical_width()
+				                                     / face.logical_height()));
+			}
 		}
 
 		const int available_w = target.ui_width() - 2 * bar_edge_margin;
@@ -528,6 +590,10 @@ namespace hb::client
 	{
 		sprite& portrait = m_portraits[sprite_index];
 		const hb::shared::sprite_sheet::sprite_frame frame = portrait.get_frame(0);
+		if (frame.logical_width() <= 0 || frame.logical_height() <= 0)
+		{
+			return; // no art: the bronze well stays empty rather than dividing by zero
+		}
 		// contain-fit, centred: the whole face always shows (a cover-crop sliced heads off)
 		const float fit_x = static_cast<float>(dest.width) / static_cast<float>(frame.logical_width());
 		const float fit_y = static_cast<float>(dest.height) / static_cast<float>(frame.logical_height());

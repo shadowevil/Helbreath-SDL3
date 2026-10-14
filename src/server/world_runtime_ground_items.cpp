@@ -504,7 +504,7 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_pickup);
 		// Gold is gained through the one gold path; anything else arrives as a picked-up row.
 		const int taken =
-			def->id == game::gold_item_id
+			def->id == m_items.gold_item_id()
 				? static_cast<int>(grant_gold(session, intake.accepted, gold_source::pickup, unit))
 				: grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
 				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up);

@@ -14,6 +14,7 @@ namespace hb::client
 {
 
 	class asset_archives;
+	struct loaded_sprite;
 
 	// Alpha above this is a solid, hittable pixel; fainter anti-aliased edges are not. Item and entity
 	// hit-testing share it so they agree. The >= 5 px hit margin is the caller's, not baked in here.
@@ -32,6 +33,11 @@ namespace hb::client
 		// `margin` pixels (Chebyshev) of a solid pixel of the entity's current action + animation frame.
 		[[nodiscard]] bool hit_test(const hb::shared::game::entity& subject, bool is_player, int rel_x, int rel_y,
 		                            int margin);
+
+		// Builds a creature kind's masks (keyed by its display_id) from sheets the caller already decoded, so the
+		// kind is not decoded a second time (HB-0173). A no-op when the kind is already built.
+		void build_from_decoded(std::uint32_t key, std::string_view prefix,
+		                        const std::vector<loaded_sprite>& sprites);
 
 		// Top of the current silhouette relative to the foot anchor (negative = above), for a label over the head.
 		// A safe default when the art is unavailable.
@@ -93,6 +99,9 @@ namespace hb::client
 		static constexpr int default_top_offset = -32;
 		// body_bounds unions sheets 0..this: stand_peace, stand_combat, walk_peace, walk_combat (entity_action order)
 		static constexpr std::size_t body_box_last_sheet = 3;
+
+		// Fills `kind` from decoded sheets (the one mask-building loop).
+		void fill_masks(kind_masks& kind, std::string_view prefix, const std::vector<loaded_sprite>& sprites);
 
 		// Resolving an entity's masks.
 		[[nodiscard]] static std::uint32_t mask_key(const hb::shared::game::entity& subject, bool is_player);

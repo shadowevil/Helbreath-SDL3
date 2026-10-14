@@ -1,11 +1,13 @@
 # gamedata data migrations
 
-Deliberately empty, and the directory exists so it stays that way visibly.
+The `gamedata` schema holds runtime state: live creature instances, the sky, the world clock, items lying on the
+ground, each shop's buy-back list. Almost every row is produced by a running world, so it carries only what must
+exist before the first one is written, plus the occasional one-off reshape:
 
-The `gamedata` schema holds nothing but runtime state: live creature instances, the sky, the world clock,
-items lying on the ground, a shop's buy-back list. Every row of it is produced by a running world
-and can be regenerated from `world`'s spawn definitions, so **there is no seed and there never
-will be** - a fresh `gamedata` schema is an empty one, and the world refills it on the next boot.
+| file | what it does |
+|---|---|
+| `0001_town_treasuries.sql` | One city-tax treasury row per town, Aresden 3 and Elvine 4, at 0 gold (HB-0516). |
+| `0002_buyback_per_shop.sql` | `-- phase: before_schema`: empties `buyback_history` before the schema pass adds its NOT NULL `shop_id` (user ruling: existing buy-backs are dropped; HB-0538). A fresh schema records it without running it. |
 
 The schema is code: `src/schema/models/gamedata_model.cpp` (the `hb_schema` library). The WORLD
 server builds and heals the schema against that model before it looks in here, once the login server has

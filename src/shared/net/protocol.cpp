@@ -319,7 +319,7 @@ namespace hb::shared::net
 			writer.write_u8(item.worn_slot);
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
-			writer.write_u8(item.pos_z);
+			writer.write_u16(item.pos_z);
 			writer.write_u16(item.current_durability);
 			writer.write_u16(item.max_durability);
 			writer.write_u8(item.is_soulbound); // appended (HB-0502)
@@ -334,7 +334,7 @@ namespace hb::shared::net
 			item.worn_slot = reader.read_u8();
 			item.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			item.pos_y = static_cast<std::int16_t>(reader.read_u16());
-			item.pos_z = reader.read_u8();
+			item.pos_z = reader.read_u16();
 			item.current_durability = reader.read_u16();
 			item.max_durability = reader.read_u16();
 			item.is_soulbound = reader.read_u8();
@@ -3431,28 +3431,84 @@ namespace hb::shared::net
 	message inventory_update::serialize() const
 	{
 		payload_writer writer(id);
-		const std::size_t count = std::min(items.size(), max_inventory_items);
-		writer.write_u16(static_cast<std::uint16_t>(count));
-		for (std::size_t i = 0; i < count; ++i)
+		writer.write_u16(slot_limit);
+		writer.write_u16(slots_used);
+		// the caller checked fits(); every row is written, so an oversize snapshot fails at the frame, never quietly
+		writer.write_u16(static_cast<std::uint16_t>(items.size()));
+		for (const inventory_item& item : items)
 		{
-			write_inventory_item(writer, items[i]);
+			write_inventory_item(writer, item);
 		}
 		return writer.take();
 	}
 
 	std::optional<inventory_update> inventory_update::deserialize(const message& received)
 	{
-		return read_message<inventory_update>(received, [](payload_reader& reader, auto& value)
+		bool within_bound = true;
+		std::optional<inventory_update> update =
+			read_message<inventory_update>(received, [&within_bound](payload_reader& reader, auto& value)
 		{
-			const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_inventory_items);
+			value.slot_limit = reader.read_u16();
+			value.slots_used = reader.read_u16();
+			const std::size_t count = reader.read_u16();
+			if (count > max_inventory_items)
+			{
+				within_bound = false; // refused, never clamped
+				return;
+			}
 			value.items.reserve(count);
-			for (std::size_t i = 0; i < count; ++i)
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
 			{
 				inventory_item item;
 				read_inventory_item(reader, item);
 				value.items.push_back(item);
 			}
 		});
+		if (!within_bound)
+		{
+			return std::nullopt;
+		}
+		return update;
+	}
+
+	message item_durability_update::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(static_cast<std::uint16_t>(items.size()));
+		for (const item_durability_entry& entry : items)
+		{
+			writer.write_u64(entry.guid);
+			writer.write_u16(entry.current_durability);
+		}
+		return writer.take();
+	}
+
+	std::optional<item_durability_update> item_durability_update::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u16();
+		if (count > max_item_durability_entries)
+		{
+			return std::nullopt; // refused, never clamped
+		}
+		item_durability_update value;
+		value.items.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			item_durability_entry entry;
+			entry.guid = reader.read_u64();
+			entry.current_durability = reader.read_u16();
+			value.items.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt;
+		}
+		return value;
 	}
 
 	message inventory_move_request::serialize() const
@@ -3461,7 +3517,7 @@ namespace hb::shared::net
 		writer.write_u64(guid);
 		writer.write_u16(static_cast<std::uint16_t>(pos_x));
 		writer.write_u16(static_cast<std::uint16_t>(pos_y));
-		writer.write_u8(pos_z);
+		writer.write_u16(pos_z);
 		return writer.take();
 	}
 
@@ -3472,7 +3528,7 @@ namespace hb::shared::net
 			value.guid = reader.read_u64();
 			value.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			value.pos_y = static_cast<std::int16_t>(reader.read_u16());
-			value.pos_z = reader.read_u8();
+			value.pos_z = reader.read_u16();
 		});
 	}
 

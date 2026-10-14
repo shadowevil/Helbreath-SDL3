@@ -292,7 +292,6 @@ namespace hb::server
 		static constexpr int pickup_fan_step = 16;   // spacing of the fan-out grid around the centre
 		static constexpr int pickup_fan_columns = 5; // the fan wraps every this many slots
 		static constexpr int pickup_fan_rows = 5;    // and starts over after this many rows, so it stays on the chest
-		static constexpr int inventory_pos_z_max = std::numeric_limits<std::uint8_t>::max(); // wire bound (u8)
 		static constexpr auto location_equipped = static_cast<std::uint8_t>(hb::shared::game::item_location::equipped);
 		static constexpr auto location_inventory = static_cast<std::uint8_t>(hb::shared::game::item_location::inventory);
 		static constexpr double min_step_pause_seconds = 0.05; // floor on a creature's on-tile rest (one server tick)
@@ -615,10 +614,13 @@ namespace hb::server
 			// Guids whose durability wore since it was last queued: the dirty-item snapshot flushed on
 			// durability_flush_interval_seconds, by save_player and at logout. A break is queued at once.
 			std::unordered_set<std::uint64_t> worn_item_guids;
+			// Guids whose durability changed (without breaking) since the last tick's flush; flush_durability_sends
+			// sends their current values as one item_durability_update (HB-0335).
+			std::unordered_set<std::uint64_t> durability_unsent;
 			// The character's buy-back pool, loaded at entry; every sale and buy-back changes it here first.
 			std::vector<buyback_pool_row> buyback_pool;
-			// Rows the last inventory snapshot could not carry (0 = it carried them all); logged when it changes.
-			std::size_t snapshot_rows_dropped = 0;
+			// Rows of the last snapshot refused for passing the wire's bound (0 = it was sent); logged when it changes.
+			std::size_t snapshot_rows_refused = 0;
 			// ground-item instance ids this connection has been told about (a parallel interest set, like
 			// known_object_ids). Driven by the observer's movement AND by drops/pickups/despawns nearby.
 			std::vector<std::uint32_t> known_ground_item_ids;
@@ -1254,6 +1256,10 @@ namespace hb::server
 		// Answers the client's cache hash-validation (loc_item/effect/map/creature). Stateless, so it is served
 		// before OR after world entry.
 		void handle_cache_sync(client_session& session, const hb::shared::net::cache_sync_request& request);
+		// HB-0555: one answer as several responses, each under the payload cap; a resource over the cap alone is
+		// logged and left out.
+		[[nodiscard]] static std::vector<hb::shared::net::cache_sync_response> split_cache_sync_response(
+			hb::shared::net::cache_sync_response response);
 		// Clock sync + latency probe: replies with the server's unix time, echoing the client's token so the client
 		// can match the reply and measure the round-trip.
 		void handle_server_time(client_session& session, const hb::shared::net::server_time_request& request);
@@ -1739,6 +1745,16 @@ namespace hb::server
 		// May a bag at or over its limit still fill a stack it already holds? A top-up takes no new slot.
 		// PM assumption, unconfirmed by the user: yes. To refuse while over: `return slots_used <= slot_limit;`.
 		[[nodiscard]] static bool bag_tops_up_at(int slots_used, int slot_limit);
+		// The most slots anything may fill, past the limit included (user, 2026-10-14): 1.5x the limit (the limit
+		// plus a 1/bag_ceiling_headroom_divisor share), at least bag_ceiling_floor, never past the wire's bound.
+		[[nodiscard]] int bag_slot_ceiling() const;
+		// THE GATE for any grant allowed past the limit (a soulbound return, a quest reward that must land): the
+		// slots it may still fill under the ceiling. No such path exists yet; bag_intake_of stops at the limit.
+		[[nodiscard]] int slots_under_ceiling(const client_session& session) const;
+		// Rows the snapshot can still carry (currency and storage included): what a new row needs, whatever slots say.
+		[[nodiscard]] static int rows_free(const client_session& session);
+		static constexpr int bag_ceiling_headroom_divisor = 2; // headroom = limit / 2, so the ceiling is 1.5x
+		static constexpr int bag_ceiling_floor = 200;
 		// What the bag does with `quantity` of one item coming in.
 		struct bag_intake
 		{
@@ -2043,12 +2059,12 @@ namespace hb::server
 		[[nodiscard]] scripts::attack_list attacks_of(const npc& subject);
 		// A swing always; a spell when script_world::can_cast says so (mana and its cooldown).
 		[[nodiscard]] bool attack_usable(const npc& subject, const scripts::attack_option& attack) const;
-		// A reach kept to 1..spell_view_range_tiles, the framework's one ceiling (HB-0413): sight only governs
+		// A reach kept to 1..attack_reach_tiles, the framework's one ceiling (HB-0413): sight only governs
 		// acquiring a target, so a declared reach is never cut to it. Pure.
 		[[nodiscard]] static scripts::reach_band clamped_reach(scripts::reach_band reach);
 		// An attack's band as the framework uses it: a swing's reach clamped as above; a spell's band is a soft limit
 		// kept to the spell's own cast range, the rule a player's cast is held to (spell_definition::cast_range_tiles,
-		// floored at spell_view_range_tiles at load).
+		// set to attack_reach_tiles at load).
 		[[nodiscard]] scripts::reach_band attack_band(const scripts::attack_option& attack) const;
 		// THE CAST-FIRST PICK (HB-0413): among the attacks it can use now whose band holds `gap`, one roll over 0..99
 		// walks the spells in order by their chance_percent (each its share of all attacks); a roll past them picks one
@@ -2059,7 +2075,8 @@ namespace hb::server
 			const scripts::attack_option* attack = nullptr;
 			bool cast_missed = false;
 		};
-		[[nodiscard]] attack_pick pick_attack(const npc& subject, const scripts::attack_list& attacks, int gap);
+		[[nodiscard]] attack_pick pick_attack(const npc& subject, const scripts::attack_list& attacks, int gap,
+		                                      int spell_gap);
 		// The tile a spell lands on: `tiles_past` tiles beyond `target` on the line caster -> target (the major axis
 		// steps one tile at a time), or `target` itself when they share a tile or tiles_past is 0. Pure.
 		[[nodiscard]] static hb::shared::game::tile_coord tile_past(hb::shared::game::tile_coord caster,
@@ -2440,6 +2457,18 @@ namespace hb::server
 		// Kills a player in place (dead, 0 hp, the dying pose; no warp until a revive), cancels any cast and sheds
 		// the statuses that do not persist through death, announcing the set a revive stands up with.
 		void kill_player(client_session& session, double now);
+		// HB-0483: the map a faction calls home (the starting map for a traveler or an unloaded home).
+		[[nodiscard]] std::int64_t home_map_for(hb::shared::game::faction affiliation) const;
+		// HB-0483: where a character enters. The stored position when it is usable, else the faction home's initial
+		// point, else the starting map's; nullopt only when none of them resolves. `recalled` is set for a fallback.
+		struct entry_placement
+		{
+			std::int64_t map_id = 0;
+			spawn_point spawn;
+			bool recalled = false;
+		};
+		[[nodiscard]] std::optional<entry_placement> place_entry(const stored_character& loaded,
+		                                                         const std::string& character_name) const;
 		// The faction-home map's initial spawn a revive sends a player to (the starting map for travelers, or when
 		// the home map is not loaded).
 		[[nodiscard]] map_teleport revive_destination(const client_session& session) const;
@@ -2578,6 +2607,8 @@ namespace hb::server
 		void note_spell_resist(client_session& victim, int element, bool resisted);
 		// One 0x0205 per owner with a gain this pass (bundle-network-messages rule).
 		void flush_mastery_sends();
+		// HB-0335: one item_durability_update per owner per pass, however many wears it held.
+		void flush_durability_sends();
 		// Moves the marked rows into `unit` (save_player and the periodic flush).
 		void take_mastery_progress(client_session& session, write_unit& unit);
 		void flush_mastery_progress();
@@ -3140,7 +3171,7 @@ namespace hb::server
 		// No release fizzles at any INT while magic failure is unbuilt (HB-0261): the chance is 100 at INT 12, 26 and 50.
 		[[nodiscard]] static bool self_test_spell_success_chance();
 		// HB-0375: the bow's falloff curve at the default dials (0, 1, 7.5, 15 tiles -> 100, 99, 82, 50%) and its
-		// clamp, the range gate with its 12x9 box, the rounding rule, the impact delay and the attack_event /
+		// clamp, the range gate with its reach circle, the rounding rule, the impact delay and the attack_event /
 		// ranged_impact / item row wire. Pure, no world.
 		[[nodiscard]] static bool self_test_ranged_falloff_and_reach();
 		// HB-0375: shots on the self-test's world with the seeded Long Bow and Arrow - one arrow spent from the first
@@ -3207,6 +3238,8 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_interserver_hello();
 		// cache_update_batch (HB-0477): its id, the count + verbatim cache_update bodies, a round trip, a short payload.
 		[[nodiscard]] static bool self_test_cache_update_batch();
+		// HB-0555: a ~75 KB cache_sync answer splits into parts under the cap, every resource kept once.
+		[[nodiscard]] static bool self_test_cache_sync_split();
 #ifdef DEF_CLAUDE_TESTING
 		// HB-0478: the wire, the shared parser's order, the per-role blob, resolve (a gated command answers byte for
 		// byte as a missing one), the link step and the audit statement.
@@ -3265,6 +3298,9 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_creature_cadence(hb::shared::db::database& world, map_service& maps);
 		// HB-0329: a preload for a character still in the world answers already_in_game, not server_error.
 		[[nodiscard]] static bool self_test_preload_duplicate(hb::shared::db::database& world, map_service& maps);
+		[[nodiscard]] static bool self_test_entry_recall(hb::shared::db::database& world, map_service& maps);
+		// HB-0483 end to end through a scripted store: the recall's row rewrite, the next login, the untouched cases.
+		[[nodiscard]] static bool self_test_entry_recall_round_trip(hb::shared::db::database& world, map_service& maps);
 		// HB-0354: the post-action move hold through the real handlers - a step inside it is refused as
 		// action_recovery, one from hold - tolerance is accepted, a cancel starts it (an empty one does not), a held
 		// attack is not slowed, and the stagger refusal is unchanged.
@@ -3323,6 +3359,8 @@ namespace hb::server
 		// HB-0282: the bag limit counts slots - stacks, worn pieces, gold, a lowered limit, the top-up rule, the
 		// split mint, a partial pickup, the placement fan and the snapshot's bound.
 		[[nodiscard]] static bool self_test_bag_slots(hb::shared::db::database& world, map_service& maps);
+		// HB-0335: the durability update's wire and bound, the per-tick coalescing, a quiet tick, and a break.
+		[[nodiscard]] static bool self_test_durability_update(hb::shared::db::database& world, map_service& maps);
 
 		// --- HB-0395 groundwork: the fire points' probe and their tests (world_runtime_self_test_groundwork_b.cpp) ---
 		enum class fire_point : std::uint8_t
@@ -3970,6 +4008,9 @@ namespace hb::server
 		[[nodiscard]] static const row_shape& town_treasury_shape();
 		// The character's buy-back pool (newest first, capped at the shared pool max), as the wire rows - from
 		// the session's pool, which world enter loaded and every sale and buy-back keeps current.
+		// Drops one shop's oldest buy-back rows (lowest sold_at, then lowest id) until `keep` of that shop remain, each
+		// removal into `unit`; the count dropped (HB-0537). Every shop keeps its own pool (HB-0538).
+		std::size_t trim_buyback_pool(client_session& session, int shop_id, std::size_t keep, write_unit& unit);
 		[[nodiscard]] std::vector<hb::shared::net::shop_sold_row> load_buyback_rows(
 			const client_session& session) const;
 		// Queue a shop_state carrying the current buy-back pool (after a sell / buy-back changed it).
@@ -4000,9 +4041,16 @@ namespace hb::server
 		bool spend_gold(client_session& session, std::int64_t amount, write_unit& unit);
 		// The same for any currency item, across all its bag stacks.
 		bool spend_currency(client_session& session, int currency_item_id, std::int64_t amount, write_unit& unit);
-		// The first listing cost the character cannot cover for `quantity` units, or nullopt when all are covered.
-		[[nodiscard]] std::optional<int> missing_currency(const client_session& session, const shop_item& listing,
-		                                                  int quantity) const;
+		// A whole charge: the total owed per currency item id, gold included (HB-0531). Rows of one currency sum.
+		using currency_charge = std::map<int, std::int64_t>;
+		// What `quantity` units of a listing cost: its gold price and every other cost row, summed per currency.
+		[[nodiscard]] currency_charge listing_charge(const shop_item& listing, int quantity);
+		// The first currency of `charge` the character cannot cover in full, or nullopt when all are covered.
+		[[nodiscard]] std::optional<int> short_currency(const client_session& session,
+		                                                const currency_charge& charge) const;
+		// Spends a whole charge, all or nothing: every currency is planned before any stack moves, so a shortfall
+		// anywhere returns false with the session and `unit` untouched.
+		bool spend_charge(client_session& session, const currency_charge& charge, write_unit& unit);
 		// One currency stack a gold debit touches: what is LEFT of it afterwards (0 = spent, its row removed).
 		struct gold_debit_step
 		{
@@ -4040,7 +4088,8 @@ namespace hb::server
 		void apply_weapon_wear(client_session& session);
 		// Wear one point off ONE random worn destructible piece after the player takes a hit.
 		void apply_armor_wear(client_session& session);
-		// Shared wear core: decrement by `amount` and mark the guid worn for the snapshot flush; at 0 break the
+		// Shared wear core: decrement by `amount` and mark the guid worn for the snapshot flush and for the tick's
+		// item_durability_update; at 0 break the
 		// item (queued at once, auto-unequip + notice + snapshot + observer re-skin).
 		void wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount);
 
@@ -4224,6 +4273,7 @@ namespace hb::server
 		city_hall_tuning m_city_hall_tuning; // HB-0519: the engagement switch cooldown
 		hb::shared::game::shop_rates m_shop_rates; // shop prices, the per-mille numbers world_rules sends
 		int m_city_tax_percent = 0; // HB-0516, read once at boot; server-only, never sent
+		int m_buyback_pool_max = world_config::default_buyback_pool_max; // HB-0537, live
 		// A town's treasury as last written: whole gold, and the carried fraction in hundredths (0..99).
 		struct town_treasury
 		{

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/attack_reach.h"
 #include "shared/game/item.h"
 #include "shared/game/tile_geometry.h"
 
@@ -11,19 +12,6 @@ namespace hb::shared::game
 
 	// RANGED ATTACK RULES (HB-0375, plans/bows_and_arrows.md sect. 2-3): shared so the client decides "close enough
 	// to shoot" exactly as the server validates it.
-
-	// The reach box is the 1999 800x600 view, fixed whatever window a player uses (user, 2026-10-06).
-	inline constexpr int ranged_reference_view_width_pixels = 800;
-	inline constexpr int ranged_reference_view_height_pixels = 600;
-	// 800 / 32 / 2 = 12 tiles either side of the shooter, and 600 / 32 / 2 = 9 above and below.
-	inline constexpr int ranged_view_half_width_tiles = ranged_reference_view_width_pixels / tile_pixels / 2;
-	inline constexpr int ranged_view_half_height_tiles = ranged_reference_view_height_pixels / tile_pixels / 2;
-	// The box's corner, sqrt(12^2 + 9^2) = 15 tiles: no shot reaches farther, whatever max_range_tiles says.
-	inline constexpr int ranged_view_corner_tiles = 15;
-	static_assert(ranged_view_corner_tiles * ranged_view_corner_tiles ==
-	                  ranged_view_half_width_tiles * ranged_view_half_width_tiles +
-	                      ranged_view_half_height_tiles * ranged_view_half_height_tiles,
-	              "the corner distance must be the 12x9 box's diagonal");
 
 	// min_damage_pct is a percentage of the bow's roll; this is 100%.
 	inline constexpr double ranged_percent_whole = 100.0;
@@ -50,21 +38,15 @@ namespace hb::shared::game
 		return std::sqrt(static_cast<double>(dx * dx + dy * dy));
 	}
 
-	// May a shot reach a target dx, dy tiles away? Not the shooter's own tile, inside the 12x9 box, and no farther
-	// than max_range_tiles in a straight line (compared squared, so both sides agree to the tile).
+	// May a shot reach a target dx, dy tiles away? Not the shooter's own tile, inside the shared attack circle
+	// (attack_reach.h), and no farther than max_range_tiles (compared squared, so both sides agree to the tile).
 	[[nodiscard]] constexpr bool in_ranged_reach(int dx, int dy, int max_range_tiles)
 	{
-		const int across = dx < 0 ? -dx : dx;
-		const int down = dy < 0 ? -dy : dy;
-		if (across == 0 && down == 0)
+		if (dx == 0 && dy == 0)
 		{
 			return false;
 		}
-		if (across > ranged_view_half_width_tiles || down > ranged_view_half_height_tiles)
-		{
-			return false;
-		}
-		return dx * dx + dy * dy <= max_range_tiles * max_range_tiles;
+		return within_attack_reach(dx, dy) && within_attack_reach(dx, dy, max_range_tiles);
 	}
 
 	// THE ARROW'S FLIGHT (user, 2026-10-06: the damage lands as the arrow does, "it just needs to look like the

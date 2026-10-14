@@ -153,6 +153,7 @@ namespace hb::server
 	{
 		bool is_soulbound = false; // HB-0502: the sold instance was bound; the buy-back copy stays bound
 		std::int64_t id = 0;
+		int shop_id = 0; // HB-0538: the shop it was sold at, the only one that buys it back
 		int item_id = 0;
 		int quantity = 1;
 		int sale_value = 0;

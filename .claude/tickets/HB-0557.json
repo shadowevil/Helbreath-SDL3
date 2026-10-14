@@ -1,0 +1,20 @@
+{
+  "id": "HB-0557",
+  "summary": "Cache resource over the 48 KiB cap is never delivered",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T16:09:35Z",
+  "updated": "2026-10-14T16:09:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0555"
+    ]
+  },
+  "body": "From the HB-0555 review (L2). A single cache resource that is larger than the 48 KiB payload cap is left out of cache_sync_response, with a log::error. Because it never arrives, the client keeps hash 0 for it, asks for it again on every world entry, and the server logs the error every time.\n\nThe largest resource today is about 14 KB, so nothing hits this yet. Fix it by streaming or chunking a single resource across messages, which needs a client <-> server contract agreed first.\n\nThe login-side cache_service has the same cap exposure; this is unverified.\n"
+}

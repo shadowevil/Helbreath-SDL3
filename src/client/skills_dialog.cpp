@@ -1,8 +1,12 @@
 #include "skills_dialog.h"
 
 #include "asset_ids.h"
+#include "content_box.h" // stroke_rounded_rect, ui_corner_radius_tight
 #include "content_cache.h"
 #include "font.h"
+#include "font_cache.h"
+#include "graphics_settings.h" // effective_ui_scale
+#include "panel.h" // draw_dashed_outline
 #include "lang.h"
 #include "shared/util/log.h"
 #include "screen.h"
@@ -55,10 +59,9 @@ namespace hb::client
 			m_group_names[i] = lang::localized(mastery_display::group_name_keys[i]);
 		}
 		m_rank_bonuses = lang::localized("skills.rank_bonuses");
-		m_not_learned = lang::localized("skills.not_learned");
-		m_cost_label = lang::localized("skills.cost");
-		m_cooldown_label = lang::localized("skills.cooldown");
-		m_requires_label = lang::localized("skills.requires");
+		m_draft_title = lang::localized("skills.placeholder.detail_title");
+		m_draft_line = lang::localized("skills.placeholder.detail_line");
+		m_stamp_text = lang::localized("skills.placeholder.stamp");
 	}
 
 	void skills_dialog::set_masteries(const content_cache& content,
@@ -71,7 +74,7 @@ namespace hb::client
 		m_source_stamp = stamp;
 		build_static_text(); // client strings follow a locale change made while the window is open
 		build_mastery_text(content, held);
-		build_skill_text(content);
+		build_skill_text();
 		m_text_dirty = true;
 		if (m_row_height > 0)
 		{
@@ -147,39 +150,17 @@ namespace hb::client
 		                                               {"{cap}", std::to_string(mastery_display::mastery_points_cap)}});
 	}
 
-	void skills_dialog::build_skill_text(const content_cache& content)
+	void skills_dialog::build_skill_text()
 	{
-		const content_localization& loc = content.localization();
-		constexpr std::string_view mastery_namespace = mastery_display::loc_namespace;
 		m_skills.clear();
+		int number = 0;
 		for (const placeholder::skill_row& row : placeholder::skills)
 		{
-			const std::size_t group = static_cast<std::size_t>(row.group);
-			// the requirement is met when the roster mastery it names has reached the rank
-			bool met = false;
-			for (const mastery_text& mastery : m_masteries)
-			{
-				if (mastery.internal_name == row.requires_mastery)
-				{
-					met = mastery.rank >= row.requires_rank;
-				}
-			}
+			++number;
 			m_skills.push_back(skill_text{
-				.name = lang::localized(row.name_key),
-				.cost_line = fill("skills.row_cost", {{"{stamina}", std::to_string(row.stamina)},
-				                                      {"{seconds}", std::to_string(row.cooldown_seconds)}}),
-				.group_line = fill("skills.skill_group", {{"{group}", m_group_names[group]}}),
-				.description = lang::localized(row.description_key),
-				.cost = fill("skills.cost_value", {{"{stamina}", std::to_string(row.stamina)}}),
-				.cooldown = fill("skills.cooldown_value", {{"{seconds}", std::to_string(row.cooldown_seconds)}}),
-				.requires_value = fill("skills.requires_value",
-				                       {{"{mastery}", loc.resolve(mastery_namespace, row.requires_mastery, name_field,
-				                                                  row.requires_mastery)},
-				                        {"{rank}", std::to_string(row.requires_rank)}}),
-				.icon = row.icon,
-				.group = group,
-				.learned = row.learned,
-				.requirement_met = met});
+				.name = fill("skills.placeholder.name", {{std::string(number_token), std::to_string(number)}}),
+				.cost_line = lang::localized("skills.placeholder.cost_line"),
+				.group = static_cast<std::size_t>(row.group)});
 		}
 	}
 
@@ -189,6 +170,10 @@ namespace hb::client
 		m_label_line = ctx.dialog_font_label.get_line_height();
 		m_bold_line = ctx.dialog_font_bold.get_line_height();
 		m_row_height = 2 * row_pad_y + std::max(row_icon_size, m_name_line + row_line_gap + m_label_line);
+		// the draft rows draw their name in the script face, so that face (at the density it draws at) sizes them
+		m_draft_name_line =
+			ctx.fonts.at(font_face::fancy, draft_name_height, effective_ui_scale(ctx.graphics.ui_scale)).get_line_height();
+		m_skill_row_height = 2 * row_pad_y + m_draft_name_line + row_line_gap + m_label_line;
 		m_footer_height = 2 * footer_pad_y + m_label_line;
 	}
 
@@ -223,7 +208,7 @@ namespace hb::client
 
 		row_list& skills = m_lists[page_index(skills_page)];
 		skills.clear();
-		skills.set_item_height(m_row_height);
+		skills.set_item_height(m_skill_row_height);
 		skills.set_header_metrics(group_sections);
 		group = m_group_names.size();
 		for (const skill_text& row : m_skills)
@@ -345,14 +330,9 @@ namespace hb::client
 
 	void skills_dialog::measure_text(screen_context& ctx)
 	{
-		font& label = ctx.dialog_font_label;
-		m_points_width = label.measure_text(m_points_line);
-		for (skill_text& text : m_skills)
-		{
-			text.cost_width = label.measure_text(text.cost);
-			text.cooldown_width = label.measure_text(text.cooldown);
-			text.requires_width = label.measure_text(text.requires_value);
-		}
+		m_points_width = ctx.dialog_font_label.measure_text(m_points_line);
+		m_stamp_width = ctx.dialog_font_label_bold.measure_text(m_stamp_text);
+		m_stamp_line = ctx.dialog_font_label_bold.get_line_height();
 	}
 
 	void skills_dialog::draw_icon_slot(renderer& target, int x, int y, int size)
@@ -374,7 +354,7 @@ namespace hb::client
 		sheet->draw_scaled(target, icon, rect{x, y, size, size});
 	}
 
-	void skills_dialog::render_contents(renderer& target, int page, const rect& /*area*/, screen_context& ctx)
+	void skills_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 	{
 		const std::size_t index = page_index(page);
 		draw_list(target, page, ctx);
@@ -386,7 +366,8 @@ namespace hb::client
 		}
 		else
 		{
-			draw_skill_detail(target, detail, ctx);
+			const int text_bottom = draw_skill_detail(target, detail, ctx);
+			draw_placeholder_stamp(target, detail, text_bottom, ctx);
 		}
 	}
 
@@ -447,29 +428,16 @@ namespace hb::client
 	void skills_dialog::draw_skill_row(renderer& target, const rect& row, const skill_text& text,
 	                                   screen_context& ctx) const
 	{
-		// an unlearned skill is dimmed and carries the lock at its right
-		const color& name_ink = text.learned ? ui_colors::panel_body : ui_colors::checkbox_ink_disabled;
-		const color& sub_ink = text.learned ? ui_colors::panel_hint : ui_colors::checkbox_ink_disabled;
-		draw_icon(target, text.icon, row.x + row_pad_x, row.y + (row.height - row_icon_size) / 2, row_icon_size, ctx);
-		const int text_x = row.x + row_pad_x + row_icon_size + row_icon_gap;
-		const int name_y = row.y + (row.height - (m_name_line + row_line_gap + m_label_line)) / 2;
-		ctx.dialog_font_regular.draw_text(target, text.name, text_x, name_y, name_ink);
-		ctx.dialog_font_label.draw_text(target, text.cost_line, text_x, name_y + m_name_line + row_line_gap, sub_ink);
-		if (!text.learned)
-		{
-			font& icons = ctx.dialog_font_icon;
-			const int lock_x = row.x + row.width - lock_gap - icons.measure_icon(ui_icons::lock);
-			icons.draw_icon(target, ui_icons::lock, lock_x, row.y + (row.height - icons.get_line_height()) / 2,
-			                ui_colors::checkbox_ink_disabled);
-		}
-	}
-
-	int skills_dialog::draw_detail_pair(renderer& target, font& face, int x, int y, int width, const std::string& label,
-	                                    const std::string& value, int value_width, const color& value_ink) const
-	{
-		face.draw_text(target, label, x, y, ui_colors::panel_hint);
-		face.draw_text(target, value, x + width - value_width, y, value_ink);
-		return y + face.get_line_height();
+		// a draft: a dashed 1px border, the script face and muted ink, no art (HB-0534)
+		draw_dashed_outline(target, rect{row.x + draft_row_inset, row.y + draft_row_inset,
+		                                 row.width - 2 * draft_row_inset, row.height - 2 * draft_row_inset},
+		                    ui_colors::checkbox_ink_disabled, draft_dash_px, draft_gap_px);
+		font& script = ctx.fonts.at(font_face::fancy, draft_name_height, effective_ui_scale(ctx.graphics.ui_scale));
+		const int text_x = row.x + row_pad_x + draft_row_inset;
+		const int name_y = row.y + (row.height - (m_draft_name_line + row_line_gap + m_label_line)) / 2;
+		script.draw_text(target, text.name, text_x, name_y, ui_colors::panel_hint);
+		ctx.dialog_font_label.draw_text(target, text.cost_line, text_x, name_y + m_draft_name_line + row_line_gap,
+		                                ui_colors::checkbox_ink_disabled);
 	}
 
 	void skills_dialog::draw_mastery_detail(renderer& target, const rect& box, screen_context& ctx)
@@ -551,48 +519,36 @@ namespace hb::client
 		return y + detail_gap;
 	}
 
-	void skills_dialog::draw_skill_detail(renderer& target, const rect& box, screen_context& ctx)
+	int skills_dialog::draw_skill_detail(renderer& target, const rect& box, screen_context& ctx)
 	{
-		const int selected = m_lists[page_index(skills_page)].selected();
-		if (selected < 0)
-		{
-			return;
-		}
-		const skill_text& text = m_skills[static_cast<std::size_t>(selected)];
+		// every placeholder row reads the same: a title and one line, no cost, cooldown or requirement (HB-0534)
 		const int x = box.x + detail_pad;
 		const int width = box.width - 2 * detail_pad;
 		int y = box.y + detail_pad;
-
-		draw_icon(target, text.icon, x, y, detail_icon_size, ctx);
-		const int text_x = x + detail_icon_size + detail_text_gap;
-		int line_y = y;
-		ctx.dialog_font_bold.draw_text(target, text.name, text_x, line_y, ui_colors::gold_title);
-		line_y += m_bold_line;
-		ctx.dialog_font_label.draw_text(target, text.group_line, text_x, line_y, ui_colors::panel_hint);
-		line_y += m_label_line;
-		if (!text.learned)
-		{
-			font& icons = ctx.dialog_font_icon;
-			icons.draw_icon(target, ui_icons::lock, text_x, line_y + (m_label_line - icons.get_line_height()) / 2,
-			                ui_colors::checkbox_ink_disabled);
-			ctx.dialog_font_label.draw_text(target, m_not_learned,
-			                                text_x + icons.measure_icon(ui_icons::lock) + lock_gap, line_y,
-			                                ui_colors::checkbox_ink_disabled);
-		}
-		y += detail_icon_size + detail_gap;
-
+		ctx.dialog_font_bold.draw_text(target, m_draft_title, x, y, ui_colors::gold_title);
+		y += m_bold_line + detail_gap;
 		const rich_text::faces faces{ctx.dialog_font_regular, &ctx.dialog_font_bold};
-		const rich_text::block& laid =
-			m_detail_paragraph.layout(text.description, {}, rich_text::all_syntax, faces, width);
+		const rich_text::block& laid = m_detail_paragraph.layout(m_draft_line, {}, rich_text::all_syntax, faces, width);
 		rich_text::draw(target, laid, faces, x, width, static_cast<float>(y), rich_text::align::left,
-		                ui_colors::panel_body, rich_text::no_shadow, full_opacity);
-		y += laid.height + detail_gap;
+		                ui_colors::panel_hint, rich_text::no_shadow, full_opacity);
+		return y + laid.height;
+	}
 
-		font& label = ctx.dialog_font_label;
-		y = draw_detail_pair(target, label, x, y, width, m_cost_label, text.cost, text.cost_width, ui_colors::panel_body);
-		y = draw_detail_pair(target, label, x, y, width, m_cooldown_label, text.cooldown, text.cooldown_width, ui_colors::panel_body);
-		draw_detail_pair(target, label, x, y, width, m_requires_label, text.requires_value, text.requires_width,
-		                 text.requirement_met ? ui_colors::panel_body : ui_colors::requirement_unmet);
+	// The stamp sits in the detail pane's bottom-right corner (above the footer, which the pane never reaches) and is
+	// skipped when the pane is too short to clear the text.
+	void skills_dialog::draw_placeholder_stamp(renderer& target, const rect& area, int text_bottom,
+	                                           screen_context& ctx) const
+	{
+		font& face = ctx.dialog_font_label_bold;
+		const rect mark{area.x + area.width - stamp_margin - m_stamp_width - 2 * stamp_pad_x,
+		                area.y + area.height - stamp_margin - m_stamp_line - 2 * stamp_pad_y,
+		                m_stamp_width + 2 * stamp_pad_x, m_stamp_line + 2 * stamp_pad_y};
+		if (mark.y < text_bottom + stamp_margin)
+		{
+			return;
+		}
+		stroke_rounded_rect(target, mark, ui_corner_radius_tight, ui_colors::requirement_unmet);
+		face.draw_text(target, m_stamp_text, mark.x + stamp_pad_x, mark.y + stamp_pad_y, ui_colors::requirement_unmet);
 	}
 
 	bool skills_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
@@ -633,16 +589,11 @@ namespace hb::client
 				continue;
 			}
 			const std::size_t row = static_cast<std::size_t>(item);
-			const std::string_view key = page == mastery_page ? std::string_view(m_masteries[row].internal_name)
-			                                                  : placeholder::skills[row].name_key;
+			const std::string key = page == mastery_page ? m_masteries[row].internal_name
+			                                              : std::string(skill_widget_prefix) + std::to_string(row + 1);
 			const std::string& label = page == mastery_page ? m_masteries[row].name : m_skills[row].name;
-			// state: selected, plus "locked" on an unlearned skill, so a script can assert both without a screenshot
-			std::string state = std::string(checkbox_value(item == list.selected()));
-			if (page == skills_page && !m_skills[row].learned)
-			{
-				state += ",locked";
-			}
-			add_widget_value(out, std::string(key), widget_kind::list_item, label, list.item_rect(item), state);
+			add_widget_value(out, key, widget_kind::list_item, label, list.item_rect(item),
+			                 std::string(checkbox_value(item == list.selected())));
 		}
 	}
 #endif

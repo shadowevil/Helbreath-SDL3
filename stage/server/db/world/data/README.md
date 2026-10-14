@@ -71,6 +71,8 @@ anything in this directory runs (a file may ask to run before the schema pass in
 | `0072_gm_command_admin_category.sql` | `/gm` (chat command 1) in `chat_commands.category` 1 admin (HB-0529, 2026-10-13). |
 | `0073_reload_command.sql` | The `/reload` chat command (id 2, admin category, role level 50, no parameters) and its enUS description and replies (HB-0477, 2026-10-13). |
 | `0074_gm_boolean_and_reload_replies.sql` | `/gm`'s state parameter `value_kind` 9 bool (was 3 text_word); `/reload` replies count reloaded cache resources (HB-0529, HB-0477, 2026-10-13). |
+| `0075_drop_creature_base_crit_baseline.sql` | A BASELINE: the content through 0074 without `creatures.base_crit_chance` / `base_crit_damage`, dropped by HB-0383, since 0071 inserts both by name (2026-10-14). |
+| `0076_spells_area_radius_baseline.sql` | A BASELINE: the content through 0075 with `spells.cast_range_tiles` renamed `area_radius_tiles` (Schemata `renamed_from`, rows kept), since 0075 inserts `cast_range_tiles` by name (HB-0548, 2026-10-14). |
 
 **What 0005 changed** (HB-0152): ten teleports and one start point aimed at tiles the server refuses
 (`map_service::resolve_spawn`: out of bounds or blocked), all three inherited from the 1999 map

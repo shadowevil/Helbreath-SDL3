@@ -276,7 +276,7 @@ namespace hb::client
 		request.guid = guid;
 		request.pos_x = static_cast<std::int16_t>(pos_x);
 		request.pos_y = static_cast<std::int16_t>(pos_y);
-		request.pos_z = static_cast<std::uint8_t>(pos_z);
+		request.pos_z = static_cast<std::uint16_t>(std::clamp(pos_z, 0, hb::shared::net::inventory_pos_z_max));
 		m_connection.queue(request.serialize());
 	}
 

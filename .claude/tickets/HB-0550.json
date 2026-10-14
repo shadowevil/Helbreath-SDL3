@@ -1,0 +1,22 @@
+{
+  "id": "HB-0550",
+  "summary": "Login password queue: per-IP fairness and extra count query",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:51:55Z",
+  "updated": "2026-10-14T15:51:55Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/loginserver/password_worker.h"
+    ],
+    "tickets": [
+      "HB-0138"
+    ]
+  },
+  "body": "Global 16-job password queue has no per-connection/IP fairness; 16 wrong-password connections keep it full and legit logins get server_error. Consider per-IP limit or short wait before refusal. Also accounts next_slow_work(account_create) runs an extra count query each pass. From HB-0138 Opus review findings 2 and 3.\n"
+}

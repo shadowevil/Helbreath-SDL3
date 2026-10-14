@@ -1,7 +1,7 @@
 {
   "id": "HB-0173",
   "summary": "Creature sprites and their shadow casters decode on the game thread at first sight (~1 s for fire_wyvern in Debug)",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T14:22:33Z",
-  "updated": "2026-09-30T14:22:33Z",
+  "updated": "2026-10-14T16:38:46Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0162"
     ]
   },
-  "body": "After HB-0153/0154/0156/0163 landed, the slowest first entry left is a map with a new creature kind. On `inferniaa` (the slowest map in `all_maps_timing.csv`), the first entry of a session still took **1911-2328 ms** in Debug. The atlas took only 10-15 ms of that, because it was prefetched at the Start click.\n\nThe client log for the 2328 ms entry (Debug, step-5 build, 2026-09-30 09:14:49-51):\n\n| step | cost |\n|---|---|\n| minimap levels 1-3 | ~150 ms |\n| `sprite collection 'zombie'` + its shadow caster | 15 + 24 ms |\n| `sprite collection 'fire_wyvern'` (3 sheets) | **~422 ms** |\n| `shadow caster: loaded 3 sheet(s) from sprites/entities/fire_wyvern` | **~534 ms** |\n| a further unexplained gap after the portrait and font bakes, before the ambient loops start | ~590 ms |\n\nThe creature and shadow-caster loads happen on the game thread the first time a kind appears. They are mostly zstd in Debug (see HB-0162), and they are not covered by any of the entry tickets.\n\n**Ideas:**\n- Decode a creature kind's sheets on the `worker_pool` (`src/client/worker_pool.h`), keyed by the kinds in the spawn data. Upload stays on the render thread.\n- Build the shadow caster from the already-decoded pixels instead of decoding the sheets a second time. Today `shadow_caster` calls `archives.load_group(prefix)` again (`src/client/shadow.cpp:45`, as of 2026-09-30), just to keep the alpha channel.\n- Keep both for the session, as `world_assets` does for the hitmask.\n\n**Done when:** a first `inferniaa` entry in Debug has no frame over 100 ms from creature loading, with before and after numbers.\n"
+  "body": "After HB-0153/0154/0156/0163 landed, the slowest first entry left is a map with a new creature kind. On `inferniaa` (the slowest map in `all_maps_timing.csv`), the first entry of a session still took **1911-2328 ms** in Debug. The atlas took only 10-15 ms of that, because it was prefetched at the Start click.\n\nThe client log for the 2328 ms entry (Debug, step-5 build, 2026-09-30 09:14:49-51):\n\n| step | cost |\n|---|---|\n| minimap levels 1-3 | ~150 ms |\n| `sprite collection 'zombie'` + its shadow caster | 15 + 24 ms |\n| `sprite collection 'fire_wyvern'` (3 sheets) | **~422 ms** |\n| `shadow caster: loaded 3 sheet(s) from sprites/entities/fire_wyvern` | **~534 ms** |\n| a further unexplained gap after the portrait and font bakes, before the ambient loops start | ~590 ms |\n\nThe creature and shadow-caster loads happen on the game thread the first time a kind appears. They are mostly zstd in Debug (see HB-0162), and they are not covered by any of the entry tickets.\n\n**Ideas:**\n- Decode a creature kind's sheets on the `worker_pool` (`src/client/worker_pool.h`), keyed by the kinds in the spawn data. Upload stays on the render thread.\n- Build the shadow caster from the already-decoded pixels instead of decoding the sheets a second time. Today `shadow_caster` calls `archives.load_group(prefix)` again (`src/client/shadow.cpp:45`, as of 2026-09-30), just to keep the alpha channel.\n- Keep both for the session, as `world_assets` does for the hitmask.\n\n**Done when:** a first `inferniaa` entry in Debug has no frame over 100 ms from creature loading, with before and after numbers.\n\n2026-10-14 decode-once (backup 20261014-101728-hb0173-single-decode): Debug network frame 240-291 -> 217-224 ms (creature load alone); update frame (hitmask scan) unchanged at about 160 ms. Still over 100 ms. What remains: one zstd decode, an 87 MB upload, the per-pixel alpha copy (shadow) and the mask scan (hitmask). Next options: tighten or vectorize those loops; decode on the worker_pool; measure Release.\n\nUser 2026-10-14: option 3, accept the remaining hitch. It is Debug-only cost; Release decode measures about 6x faster. Decode-once ships after review; then close.\n"
 }

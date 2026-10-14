@@ -1,14 +1,14 @@
 {
   "id": "HB-0468",
   "summary": "Derive the currency item from data instead of a hardcoded gold_item_id",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-12T04:27:37Z",
-  "updated": "2026-10-12T04:27:37Z",
+  "updated": "2026-10-14T16:38:46Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +16,5 @@
     ],
     "tickets": []
   },
-  "body": "Gold is a hardcoded id (src/shared/game/shop.h gold_item_id), used by shop buy/sell, ground-item merging, the gold grant and the client shop dialog. Renumbering items (0040: 12 -> 1) forced a code change.\n\nProposal: derive currency from data. Either a shop/price row names its currency item (buy requirement), or the server resolves the item with item_type currency at load and fails boot if none or ambiguous. Client gets the currency id from the item cache, not a constant.\n\nUser question 2026-10-11: should currency be derived from the buy requirement?\n"
+  "body": "Gold is a hardcoded id (src/shared/game/shop.h gold_item_id), used by shop buy/sell, ground-item merging, the gold grant and the client shop dialog. Renumbering items (0040: 12 -> 1) forced a code change.\n\nProposal: derive currency from data. Either a shop/price row names its currency item (buy requirement), or the server resolves the item with item_type currency at load and fails boot if none or ambiguous. Client gets the currency id from the item cache, not a constant.\n\nUser question 2026-10-11: should currency be derived from the buy requirement?\n\nHB-0470 re-audit 2026-10-14: gold_item_id now appears at shop_service.cpp:124, world_runtime_casting.cpp:162, world_runtime_ground_items.cpp:507, client in_game_screen_shop.cpp:213 and shop_dialog.cpp:72,119, plus the self-tests. It also covers N1: client/shop_dialog.h:76 fallback_coin_display_id = 32.\n\nUser 2026-10-14: 'Then it was changed from 30 to 1? It should be derived from data. Please fix.'\n"
 }

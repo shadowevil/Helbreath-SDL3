@@ -156,6 +156,8 @@ namespace hb::server
 
 		// A drain gives a connection failure this many attempts before it drops the rest (user Q3/Q4).
 		static constexpr std::size_t drain_connection_attempts = 2;
+		// A COMMIT slower than this is logged in every build, so a repeat of HB-0270's 9.6 s stall leaves evidence.
+		static constexpr std::chrono::milliseconds slow_commit_threshold{1000};
 
 		// When a linger that began now, over a queue whose oldest unit was enqueued at `oldest`, ends.
 		[[nodiscard]] static std::chrono::steady_clock::time_point linger_end(

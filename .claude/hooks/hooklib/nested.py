@@ -20,28 +20,45 @@ import functools
 import re
 from typing import List, NamedTuple
 
-from hooklib.shell import prepared_text, split_top_level, strip_comment, word_spans
+from hooklib.shell import command_word, prepared_text, split_top_level, strip_comment, word_spans
 
 MAX_DEPTH = 4  # levels of code inside code that are read
 BUDGET_CHARS = 20_000  # nested code read per command in all; past it (or MAX_CODES), only the anywhere test
 MAX_CODES = 2_000  # pieces of nested code read per command (each is scanned, then judged by W2 and W3)
-POSIX_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash", "mksh"})
+POSIX_SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash", "mksh", "fish", "csh", "tcsh"})
 PS_SHELLS = frozenset({"pwsh", "powershell"})
 CMD_SHELLS = frozenset({"cmd"})
 PS_EVAL = frozenset({"invoke-expression", "iex"})
 PRODUCERS = frozenset({"printf", "echo", "print", "write-output", "write-host"})
 HEREDOC_FEEDERS = frozenset({"cat", "tee"})  # a heredoc into one of these is fed on, never run itself
-WRAPPERS = frozenset({"sudo", "env", "command", "exec", "nohup", "nice", "timeout"})
-# a wrapper's options that take the next word as their value
+# a wrapper's options that take the next word as their value; the wrapper runs the command after them
 WRAPPER_VALUE_FLAGS = {
     "sudo": frozenset({"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}),
-    "env": frozenset({"-u", "-C", "-S"}),
+    "doas": frozenset({"-u", "-C"}),
+    "env": frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}),
     "exec": frozenset({"-a"}),
     "nice": frozenset({"-n"}),
+    "ionice": frozenset({"-c", "-n", "-p", "-P", "-u"}),
     "timeout": frozenset({"-s", "-k"}),
     "command": frozenset(),
     "nohup": frozenset(),
+    "setsid": frozenset(),
+    "stdbuf": frozenset({"-i", "-o", "-e"}),
+    "busybox": frozenset(),
+    "watch": frozenset({"-n", "--interval", "-d"}),
+    "wsl": frozenset({"-d", "--distribution", "-u", "--user", "--cd"}),
 }
+WRAPPERS = frozenset(WRAPPER_VALUE_FLAGS)
+CODE_FLAG_RUNNERS = frozenset({"su", "script", "flock"})  # run the code given to -c / --command (code_flag_value)
+CODE_LONG_FLAG = "--command"
+ENV_SPLIT_FLAGS = ("-S", "--split-string")  # env's string, split into the command and its arguments
+GIT_EXEC_FLAGS = ("-x", "--exec")  # `git rebase -x CMD`: CMD runs as shell code after each commit
+PARALLEL_INPUT = "$PARALLEL_INPUT"  # what GNU parallel puts in place of `{}`, or appends
+PARALLEL_ARGS = frozenset({":::", "::::", ":::+", "::::+"})
+PARALLEL_VALUE_FLAGS = frozenset({"-j", "--jobs", "-S", "--sshlogin", "-N", "-n", "-L", "-l", "--delay", "--timeout"})
+BASE64_TOOLS = frozenset({"base64", "openssl"})
+BASE64_DECODE_FLAGS = frozenset({"-d", "--decode", "-D"})
+PROCESS_SUBST = "<("  # `bash <(...)` / `source <(...)`: the inner command's output is the program
 XARGS_VALUE_FLAGS = frozenset({"-I", "-i", "-n", "-P", "-d", "-a", "-L", "-l", "-s", "-E", "-e"})
 XARGS_INPUT = "$XARGS_INPUT"  # what xargs appends or substitutes: the words it reads, unknown here
 FIND_PATH = "$FIND_PATH"  # what find puts in place of `{}`
@@ -180,6 +197,8 @@ class Found:
         self.consumer = False
         self.unreadable = False
         self.has_read = False
+        self.base64 = False  # a `base64 -d` in the text: what is fed on may be base64 (item 3)
+        self.in_substitution = False  # reading the inside of a `<( ... )` (scan_segment)
         self.stdin_code = set()  # segments whose shell reads its program from a heredoc / here-string
 
     def code(self, text, powershell, by_eval=False):
@@ -353,6 +372,113 @@ def here_strings(s, words):
     return out
 
 
+def head_command(text, powershell):
+    """The command a segment runs, as command_word reads it, past any WRAPPERS and their options, assignments and
+    timeout's duration (`sudo -u x rm ...` -> `rm`), split on blanks only: for a segment that does not tokenize
+    (round-5 re-review item 1). "" when there is none."""
+    words = prepared_text(text, powershell).split()
+    i = 0
+    while i < len(words):
+        name = command_word(words[i], powershell)
+        if name not in WRAPPER_VALUE_FLAGS:
+            return name
+        flags = WRAPPER_VALUE_FLAGS[name]
+        i += 1
+        while i < len(words) and (words[i].startswith("-") or "=" in words[i]
+                                  or (name == "timeout" and words[i][:1].isdigit())):
+            i += 2 if words[i] in flags else 1
+    return ""
+
+
+def env_split_code(un):
+    """The command `env -S STRING [args]` runs (STRING split into words), or None without -S."""
+    for k in range(1, len(un)):
+        w = un[k]
+        if w in ENV_SPLIT_FLAGS and k + 1 < len(un):
+            return " ".join(un[k + 1:])
+        if w.startswith(ENV_SPLIT_FLAGS[1] + "="):
+            return " ".join([w.split("=", 1)[1]] + un[k + 1:])
+        if w.startswith(ENV_SPLIT_FLAGS[0]) and len(w) > len(ENV_SPLIT_FLAGS[0]):
+            return " ".join([w[len(ENV_SPLIT_FLAGS[0]):]] + un[k + 1:])
+        if not w.startswith("-") and "=" not in w:
+            return None  # the command: options after it are its own
+    return None
+
+
+def code_flag_value(un):
+    """The code given to `-c` / `--command` (or an option cluster ending in c: `script -qc`), or None."""
+    for k in range(1, len(un)):
+        w = un[k]
+        if w.startswith(CODE_LONG_FLAG + "="):
+            return w.split("=", 1)[1]
+        if (w == CODE_LONG_FLAG or (len(w) > 1 and w[0] == "-" and w[1] != "-" and w.endswith("c"))) and k + 1 < len(un):
+            return un[k + 1]
+    return None
+
+
+def flock_command(s, words, raw, un):
+    """The command `flock [options] FILE COMMAND...` runs, as text, or None (`flock FD`, or no command)."""
+    j = 1
+    while j < len(un) and un[j].startswith("-") and len(un[j]) > 1:
+        j += 2 if un[j] in ("-w", "--timeout", "-E", "--conflict-exit-code") else 1
+    j += 1  # the lock file
+    if j >= len(un):
+        return None
+    return s[words[j][0]:words_end(words, raw, j)]
+
+
+def git_exec_codes(un):
+    """The code each `git rebase -x CMD` / `--exec CMD` runs."""
+    if "rebase" not in un:
+        return []
+    out = []
+    for k in range(un.index("rebase") + 1, len(un)):
+        w = un[k]
+        if w in GIT_EXEC_FLAGS and k + 1 < len(un):
+            out.append(un[k + 1])
+        elif w.startswith(GIT_EXEC_FLAGS[1] + "="):
+            out.append(w.split("=", 1)[1])
+        elif w.startswith(GIT_EXEC_FLAGS[0]) and len(w) > len(GIT_EXEC_FLAGS[0]) and not w.startswith("--"):
+            out.append(w[len(GIT_EXEC_FLAGS[0]):])
+    return out
+
+
+def parallel_codes(s, words, raw, un):
+    """What GNU parallel runs: its command template with `{}` (or an appended input) as PARALLEL_INPUT; with no
+    template, every argument after `:::` is a command of its own."""
+    j = 1
+    while j < len(un) and un[j].startswith("-") and len(un[j]) > 1 and un[j] not in PARALLEL_ARGS:
+        j += 2 if un[j] in PARALLEL_VALUE_FLAGS else 1
+    k = next((k for k in range(j, len(un)) if un[k] in PARALLEL_ARGS), len(un))
+    if k > j:
+        template = s[words[j][0]:words[k - 1][1]]
+        return [template.replace("{}", PARALLEL_INPUT) if "{}" in template else template + " " + PARALLEL_INPUT]
+    return [w for w in un[k + 1:] if w not in PARALLEL_ARGS]
+
+
+def process_substitutions(s):
+    """The inner text of each `<( ... )` in s (to its matching parenthesis, or the end)."""
+    out = []
+    p = s.find(PROCESS_SUBST)
+    while p >= 0:
+        depth = 1
+        q = p + len(PROCESS_SUBST)
+        while q < len(s) and depth:
+            depth += 1 if s[q] == "(" else (-1 if s[q] == ")" else 0)
+            q += 1
+        out.append(s[p + len(PROCESS_SUBST):q - 1 if depth == 0 else q])
+        p = s.find(PROCESS_SUBST, q)
+    return out
+
+
+def decoded_base64(text):
+    """text decoded as base64 to UTF-8 code, or None when it is not."""
+    try:
+        return base64.b64decode("".join(text.split()), validate=True).decode("utf-8")
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+
+
 def scan_segment(seg, powershell, found):
     """Record what one segment holds into found."""
     s, words = segment_words(seg, powershell)
@@ -367,6 +493,37 @@ def scan_segment(seg, powershell, found):
         found.unreadable = True  # the command word itself is a variable or substitution
         return
     name = command_name(un[0])
+    if name == "env":
+        split = env_split_code(un)
+        if split is not None:
+            found.code(split, powershell)
+            return
+    if name in CODE_FLAG_RUNNERS:
+        code = code_flag_value(un)
+        if code is None and name == "flock":
+            code = flock_command(s, words, raw, un)
+        if code is not None:
+            found.code(code, powershell)
+        return
+    if (name in POSIX_SHELLS or name in (".", "source")) and PROCESS_SUBST in s:
+        found.consumer = True  # `bash <(printf 'rm ...')`: what the inner command prints is the program
+        if not found.in_substitution:  # one level: a substitution inside one is left to the anywhere test (linear)
+            found.in_substitution = True
+            for inner in process_substitutions(s):
+                scan_text(inner, powershell, found)
+            found.in_substitution = False
+        return
+    if name in BASE64_TOOLS and any(w in BASE64_DECODE_FLAGS for w in un[1:]):
+        found.base64 = True
+        return
+    if name == "git":
+        for code in git_exec_codes(un):
+            found.code(code, powershell)
+        return
+    if name == "parallel":
+        for code in parallel_codes(s, words, raw, un):
+            found.code(code, powershell)
+        return
     if name in WRAPPERS:
         i = wrapper_end(name, un, 0)
         if i < len(un):
@@ -425,7 +582,7 @@ def scan_text(text, powershell, found):
         found.unreadable = True
         return
     bodies = []
-    for seg in split_top_level(text, bodies):
+    for seg in split_top_level(text, bodies, powershell=powershell):
         scan_segment(seg, powershell, found)
     for opener, body in bodies:
         s, words = segment_words(opener, powershell)
@@ -443,6 +600,7 @@ def scan(cmd, powershell):
     consumer = False
     has_read = False
     eval_unreadable = False
+    decodes_base64 = False
     fed = []
     fed_taken = 0
     spent = 0
@@ -457,10 +615,14 @@ def scan(cmd, powershell):
         has_read = has_read or found.has_read
         consumer = consumer or found.consumer or (has_read and eval_unreadable)  # a `read ... eval "$c"` loop
         opaque = opaque or consumer
+        decodes_base64 = decodes_base64 or found.base64
         fed.extend(found.fed)
         inner = found.codes
         if not work and not inner and consumer and fed_taken < len(fed):
             inner = [(c, False) for c in fed[fed_taken:]]  # once all code is read: the literals a stdin reader runs
+            if decodes_base64:  # `echo <b64> | base64 -d | bash`: the decoded literal is the program (item 3)
+                inner += [(Nested(d, False), False) for d in map(decoded_base64, [c.text for c in fed[fed_taken:]])
+                          if d is not None]
             fed_taken = len(fed)
         for nested, nested_by_eval in inner:
             spent += len(nested.text)

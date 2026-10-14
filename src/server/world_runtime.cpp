@@ -140,6 +140,7 @@ namespace hb::server
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
 		  m_script_tuning(config.scripts), m_summon_tuning(config.summons), m_city_hall_tuning(config.city_hall),
 		  m_shop_rates(config.shop), m_city_tax_percent(config.city_tax_percent),
+		  m_buyback_pool_max(config.buyback_pool_max),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
@@ -336,6 +337,7 @@ namespace hb::server
 		m_combat = config.combat;
 		m_leveling = config.leveling;
 		m_shop_rates = config.shop;
+		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -769,6 +771,7 @@ namespace hb::server
 			m_cache_reader.pump();
 			m_phase_persistence_seconds = monotonic_seconds() - persistence_started;
 
+			flush_durability_sends(); // HB-0335: one 0x00AB per owner per pass, last value per item
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)

@@ -1,7 +1,7 @@
 {
   "id": "HB-0270",
   "summary": "Persistence commit stalled 9.6 s once and refused logins for about 5 s",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "test",
   "created": "2026-10-01T18:09:48Z",
-  "updated": "2026-10-05T00:04:53Z",
+  "updated": "2026-10-14T16:38:47Z",
   "links": {
     "commits": [],
     "files": [],

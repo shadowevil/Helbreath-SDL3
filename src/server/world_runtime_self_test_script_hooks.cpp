@@ -929,7 +929,7 @@ namespace hb::server
 			}
 		}
 		const bool ready = rig.loaded && field.has_value() && spell != nullptr &&
-		                   rig.items.definition_of(game::gold_item_id) != nullptr;
+		                   rig.items.definition_of(rig.items.gold_item_id()) != nullptr;
 		check(ready, "hooks (player): the catalogs load, a map has clear ground, a castable spell and gold exist");
 		if (!ready)
 		{

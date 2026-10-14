@@ -72,6 +72,7 @@ namespace hb::server
 		{
 			buyback_pool_row parsed;
 			parsed.id = stored.integer("id");
+			parsed.shop_id = static_cast<int>(stored.integer("shop_id")); // BIGINT in the model
 			parsed.item_id = static_cast<int>(stored.integer("item_id"));
 			parsed.quantity = static_cast<int>(stored.integer("quantity"));
 			parsed.sale_value = static_cast<int>(stored.integer("sale_value"));
@@ -168,7 +169,7 @@ namespace hb::server
 
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
-				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound"},
+				{"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound"},
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{

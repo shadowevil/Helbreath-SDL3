@@ -229,7 +229,7 @@ namespace hb::server
 		                                   .reach = {.min_tiles = melee_reach, .max_tiles = past_sight}};
 		install(sc::attack_list{long_swing}, attack_hooks);
 		const std::optional<hb::shared::net::attack_event> far_swing = gate(mid_gap);
-		check(sim.reach_of(hunter) == hb::shared::game::spell_view_range_tiles && far_swing.has_value() &&
+		check(sim.reach_of(hunter) == hb::shared::game::attack_reach_tiles && far_swing.has_value() &&
 		          sim.m_scripts.refused_answers(sc::hook_id::creature_before_attack) == 1,
 		      "declared attacks: a reach past the view range (not the sight) is clamped to it and counted as refused");
 
@@ -239,6 +239,34 @@ namespace hb::server
 		check(!unscripted.has_value() && sim.reach_of(hunter) == melee_reach &&
 		          calls_of_hook(journal, sc::hook_id::creature_before_attack) == 0,
 		      "declared attacks: with no declaration the creature's own swing and reach stand");
+
+		// AN UNKNOWN SPELL ID (a script naming a missing spell) has a band nothing holds: no crash, no cast.
+		constexpr std::int32_t missing_spell_id = 65'000;
+		const sc::attack_option ghost_spell{.kind = sc::attack_kind::spell,
+		                                    .spell_id = missing_spell_id,
+		                                    .reach = {.min_tiles = spell_from, .max_tiles = spell_reach},
+		                                    .cast_with_swing = true};
+		install(sc::attack_list{ghost_spell}, attack_hooks);
+		hunter.current_mp = ample_mana;
+		const std::size_t casts_ghost = sim.m_pending_casts.size();
+		const std::optional<hb::shared::net::attack_event> ghost_cast = gate(spell_gap);
+		check(!sim.attack_band(ghost_spell).holds(spell_gap) && !ghost_cast.has_value() &&
+		          sim.m_pending_casts.size() == casts_ghost,
+		      "declared attacks: a creature naming an unknown spell id has no reach and casts nothing");
+
+		// THE CIRCLE FOR SPELLS (HB-0415): a spell band is held against the circle's whole-tile gap, so a creature at
+		// (13,13) - 18.4 tiles out - cannot cast and one at (15,0) can; a swing's melee band stays on the square.
+		const sc::reach_band full_circle{.min_tiles = melee_reach, .max_tiles = game::attack_reach_tiles};
+		check(!full_circle.holds(game::reach_gap_tiles(13, 13)) && full_circle.holds(game::reach_gap_tiles(15, 0)) &&
+		          full_circle.holds(game::reach_gap_tiles(10, 11)) && !full_circle.holds(game::reach_gap_tiles(11, 11)) &&
+		          full_circle.holds(game::reach_gap_tiles(12, 9)),
+		      "declared attacks: a spell band holds (15,0), (10,11) and (12,9) but not (13,13) or (11,11)");
+		const sc::reach_band melee_band = clamped_reach({.min_tiles = melee_reach, .max_tiles = melee_reach});
+		check(melee_band.holds(game::chebyshev_distance(0, 0, 1, 1)) &&
+		          !melee_band.holds(game::chebyshev_distance(0, 0, 2, 0)) &&
+		          clamped_reach({.min_tiles = melee_reach, .max_tiles = past_sight}).max_tiles ==
+		              game::attack_reach_tiles,
+		      "declared attacks: a melee band still measures the square (a diagonal neighbour is adjacent)");
 		return check.ok();
 	}
 

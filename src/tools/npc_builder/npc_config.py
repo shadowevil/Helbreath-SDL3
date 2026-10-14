@@ -81,7 +81,7 @@ LUMA_RED, LUMA_GREEN, LUMA_BLUE = 0.3, 0.59, 0.11
 MIN_LUMA_EXPONENT, MAX_LUMA_EXPONENT = 0.25, 4.0
 LUMA_EPSILON = 0.01
 
-# client/item_ui_constants.h doll_anchors (male x,y then female x,y per equip_position) and the reference point
+# items.hba data/doll_layout.json was client/item_ui_constants.h doll_anchors (male x,y then female x,y per equip_position) and the reference point
 DOLL_ANCHORS = {1: (72, 135, 72, 139), 2: (171, 290, 171, 290), 3: (171, 290, 171, 290), 4: (171, 290, 171, 290),
 	5: (171, 290, 171, 290), 6: (35, 120, 35, 120), 7: (90, 170, 84, 175), 8: (57, 186, 60, 191),
 	9: (57, 186, 60, 191), 10: (32, 193, 32, 193), 11: (98, 182, 98, 182), 12: (41, 137, 45, 143),

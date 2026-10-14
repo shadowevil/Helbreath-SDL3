@@ -104,7 +104,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, took 1.3-3.0 s and failed intermittently);
   1536 with round 4 (HB-0371, HB-0372, HB-0373 item 1; +145: W2 198 -> 278, G1 114 -> 179), then 1588 with the
   round-4 review fixes (+52: W2 304, G1 205), then 1696 with nested shell code (+108: W2 405, W3 210), 0 failures
-  in 10 of 10 full runs each time on a quiet machine (2026-10-06; timing-only misses under load: sect. 24). HB-0371 is fixed by making the check cheaper, not by moving the bound: the time was all in
+  in 10 of 10 full runs each time on a quiet machine (2026-10-06; timing-only misses under load: sect. 24); 2002 with
+  round 5 (HB-0373; +306 since 1696, of which +134 this round: W2 405 -> 517, W3 210 -> 232), then 2034 with the round-5 review fixes (W2 538, W3 243), 0 failures (2026-10-14). HB-0371 is fixed by making the check cheaper, not by moving the bound: the time was all in
   `shlex.split`, which builds a word one character at a time (`self.token = self.token + c`, quadratic in the word's
   length), and A1 tokenized the case's one 200 KB word twice. `hooklib.shell.word_spans` reads the same words in one
   linear pass (sect. 24 "round 4"), and the case now takes 0.14-0.20 s (20 runs, median 0.15 s) against the unchanged
@@ -781,6 +782,8 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   command it is not used and the old reading stands: inside an open backquote (bash ends `` `true #` `` at the
   backquote, so `` echo `true #`; rm -rf $d `` still splits), after a PowerShell backtick-escaped blank (the `#` is
   mid-word), and anywhere in a command holding a PowerShell `<#` block comment (its ` #>` is no line comment).
+  (Round 5: the `<#` guard is PowerShell-only now, and W2 / W3 / nested read a PowerShell `<# ... #>` as a blank; see
+  "round 5" below.)
 - **Unreadable code: the anywhere test.** Nested code is opaque when its command word is itself a variable or
   substitution (`eval "$c"`, `bash -c "$cmd"`, `eval "$(...)"`), when a shell reads a stdin this scanner did not
   see as a literal, or past the reach limits (4 levels, 20,000 characters of nested code, 2,000 pieces). Then, if
@@ -832,7 +835,8 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   Bash quoting; a fed literal is any producer literal in the command (an over-approximation that only adds checks);
   the inside of a command substitution is not read as code (`x=$(rm -rf $d)`, `` x=`rm y` ``; listed since the
   2026-09-29 hotfix) unless it is an eval / `-c` argument (`bash -c "$(...)"` is opaque, so the anywhere test reads
-  it); a `case` arm (`a) rm x ;;`) and a `\`-newline continuation (P4) are read as before.
+  it); a `case` arm (`a) rm x ;;`) and a `\`-newline continuation (P4) are read as before. (Round 5 closes the
+  `-I{}`, the continuation and the `<#` items; see "round 5" below.)
 - **Self-test:** W2 304 -> 405 (+101: `NESTED_CASES` 91 - 58 must-fire: every form above, the reviewer's probe, a
   read/eval loop, printf's decoded `\n` and `\0`, a plain and a quoted assignment before the command word, two
   levels, P6 in Bash and PowerShell, the backquote, `<#` and escaped-blank guards, the reviewer's backtick-before-`#`
@@ -856,6 +860,164 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   4, no backquote tracking 1, no `<#` guard 1, no escaped-blank guard 1, the round-4 backtick-before-`#` refusal 1.
   The reach limits fail only on timing (2), which is what they guard. Nested's own assignment skip was dead code
   once `COMMAND_PREFIX` read quoted values (its mutant passed), so it was removed.
+
+### round 5, 2026-10-14 (HB-0373: the W2 / W3 bypasses left open after round 4)
+
+Enforce / log-only status is unchanged: W2 and W3 enforced, W3-unresolved never denies, every other rule as before.
+`split_top_level` gains a `powershell` argument; only W2, W3 and `hooklib.nested` pass it. `None` (the default, used by
+W1, G1, A1 and F1) keeps the old shell-blind reading, apart from the bare-`{}` word and the `#`-after-`<`/`>` comment
+start, which apply in every mode.
+
+- **Item 5, fail-open on a nested-reader fault: fixed.** W2's `find_delete_hits` and W3's `evaluate_shell` judge the
+  typed command first and only then call `nested.scan_cached`, inside `try`. If the scan raises, W3 keeps the typed hits;
+  W2 keeps them and treats the command as opaque, so the anywhere test still runs. Self-test: the scan is swapped for
+  one that raises (W2 3 cases, W3 3 cases).
+- **Item 1, the `<#` guard: fixed.** In Bash, `<#` means nothing, so the P6 comment fix stays on and a `#` right after
+  `<` or `>` starts a comment, as it does in Bash. In PowerShell, a closed `<# ... #>` is read as a blank: it ends the
+  word before it (P3's glued `a<#c#>b` is two arguments), and nothing inside it opens a quote or splits. An unclosed `<#`
+  reads as before.
+- **Item 4 / P4, command-word disguises: fixed.** `hooklib.shell.command_word` removes quotes, the shell's escape
+  character, any directory and `.exe` before the verb is matched, in W2's delete verbs, W2's `git` / `find` exemptions
+  and W3's write verbs. So `/bin/rm`, `\rm`, `r''m`, `r"m"`, `rm""`, `rm.exe` and PowerShell's `` R`emove-Item ``
+  all count as the verb. Continuations: in Bash mode a backslash-newline joins the lines, and in PowerShell mode a
+  backtick-newline does. Any other escaped character is plain text to the splitter, which also closes **P2**
+  (`rm -rf /c/x/\'"'&$d"` is one segment and fires on `$d`). One consequence: a delete with continuation lines now has
+  its real targets judged, where live read the lone `\` as a relative target (W2) or as `C:\` (W3).
+- **Found while replaying, fixed:** inside a PowerShell `"..."` the splitter treated a backslash as the escape, not the
+  backtick. A `` "call `"$vc`" " `` string, or `"$b\bin\server\"`, then threw off the quote reading and glued later
+  statements onto the segment. This was log-only damage on live (junk `W3-unresolved` targets such as
+  `exit=$($p.ExitCode)`), but it could also hide a later `Remove-Item`. PowerShell mode now uses the backtick inside
+  strings.
+- **Item 2 and P1, braces: fixed as far as is reasonable.** In every mode, an unquoted `{}` is a word, so
+  `find -exec sh -c '...' _ {} \;`, `find -exec /bin/rm {} +`, `-execdir` and `xargs -I {} rm ...` are read whole. In
+  Bash mode, only a `{` that stands alone as a word opens a group (`{ ...; }`, `f(){ ...; }`). A `{` glued to a word is
+  brace expansion: it stays in the word with its matching `}`. Each target then expands (`shell.brace_expand`: nested,
+  left to right, `${...}` excluded, at most 64 words per word, and words over 4,096 characters are judged as written).
+  W2 judges each expansion, and so does W3 for delete targets, write-verb targets and redirections. So
+  `rm -rf /c/x/{$d,b}`, `rm -rf /c/x/{a,b}/$d`, `rm -rf /c/x/a {build,out}` and
+  `cp a <root>/{x,../../../../outside}` fire. A brace-expanded command word (`{rm,-rf,$d}`) is expanded too. The
+  expansion finder is one stack pass, so 20,000 unmatched `{` take milliseconds. PowerShell keeps the flat `{` / `}` cut
+  (scriptblocks).
+- **Item 3, opaque eval and pipe-to-shell: fixed for the literal forms.** `base64 -d` / `--decode` / `-D` (also via
+  `openssl`) in a command that feeds a shell's stdin adds the base64 decoding of every fed literal as code, so
+  `echo cm0gLXJmICRk | base64 -d | bash` is read as `rm -rf $d`. `bash|sh|...|source|. <( ... )`: the substitution's
+  output is the program, so its producer literals are read as code (one level deep; a substitution inside one is left
+  to the anywhere test, which keeps it linear). When some code is opaque, the quoted value of every `name='...'` /
+  `name="..."` assignment that holds a delete verb is judged as code (`assigned_code_hits`, 20,000-character budget):
+  `c='rm -rf *'; eval "$c"` and `cmd="rm -rf build"; bash -c "$cmd"` fire. Assignments are not read when nothing is
+  opaque, and other quoted text never is, so `eval "$(ssh-agent)"; git commit -m 'rm the build dir'` stays quiet.
+  **Accepted:** a decoder fed from a file or a network (`base64 -d f | bash`, `curl ... | bash`) and code built by
+  string operations stay opaque, so only the anywhere test reads them. That needs a non-literal target in the raw text,
+  and a fully literal hidden delete is missed, as before.
+- **Item 6, `git rm` next to an opaque eval: fixed.** The anywhere test skips a verb preceded by `git` and its global
+  options (`-C dir`, `-c k=v`, `--flag`) within 200 characters.
+- **Item 7, W3 and `-t`: fixed.** For `cp` / `mv` / `install` / `ln`, `-t DIR`, `-tDIR` and `--target-directory[=]DIR`
+  name the destination, and every positional is then a source (`cp -t <root>/working a /c/outside` reads from outside,
+  which is allowed).
+- **Item 4, the wrapper list: fixed for the local ones.** Wrappers now also cover `doas`, `ionice`, `setsid`, `stdbuf`,
+  `busybox`, `watch` and `wsl` (with their value options, `wsl -e` / `--exec`). `env -S STRING` / `--split-string`
+  reads the string as the command. `su` / `script` / `flock` read their `-c` / `--command` code (`script -qc`), and
+  `flock FILE CMD...` runs CMD. `fish`, `csh` and `tcsh -c` are read like the POSIX shells. `git rebase -x` /
+  `--exec[=]CMD` is read as code. GNU `parallel` reads its template with `{}` as `$PARALLEL_INPUT` (appended when
+  there is no `{}`), or each argument after `:::` as a command when there is no template. **Accepted:** `ssh host ...`
+  deletes on another machine, outside this rule's scope. `git bisect run`, `make` recipes and other tools that take a
+  script stay unread, as script files always have.
+- **P3, PowerShell's argument breaks: fixed.** In PowerShell mode, `prepared_text` turns PowerShell's extra whitespace
+  (VT, FF, NEL, NBSP, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) into a blank outside quotes. It
+  also puts a blank before an unquoted `(` glued to a word, except after `$ @ ( , : = !` or inside `${...}`
+  (`${env:ProgramFiles(x86)}` stays one word). So `Remove-Item C:\x\a<NBSP>relative` and `C:\x\a('..')` fire on their
+  second argument. Bash keeps NBSP as a word character, which is correct for Bash.
+- **P5, the deny size: fixed.** W2 and W3 spell out at most 20 hits in a deny and append the rule's message once
+  ("... and N more"). W2 writes at most 20 log rows per call, and the last one counts the rest. The 25,000-target
+  shape now gives a 4,650-byte deny, where it used to give 21 MB. **Accepted:** the parse itself is linear but not
+  free. 50,000 relative targets (100 KB) take 2.0 s on live and stage alike, spent judging one target at a time and
+  well under the hook timeout. The deny is still issued, so the cost falls only on a command that is denied anyway.
+- **Still accepted (unchanged):** a `case` arm (`a) rm x ;;`); a script file's contents; `python -c` / interpreter
+  programs; a Bash escaped blank inside a word (`rm /c/x/a\ b` reads `/c/x/a\` and `b`, which fires, the safe
+  direction, and is the same as live).
+- **Replay** (`r5_dump.py`, the project transcripts, 40,223 Bash / PowerShell calls common to both runs, live HEAD
+  vs this stage, per call). W2: 262 -> 257 calls, 1,013 -> 1,024 hits. Live-only: 5 calls, all false positives from
+  backslash-newline continuations (`rm -f "C:\...\a.py" \` + LF + `"C:\...\b.py"`: live denied the lone `\` as a
+  relative target). Stage-only: 0. +11 hits on one call already denied (`rm -f "$D/{bad,badid,...}/world.db{,-shm,-wal}"`
+  is now judged per expansion). W3: 175 -> 169 calls, 383 -> 382 hits. Live-only: 6 calls, the same continuation
+  false positives (`\` resolved to `C:\`; one `cp -r a b \` continuation). Stage-only: 0. One call keeps its deny and
+  swaps the junk `\` for its real out-of-root targets. W3-unresolved (log-only): 801 -> 809 calls, from brace
+  expansion, `xargs -I{}` and `find -exec ... {}` now read whole, and the PowerShell string-escape fix (that fix also
+  removed junk targets: 5 calls lost every row). No new deny in the history, so there is no new false positive to
+  hand-check. The aggregate `replay.py` agrees: W2 262 / 1,013 -> 257 / 1,024, W3 shell 175 / 383 -> 169 / 382,
+  W3-unresolved 801 -> 809. W1, G1 (8 hits), W5, W3 (tool), A1, F1, P1, P2, S1 and every C rule are identical. Run a
+  staged `replay.py` with `--project-root <the project>`: its default is the hooks tree's own repo, which for a stage
+  under `working/` gave G1 5 hits instead of 8. W3's per-call time is median 0.185 -> 0.173 ms and p95
+  1.10 -> 0.72 ms. End to end through `shell_guard.py` (stage): `/bin/rm -rf $d`, the base64 pipe, `find -exec sh -c`,
+  `cp -t /c/outside`, a brace target, the 25k shape and PowerShell `<# it's #>` all deny; the continuation delete and
+  `ls -la` are allowed.
+- **Self-test:** W2 405 -> 517 (`ROUND5_CASES` 96, 64 must-fire and 32 must-not-fire, by item; 6
+  `ROUND5_TOKEN_CASES`; 3 fail-open; 1 deny-size; 6 new timing shapes for brace bombs, 50k escapes, an assignment
+  flood and 5,000 nested `<(`). W3 210 -> 232 (19 shell cases: `-t`, P4, P1 and wrappers; 3 fail-open; 1 deny-size).
+  One W3 case had been glued into the comment of the line above it and never ran (`("echo x > /dev/null", False)`);
+  it is restored. Total 1868 -> 2002, 0 failures. Under machine load, round 4's existing 0.5 s timing shapes miss by
+  0.01-0.09 s in some runs. That happens on live too: in quiet runs, 5 of 5 pass on both live and stage, and the stage
+  is faster than live on every W2 timing shape (best of 3).
+
+### round 5 review fixes, 2026-10-14 (changes requested by the read-only reviewer; stage only)
+
+- **W3 `-t` clusters:** any short-option cluster holding `t` takes DIR, either the rest of the word or the next word
+  (`cp -rt DIR a`, `cp -vt/c/x a`, `ln -st DIR a`). Any prefix of `--target-directory` from `--t` is accepted
+  (`--target-dir=DIR`, `--targ DIR`).
+- **ASCII:** the Edit tool had written `PS_EXTRA_BLANKS` and two test rows as raw Unicode. Every non-ASCII character
+  in the staged files is now a `\u` escape, and all five changed files are checked as pure ASCII with CRLF endings.
+- **Untokenizable delete:** a segment that does not tokenize and whose command word is a delete verb is denied
+  whatever its targets (`rm -rf a" "b`, `Remove-Item a" "b`). Non-shell interpreters stay exempt. The round-4 case
+  `rm -f /c/x/a" "b` flips to must-fire.
+- **PowerShell glued `{`:** a `{` glued to a word lifts its block out as a segment of its own and leaves `{}` in the
+  word, so the arguments after the `}` stay with their command (`Remove-Item C:\x\a{b}c build` fires on `build`), and
+  `ForEach-Object{Remove-Item $_}` / `%{...}` bodies are still read. `ps_split_arguments` splits before a glued `{`
+  as it does before `(`, so `C:\x\a{}..` gives the target `{}..`. Free-standing blocks keep the flat cut, and their
+  pairing is tracked on the same stack.
+- **Length cap:** a command over `MAX_COMMAND_CHARS` (128 KB) is not parsed. W2 denies it if a delete verb appears
+  anywhere in it, and W3 denies it if any write signal does (a `>`, or a write, delete or `git` verb as a word).
+  Measured through the real `shell_guard.py`, the worst shape just under the cap takes 2.5 s (the PowerShell comma
+  array; Bash relative targets 2.4 s), and over the cap 0.12-0.20 s, against the 10 s hook timeout. The 256 KB the
+  review suggested measured about 4.5 s in-process, too thin a margin under load. The bulk of the old time was a
+  pre-existing quadratic: every hit re-stripped its whole segment (`seg.strip()` per target, in W2 and W3, live too).
+  The strip now runs once per segment, which takes W2 on 32k targets from 1.99 s to 0.19 s. No command in the
+  40,421-call history comes near the cap.
+- **Nested scan raises:** W2 denies when a delete verb appears anywhere in the text (a literal `eval 'rm -rf build'`
+  is no longer lost with the reader), and W3 denies on any write signal.
+- **`..` in an absolute target:** a `..` segment in an absolute delete target is denied ("name every directory").
+  This covers `/c/x/../..`, `C:\x\..\..` and the brace form `/c/x/{,../../}` (the expansions are judged). `..`
+  inside a name (`a..b`) is not a segment.
+- **Accepted (reviewer items 8 and 9, documented, not fixed):** W3 sees only redirects, the listed verbs and
+  cmdlets. Writes made through a program's own options stay unjudged: `dd of=`, `curl -o` / `wget -O`, `sed -i`,
+  `tar -C` / `unzip -d`, `rsync`, `7z -o`, a PowerShell abbreviated `-Dest` (only full flag names are matched), and
+  `Invoke-WebRequest -OutFile`. W3 also still reads a `>` inside a `#` comment or an embedded language's string as a
+  redirection (the redirect false positive, sect. 25), which can only over-deny. Each needs its own per-tool table;
+  they are left for a later round.
+- **Re-measured.** Self-test 2002 -> 2034 (W2 517 -> 538, W3 232 -> 243), 0 failures. Per-call replay, 40,421 common
+  calls, live vs stage: W2 264 -> 259 calls, W3 176 -> 170, still 0 stage-only denies, and live-only are still the
+  5 + 6 continuation false positives. Aggregate replay with `--project-root`: only the W2 and W3 lines differ. E2E
+  is unchanged.
+
+### round 5 re-review fixes, 2026-10-14
+
+- **Unreadable delete behind a wrapper:** the deny reads the command past `WRAPPERS`, their options, assignments and
+  timeout's duration (`nested.head_command`), so `sudo` / `nohup` / `env X=1` / `exec` / `command` / `timeout 5` /
+  `sudo -u root /bin/rm` with `rm -rf a" "b` are denied.
+- **W3 fails closed on an unreadable write:** a segment that does not tokenize and whose command (past wrappers) is a
+  write verb, a write cmdlet, `tee` or a delete verb is denied with "(not judged)": `cp a /c/outside/a" "b`, `mkdir` and
+  `touch` the same, and `sudo cp ...`. This corrects the round-4 note: W3 failed open on these on live.
+- **PowerShell here-strings:** the replay showed the W3 fix denying two in-root `Add-Content` / `Set-Content` writes
+  whose `@"..."@` / `@'...'@` body held a stray quote. Before W2 or W3 calls a PowerShell segment unreadable,
+  `shell.collapse_here_strings` replaces each here-string with `''` (at most 64 per segment). If the segment then
+  tokenizes, it is judged normally. An out-of-root here-string write still fires.
+- **W3's nested loop sits inside the `try`**, as W2's does, so a fault while judging nested code also takes the
+  any-write-denies fallback (self-test: a scan whose code makes `judge_writes` raise).
+- **The stage tree carries no `__pycache__`:** each `.pyc` was deleted by literal path, then each empty directory.
+  Run the stage with `PYTHONDONTWRITEBYTECODE=1`, or copy without `__pycache__`, so none is installed.
+- **Re-measured:** self-test 2058, 0 failures. Per-call replay on 40,562 common calls: W2 266 -> 261 and W3
+  177 -> 171, 0 stage-only denies, with the live-only calls still the 5 + 6 continuation false positives. Aggregate
+  replay: only the W2 and W3 lines differ (plus C3 / S1 counts that grew with the corpus between the two runs). The
+  worst guard time under the cap is 2.3 s. E2E is unchanged.
 
 ## 25. writes stay inside the project root - W3 (class b, enforced)
 
@@ -892,7 +1054,8 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
     reasons appear together).
   - Shell (`shell_guard.py`, `w3_outside_root.evaluate_shell`): output redirects (`>`/`>>`/`n>`, quote-
     aware so a `>` inside a quoted `echo` argument is not mistaken for one, and with `/dev/null`,
-    `NUL`, `$null` and an `n>&m` fd dup excluded); `tee`; `cp`/`mv`/`install`/`ln` (last positional);
+    `NUL`, `$null` and an `n>&m` fd dup excluded); `tee`; `cp`/`mv`/`install`/`ln` (last positional, or the
+    `-t DIR` / `--target-directory[=]DIR` directory when given - round 5, HB-0373 item 7);
     `mkdir`/`touch` (every positional); the PowerShell write cmdlets (`New-Item`, `Set-Content`,
     `Add-Content`, `Out-File`, `Copy-Item`, `Move-Item`, `Rename-Item`, `Expand-Archive` - named
     `-Path`/`-Destination`/`-FilePath`/`-DestinationPath` wins, else the cmdlet's own positional slot,

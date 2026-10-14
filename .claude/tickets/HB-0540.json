@@ -1,0 +1,20 @@
+{
+  "id": "HB-0540",
+  "summary": "Gameobject flags (shadow, tree, mailbox ids) move to the gameobjects table",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:40Z",
+  "updated": "2026-10-14T15:23:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group A (findings 2, 3, 4; re-audit 2026-10-14).\n- client/object_shadow_table.h:13 and object_tree_table.h are generated arrays of 1031 entries, so display ids 1031 and up (the mailboxes) fall off the end.\n- client/object_display_ids.h:15-21 holds the mailbox ids and their sheet/frame.\nData home: gameobjects columns casts_shadow and is_tree, plus the sheet/frame cell, delivered through the gameobject cache; retire the generated tables and gen_object_shadow_table.ps1. The object cursor frame (H/#19) can join as a column.\nPath: sql -> server -> client. Top priority: broken past display 1030.\n"
+}

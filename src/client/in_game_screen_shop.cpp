@@ -208,9 +208,10 @@ namespace hb::client
 	{
 		std::int64_t gold = 0;
 		std::int64_t repair_total = 0;
+		const std::uint32_t gold_item_id = m_context.content.gold_item_id();
 		const auto tally = [&](const panel_item& item)
 		{
-			if (item.item_id == game::gold_item_id)
+			if (gold_item_id != 0 && item.item_id == gold_item_id)
 			{
 				gold += item.quantity;
 			}

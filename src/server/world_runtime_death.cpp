@@ -80,12 +80,12 @@ namespace hb::server
 	}
 #endif
 
-	map_teleport world_runtime::revive_destination(const client_session& session) const
+	std::int64_t world_runtime::home_map_for(hb::shared::game::faction affiliation) const
 	{
 		namespace game = hb::shared::game;
-		// The faction-home town's initial point; a traveler, or an unloaded home map, falls back to the start map.
+		// The faction-home town; a traveler (and any non-town faction), or an unloaded home map, gets the start map.
 		std::int64_t home_map = m_starting_map_id;
-		switch (session.entity.get_faction())
+		switch (affiliation)
 		{
 		case game::faction::aresden:
 			home_map = m_aresden_home_map_id;
@@ -97,14 +97,21 @@ namespace hb::server
 		case game::faction::neutral:
 		case game::faction::enemy:
 		default:
-			break; // traveler (and any non-town faction): the starting map
+			break;
 		}
 		if (!m_maps.is_active(home_map))
 		{
-			home_map = m_starting_map_id; // unknown/unloaded home: fall back to the start map
+			home_map = m_starting_map_id;
 		}
+		return home_map;
+	}
+
+	map_teleport world_runtime::revive_destination(const client_session& session) const
+	{
+		namespace game = hb::shared::game;
+		// The faction-home town's initial point; a traveler, or an unloaded home map, falls back to the start map.
 		map_teleport home{};
-		home.dest_map_id = home_map;
+		home.dest_map_id = home_map_for(session.entity.get_faction());
 		home.dest_x = game::position_use_initial_point;
 		home.dest_y = game::position_use_initial_point;
 		return home;

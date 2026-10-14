@@ -1,0 +1,20 @@
+{
+  "id": "HB-0531",
+  "summary": "Shop buy: a failed later currency charge leaves gold already removed from the live session (no refund, no item)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T13:20:28Z",
+  "updated": "2026-10-14T14:31:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0506"
+    ]
+  },
+  "body": "\n\n## Review 2026-10-14\nOpus review: pass (round 1: 2 low + 1 nit, all applied; round 2: pass). Open nit: self-test checks summed.size() == 2 (a currency count) with a bare literal; name it on the next touch.\n\nVerified by the user through testing, 2026-10-14. Open nit: the bare summed.size() == 2 in the self-test.\n"
+}

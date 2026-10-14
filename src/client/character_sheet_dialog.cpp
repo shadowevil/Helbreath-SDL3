@@ -7,7 +7,8 @@
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
-#include "item_ui_constants.h" // doll_anchor_offset - the on-doll overlay anchors, shared with the portrait
+#include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
+#include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
 #include "panel.h" // draw_outline (the 1px box border)
 #include "screen.h"
@@ -346,7 +347,7 @@ namespace hb::client
 		}
 		int off_x = 0;
 		int off_y = 0;
-		if (!doll_anchor_offset(item.worn_slot, sex, off_x, off_y))
+		if (!doll_layout::anchor_offset(item.worn_slot, sex, off_x, off_y))
 		{
 			return -1;
 		}

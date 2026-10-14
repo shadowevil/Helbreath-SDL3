@@ -14,9 +14,10 @@ import time
 from hooklib.fixtures import FQW
 from hooklib.output import combine_deny, deny, excerpt
 from hooklib.paths import resolve_real_prefix, w3_allowed_roots, w3_is_inside, w3_resolve
-from hooklib.nested import commands
+from hooklib.nested import head_command, scan_cached
 from hooklib.policy import ENFORCE, MODE
-from hooklib.shell import CMD_FLAG, VAR_OR_SUBST, delete_verb_targets, mask_quotes, shell_tokens, split_top_level
+from hooklib.shell import (CMD_FLAG, DELETE_VERBS, MAX_COMMAND_CHARS, VAR_OR_SUBST, brace_expand, collapse_here_strings,
+                           command_word, delete_verb_targets, mask_quotes, shell_tokens, split_top_level)
 
 MSG = {
     "W3": "Write outside the project root (user rule 2026-09-28, environment.md sect. 1: \"any write "
@@ -35,6 +36,11 @@ MSG = {
 # aliases below) FIRST whenever `powershell` is True (2026-09-28 audit fix).
 WRITE_VERBS_ALL_POS = {"mkdir", "touch"}
 WRITE_VERBS_LAST_POS = {"cp", "mv", "install", "ln", "copy", "move", "ren"}
+TARGET_DIR_VERBS = {"cp", "mv", "install", "ln"}  # the coreutils ones, which take -t DIR (target_directory)
+TARGET_DIR_LONG = "--target-directory"
+TARGET_DIR_PREFIX_MIN = len("--t")  # the shortest prefix GNU getopt accepts: no other cp/mv/install/ln option starts --t
+MAX_REASONS = 20  # hits a deny message spells out; the rest are counted (P5)
+EXCERPT_CHARS = 200  # characters of an unparsed command quoted in its hit
 # pos_greedy: whether every positional from pos_index to the end belongs to the destination
 # (True), or only the single token at pos_index (False). Set-Content/Add-Content's positional
 # after the path is -Value (content, not a second destination) and Out-File's is an encoding name
@@ -83,6 +89,14 @@ PS_ALIASES = {
 for _alias, _canonical in PS_ALIASES.items():
     PS_WRITE_CMDLETS[_alias] = PS_WRITE_CMDLETS[_canonical]
 del _alias, _canonical
+# the commands whose untokenizable segment W3 denies (find_write_targets), and the marker for that target
+UNREADABLE_WRITE_HEADS = frozenset(WRITE_VERBS_ALL_POS | WRITE_VERBS_LAST_POS | set(PS_WRITE_CMDLETS) | DELETE_VERBS
+                                   | {"tee"})
+UNREADABLE_TARGET = object()
+# anything that may write: a redirection, or a write or delete verb as a word of its own (the unparsed fallbacks above)
+WRITE_SIGNAL = re.compile(r">|(?<![\w.-])(?:%s)(?![\w.-])" % "|".join(
+    sorted({re.escape(v) for v in (WRITE_VERBS_ALL_POS | WRITE_VERBS_LAST_POS | set(PS_WRITE_CMDLETS) | DELETE_VERBS
+                                    | {"tee", "git"})}, key=len, reverse=True)), re.I)
 REDIRECT_RE = re.compile(r"(\d*)(>>|>)\s*('[^']*'|\"[^\"]*\"|\S+)")
 NULL_TARGETS = {"/dev/null", "nul", "$null"}
 
@@ -267,6 +281,30 @@ def find_redirects(seg):
     return out
 
 
+def target_directory(toks):
+    """The directory of a coreutils target-directory option (cp, mv, install, ln), or None (item 7: the last positional is
+    a source then, and the real destination went unjudged). A short-option cluster holding `t` takes DIR as the rest of
+    the word or the next word (`-t DIR`, `-tDIR`, `-rt DIR`, `-vt/c/x`); a long option is any prefix of
+    `--target-directory` from TARGET_DIR_PREFIX_MIN characters (`--targ`, `--target-dir=DIR`)."""
+    for k in range(1, len(toks)):
+        t = toks[k]
+        if t == "--":
+            return None
+        if t.startswith("--"):
+            name, eq, value = t.partition("=")
+            if len(name) >= TARGET_DIR_PREFIX_MIN and TARGET_DIR_LONG.startswith(name):
+                if eq:
+                    return value
+                return toks[k + 1] if k + 1 < len(toks) else None
+            continue
+        if len(t) > 1 and t[0] == "-" and "t" in t:
+            rest = t[t.index("t") + 1:]
+            if rest:
+                return rest
+            return toks[k + 1] if k + 1 < len(toks) else None
+    return None
+
+
 def verb_write_targets(seg, powershell=False):
     """[(verb, target), ...] for mkdir/touch/cp/mv/install/ln/tee (incl. aliases - PS_ALIASES), git
     worktree add, git clone with an explicit destination, and the PowerShell write cmdlets - every
@@ -284,7 +322,7 @@ def verb_write_targets(seg, powershell=False):
     toks = shell_tokens(seg, powershell)
     if not toks:
         return []
-    head_l = toks[0].lower()
+    head_l = command_word(toks[0], powershell)  # `/bin/cp`, `\cp` and `c"p"` are cp (P4)
     if powershell and head_l in PS_WRITE_CMDLETS:
         return [(toks[0], t) for t in ps_write_targets(toks)]
     positionals = [t for t in toks[1:] if not t.startswith("-") and not CMD_FLAG.match(t)]
@@ -292,7 +330,10 @@ def verb_write_targets(seg, powershell=False):
     if head_l in WRITE_VERBS_ALL_POS:
         out.extend((toks[0], p) for p in positionals)
     elif head_l in WRITE_VERBS_LAST_POS:
-        if positionals:
+        directory = target_directory(toks) if head_l in TARGET_DIR_VERBS else None
+        if directory is not None:
+            out.append((toks[0], directory))  # `cp -t DIR a b`: DIR is the destination, every positional a source
+        elif positionals:
             out.append((toks[0], positionals[-1]))
     elif head_l == "tee":
         out.extend((toks[0], p) for p in positionals)
@@ -325,16 +366,31 @@ def find_write_targets(cmd, powershell=False):
     unchecked when only find_delete_hits (W2) had powershell threaded through, since W3 walks the
     SAME command through its own, separate calls to these two functions."""
     out = []
-    for seg in split_top_level(cmd):
+    for seg in split_top_level(cmd, powershell=powershell):
+        shown = seg.strip()  # once per segment: per hit it was quadratic in the target count
         d = delete_verb_targets(seg, powershell)
         if d is not None:
             verb, targets, _is_recursive = d
             for t in targets:
-                out.append((seg.strip(), verb, t))
+                out.append((shown, verb, t))
         for op, tgt in find_redirects(seg):
-            out.append((seg.strip(), op, tgt))
-        for verb, tgt in verb_write_targets(seg, powershell):
-            out.append((seg.strip(), verb, tgt))
+            out.append((shown, op, tgt))
+        writes = verb_write_targets(seg, powershell)
+        for verb, tgt in writes:
+            out.append((shown, verb, tgt))
+        if d is None and not writes and shell_tokens(seg, powershell) is None:
+            collapsed = collapse_here_strings(seg) if powershell else seg
+            if collapsed != seg and shell_tokens(collapsed, powershell) is not None:
+                # a here-string's quotes were the only trouble: judge the segment with its body as one argument
+                out.extend((shown, verb, tgt) for verb, tgt in verb_write_targets(collapsed, powershell))
+                d2 = delete_verb_targets(collapsed, powershell)
+                out.extend((shown, d2[0], t) for t in (d2[1] if d2 else []))
+                continue
+            head = head_command(seg, powershell)
+            if head in UNREADABLE_WRITE_HEADS:
+                # a write whose words this parser cannot read (`cp a /c/outside/a" "b`): its target cannot be judged,
+                # so it is denied, as W2 denies an unreadable delete (round-5 re-review item 2)
+                out.append((shown, head, UNREADABLE_TARGET))
     return out
 
 
@@ -352,15 +408,39 @@ def evaluate_shell(event):
     if not cmd:
         return hits
     powershell = tool == "PowerShell"
-    for text, ps in commands(cmd, powershell):  # the command, then each piece of literal code nested in it (round 4)
-        for seg, verb, raw in find_write_targets(text, ps):
+    if len(cmd) > MAX_COMMAND_CHARS:
+        # past this the parse could outrun the hook timeout, which allows the call (round-5 review item 5)
+        if WRITE_SIGNAL.search(cmd):
+            hits.append(("W3", (cmd[:EXCERPT_CHARS], "(oversized)", "(not judged)",
+                                "a write in a command over %d characters, too long to judge" % MAX_COMMAND_CHARS)))
+        return hits
+    judge_writes(cmd, powershell, event, hits)  # the typed command first: a fault in the nested reader cannot lose it
+    try:
+        for code in scan_cached(cmd, powershell).codes:  # then each piece of literal code nested in it (round 4)
+            judge_writes(code.text, code.powershell, event, hits)
+    except Exception:
+        # item 5: the nested reader or a nested judgement failed; the typed command was judged already, and any write
+        # in the text denies (round-5 review item 6, re-review item 3: the nested loop sits inside the try, as in W2)
+        if not any(r == "W3" for r, _ in hits) and WRITE_SIGNAL.search(cmd):
+            hits.append(("W3", (cmd[:EXCERPT_CHARS], "(nested)", "(not judged)",
+                                "a write in a command whose nested code could not be read")))
+    return hits
+
+
+def judge_writes(text, powershell, event, hits):
+    """Append the W3 / W3-unresolved hits of one command string to hits. A Bash target is judged in each of its brace
+    expansions (`/c/root/{a,../../x}` writes /c/x too: P1)."""
+    for seg, verb, written in find_write_targets(text, powershell):
+        if written is UNREADABLE_TARGET:
+            hits.append(("W3", (seg, verb, "(not judged)", "a write in a segment this parser cannot tokenize")))
+            continue
+        for raw in ([written] if powershell else brace_expand(written)):
             if VAR_OR_SUBST.search(raw):
                 hits.append(("W3-unresolved", (seg, verb, raw)))
                 continue
             bad = w3_violation(raw, event)
             if bad is not None:
                 hits.append(("W3", (seg, verb, raw, bad)))
-    return hits
 
 
 def log_shell_rows(event, hits, ms):
@@ -392,11 +472,12 @@ def decide_shell(event, hits, enforce=None):
     if not denied:
         return None
     reasons = []
-    for rid, detail in denied:
+    for rid, detail in denied[:MAX_REASONS]:
         seg, _verb, raw, bad = detail
-        reasons.append("W3: `%s` -> %s (resolves to %s, outside the allowed roots) - %s"
-                        % (excerpt(seg), raw, bad, MSG.get(rid, "")))
-    return deny(" | ".join(reasons))
+        reasons.append("W3: `%s` -> %s (resolves to %s, outside the allowed roots)" % (excerpt(seg), raw, bad))
+    if len(denied) > MAX_REASONS:
+        reasons.append("... and %d more" % (len(denied) - MAX_REASONS))
+    return deny(" | ".join(reasons) + " - " + MSG["W3"])  # the message once, not per hit (P5)
 
 
 def log_rows(event, tool_hits, shell_hits, ms):
@@ -410,6 +491,7 @@ def decide(event, tool_hits, shell_hits, enforce=None):
 
 
 W3_ROOT = FQW  # C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath
+W3_ROOT_POSIX = W3_ROOT.replace("C:\\", "/c/").replace("\\", "/")
 
 # W3 tool cases: (tool, tool_input, must fire)
 W3_TOOL_CASES = [
@@ -436,7 +518,8 @@ W3_SHELL_CASES = [
     ("sudo mkdir /c/SHADOW~1", True),
     ("bash -c 'echo x > " + W3_ROOT + "\\working\\x.txt'", False),
     ("bash -c 'echo hi'", False),
-    ("printf 'echo x > C:\\\\x.txt\\n'", False),                # nothing reads it as code    ("echo x > /dev/null", False),
+    ("printf 'echo x > C:\\\\x.txt\\n'", False),                # nothing reads it as code
+    ("echo x > /dev/null", False),                              # (was glued into the comment above: never ran)
     ("echo x 2>$null", False),
     ("echo x 2>&1", False),
     ("(echo x) 2>/dev/null)", False),  # audit finding, 2026-09-28: a subshell's trailing ) is not part of the target
@@ -466,6 +549,47 @@ W3_SHELL_CASES = [
     ("cat > " + W3_ROOT + "\\working\\.claude-working\\pm\\x.sh <<'EOF'\ncp x C:\\outside\\y\n"
      "rm -f C:\\outside\\z\nEOF", False),                                       # writes only in the body
     ("for f in a b; do cp x " + W3_ROOT + "\\working\\y; done", False),         # loop body, in the root
+    # round 5 (HB-0373): item 7, `-t DIR` is the destination of cp / mv / install / ln
+    ("cp -t /c/outside a", True),
+    ("cp -t/c/outside a b", True),
+    ("mv --target-directory=/c/outside a b", True),
+    ("mv --target-directory /c/outside a", True),
+    ("install -t C:\\outside a", True),
+    ("cp -t " + W3_ROOT + "\\working /c/outside", False),                        # the positional is a source
+    ("mv -t " + W3_ROOT + "\\working\\x a b", False),
+    # round-5 review item 1: a short-option cluster holding t, and any --target-directory prefix
+    ("cp -rt /c/outside a", True),
+    ("cp -vt/c/outside a", True),
+    ("ln -st /c/outside a", True),
+    ("cp --target-dir=/c/outside a", True),
+    ("mv --targ /c/outside a", True),
+    ("cp -rt " + W3_ROOT_POSIX + "/working /c/outside", False),
+    ("cp --target-dir=" + W3_ROOT_POSIX + "/working /c/outside", False),
+    ("cp -r a " + W3_ROOT_POSIX + "/working/b", False),                          # no t in the cluster: last positional
+    # round-5 re-review item 2: a write segment that does not tokenize is denied (its target cannot be judged)
+    ("cp a /c/outside/a\" \"b", True),
+    ("mkdir /c/outside/a\" \"b", True),
+    ("touch /c/outside/a\" \"b", True),
+    ("sudo cp a /c/outside/a\" \"b", True),
+    ("tee /c/outside/a\" \"b", True),
+    ("echo a\" \"b", False),                                                     # no write verb
+    ("ls /c/outside/a\" \"b", False),
+    # round-5 review item 5: a command past MAX_COMMAND_CHARS is not parsed; a write signal in it denies
+    ("echo " + "a" * MAX_COMMAND_CHARS + " > " + W3_ROOT_POSIX + "/working/x", True),
+    ("echo " + "a" * MAX_COMMAND_CHARS, False),
+    # P4: the command word as the shell finds it
+    ("/bin/cp a /c/outside", True),
+    ("\\cp a /c/outside", True),
+    ("c\"p\" a /c/outside", True),
+    ("/bin/cp /c/outside " + W3_ROOT + "\\working\\x", False),
+    # P1: each brace expansion of a target is judged
+    ("cp a " + W3_ROOT_POSIX + "/{x,../../../../outside}", True),
+    ("echo x > " + W3_ROOT_POSIX + "/{x,../../../../outside}", True),
+    ("cp a " + W3_ROOT_POSIX + "/working/{x,y}", False),
+    # item 4: the wider wrapper list reaches W3 too
+    ("setsid cp a /c/outside", True),
+    ("su -c 'cp a /c/outside' root", True),
+    ("setsid cp a " + W3_ROOT_POSIX + "/working/x", False),
 ]
 
 # PowerShell comma-array destinations, tested with tool_name=PowerShell. A MODULE-LEVEL counted
@@ -588,6 +712,12 @@ def run_self_test():
             failures.append("W3 (shell) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
     if not any(c[1] for c in W3_SHELL_CASES) or not any(not c[1] for c in W3_SHELL_CASES):
         failures.append("W3 (shell) lacks a must-fire or must-not-fire case")
+    for cmd, want in W3_PS_HERE_STRING_CASES:
+        ev = {"tool_name": "PowerShell", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+        if any(r == "W3" for r, _ in evaluate_shell(ev)) != want:
+            failures.append("W3 (PowerShell here-string) must %s: %r" % ("fire" if want else "not fire", cmd[:90]))
+    failures.extend(fail_open_failures())
+    failures.extend(deny_size_failures())
     # round 4: a wrapper's / xargs's nested code stops before the outer command's redirections
     ev_xargs = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "ls | xargs md5sum 2>&1 | sort"}}
     if any(r == "W3-unresolved" for r, _ in evaluate_shell(ev_xargs)):
@@ -712,4 +842,70 @@ def run_self_test():
     if out8_live.get("permissionDecision") != "deny" or "W3" not in out8_live.get("permissionDecisionReason", ""):
         failures.append("W3 (tool) did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     return (len(W3_TOOL_CASES) + len(W3_SHELL_CASES) + len(W3_PS_COMMA_CASES) + len(W3_PS_AUDIT_CASES) +
-            len(W3_CMD_EXE_CASES) + 4), failures  # +1 junction, +2 realpath-shape, +1 nested redirect
+            len(W3_CMD_EXE_CASES) + 4 + len(W3_FAIL_OPEN_CASES) + 1 + 2 + len(W3_PS_HERE_STRING_CASES)), failures  # +1 junction, +2 realpath-shape,
+    # +1 nested redirect, +1 deny size
+
+
+# re-review: a here-string whose body holds a stray quote no longer makes its write unreadable (the replay's two false
+# positives, reduced), and one aimed outside the root is still judged. (PowerShell command, must fire)
+W3_PS_HERE_STRING_CASES = [
+    ("Add-Content -Encoding utf8 working\\.claude-working\\pm\\x.md @\"\n\n- it's a shop's rate\n\"@", False),
+    ("$r='" + W3_ROOT + "'; Set-Content -Encoding ascii \"$r\\working\\x.cmd\" -Value @'\n@echo off\ncall \"a\" >nul\n'@",
+     False),
+    ("Add-Content C:\\outside\\x.md @\"\n- it's\n\"@", True),
+    ("Add-Content C:\\outside\\x.md \"a\" \"it's", True),                    # unreadable, no here-string: denied
+]
+
+
+# item 5: the nested reader raising must not lose the typed command. (command, must fire)
+W3_FAIL_OPEN_CASES = [("cp a /c/outside", True),
+                      ("bash -c 'cp a /c/outside'", True),   # review item 6: any write denies while the reader is down
+                      ("cp a " + W3_ROOT, True),
+                      ("ls " + W3_ROOT, False)]
+P5_TARGETS = 5_000  # out-of-root targets in the P5 shape
+P5_MESSAGE_MAX = 20_000  # characters the deny message for it may hold
+
+
+def fail_open_failures():
+    """Failures of evaluate_shell with the nested reader made to raise (item 5)."""
+    def broken(*_args):
+        raise RuntimeError("nested reader fault (self-test)")
+    failures = []
+    saved = globals()["scan_cached"]
+    globals()["scan_cached"] = broken
+    try:
+        for cmd, want in W3_FAIL_OPEN_CASES:
+            ev = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": cmd}}
+            if any(r == "W3" for r, _ in evaluate_shell(ev)) != want:
+                failures.append("W3 with a failing nested reader must %s: %r" % ("fire" if want else "not fire", cmd))
+    finally:
+        globals()["scan_cached"] = saved
+    # re-review item 3: a nested judgement that raises (not only the scan) is caught too, and a write in the text denies
+    class BrokenScan:
+        codes = [None]  # judge_writes on None raises AttributeError inside the loop
+
+    globals()["scan_cached"] = lambda *_args: BrokenScan()
+    try:
+        ev = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "bash -c 'cp a /c/outside'"}}
+        if not any(r == "W3" for r, _ in evaluate_shell(ev)):
+            failures.append("W3 with a failing nested judgement must fire")
+        ev = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "ls " + W3_ROOT}}
+        if any(r == "W3" for r, _ in evaluate_shell(ev)):
+            failures.append("W3 with a failing nested judgement must not fire on a command with no write")
+    except Exception as e:
+        failures.append("W3 with a failing nested judgement raised %s" % type(e).__name__)
+    finally:
+        globals()["scan_cached"] = saved
+    return failures
+
+
+def deny_size_failures():
+    """Failures of the P5 cap: one deny for P5_TARGETS out-of-root targets stays under P5_MESSAGE_MAX characters."""
+    ev = {"tool_name": "Bash", "cwd": W3_ROOT, "tool_input": {"command": "mkdir " + "/c/outside/a " * P5_TARGETS}}
+    verdict = decide_shell(ev, evaluate_shell(ev), enforce=frozenset({"W3"}))
+    reason = (verdict or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    if not reason:
+        return ["W3 P5: no deny for %d out-of-root targets" % P5_TARGETS]
+    if len(reason) > P5_MESSAGE_MAX:
+        return ["W3 P5: the deny message is %d characters (limit %d)" % (len(reason), P5_MESSAGE_MAX)]
+    return []

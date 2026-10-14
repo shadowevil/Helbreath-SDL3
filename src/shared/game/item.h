@@ -163,7 +163,33 @@ namespace hb::shared::game
 		angelic_pendant = 30, // armor, neck slot; the six angel pendants (HB-0512)
 		boots = 31,           // armor, feet slot (HB-0514)
 		scroll = 32,          // consumable read from the bag; its effect casts a spell (HB-0524)
+		gold = 33,            // currency: THE wallet currency (HB-0468); exactly one items row carries it
 		// sword, axe, plate, ... added as items need them
+	};
+
+	// Finds THE gold item in data (HB-0468): the one row of item_type currency and sub-type gold. Feed it every item
+	// row (server definitions, client cache); unique() is empty unless exactly one row matched.
+	class gold_item_finder
+	{
+	public:
+		void add(int item_id, int type, int sub_type)
+		{
+			if (type == static_cast<int>(item_type::currency) && sub_type == static_cast<int>(item_sub_type::gold))
+			{
+				m_first_id = m_count == 0 ? item_id : m_first_id;
+				++m_count;
+			}
+		}
+
+		[[nodiscard]] std::size_t count() const { return m_count; }
+		[[nodiscard]] std::optional<int> unique() const
+		{
+			return m_count == 1 ? std::optional<int>(m_first_id) : std::nullopt;
+		}
+
+	private:
+		int m_first_id = 0;
+		std::size_t m_count = 0;
 	};
 
 	// How an item is bound (hb_world items.bind_type, HB-0502): a bound item cannot be dropped or given away.

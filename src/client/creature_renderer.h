@@ -1,5 +1,6 @@
 #pragma once
 
+#include "entity_hitmask.h"
 #include "entity_renderer.h"
 #include "shadow.h"
 #include "sprite_collection.h"
@@ -26,7 +27,7 @@ namespace hb::client
 	{
 	public:
 		creature_renderer(renderer& target, const asset_archives& archives,
-		                  const hb::shared::game::entity_registry& registry);
+		                  const hb::shared::game::entity_registry& registry, entity_hitmask& hitmask);
 
 		void draw(const hb::shared::game::entity& subject, int x, int y) override;
 		void draw_with_alpha(const hb::shared::game::entity& subject, int x, int y, std::uint8_t alpha) override;
@@ -55,6 +56,7 @@ namespace hb::client
 		renderer& m_target;
 		const asset_archives& m_archives;
 		const hb::shared::game::entity_registry& m_registry;
+		entity_hitmask& m_hitmask; // gets each kind's masks from the same decode
 		std::unordered_map<std::uint16_t, entity_art> m_art;
 	};
 

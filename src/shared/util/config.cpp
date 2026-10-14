@@ -338,7 +338,8 @@ namespace hb::shared::config
 	{
 		const auto fault = [&](std::string_view what)
 		{
-			faults.push_back(std::format("{}: '{}' {} (got {})", source, spec.path, what, value.dump()));
+			faults.push_back(
+				std::format("{}: '{}' {} (got {})", source, spec.path, what, key_table::shown_value(spec, value)));
 		};
 		const auto check_number = [&](const nlohmann::json& number, std::string_view what)
 		{
@@ -432,7 +433,9 @@ namespace hb::shared::config
 			{
 				if (!it.value().is_object())
 				{
-					faults.push_back(std::format("{}: '{}' must be an object (got {})", source, path, it.value().dump()));
+					// the type only: a block's value may be a whole connection string
+					faults.push_back(
+						std::format("{}: '{}' must be an object (got a {})", source, path, it.value().type_name()));
 					continue;
 				}
 				check_object(it.value(), path + path_separator, source, faults, unknown);
@@ -573,6 +576,32 @@ namespace hb::shared::config
 		return local;
 	}
 
+	std::string key_table::shown_value(const key_spec& spec, const nlohmann::json& value)
+	{
+		if (spec.secret)
+		{
+			return std::string(secret_placeholder);
+		}
+		if (value.is_null())
+		{
+			return std::string(unset_text);
+		}
+		return value.dump();
+	}
+
+	std::vector<std::string> override_lines(const key_table& table, const nlohmann::json& base_document,
+	                                        const nlohmann::json& merged_document, std::string_view override_name)
+	{
+		std::vector<std::string> lines;
+		for (const key_change& change : table.diff(base_document, merged_document))
+		{
+			lines.push_back(std::format("config: {} sets {} = {} (the base file says {})", override_name,
+			                            change.spec->path, key_table::shown_value(*change.spec, change.after),
+			                            key_table::shown_value(*change.spec, change.before)));
+		}
+		return lines;
+	}
+
 	std::optional<candidate> load_at_boot(const key_table& table, const std::filesystem::path& base,
 	                                      const std::filesystem::path& local, std::span<const std::string> header)
 	{
@@ -604,6 +633,17 @@ namespace hb::shared::config
 			names += names.empty() ? name : " + " + name;
 		}
 		log::info("config loaded: {}", names);
+		// Each key the local override changes is named, so a base file's value is never mistaken for the running one.
+		if (loaded.files.size() > 1)
+		{
+			const std::array base_only = {base};
+			const candidate from_base = load_candidate(table, base_only);
+			for (const std::string& line :
+			     override_lines(table, from_base.document, loaded.document, local.filename().string()))
+			{
+				log::info("{}", line);
+			}
+		}
 		return loaded;
 	}
 
@@ -862,6 +902,36 @@ namespace hb::shared::config
 
 		std::filesystem::remove(base_file, code);
 		std::filesystem::remove(local_file, code);
+
+		// A SECRET KEY's override is named, never shown: neither the override's value nor the base's reaches a line.
+		constexpr std::string_view base_secret = "base-secret-value";
+		constexpr std::string_view local_secret = "local-secret-value";
+		key_spec password;
+		password.path = "vault.password";
+		password.kind = value_kind::text;
+		password.fallback = "";
+		password.secret = true;
+		key_spec level;
+		level.path = "vault.level";
+		level.kind = value_kind::integer;
+		level.fallback = 1;
+		const key_table vault({password, level}, {});
+		const nlohmann::json vault_base = {{"vault", {{"password", base_secret}, {"level", 1}}}};
+		const nlohmann::json vault_merged = {{"vault", {{"password", local_secret}, {"level", 2}}}};
+		const std::vector<std::string> lines = override_lines(vault, vault_base, vault_merged, "vault.local.json");
+		const auto shows = [&lines](std::string_view text)
+		{ return std::ranges::any_of(lines, [text](const std::string& line) { return line.find(text) != std::string::npos; }); };
+		std::vector<std::string> typed_faults;
+		std::vector<std::string> typed_unknown;
+		constexpr int wrong_typed_secret = 12345678;
+		vault.check({{"vault", {{"password", wrong_typed_secret}}}}, "vault.local.json", typed_faults, typed_unknown);
+		check(typed_faults.size() == 1 &&
+		          typed_faults[0].find(std::to_string(wrong_typed_secret)) == std::string::npos &&
+		          typed_faults[0].find(key_table::secret_placeholder) != std::string::npos,
+		      "config check: a wrong-typed secret's fault names the key and never prints the value");
+		check(lines.size() == 2 && !shows(base_secret) && !shows(local_secret) &&
+		          shows(key_table::secret_placeholder) && shows("vault.password") && shows("vault.level = 2"),
+		      "config override log: a secret key is named with its values redacted; a plain key shows its values");
 		return check.ok();
 	}
 #endif

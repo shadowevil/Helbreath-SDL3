@@ -2,6 +2,7 @@
 
 #include "accounts.h"
 #include "cache_reader.h"
+#include "password_worker.h"
 #include "schema_identity.h"
 #include "world_link.h"
 
@@ -88,7 +89,8 @@ namespace hb::server::login
 			add("password_pepper", config::value_kind::text,
 			    fresh_pepper.empty() ? nlohmann::json{} : nlohmann::json(fresh_pepper),
 			    "SECRET mixed into every password hash, generated once at first run. Changing or losing it "
-			    "invalidates every stored password. Keep it with this file, never in the database.");
+			    "invalidates every stored password. Keep it with this file, never in the database.")
+				.secret = true;
 			config::append_database_keys(keys, hb::shared::channel());
 			add("assets_dir", config::value_kind::text, ".",
 			    "Where db/ is read from; . is the server's own folder.");
@@ -157,6 +159,41 @@ namespace hb::server::login
 				}
 			}
 			return nullptr;
+		}
+
+		[[nodiscard]] login_client_session* find_parked_client(std::vector<login_client_session>& clients,
+		                                                       std::uint64_t ticket)
+		{
+			for (login_client_session& client : clients)
+			{
+				if (client.parked.has_value() && client.parked->ticket == ticket)
+				{
+					return &client;
+				}
+			}
+			return nullptr;
+		}
+
+		// A parked request taken off its client when its hash finishes.
+		struct claimed_request
+		{
+			login_client_session* client = nullptr;
+			parked_request parked;
+		};
+
+		// Takes the request parked under `ticket` off its client, or nullopt when that client has since disconnected
+		// (or the ticket is unknown): the late result is dropped.
+		[[nodiscard]] std::optional<claimed_request> claim_parked_request(std::vector<login_client_session>& clients,
+		                                                                  std::uint64_t ticket)
+		{
+			login_client_session* const client = find_parked_client(clients, ticket);
+			if (client == nullptr)
+			{
+				return std::nullopt;
+			}
+			claimed_request claimed{client, std::move(*client->parked)};
+			client->parked.reset();
+			return claimed;
 		}
 
 		// True once `now` is past `deadline` - strictly past, matching login_client_timed_out's boundary, so the
@@ -654,6 +691,39 @@ namespace hb::server::login
 
 			return check.ok();
 		}
+
+		// A hash that finishes after its client hung up is dropped by the claim apply_password_outcome starts with.
+		bool self_test_password_disconnect()
+		{
+			hb::shared::util::self_test_checks check;
+
+			constexpr std::uint64_t parked_ticket = 41;
+			constexpr std::uint64_t other_ticket = 42;
+			constexpr std::uint64_t leaving_client = 1;
+			constexpr std::uint64_t staying_client = 2;
+			std::vector<login_client_session> clients;
+			for (const std::uint64_t id : {leaving_client, staying_client})
+			{
+				clients.push_back(login_client_session{hb::shared::net::connection(hb::shared::net::tcp_socket())});
+				clients.back().id = id;
+			}
+			clients[0].parked = parked_request{{}, parked_ticket, {}};
+			clients[1].parked = parked_request{{}, other_ticket, {}};
+
+			check(!claim_parked_request(clients, other_ticket + parked_ticket).has_value(),
+			      "password disconnect: a ticket nobody is parked under claims nothing");
+			clients.erase(clients.begin()); // the client disconnects while its verify is in flight
+			check(!claim_parked_request(clients, parked_ticket).has_value(),
+			      "password disconnect: a late result for the departed client is dropped (nothing claimed)");
+			check(clients[0].parked.has_value() && clients[0].parked->ticket == other_ticket,
+			      "password disconnect: dropping it leaves the other client's parked request alone");
+			const std::optional<claimed_request> live = claim_parked_request(clients, other_ticket);
+			check(live.has_value() && live->client == &clients[0] && !clients[0].parked.has_value(),
+			      "password disconnect: a result for a connected client claims its request and unparks it");
+			check(!claim_parked_request(clients, other_ticket).has_value(),
+			      "password disconnect: the same result cannot be claimed twice");
+			return check.ok();
+		}
 #endif
 
 		// Says so when the char-select cache looks like it was built from an unseeded hb_world, so a cold start is
@@ -767,6 +837,135 @@ namespace hb::server::login
 			}
 		}
 
+		// The first hash `received` still needs, or nullopt when it needs none (or is not a password request).
+		[[nodiscard]] std::optional<slow_work> next_slow_work_for(account_service& accounts,
+		                                                         const hb::shared::net::message& received)
+		{
+			using namespace hb::shared::net;
+			const auto id = peek_message_id(received);
+			if (!id.has_value())
+			{
+				return std::nullopt;
+			}
+			const auto work_of = [&accounts, &received](auto request_tag) -> std::optional<slow_work>
+			{
+				using request_type = decltype(request_tag);
+				const auto request = request_type::deserialize(received);
+				return request.has_value() ? accounts.next_slow_work(*request) : std::nullopt;
+			};
+			switch (*id)
+			{
+			case message_id::account_create_request:
+				return work_of(account_create_request{});
+			case message_id::login_request:
+				return work_of(login_request{});
+			case message_id::character_create_request:
+				return work_of(character_create_request{});
+			case message_id::change_password_request:
+				return work_of(change_password_request{});
+			case message_id::delete_character_request:
+				return work_of(delete_character_request{});
+			case message_id::enter_game_request:
+				return work_of(enter_game_request{});
+			default:
+				return std::nullopt;
+			}
+		}
+
+		// The answer to a request the server cannot take right now: the protocol has no busy code, so it is each
+		// message's server_error.
+		void refuse_request(hb::shared::net::connection& client, const hb::shared::net::message& received)
+		{
+			using namespace hb::shared::net;
+			const auto id = peek_message_id(received);
+			if (!id.has_value())
+			{
+				return;
+			}
+			switch (*id)
+			{
+			case message_id::account_create_request:
+				client.queue_message(account_create_response{account_create_result::server_error}.serialize());
+				break;
+			case message_id::login_request:
+				client.queue_message(login_response{}.serialize());
+				break;
+			case message_id::character_create_request:
+				client.queue_message(character_create_response{}.serialize());
+				break;
+			case message_id::change_password_request:
+				client.queue_message(change_password_response{}.serialize());
+				break;
+			case message_id::delete_character_request:
+				client.queue_message(delete_character_response{}.serialize());
+				break;
+			case message_id::enter_game_request:
+				client.queue_message(enter_game_response{}.serialize());
+				break;
+			default:
+				break;
+			}
+		}
+
+		// Handles one request: parks it behind the password worker when it still needs a hash, else runs it.
+		// A full worker queue refuses the request instead of growing.
+		void handle_request(login_client_session& client, hb::shared::net::message request, login_services& services,
+		                    login_world_work& work, unix_time::unix_millis now)
+		{
+			services.accounts.begin_request(client.id);
+			std::optional<slow_work> slow = next_slow_work_for(services.accounts, request);
+			if (!slow.has_value())
+			{
+				dispatch(client.id, client.conn, request, services, work, now);
+				services.accounts.end_request();
+				return;
+			}
+			const std::uint64_t ticket = services.next_password_ticket++;
+			if (!services.passwords.submit(ticket, slow->job))
+			{
+				log::warning("login: password queue full ({} pending) - request refused", services.passwords.pending_count());
+				refuse_request(client.conn, request);
+				services.accounts.end_request();
+				return;
+			}
+			client.parked = parked_request{std::move(request), ticket, std::move(*slow)};
+		}
+
+		// Handles queued requests in order until one parks or none is left.
+		void drain_backlog(login_client_session& client, login_services& services, login_world_work& work,
+		                   unix_time::unix_millis now)
+		{
+			while (!client.parked.has_value() && !client.backlog.empty())
+			{
+				hb::shared::net::message next = std::move(client.backlog.front());
+				client.backlog.pop_front();
+				handle_request(client, std::move(next), services, work, now);
+			}
+		}
+
+		// A finished hash, on the tick: applied to the client that asked, then the request moves on. A client that
+		// disconnected in the meantime has no session, so the answer is dropped. A job that threw refuses the request
+		// with the message's server_error, never as a wrong password.
+		void apply_password_outcome(std::vector<login_client_session>& clients, login_services& services,
+		                            login_world_work& work, unix_time::unix_millis now, const password_outcome& outcome)
+		{
+			std::optional<claimed_request> claimed = claim_parked_request(clients, outcome.ticket);
+			if (!claimed.has_value())
+			{
+				return;
+			}
+			services.accounts.begin_request(claimed->client->id);
+			if (outcome.failed)
+			{
+				log::error("login: the password worker failed a job - request refused");
+				refuse_request(claimed->client->conn, claimed->parked.request);
+				services.accounts.end_request();
+				return;
+			}
+			services.accounts.apply_slow_result(claimed->parked.work, outcome);
+			handle_request(*claimed->client, std::move(claimed->parked.request), services, work, now);
+		}
+
 	} // namespace
 
 	int run(const std::vector<std::string_view>& arguments)
@@ -846,6 +1045,11 @@ namespace hb::server::login
 			log::error("char-select cache cold-start self-test failed - refusing to start");
 			return 1;
 		}
+		if (!self_test_password_worker() || !self_test_password_disconnect())
+		{
+			log::error("password worker self-test failed - refusing to start");
+			return 1;
+		}
 		hb::shared::util::report_self_test_summary("login self-test");
 #endif
 
@@ -908,6 +1112,9 @@ namespace hb::server::login
 		hb::shared::db::database& gamedata_db = database_connection.view(hb::shared::db::schema_kind::gamedata);
 
 		account_service accounts(player, world_db, gamedata_db, pepper);
+		// PBKDF2 runs here, never on the tick; stopped (and joined) on every exit path by its destructor.
+		password_worker passwords(pepper);
+		passwords.start();
 
 		hb::shared::net::cache_service login_cache;
 		// loc_map is served in the LOGIN phase too (not only by the world server) so the character-select
@@ -956,7 +1163,7 @@ namespace hb::server::login
 		}
 		log::info("login server listening on port {} (bound to {})", port, bind_address);
 
-		login_services services{accounts, world, login_cache, world_address, world_game_port};
+		login_services services{accounts, passwords, world, login_cache, world_address, world_game_port};
 		login_world_work world_work;
 
 		std::vector<login_client_session> clients;
@@ -968,6 +1175,7 @@ namespace hb::server::login
 		const auto started = std::chrono::steady_clock::now();
 
 		hb::shared::net::socket_wait_set waiting;
+		std::vector<password_outcome> finished_hashes;
 
 		bool running = true;
 		while (running)
@@ -1008,6 +1216,14 @@ namespace hb::server::login
 				log::info("client connected ({} active)", clients.size());
 			}
 
+			// Finished hashes first, so a reply goes out in this pass's flush.
+			finished_hashes.clear();
+			passwords.take_results(finished_hashes);
+			for (const password_outcome& outcome : finished_hashes)
+			{
+				apply_password_outcome(clients, services, world_work, now, outcome);
+			}
+
 			for (auto client = clients.begin(); client != clients.end();)
 			{
 				received.clear();
@@ -1018,11 +1234,18 @@ namespace hb::server::login
 					// the deadline trips still counts (mirrors world_runtime.cpp's service_clients).
 					client->first_request_received = true;
 				}
-				for (const auto& incoming : received)
+				for (auto& incoming : received)
 				{
-					dispatch(client->id, client->conn, incoming, services, world_work, now);
+					client->backlog.push_back(std::move(incoming));
 				}
+				drain_backlog(*client, services, world_work, now);
 				bool timed_out = false;
+				if (client->backlog.size() > max_backlog_per_client)
+				{
+					log::warning("login: closing connection - {} requests queued behind one waiting on a password check",
+					             client->backlog.size());
+					timed_out = true;
+				}
 				if (login_client_timed_out(client->first_request_received, client->accepted_at_seconds,
 				                           tick_now_seconds, hb::shared::net::login_first_request_deadline_seconds))
 				{
@@ -1035,6 +1258,8 @@ namespace hb::server::login
 				}
 				if (!alive || !client->conn.flush() || timed_out)
 				{
+					services.accounts.begin_request(client->id);
+					services.accounts.end_request();
 					client->conn.close();
 					client = clients.erase(client);
 					log::info("client disconnected ({} active)", clients.size());
@@ -1092,6 +1317,7 @@ namespace hb::server::login
 
 		log::info("login server shutting down ({} client(s) open)", clients.size());
 		char_select_reader.stop();
+		passwords.stop();
 		clients.clear();
 		listener.close();
 		hb::shared::net::tcp_socket::shutdown();

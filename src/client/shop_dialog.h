@@ -72,8 +72,7 @@ namespace hb::client
 		                                        std::string_view amount_text);
 
 	private:
-		// gold is a plain item; this is its coin's display id for a run before the items cache lands
-		static constexpr int fallback_coin_display_id = 32;
+		static constexpr int no_coin_display_id = -1; // coin_display_id when the currency has no items row
 		static constexpr int coin_gap = 3; // between the coin and the amount
 
 		[[nodiscard]] static int coin_display_id(screen_context& ctx, std::uint32_t currency_item_id);

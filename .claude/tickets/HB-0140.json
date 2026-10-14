@@ -1,7 +1,7 @@
 {
   "id": "HB-0140",
   "summary": "world_boot_verify -Configuration Release can never pass",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-10-05T00:04:51Z",
+  "updated": "2026-10-14T15:57:51Z",
   "links": {
     "commits": [],
     "files": [

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0539",
+  "summary": "Abaddon boss script: enrage below 50% HP, lowest-HP target every 6 s",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:12:58Z",
+  "updated": "2026-10-14T15:13:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0395"
+    ]
+  },
+  "body": "Split from HB-0395 (creature_scripting.md phase 3), 2026-10-14.\n\nAbaddon gets a per-creature entity script with boss_mode:\n- creature_after_hit: below 50% HP it enrages, once, and shows the subtitle line \"Enraged\". The enrage effect is decided at build time.\n- creature_before_engage: every 6 s it switches to the lowest-HP target within reach.\n- It casts through its declared attacks (attack modules, HB-0405).\n\nIts settings file (thresholds, interval) follows the existing script settings pattern.\n\n2026-10-14, user: 'Abaddon will need a proper rework'. The enrage / lowest-HP-target design above is only the 2026-10-07 starting sketch and is not approved. The rework needs a design pass with the user before any build.\n"
+}

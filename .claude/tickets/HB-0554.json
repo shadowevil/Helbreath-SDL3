@@ -1,0 +1,22 @@
+{
+  "id": "HB-0554",
+  "summary": "load_probe bots cannot log in on dev-20, and never fight",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:59:34Z",
+  "updated": "2026-10-14T15:59:34Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/load_probe/main.cpp"
+    ],
+    "tickets": [
+      "HB-0335"
+    ]
+  },
+  "body": "load_probe (Debug, built 2026-10-12) fails character create on dev-20 ('character create rejected (invalid input): lpc0001', loginserver accounts.cpp:464), so load_measure.ps1 enters 0 bots. Rebuild and, if still rejected, fix the probe's create request. Also: bots never fight, so the ladder cannot exercise combat paths (durability, damage); consider an optional melee phase. And load_measure has no way to stage a DB matching an older exe, so before/after A/B across a migration is impossible.\n"
+}

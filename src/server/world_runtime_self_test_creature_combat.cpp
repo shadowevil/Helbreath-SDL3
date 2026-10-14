@@ -214,7 +214,7 @@ namespace hb::server
 			for (int sample = 0; sample < odds_samples; ++sample)
 			{
 				lizard.current_mp = ample_mana;
-				const sc::attack_option* picked = sim.pick_attack(lizard, lizard_attacks, gap).attack;
+				const sc::attack_option* picked = sim.pick_attack(lizard, lizard_attacks, gap, gap).attack;
 				const bool match = nothing ? picked == nullptr
 				                           : picked != nullptr && picked->kind == sc::attack_kind::spell &&
 				                                 picked->spell_id == spell_id;
@@ -236,13 +236,13 @@ namespace hb::server
 		// THE WYVERN BY ROLL: adjacent a basic swing, at 2 a critical, at 3 a miss is nothing; the roll picks the spell.
 		sim.m_forced_attack_roll = swing_roll;
 		const sc::attack_list wyvern_attacks = sim.attacks_of(wyvern);
-		const sc::attack_option* adjacent_pick = sim.pick_attack(wyvern, wyvern_attacks, adjacent_gap).attack;
-		const sc::attack_option* critical_pick = sim.pick_attack(wyvern, wyvern_attacks, critical_gap).attack;
-		const sc::attack_option* missed_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap).attack;
+		const sc::attack_option* adjacent_pick = sim.pick_attack(wyvern, wyvern_attacks, adjacent_gap, adjacent_gap).attack;
+		const sc::attack_option* critical_pick = sim.pick_attack(wyvern, wyvern_attacks, critical_gap, critical_gap).attack;
+		const sc::attack_option* missed_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap, cast_gap).attack;
 		sim.m_forced_attack_roll = cast_roll;
-		const sc::attack_option* blizzard_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap).attack;
+		const sc::attack_option* blizzard_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap, cast_gap).attack;
 		sim.m_forced_attack_roll = chill_wind_roll;
-		const sc::attack_option* chill_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap).attack;
+		const sc::attack_option* chill_pick = sim.pick_attack(wyvern, wyvern_attacks, cast_gap, cast_gap).attack;
 		check(adjacent_pick != nullptr && adjacent_pick->kind == sc::attack_kind::swing && !adjacent_pick->critical &&
 		          critical_pick != nullptr && critical_pick->critical && missed_pick == nullptr &&
 		          blizzard_pick != nullptr && blizzard_pick->spell_id == blizzard_id && chill_pick != nullptr &&

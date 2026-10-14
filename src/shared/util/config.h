@@ -68,6 +68,7 @@ namespace hb::shared::config
 		std::size_t list_size = 0;          // number_list: the exact length
 		std::vector<std::string> map_terms; // number_map: the keys allowed (empty = any)
 		bool in_template = true;            // false keeps a key out of the written file
+		bool secret = false;                // a credential: its value is never logged (shown_value)
 	};
 
 	// A one-line comment above an object in the written file.
@@ -117,6 +118,10 @@ namespace hb::shared::config
 		// The value at a dotted path; nullptr when absent.
 		[[nodiscard]] static const nlohmann::json* value_at(const nlohmann::json& document, std::string_view path);
 		static void set_value(nlohmann::json& document, std::string_view path, const nlohmann::json& value);
+		// A value as a log line may show it: secret_placeholder for a secret key, unset_text for none, else its JSON.
+		[[nodiscard]] static std::string shown_value(const key_spec& spec, const nlohmann::json& value);
+		static constexpr std::string_view secret_placeholder = "<redacted>";
+		static constexpr std::string_view unset_text = "(unset)"; // a key with no value
 		// "[live]", "[applies to new only: new drops]", ...: the tag a comment and a diff line end with.
 		[[nodiscard]] static std::string reload_tag(const key_spec& spec);
 
@@ -171,6 +176,11 @@ namespace hb::shared::config
 	[[nodiscard]] std::optional<candidate> load_at_boot(const key_table& table, const std::filesystem::path& base,
 	                                                    const std::filesystem::path& local,
 	                                                    std::span<const std::string> header);
+
+	// One line per key the override changes over the base document, a secret key's values redacted.
+	[[nodiscard]] std::vector<std::string> override_lines(const key_table& table, const nlohmann::json& base_document,
+	                                                      const nlohmann::json& merged_document,
+	                                                      std::string_view override_name);
 
 	// "worldserver.json" -> "worldserver.local.json": the untracked override beside a base file.
 	[[nodiscard]] std::filesystem::path local_override_of(const std::filesystem::path& base);

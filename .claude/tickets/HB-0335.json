@@ -1,7 +1,7 @@
 {
   "id": "HB-0335",
   "summary": "inventory_update resends the whole inventory on every durability tick",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-04T02:46:12Z",
-  "updated": "2026-10-05T00:04:57Z",
+  "updated": "2026-10-14T16:38:46Z",
   "links": {
     "commits": [],
     "files": [

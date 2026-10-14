@@ -51,7 +51,11 @@ namespace hb::client
 
 	bool shadow_caster::load(const asset_archives& archives, std::string_view prefix)
 	{
-		const std::vector<loaded_sprite> sprites = archives.load_group(prefix);
+		return load_decoded(archives.load_group(prefix), prefix);
+	}
+
+	bool shadow_caster::load_decoded(const std::vector<loaded_sprite>& sprites, std::string_view prefix)
+	{
 		if (sprites.empty())
 		{
 			log::error("shadow caster: group '{}' is empty or absent", std::string(prefix));

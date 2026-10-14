@@ -1,0 +1,20 @@
+{
+  "id": "HB-0532",
+  "summary": "Faction shops: shop_serves is checked only at open; buy and buy-back skip it",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T13:20:28Z",
+  "updated": "2026-10-14T13:20:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0527"
+    ]
+  },
+  "body": ""
+}

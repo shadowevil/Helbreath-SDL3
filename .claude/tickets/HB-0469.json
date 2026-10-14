@@ -1,14 +1,14 @@
 {
   "id": "HB-0469",
   "summary": "Paper-doll slot anchors are a hardcoded 1999 pixel table; move to authored data",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-12T05:09:49Z",
-  "updated": "2026-10-12T05:11:26Z",
+  "updated": "2026-10-14T16:38:46Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +16,5 @@
     ],
     "tickets": []
   },
-  "body": "src/client/item_ui_constants.h doll_anchors is a hardcoded table of the 1999 per-slot pixel offsets (male/female) for the paper-doll overlays (Character sheet, portrait). Unnamed literals; adding a slot (bow 13, finger 14, full_body 15) means editing code; a new art piece that needs a different spot cannot be authored.\n\nProposal: move slot anchors into data inside the .hba (e.g. a doll layout entry beside items.json), editable in the Workbench; optionally a per-display override in items.json for art that sits differently. World sprites are not affected: they use the model paks' baked per-frame pivots.\n\nUser question 2026-10-12: how are armor pieces placed - magic hard coded values?\n\nUser 2026-10-12 confirmed: \"ideally those offset values are specifically for the use-case of avoiding handling it in the code\". Offsets live in authored data (.hba), not code; no code table remains.\n"
+  "body": "src/client/item_ui_constants.h doll_anchors is a hardcoded table of the 1999 per-slot pixel offsets (male/female) for the paper-doll overlays (Character sheet, portrait). Unnamed literals; adding a slot (bow 13, finger 14, full_body 15) means editing code; a new art piece that needs a different spot cannot be authored.\n\nProposal: move slot anchors into data inside the .hba (e.g. a doll layout entry beside items.json), editable in the Workbench; optionally a per-display override in items.json for art that sits differently. World sprites are not affected: they use the model paks' baked per-frame pivots.\n\nUser question 2026-10-12: how are armor pieces placed - magic hard coded values?\n\nUser 2026-10-12 confirmed: \"ideally those offset values are specifically for the use-case of avoiding handling it in the code\". Offsets live in authored data (.hba), not code; no code table remains.\n\nHB-0470 re-audit 2026-10-14 adds finding 22 (client/portrait.h:31-34, the portrait head centre in the doll frame) to this ticket's scope.\n"
 }

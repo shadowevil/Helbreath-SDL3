@@ -8,7 +8,7 @@
   "tags": [],
   "author": "user",
   "created": "2026-10-13T21:09:50Z",
-  "updated": "2026-10-14T02:54:00Z",
+  "updated": "2026-10-14T13:17:59Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0515"
     ]
   },
-  "body": "User 2026-10-13: a city tax on every shop sale and purchase, rate set in the server config (e.g. 3%).\n- Buying a 1000 gold item: the player pays 1000; 3% (30) goes to the city, the rest goes to the shop (gone).\n- Selling a 1000 gold item: 3% of the 1000 goes to the city; the player receives 970.\n- Buy-back follows the buying path: 3% of the price goes to the city.\nThe city's share is kept in a per-town treasury (the shop's town).\n"
+  "body": "User 2026-10-13: a city tax on every shop sale and purchase, rate set in the server config (e.g. 3%).\n- Buying a 1000 gold item: the player pays 1000; 3% (30) goes to the city, the rest goes to the shop (gone).\n- Selling a 1000 gold item: 3% of the 1000 goes to the city; the player receives 970.\n- Buy-back follows the buying path: 3% of the price goes to the city.\nThe city's share is kept in a per-town treasury (the shop's town).\n\n## User ruling 2026-10-14\nBuy tax is not a gold source: the price a player pays leaves the economy, and 3% of it is kept in the town treasury. Net effect is a 97% sink, not new gold.\n"
 }

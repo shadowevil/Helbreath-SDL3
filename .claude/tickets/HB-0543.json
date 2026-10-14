@@ -1,0 +1,20 @@
+{
+  "id": "HB-0543",
+  "summary": "Equippable max durability comes from items data, not a client constant",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:41Z",
+  "updated": "2026-10-14T15:23:41Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group F (new N2): client/shop_dialog.h:191 default_max_durability = 1000, used at shop_dialog.cpp:1058. items.max_durability already exists and the item cache carries max_durability (HB-0521 row), so the client should read it from there.\n"
+}

@@ -1,7 +1,7 @@
 {
   "id": "HB-0423",
   "summary": "Action bar buttons have no tooltips",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-14T16:29:16Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Action bar buttons do not have tooltips such as 'Character Sheet', 'Inventory', 'Spell book', 'Skills', 'Chat History', 'Settings'.\" Each action bar button gets a tooltip naming what it opens (text in data/lang.json)."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Action bar buttons do not have tooltips such as 'Character Sheet', 'Inventory', 'Spell book', 'Skills', 'Chat History', 'Settings'.\" Each action bar button gets a tooltip naming what it opens (text in data/lang.json).\n\nUser 2026-10-14: confirmed not done.\n"
 }

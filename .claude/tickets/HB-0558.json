@@ -1,0 +1,20 @@
+{
+  "id": "HB-0558",
+  "summary": "No sound when buying an item from a shop",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "user",
+  "created": "2026-10-14T16:39:06Z",
+  "updated": "2026-10-14T16:39:06Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User report, 2026-10-14: buying an item from a shop plays no sound. The user is \"pretty sure the original game had a sound for buying an item or at least receiving the item in the inventory\".\n\nWhat to do:\n- Check the 1999 source in working/reference/original/ for the sound played on a shop purchase, or when an item is added to the bag (for example the item-get / coin sound), and confirm which sound it was.\n- Play that sound on a successful purchase, and decide whether it also plays on any item received into the inventory.\n- Choose the trigger: the client already knows when a buy succeeds, so this should need no new server field.\n"
+}

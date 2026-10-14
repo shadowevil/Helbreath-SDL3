@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 
+#include "shared/game/item.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
@@ -350,6 +351,7 @@ namespace hb::client
 		m_items.clear();
 		m_item_effects.clear();
 		m_item_sets.clear();
+		m_gold_item_id = 0;
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::items);
 		if (bytes == nullptr)
 		{
@@ -360,10 +362,21 @@ namespace hb::client
 		{
 			m_item_effects.emplace(effect.id, effect);
 		}
+		hb::shared::game::gold_item_finder gold_finder;
 		for (net::item_cache_row& row : catalog.items)
 		{
+			gold_finder.add(row.id, row.item_type, row.item_sub_type);
 			const std::uint16_t id = row.id;
 			m_items.emplace(id, std::move(row));
+		}
+		if (const std::optional<int> gold = gold_finder.unique(); gold.has_value())
+		{
+			m_gold_item_id = static_cast<std::uint32_t>(*gold);
+		}
+		else
+		{
+			hb::log::error("items cache: {} gold currency rows (exactly one required); gold prices draw no coin",
+			               gold_finder.count());
 		}
 		m_item_sets = std::move(catalog.sets);
 	}

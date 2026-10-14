@@ -218,6 +218,9 @@
     <ClInclude Include="game\caster_gear.h">
       <Filter>helbreath\game\spells</Filter>
     </ClInclude>
+    <ClInclude Include="game\attack_reach.h">
+      <Filter>helbreath\game\combat</Filter>
+    </ClInclude>
     <ClInclude Include="game\ranged_attack.h">
       <Filter>helbreath\game\combat</Filter>
     </ClInclude>

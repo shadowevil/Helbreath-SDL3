@@ -159,7 +159,7 @@ namespace hb::server
 		}
 		// The debit and the book row are one atomic unit (magic-shop.md sect. 8; db_off_tick 3d): they land
 		// together or not at all, and the session changes now since nothing waits on MySQL.
-		const std::optional<std::vector<gold_debit_step>> debit = plan_currency_debit(session, hb::shared::game::gold_item_id, gold_cost);
+		const std::optional<std::vector<gold_debit_step>> debit = plan_currency_debit(session, m_items.gold_item_id(), gold_cost);
 		if (!debit.has_value())
 		{
 			log::warning("spells: character {} cannot cover {} gold for '{}' - not granted", session.character_id,
@@ -482,7 +482,7 @@ namespace hb::server
 
 		// Through walls is fine (user, HB-0411): no line of sight, only reach and a standable, free tile.
 		const game::map_data* map = m_maps.map_of(caster.map_id);
-		if (map == nullptr || game::chebyshev_distance(caster.entity.tile_x(), caster.entity.tile_y(), x, y) > spell.cast_range_tiles)
+		if (map == nullptr || !game::within_attack_reach(x - caster.entity.tile_x(), y - caster.entity.tile_y(), spell.cast_range_tiles))
 		{
 			return false;
 		}
@@ -635,12 +635,12 @@ namespace hb::server
 			return; // a server-side state fault; nothing the player did
 		}
 		// Range first, so an out-of-range aim always answers out_of_range.
-		const int aim_reach =
-			game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), aim_x, aim_y);
-		if (aim_reach > spell->cast_range_tiles)
+		const int aim_dx = aim_x - session.entity.tile_x();
+		const int aim_dy = aim_y - session.entity.tile_y();
+		if (!game::within_attack_reach(aim_dx, aim_dy, spell->cast_range_tiles))
 		{
-			log::debug("release refused: player {} aimed '{}' at ({}, {}) - {} tiles away, range {}",
-			           session.entity.id(), spell->spell_name, aim_x, aim_y, aim_reach,
+			log::debug("release refused: player {} aimed '{}' at ({}, {}) - {},{} tiles away, range {}",
+			           session.entity.id(), spell->spell_name, aim_x, aim_y, aim_dx, aim_dy,
 			           spell->cast_range_tiles);
 			send_action_notice(session, hb::shared::net::notice_code::out_of_range);
 			return;

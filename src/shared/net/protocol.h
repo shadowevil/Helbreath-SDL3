@@ -72,6 +72,7 @@ namespace hb::shared::net
 		unequip_request = 0x00A6,        // client: take this equipped item off, back to the bag
 		entity_equipment_updated = 0x00A7, // server: a visible player's worn equipment changed (broadcast to observers)
 		drop_item_request = 0x00A8,      // client: drop this owned item onto my tile (server validates the per-tile cap)
+		item_durability_update = 0x00AB, // server: owned items whose durability changed this tick (guid + value, coalesced)
 		action_notice = 0x00A9,          // server: a brief action-rejection reason for the player (notice_code)
 		use_item_request = 0x00AA,       // client: use this owned consumable (server runs its effect, consumes a unit)
 		// clock sync: the client asks the world server for its time so the Settings System tab can show it
@@ -250,8 +251,25 @@ namespace hb::shared::net
 	inline constexpr std::size_t chat_text_size = 192;
 	// The hard byte limit on a chat line's raw text, markers included: twice the visible cap.
 	inline constexpr std::size_t chat_wire_text_size = 384;
-	// cap on the items in one inventory_update (worn items count); the u16 count is clamped to it on both sides.
-	inline constexpr std::size_t max_inventory_items = 256;
+	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 29 bytes per row
+	inline constexpr std::size_t inventory_update_header_size = 8;
+	inline constexpr std::size_t inventory_item_wire_size = 29;
+	// The hard bound: the rows one frame carries. A larger snapshot is refused, never clamped.
+	inline constexpr std::size_t max_inventory_items =
+		(max_payload_size - inventory_update_header_size) / inventory_item_wire_size;
+	static_assert(inventory_update_header_size + max_inventory_items * inventory_item_wire_size <= max_payload_size,
+	              "an inventory snapshot at its bound must fit one frame");
+	// item_durability_update (HB-0335): u16 id + u16 count, then 10 bytes per entry (u64 guid, u16 current_durability)
+	inline constexpr std::size_t item_durability_update_header_size = 4;
+	inline constexpr std::size_t item_durability_entry_wire_size = 10;
+	// The hard bound: the entries one frame carries. A larger count is refused, never clamped.
+	inline constexpr std::size_t max_item_durability_entries =
+		(max_payload_size - item_durability_update_header_size) / item_durability_entry_wire_size;
+	static_assert(item_durability_update_header_size + max_item_durability_entries * item_durability_entry_wire_size <=
+	                  max_payload_size,
+	              "a durability update at its bound must fit one frame");
+	// The highest draw layer a row carries (u16 on the wire).
+	inline constexpr int inventory_pos_z_max = 0xFFFF;
 
 	// every payload leads with its u16 message id
 	inline constexpr std::size_t message_id_size = sizeof(std::uint16_t);
@@ -673,7 +691,7 @@ namespace hb::shared::net
 		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
 		std::int32_t shop_buyback_markup_per_mille = 0; // a buy-back costs the sale value times this, 1150 = x1.15
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
-		// a bow shot's farthest reach in tiles (Euclidean), inside the fixed 12x9 view box (game/ranged_attack.h)
+		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
 		std::int32_t ranged_max_range_tiles = 0;
 
 		[[nodiscard]] bool operator==(const world_rules&) const = default;
@@ -942,8 +960,8 @@ namespace hb::shared::net
 
 	// upper bound on the buyable wares one shop_open carries (a u16 count; both sides clamp to it)
 	inline constexpr std::size_t max_shop_stock = 64;
-	// upper bound on the buy-back rows carried (a u8 count) - the pool itself is capped at
-	// hb::shared::game::shop_buyback_pool_max (12), so this only guards a malformed payload.
+	// upper bound on the buy-back rows carried (a u8 count); the world config's shop.buyback_pool_max tops out here
+	// (HB-0537), so the pool always fits.
 	inline constexpr std::size_t max_shop_sold = 16;
 
 	// one buyable ware of an open shop: which item, and the authoritative unit price the server will charge
@@ -1702,8 +1720,8 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<cache_sync_request> deserialize(const message& received);
 	};
 
-	// Server -> client: per resource, UNCHANGED or the fresh hash + canonical bytes, all in one bundle (per-resource
-	// cache_update is the next step if it nears the cap - .claude/design/plans/partial/cache-system.md).
+	// Server -> client: per resource, UNCHANGED or the fresh hash + canonical bytes. The world server may answer one
+	// request with several of these, each under the payload cap (HB-0555); each is applied on its own.
 	struct cache_sync_response
 	{
 		static constexpr message_id id = message_id::cache_sync_response;
@@ -2334,7 +2352,7 @@ namespace hb::shared::net
 		std::uint8_t worn_slot = 0; // equip_position the piece occupies while equipped (10/11 for a ring); 0 = not worn
 		std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
 		std::int16_t pos_y = 0;
-		std::uint8_t pos_z = 1;    // draw layer (stacking order on the panel)
+		std::uint16_t pos_z = 1;   // draw layer (stacking order on the panel; u16 since HB-0282)
 		// per-instance durability (.claude/design/plans/completed/shop-dialog.md, phase 2a): 0 on a wearable = BROKEN
 		// until repaired; 0/0 = indestructible
 		std::uint16_t current_durability = 0;
@@ -2344,15 +2362,46 @@ namespace hb::shared::net
 	};
 
 	// Server -> client: the full snapshot of a character's owned items, sent at entry and on every change; the
-	// client replaces its whole view. The u16 count is clamped to max_inventory_items.
+	// client replaces its whole view. Layout: u16 slot_limit, u16 slots_used, u16 count (<= max_inventory_items),
+	// then count rows of inventory_item_wire_size. More rows than the bound is refused on both sides, never clamped.
 	struct inventory_update
 	{
 		static constexpr message_id id = message_id::inventory_update;
 
+		std::uint16_t slot_limit = 0; // the running ground_items.inventory_item_max
+		std::uint16_t slots_used = 0; // the slots the server counts (bag + worn rows, a stack one, currency none)
 		std::vector<inventory_item> items; // the character's complete current inventory (bag + worn)
 
+		// Whether the rows fit one frame; a sender checks it first, since serialize never drops a row.
+		[[nodiscard]] bool fits() const
+		{
+			return items.size() <= max_inventory_items;
+		}
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_update> deserialize(const message& received);
+	};
+
+	// One owned item's new durability (HB-0335).
+	struct item_durability_entry
+	{
+		std::uint64_t guid = 0;                // the owned item (player_items.guid)
+		std::uint16_t current_durability = 0;  // its durability now
+	};
+
+	// Server -> owner, at most once per tick: every owned item whose durability changed that tick without breaking,
+	// last value per guid. Breaking changes the bag, so it rides a full inventory_update instead.
+	struct item_durability_update
+	{
+		static constexpr message_id id = message_id::item_durability_update;
+
+		std::vector<item_durability_entry> items;
+
+		[[nodiscard]] bool fits() const
+		{
+			return items.size() <= max_item_durability_entries;
+		}
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<item_durability_update> deserialize(const message& received);
 	};
 
 	// Client -> server: the player dragged an owned item to a new panel position and layer; the server validates,
@@ -2364,7 +2413,7 @@ namespace hb::shared::net
 		std::uint64_t guid = 0;  // hb_player player_items.guid of the dragged item
 		std::int16_t pos_x = 0;  // new inventory-panel-relative position
 		std::int16_t pos_y = 0;
-		std::uint8_t pos_z = 1;  // new draw layer (a grab raises the item to the front of the stack)
+		std::uint16_t pos_z = 1; // new draw layer (a grab raises the item to the front of the stack)
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_move_request> deserialize(const message& received);

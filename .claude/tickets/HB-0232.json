@@ -1,7 +1,7 @@
 {
   "id": "HB-0232",
   "summary": "backup.ps1 restore keeps old mtimes: a restored header leaves stale objects and ABI-broken links",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-09-30T22:30:05Z",
-  "updated": "2026-10-05T00:04:53Z",
+  "updated": "2026-10-14T15:08:16Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
       "HB-0196"
     ]
   },
-  "body": "Found 2026-09-30 by the client agent during the HB-0196 re-vendor. The PM caused it.\n\n**What happened:** the PM rolled back the 541e582 hba headers and libs with `backup.ps1 restore -Set 20260930-152337-hb0196-hba`. The restore put the July headers back with their July mtimes, which are older than the objects already compiled against the 541e582 headers. MSBuild therefore did not recompile asset_archives.cpp, pivot_reload.cpp or map_timing/main.cpp, and relinked them against the OLD libs. The result was ABI-broken exes: Release built 4:26 PM, Debug 4:35 PM, and bin/client/client.exe until the 5:26 PM rebuild.\n\n**Evidence:**\n- map_timing crashed: Debug 0xC0000005 before its first log line, Release 0xC0000409 in materialize.\n- It also reported tiles.hba as 59 entries instead of 63. That is 63 x old sizeof(entry) / new sizeof(entry), because size() is inline over vector<entry>.\n\n**Impact:** none now. The cdf88b4 vendoring wrote fresh headers and recompiled every consumer. A client run between 4:35 and 5:26 PM could have crashed.\n\n**Fix:** after restoring, `backup.ps1 restore` should touch the restored files' mtimes to now (or offer a flag that does), so MSBuild sees them as changed. The same trap exists for any tar/git-archive extract (Schemata's refresh.md already says `tar -x -m`). Also note in the rollback procedure (CLAUDE.md \"backup before modifying\" / environment.md) that a restore touching headers needs a rebuild of every consumer, and verify the rebuild recompiled them.\n\n**Done when:** restore leaves restored files with a fresh mtime (or the procedure says to touch them), with a selftest case, and environment.md says so.\n"
+  "body": "Found 2026-09-30 by the client agent during the HB-0196 re-vendor. The PM caused it.\n\n**What happened:** the PM rolled back the 541e582 hba headers and libs with `backup.ps1 restore -Set 20260930-152337-hb0196-hba`. The restore put the July headers back with their July mtimes, which are older than the objects already compiled against the 541e582 headers. MSBuild therefore did not recompile asset_archives.cpp, pivot_reload.cpp or map_timing/main.cpp, and relinked them against the OLD libs. The result was ABI-broken exes: Release built 4:26 PM, Debug 4:35 PM, and bin/client/client.exe until the 5:26 PM rebuild.\n\n**Evidence:**\n- map_timing crashed: Debug 0xC0000005 before its first log line, Release 0xC0000409 in materialize.\n- It also reported tiles.hba as 59 entries instead of 63. That is 63 x old sizeof(entry) / new sizeof(entry), because size() is inline over vector<entry>.\n\n**Impact:** none now. The cdf88b4 vendoring wrote fresh headers and recompiled every consumer. A client run between 4:35 and 5:26 PM could have crashed.\n\n**Fix:** after restoring, `backup.ps1 restore` should touch the restored files' mtimes to now (or offer a flag that does), so MSBuild sees them as changed. The same trap exists for any tar/git-archive extract (Schemata's refresh.md already says `tar -x -m`). Also note in the rollback procedure (CLAUDE.md \"backup before modifying\" / environment.md) that a restore touching headers needs a rebuild of every consumer, and verify the rebuild recompiled them.\n\n**Done when:** restore leaves restored files with a fresh mtime (or the procedure says to touch them), with a selftest case, and environment.md says so.\n\nFixed 2026-10-14: restore stamps each restored file with the current time (backup.ps1, restore branch), and CLAUDE.md's backup bullet says a header restore needs a full rebuild. Tested by hand: a file dated 30 days back came back stamped with now. Simple fix, so no review (user rule, 2026-10-14).\n"
 }

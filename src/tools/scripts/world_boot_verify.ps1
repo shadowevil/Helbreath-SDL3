@@ -15,6 +15,8 @@
 #
 # The servers MUST be given --run-seconds: run(0) never returns, so a bare launch hangs this script
 # instead of failing. --run-seconds counts from each server's loop start, after its schema waits.
+# Release compiles --run-seconds out (DEF_CLAUDE_TESTING), so there the script waits for both listening
+# lines, holds 2 s, and stops the pair itself (HB-0140).
 #
 # THIS SCRIPT REPORTED PASS ON A SERVER THAT NEVER SERVED, from whenever it was written until
 # 2026-09-08. Two defects combined:
@@ -113,8 +115,17 @@ try {
 	Write-VerifyServerConfig -Path (Join-Path $testDir 'loginserver.json') -Settings $login -Names $names -Connection $connection
 
 	$started = Get-Date
-	$run = Invoke-VerifyServerPair -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe -RunSeconds 2
-	Write-Output ("      cold boot + 2 s run: {0:N1} s" -f ((Get-Date) - $started).TotalSeconds)
+	if ($Configuration -eq 'Release') {
+		# Release has no --run-seconds (DEF_CLAUDE_TESTING), so the script stops the pair once both serve (HB-0140).
+		$run = Invoke-VerifyServerPairUntilServing -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe `
+			-WorldPort $gamePort -LoginPort $loginPort -HoldSeconds 2
+		if ($run.died) { Fail 'a server exited during the 2 s hold after both were serving' }
+		if ($run.wait_state -eq 'exited') { Fail "a server exited before serving (first ERROR: $(Get-VerifyFirstError ($run.world_log + $run.login_log)))" }
+	}
+	else {
+		$run = Invoke-VerifyServerPair -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe -RunSeconds 2
+	}
+	Write-Output ("      cold boot to serving + 2 s hold: {0:N1} s" -f ((Get-Date) - $started).TotalSeconds)
 	if ($run.timed_out) { Fail "the pair did not exit within $($script:verify_boot_timeout_seconds) s of a cold boot (stopped)" }
 
 	Write-Output '[3/5] checking the pair served, registry + spawn validation'
@@ -138,8 +149,12 @@ try {
 	foreach ($side in @(@('world', $log), @('login', $run.login_log))) {
 		if ($side[1] -match 'hb_schema mismatch[^\r\n]*') { Fail "$($side[0]) server refused the world link: $($Matches[0])" }
 	}
-	if ($log -notmatch "map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
-	if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
+	# The per-map and spawn lines are DEBUG-level, so Release proves the load by the INFO total instead.
+	if ($Configuration -eq 'Debug') {
+		if ($log -notmatch "map 'default' loaded") { Fail "active map 'default' not loaded from registry" }
+		if ($log -notmatch 'initial spawn \(134,37\) dir 4 is valid') { Fail 'starting spawn did not validate at (134,37)' }
+	}
+	elseif ($log -notmatch 'map service: (\d+) of \1 map\(s\) loaded') { Fail 'not every active map loaded from registry' }
 
 	Write-Output '[4/5] checking world + gamedata + player: stamp, collation, no retired table, data migrations'
 	# Schema is code-first (Schemata): a fresh schema is built from the C++ model with its environment
@@ -183,7 +198,8 @@ try {
 	}
 	Write-Output "      $($seed.id): $measured ($counts)"
 
-	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, 'default' active and loaded, initial spawn (134,37) valid, world/gamedata/player built from the model, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
+	$mapClaim = if ($Configuration -eq 'Debug') { "'default' active and loaded, initial spawn (134,37) valid" } else { 'every active map loaded (spawn check is Debug-only)' }
+	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, $mapClaim, world/gamedata/player built from the model, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
 	$exitCode = 0
 }
 catch {

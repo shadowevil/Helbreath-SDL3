@@ -28,11 +28,12 @@ import re
 import time
 
 from hooklib.fixtures import FQP, FQW
-from hooklib.nested import command_name, commands, scan_cached
+from hooklib.nested import command_name, head_command, scan_cached
 from hooklib.output import deny, excerpt
 from hooklib.policy import ENFORCE, MODE
-from hooklib.shell import (VAR_OR_SUBST, delete_verb_targets, delete_verb_targets_q, prepared_text, quotes_in_step,
-                          shell_tokens, single_quotes_trusted, split_top_level, strip_comment)
+from hooklib.shell import (DELETE_VERBS, MAX_COMMAND_CHARS, VAR_OR_SUBST, collapse_here_strings, command_word,
+                          delete_verb_targets, delete_verb_targets_q, prepared_text, quotes_in_step, shell_tokens, single_quotes_trusted, split_top_level,
+                          strip_comment)
 
 MSG = {
     "W2": "Delete with a non-static-resolvable target (user rule 2026-09-28, environment.md sect. 1: "
@@ -61,6 +62,16 @@ NON_LITERAL_TARGET = re.compile(r"\$[\w{(@*#?!-]|`|%\w+%")
 OPAQUE_SEPARATOR = re.compile(r"[;&|\n]|\\[n0]")
 FIRST_WORD = re.compile(r"\s*([^\s'\"]+)")
 INTERPRETERS = frozenset({"python", "python3", "py", "node", "perl", "ruby", "php"})  # their -c / -e code is not shell
+FIND_EXEC_FLAGS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# a `git [global options]` right before a verb the anywhere test found: that is `git rm`, git's own (item 6)
+GIT_BEFORE_VERB = re.compile(r"(?<![\w.-])git(?:\.exe)?\s+(?:-C\s+\S+\s+|-c\s+\S+\s+|--?[\w-]+(?:=\S*)?\s+)*$", re.I)
+GIT_LOOKBACK = 200  # characters before a verb searched for that `git`
+# a `name='...'` or `name="..."` assignment: its value is read as code when some code is opaque (item 3)
+ASSIGNED_LITERAL = re.compile(r"""(?<![\w$])[A-Za-z_]\w*=('[^']*'|"(?:[^"\\]|\\[\s\S])*")""")
+ASSIGNED_BUDGET = 20_000  # characters of assigned values read per command
+MAX_REASONS = 20  # hits a deny message or the log spells out; the rest are counted (P5)
+EXCERPT_CHARS = 200  # characters of an unparsed command quoted in its hit
+PARENT_SEGMENT = re.compile(r"(?:^|[\\/])\.\.(?:[\\/]|$)")  # a `..` path segment
 
 
 def bad_delete_target(verb, is_recursive, path, single_quoted=False, literal_path=False):
@@ -86,19 +97,24 @@ def bad_delete_target(verb, is_recursive, path, single_quoted=False, literal_pat
             return "a wildcard in a directory segment"
         # else: confined to the final file-name segment, non-recursive, not rmdir/rd - allowed
     if WIN_ABS.match(path) or path.startswith("\\\\") or path.startswith("//") or path.startswith("/"):
+        if PARENT_SEGMENT.search(path):
+            # `/c/x/../..` names no directory it deletes and can climb to a drive root (round-5 review item 7)
+            return "a .. segment (name every directory instead)"
         return None
     return "a relative path"
 
 
 def opaque_delete(cmd):
     """The first delete verb in cmd's raw text followed, before the next `;` `&` `|`, line break or literal `\\n` /
-    `\\0`, by a non-literal word, as text; or None. Linear: each verb is matched to the next separator and the
-    next non-literal by bisection."""
+    `\\0`, by a non-literal word, as text; or None. A `git rm` is git's own (item 6). Linear: each verb is matched to the
+    next separator and the next non-literal by bisection."""
     seps = [m.start() for m in OPAQUE_SEPARATOR.finditer(cmd)]
     subs = [m.start() for m in NON_LITERAL_TARGET.finditer(cmd)]
     if not subs:
         return None
     for m in OPAQUE_VERB.finditer(cmd):
+        if GIT_BEFORE_VERB.search(cmd, max(0, m.start() - GIT_LOOKBACK), m.start()):
+            continue
         k = bisect.bisect_left(seps, m.end())
         stop = seps[k] if k < len(seps) else len(cmd)
         k = bisect.bisect_left(subs, m.end())
@@ -112,13 +128,47 @@ def find_delete_hits(cmd, powershell=False):
     piece of literal shell code nested in it (hooklib.nested: `eval '...'`, `bash -c '...'`, a literal piped into
     a shell, ...). When some nested code cannot be read (`eval "$c"`, `bash -c "$cmd"`, a shell reading a pipe)
     and nothing else fired, a delete verb with a non-literal target anywhere in the raw text fires (round 4)."""
+    if len(cmd) > MAX_COMMAND_CHARS:
+        # past this the parse could outrun the hook timeout, which allows the call (round-5 review item 5)
+        if OPAQUE_VERB.search(cmd):
+            return [(cmd[:EXCERPT_CHARS], "(oversized)", None, "a delete verb in a command over %d characters, too long to "
+                     "judge" % MAX_COMMAND_CHARS)]
+        return []
+    out = command_hits(cmd, powershell)  # the typed command first: a fault in the nested reader cannot lose it (item 5)
+    try:
+        scanned = scan_cached(cmd, powershell)
+        for code in scanned.codes:
+            out.extend(command_hits(code.text, code.powershell))
+        opaque = scanned.opaque
+    except Exception:
+        # the nested reader failed: any delete verb in the text denies, literal or not (round-5 review item 6)
+        if not out and OPAQUE_VERB.search(cmd):
+            out.append((cmd[:EXCERPT_CHARS], "(nested)", None, "a delete verb in a command whose nested code could not "
+                        "be read"))
+        return out
+    if not out and opaque:
+        out.extend(assigned_code_hits(cmd, powershell))
+        if not out:
+            found = opaque_delete(cmd)
+            if found is not None:
+                out.append((found.strip(), "(nested)", None, "a delete inside shell code this parser cannot read"))
+    return out
+
+
+def assigned_code_hits(cmd, powershell):
+    """W2 hits for the quoted value of every assignment in cmd that holds a delete verb, read as code: what an opaque
+    `eval "$c"` or `bash -c "$cmd"` most often runs (`c='rm -rf *'; eval "$c"`: its target is literal, so the anywhere
+    test missed it; item 3). Only called when some code could not be read."""
     out = []
-    for text, ps in commands(cmd, powershell):
-        out.extend(command_hits(text, ps))
-    if not out and scan_cached(cmd, powershell).opaque:
-        found = opaque_delete(cmd)
-        if found is not None:
-            out.append((found.strip(), "(nested)", None, "a delete inside shell code this parser cannot read"))
+    spent = 0
+    for m in ASSIGNED_LITERAL.finditer(cmd):
+        value = m.group(1)[1:-1]
+        spent += len(value)
+        if spent > ASSIGNED_BUDGET:
+            break
+        if OPAQUE_VERB.search(value):
+            out.extend((seg, "(assigned)", target, reason) for seg, _verb, target, reason
+                       in command_hits(value, powershell))
     return out
 
 
@@ -128,39 +178,49 @@ def command_hits(cmd, powershell=False):
     (pipe-fed, or none given at all). `powershell` (from the event's own tool_name) gates whether a
     comma in a target is a PowerShell array separator or a literal Bash filename character."""
     out = []
-    for seg in split_top_level(cmd):
+    for seg in split_top_level(cmd, powershell=powershell):
+        shown = seg.strip()  # once per segment: per hit it was quadratic in the target count
         toks = shell_tokens(seg, powershell)
         if toks is None:
             head = FIRST_WORD.match(prepared_text(seg, powershell))
             if head and command_name(head.group(1)) in INTERPRETERS:
                 continue  # `python -c "..."`: its program is not shell code
+            collapsed = collapse_here_strings(seg) if powershell else seg
+            if collapsed != seg and shell_tokens(collapsed, powershell) is not None:
+                out.extend(command_hits(collapsed, powershell))  # only a here-string's quotes were in the way
+                continue
+            if head_command(seg, powershell) in DELETE_VERBS:
+                # a delete whose words this parser cannot read, typed or behind a wrapper (`sudo rm ...`): denied
+                # whatever its targets (round-5 review item 3, re-review item 1)
+                out.append((shown, "(unreadable)", None, "a delete in a segment this parser cannot tokenize"))
+                continue
             found = opaque_delete(seg)  # quotes this parser cannot pair (HB-0373 item 2): the anywhere test
             if found is not None:
-                out.append((seg.strip(), "(unreadable)", None, "a delete in a segment this parser cannot tokenize"))
+                out.append((shown, "(unreadable)", None, "a delete in a segment this parser cannot tokenize"))
             continue
         if not toks:
             continue
-        head_l = toks[0].lower()
+        head_l = command_word(toks[0], powershell)
         if head_l == "git":
             continue  # git rm is git's own history, not an arbitrary filesystem delete by path
         if head_l == "find":
             if any(t.lower() == "-delete" for t in toks):
-                out.append((seg.strip(), "find", None, "a find -delete (target is not a static path)"))
+                out.append((shown, "find", None, "a find -delete (target is not a static path)"))
             for i in range(len(toks) - 1):
-                if toks[i].lower() == "-exec" and toks[i + 1].lower() == "rm":
-                    out.append((seg.strip(), "find", None, "a find -exec rm (target is not a static path)"))
+                if toks[i].lower() in FIND_EXEC_FLAGS and command_word(toks[i + 1], powershell) == "rm":
+                    out.append((shown, "find", None, "a find -exec rm (target is not a static path)"))
             continue
         d = delete_verb_targets_q(seg, powershell)
         if d is None:
             continue
         verb, targets, is_recursive = d
         if not targets:
-            out.append((seg.strip(), verb, None, "no explicit path (possibly pipe-fed)"))
+            out.append((shown, verb, None, "no explicit path (possibly pipe-fed)"))
             continue
         for t in targets:
             why = bad_delete_target(head_l, is_recursive, t.text, t.single_quoted, t.literal_path)
             if why:
-                out.append((seg.strip(), verb, t.text, why))
+                out.append((shown, verb, t.text, why))
     return out
 
 
@@ -179,12 +239,16 @@ def evaluate_shell(event):
 def log_rows(event, tool_hits, shell_hits, ms):
     ts = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     rows = []
-    for rid, detail in shell_hits:
+    for n, (rid, detail) in enumerate(shell_hits[:MAX_REASONS]):
         seg, verb, target, reason = detail
+        sample = [excerpt("%s -> %s: %s" % (verb, target or "(no path)", reason))]
+        rest = len(shell_hits) - MAX_REASONS
+        if n == MAX_REASONS - 1 and rest > 0:
+            sample.append("... and %d more W2 hit(s) in this call" % rest)  # P5: one row per hit was unbounded
         rows.append({
             "ts": ts, "mode": "enforce" if rid in ENFORCE else MODE, "rule": rid,
             "tool": event.get("tool_name"), "file": None, "whole": None, "n": 1,
-            "lines": [], "sample": [excerpt("%s -> %s: %s" % (verb, target or "(no path)", reason))],
+            "lines": [], "sample": sample,
             "session": event.get("session_id"), "agent": event.get("agent_id"),
             "ms": ms, "msg": MSG.get(rid, ""),
         })
@@ -194,14 +258,16 @@ def log_rows(event, tool_hits, shell_hits, ms):
 def decide(event, tool_hits, shell_hits, enforce=None):
     """The PreToolUse deny for the W2 hits once "W2" is enforced, or None."""
     enforce = ENFORCE if enforce is None else enforce
+    denied = [detail for rid, detail in shell_hits if rid in enforce]
+    if not denied:
+        return None
     reasons = []
-    for rid, detail in shell_hits:
-        if rid not in enforce:
-            continue
-        seg, _verb, target, reason = detail
-        where = target or "(no explicit path)"
-        reasons.append("W2: `%s` -> %s: %s - %s" % (excerpt(seg), where, reason, MSG.get(rid, "")))
-    return deny(" | ".join(reasons)) if reasons else None
+    for seg, _verb, target, reason in denied[:MAX_REASONS]:
+        reasons.append("W2: `%s` -> %s: %s" % (excerpt(seg), target or "(no explicit path)", reason))
+    if len(denied) > MAX_REASONS:
+        reasons.append("... and %d more" % (len(denied) - MAX_REASONS))
+    # the rule's message once, not once per hit (P5: 25k targets built a 21 MB message)
+    return deny(" | ".join(reasons) + " - " + MSG["W2"])
 
 
 # W2 cases: (command, must fire)
@@ -614,11 +680,157 @@ NESTED_CASES = [
     ("rm -rf /c/x/$(echo 'a') # 'x", False, True),
     ("rm -rf /c/x/`d` # 'x", False, True),
     ("rm -rf /c/x/a\" \"$d", False, True),
-    ("rm -f /c/x/a\" \"b", False, False),                                # untokenizable, but nothing expands
+    ("rm -f /c/x/a\" \"b", False, True),                                 # untokenizable delete: denied (round-5 review)
     ("python -c \"print('rm -f \\\"$d\\\"')\" '", False, False),          # an interpreter's program is not shell code
     ("nohup python x.py > \"$S/out.txt\" 2>&1 &", False, False),
     ("echo hi # it's\nls " + FQP, False, False),
 ]
+
+
+# Round 5 (HB-0373): (command, powershell, must fire), by ticket item
+ROUND5_CASES = [
+    # item 1: a `<#` is a PowerShell block comment only; Bash keeps the comment fix (P6), and a `#` after `<`/`>` starts one
+    ("echo '<#'; echo hi # it's\nrm -rf $d", False, True),
+    ("echo a <# it's\nrm -rf $d", False, True),
+    ("Write-Host a <# it's #> ; Remove-Item $d", True, True),
+    ("Write-Host '<#'; Write-Host hi # it's\nRemove-Item $d", True, True),
+    ("echo '<#'; echo hi # it's\nrm -f " + FQP + "/x.txt", False, False),
+    ("Write-Host a <# it's #> ; Remove-Item " + FQW + "\\x.txt", True, False),
+    # item 4 / P4: the command word as the shell finds it, and line continuations
+    ("/bin/rm -rf $d", False, True),
+    ("/usr/bin/rm -f build", False, True),
+    ("\\rm -rf $d", False, True),
+    ("r''m -rf $d", False, True),
+    ("r\"m\" -rf $d", False, True),
+    ("rm\"\" -rf $d", False, True),
+    ("rm.exe -rf $d", False, True),
+    ("rm -rf /c/x/a\\\n$d", False, True),
+    ("r\\\nm -rf $d", False, True),
+    ("Remove-Item C:\\x\\a`\n$d", True, True),
+    ("R`emove-Item $d", True, True),
+    ("/bin/rm -f " + FQP + "/x.txt", False, False),
+    ("rm -f " + FQP + "/a\\\n" + FQP + "/b", False, False),
+    ("/usr/bin/git rm --cached $f", False, False),
+    ("ls /bin/rm", False, False),
+    # item 2: an unquoted `{}` is a word, so find -exec / xargs read their whole command
+    ("find /c/x -name a -exec sh -c 'rm -rf \"$1\"' _ {} \\;", False, True),
+    ("find /c/x -exec /bin/rm -f {} +", False, True),
+    ("find /c/x -execdir rm -f {} \\;", False, True),
+    ("ls | xargs -I {} rm -f /c/x/{}", False, True),
+    ("find /c/x -name '*.o' -exec ls {} \\;", False, False),
+    ("ls | xargs -I {} echo {}", False, False),
+    # P1: brace expansion stays in the word and each expansion is a target
+    ("rm -rf /c/x/{$d,b}", False, True),
+    ("rm -rf /c/x/{a,b}/$d", False, True),
+    ("rm -rf /c/x/a {build,out}", False, True),
+    ("rm -rf {/c/x/a,build}", False, True),
+    ("{rm,-rf,$d}", False, True),
+    ("rm -rf /c/x/{a,b}", False, False),
+    ("rm -f " + FQP + "/{a,b/c}.txt", False, False),
+    ("f(){ rm -f /c/x/a; }", False, False),
+    ("{ rm -f /c/x/a; }", False, False),
+    ("{ rm -rf build; }", False, True),
+    ("echo ${a,b}; rm -f /c/x/a", False, False),
+    # P2: a Bash backslash escape is plain text to the splitter
+    ("rm -rf /c/x/\\'\"'&$d\"", False, True),
+    ("rm -f /c/x/a\\;b", False, False),
+    # P3: PowerShell's other argument breaks
+    ("Remove-Item C:\\x\\a\u00a0relative", True, True),
+    ("Remove-Item C:\\x\\a\u3000relative", True, True),
+    ("Remove-Item C:\\x\\a\u000brelative", True, True),
+    ("Remove-Item -Recurse -Force C:\\x\\a('..')", True, True),
+    ("Remove-Item ${env:ProgramFiles(x86)}\\x", True, True),                # a braced variable: one word, still a variable
+    ("Remove-Item C:\\x\\a<#c#>b", True, True),
+    ("Remove-Item 'C:\\x\\a\u00a0$d'", True, False),
+    ("Remove-Item (Join-Path " + FQW + " x)", True, True),                 # unchanged: a ( word is not literal
+    ("Remove-Item " + FQW + "\\x <# note #> -Force", True, False),
+    # PowerShell's escape inside "..." is the backtick, never a backslash (a replay find while staging round 5)
+    ("$l = @(\"call `\"$vc`\" >nul\")\nRemove-Item $d", True, True),
+    ("Write-Host \"a\\\"; Remove-Item $d", True, True),
+    ("Write-Host \"a`\"; Remove-Item $d\"", True, False),
+    # item 3: opaque eval and pipe-to-shell
+    ("echo cm0gLXJmICRk | base64 -d | bash", False, True),                # base64 of `rm -rf $d`
+    ("echo cm0gLXJmICRk | base64 --decode | sh", False, True),
+    ("bash <(echo 'rm -rf $d')", False, True),
+    ("source <(printf 'rm -rf build')", False, True),
+    (". <(echo 'rm -rf $d')", False, True),
+    ("c='rm -rf *'; eval \"$c\"", False, True),
+    ("cmd=\"rm -rf build\"; bash -c \"$cmd\"", False, True),
+    ("echo cm0gLWYgL2MveC9h | base64 -d | bash", False, False),           # base64 of `rm -f /c/x/a`
+    ("echo aGVsbG8= | base64 -d", False, False),
+    ("diff <(ls a) <(ls b)", False, False),
+    ("c='rm -f /c/x/a'; eval \"$c\"", False, False),
+    ("msg='rm the build dir'; echo \"$msg\"", False, False),               # nothing opaque: assignments not read
+    ("eval \"$(ssh-agent)\"; git commit -m 'rm the build dir'", False, False),
+    # item 6: `git rm` next to an opaque eval is git's own
+    ("eval \"$(ssh-agent)\"; git rm --cached $f", False, False),
+    ("eval \"$c\"; git -C /c/x rm -r --cached $f", False, False),
+    ("eval \"$c\"; rm -rf $f", False, True),
+    # item 4: the wider wrapper list
+    ("setsid rm -rf $d", False, True),
+    ("stdbuf -oL rm -rf $d", False, True),
+    ("stdbuf -o L rm -rf $d", False, True),
+    ("flock /tmp/l rm -rf $d", False, True),
+    ("flock -w 5 /tmp/l -c 'rm -rf $d'", False, True),
+    ("busybox rm -rf $d", False, True),
+    ("su -c 'rm -rf $d' root", False, True),
+    ("su root --command='rm -rf $d'", False, True),
+    ("script -qc 'rm -rf $d' /dev/null", False, True),
+    ("watch -n 1 rm -rf $d", False, True),
+    ("wsl rm -rf $d", False, True),
+    ("wsl -d Ubuntu -e rm -rf $d", False, True),
+    ("doas rm -rf $d", False, True),
+    ("ionice -c 3 rm -rf $d", False, True),
+    ("parallel rm -rf {} ::: a b", False, True),
+    ("parallel ::: 'rm -rf $d'", False, True),
+    ("env -S 'rm -rf $d'", False, True),
+    ("fish -c 'rm -rf $d'", False, True),
+    ("csh -c 'rm -rf $d'", False, True),
+    ("git rebase -x 'rm -rf $d' HEAD~3", False, True),
+    ("git rebase --exec='rm -rf build' HEAD~3", False, True),
+    ("setsid rm -f " + FQP + "/x.txt", False, False),
+    ("su -c 'ls' root", False, False),
+    ("script -q /dev/null", False, False),
+    ("parallel echo {} ::: a b", False, False),
+    ("git rebase -x 'make test' HEAD~3", False, False),
+    ("watch -n 1 ls", False, False),
+    ("env -S 'ls -l'", False, False),
+    # round-5 review item 3: a delete segment that does not tokenize is denied, whatever its targets
+    ("rm -rf a\" \"b", False, True),
+    ("Remove-Item a\" \"b", True, True),
+    ("/bin/rm -f /c/x/a\" \"b", False, True),
+    ("python -c \"import os; os.remove('x')\" '", False, False),            # an interpreter: still exempt
+    ("echo a\" \"b", False, False),                                          # no delete verb
+    # round-5 re-review item 1: the same behind a wrapper
+    ("sudo rm -rf a\" \"b", False, True),
+    ("nohup rm -rf a\" \"b", False, True),
+    ("env X=1 rm -rf a\" \"b", False, True),
+    ("exec rm -rf a\" \"b", False, True),
+    ("command rm -rf a\" \"b", False, True),
+    ("timeout 5 rm -rf a\" \"b", False, True),
+    ("sudo -u root /bin/rm -rf a\" \"b", False, True),
+    ("sudo echo a\" \"b", False, False),
+    ("Remove-Item " + FQW + "\\x; Add-Content " + FQW + "\\y @\"\n- it's\n\"@", True, False),  # here-string quotes
+    ("Write-Output @\"\n- it's\n\"@; Remove-Item build", True, True),
+    ("nohup python -c \"print('x')\" '", False, False),
+    # round-5 review item 4: a PowerShell `{` glued to a word starts a new argument; its block is read too
+    ("Remove-Item C:\\x\\a{b}c build", True, True),
+    ("Remove-Item C:\\x\\a{}..", True, True),
+    ("Get-ChildItem C:\\x | ForEach-Object{Remove-Item $_}", True, True),
+    ("Get-ChildItem C:\\x | %{Remove-Item $_.FullName}", True, True),
+    ("Get-ChildItem C:\\x | ForEach-Object{Remove-Item " + FQW + "\\a}", True, False),
+    ("$h = @{a=1}; Remove-Item " + FQW + "\\a", True, False),
+    ("if ($a) { Remove-Item " + FQW + "\\a } else { Write-Host b }", True, False),
+    # round-5 review item 7: a `..` segment in an absolute target, typed or brace-expanded
+    ("rm -rf /c/x/../..", False, True),
+    ("rm -rf /c/x/{,../../}", False, True),
+    ("Remove-Item -Recurse C:\\x\\..\\..", True, True),
+    ("rm -f /c/x/a..b/c", False, False),                                     # `..` inside a name is no segment
+    ("rm -f /c/x/.hidden/a", False, False),
+]
+# round-5 review item 5: a command past MAX_COMMAND_CHARS is not parsed; a delete verb in it denies. (command, fire)
+OVERSIZED_CASES = [("echo " + "a" * MAX_COMMAND_CHARS + "; rm -f " + FQP + "/x", True),
+                   ("echo " + "a" * MAX_COMMAND_CHARS, False)]
 
 
 # Parser timing (review, 2026-09-29): each must parse under PERF_LIMIT_S, or the hook stalls every
@@ -643,6 +855,13 @@ PERF_CASES = [
     "bash -c \"" * 2000 + "rm -rf $d",
     "printf 'rm a\\n' | bash; " * 1000,
     "printf '" + "a\\n" * 50000 + "' | bash",                         # past the nested budget: opaque
+    # round 5: brace expansion, escapes and the new readers stay linear
+    "rm /c/x/" + "{" * 20000 + "," + "}" * 20000,
+    "rm " + "/c/x/{a,b}" * 2000,
+    "rm /c/x/" + "{a,b}" * 12,                                       # 4096 expansions: capped at BRACE_MAX
+    "rm " + "\\a" * 50000,
+    "c='rm -rf *'; eval \"$c\"; " + "x='rm a' " * 5000,
+    "bash <(" * 5000 + "echo 'rm -rf $d'",
 ]
 # the anywhere test alone (W2's outer parse of one 30k-target segment is the P5 shape, HB-0373)
 OPAQUE_PERF_CASES = ["eval \"$c\"; " + "rm " * 30000 + "x", "rm \\n" * 30000 + "$x", "rm " + "a" * 300000 + " $x"]
@@ -719,6 +938,17 @@ def run_self_test():
     for cmd, ps, want in NESTED_CASES:
         if bool(find_delete_hits(cmd, ps)) != want:
             failures.append("W2 (nested, powershell=%s) must %s: %r" % (ps, "fire" if want else "not fire", cmd[:90]))
+    for cmd, ps, want in ROUND5_CASES:
+        if bool(find_delete_hits(cmd, ps)) != want:
+            failures.append("W2 (round 5, powershell=%s) must %s: %r" % (ps, "fire" if want else "not fire", cmd[:90]))
+    for cmd, want in OVERSIZED_CASES:
+        if bool(find_delete_hits(cmd)) != want:
+            failures.append("W2 (oversized) must %s: %d characters" % ("fire" if want else "not fire", len(cmd)))
+    for cmd, ps, want in ROUND5_TOKEN_CASES:
+        if shell_tokens(cmd, ps) != want:
+            failures.append("shell_tokens(%r, %s) must be %r, got %r" % (cmd, ps, want, shell_tokens(cmd, ps)))
+    failures.extend(fail_open_failures())
+    failures.extend(deny_size_failures())
     ev_nested = {"tool_name": "Bash", "tool_input": {"command": "bash -c 'rm -rf $d'"}}
     if not any(r == "W2" for r, _ in evaluate_shell(ev_nested)):
         failures.append("W2: evaluate_shell did not read the code inside bash -c")
@@ -775,4 +1005,51 @@ def run_self_test():
         failures.append("W2 did not deny end-to-end under the REAL ENFORCE (expected {W2, W3})")
     return (len(DELETE_CASES) + len(PS_COMMA_CASES) + len(SINGLE_QUOTE_CASES) + len(PS_SINGLE_QUOTE_CASES)
             + len(PERF_CASES) + 1 + len(trust_cases) + len(WHITESPACE_CASES) + len(COMMENT_CASES) + len(step_cases)
-            + len(cut_cases) + len(NESTED_CASES) + len(OPAQUE_PERF_CASES) + 1, failures)
+            + len(cut_cases) + len(NESTED_CASES) + len(OPAQUE_PERF_CASES) + 1 + len(ROUND5_CASES)
+            + len(ROUND5_TOKEN_CASES) + len(FAIL_OPEN_CASES) + 1 + len(OVERSIZED_CASES), failures)
+
+
+# P3 / P1 at the tokenizer: (segment, powershell, words)
+ROUND5_TOKEN_CASES = [
+    ("Copy-Item a ${env:ProgramFiles(x86)}\\x", True, ["Copy-Item", "a", "${env:ProgramFiles(x86)}\\x"]),
+    ("Copy-Item a b('c')", True, ["Copy-Item", "a", "b", "('c')"]),
+    ("Copy-Item $x.Trim() b", True, ["Copy-Item", "$x.Trim", "()", "b"]),
+    ("Copy-Item 'a\u00a0b' c\u00a0d", True, ["Copy-Item", "a\u00a0b", "c", "d"]),
+    ("{rm,-rf,x}", False, ["rm", "-rf", "x"]),
+    ("rm a\u00a0b", False, ["rm", "a\u00a0b"]),                         # Bash: NBSP is a word character
+]
+
+# item 5: the nested reader raising must not lose the typed command, nor the anywhere test. (command, must fire)
+FAIL_OPEN_CASES = [("rm -rf build", True), ("printf 'rm -rf $d' | bash", True), ("ls " + FQP, False),
+                   ("eval 'rm -rf build'", True),          # literal nested code: lost with the reader (review item 6)
+                   ("eval 'rm -f " + FQP + "/x'", True)]   # any delete verb denies while the reader is down
+P5_TARGETS = 25_000  # relative targets in the P5 shape
+P5_MESSAGE_MAX = 20_000  # characters the deny message for it may hold
+
+
+def fail_open_failures():
+    """Failures of find_delete_hits with the nested reader made to raise (item 5)."""
+    def broken(*_args):
+        raise RuntimeError("nested reader fault (self-test)")
+    failures = []
+    saved = globals()["scan_cached"]
+    globals()["scan_cached"] = broken
+    try:
+        for cmd, want in FAIL_OPEN_CASES:
+            if bool(find_delete_hits(cmd)) != want:
+                failures.append("W2 with a failing nested reader must %s: %r" % ("fire" if want else "not fire", cmd))
+    finally:
+        globals()["scan_cached"] = saved
+    return failures
+
+
+def deny_size_failures():
+    """Failures of the P5 cap: one deny for P5_TARGETS relative targets stays under P5_MESSAGE_MAX characters."""
+    ev = {"tool_name": "Bash", "tool_input": {"command": "rm " + "a " * P5_TARGETS}}
+    verdict = decide(ev, [], evaluate_shell(ev), enforce=frozenset({"W2"}))
+    reason = (verdict or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+    if not reason:
+        return ["W2 P5: no deny for %d relative targets" % P5_TARGETS]
+    if len(reason) > P5_MESSAGE_MAX:
+        return ["W2 P5: the deny message is %d characters (limit %d)" % (len(reason), P5_MESSAGE_MAX)]
+    return []

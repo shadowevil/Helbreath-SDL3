@@ -56,6 +56,7 @@ namespace hb::client::packet_journal
 		{message_id::spell_scan_result, "spell_scan_result"},
 		{message_id::pickup_request, "pickup_request"},
 		{message_id::inventory_update, "inventory_update"},
+		{message_id::item_durability_update, "item_durability_update"},
 		{message_id::inventory_move_request, "inventory_move_request"},
 		{message_id::equip_request, "equip_request"},
 		{message_id::unequip_request, "unequip_request"},

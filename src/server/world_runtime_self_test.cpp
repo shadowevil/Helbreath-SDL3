@@ -5,6 +5,7 @@
 #include "shared/game/item.h"
 #include "shared/game/ranged_attack.h"
 #include "shared/game/shop.h"
+#include "shared/game/spawn.h"
 #include "shared/game/spell.h"
 #include "shared/game/spell_magnitude.h"
 #include "shared/net/protocol.h"
@@ -1915,23 +1916,25 @@ namespace hb::server
 		          ranged_raw_damage(0, 3, 1.0) == 3,
 		      "ranged: damage is round(bow x falloff) + arrow");
 
-		// THE RANGE GATE: the 12x9 box from 800/32/2 and 600/32/2, its 15-tile corner, and the straight-line range.
-		check(game::ranged_view_half_width_tiles == 12 && game::ranged_view_half_height_tiles == 9 &&
-		          game::ranged_view_corner_tiles == 15,
-		      "ranged: the view box is 12 across, 9 down, its corner 15 tiles out");
+		// THE RANGE GATE: the shared 15-tile attack circle (HB-0415), compared squared, and the straight-line range.
+		check(game::attack_reach_tiles == 15, "ranged: the attack circle's radius is 15 tiles");
 		const int reach = dials.max_range_tiles;
 		check(!game::in_ranged_reach(0, 0, reach), "ranged: the shooter's own tile is not a target");
 		check(game::in_ranged_reach(1, 0, reach) && game::in_ranged_reach(-1, -1, reach) &&
 		          game::in_ranged_reach(12, 9, reach) && game::in_ranged_reach(-12, -9, reach) &&
-		          game::in_ranged_reach(12, 0, reach) && game::in_ranged_reach(0, -9, reach),
-		      "ranged: adjacent, the box's edges and its corners are in reach at 15 tiles");
-		check(!game::in_ranged_reach(13, 0, reach) && !game::in_ranged_reach(0, 10, reach) &&
-		          !game::in_ranged_reach(-13, 1, reach) && !game::in_ranged_reach(9, 12, reach),
-		      "ranged: a tile outside the 12x9 box is refused, however short the straight line");
+		          game::in_ranged_reach(15, 0, reach) && game::in_ranged_reach(0, -15, reach) &&
+		          game::in_ranged_reach(10, 11, reach),
+		      "ranged: (12,9) is in at exactly 225, (15,0) on the edge, (10,11) in at 221");
+		check(!game::in_ranged_reach(11, 11, reach) && !game::in_ranged_reach(16, 0, reach) &&
+		          !game::in_ranged_reach(-12, 10, reach),
+		      "ranged: (11,11) is out at 242 > 225, and nothing past the circle is in");
+		check(game::within_attack_reach(15, 0) && game::within_attack_reach(10, 11) &&
+		          game::within_attack_reach(12, 9) && !game::within_attack_reach(11, 11),
+		      "attack reach: the circle's edge cases hold (15,0 / 10,11 / 12,9 in; 11,11 out)");
 		constexpr int short_reach = 10;
 		check(game::in_ranged_reach(10, 0, short_reach) && game::in_ranged_reach(6, 8, short_reach) &&
 		          !game::in_ranged_reach(7, 8, short_reach) && !game::in_ranged_reach(12, 0, short_reach),
-		      "ranged: at 10 tiles the straight line decides inside the box (6,8 in; 7,8 and 12,0 out)");
+		      "ranged: at 10 tiles the straight line decides inside the circle (6,8 in; 7,8 and 12,0 out)");
 
 		// WHAT A RANGED WEAPON AND ITS AMMUNITION ARE.
 		const int weapon = static_cast<int>(game::item_type::weapon);
@@ -2014,7 +2017,7 @@ namespace hb::server
 		constexpr int odd_swing_ms = 601;
 		constexpr double half_swing_ms = 300.0;
 		constexpr double half_odd_swing_ms = 301.0; // 300.5 rounds half away from zero
-		constexpr double far_flight_ms = 480.0 / 7.0; // the 12x9 corner: 15 tiles x 32 px
+		constexpr double far_flight_ms = 480.0 / 7.0; // the circle edge: 15 tiles x 32 px
 		check(game::arrow_release_fraction == 0.5 && near(game::arrow_release_ms(swing_ms), half_swing_ms) &&
 		          near(game::arrow_release_ms(odd_swing_ms), half_odd_swing_ms),
 		      "ranged: the arrow is released halfway through the shot animation, rounded to the ms");
@@ -2877,7 +2880,7 @@ namespace hb::server
 			for (const shop_item& listing : rig.shops.items_of(candidate->id))
 			{
 				const item_definition* listed = rig.items.definition_of(listing.item_id);
-				if (listed != nullptr && listed->id != game::gold_item_id)
+				if (listed != nullptr && listed->id != rig.items.gold_item_id())
 				{
 					shop = candidate;
 					ware = listed;
@@ -2885,9 +2888,9 @@ namespace hb::server
 				}
 			}
 		}
-		check(shop != nullptr && ware != nullptr && rig.items.definition_of(game::gold_item_id) != nullptr,
+		check(shop != nullptr && ware != nullptr && rig.items.definition_of(rig.items.gold_item_id()) != nullptr,
 		      "item rules: the world has gold and a shop with a buyable ware");
-		if (shop == nullptr || ware == nullptr || rig.items.definition_of(game::gold_item_id) == nullptr)
+		if (shop == nullptr || ware == nullptr || rig.items.definition_of(rig.items.gold_item_id()) == nullptr)
 		{
 			return check.ok();
 		}
@@ -3381,7 +3384,7 @@ namespace hb::server
 			row.location = location_inventory;
 			player.inventory.push_back(row);
 		};
-		carry(gold_guid, game::gold_item_id, static_cast<std::uint32_t>(gold_carried));
+		carry(gold_guid, rig.items.gold_item_id(), static_cast<std::uint32_t>(gold_carried));
 		carry(token_stack_a, token_id, tokens_in_a);
 		static_cast<void>(
 			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
@@ -3433,6 +3436,48 @@ namespace hb::server
 		      "currency prices: 25000 gold + 25 tokens are taken across two token stacks, and only the gold part is "
 		      "taxed");
 
+		// HB-0531: TWO ROWS OF ONE CURRENCY are charged as their sum. 4 + 4 tokens each fit the 5 held, together
+		// they do not: refused before anything moves, gold included.
+		constexpr int split_token_part = 4;
+		constexpr int split_gold = 1;
+		constexpr int split_rows = 2; // the listing's two token rows
+		shop_item split = ware;
+		split.gold_price = split_gold;
+		split.costs = {listing_cost{.currency_item_id = token_id, .amount = split_token_part},
+		               listing_cost{.currency_item_id = token_id, .amount = split_token_part}};
+		rig.shops.self_test_add_listing(vendor, {split});
+		const std::int64_t gold_held = sim.player_gold(player);
+		const std::int64_t tokens_held = sim.player_currency(player, token_id);
+		const std::size_t rows_held = player.inventory.size();
+		const std::int64_t potions_held = potions();
+		mark = player.conn.queued_bytes().size();
+		sim.handle_shop_buy(player, buy);
+		const std::optional<net::action_notice> split_notice = last_notice(mark);
+		check(tokens_held >= split_token_part && tokens_held < split_rows * split_token_part && split_notice.has_value() &&
+		          split_notice->code == static_cast<std::uint16_t>(net::notice_code::not_enough_currency) &&
+		          split_notice->subject_item_id == static_cast<std::uint32_t>(token_id) &&
+		          sim.player_gold(player) == gold_held && sim.player_currency(player, token_id) == tokens_held &&
+		          player.inventory.size() == rows_held && potions() == potions_held,
+		      "currency prices: two token rows that each fit but together do not are refused; gold, tokens and bag "
+		      "unchanged");
+		const currency_charge summed = sim.listing_charge(split, 1);
+		check(summed.size() == 2 && summed.at(token_id) == split_rows * split_token_part && summed.at(rig.items.gold_item_id()) == split_gold,
+		      "currency prices: a listing's charge sums its rows per currency, gold included");
+
+		// A MID-CHARGE SHORTFALL: gold that is held, then a currency that is not - all or nothing.
+		write_unit charge_unit = atomic_unit(unit_shop_buy);
+		const bool charged = sim.spend_charge(
+			player, currency_charge{{rig.items.gold_item_id(), split_gold}, {token_id, tokens_held + 1}}, charge_unit);
+		check(!charged && charge_unit.ops.empty() && sim.player_gold(player) == gold_held &&
+		          sim.player_currency(player, token_id) == tokens_held && player.inventory.size() == rows_held,
+		      "currency prices: a charge short in its second currency spends nothing, its first (gold) included");
+
+		// AT LOAD: a listing naming one currency twice is dropped whole, never charged as a guess.
+		const std::size_t repeated_dropped =
+			rig.shops.self_test_prune(vendor_shop_id, {split.id}, std::unordered_set<int>{split.id});
+		check(repeated_dropped == 1 && rig.shops.listing_of(vendor_shop_id, potion_id) == nullptr,
+		      "currency prices: a listing with a repeated currency row is dropped at load");
+
 		// BUY-ONLY: no sell, no repair and no buy-back at this vendor.
 		buyback_pool_row pooled;
 		pooled.id = 950601;
@@ -3467,6 +3512,57 @@ namespace hb::server
 		check(sell_notice.has_value() && sell_notice->code == static_cast<std::uint16_t>(net::notice_code::not_sellable) &&
 		          potions() == 1 && player.buyback_pool.size() == 1 && sim.player_gold(player) == gold_before,
 		      "currency prices: a buy-only vendor refuses a sale, a buy-back and a repair, nothing moved");
+
+		// HB-0537: THE BUY-BACK CAP evicts the oldest (lowest sold_at, then lowest id), each removal in the unit.
+		constexpr std::int64_t first_sale_at = 1000;
+		constexpr std::int64_t later_sale_at = 2000;
+		constexpr std::int64_t tie_low_id = 950700;
+		constexpr std::int64_t tie_high_id = 950701;
+		constexpr std::int64_t newest_id = 950702;
+		const auto pooled_at = [](std::int64_t id, std::int64_t sold_at)
+		{
+			buyback_pool_row row;
+			row.id = id;
+			row.shop_id = vendor_shop_id;
+			row.item_id = potion_id;
+			row.quantity = 1;
+			row.sale_value = 1;
+			row.sold_at = sold_at;
+			return row;
+		};
+		player.buyback_pool = {pooled_at(newest_id, later_sale_at), pooled_at(tie_high_id, first_sale_at),
+		                       pooled_at(tie_low_id, first_sale_at)};
+		write_unit evict_unit = atomic_unit(unit_shop_sell);
+		constexpr std::size_t evict_cap = 2;
+		const std::size_t evicted = sim.trim_buyback_pool(player, vendor_shop_id, evict_cap, evict_unit);
+		check(evicted == 1 && player.buyback_pool.size() == 2 && evict_unit.ops.size() == 1 &&
+		          std::ranges::none_of(player.buyback_pool, [](const buyback_pool_row& row) { return row.id == tie_low_id; }),
+		      "buy-back cap: past the cap the oldest sale goes, the lower id first on a tie, its row removed in the unit");
+		// A cap lowered live: the shop shows the newest within it, and the next trim keeps exactly those.
+		sim.m_buyback_pool_max = 1;
+		const std::vector<net::shop_sold_row> shown = sim.load_buyback_rows(player);
+		write_unit lowered_unit = atomic_unit(unit_shop_buyback);
+		const std::size_t lowered = sim.trim_buyback_pool(player, vendor_shop_id, 1, lowered_unit);
+		check(shown.size() == 1 && lowered == 1 && player.buyback_pool.size() == 1 &&
+		          player.buyback_pool[0].id == newest_id,
+		      "buy-back cap: a lowered cap keeps the newest sale, shown and kept alike");
+
+		// HB-0538: EVERY SHOP ITS OWN POOL - another shop's sale is neither shown, trimmed nor bought back here.
+		constexpr int other_shop_id = vendor_shop_id + 1;
+		constexpr std::int64_t other_sale_id = 950703;
+		buyback_pool_row elsewhere = pooled_at(other_sale_id, first_sale_at);
+		elsewhere.shop_id = other_shop_id;
+		player.buyback_pool.push_back(elsewhere);
+		const std::vector<net::shop_sold_row> here = sim.load_buyback_rows(player);
+		write_unit shop_unit = atomic_unit(unit_shop_buyback);
+		const std::size_t trimmed_here = sim.trim_buyback_pool(player, vendor_shop_id, 0, shop_unit);
+		check(here.size() == 1 && here[0].buyback_id == static_cast<std::uint64_t>(newest_id) && trimmed_here == 1 &&
+		          player.buyback_pool.size() == 1 && player.buyback_pool[0].id == other_sale_id,
+		      "buy-back per shop: the open shop shows and trims only its own sales; another shop's stay");
+		player.buyback_pool.clear();
+		check(world_config{}.buyback_pool_max == world_config::default_buyback_pool_max &&
+		          world_config::default_buyback_pool_max <= static_cast<int>(net::max_shop_sold),
+		      "buy-back cap: the default is 12 and fits the wire's sold-row bound");
 		return check.ok();
 	}
 
@@ -3551,7 +3647,7 @@ namespace hb::server
 		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
 		net::inventory_item purse;
 		purse.guid = gold_guid;
-		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.item_id = static_cast<std::uint32_t>(rig.items.gold_item_id());
 		purse.quantity = static_cast<std::uint32_t>(gold_carried);
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
@@ -3618,7 +3714,7 @@ namespace hb::server
 			}
 			return false;
 		};
-		const auto gold = [&held]() { return held(game::gold_item_id); };
+		const auto gold = [&held, &rig]() { return held(rig.items.gold_item_id()); };
 
 		// 1. PAST A STACK is clamped, not refused: 1500 arrows into an empty bag buy one stack of 1000, charged 1000.
 		buy(arrow_id, over_one_stack);
@@ -3666,6 +3762,7 @@ namespace hb::server
 		const int pooled_sale_value = pooled_potions * potion->value;
 		buyback_pool_row pooled;
 		pooled.id = pooled_buyback_id;
+		pooled.shop_id = general_shop_id; // sold here, so bought back here (HB-0538)
 		pooled.item_id = potion_id;
 		pooled.quantity = pooled_potions;
 		pooled.sale_value = pooled_sale_value;
@@ -3731,7 +3828,7 @@ namespace hb::server
 		// 9. A SALE NEAR THE PURSE CAP: a credit that would not fit the one gold stack is refused before anything
 		// changes, with inventory_full; one that fits exactly is paid in full.
 		constexpr int purse_room_short = 50; // under one Long Bow's sale
-		net::inventory_item* purse_stack = stack_of(game::gold_item_id);
+		net::inventory_item* purse_stack = stack_of(rig.items.gold_item_id());
 		const net::inventory_item* bow_row = stack_of(long_bow_id);
 		const std::uint64_t bow_guid = bow_row != nullptr ? bow_row->guid : 0;
 		const std::size_t pool_before = player.buyback_pool.size();
@@ -3757,7 +3854,7 @@ namespace hb::server
 		          player.buyback_pool.size() == pool_before && told_full(mark),
 		      "shop quantity: a sale whose gold would pass the purse cap is refused with inventory_full, nothing "
 		      "moved");
-		stack_of(game::gold_item_id)->quantity =
+		stack_of(rig.items.gold_item_id())->quantity =
 			static_cast<std::uint32_t>(unlimited_stack_cap - sim.taxed_sell_price(*bow)); // HB-0516: paid after tax
 		sell_bow();
 		check(rows_of(long_bow_id) == bows_before - 1 && gold() == unlimited_stack_cap,
@@ -3765,7 +3862,7 @@ namespace hb::server
 
 		// 10. A BIND SURVIVES A SALE (HB-0502): a bound bow sold and bought back comes back bound.
 		constexpr std::uint32_t purse_half = static_cast<std::uint32_t>(unlimited_stack_cap / 2);
-		stack_of(game::gold_item_id)->quantity = purse_half;
+		stack_of(rig.items.gold_item_id())->quantity = purse_half;
 		net::inventory_item* bound_bow = stack_of(long_bow_id);
 		check(bound_bow != nullptr, "shop quantity: a second Long Bow is held for the bound sale");
 		if (bound_bow == nullptr)
@@ -3907,7 +4004,7 @@ namespace hb::server
 			row.location = location_inventory;
 			player.inventory.push_back(row);
 		};
-		carry(gold_guid, game::gold_item_id, static_cast<std::uint32_t>(gold_carried), 0);
+		carry(gold_guid, rig.items.gold_item_id(), static_cast<std::uint32_t>(gold_carried), 0);
 		carry(keepsake_guid, keepsake_id, 1, 0);
 		carry(trinket_guid, trinket_id, 1, 0);
 		static_cast<void>(
@@ -4018,7 +4115,7 @@ namespace hb::server
 		// GM mode BUYS the Aresden ware as a traveler; without it the same buy is refused as the wrong faction.
 		net::inventory_item purse;
 		purse.guid = gold_guid;
-		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.item_id = static_cast<std::uint32_t>(rig.items.gold_item_id());
 		purse.quantity = static_cast<std::uint32_t>(gold_carried);
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
@@ -4159,7 +4256,7 @@ namespace hb::server
 		static_cast<void>(sim.m_item_guids.seed(minted_guid_floor));
 		net::inventory_item purse;
 		purse.guid = gold_guid;
-		purse.item_id = static_cast<std::uint32_t>(game::gold_item_id);
+		purse.item_id = static_cast<std::uint32_t>(rig.items.gold_item_id());
 		purse.quantity = static_cast<std::uint32_t>(gold_carried);
 		purse.location = location_inventory;
 		player.inventory.push_back(purse);
@@ -4168,12 +4265,12 @@ namespace hb::server
 		player.talk_npc_guid = keeper_guid;
 		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
 
-		const auto gold = [&player]()
+		const auto gold = [&player, &rig]()
 		{
 			std::int64_t total = 0;
 			for (const net::inventory_item& row : player.inventory)
 			{
-				if (row.item_id == static_cast<std::uint32_t>(game::gold_item_id))
+				if (row.item_id == static_cast<std::uint32_t>(rig.items.gold_item_id()))
 				{
 					total += row.quantity;
 				}
@@ -6109,6 +6206,72 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_cache_sync_split()
+	{
+		hb::shared::util::self_test_checks check;
+
+		namespace net = hb::shared::net;
+		// the HB-0555 shape: a cold client's ~75 KB answer, six resources of 12.5 KB, plus one unchanged
+		constexpr std::size_t changed_count = 6;
+		constexpr std::size_t blob_bytes = 12'600;
+		constexpr std::uint16_t unchanged_resource = 99;
+		net::cache_sync_response whole;
+		for (std::size_t i = 0; i < changed_count; ++i)
+		{
+			net::cache_sync_response::entry entry;
+			entry.resource = static_cast<std::uint16_t>(i);
+			entry.changed = true;
+			entry.server_hash = i;
+			entry.bytes.assign(blob_bytes, static_cast<std::uint8_t>(i));
+			whole.resources.push_back(std::move(entry));
+		}
+		whole.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
+		check(whole.serialize().payload.size() > net::max_payload_size, "cache_sync split: the fixture is over the cap");
+
+		const std::vector<net::cache_sync_response> parts = split_cache_sync_response(whole);
+		std::vector<std::uint16_t> seen;
+		bool all_under = parts.size() > 1;
+		bool bytes_kept = true;
+		for (const net::cache_sync_response& part : parts)
+		{
+			const net::message wire = part.serialize();
+			all_under = all_under && wire.payload.size() <= net::max_payload_size;
+			const std::optional<net::cache_sync_response> back = net::cache_sync_response::deserialize(wire);
+			if (!back.has_value())
+			{
+				bytes_kept = false;
+				continue;
+			}
+			for (const net::cache_sync_response::entry& entry : back->resources)
+			{
+				seen.push_back(entry.resource);
+				const bool expect_bytes = entry.resource != unchanged_resource;
+				bytes_kept = bytes_kept && (expect_bytes ? entry.bytes.size() == blob_bytes : entry.bytes.empty());
+			}
+		}
+		check(all_under, "cache_sync split: several parts, each under the payload cap");
+		std::vector<std::uint16_t> asked;
+		for (const net::cache_sync_response::entry& entry : whole.resources)
+		{
+			asked.push_back(entry.resource);
+		}
+		std::ranges::sort(seen);
+		std::ranges::sort(asked);
+		check(seen == asked, "cache_sync split: every resource rides exactly once");
+		check(bytes_kept, "cache_sync split: each part round-trips with its bytes intact");
+
+		// a resource over the cap on its own is left out (logged), the rest still go
+		net::cache_sync_response oversized;
+		oversized.resources.push_back(
+			net::cache_sync_response::entry{.resource = 1, .changed = true, .bytes = std::vector<std::uint8_t>(net::max_payload_size)});
+		oversized.resources.push_back(net::cache_sync_response::entry{.resource = unchanged_resource});
+		const std::vector<net::cache_sync_response> left = split_cache_sync_response(oversized);
+		check(left.size() == 1 && left.front().resources.size() == 1 &&
+		          left.front().resources.front().resource == unchanged_resource,
+		      "cache_sync split: an over-cap resource is dropped by name, the others sent");
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_interserver_hello()
 	{
 		hb::shared::util::self_test_checks check;
@@ -6305,10 +6468,10 @@ namespace hb::server
 		      "aim tolerance: two tiles diagonally is past the tolerance");
 
 		// The range re-check: a target stepping out of range is not followed.
-		constexpr int tight_range = 2; // the aim above sits exactly at this reach from the caster
+		constexpr int tight_range = 2; // the aim above sits exactly at this circle radius from the caster
 		check(decide(aim_x + 1, aim_y, tight_range) == aim_tolerance_result::beyond_range,
 		      "aim tolerance: a step out of range holds the aim rather than extending reach");
-		check(decide(aim_x, aim_y + 1, tight_range) == aim_tolerance_result::moved,
+		check(decide(aim_x - 1, aim_y + 1, tight_range) == aim_tolerance_result::moved,
 		      "aim tolerance: a step that stays within range is still followed");
 		check(decide(aim_x - 1, aim_y, tight_range) == aim_tolerance_result::moved,
 		      "aim tolerance: a step toward the caster is always in range");
@@ -6899,6 +7062,7 @@ namespace hb::server
 		constexpr std::int64_t account_id = 3;
 		constexpr std::int64_t character_id = 7;
 		constexpr std::uint64_t gold_guid = 10;
+		constexpr int gold_row_item_id = 1; // an arbitrary stack row; this test never reads the catalog
 		constexpr std::uint32_t gold_carried = 500;
 		constexpr std::int64_t gold_left = 300;
 		constexpr std::int64_t guid_table_max = 100;
@@ -6912,7 +7076,7 @@ namespace hb::server
 		buyer.character_id = character_id;
 		net::inventory_item gold;
 		gold.guid = gold_guid;
-		gold.item_id = static_cast<std::uint32_t>(hb::shared::game::gold_item_id);
+		gold.item_id = static_cast<std::uint32_t>(gold_row_item_id);
 		gold.quantity = gold_carried;
 		gold.location = location_inventory;
 		buyer.inventory.push_back(gold);
@@ -7174,8 +7338,10 @@ namespace hb::server
 		played.ops.push_back(mastery_row_overwrite(character_id, played_mastery_id, played_mastery_first, zero));
 		played.ops.push_back(
 			mastery_row_overwrite(character_id, played_mastery_id, played_mastery_second, played_mastery_progress));
+		constexpr std::int64_t sold_at_shop = 3; // HB-0538: the row carries its shop, read back with it
 		played.ops.push_back(buyback_row_insert(buyback_id, {{"account_id", account_id},
 		                                                     {"character_id", character_id},
+		                                                     {"shop_id", sold_at_shop},
 		                                                     {"item_id", sword_item_id},
 		                                                     {"quantity", one},
 		                                                     {"sale_value", sale_value},
@@ -7244,6 +7410,7 @@ namespace hb::server
 			      "async preload: the items arrive with their wear and usage counts, a NULL durability still NULL");
 			check(behind->spells.size() == 1 && behind->spells.front().spell_id == spell_id && behind->buyback.size() == 1 &&
 			          behind->buyback.front().id == buyback_id && behind->buyback.front().sale_value == sale_value &&
+			          behind->buyback.front().shop_id == sold_at_shop &&
 			          !behind->buyback.front().current_durability.has_value(),
 			      "async preload: the spell book and the buy-back pool arrive with the character");
 			check(behind->masteries.size() == 1 && behind->masteries.front().mastery_id == played_mastery_id &&
@@ -11800,7 +11967,7 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		const item_definition* dagger_def = rig.items.definition_of(dagger_id);
 		const item_definition* potion_def = rig.items.definition_of(potion_id);
-		const item_definition* gold_def = rig.items.definition_of(game::gold_item_id);
+		const item_definition* gold_def = rig.items.definition_of(rig.items.gold_item_id());
 		const bool seeded = dagger_def != nullptr && potion_def != nullptr && gold_def != nullptr &&
 		                    dagger_def->max_stack == 1 && potion_def->max_stack == potion_stack &&
 		                    gold_def->max_stack < 0 &&
@@ -12054,19 +12221,265 @@ namespace hb::server
 		}
 		check(on_chest && wraps, "bag slots: the placement fan starts over after 25 rows, so row 200 is still on the chest");
 
-		// 10. THE SNAPSHOT'S BOUND: rows the wire cannot carry are counted (and logged), not dropped in silence.
+		// 10. THE SNAPSHOT'S BOUND (HB-0282): one frame's worth; past it nothing is sent, never a clamped part.
 		constexpr std::size_t rows_over = 44;
+		const auto snapshots_since = [&player](std::size_t mark)
+		{
+			std::vector<net::inventory_update> found;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (net::peek_message_id(sent) != net::message_id::inventory_update)
+				{
+					continue;
+				}
+				if (const std::optional<net::inventory_update> update = net::inventory_update::deserialize(sent))
+				{
+					found.push_back(*update);
+				}
+			}
+			return found;
+		};
 		player.inventory.clear();
 		for (std::size_t row = 0; row < net::max_inventory_items + rows_over; ++row)
 		{
 			hold(dagger, 1, location_inventory);
 		}
+		std::size_t snapshot_mark = player.conn.queued_bytes().size();
 		sim.send_inventory_snapshot(player);
-		const std::size_t reported = player.snapshot_rows_dropped;
+		const std::size_t refused_rows = player.snapshot_rows_refused;
+		const bool none_sent = snapshots_since(snapshot_mark).empty();
 		player.inventory.resize(net::max_inventory_items);
+		snapshot_mark = player.conn.queued_bytes().size();
 		sim.send_inventory_snapshot(player);
-		check(reported == rows_over && player.snapshot_rows_dropped == 0,
-		      "bag slots: a bag past the snapshot's bound reports how many rows the client cannot see");
+		const std::vector<net::inventory_update> at_bound = snapshots_since(snapshot_mark);
+		check(refused_rows == net::max_inventory_items + rows_over && none_sent && player.snapshot_rows_refused == 0 &&
+		          at_bound.size() == 1 && at_bound[0].items.size() == net::max_inventory_items &&
+		          at_bound[0].slot_limit == sim.m_ground.inventory_item_max,
+		      "bag slots: a bag past the snapshot's bound is not sent; at the bound it is sent whole with its header");
+
+		// 11. THE WIRE: 8-byte header, 29-byte rows, u16 pos_z, and a count past the bound refused
+		constexpr std::uint16_t wire_slot_limit = 50;
+		constexpr std::uint16_t wire_slots_used = 7;
+		// the count follows the message id, slot_limit and slots_used
+		constexpr std::size_t count_offset = net::message_id_size + sizeof(std::uint16_t) + sizeof(std::uint16_t);
+		constexpr unsigned low_byte_mask = 0xFFu;
+		constexpr unsigned high_byte_shift = 8;
+		net::inventory_update one;
+		one.slot_limit = wire_slot_limit;
+		one.slots_used = wire_slots_used;
+		net::inventory_item layered;
+		layered.pos_z = net::inventory_pos_z_max;
+		one.items.push_back(layered);
+		const net::message one_wire = one.serialize();
+		const std::optional<net::inventory_update> one_back = net::inventory_update::deserialize(one_wire);
+		check(one_wire.payload.size() == net::inventory_update_header_size + net::inventory_item_wire_size &&
+		          one_back.has_value() && one_back->slot_limit == wire_slot_limit && one_back->slots_used == wire_slots_used &&
+		          one_back->items.size() == 1 && one_back->items[0].pos_z == net::inventory_pos_z_max,
+		      "bag wire: header 8 bytes, a row 29, and pos_z carries 65535");
+		net::message over_bound = one_wire;
+		const std::uint16_t too_many = static_cast<std::uint16_t>(net::max_inventory_items + 1);
+		over_bound.payload[count_offset] = static_cast<std::uint8_t>(too_many & low_byte_mask);
+		over_bound.payload[count_offset + 1] = static_cast<std::uint8_t>(too_many >> high_byte_shift);
+		check(!net::inventory_update::deserialize(over_bound).has_value(),
+		      "bag wire: a count past the bound is refused, never clamped");
+		net::inventory_move_request moved;
+		moved.pos_z = net::inventory_pos_z_max;
+		const std::optional<net::inventory_move_request> moved_back =
+			net::inventory_move_request::deserialize(moved.serialize());
+		check(moved_back.has_value() && moved_back->pos_z == net::inventory_pos_z_max,
+		      "bag wire: a move carries a u16 pos_z");
+
+		// 12. THE CEILING: 1.5x the limit, at least 200, never past the wire's bound (user, 2026-10-14)
+		const auto ceiling_at = [&sim](int limit)
+		{
+			sim.m_ground.inventory_item_max = limit;
+			return sim.bag_slot_ceiling();
+		};
+		const int limit_kept = sim.m_ground.inventory_item_max;
+		constexpr int small_limit = 50;
+		constexpr int large_limit = 500;
+		const int at_50 = ceiling_at(small_limit);
+		const int at_500 = ceiling_at(large_limit);
+		const int at_top = ceiling_at(static_cast<int>(net::max_inventory_items));
+		sim.m_ground.inventory_item_max = limit_kept;
+		check(at_50 == bag_ceiling_floor && at_500 == large_limit + large_limit / bag_ceiling_headroom_divisor &&
+		          at_top == static_cast<int>(net::max_inventory_items),
+		      "bag slots: the ceiling is 200 at a limit of 50, 750 at 500, and the wire's bound at the top");
+
+		// 13. THE ROW BOUND (HB-0282 review): currency takes no slot, so rows can fill while slots stay free. The
+		// intake refuses a new row there, as the grant would, so no caller charges for what it cannot get.
+		sim.m_ground.inventory_item_max = static_cast<int>(net::max_inventory_items);
+		player.inventory.clear();
+		hold(dagger, 1, location_inventory);
+		while (player.inventory.size() < net::max_inventory_items)
+		{
+			hold(gold, 1, location_inventory); // currency rows: no slot, but a row each
+		}
+		const bool slots_free = sim.bag_slots_used(player) < sim.m_ground.inventory_item_max;
+		const bag_intake new_row = sim.bag_intake_of(player, dagger, 1);
+		const bag_intake new_stack = sim.bag_intake_of(player, potion, 1);
+		const std::size_t rows_before = player.inventory.size();
+		write_unit row_unit = atomic_unit(unit_item_grant);
+		const int minted = grant_item(player, dagger, 1, dagger.max_durability, sim.m_item_guids,
+		                              unix_time::now_unix_seconds(), row_unit);
+		check(slots_free && rows_free(player) == 0 && new_row.accepted == 0 && new_stack.accepted == 0 &&
+		          minted == 0 && player.inventory.size() == rows_before,
+		      "bag slots: at the row bound with slots free, the intake and the grant both refuse a new row");
+		check(sim.gold_fits(player, 1),
+		      "bag slots: at the row bound gold still tops up the stack it holds (no new row)");
+
+		// 14. OVER THE LIMIT, THROUGH THE PICKUP (the HB-0282 live report): limit 50, 122 daggers and gold held, a
+		// dagger on the ground is refused and stays where it lies.
+		constexpr int live_limit = 50;
+		constexpr int live_daggers = 122;
+		sim.m_ground.inventory_item_max = live_limit;
+		player.inventory.clear();
+		for (int held_dagger = 0; held_dagger < live_daggers; ++held_dagger)
+		{
+			hold(dagger, 1, location_inventory);
+		}
+		hold(gold, 1, location_inventory);
+		const std::size_t over_rows = player.inventory.size();
+		write_unit over_unit = atomic_unit(unit_drop);
+		const std::uint32_t over_ground = sim.spawn_ground_item(player.map_id, centre.x, centre.y, dagger, 1,
+		                                                        std::nullopt, std::nullopt, over_unit);
+		std::string over_detail;
+		const bool over_taken =
+			sim.take_top_ground_item(player, player.map_id, centre.x, centre.y, true, over_detail);
+		check(over_ground != 0 && !over_taken && player.inventory.size() == over_rows && on_ground(over_ground) == 1,
+		      "bag slots: 122 slots against a limit of 50 - a pickup is refused and the dagger stays on the ground");
+		player.inventory.clear();
+		sim.m_ground.inventory_item_max = limit_kept;
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_durability_update(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr int dagger_id = 2;
+		constexpr int field_half = 2;
+		constexpr std::uint32_t player_id = 43;
+		constexpr std::int64_t player_character = 83;
+		constexpr std::uint64_t first_guid = 7001;
+		constexpr std::uint64_t second_guid = 7002;
+		constexpr std::uint16_t start_durability = 100;
+		constexpr int wear_amount = 3;
+		constexpr std::size_t message_id_offset = 0;
+		constexpr std::size_t count_offset = net::message_id_size;
+
+		// 1. THE WIRE: 4-byte header, 10-byte entries, and a count past the bound refused, never clamped.
+		net::item_durability_update wire;
+		wire.items.push_back({.guid = 0x0102030405060708ULL, .current_durability = 0xBEEF});
+		wire.items.push_back({.guid = 2, .current_durability = 0});
+		const net::message wire_message = wire.serialize();
+		const std::optional<net::item_durability_update> wire_back = net::item_durability_update::deserialize(wire_message);
+		check(wire_message.payload.size() ==
+		              net::item_durability_update_header_size + 2 * net::item_durability_entry_wire_size &&
+		          wire_back.has_value() && wire_back->items.size() == 2 && wire_back->items[0].guid == 0x0102030405060708ULL &&
+		          wire_back->items[0].current_durability == 0xBEEF && wire_back->items[1].guid == 2 &&
+		          net::peek_message_id(wire_message) == net::message_id::item_durability_update,
+		      "durability wire: header 4 bytes, an entry 10, and the fields round-trip");
+		net::message over_bound = wire_message;
+		const std::uint16_t too_many = static_cast<std::uint16_t>(net::max_item_durability_entries + 1);
+		over_bound.payload[count_offset] = static_cast<std::uint8_t>(too_many & 0xFFu);
+		over_bound.payload[count_offset + 1] = static_cast<std::uint8_t>(too_many >> 8);
+		net::message short_body = wire_message;
+		short_body.payload.pop_back();
+		check(!net::item_durability_update::deserialize(over_bound).has_value() &&
+		          !net::item_durability_update::deserialize(short_body).has_value() &&
+		          message_id_offset == 0,
+		      "durability wire: a count past the bound and a short body are refused, never clamped");
+		net::item_durability_update at_bound;
+		at_bound.items.resize(net::max_item_durability_entries);
+		check(at_bound.fits() && net::item_durability_update::deserialize(at_bound.serialize()).has_value(),
+		      "durability wire: a message at the bound fits one frame and reads back");
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> found_field = self_test_clear_field(maps, field_half);
+		const item_definition* dagger_def = rig.loaded ? rig.items.definition_of(dagger_id) : nullptr;
+		check(rig.loaded && found_field.has_value() && dagger_def != nullptr,
+		      "durability update: the catalogs load and a map has clear ground to test on");
+		if (!rig.loaded || !found_field.has_value() || dagger_def == nullptr)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_clients.reserve(1);
+		client_session& player = sim.self_test_enter_player(player_id, player_character, found_field->identity,
+		                                                    found_field->centre.x, found_field->centre.y);
+		player.inventory.clear();
+		for (const std::uint64_t guid : {first_guid, second_guid})
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(dagger_def->id);
+			row.quantity = 1;
+			row.location = location_inventory;
+			row.max_durability = start_durability;
+			row.current_durability = start_durability;
+			player.inventory.push_back(row);
+		}
+		struct sent_since
+		{
+			std::vector<net::item_durability_update> updates;
+			int snapshots = 0;
+		};
+		const auto drain = [&player](std::size_t mark)
+		{
+			sent_since seen;
+			for (const net::message& sent : self_test_queued_messages(player, mark))
+			{
+				if (const std::optional<net::item_durability_update> update = net::item_durability_update::deserialize(sent))
+				{
+					seen.updates.push_back(*update);
+				}
+				seen.snapshots += net::peek_message_id(sent) == net::message_id::inventory_update ? 1 : 0;
+			}
+			return seen;
+		};
+
+		// 2. A QUIET TICK sends nothing.
+		std::size_t mark = player.conn.queued_bytes().size();
+		sim.flush_durability_sends();
+		const sent_since quiet = drain(mark);
+		check(quiet.updates.empty() && quiet.snapshots == 0, "durability update: a tick with no wear sends nothing");
+
+		// 3. COALESCING: two wears of one item and one of another in a tick give ONE message, last value per guid,
+		// and no full snapshot.
+		mark = player.conn.queued_bytes().size();
+		sim.wear_item(player, *sim.find_inventory_item(player, first_guid), wear_amount);
+		sim.wear_item(player, *sim.find_inventory_item(player, first_guid), wear_amount);
+		sim.wear_item(player, *sim.find_inventory_item(player, second_guid), wear_amount);
+		const sent_since before_flush = drain(mark);
+		sim.flush_durability_sends();
+		const sent_since worn = drain(mark);
+		std::uint16_t first_seen = 0;
+		std::uint16_t second_seen = 0;
+		if (worn.updates.size() == 1)
+		{
+			for (const net::item_durability_entry& entry : worn.updates[0].items)
+			{
+				(entry.guid == first_guid ? first_seen : second_seen) = entry.current_durability;
+			}
+		}
+		check(before_flush.updates.empty() && worn.updates.size() == 1 && worn.updates[0].items.size() == 2 &&
+		          worn.snapshots == 0 && first_seen == start_durability - 2 * wear_amount &&
+		          second_seen == start_durability - wear_amount,
+		      "durability update: wears in one tick give one message, last value per item, and no full snapshot");
+		mark = player.conn.queued_bytes().size();
+		sim.flush_durability_sends();
+		check(drain(mark).updates.empty(), "durability update: the flush clears its set, so the next tick is quiet");
+
+		// 4. A BREAK stays a full snapshot and leaves nothing pending for the update.
+		mark = player.conn.queued_bytes().size();
+		sim.wear_item(player, *sim.find_inventory_item(player, second_guid), start_durability);
+		sim.flush_durability_sends();
+		const sent_since broke = drain(mark);
+		check(broke.snapshots >= 1 && broke.updates.empty() &&
+		          sim.find_inventory_item(player, second_guid)->current_durability == 0,
+		      "durability update: an item worn to 0 sends a full snapshot and no durability update");
 		return check.ok();
 	}
 
@@ -13605,6 +14018,433 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_entry_recall(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr double now = 10.0;
+		constexpr std::size_t player_cap = 16;
+		constexpr std::int64_t off_map_tile = 100000;
+		constexpr std::int64_t first_character = 500;
+		constexpr std::int64_t first_account = 600;
+		constexpr std::int64_t aresden_value = static_cast<std::int64_t>(game::faction::aresden);
+		constexpr std::int64_t traveler_value = static_cast<std::int64_t>(game::faction::traveler);
+
+		self_test_rig rig(world, maps);
+		check(rig.loaded, "entry recall: the catalogs load");
+		const std::int64_t start_id = maps.id_of(game::starting_map_name).value_or(no_map_id);
+		const game::map_data* start_map = maps.map_of(start_id);
+		if (!rig.loaded || start_map == nullptr)
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		sim.m_max_players = player_cap;
+
+		// A town other than the start map, when one is loaded with a spawn point; else the start map is home.
+		std::int64_t town_id = start_id;
+		for (const map_identity& candidate : maps.loaded_maps())
+		{
+			if (candidate.id != start_id && !maps.spawn_points_of(candidate.id).empty())
+			{
+				town_id = candidate.id;
+				break;
+			}
+		}
+		sim.m_aresden_home_map_id = town_id;
+		const std::vector<spawn_point> town_points = maps.spawn_points_of(town_id);
+		const std::vector<spawn_point> start_points = maps.spawn_points_of(start_id);
+		check(!town_points.empty() && !start_points.empty(), "entry recall: the home and start maps have spawn points");
+		if (town_points.empty() || start_points.empty())
+		{
+			return check.ok();
+		}
+
+		int blocked_x = -1;
+		int blocked_y = -1;
+		for (int y = 0; y < start_map->height && blocked_x < 0; ++y)
+		{
+			for (int x = 0; x < start_map->width && blocked_x < 0; ++x)
+			{
+				if (start_map->is_blocked(x, y))
+				{
+					blocked_x = x;
+					blocked_y = y;
+				}
+			}
+		}
+		check(blocked_x >= 0, "entry recall: the start map has a blocked tile to test");
+
+		std::int64_t serial = 0;
+		struct outcome
+		{
+			net::preload_result result = net::preload_result::server_error;
+			std::optional<pending_entry> entry;
+		};
+		const auto enter = [&](std::int64_t faction, std::optional<stored_position> position) -> outcome
+		{
+			++serial;
+			net::preload_request request;
+			request.ticket = std::format("recall{:02}", serial);
+			request.account_id = static_cast<std::uint64_t>(first_account + serial);
+			request.character_id = static_cast<std::uint64_t>(first_character + serial);
+			request.character_name = std::format("recall{}", serial);
+			stored_character read;
+			read.status = stored_character_status::loaded;
+			read.row.faction = faction;
+			read.position = position;
+			outcome result;
+			result.result = sim.handle_preload(request, now, std::move(read)).result;
+			result.entry = sim.m_pending.claim(request.ticket);
+			return result;
+		};
+		const auto at = [](std::int64_t map_id, std::int64_t x, std::int64_t y)
+		{ return std::optional<stored_position>(stored_position{map_id, x, y, 0}); };
+		const auto went_to = [](const outcome& got, std::int64_t map_id, const spawn_point& point, bool recalled)
+		{
+			return got.result == net::preload_result::ok && got.entry.has_value() && got.entry->map_id == map_id &&
+			       got.entry->spawn.x == point.x && got.entry->spawn.y == point.y && got.entry->recalled == recalled;
+		};
+
+		const outcome blocked = enter(aresden_value, at(start_id, blocked_x, blocked_y));
+		check(went_to(blocked, town_id, town_points.front(), true),
+		      "entry recall: a citizen saved on a blocked tile is recalled to the home town's spawn point");
+		const outcome off_map = enter(aresden_value, at(start_id, off_map_tile, off_map_tile));
+		check(went_to(off_map, town_id, town_points.front(), true),
+		      "entry recall: an out-of-bounds position is recalled to the home town");
+		const outcome unknown_map = enter(aresden_value, at(no_map_id, 1, 1));
+		check(went_to(unknown_map, town_id, town_points.front(), true),
+		      "entry recall: an unknown map is recalled to the home town");
+		const outcome traveler = enter(traveler_value, at(start_id, blocked_x, blocked_y));
+		check(went_to(traveler, start_id, start_points.front(), true),
+		      "entry recall: a traveler goes to the beginner zone (the starting map's spawn point)");
+		const outcome fresh = enter(traveler_value, std::nullopt);
+		check(went_to(fresh, start_id, start_points.front(), false),
+		      "entry recall: a character with no saved position enters at the start without a recall");
+
+		const spawn_point& start_point = start_points.front();
+		const outcome valid = enter(aresden_value, at(start_id, start_point.x, start_point.y));
+		check(went_to(valid, start_id, start_point, false),
+		      "entry recall: a usable saved position is entered as stored, with no recall");
+
+		// Home differs from the start map: the citizen goes home, not to the beginner zone.
+		check(town_id != start_id, "entry recall: a loaded town other than the starting map exists to test");
+		if (town_id != start_id)
+		{
+			check(maps.self_test_set_active(start_id, false), "entry recall: the starting map can be taken out of service");
+			const outcome inactive = enter(aresden_value, at(start_id, start_point.x, start_point.y));
+			check(maps.self_test_set_active(start_id, true), "entry recall: the starting map is put back in service");
+			check(went_to(inactive, town_id, town_points.front(), true),
+			      "entry recall: a usable tile on an inactive map is recalled to the home town");
+		}
+
+		// Home equals the start map: the citizen's recall lands on the starting map's spawn point.
+		sim.m_aresden_home_map_id = start_id;
+		const outcome home_is_start = enter(aresden_value, at(start_id, blocked_x, blocked_y));
+		check(went_to(home_is_start, start_id, start_point, true),
+		      "entry recall: a citizen whose home is the starting map is recalled to its spawn point");
+		// A home town that is not loaded falls through to the starting map.
+		sim.m_aresden_home_map_id = no_map_id;
+		const outcome no_home = enter(aresden_value, at(start_id, blocked_x, blocked_y));
+		check(went_to(no_home, start_id, start_point, true),
+		      "entry recall: a citizen whose home town is not loaded is recalled to the starting map");
+		sim.m_aresden_home_map_id = town_id;
+
+		// The rig is this test's own; the two ids are put back all the same.
+		const std::int64_t kept_start_id = sim.m_starting_map_id;
+		sim.m_aresden_home_map_id = no_map_id;
+		sim.m_starting_map_id = no_map_id;
+		const outcome nowhere = enter(aresden_value, at(start_id, blocked_x, blocked_y));
+		check(nowhere.result == net::preload_result::position_invalid && !nowhere.entry.has_value(),
+		      "entry recall: when no home spawn resolves the login is refused explicitly, never left hanging");
+		sim.m_starting_map_id = kept_start_id;
+		sim.m_aresden_home_map_id = town_id;
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_entry_recall_round_trip(hb::shared::db::database& world, map_service& maps)
+	{
+		namespace db = hb::shared::db;
+		namespace game = hb::shared::game;
+		namespace net = hb::shared::net;
+		hb::shared::util::self_test_checks check;
+
+		constexpr double now = 10.0;
+		constexpr std::size_t player_cap = 16;
+		constexpr std::int64_t account_id = 700;
+		constexpr std::int64_t first_character = 710;
+		constexpr std::int64_t off_map_tile = 100000;
+		constexpr std::int64_t created_level = 1;
+		constexpr std::int64_t appearance_value = 1;
+		constexpr std::int64_t zero = 0;
+		constexpr std::int64_t stored_direction = 1;
+		constexpr std::chrono::seconds read_wait{5}; // a scripted read answers in milliseconds; this only bounds a hang
+		constexpr std::chrono::milliseconds pump_gap{1};
+		constexpr std::int64_t aresden_value = static_cast<std::int64_t>(game::faction::aresden);
+		constexpr std::int64_t traveler_value = static_cast<std::int64_t>(game::faction::traveler);
+
+		self_test_rig rig(world, maps);
+		const std::int64_t start_id = maps.id_of(game::starting_map_name).value_or(no_map_id);
+		const game::map_data* start_map = maps.map_of(start_id);
+		const std::vector<spawn_point> start_points = maps.spawn_points_of(start_id);
+		check(rig.loaded && start_map != nullptr && !start_points.empty(),
+		      "recall round trip: the catalogs load and the starting map has a spawn point");
+		if (!rig.loaded || start_map == nullptr || start_points.empty())
+		{
+			return check.ok();
+		}
+		std::int64_t town_id = no_map_id;
+		for (const map_identity& candidate : maps.loaded_maps())
+		{
+			if (candidate.id != start_id && !maps.spawn_points_of(candidate.id).empty())
+			{
+				town_id = candidate.id;
+				break;
+			}
+		}
+		check(town_id != no_map_id, "recall round trip: a loaded town other than the starting map exists");
+		if (town_id == no_map_id)
+		{
+			return check.ok();
+		}
+		const spawn_point town_point = maps.spawn_points_of(town_id).front();
+		const spawn_point start_point = start_points.front();
+		int blocked_x = -1;
+		int blocked_y = -1;
+		for (int y = 0; y < start_map->height && blocked_x < 0; ++y)
+		{
+			for (int x = 0; x < start_map->width && blocked_x < 0; ++x)
+			{
+				if (start_map->is_blocked(x, y))
+				{
+					blocked_x = x;
+					blocked_y = y;
+				}
+			}
+		}
+		check(blocked_x >= 0, "recall round trip: the starting map has a blocked tile to test");
+
+		// A world of its own, writing through a scripted backend whose store the next login reads back.
+		persistence_settings fast;
+		fast.flush_linger = std::chrono::milliseconds{1};
+		auto backend = std::make_unique<scripted_persistence_backend>(
+			std::vector<scripted_persistence_backend::scripted_failure>{});
+		scripted_persistence_backend& fake = *backend;
+		persistence_worker writer(std::move(backend), fast);
+		check(writer.start(), "recall round trip: the scripted writer starts");
+		world_config config = build_world_config(nlohmann::json::object());
+		config.max_players = player_cap;
+		// Declared after the writer, so it drains the writer before the writer is gone.
+		world_runtime sim(world, maps, rig.creatures, rig.items, rig.dialogue, rig.shops, rig.spells, rig.spell_shops,
+		                  rig.sky, rig.chat, writer, rig.reader, config, std::uint16_t{0}, std::uint16_t{0},
+		                  std::string{});
+		sim.m_aresden_home_map_id = town_id;
+
+		// The character as the store holds it, and how many position rows have landed for it - read on the worker
+		// thread behind everything queued before, as the real preload reads.
+		struct read_back
+		{
+			std::optional<stored_character> character;
+			std::size_t position_writes = 0;
+		};
+		const auto read_store = [&](std::int64_t character_id)
+		{
+			read_back result;
+			bool answered = false;
+			const std::string position_key = std::format("{}:{}", character_position_table, character_id);
+			writer.enqueue(read_job{"recall round trip read",
+			                        [&fake, &result, &answered, character_id, account_id, position_key](db::connection&)
+			                        {
+				                        stored_character loaded = load_stored_character(fake.store(), character_id,
+				                                                                        account_id);
+				                        const auto writes = static_cast<std::size_t>(
+					                        std::ranges::count(fake.landed(), position_key));
+				                        return persistence_completion(
+					                        [&result, &answered, loaded, writes]
+					                        {
+						                        result.character = loaded;
+						                        result.position_writes = writes;
+						                        answered = true;
+					                        });
+			                        }});
+			const auto deadline = std::chrono::steady_clock::now() + read_wait;
+			while (!answered && std::chrono::steady_clock::now() < deadline)
+			{
+				writer.pump();
+				std::this_thread::sleep_for(pump_gap);
+			}
+			return result;
+		};
+
+		std::int64_t serial = 0;
+		struct character_seed
+		{
+			std::int64_t id = 0;
+			std::string name;
+		};
+		// The login server's create: the row, and a position row unless the case has none.
+		const auto create = [&](std::int64_t faction, std::optional<stored_position> position)
+		{
+			++serial;
+			character_seed seed{first_character + serial, std::format("recalltrip{}", serial)};
+			db::fields values{{"id", seed.id},          {"account_id", account_id}, {"name", seed.name},
+			                  {"level", created_level}, {"cur_hp", nullptr},        {"cur_mp", nullptr},
+			                  {"cur_sp", nullptr},      {"faction", faction}};
+			for (const std::string_view column : std::initializer_list<std::string_view>{
+			         "sex", "skin", "hair_style", "hair_color", "underwear_color", "hunger"})
+			{
+				values.emplace(std::string(column), appearance_value);
+			}
+			for (const std::string_view column : std::initializer_list<std::string_view>{
+			         "strength", "vitality", "dexterity", "intelligence", "magic", "spirit", "agility"})
+			{
+				values.emplace(std::string(column), static_cast<std::int64_t>(net::character_stat_base));
+			}
+			for (const std::string_view column : std::initializer_list<std::string_view>{
+			         "unspent_stat_points", "engagement", "criminal_count", "critical_strikes", "experience"})
+			{
+				values.emplace(std::string(column), zero);
+			}
+			write_unit created = atomic_unit("recall round trip create");
+			created.ops.push_back(write_op{write_kind::insert, db::schema_kind::player, std::string(characters_table),
+			                               values, {{"id", seed.id}}});
+			if (position.has_value())
+			{
+				created.ops.push_back(write_op{write_kind::insert,
+				                               db::schema_kind::player,
+				                               std::string(character_position_table),
+				                               {{"character_id", seed.id},
+				                                {"map_id", position->map_id},
+				                                {"x", position->x},
+				                                {"y", position->y},
+				                                {"direction", position->direction}},
+				                               {{"character_id", seed.id}}});
+			}
+			writer.enqueue(std::move(created));
+			return seed;
+		};
+
+		// One login, preload through world entry, then the store as the next login would read it.
+		struct login
+		{
+			bool reserved = false;
+			bool entered = false;
+			std::int64_t map_id = no_map_id;
+			spawn_point spawn;
+			bool recalled = false;
+			std::size_t writes_before = 0; // position rows landed before this login: the create's own counts
+			read_back after;
+		};
+		std::int64_t ticket_serial = 0;
+		const auto log_in = [&](const character_seed& seed)
+		{
+			login result;
+			read_back before = read_store(seed.id);
+			if (!before.character.has_value() || before.character->status != stored_character_status::loaded)
+			{
+				return result;
+			}
+			result.writes_before = before.position_writes;
+			++ticket_serial;
+			net::preload_request request;
+			request.ticket = std::format("trip{:02}", ticket_serial);
+			request.account_id = static_cast<std::uint64_t>(account_id);
+			request.character_id = static_cast<std::uint64_t>(seed.id);
+			request.character_name = seed.name;
+			const bool ok = sim.handle_preload(request, now, std::move(*before.character)).result ==
+			                net::preload_result::ok;
+			const pending_entry* pending = sim.m_pending.find(request.ticket);
+			result.reserved = ok && pending != nullptr;
+			if (!result.reserved)
+			{
+				return result;
+			}
+			result.map_id = pending->map_id;
+			result.spawn = pending->spawn;
+			result.recalled = pending->recalled;
+			sim.m_clients.push_back(client_session{net::connection(net::tcp_socket{}), false, 0, 0, std::string{},
+			                                       game::player{}, 0.0});
+			net::world_enter_request enter;
+			enter.character = seed.name;
+			enter.ticket = request.ticket;
+			result.entered = sim.handle_world_enter(sim.m_clients.back(), enter).result == net::world_enter_result::ok;
+			result.after = read_store(seed.id);
+			// Off the tile and out of the world with no logout save, so only the entry's own write is measured.
+			sim.m_clients.back().entered = false;
+			sim.sync_tile(sim.m_clients.back());
+			sim.m_clients.pop_back();
+			return result;
+		};
+		const auto rewrote = [](const login& got) { return got.after.position_writes == got.writes_before + 1; };
+		const auto untouched = [](const login& got) { return got.after.position_writes == got.writes_before; };
+		const auto stored_at = [](const login& got, std::int64_t map_id, const spawn_point& point)
+		{
+			return got.after.character.has_value() && got.after.character->position.has_value() &&
+			       got.after.character->position->map_id == map_id && got.after.character->position->x == point.x &&
+			       got.after.character->position->y == point.y;
+		};
+		const auto at = [](std::int64_t map_id, std::int64_t x, std::int64_t y)
+		{ return std::optional<stored_position>(stored_position{map_id, x, y, stored_direction}); };
+
+		// Every unusable position: recalled home, entered there, and the row rewritten to the landing tile at once.
+		const auto recalled_and_saved = [&](std::int64_t faction, std::optional<stored_position> position,
+		                                    std::int64_t home_id, const spawn_point& home_point, std::string_view what)
+		{
+			const character_seed seed = create(faction, position);
+			const login first = log_in(seed);
+			check(first.reserved && first.entered && first.recalled && first.map_id == home_id &&
+			          first.spawn.x == home_point.x && first.spawn.y == home_point.y,
+			      std::format("recall round trip: {} enters recalled at the home spawn", what));
+			check(stored_at(first, home_id, home_point) && rewrote(first),
+			      std::format("recall round trip: {} has its position row rewritten to the landing tile", what));
+			const login second = log_in(seed);
+			check(second.reserved && second.entered && !second.recalled && second.map_id == home_id &&
+			          second.spawn.x == home_point.x && second.spawn.y == home_point.y && untouched(second),
+			      std::format("recall round trip: {} logs in again where it was recalled, not recalled again", what));
+		};
+		recalled_and_saved(aresden_value, at(start_id, blocked_x, blocked_y), town_id, town_point,
+		                   "a citizen on a blocked tile (home differs from the start)");
+		recalled_and_saved(aresden_value, at(start_id, off_map_tile, off_map_tile), town_id, town_point,
+		                   "a citizen out of bounds");
+		recalled_and_saved(aresden_value, at(no_map_id, start_point.x, start_point.y), town_id, town_point,
+		                   "a citizen on an unknown map");
+		recalled_and_saved(traveler_value, at(start_id, blocked_x, blocked_y), start_id, start_point,
+		                   "a traveler on a blocked tile (home is the start map)");
+		{
+			// The map is back in service before the second login, which must find the row already home.
+			const character_seed seed = create(aresden_value, at(start_id, start_point.x, start_point.y));
+			check(maps.self_test_set_active(start_id, false), "recall round trip: the starting map leaves service");
+			const login first = log_in(seed);
+			check(maps.self_test_set_active(start_id, true), "recall round trip: the starting map returns to service");
+			check(first.entered && first.recalled && first.map_id == town_id && stored_at(first, town_id, town_point) &&
+			          rewrote(first),
+			      "recall round trip: a character on an inactive map is recalled home and its row rewritten");
+			const login second = log_in(seed);
+			check(second.entered && !second.recalled && second.map_id == town_id && untouched(second),
+			      "recall round trip: the next login enters at home without a recall");
+		}
+		{
+			// No position row: the starting map's spawn, no recall, and no row written by the entry.
+			const character_seed seed = create(traveler_value, std::nullopt);
+			const login first = log_in(seed);
+			check(first.entered && !first.recalled && first.map_id == start_id && first.spawn.x == start_point.x &&
+			          first.spawn.y == start_point.y && untouched(first),
+			      "recall round trip: a character with no position row enters at the start spawn, nothing written");
+		}
+		{
+			// A usable position is entered as stored and its row is never touched.
+			const character_seed seed = create(aresden_value, at(start_id, start_point.x, start_point.y));
+			const login first = log_in(seed);
+			check(first.entered && !first.recalled && first.map_id == start_id && first.spawn.x == start_point.x &&
+			          first.spawn.y == start_point.y && stored_at(first, start_id, start_point) &&
+			          untouched(first),
+			      "recall round trip: a usable position enters as stored and its row is left untouched");
+		}
+		return check.ok();
+	}
+
 	bool world_runtime::self_test_post_action_move_hold(hb::shared::db::database& world, map_service& maps)
 	{
 		namespace game = hb::shared::game;
@@ -14019,7 +14859,7 @@ namespace hb::server
 		teleport.target_kind = static_cast<int>(game::spell_target::destination);
 		teleport.category = static_cast<int>(game::spell_category::support);
 		teleport.mana_cost = teleport_mana;
-		teleport.cast_range_tiles = game::spell_view_range_tiles;
+		teleport.cast_range_tiles = game::attack_reach_tiles;
 		teleport.retarget_each_tick = false;
 		spell_outcome_def hop;
 		hop.id = synthetic_spell_id;

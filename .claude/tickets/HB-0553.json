@@ -1,0 +1,20 @@
+{
+  "id": "HB-0553",
+  "summary": "db_migrate_verify skips the world content hash header check",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:57:31Z",
+  "updated": "2026-10-14T15:57:31Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0468"
+    ]
+  },
+  "body": "db_migrate_verify.ps1 never compares world content to the newest data migration's '-- content sha256:' header; only world_boot_verify step 5 does (verify_servers.ps1 ~413). A migration with no hash header passed db_migrate_verify and failed world_boot_verify (0077, HB-0468). Add the hash check to db_migrate_verify step 1 (presence) or 3 (value).\n"
+}

@@ -4,6 +4,7 @@
 #include "inventory_panel.h" // panel_item (the shared item-surface unit) + render_item_tooltip
 #include "item_drop_target.h" // the bag opts INTO receiving drops (an unequipped worn item lands here)
 #include "item_hitmask.h"
+#include "shared/net/protocol.h" // net::inventory_pos_z_max
 
 #include <cstdint>
 #include <functional>
@@ -88,8 +89,8 @@ namespace hb::client
 		// hover/grab reach this many px (Chebyshev) past the icon's silhouette, so small items are easier to grab
 		static constexpr int item_hit_margin = 4;
 
-		// the raise-to-front ceiling: pos_z rides the wire as a u8, so a grab's bump caps here.
-		static constexpr int item_pos_z_max = 255;
+		// the raise-to-front ceiling: pos_z rides the wire as a u16, so a grab's bump caps here.
+		static constexpr int item_pos_z_max = hb::shared::net::inventory_pos_z_max;
 
 		// an item's art stays this fraction of the panel's width/height inside each edge (HB-0473)
 		static constexpr float item_margin_fraction = 0.03f;

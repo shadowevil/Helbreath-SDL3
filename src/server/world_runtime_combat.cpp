@@ -645,7 +645,7 @@ namespace hb::server
 		                                     target_entity.tile_x(), target_entity.tile_y());
 		if (bow != nullptr)
 		{
-			// A shot reaches in a straight line inside the 12x9 view box; no wall or line-of-sight test (user ruling).
+			// A shot reaches in a straight line inside the shared attack circle; no wall or line-of-sight test (user ruling).
 			if (!game::in_ranged_reach(shot_dx, shot_dy, m_combat.ranged.max_range_tiles))
 			{
 				log::debug("shot dropped: player {} target {} is {},{} tiles away, past the {}-tile reach",

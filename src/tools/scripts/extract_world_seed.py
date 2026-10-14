@@ -74,6 +74,8 @@ adapter below that maps an old-shape row into the new shape and passes a new-sha
   * items          (HB-0521) sell_price -> value, the same values under the renamed column; (HB-0526) buy_price
                    dropped (its price is the listings' shop_item_costs gold rows).
   * shop_items     (HB-0526) gold_price dropped, for the same reason.
+  * creatures      (HB-0383) base_crit_chance and base_crit_damage dropped (no reader).
+  * spells         (HB-0548) cast_range_tiles -> area_radius_tiles, the same values under the renamed column.
   * gameobjects    (HB-0321) the old placements table (id, object_id, map_id, x_pos, y_pos) is SPLIT into
                    the catalog gameobjects (id, display_id, category), gameobject_spawns
                    (object_id -> gameobject_id) and an empty gameobject_footprints. One catalog row per
@@ -479,6 +481,16 @@ def adapt_items(source, table, columns, rows):
     return drop_columns(columns, rows, {"buy_price"})
 
 
+def adapt_creatures(source, table, columns, rows):
+    """HB-0383: creatures.base_crit_chance and base_crit_damage were dropped; no reader was left."""
+    return drop_columns(columns, rows, {"base_crit_chance", "base_crit_damage"})
+
+
+def adapt_spells(source, table, columns, rows):
+    """HB-0548: spells.cast_range_tiles was renamed area_radius_tiles in place (Schemata renamed_from)."""
+    return [("area_radius_tiles" if name == "cast_range_tiles" else name) for name in columns], rows
+
+
 def adapt_shop_items(source, table, columns, rows):
     """HB-0526: shop_items.gold_price was dropped; the listing's gold is its shop_item_costs currency 1 row."""
     return drop_columns(columns, rows, {"gold_price"})
@@ -595,6 +607,8 @@ ADAPTERS = {
     "status_effects": adapt_status_effects,
     "items": adapt_items,
     "shop_items": adapt_shop_items,
+    "creatures": adapt_creatures,
+    "spells": adapt_spells,
     "gameobject_spawns": adapt_map_references,
     "map_teleports": adapt_map_references,
 }

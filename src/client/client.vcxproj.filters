@@ -267,6 +267,9 @@
     <ClCompile Include="tint_recolor.cpp">
       <Filter>engine\sprites</Filter>
     </ClCompile>
+    <ClCompile Include="doll_layout.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
     <ClCompile Include="item_catalog.cpp">
       <Filter>helbreath\content\items</Filter>
     </ClCompile>
@@ -702,6 +705,9 @@
     </ClInclude>
     <ClInclude Include="tint_recolor.h">
       <Filter>engine\sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="doll_layout.h">
+      <Filter>helbreath\content\items</Filter>
     </ClInclude>
     <ClInclude Include="item_catalog.h">
       <Filter>helbreath\content\items</Filter>

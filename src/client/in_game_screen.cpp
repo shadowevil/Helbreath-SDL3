@@ -378,7 +378,7 @@ namespace hb::client
 		}
 		// mirror the server's critical reach (basic hand reach + dash distance are fixed constants)
 		m_crit_attack_range = static_cast<int>(rules.crit_attack_range);
-		// ...and the bow's straight-line reach; the 12x9 view box is the shared rule's own (ranged_attack.h)
+		// ...and the bow's straight-line reach; the shared attack circle caps it (attack_reach.h)
 		m_ranged_max_range_tiles = static_cast<int>(rules.ranged_max_range_tiles);
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
 		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
@@ -1225,6 +1225,15 @@ namespace hb::client
 		m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 		// The status row's hover dwell and countdowns, aged here every frame rather than in the draw.
 		m_status_icons.update(step_seconds, m_status_icon_hover);
+		// HB-0423: the hovered action-bar cell's hint, shown once the cursor has rested on it
+		// none under a modal, a window or item drag, or a held cell press: the empty candidate restarts the dwell, so
+		// a window opened by the press never inherits a timed-out hint
+		const bool hint_blocked = m_dialogs.has_modal() || m_dialogs.any_capturing() ||
+		                          m_dialogs.broker().active() || m_hud_pressed_action >= 0;
+		m_hud_action_hint.set_candidate(m_hud_action_hover >= 0 && !hint_blocked
+		                                    ? hud_action_hint_ids[static_cast<std::size_t>(m_hud_action_hover)]
+		                                    : std::string_view{});
+		m_hud_action_hint.update(step_seconds);
 		m_chat.set_casting(is_charging_spell()); // HB-0494: the scrim stands down during a wind-up
 		m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
 		m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
@@ -2733,6 +2742,7 @@ namespace hb::client
 			// The HUD bar: background, portrait, eased vital fills, stance toggle, action grid and exp bar.
 			// The status hover is cleared before the bar's guard, so a frame without a bar has none.
 			m_status_icon_hover = -1;
+			m_hud_action_hover = -1; // the action-bar hint's cell likewise (HB-0423)
 			if (m_vitals.max_hp > 0)
 			{
 				sprite& hud = m_context.ui_widgets[ui_widgets::hud];
@@ -2868,6 +2878,7 @@ namespace hb::client
 				// action-button grid: each cell drawn from its own sliced frame; the hovered or pressed cell
 				// swaps in its lit frame.
 				const int hover_cell = hud_action_cell_at(hover_x, hover_y);
+				m_hud_action_hover = hover_cell; // read by update for the cell's hint dwell (HB-0423)
 				const int lit_cell = m_hud_pressed_action >= 0 ? m_hud_pressed_action : hover_cell;
 				for (int i = 0; i < hud_grid_cols * hud_grid_rows; ++i)
 				{
@@ -3039,6 +3050,12 @@ namespace hb::client
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
+			// the action-bar cell's name (HB-0423), last for the same reason
+			if (m_hud_action_hint.ready())
+			{
+				draw_hint_tooltip(target, m_context.font_general, lang::get(m_hud_action_hint.candidate()),
+				                  m_context.mouse_x, m_context.mouse_y, m_context.target.ui_width(), native_height);
+			}
 
 			// teleport fade: a black overlay over EVERYTHING (world, UI, minimap), drawn last. Alpha ramps
 			// 0->1 fading out and 1->0 fading in, so the map switch at full black is hidden.

@@ -10,14 +10,6 @@ namespace hb::shared::game
 	// Shop economy rules (.claude/design/plans/completed/shop-dialog.md), shared so the price the player sees is the
 	// price the server debits.
 
-	// the Gold currency item's hb_world items(id): the wallet every shop transaction debits/credits. The
-	// client also resolves the coin icon for price readouts from this id through the items cache.
-	inline constexpr int gold_item_id = 1;
-
-	// the buy-back pool holds at most this many previously-sold items per character; a sale past the cap
-	// still goes through but is NOT tracked for buy-back.
-	inline constexpr int shop_buyback_pool_max = 12;
-
 	// A rate in thousandths: 1000 is 1.0.
 	inline constexpr std::int64_t shop_per_mille_unit = 1000;
 

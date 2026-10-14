@@ -45,7 +45,8 @@ damage, plus an index of what to read and when. Everything else lives one pointe
   set via `src/tools/scripts/backup.ps1 save -Label <task> -Files <paths...>` (track created files
   with `-NewFiles`). Sets live in `.claude/.backups/` (gitignored). Keep the set until the change builds and
   the user confirms it works, then `purge -Set <name|all>` (bare `purge` throws; `list` shows the set
-  names). `restore -Set <name>` rolls back. **Sets older than 48 hours are purged without asking** (user
+  names). `restore -Set <name>` rolls back and stamps restored files with the current time; a restore that touches
+  a header still needs a full rebuild of its consumers (HB-0232). **Sets older than 48 hours are purged without asking** (user
   rule, confirmed 2026-09-29: "48 hours") - at checkpoints, `list` and purge each one by name.
   **Leftover databases are dropped when found** (user rule, 2026-10-07: "Make sure we drop what is not needed
   when we detect that they are there"): a destructive boot's `hb_*__pd_<stamp>z` copy is kept only until its
@@ -98,6 +99,13 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   reports** (user rule, 2026-09-10) - including the working directory of anything it launches, since a
   server or runner started from the repo root can leave `data/*.db` there. Check `git status --short`
   for strays after every wave.
+- **Every code or SQL change is reviewed** (user rule, 2026-10-14: "a required review after any change to any
+  code or SQL. Even if it's a simple sonnet review check"), narrowed 2026-10-14: "Simple fixes do not need a
+  review" (a few lines, one place, obvious intent; anything touching protocol, economy, permissions, persistence or
+  a migration is never "simple"). A separate read-only `review` agent
+  (`.claude/agents/review.md`) reads the change before it is deployed, booted or committed; it is never the
+  author, and the PM records its verdict on the ticket. Sonnet by default, Opus for protocol, economy,
+  permissions, concurrency and destructive migrations. Detail: `team_workflow.md`, lifecycle step 4a.
 - **`test` never fixes what it finds** (a tester that edits code becomes the author of what it is
   testing). Dispatch it AFTER the change is built and deployed, never alongside the agent writing it.
   It reports `verified` / `failed` / `unverified (and why)`, and an `unverified` is never rounded up

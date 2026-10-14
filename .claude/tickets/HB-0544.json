@@ -1,0 +1,20 @@
+{
+  "id": "HB-0544",
+  "summary": "Sheet and animation metadata (timings, frame counts, hair count, equip layer depth) move to sheet data",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:41Z",
+  "updated": "2026-10-14T15:23:41Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group G (findings 10, 12, 13, 21): shared/game/appearance.h:33 hair style count 8; shared/game/creature.h:30-36 default creature timings (fallback); shared/game/entity_action.h:35-48 player action timings; client/player_renderer.h:96-104 cape/weapon/bow depth by facing. Data home: player/creature sheet JSON in the baked asset, or an equip position layer_order table.\n"
+}

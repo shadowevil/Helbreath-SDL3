@@ -1,14 +1,14 @@
 {
   "id": "HB-0415",
   "summary": "All attacks reach a shared 15-tile circle (players and creatures)",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-08T16:42:33Z",
-  "updated": "2026-10-08T16:48:27Z",
+  "updated": "2026-10-14T16:38:46Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0413"
     ]
   },
-  "body": "User ruling 2026-10-08: every attack (spell casts, bow shots, creature spells and ranged) reaches within one shared CIRCLE of radius 15 tiles (Euclidean, compared squared), for players and creatures alike. Replaces the spell rule (13-tile Chebyshev square floor, spell_view_range_tiles) and the bow's 12x9 box. 15 = the default-zoom (800x600, 25x19 tiles) screen corner, sqrt(12^2+9^2).\nConversation: \"13 tiles in every direction is fine. However I would say put a radius on that if it wouldn't destroy the corners, so the range is a circle not a square\" -> \"Then lets do 15 tile circle, for all attacks.\"\nOne shared function in src/shared/game used by the server gates, the cache row and every client aim check (spell targeting, Teleport mist, bow).\n"
+  "body": "User ruling 2026-10-08: every attack (spell casts, bow shots, creature spells and ranged) reaches within one shared CIRCLE of radius 15 tiles (Euclidean, compared squared), for players and creatures alike. Replaces the spell rule (13-tile Chebyshev square floor, spell_view_range_tiles) and the bow's 12x9 box. 15 = the default-zoom (800x600, 25x19 tiles) screen corner, sqrt(12^2+9^2).\nConversation: \"13 tiles in every direction is fine. However I would say put a radius on that if it wouldn't destroy the corners, so the range is a circle not a square\" -> \"Then lets do 15 tile circle, for all attacks.\"\nOne shared function in src/shared/game used by the server gates, the cache row and every client aim check (spell targeting, Teleport mist, bow).\n\n2026-10-14, user: keep spells.cast_range_tiles for now; it may be reused for AoE spells. Do not retire it.\n"
 }

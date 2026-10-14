@@ -1,0 +1,20 @@
+{
+  "id": "HB-0547",
+  "summary": "Hardcoded-content minor items (cache fixture item 30, role levels, placeholder skills)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:42Z",
+  "updated": "2026-10-14T15:23:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group J: N4 shared/net/cache_service.cpp:1734 gating_item_id = 30, a fixture in the cache service (verify it is test-only or move it into DEF_CLAUDE_TESTING); N5 shared/game/chat_command_parse.h:59,61 role levels 0/50 (probably engine policy, confirm); N3 client/skills_placeholder.h:18 placeholder rows (drop when skills land).\n"
+}

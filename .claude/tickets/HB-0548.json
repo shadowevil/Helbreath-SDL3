@@ -1,0 +1,20 @@
+{
+  "id": "HB-0548",
+  "summary": "Rename spells.cast_range_tiles to area_radius_tiles",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:58Z",
+  "updated": "2026-10-14T16:38:46Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0415"
+    ]
+  },
+  "body": "User 2026-10-14: rename the column now, since it may hold the AoE size later ('Go ahead and have it renamed'). spells.cast_range_tiles -> area_radius_tiles; no reader today (HB-0415).\n"
+}

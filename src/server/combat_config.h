@@ -116,7 +116,7 @@ namespace hb::server
 	struct ranged_config
 	{
 		int min_damage_pct = 50;       // % of the bow's roll kept at max_range_tiles; the arrow's roll never falls
-		int max_range_tiles = 15;      // tiles (Euclidean) a shot reaches, inside the fixed 12x9 view box
+		int max_range_tiles = 15;      // tiles (Euclidean) a shot reaches, inside the shared attack circle
 		double falloff_exponent = 1.5; // the curve's strength: 1 = a straight line, higher = holds, then drops
 
 		[[nodiscard]] bool operator==(const ranged_config&) const = default;

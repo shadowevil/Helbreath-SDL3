@@ -310,7 +310,7 @@ namespace hb::shared::net
 		static constexpr auto names = std::to_array<std::string_view>(
 			{"id", "spell_name", "display_id", "behaviour", "target_kind", "area_shape", "element", "category",
 			 "required_int", "required_level", "required_spirit", "mana_cost", "learn_cost", "circle", "cast_ms",
-			 "cooldown_ms", "cast_range_tiles", "area_x_tiles", "area_y_tiles", "line_start_tiles",
+			 "cooldown_ms", "area_x_tiles", "area_y_tiles", "line_start_tiles",
 			 "line_length_tiles", "line_width_tiles", "tick_count", "tick_interval_ms", "outcome_set_id",
 			 "required_item_id", "requires_wand"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
@@ -329,7 +329,6 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index circle = position_of(names, "circle");
 		static constexpr hb::shared::db::column_index cast_ms = position_of(names, "cast_ms");
 		static constexpr hb::shared::db::column_index cooldown_ms = position_of(names, "cooldown_ms");
-		static constexpr hb::shared::db::column_index cast_range_tiles = position_of(names, "cast_range_tiles");
 		static constexpr hb::shared::db::column_index area_x_tiles = position_of(names, "area_x_tiles");
 		static constexpr hb::shared::db::column_index area_y_tiles = position_of(names, "area_y_tiles");
 		static constexpr hb::shared::db::column_index line_start_tiles = position_of(names, "line_start_tiles");

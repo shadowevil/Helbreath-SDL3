@@ -11,7 +11,7 @@ Verified by scanning the archives:
 | Archive | Data entries |
 |---|---|
 | `general.hba` | `data/lang.json` - all client UI strings; `data/emoji.json` - the shipped emoji set (§5); `data/critical_static.json` and `data/teleport_smoke.json` - effect tuning; `data/ui_frame_sizes.json` - per-sheet frame sizes for mixed-density UI art |
-| `items.hba` | `data/items.json` |
+| `items.hba` | `data/items.json`; `data/doll_layout.json` - the paper-doll overlay anchors per sex and equip slot |
 | `entities.hba` | `data/entity_registry.json` |
 | `effects.hba` | `data/effects.json`, `data/spells.json`, `data/statuses.json` |
 | `sounds.hba` | `data/sounds.json`, `data/music.json`, and the binding tables `data/character_sounds.json`, `data/event_sounds.json`, `data/monster_sounds.json`, `data/spell_sounds.json` |

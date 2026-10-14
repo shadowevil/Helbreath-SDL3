@@ -1,7 +1,7 @@
 {
   "id": "HB-0264",
   "summary": "Creature AI evaluation: what it does today and the gaps",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-01T15:26:50Z",
-  "updated": "2026-10-05T00:14:31Z",
+  "updated": "2026-10-14T13:49:09Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "Evaluation requested by the user 2026-10-01. Read of decide_npc / tick_npcs / plan_wander_path / apply_health_delta(npc) in src/server/world_runtime.cpp and npc.h. Not a defect list; the gaps are design choices awaiting the user.\n\nGaps found:\n1. base_crit_chance, base_crit_damage, regen_time, regen_percent, regen_tick are loaded from hb_world.creatures (creature_service.cpp:37-55) and read by nothing: creatures never crit and never regenerate HP or MP.\n2. Creature mp is rolled and persisted but nothing spends it: no creature casts.\n3. Every creature strike lands (attack_event.hit = 1): no miss or dodge roll.\n4. Target choice is nearest-only at acquisition and never changes while chasing: retaliation applies only to an untargeted creature (apply_health_delta, victim.target_id == 0 && state != chase). No threat, no switch to a second attacker or a healer.\n5. No line-of-sight test in nearest_player / nearest_hostile_npc: aggro is a Chebyshev radius through walls.\n6. A* sees the static map only (map_passability); other creatures and players are not obstacles in the plan. A blocked step clears the path, rests one beat and re-plans the same route, so packs queue in a line instead of surrounding.\n7. A chasing creature runs a full A* every 0.5 s (cap 20000 expanded nodes) even when the target has not moved.\n8. No flee, no call for help, no pack/group behaviour, no ranged kiting (attack_range > 1 just stops the chase earlier).\n9. Returning creatures do not re-acquire (acquisition runs only in wander/follow) but do retaliate; they keep their damage (no reset or heal on leash).\n10. All behaviour is one code path; the template has no behaviour-type column, so a guard, a rabbit and a boss differ only by numbers and the is_aggressive flag.\n\nUser 2026-10-04: \"any tickets not being actively worked on should be set back to TODO\". Not in active work, so set to TODO (open).\n"
+  "body": "Evaluation requested by the user 2026-10-01. Read of decide_npc / tick_npcs / plan_wander_path / apply_health_delta(npc) in src/server/world_runtime.cpp and npc.h. Not a defect list; the gaps are design choices awaiting the user.\n\nGaps found:\n1. base_crit_chance, base_crit_damage, regen_time, regen_percent, regen_tick are loaded from hb_world.creatures (creature_service.cpp:37-55) and read by nothing: creatures never crit and never regenerate HP or MP.\n2. Creature mp is rolled and persisted but nothing spends it: no creature casts.\n3. Every creature strike lands (attack_event.hit = 1): no miss or dodge roll.\n4. Target choice is nearest-only at acquisition and never changes while chasing: retaliation applies only to an untargeted creature (apply_health_delta, victim.target_id == 0 && state != chase). No threat, no switch to a second attacker or a healer.\n5. No line-of-sight test in nearest_player / nearest_hostile_npc: aggro is a Chebyshev radius through walls.\n6. A* sees the static map only (map_passability); other creatures and players are not obstacles in the plan. A blocked step clears the path, rests one beat and re-plans the same route, so packs queue in a line instead of surrounding.\n7. A chasing creature runs a full A* every 0.5 s (cap 20000 expanded nodes) even when the target has not moved.\n8. No flee, no call for help, no pack/group behaviour, no ranged kiting (attack_range > 1 just stops the chase earlier).\n9. Returning creatures do not re-acquire (acquisition runs only in wander/follow) but do retaliate; they keep their damage (no reset or heal on leash).\n10. All behaviour is one code path; the template has no behaviour-type column, so a guard, a rabbit and a boss differ only by numbers and the is_aggressive flag.\n\nUser 2026-10-04: \"any tickets not being actively worked on should be set back to TODO\". Not in active work, so set to TODO (open).\n\nUser 2026-10-14: done, the AI seems intelligent now; reopen if a problem appears.\n"
 }

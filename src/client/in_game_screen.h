@@ -28,6 +28,7 @@
 #include "puff_trail.h" // the staggered fading puffs a status display leaves behind (HB-0409)
 #include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
 #include "screen.h"
+#include "settings_controls.h" // hover_dwell - the shared hint dwell the action-bar tooltips rest on
 #include "shadow.h"
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
@@ -52,7 +53,7 @@
 #include "shared/game/path_planner.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
-#include "shared/game/ranged_attack.h" // ranged_view_corner_tiles - the shot reach before world_rules arrives
+#include "shared/game/ranged_attack.h" // attack_reach_tiles - the shot reach before world_rules arrives
 #include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/game/shop.h"         // shop_rates - the pushed prices the shop window and buy clamp use
 #include "shared/util/claude_testing.h"
@@ -2891,7 +2892,7 @@ namespace hb::client
 		// first push, which leaves the default animation timing in place.
 		double m_attack_swing_seconds = 0.0;
 		// A bow shot's farthest straight-line reach in tiles, from world_rules; the 12x9 view box bounds it anyway.
-		int m_ranged_max_range_tiles = hb::shared::game::ranged_view_corner_tiles;
+		int m_ranged_max_range_tiles = hb::shared::game::attack_reach_tiles;
 
 		// One bow shot (HB-0375): the draw plays, the arrow leaves at the shot's release point and flies straight to its
 		// target, and the server's ranged_impact (applied at its estimated landing) shows no earlier than the arrow lands.
@@ -3208,6 +3209,15 @@ namespace hb::client
 		std::uint32_t m_status_icons_revision = 0;
 		// The hovered status slot this frame, shared by the hit test and the later tooltip draw.
 		int m_status_icon_hover = -1;
+		// HB-0423: the action-bar cell under the cursor this frame (-1 none), and the dwell its hint waits on
+		int m_hud_action_hover = -1;
+		hover_dwell m_hud_action_hint;
+		// the lang.json hint naming what each action-bar cell opens, indexed like the cells
+		static constexpr std::array<std::string_view, hud_grid_cols * hud_grid_rows> hud_action_hint_ids{
+			"world.tooltip.character_sheet", "world.tooltip.inventory", "world.tooltip.spell_book",
+			"world.tooltip.skills",          "world.tooltip.chat_history", "world.tooltip.settings"};
+		static_assert(hud_action_hint_ids.size() == static_cast<std::size_t>(hud_grid_cols * hud_grid_rows),
+		              "one action-bar hint per grid cell");
 	};
 
 	// Templated, so it lives where every caller can instantiate it: the bodies (world draw) and the pets.

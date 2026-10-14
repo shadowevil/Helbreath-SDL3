@@ -1,11 +1,14 @@
 #pragma once
 
+#include "password_worker.h"
+
 #include "shared/db/database.h"
 #include "shared/net/protocol.h"
 #include "shared/util/password.h" // sha256_digest - the session-proof cache below stores one per account
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,6 +32,15 @@ namespace hb::server::login
 		hb::shared::net::delete_character_result result = hb::shared::net::delete_character_result::server_error;
 		std::int64_t account_id = -1;
 		std::int64_t character_id = -1;
+	};
+
+	// One slow hash the next request step needs, with what the tick needs to apply the answer. Produced by
+	// next_slow_work, run by the password worker, handed back through apply_slow_result.
+	struct slow_work
+	{
+		password_job job;
+		std::int64_t account_id = -1;                   // verify only
+		hb::shared::password::sha256_digest proof = {}; // verify only: the session proof of the password tried
 	};
 
 	// Account and character operations against hb_player. Server authoritative: every rule is enforced here
@@ -70,7 +82,61 @@ namespace hb::server::login
 		[[nodiscard]] hb::shared::net::delete_character_response
 		answer_delete(const delete_character_prep& prep, hb::shared::net::delete_character_result result);
 
+		// --- off-tick password work ---
+		// The next slow hash `request` still needs before its handler can run without hashing, or nullopt when it needs
+		// none (cached proof, unknown account, invalid input, or every hash already applied). The caller runs the job
+		// on the password worker, applies the answer, and asks again: a request can need two (change password).
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::account_create_request& request);
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::login_request& request);
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::character_create_request& request);
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::change_password_request& request);
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::delete_character_request& request);
+		[[nodiscard]] std::optional<slow_work> next_slow_work(const hb::shared::net::enter_game_request& request);
+		// Records a finished job: a good verify joins the proof cache, a bad one is remembered for the handler, a hash is
+		// kept for the handler to store.
+		void apply_slow_result(const slow_work& work, const password_outcome& outcome);
+		// Names the session whose request is being handled: the answers above are kept per owner, so one session can
+		// never read another's. Call before next_slow_work, apply_slow_result and the handler.
+		void begin_request(std::uint64_t owner);
+		// Forgets the current owner's answers; called once its handler has run, or the request is refused or dropped.
+		void end_request();
+
 	private:
+		enum class password_state
+		{
+			verified,   // proven (cache hit or a worker verdict)
+			rejected,   // wrong password, or the account does not exist
+			needs_work, // a slow verify must run first
+		};
+		struct account_credentials
+		{
+			bool found = false;
+			std::int64_t id = -1;
+			std::string salt;
+			std::string hash;
+		};
+		struct hashed_password
+		{
+			std::uint64_t owner = 0;
+			std::string password;
+			std::string salt;
+			std::string hash;
+		};
+		struct rejected_proof
+		{
+			std::uint64_t owner = 0;
+			std::int64_t account_id = -1;
+			hb::shared::password::sha256_digest proof = {};
+		};
+
+		[[nodiscard]] account_credentials find_account(const std::string& name);
+		// The cheap part of a password check; fills `work` only when the answer is needs_work.
+		[[nodiscard]] password_state check_password(const std::string& name, const std::string& password,
+		                                            slow_work& work);
+		[[nodiscard]] std::optional<slow_work> next_hash_work(const std::string& password);
+		// The stored salt and hash for a new password: the worker's if one was applied, else computed inline.
+		[[nodiscard]] hashed_password hash_new_password(const std::string& password);
+
 		// -1 when the name/password pair does not match a stored account
 		[[nodiscard]] std::int64_t verify_credentials(const std::string& name,
 		                                              const std::string& password);
@@ -110,6 +176,10 @@ namespace hb::server::login
 		// Caches one cheap salted hash per account so a successful slow verify need not repeat; dropped on
 		// password change so a stale proof cannot outlive the credentials it proved.
 		std::unordered_map<std::int64_t, hb::shared::password::sha256_digest> m_verified;
+		// Answers the password worker handed back for the request being handled; single-use, see end_request.
+		std::vector<rejected_proof> m_rejected;
+		std::vector<hashed_password> m_hashed;
+		std::uint64_t m_owner = 0; // the session begin_request named; 0 = none
 	};
 
 } // namespace hb::server::login

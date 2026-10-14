@@ -240,6 +240,8 @@ namespace hb::server
 			      "config push: a swap updates what live sessions hold, then pushes; entry enforces stats and sends the rules");
 			check(world_runtime::self_test_bag_slots(world, maps),
 			      "bag slots: the limit counts slots on every way into the bag, and a pickup takes what fits");
+			check(world_runtime::self_test_durability_update(world, maps),
+			      "durability update: the wire and its bound, one coalesced message per tick, none when quiet");
 			// HB-0326: the first click-to-use object (the mailbox) - its wire, its gate and its window's life.
 			check(world_runtime::self_test_object_interaction_wire(),
 			      "object wire: ids, the appended catalog id, the dialog messages and the interactions blob");
@@ -348,10 +350,10 @@ namespace hb::server
 			      "taken during the wind-up) holding the arm and sparing the mana");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
-			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and
+			// HB-0375: bow shots - the falloff curve, its clamp, the attack-circle reach, the rounding rule, the delay and
 			// the wire, then real shots on the world: the arrow spent at the click, the damage landing with the arrow.
 			check(world_runtime::self_test_ranged_falloff_and_reach(),
-			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the 12x9 box, the delay and the wire");
+			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the reach circle, the delay and the wire");
 			check(world_runtime::self_test_item_faction_ammo_sets(world, maps),
 			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest guid), hero set bonus");
 			check(world_runtime::self_test_ranged_shot(world, maps),
@@ -409,10 +411,12 @@ namespace hb::server
 			// four slots, and a use reads the first on_item_use row.
 			check(item_service::self_test_shared_name_text(), "item text binds to every item sharing its name");
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
+			check(item_service::self_test_gold_item(), "gold item: found by data, never by a fixed id");
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
+			check(world_runtime::self_test_cache_sync_split(), "cache_sync_response: split under the payload cap");
 			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
@@ -484,6 +488,10 @@ namespace hb::server
 			      "map respawn: a player's map respawns, an empty one does not, the boot window, the fresh-spawn window");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
 			      "preload: a character still in the world is refused as already_in_game");
+			check(world_runtime::self_test_entry_recall(world, maps),
+			      "entry recall: a bad saved position is recalled home, a total failure refused (HB-0483)");
+			check(world_runtime::self_test_entry_recall_round_trip(world, maps),
+			      "entry recall round trip: the recall rewrites the row, the next login is not recalled (HB-0483)");
 			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "accounts.h"
+#include "password_worker.h"
 #include "world_link.h"
 
 #include "shared/net/cache_service.h"
@@ -13,6 +14,8 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,7 +44,7 @@ namespace hb::server::login
 	struct loop_phase_seconds
 	{
 		double world_poll = 0.0;     // settling the world link and routing its replies
-		double clients = 0.0;        // accepts, reads, request handling (accounts, PBKDF2), flushes
+		double clients = 0.0;        // accepts, reads, request handling (accounts), flushes
 		double world_work = 0.0;     // enter-game and delete requests waiting on the world server
 		double cache_recheck = 0.0;  // asking the cache reader for a sweep, and swapping a finished one in
 		double world_flush = 0.0;    // the link's one coalesced send
@@ -69,6 +72,17 @@ namespace hb::server::login
 		std::chrono::steady_clock::time_point m_last = std::chrono::steady_clock::now();
 	};
 
+	// A request waiting for the password worker: kept whole so it can be handled once its hashes are done.
+	struct parked_request
+	{
+		hb::shared::net::message request;
+		std::uint64_t ticket = 0; // names the job in flight; never reused
+		slow_work work;           // what that job is, to apply its answer
+	};
+
+	// Most requests held behind a parked one before the connection is closed as misbehaving; a client sends one at a time.
+	inline constexpr std::size_t max_backlog_per_client = 16;
+
 	// One login-port connection. `id` is the only safe way to name a client across ticks - the session
 	// vector reallocates and disconnects erase, so a pointer or iterator does not survive a tick.
 	struct login_client_session
@@ -77,6 +91,10 @@ namespace hb::server::login
 		std::uint64_t id = 0;
 		double accepted_at_seconds = 0.0;
 		bool first_request_received = false;
+		// Requests read but not yet handled, oldest first. Handling stops while one is parked, which keeps replies in
+		// request order.
+		std::deque<hb::shared::net::message> backlog;
+		std::optional<parked_request> parked;
 	};
 
 	// The login server's per-process services, assembled once in run(). Passed as one reference
@@ -84,10 +102,12 @@ namespace hb::server::login
 	struct login_services
 	{
 		account_service& accounts;
+		password_worker& passwords;
 		world_link& world;
 		hb::shared::net::cache_service& cache;
 		std::string world_host;            // the address an admitted client is told to connect to
 		std::uint16_t world_game_port = 0; // and the client-facing port there
+		std::uint64_t next_password_ticket = 1; // for parked requests; never 0
 	};
 
 	// An enter-game awaiting the world server's preload verdict. The whole preload_request is kept

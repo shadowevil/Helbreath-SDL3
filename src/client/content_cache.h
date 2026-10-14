@@ -111,6 +111,8 @@ namespace hb::client
 		}
 		// the cached item definition for an item_id, or nullptr (the client renders a placeholder)
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
+		// THE gold item id found in the items cache (HB-0468); 0 when no row, or more than one, is gold
+		[[nodiscard]] std::uint32_t gold_item_id() const { return m_gold_item_id; }
 		// the configured item effect an item's slot names (HB-0388), or nullptr: an empty slot or a cache miss
 		[[nodiscard]] const hb::shared::net::item_effect_cache_row* item_effect_of(std::uint16_t effect_id) const;
 		// every item set (HB-0465); an item may sit in several, so a tooltip filters by membership
@@ -225,6 +227,7 @@ namespace hb::client
 		content_localization m_localization;
 		std::vector<hb::shared::net::archetype_preset> m_presets;
 		std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row> m_items;        // by item id
+		std::uint32_t m_gold_item_id = 0; // the sole currency/gold row of m_items, 0 = none (HB-0468)
 		std::vector<hb::shared::net::item_set_cache_row> m_item_sets; // sorted by set id (HB-0465)
 		// by item_effects id - the rows an item's effect slots name, delivered in the same items blob
 		std::unordered_map<std::uint16_t, hb::shared::net::item_effect_cache_row> m_item_effects;

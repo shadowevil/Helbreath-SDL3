@@ -4,6 +4,7 @@
 #include "asset_ids.h"
 #include "character_create_screen.h"
 #include "character_select_screen.h"
+#include "doll_layout.h"
 #include "emoji_store.h"
 #include "exit_screen.h"
 #include "in_game_screen.h"
@@ -128,9 +129,9 @@ namespace hb::client
 		// The shared asset holders are CONSTRUCTED here but loaded on the loading screen, under the bar; the
 		// compositors load their art lazily on first draw.
 		m_entities.emplace(target, *m_assets);
-		m_creatures.emplace(target, *m_assets, m_entity_registry);
 		m_content_cache.emplace(asset_root / cache_directory);
 		m_world_assets.emplace(*m_assets, m_entity_registry);
+		m_creatures.emplace(target, *m_assets, m_entity_registry, m_world_assets->hitmask); // shares the hitmask
 #ifdef DEF_CLAUDE_TESTING
 		// the live pivot reload derives its default watch directory from the runtime root (pivot_reload.h)
 		m_pivot_reload.configure(asset_root);
@@ -175,6 +176,7 @@ namespace hb::client
 			// the data JSON: all non-fatal except the item catalog. light_emitters.json is still read though
 			// placed lamps were deleted (plans/partial/lighting-rework.md 1a); they return as field contributors.
 			static_cast<void>(item_catalog::load(m_assets->read_data(items_path)));
+			static_cast<void>(doll_layout::load(m_assets->read_data(doll_layout::layout_path)));
 			static_cast<void>(light_emitters::load(m_assets->read_data(light_emitters_path)));
 			static_cast<void>(map_environment::load(m_assets->read_data(map_environments_path)));
 			static_cast<void>(m_entity_registry.load_from_bytes(m_assets->read_data(entity_registry_path)));

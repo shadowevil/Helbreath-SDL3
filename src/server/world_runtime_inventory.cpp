@@ -5,6 +5,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <limits>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -100,19 +101,24 @@ namespace hb::server
 
 	void world_runtime::send_inventory_snapshot(client_session& session)
 	{
-		// Until the packet carries more (HB-0282), rows past the wire's bound are not sent: say so, once per count.
-		const std::size_t rows = session.inventory.size();
-		const std::size_t dropped =
-			rows > hb::shared::net::max_inventory_items ? rows - hb::shared::net::max_inventory_items : 0;
-		if (dropped != 0 && dropped != session.snapshot_rows_dropped)
-		{
-			log::error("inventory: character {} holds {} item row(s) and the snapshot carries {} - {} row(s) the "
-			           "client cannot see",
-			           session.character_id, rows, hb::shared::net::max_inventory_items, dropped);
-		}
-		session.snapshot_rows_dropped = dropped;
 		hb::shared::net::inventory_update snapshot;
+		constexpr int u16_max = std::numeric_limits<std::uint16_t>::max();
+		snapshot.slot_limit = static_cast<std::uint16_t>(std::clamp(m_ground.inventory_item_max, 0, u16_max));
+		snapshot.slots_used = static_cast<std::uint16_t>(std::clamp(bag_slots_used(session), 0, u16_max));
 		snapshot.items = session.inventory;
+		// Past the wire's bound nothing is sent (HB-0282): the client keeps its last view, logged once per count.
+		if (!snapshot.fits())
+		{
+			const std::size_t rows = session.inventory.size();
+			if (rows != session.snapshot_rows_refused)
+			{
+				log::error("inventory: character {} holds {} item row(s), past the snapshot's bound of {} - not sent",
+				           session.character_id, rows, hb::shared::net::max_inventory_items);
+			}
+			session.snapshot_rows_refused = rows;
+			return;
+		}
+		session.snapshot_rows_refused = 0;
 		session.conn.queue_message(snapshot.serialize());
 	}
 
@@ -609,6 +615,25 @@ namespace hb::server
 		return slots;
 	}
 
+	int world_runtime::bag_slot_ceiling() const
+	{
+		constexpr int wire_bound = static_cast<int>(hb::shared::net::max_inventory_items);
+		const int limit = m_ground.inventory_item_max;
+		return std::clamp(limit + limit / bag_ceiling_headroom_divisor, std::min(bag_ceiling_floor, wire_bound),
+		                  wire_bound);
+	}
+
+	int world_runtime::slots_under_ceiling(const client_session& session) const
+	{
+		return std::max(0, std::min(bag_slot_ceiling() - bag_slots_used(session), rows_free(session)));
+	}
+
+	int world_runtime::rows_free(const client_session& session)
+	{
+		constexpr std::size_t bound = hb::shared::net::max_inventory_items;
+		return session.inventory.size() >= bound ? 0 : static_cast<int>(bound - session.inventory.size());
+	}
+
 	bool world_runtime::bag_tops_up_at(int slots_used, int slot_limit)
 	{
 		static_cast<void>(slots_used);
@@ -629,11 +654,14 @@ namespace hb::server
 		const bool is_currency = static_cast<item_type>(def.item_type) == item_type::currency;
 		const std::int64_t cap = stack_cap(def);
 		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
+		// Every new row, a currency stack included, also needs room in the snapshot (HB-0282): the grant stops at the
+		// same bound, so a caller that asked here never charges for what is not granted.
+		const int free_rows = rows_free(session);
 		if (cap <= 1)
 		{
 			// Not stacking: one slot per unit, as many as there are free slots.
 			intake.slots_wanted = quantity;
-			intake.slots = std::min(quantity, free_slots);
+			intake.slots = std::min({quantity, free_slots, free_rows});
 			intake.accepted = intake.slots;
 			return intake;
 		}
@@ -651,11 +679,12 @@ namespace hb::server
 		}
 		if (is_currency)
 		{
-			intake.accepted = static_cast<int>(std::min<std::int64_t>(quantity, cap)); // gold takes no slot
+			// a currency takes no slot, but a new stack is a row
+			intake.accepted = free_rows > 0 ? static_cast<int>(std::min<std::int64_t>(quantity, cap)) : 0;
 			return intake;
 		}
 		intake.slots_wanted = 1;
-		intake.slots = std::min(1, free_slots);
+		intake.slots = std::min({1, free_slots, free_rows});
 		intake.accepted = intake.slots > 0 ? static_cast<int>(std::min<std::int64_t>(quantity, cap)) : 0;
 		return intake;
 	}
@@ -776,7 +805,7 @@ namespace hb::server
 				slot.z = std::max(slot.z, static_cast<int>(owned.pos_z) + 1);
 			}
 		}
-		slot.z = std::min(slot.z, inventory_pos_z_max);
+		slot.z = std::min(slot.z, hb::shared::net::inventory_pos_z_max);
 		return slot;
 	}
 
@@ -822,10 +851,12 @@ namespace hb::server
 			}
 		}
 
-		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise; fanned.
+		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise; fanned. Never past
+		// the rows one snapshot carries (currency included): what does not fit is not granted.
 		const int rows = cap > 1 ? 1 : quantity;
 		int remaining = quantity;
-		for (int row = 0; row < rows && remaining > 0; ++row)
+		for (int row = 0; row < rows && remaining > 0 && session.inventory.size() < hb::shared::net::max_inventory_items;
+		     ++row)
 		{
 			const int mint_quantity = std::min(remaining, cap);
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.
@@ -853,7 +884,7 @@ namespace hb::server
 			bag_item.location = location_inventory;
 			bag_item.pos_x = static_cast<std::int16_t>(slot.x);
 			bag_item.pos_y = static_cast<std::int16_t>(slot.y);
-			bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
+			bag_item.pos_z = static_cast<std::uint16_t>(slot.z);
 			bag_item.is_soulbound = soulbound ? 1 : 0;
 			bag_item.current_durability =
 				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
@@ -911,6 +942,35 @@ namespace hb::server
 		wear_item(session, *candidates[pick], m_combat.armor_wear_per_hit);
 	}
 
+	void world_runtime::flush_durability_sends()
+	{
+		// Held rows are bounded by the snapshot's own bound, so one update always fits a frame.
+		static_assert(hb::shared::net::max_inventory_items <= hb::shared::net::max_item_durability_entries,
+		              "every owned row must fit one durability update");
+		for (client_session& session : m_clients)
+		{
+			if (session.durability_unsent.empty())
+			{
+				continue;
+			}
+			hb::shared::net::item_durability_update update;
+			for (const std::uint64_t guid : session.durability_unsent)
+			{
+				const auto found = find_inventory_item(session, guid);
+				if (found != session.inventory.end()) // a guid sold or dropped since is gone
+				{
+					update.items.push_back({.guid = guid, .current_durability = found->current_durability});
+				}
+			}
+			session.durability_unsent.clear();
+			if (update.items.empty())
+			{
+				continue;
+			}
+			session.conn.queue_message(update.serialize());
+		}
+	}
+
 	void world_runtime::wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount)
 	{
 		if (item.max_durability == 0 || item.current_durability == 0 || amount <= 0)
@@ -940,8 +1000,8 @@ namespace hb::server
 		{
 			// A dirty-item snapshot, not a write per hit (db_off_tick 3a): flushed on its timer, a save or logout.
 			session.worn_item_guids.insert(item.guid);
-			// stream the new durability so the client's tooltip / repair displays stay live
-			send_inventory_snapshot(session);
+			// the client's tooltip / repair displays stay live through the tick's one item_durability_update
+			session.durability_unsent.insert(item.guid);
 			return;
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
@@ -957,6 +1017,7 @@ namespace hb::server
 			}));
 		unequip_item(session, item, unequip_cause::broken);
 		session.worn_item_guids.erase(item.guid);
+		session.durability_unsent.erase(item.guid); // the full snapshot below carries it
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_durability);
 		unit.ops.push_back(item_row_update(item.guid, {{"current_durability", std::int64_t{0}},

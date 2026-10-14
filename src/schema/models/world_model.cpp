@@ -130,8 +130,6 @@ namespace hb::shared::schema::models
 				t.integer("damage_max").defaults("0");
 				t.integer("defense_min").defaults("0");
 				t.integer("defense_max").defaults("0");
-				t.real("base_crit_chance").defaults("0.0");
-				t.real("base_crit_damage").defaults("1.0");
 				t.integer("experience_min").defaults("0");
 				t.integer("experience_max").defaults("0");
 				t.integer("gold_min").defaults("0");
@@ -377,7 +375,7 @@ namespace hb::shared::schema::models
 				t.integer("value").defaults("100").renamed_from("sell_price");
 				// 0 = no shop buys it (currency, hero gear, worthless items).
 				t.integer("is_sellable").defaults("1").flag();
-				// What a shop CHARGES is its listing's shop_item_costs rows (gold = currency 1); buy_price was dropped (HB-0526).
+				// What a shop CHARGES is its listing's shop_item_costs rows (gold is the currency item, item_sub_type 33); buy_price was dropped (HB-0526).
 				t.references("mastery_id", "masteries", "id", schemata::ReferentialAction::no_action);
 				t.index("idx_items_mastery_id", {"mastery_id"});
 				t.table_check("ck_items_ammo_on_weapons_only",
@@ -782,7 +780,11 @@ namespace hb::shared::schema::models
 				t.integer("cast_ms").defaults("1280").check("cast_ms >= 0");
 				t.integer("cooldown_ms").defaults("0").check("cooldown_ms >= 0");
 				t.integer("duration_ms").defaults("0").check("duration_ms >= 0");
-				t.integer("cast_range_tiles").defaults("0").check("cast_range_tiles >= 0");
+				// HB-0548: the radius of an area spell, in tiles; unused for now (was cast_range_tiles, retired by HB-0415).
+				t.integer("area_radius_tiles")
+					.defaults("0")
+					.check("area_radius_tiles >= 0")
+					.renamed_from("cast_range_tiles");
 				t.integer("area_x_tiles").defaults("0").check("area_x_tiles >= 0");
 				t.integer("area_y_tiles").defaults("0").check("area_y_tiles >= 0");
 				t.integer("line_start_tiles").defaults("0").check("line_start_tiles >= 0");

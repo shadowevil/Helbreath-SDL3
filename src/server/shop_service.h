@@ -70,9 +70,10 @@ namespace hb::server
 			m_items[shop.id] = std::move(listings);
 			m_shops[shop.id] = std::move(shop);
 		}
-		// The load's pruning over ONE shop: its listings not in `priced` (no cost row) drop, every other shop's
-		// stay. The count dropped.
-		[[nodiscard]] std::size_t self_test_prune(int shop_id, std::unordered_set<int> priced)
+		// The load's pruning over ONE shop: its listings not in `priced` (no cost row) or in `repeated` (a currency
+		// twice) drop, every other shop's stay. The count dropped.
+		[[nodiscard]] std::size_t self_test_prune(int shop_id, std::unordered_set<int> priced,
+		                                          const std::unordered_set<int>& repeated = {})
 		{
 			for (const auto& [other_shop, listings] : m_items)
 			{
@@ -84,7 +85,7 @@ namespace hb::server
 					}
 				}
 			}
-			return prune_listings(priced, {});
+			return prune_listings(priced, {}, repeated);
 		}
 #endif
 
@@ -95,8 +96,10 @@ namespace hb::server
 		// shop_item_costs onto the loaded listings: currency items only, gold as gold_price; a listing with no row or
 		// past max_shop_costs drops.
 		void attach_costs(hb::shared::db::database& world);
-		// Drops every listing with no cost row or past the cap, each logged as a fault; the count dropped.
-		std::size_t prune_listings(const std::unordered_set<int>& priced, const std::unordered_set<int>& over_cap);
+		// Drops every listing with no cost row, past the cap, or naming one currency twice (HB-0531), each logged as a
+		// fault; the count dropped.
+		std::size_t prune_listings(const std::unordered_set<int>& priced, const std::unordered_set<int>& over_cap,
+		                           const std::unordered_set<int>& repeated);
 
 		std::unordered_map<int, shop_definition> m_shops;          // by shop id
 		std::unordered_map<int, std::vector<shop_item>> m_items;   // by shop_id, sorted by sort_order

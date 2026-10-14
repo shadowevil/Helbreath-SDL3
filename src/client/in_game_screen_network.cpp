@@ -1178,7 +1178,7 @@ namespace hb::client
 						{
 							m_context.worn_item_ids.push_back(worn.item_id);
 						}
-						// gold and wear only ever change through a snapshot: refresh the shop wallet read-outs
+						// gold changes only through a snapshot, wear also through item_durability_update: refresh the shop wallet read-outs
 						// and re-resolve the repair slot so an open shop tracks the new truth
 						refresh_shop_wallet();
 						if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
@@ -1193,6 +1193,55 @@ namespace hb::client
 						{
 							m_spell_book_dirty = true;
 						}
+					}
+					else
+					{
+						// malformed or over the row bound: keep the last view rather than blank the bag
+						hb::log::warning("dropped a malformed inventory_update ({} bytes); keeping the last bag view",
+						                 incoming.payload.size());
+					}
+				}
+				else if (id == hb::shared::net::message_id::item_durability_update)
+				{
+					// HB-0335: per-item wear changes; set the durability in place in the bag and the worn list
+					if (const auto update = hb::shared::net::item_durability_update::deserialize(incoming))
+					{
+						for (const auto& changed : update->items)
+						{
+							panel_item* target = nullptr;
+							for (auto* list : {&m_owned_items, &m_equipped_items})
+							{
+								for (panel_item& candidate : *list)
+								{
+									if (candidate.guid == changed.guid)
+									{
+										target = &candidate;
+										break;
+									}
+								}
+								if (target != nullptr)
+								{
+									break;
+								}
+							}
+							if (target == nullptr)
+							{
+								hb::log::debug("item_durability_update: unknown guid {}; skipped", changed.guid);
+								continue;
+							}
+							target->current_durability = static_cast<int>(changed.current_durability);
+						}
+						// tooltips, tints and bars read the lists live; an open repair slot holds a copy, so refresh it
+						refresh_shop_wallet(); // Repair All total follows the new wear
+						if (auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop))
+						{
+							shop->refresh_repair_slot();
+						}
+					}
+					else
+					{
+						hb::log::warning("dropped a malformed item_durability_update ({} bytes); keeping current state",
+						                 incoming.payload.size());
 					}
 				}
 				else if (id == hb::shared::net::message_id::npc_interact_open)

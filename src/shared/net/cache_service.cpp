@@ -1,6 +1,7 @@
 #include "shared/net/cache_service.h"
 
 #include "shared/db/cell_readers.h"
+#include "shared/game/attack_reach.h"
 #include "shared/game/damage.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
@@ -759,10 +760,8 @@ namespace hb::shared::net
 				row.circle = static_cast<std::uint16_t>(cell_int(record, spell_columns::circle));
 				row.cast_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cast_ms));
 				row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cooldown_ms));
-				// the cast-range floor, the client's half: server/spell_service.cpp floors the same column with the same constant
-				row.cast_range_tiles = static_cast<std::uint16_t>(
-					std::max(static_cast<int>(cell_int(record, spell_columns::cast_range_tiles)),
-					         hb::shared::game::spell_view_range_tiles));
+				// the shared attack circle's radius (HB-0415), the client's half: server/spell_service.cpp sets the same
+				row.cast_range_tiles = static_cast<std::uint16_t>(hb::shared::game::attack_reach_tiles);
 				// the visible footprint, projected whole so the client derives its visual (spells.md 4.33), corridor included
 				row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_x_tiles));
 				row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_y_tiles));

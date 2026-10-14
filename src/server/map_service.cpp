@@ -980,6 +980,28 @@ namespace hb::server
 		}
 		return false;
 	}
+
+	bool map_service::self_test_set_active(std::int64_t map_id, bool active)
+	{
+		for (const auto& [name, loaded] : m_active)
+		{
+			static_cast<void>(name);
+			if (loaded.id != map_id)
+			{
+				continue;
+			}
+			if (active)
+			{
+				m_active_by_id.insert_or_assign(map_id, &loaded);
+			}
+			else
+			{
+				m_active_by_id.erase(map_id);
+			}
+			return true;
+		}
+		return false;
+	}
 #endif
 
 } // namespace hb::server

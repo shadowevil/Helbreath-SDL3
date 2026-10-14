@@ -33,8 +33,6 @@ namespace hb::server
 		int damage_max = 0;
 		int defense_min = 0;
 		int defense_max = 0;
-		double base_crit_chance = 0.0;
-		double base_crit_damage = 1.0;
 		int experience_min = 0;
 		int experience_max = 0;
 		int gold_min = 0;

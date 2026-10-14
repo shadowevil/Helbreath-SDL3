@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/ranged_attack.h"
 #include "shared/game/relationship.h"
 #include "shared/game/spell.h"
 #include "shared/util/units.h"
@@ -201,7 +202,7 @@ namespace hb::server
 			return aim_tolerance_result::beyond_tolerance;
 		}
 		// The range re-check, or the tolerance would be a free tile of reach.
-		if (game::chebyshev_distance(caster_x, caster_y, target_x, target_y) > cast_range_tiles)
+		if (!game::within_attack_reach(target_x - caster_x, target_y - caster_y, cast_range_tiles))
 		{
 			return aim_tolerance_result::beyond_range;
 		}
@@ -450,10 +451,10 @@ namespace hb::server
 			}
 			else
 			{
-				// The decision is resolve_aim_tolerance's; the distances (Chebyshev) are for the record only.
+				// The decision is resolve_aim_tolerance's; the distances are for the record only.
 				const int drift = game::chebyshev_distance(moved_x, moved_y, aim_x, aim_y);
-				const int reach = game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
-				                                           moved_x, moved_y);
+				const int reach = static_cast<int>(game::ranged_distance_tiles(
+					moved_x - session.entity.tile_x(), moved_y - session.entity.tile_y()));
 				switch (resolve_aim_tolerance(aim_x, aim_y, moved_x, moved_y, session.entity.tile_x(),
 				                              session.entity.tile_y(), spell.cast_range_tiles))
 				{
@@ -529,8 +530,8 @@ namespace hb::server
 		namespace game = hb::shared::game;
 
 		// In range of where it stands, as a player's release is; a death blast on its own tile always is.
-		if (game::chebyshev_distance(caster.entity.tile_x(), caster.entity.tile_y(), aim_x, aim_y) >
-		    spell.cast_range_tiles)
+		if (!game::within_attack_reach(aim_x - caster.entity.tile_x(), aim_y - caster.entity.tile_y(),
+		                               spell.cast_range_tiles))
 		{
 			return scripts::cast_refusal::out_of_range;
 		}
