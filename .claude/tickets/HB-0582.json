@@ -1,0 +1,21 @@
+{
+  "id": "HB-0582",
+  "summary": "DEV-only test spawns file for test creatures",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T04:27:52Z",
+  "updated": "2026-10-15T05:29:28Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0578",
+      "HB-0580"
+    ]
+  },
+  "body": "User 2026-10-14: test creatures (training dummy, Ogre, Cat) stay as creature migrations, but their spawn points move out of migrations into a DEV-only test spawns file that only DEV loads (never TEST/PROD/demo) and /reload re-reads. The Ogre wanders within radius 3.\n"
+}

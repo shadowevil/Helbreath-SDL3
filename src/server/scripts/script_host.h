@@ -40,7 +40,7 @@ namespace hb::server::scripts
 		// (the spells a script names first) and builds the map and world instances. The catalogs outlive the
 		// host; a reload swaps their contents in place, so the references stay good.
 		script_host(const creature_service& creatures, const item_service& items, const map_service& maps,
-		            const spell_service& spells);
+		            const spell_service& spells, absent_reference_policy absent = absent_reference_policy::fault);
 		~script_host() = default;
 		script_host(const script_host&) = delete;
 		script_host& operator=(const script_host&) = delete;

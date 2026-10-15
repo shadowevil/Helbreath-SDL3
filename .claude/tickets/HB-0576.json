@@ -1,0 +1,20 @@
+{
+  "id": "HB-0576",
+  "summary": "Opening the mailbox while running keeps the character running",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T22:02:41Z",
+  "updated": "2026-10-15T13:17:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0568"
+    ]
+  },
+  "body": "User 2026-10-14 (seen in the demo, real client code): opening the mailbox popup while running keeps the character running - the held-mouse run is not released when the popup takes focus. Also the popup text 'Mail is coming soon.' breaks the player-text rule (describe the feature as built, never 'not yet').\n\n**User, 2026-10-15:** Demo-only. Still an issue, not one to fix now. Closed.\n"
+}

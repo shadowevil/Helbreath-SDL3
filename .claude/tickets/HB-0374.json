@@ -1,14 +1,14 @@
 {
   "id": "HB-0374",
   "summary": "Re-vendor Schemata once SCH-0032 shrinks the 94 MB Debug sch_cored.lib",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-06T18:28:26Z",
-  "updated": "2026-10-14T13:49:10Z",
+  "updated": "2026-10-14T17:49:14Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0257"
     ]
   },
-  "body": "The vendored Debug Schemata archive external/schemata/lib/x64/debug/sch_cored.lib is 94 MB. It grew from 56 MB over the rc refreshes. Every refresh stores a full copy in git: nine copies on dev-09, about 680 MB. GitHub warns past 50 MB and rejects files over 100 MB.\n\nThe user decided to fix it at the source (2026-10-06). It was filed on the Schemata board as SCH-0032 (C:\\Users\\ShadowEvil\\source\\entityframeworkcpp\\.claude\\tickets\\SCH-0032.json): put the Debug debug info in a separate PDB instead of embedding it.\n\nDone when Schemata ships the fix and we re-vendor:\n- update external/schemata/refresh.md;\n- check that the Debug archive size dropped and that symbols still resolve in a Debug client and server build.\n\n.hba archives stay committed normally (user ruling 2026-10-06), so no Git LFS.\n\n## Update (Schemata, 2026-10-06)\n\nSCH-0032 is done upstream: main commit 05df014, shipping in rc.17 (no date yet). Debug `sch_cored.lib` drops from 99.1 MB to 52.4 MB and Release `sch_core.lib` from 44.3 MB to 33.8 MB. The cause was /Ob0 emitting every inline std function out of line, not embedded CodeView.\n\nWhen rc.17 lands, vendor each `.lib` together with its `.pdb` (`HOW_TO_VENDOR.md` has the per-config file table; `sch_cored.pdb` is about 7 MB). Trade-off: Debug archives now use /Ob1, so breakpoints inside small inlined lambdas don't bind; `SCHEMATA_DEBUG_INLINE=OFF` restores /Ob0. 25 MB is not reachable (46 MB with no debug info); their test fails above 60 MB.\n\nUser 2026-10-14: might not be needed after rc.20; needs testing (measure the Debug sch_cored.lib size and link time).\n"
+  "body": "The vendored Debug Schemata archive external/schemata/lib/x64/debug/sch_cored.lib is 94 MB. It grew from 56 MB over the rc refreshes. Every refresh stores a full copy in git: nine copies on dev-09, about 680 MB. GitHub warns past 50 MB and rejects files over 100 MB.\n\nThe user decided to fix it at the source (2026-10-06). It was filed on the Schemata board as SCH-0032 (C:\\Users\\ShadowEvil\\source\\entityframeworkcpp\\.claude\\tickets\\SCH-0032.json): put the Debug debug info in a separate PDB instead of embedding it.\n\nDone when Schemata ships the fix and we re-vendor:\n- update external/schemata/refresh.md;\n- check that the Debug archive size dropped and that symbols still resolve in a Debug client and server build.\n\n.hba archives stay committed normally (user ruling 2026-10-06), so no Git LFS.\n\n## Update (Schemata, 2026-10-06)\n\nSCH-0032 is done upstream: main commit 05df014, shipping in rc.17 (no date yet). Debug `sch_cored.lib` drops from 99.1 MB to 52.4 MB and Release `sch_core.lib` from 44.3 MB to 33.8 MB. The cause was /Ob0 emitting every inline std function out of line, not embedded CodeView.\n\nWhen rc.17 lands, vendor each `.lib` together with its `.pdb` (`HOW_TO_VENDOR.md` has the per-config file table; `sch_cored.pdb` is about 7 MB). Trade-off: Debug archives now use /Ob1, so breakpoints inside small inlined lambdas don't bind; `SCHEMATA_DEBUG_INLINE=OFF` restores /Ob0. 25 MB is not reachable (46 MB with no debug info); their test fails above 60 MB.\n\nUser 2026-10-14: might not be needed after rc.20; needs testing (measure the Debug sch_cored.lib size and link time).\n\n**User triage 2026-10-14:** Re-vendored rc.20 on 2026-10-13; Debug sch_cored.lib is now ~53 MB.\n"
 }

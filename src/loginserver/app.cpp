@@ -1123,11 +1123,21 @@ namespace hb::server::login
 		const std::array owned = {hb::shared::net::cache_resource::archetype_presets,
 		                          hb::shared::net::cache_resource::loc_archetype,
 		                          hb::shared::net::cache_resource::loc_map,
-		                          hb::shared::net::cache_resource::appearance_colors};
+		                          hb::shared::net::cache_resource::appearance_colors,
+		                          hb::shared::net::cache_resource::animation};
 		const std::array locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!login_cache.load(world_db, owned, locales))
 		{
 			log::warning("cache: char-select cache failed to load - clients show no archetype presets and stats are allocated by hand");
+		}
+		// The animation table (HB-0544) bounds character create's hair style: refused at boot when it fails to load
+		// or validate. Not /reload-able: restart.
+		const std::optional<hb::shared::game::animation_table> animation =
+			hb::shared::net::parse_animation_blob(login_cache.structure_bytes(hb::shared::net::cache_resource::animation));
+		if (!animation.has_value() || !hb::shared::game::set_animations(*animation))
+		{
+			log::error("animation: hb_world action_timings / hair_styles did not load as a valid table - refusing to start");
+			return 1;
 		}
 		// ONE READ IS NOT ENOUGH, and this is where that used to be assumed. The loop below rechecks it.
 		warn_if_cache_looks_unseeded(login_cache);

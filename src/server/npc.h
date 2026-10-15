@@ -87,8 +87,13 @@ namespace hb::server
 		[[nodiscard]] bool is_summon() const { return summoner_character_id != 0; }
 		// HB-0391: one of its map's random spawns (map_random_spawn_rules), spawn_id 0, counted per map.
 		bool random_spawn = false;
-		// Does it have a gamedata.spawned_creatures row? A summon and a random spawn never do: a boot remakes them.
-		[[nodiscard]] bool is_persisted() const { return !is_summon() && !random_spawn; }
+		// HB-0582: one of a DEV test spawn's (a negative spawn_id); counted per spawn like a row's, never stored.
+		bool test_spawn = false;
+		// HB-0582: its test spawn's wander radius, kept over the template's wander_distance; nullopt = the template's.
+		std::optional<int> wander_override;
+		// Does it have a gamedata.spawned_creatures row? A summon, a random spawn and a test spawn never do: a boot
+		// remakes them.
+		[[nodiscard]] bool is_persisted() const { return !is_summon() && !random_spawn && !test_spawn; }
 
 		// rolled-once instance stats: fixed for the instance's life, persisted in gamedata.spawned_creatures
 		// so a reboot restores the exact creature (per-attack damage/crit and experience are rolled at use).

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0599",
+  "summary": "db_snapshot restore allows verify names the sweep can never drop",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-15T15:39:15Z",
+  "updated": "2026-10-15T15:39:15Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0594"
+    ]
+  },
+  "body": "Found 2026-10-15 (sql agent, HB-0594): db_snapshot.ps1 restore accepts a verify schema name without a timestamp (e.g. hb_verify_hb0594_world), but Remove-VerifySchemas refuses to drop such names, so the stale-schema sweep would never remove them. Restore should enforce the same naming pattern the drop helper requires.\n"
+}

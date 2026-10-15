@@ -12,6 +12,9 @@ namespace hb::shared::game
 
 	// THE PROTECTION CONVENTION (user, 2026-09-07; spells.md 4.39): how much a victim is protected against one
 	// aspect - 0 none, 100 immune. Inverted and renamed in legacy world 0078; absence always means no protection.
+	// the percent-stopped range of any protection row (magic, arrow): 0 none, 100 immune
+	constexpr int protection_pct_none = 0;
+	constexpr int protection_pct_immune = 100;
 	constexpr int magic_protection_pct_none = 0;   // protects against nothing - the default everywhere
 	constexpr int magic_protection_pct_immune = 100; // total immunity, and only ever when authored outright
 

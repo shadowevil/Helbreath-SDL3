@@ -1060,7 +1060,7 @@ namespace hb::client
 			item.guid = payload.guid;
 			item.display_id = payload.display_id;
 			int cur = 0;
-			int max = default_max_durability;
+			int max = 0; // the resolver fills it from the instance (items cache max_durability)
 			if (m_resolve_repair_item)
 			{
 				m_resolve_repair_item(payload.guid, item, cur, max);

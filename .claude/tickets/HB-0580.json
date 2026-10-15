@@ -1,0 +1,22 @@
+{
+  "id": "HB-0580",
+  "summary": "Cat NPC: art + Ogre-style spawn in the starting zone",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T03:58:07Z",
+  "updated": "2026-10-15T05:29:27Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/client/data/entities.hba"
+    ],
+    "tickets": [
+      "HB-0578"
+    ]
+  },
+  "body": "User request (relayed from WoW Model Viewer session): add a Cat entity from C:\\Users\\ShadowEvil\\source\\hb-npc-wow-maker\\sprite_output\\cat\\ (same layout as the fixed Ogre). Spawn setup pending the user's answer.\n\n## Evidence (done, 2026-10-14)\nPacked sprites/entities/wild_cat/00-04 into stage/client/data/entities.hba (00->00, 01->01, 03->02, 02->03, 04->04), pivots = offsetX/offsetY, 64 frames direction-major. Registered display_id 85 internal_name wild_cat (cat is display_id 46); ids 0-85 contiguous, entity_count 86. After reload from disk: all 5 frame tables match sprites.json, sheets 02 and 04 pixel-match their sources, rows 5/6/7 differ from 3/2/1 in all sheets. Death sheet 325x342 accepted. sha256 ebccfec97b292ae49ee6dd58fe8d678805c15bb5185b8e30610b4be754858244, 660 entries. Not deployed.\n"
+}

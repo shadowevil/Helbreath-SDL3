@@ -280,6 +280,88 @@ namespace hb::server
 		return check.ok();
 	}
 
+	bool world_runtime::self_test_stance_change_at_will()
+	{
+		hb::shared::util::self_test_checks check;
+		constexpr double floor_seconds = stance_change_min_interval_seconds;
+		constexpr double start = 100.0;
+		constexpr double inside_floor = floor_seconds / 4.0;
+		// Request times inside one floor, in quarter-floor steps, so every one lands before the floor passes.
+		constexpr double second_step = inside_floor * 2.0;
+		constexpr double third_step = inside_floor * 3.0;
+		constexpr double between_third_and_floor = inside_floor * 3.5;
+		constexpr double after_next_floor = floor_seconds * 2.0;
+		// A stale attack arriving just after a Tab, well inside the window an explicit request outranks it.
+		constexpr double stale_attack_delay = stance_request_outranks_latch_seconds / 4.0;
+		// Applies an accepted request as handle_stance_change would, minus the broadcast.
+		const auto request = [](client_session& session, bool combat, double now)
+		{
+			if (accept_stance_request(session, combat, now))
+			{
+				session.entity.set_combat_stance(combat);
+			}
+		};
+		const auto flush = [](client_session& session, double now)
+		{
+			const std::optional<bool> due = take_due_stance(session, now);
+			if (due.has_value())
+			{
+				session.entity.set_combat_stance(*due);
+			}
+		};
+
+		// 1. STAGGERED AND MID-SWING: neither refuses a stance change any more.
+		{
+			client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+			session.flinch_until = start + 1.0;
+			session.last_attack_seconds = start;
+			request(session, true, start);
+			check(session.entity.is_combat_stance(), "stance: drawn while staggered and mid-swing");
+			request(session, false, start + floor_seconds);
+			check(!session.entity.is_combat_stance(), "stance: sheathed while still staggered");
+		}
+		// 2. FLOOD: two requests inside the floor end at the last one, applied once the floor passes.
+		{
+			client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+			request(session, true, start);
+			request(session, false, start + inside_floor);
+			request(session, true, start + second_step);
+			check(session.entity.is_combat_stance() && !session.stance_pending,
+			      "stance: a request back to the current pose cancels the held one");
+			request(session, false, start + third_step);
+			check(session.entity.is_combat_stance() && session.stance_pending, "stance: inside the floor it is held, not dropped");
+			flush(session, start + between_third_and_floor);
+			check(session.entity.is_combat_stance(), "stance: the held request waits out the floor");
+			flush(session, start + floor_seconds);
+			check(!session.entity.is_combat_stance() && !session.stance_pending, "stance: the held request lands at the floor");
+		}
+		// 3. DEAD: a corpse refuses, and a held request does not raise it into a new pose.
+		{
+			client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+			request(session, true, start);
+			request(session, false, start + inside_floor);
+			session.dead = true;
+			flush(session, start + floor_seconds);
+			request(session, false, start + after_next_floor);
+			check(session.entity.is_combat_stance(), "stance: a corpse keeps its pose");
+		}
+		// 4. STALE ATTACK: Tab to peace, then an attack sent in combat arrives - the explicit request wins.
+		{
+			client_session session{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+			session.entity.set_combat_stance(true);
+			request(session, false, start);
+			check(!attack_may_latch_stance(session, true, start + stale_attack_delay),
+			      "stance: a stale combat attack after a Tab to peace does not redraw the weapon");
+			request(session, true, start + inside_floor);
+			check(session.stance_pending && !attack_may_latch_stance(session, false, start + after_next_floor),
+			      "stance: the latch never overrides or clears a held request");
+			client_session idle{hb::shared::net::connection(hb::shared::net::tcp_socket{})};
+			check(attack_may_latch_stance(idle, true, start),
+			      "stance: an attack from peace with no request in play still draws the weapon");
+		}
+		return check.ok();
+	}
+
 } // namespace hb::server
 
 #endif // DEF_CLAUDE_TESTING

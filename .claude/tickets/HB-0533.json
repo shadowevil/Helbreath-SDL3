@@ -1,14 +1,14 @@
 {
   "id": "HB-0533",
   "summary": "shop_service: shop_item_costs amounts are narrowed to int without a range check",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-14T13:20:28Z",
-  "updated": "2026-10-14T13:20:28Z",
+  "updated": "2026-10-14T18:31:30Z",
   "links": {
     "commits": [],
     "files": [],
@@ -16,5 +16,5 @@
       "HB-0506"
     ]
   },
-  "body": ""
+  "body": "\n\n**User triage 2026-10-14:** Should be fixed.\n\n**Verified 2026-10-14 (test agent):** Range check both ends; world boots and self-test passes on the live data.\n"
 }

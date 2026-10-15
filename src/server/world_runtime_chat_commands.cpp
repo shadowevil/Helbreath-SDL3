@@ -8,7 +8,9 @@
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -31,6 +33,10 @@ namespace hb::server
 	void world_runtime::load_chat_commands(hb::shared::db::database& world)
 	{
 		chat_commands::register_all(m_chat_commands);
+		if (m_chat_command_extension.register_commands)
+		{
+			m_chat_command_extension.register_commands(m_chat_commands);
+		}
 		std::optional<std::vector<std::uint16_t>> roles = chat_commands::chat_command_manager::load_role_levels(world);
 		if (!roles.has_value())
 		{
@@ -43,7 +49,13 @@ namespace hb::server
 		{
 			log::warning("chat commands: hb_world chat_commands could not be read - no command is live");
 		}
-		const std::size_t live = m_chat_commands.link(rows.value_or(std::vector<hb::shared::game::chat_command_def>{}));
+		std::vector<hb::shared::game::chat_command_def> catalog =
+			rows.value_or(std::vector<hb::shared::game::chat_command_def>{});
+		if (m_chat_command_extension.amend_catalog)
+		{
+			m_chat_command_extension.amend_catalog(catalog);
+		}
+		const std::size_t live = m_chat_commands.link(std::move(catalog));
 		log::info("chat commands: {} live, {} role(s)", live, roles.has_value() ? roles->size() : 0);
 	}
 
@@ -108,6 +120,82 @@ namespace hb::server
 		}
 	}
 
+	void world_runtime::handle_chat_value_query(client_session& session,
+	                                            const hb::shared::net::chat_value_query& query, double now)
+	{
+		namespace net = hb::shared::net;
+		namespace game = hb::shared::game;
+		if (!take_value_query_token(session, now))
+		{
+			return; // a dropdown re-asks; excess is dropped without a word
+		}
+		net::chat_value_options reply;
+		reply.query_id = query.query_id;
+		reply.status = net::chat_value_status::denied;
+		const std::uint16_t role = effective_role(session);
+		const game::chat_command_def* command = m_chat_commands.find(query.command_id);
+		const bool allowed = command != nullptr && role >= command->role_level &&
+		                     query.position < command->parameters.size() &&
+		                     command->parameters[query.position].value_kind == game::chat_value_kind::held_item_ref &&
+		                     role >= command->parameters[query.position].role_level;
+		if (allowed)
+		{
+			const client_session* target = find_session_by_name(query.player_name);
+			reply.status = target != nullptr ? net::chat_value_status::ok : net::chat_value_status::player_not_found;
+			if (target != nullptr)
+			{
+				reply.entries = held_item_entries(*target);
+			}
+		}
+		log::debug("chat value query {} for command {} position {} from '{}': status {}, {} entr(ies)",
+		           query.query_id, query.command_id, query.position, session.name,
+		           static_cast<int>(reply.status), reply.entries.size());
+		session.conn.queue_message(reply.serialize());
+	}
+
+	bool world_runtime::take_value_query_token(client_session& session, double now)
+	{
+		if (!session.value_query_started)
+		{
+			session.value_query_started = true;
+			session.value_query_tokens_seconds = now; // the first query of the session: the bucket starts full
+			session.value_query_tokens = static_cast<double>(value_query_burst);
+		}
+		const double elapsed = std::max(0.0, now - session.value_query_tokens_seconds);
+		session.value_query_tokens_seconds = now;
+		session.value_query_tokens = std::min(static_cast<double>(value_query_burst),
+		                                      session.value_query_tokens + elapsed / value_query_refill_seconds);
+		if (session.value_query_tokens < 1.0)
+		{
+			return false;
+		}
+		session.value_query_tokens -= 1.0;
+		return true;
+	}
+
+	std::vector<hb::shared::net::chat_value_entry> world_runtime::held_item_entries(const client_session& session)
+	{
+		std::vector<hb::shared::net::chat_value_entry> entries;
+		for (const hb::shared::net::inventory_item& owned : session.inventory)
+		{
+			if (owned.location != location_inventory && owned.location != location_equipped)
+			{
+				continue;
+			}
+			const auto found = std::ranges::find(entries, owned.item_id, &hb::shared::net::chat_value_entry::item_id);
+			hb::shared::net::chat_value_entry& entry =
+				found != entries.end() ? *found : entries.emplace_back(hb::shared::net::chat_value_entry{owned.item_id});
+			const std::uint64_t summed = static_cast<std::uint64_t>(entry.quantity) + owned.quantity;
+			constexpr std::uint64_t quantity_ceiling = std::numeric_limits<std::uint32_t>::max(); // the wire's u32
+			entry.quantity = static_cast<std::uint32_t>(std::min(summed, quantity_ceiling));
+			if (owned.location == location_equipped)
+			{
+				entry.flags |= hb::shared::net::chat_value_flag_worn;
+			}
+		}
+		return entries; // one per distinct item, so never past the inventory's own bound
+	}
+
 	write_unit world_runtime::chat_command_audit_unit(const client_session& session,
 	                                                  const hb::shared::net::chat_command_request& request,
 	                                                  chat_commands::chat_command_reason reason,
@@ -157,7 +245,8 @@ namespace hb::server
 			              {"player_item_id", item.player_item_id},
 			              {"item_id", item.item_id},
 			              {"quantity", item.quantity},
-			              {"color_id", item.color_id}};
+			              {"color_id", item.color_id},
+			              {"direction", static_cast<std::int64_t>(item.direction)}};
 			row.condition = {{"log_id", log_id}, {"player_item_id", item.player_item_id}};
 			unit.ops.push_back(std::move(row));
 		}

@@ -8,6 +8,7 @@
 #include "screen.h"
 #include "sprite.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/item.h"
 
 #include <cmath>
@@ -58,7 +59,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const int hair = look.hair_style % game::appearance_hair_style_count;
+		const int hair = look.hair_style % game::animations().hair_style_count;
 		const hb::shared::sprite_sheet::sprite_frame underwear = doll[underwear_layer].get_frame(0);
 		const hb::shared::sprite_sheet::sprite_frame hair_frame =
 			doll[hair_layer].get_frame(static_cast<std::size_t>(hair));

@@ -24,9 +24,12 @@ POWERSHELL = "powershell"
 ITEM_QUERY = ("SELECT i.display_id, i.equip_position, i.color_id, i.item_name, COALESCE(l.text, '') "
 	"FROM items i LEFT JOIN localization l ON l.`key` = CONCAT('item.', i.item_name, '.name') "
 	"AND l.locale = 'enUS' ORDER BY i.id")
-PALETTE_QUERY = "SELECT `usage`, id, red, green, blue FROM appearance_colors ORDER BY `usage`, id"
-SQL_PALETTE_ROW = re.compile(r"\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)")
-SQL_PALETTE_INSERT = re.compile(r"INSERT INTO `appearance_colors`[^;]*;", re.S)
+PALETTE_QUERY = "SELECT `usage`, id, blend_mode, red, green, blue FROM appearance_colors ORDER BY `usage`, id"
+PALETTE_FIELDS = 6                       # usage, id, blend_mode, red, green, blue
+SQL_PALETTE_INSERT = re.compile(r"INSERT INTO `appearance_colors`\s*\(([^)]*)\)\s*VALUES(.*?);", re.S)
+SQL_PALETTE_ROW = re.compile(r"\(([-\d\s,]+)\)")
+SQL_PALETTE_UPDATE = re.compile(r"UPDATE `appearance_colors` SET (.*?) WHERE `usage` = (\d+) AND `id` = (\d+)\s*;", re.S)
+SQL_ASSIGN = re.compile(r"`(\w+)`\s*=\s*(-?\d+)")
 DB_TIMEOUT_SECONDS = 60
 
 
@@ -46,22 +49,35 @@ def query_db(sql):
 
 
 def palette_from_sql():
-	"""Fallback: every appearance_colors INSERT row in the world migrations, in file order (later wins)."""
+	"""Fallback: the appearance_colors INSERTs and UPDATEs in the world migrations, in file order (later wins).
+	Rows: [usage, id, blend_mode, r, g, b]; a row that names no blend_mode is a recolour row (mode 1, the column default)."""
 	rows = {}
 	for path in sorted(glob.glob(os.path.join(cfg.REPO, "stage", "server", "db", "world", "data", "*.sql"))):
 		with open(path, "r", encoding="utf-8", errors="replace") as handle:
 			text = handle.read()
-		for block in SQL_PALETTE_INSERT.findall(text):
-			for usage, color_id, red, green, blue in SQL_PALETTE_ROW.findall(block):
-				rows[(int(usage), int(color_id))] = [int(red), int(green), int(blue)]
-	return [[u, i, *rgb] for (u, i), rgb in sorted(rows.items())]
+		for columns, body in SQL_PALETTE_INSERT.findall(text):
+			names = [c.strip().strip("`") for c in columns.split(",")]
+			for row in SQL_PALETTE_ROW.findall(body):
+				fields = dict(zip(names, (int(v) for v in row.split(","))))
+				rows[(fields["usage"], fields["id"])] = [fields.get("blend_mode", cfg.BLEND_LUMINANCE),
+					fields["red"], fields["green"], fields["blue"]]
+		for assigns, usage, color_id in SQL_PALETTE_UPDATE.findall(text):
+			row = rows.get((int(usage), int(color_id)))
+			if row is not None:
+				names = {"blend_mode": 0, "red": 1, "green": 2, "blue": 3}
+				for name, value in SQL_ASSIGN.findall(assigns):
+					if name in names:
+						row[names[name]] = int(value)
+	return [[u, i, *vals] for (u, i), vals in sorted(rows.items())]
 
 
 def load_db_catalog(refresh=False):
 	"""{"source", "palette": [[usage,id,r,g,b]], "items": [[display_id,equip_position,color_id,key,name]]}."""
 	if not refresh and os.path.isfile(DB_CACHE):
 		with open(DB_CACHE, "r", encoding="utf-8") as handle:
-			return json.load(handle)
+			cached = json.load(handle)
+		if all(len(r) == PALETTE_FIELDS for r in cached.get("palette", [])):
+			return cached      # a cache from before blend_mode (5 fields) is re-read below
 	try:
 		items = [[int(r[0]), int(r[1]), int(r[2]), r[3], r[4] if len(r) > 4 else ""] for r in query_db(ITEM_QUERY)]
 		palette = [[int(v) for v in r] for r in query_db(PALETTE_QUERY)]
@@ -74,7 +90,9 @@ def load_db_catalog(refresh=False):
 		cfg.log_line("database unavailable ({}); palette from migrations, no item positions".format(error))
 		if os.path.isfile(DB_CACHE):
 			with open(DB_CACHE, "r", encoding="utf-8") as handle:
-				return json.load(handle)
+				cached = json.load(handle)
+			if all(len(r) == PALETTE_FIELDS for r in cached.get("palette", [])):
+				return cached
 		return {"source": "migrations", "palette": palette_from_sql(), "items": []}
 
 
@@ -112,8 +130,12 @@ class catalog:
 		db = load_db_catalog(refresh_db)
 		self.source = db["source"]
 		self.palette = {}
-		for usage, color_id, red, green, blue in db["palette"]:
+		self.modes = {}       # {usage: {id: blend_mode}}; a signed (add) row's channels are offsets, not a colour
+		for usage, color_id, mode, red, green, blue in db["palette"]:
 			self.palette.setdefault(usage, {})[color_id] = (red, green, blue)
+			self.modes.setdefault(usage, {})[color_id] = mode
+		self.drafts = {}      # {usage: {id: (r,g,b)}} draft tints, set by tint_drafts
+		self.draft_modes = {}  # {usage: {id: blend_mode}}, set by tint_drafts
 		self.item_info = {}
 		for display_id, position, color_id, key, name in db["items"]:
 			entry = self.item_info.setdefault(display_id, {"names": [], "position": 0, "color_id": 0})
@@ -127,14 +149,25 @@ class catalog:
 		self.displays = {d["display_id"]: d for d in document["displays"]}
 		self.inventory = None
 
-	def color_of(self, usage, color_id):
-		"""client/appearance_colors.cpp color_of: an unknown id settles on the usage's first row; none = white."""
+	def spec_of(self, usage, color_id):
+		"""(blend_mode, (r, g, b)) of one palette id or draft (client appearance_colors.cpp color_of): an unknown id
+		settles on the usage's first row; none = white recolour."""
 		rows = self.palette.get(usage, {})
 		if color_id in rows:
-			return rows[color_id]
+			return self.modes[usage][color_id], rows[color_id]
+		if color_id in self.drafts.get(usage, {}):
+			return self.draft_modes.get(usage, {}).get(color_id, cfg.BLEND_LUMINANCE), self.drafts[usage][color_id]
 		if rows:
-			return rows[min(rows)]
-		return (cfg.CHANNEL_MAX,) * 3
+			first = min(rows)
+			return self.modes[usage][first], rows[first]
+		return cfg.BLEND_LUMINANCE, (cfg.CHANNEL_MAX,) * 3
+
+	def color_of(self, usage, color_id):
+		return self.spec_of(usage, color_id)[1]
+
+	def item_usage_of(self, position):
+		"""The armour or weapon palette a slot's authored colours come from: weapon on a weapon slot, armour elsewhere."""
+		return cfg.USAGE_WEAPON if position in cfg.WEAPON_POSITIONS else cfg.USAGE_ARMOR
 
 	def model_of(self, display_id):
 		display = self.displays.get(display_id)
@@ -162,7 +195,7 @@ class catalog:
 		return rows
 
 	def palette_json(self):
-		return {str(u): [{"id": i, "rgb": list(rgb)} for i, rgb in sorted(rows.items())]
+		return {str(u): [{"id": i, "rgb": list(rgb), "mode": self.modes[u][i]} for i, rgb in sorted(rows.items())]
 			for u, rows in self.palette.items()}
 
 	def icon_png(self, display_id):

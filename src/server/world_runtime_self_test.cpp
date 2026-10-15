@@ -1700,7 +1700,7 @@ namespace hb::server
 
 		// The pure rule driven with no world: nothing in the server could see a permanently shut death lock (the only
 		// symptom was one wire byte on someone else's screen).
-		constexpr double dying_seconds = game::action_duration_seconds(game::entity_action::dying);
+		const double dying_seconds = game::action_duration_seconds(game::entity_action::dying);
 		constexpr double tick = 0.05;         // the world's sim step
 		constexpr double part_way = 0.2;      // comfortably inside the 640 ms fall
 		constexpr int steps_taken = 3;        // enough steps that "it recovers on its own" would have shown
@@ -2045,11 +2045,11 @@ namespace hb::server
 		// an empty effect list's u16 count and the item count, then the row: fixed 45 bytes (HB-0388: four u16 effect
 		// slots; HB-0450 appended the u16 color_id after ammo_sub_type; HB-0463 the u8 faction_restriction; HB-0493 the i8 mastery_id; HB-0502 three u8 binding fields;
 		// HB-0521 the i32 buy_price became a u8 is_sellable) plus its name, then the empty set list's u16 count (HB-0465).
-		constexpr std::size_t item_row_fixed_bytes = 46;
+		constexpr std::size_t item_row_fixed_bytes = 47; // HB-0597 appended the u8 is_dyable
 		const std::size_t expected_blob_bytes =
 			3 * sizeof(std::uint16_t) + item_row_fixed_bytes + arrow_row.item_name.size();
 		// from the end: the set count, bind_type, is_unique, unique_equipped_limit, mastery_id, faction_restriction, color_id, then ammo_sub_type
-		constexpr std::size_t bind_from_end = sizeof(std::uint16_t) + 1;
+		constexpr std::size_t bind_from_end = sizeof(std::uint16_t) + 2; // past the trailing is_dyable (HB-0597)
 		constexpr std::size_t wear_limit_from_end = bind_from_end + 2;
 		constexpr std::size_t mastery_from_end = wear_limit_from_end + 1;
 		constexpr std::size_t faction_from_end = mastery_from_end + 1;
@@ -3225,7 +3225,7 @@ namespace hb::server
 				pushed = vitals;
 			}
 		}
-		const bool granted = critical_strike_cap(crit_level) == crit_cap && player.critical_strikes == crit_cap &&
+		const bool granted = sim.critical_strike_cap(crit_level) == crit_cap && player.critical_strikes == crit_cap &&
 		                     pushed.has_value() && pushed->critical_strikes == crit_cap &&
 		                     pushed->max_critical_strikes == crit_cap;
 		player.next_critical_strike_seconds = at;
@@ -3828,7 +3828,6 @@ namespace hb::server
 
 		// 9. A SALE NEAR THE PURSE CAP: a credit that would not fit the one gold stack is refused before anything
 		// changes, with inventory_full; one that fits exactly is paid in full.
-		constexpr int purse_room_short = 50; // under one Long Bow's sale
 		net::inventory_item* purse_stack = stack_of(rig.items.gold_item_id());
 		const net::inventory_item* bow_row = stack_of(long_bow_id);
 		const std::uint64_t bow_guid = bow_row != nullptr ? bow_row->guid : 0;
@@ -3841,8 +3840,14 @@ namespace hb::server
 			request.quantity = 1;
 			sim.handle_shop_sell(player, request);
 		};
-		const bool sale_ready = purse_stack != nullptr && bow_row != nullptr && sim.taxed_sell_price(*bow) > purse_room_short;
-		check(sale_ready, "shop quantity: a gold stack and a Long Bow worth more than 50 are held for the sale");
+		// HB-0596: the paid unit comes from the live offer (the shop's buy_rate, wear, traveler, tax), never the raw value
+		const shop_definition* bow_shop = rig.shops.shop_of(smithy_shop_id);
+		const int bow_paid = bow_row != nullptr && bow_shop != nullptr
+			? static_cast<int>(sim.sale_offer(player, *bow_row, *bow, *bow_shop).unit)
+			: 0;
+		const int purse_room_short = bow_paid - 1; // one gold short of one Long Bow's sale
+		const bool sale_ready = purse_stack != nullptr && bow_row != nullptr && bow_paid > 0;
+		check(sale_ready, "shop quantity: a gold stack and a sellable Long Bow are held for the sale");
 		if (!sale_ready)
 		{
 			return check.ok();
@@ -3856,7 +3861,7 @@ namespace hb::server
 		      "shop quantity: a sale whose gold would pass the purse cap is refused with inventory_full, nothing "
 		      "moved");
 		stack_of(rig.items.gold_item_id())->quantity =
-			static_cast<std::uint32_t>(unlimited_stack_cap - sim.taxed_sell_price(*bow)); // HB-0516: paid after tax
+			static_cast<std::uint32_t>(unlimited_stack_cap - bow_paid); // HB-0516: paid after tax
 		sell_bow();
 		check(rows_of(long_bow_id) == bows_before - 1 && gold() == unlimited_stack_cap,
 		      "shop quantity: a sale that fills the purse exactly is paid in full");
@@ -3980,10 +3985,15 @@ namespace hb::server
 		world_runtime& sim = *rig.sim;
 		sim.m_city_tax_percent = rate;
 		const shop_definition* held_shop = rig.shops.shop_of(sell_shop_id);
-		const int half_value = shop_unit_value(trinket, *held_shop);
+		const auto pre_tax = [&sim](const item_definition& def, const shop_definition& at)
+		{
+			return static_cast<int>(game::shop_sale_unit_offer(def.value, at.buy_rate_per_mille, 0, 0, false,
+			                                                   sim.m_city_tax_percent).pre_tax);
+		};
+		const int half_value = pre_tax(trinket, *held_shop);
 		shop_definition full_rate = *held_shop;
 		full_rate.buy_rate_per_mille = static_cast<std::int32_t>(game::shop_per_mille_unit);
-		const int full_value = shop_unit_value(trinket, full_rate);
+		const int full_value = pre_tax(trinket, full_rate);
 		const std::int64_t half_paid = half_value - game::city_tax_of(half_value, rate);
 		check(half_value == item_value * half_rate / game::shop_per_mille_unit && full_value == item_value &&
 		          full_value - game::city_tax_of(full_value, rate) == sim.taxed_sell_price(trinket),
@@ -4012,6 +4022,7 @@ namespace hb::server
 			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
 		player.talk_npc_guid = keeper_guid;
 		player.shop_id = static_cast<std::uint32_t>(sell_shop_id);
+		player.entity.set_faction(game::faction::aresden); // a citizen: no traveler halving (HB-0588)
 
 		// The half-rate sale pays half the value, less the tax on the trade.
 		std::int64_t gold_before = sim.player_gold(player);
@@ -4091,6 +4102,123 @@ namespace hb::server
 		check(sim.player_gold(player) == gold_before - stack_paid && treasury.gold == treasury_at_sale &&
 		          treasury.tax_remainder == carry_before && sim.player_currency(player, bead_id) == static_cast<std::int64_t>(beads_sold),
 		      "sale rules: a buy-back charges exactly the sale value, no markup, and credits no treasury");
+
+		// HB-0588 WEAR: gear sells at value x rate x remaining/max (1999 Game.cpp:31262-31283); a broken piece has no sale.
+		constexpr int blade_id = 9529;
+		constexpr int blade_value = 400;
+		constexpr int blade_durability = 100;
+		constexpr int blade_worn = 25;
+		constexpr std::uint64_t worn_blade_guid = 52107;
+		constexpr std::uint64_t broken_blade_guid = 52108;
+		item_definition blade;
+		blade.id = blade_id;
+		blade.item_name = "self_test_blade";
+		blade.item_type = static_cast<int>(game::item_type::weapon);
+		blade.value = blade_value;
+		blade.max_durability = blade_durability;
+		rig.items.self_test_define(blade);
+		const auto carry_blade = [&player](std::uint64_t guid, int wear)
+		{
+			net::inventory_item row;
+			row.guid = guid;
+			row.item_id = static_cast<std::uint32_t>(blade_id);
+			row.quantity = 1;
+			row.current_durability = static_cast<std::uint16_t>(wear);
+			row.max_durability = static_cast<std::uint16_t>(blade_durability);
+			row.location = location_inventory;
+			player.inventory.push_back(row);
+		};
+		carry_blade(worn_blade_guid, blade_worn);
+		carry_blade(broken_blade_guid, 0);
+		const int worn_paid = game::after_city_tax(blade_value * blade_worn / blade_durability, rate);
+
+		// The push: every bag item gets a row; the worn blade's offer is the wear price, the broken one is unsellable.
+		const std::size_t offers_mark = player.conn.queued_bytes().size();
+		sim.send_shop_sell_offers(player);
+		std::optional<net::shop_sell_offers> pushed;
+		for (const net::message& message : self_test_queued_messages(player, offers_mark))
+		{
+			if (std::optional<net::shop_sell_offers> read = net::shop_sell_offers::deserialize(message); read.has_value())
+			{
+				pushed = std::move(read);
+			}
+		}
+		const auto offer_of = [&pushed](std::uint64_t guid) -> const net::shop_sell_offer_row*
+		{
+			if (!pushed.has_value())
+			{
+				return nullptr;
+			}
+			const auto row = std::ranges::find(pushed->offers, guid, &net::shop_sell_offer_row::guid);
+			return row == pushed->offers.end() ? nullptr : &*row;
+		};
+		const net::shop_sell_offer_row* worn_row = offer_of(worn_blade_guid);
+		const net::shop_sell_offer_row* broken_row = offer_of(broken_blade_guid);
+		const net::shop_sell_offer_row* gold_row = offer_of(gold_guid);
+		check(pushed.has_value() && pushed->npc_guid == keeper_guid && worn_row != nullptr && worn_row->sellable == 1 &&
+		          worn_row->unit_offer == worn_paid && broken_row != nullptr && broken_row->sellable == 0 &&
+		          broken_row->unit_offer == 0 && gold_row != nullptr && gold_row->sellable == 0,
+		      "sale rules: shop_sell_offers lists every bag item; gear is priced by wear, broken gear and gold never sell");
+
+		// The sale pays exactly the pushed offer.
+		gold_before = sim.player_gold(player);
+		sell.guid = worn_blade_guid;
+		sell.quantity = 1;
+		sim.handle_shop_sell(player, sell);
+		check(worn_row != nullptr && sim.player_gold(player) == gold_before + worn_row->unit_offer &&
+		          sim.find_inventory_item(player, worn_blade_guid) == player.inventory.end(),
+		      "sale rules: a worn blade sells for value x remaining/max less the tax - the offer that was pushed");
+
+		// A 0-durability piece is refused with not_sellable and stays in the bag (1999: broken gear cannot be sold).
+		gold_before = sim.player_gold(player);
+		sell.guid = broken_blade_guid;
+		const std::size_t broken_mark = player.conn.queued_bytes().size();
+		sim.handle_shop_sell(player, sell);
+		bool broken_refused = false;
+		for (const net::message& message : self_test_queued_messages(player, broken_mark))
+		{
+			const std::optional<net::action_notice> notice = net::action_notice::deserialize(message);
+			broken_refused = broken_refused || (notice.has_value() &&
+			                                    notice->code == static_cast<std::uint16_t>(net::notice_code::not_sellable));
+		}
+		check(broken_refused && sim.player_gold(player) == gold_before &&
+		          sim.find_inventory_item(player, broken_blade_guid) != player.inventory.end(),
+		      "sale rules: a 0-durability blade is refused with not_sellable and keeps its place in the bag");
+
+		// TRAVELER: goods halve once more (1999 Game.cpp:31089), gear does not.
+		const auto broken = sim.find_inventory_item(player, broken_blade_guid);
+		net::inventory_item fresh_blade = *broken;
+		fresh_blade.current_durability = static_cast<std::uint16_t>(blade_durability);
+		net::inventory_item one_bead;
+		one_bead.item_id = static_cast<std::uint32_t>(bead_id);
+		one_bead.quantity = 1;
+		const int citizen_bead = sim.sale_offer(player, one_bead, bead, full_rate).unit;
+		const int citizen_blade = sim.sale_offer(player, fresh_blade, blade, full_rate).unit;
+		player.entity.set_faction(game::faction::traveler);
+		const int traveler_bead = sim.sale_offer(player, one_bead, bead, full_rate).unit;
+		const int traveler_blade = sim.sale_offer(player, fresh_blade, blade, full_rate).unit;
+		check(citizen_bead == game::after_city_tax(bead_value, rate) &&
+		          traveler_bead == game::after_city_tax(bead_value / 2, rate) &&
+		          citizen_blade == game::after_city_tax(blade_value, rate) && traveler_blade == citizen_blade,
+		      "sale rules: a traveler's goods sell at half again, its gear at the same wear price as a citizen's");
+
+		// The 1999 encoding: buy_rate 500 is price/2 for goods and 0.5 x wear for gear.
+		check(game::shop_sale_unit_offer(blade_value, half_rate, blade_worn, blade_durability, false, 0).unit ==
+		              blade_value / 2 * blade_worn / blade_durability &&
+		          game::shop_sale_unit_offer(bead_value, half_rate, 0, 0, false, 0).unit == bead_value / 2 &&
+		          !game::shop_sale_unit_offer(blade_value, half_rate, 0, blade_durability, false, 0).sellable,
+		      "sale rules: a 500 rate is 1999's half; gear at 0 durability is never sellable");
+
+		// The agreed wire (HB-0588): id 0x0206, 8-byte header, 13 bytes a row, a count over the cap refused.
+		net::shop_sell_offers wire;
+		wire.npc_guid = keeper_guid;
+		wire.offers.push_back({.guid = worn_blade_guid, .unit_offer = worn_paid, .sellable = 1});
+		const net::message framed = wire.serialize();
+		const std::optional<net::shop_sell_offers> back_again = net::shop_sell_offers::deserialize(framed);
+		check(static_cast<std::uint16_t>(net::message_id::shop_sell_offers) == 0x0206 && back_again.has_value() &&
+		          back_again->npc_guid == wire.npc_guid && back_again->offers == wire.offers &&
+		          framed.payload.size() == net::shop_sell_offers_header_size + net::shop_sell_offer_wire_size,
+		      "sale rules: shop_sell_offers is 0x0206, an 8-byte header and 13 bytes a row, and round-trips");
 		return check.ok();
 	}
 	bool world_runtime::self_test_faction_shops(hb::shared::db::database& world, map_service& maps)
@@ -4182,6 +4310,14 @@ namespace hb::server
 		check(refused_held == 0 && sim.player_currency(player, hero_item_id) == 1 &&
 		          sim.player_gold(player) == gold_carried - hero_gold,
 		      "faction shops: a traveler cannot buy the Aresden ware, the same traveler in GM mode can");
+
+		// A request after the open meets the same gate: buy-back and sell now refuse a traveler too (HB-0532).
+		player.entity.set_faction(game::faction::traveler);
+		const bool gate_refuses = sim.validate_shop_action(player, keeper_guid) == nullptr;
+		player.entity.set_faction(game::faction::aresden);
+		const bool gate_admits = sim.validate_shop_action(player, keeper_guid) != nullptr;
+		check(gate_refuses && gate_admits,
+		      "faction shops: a non-open shop request is refused for a traveler and admitted for an Aresden citizen");
 		return check.ok();
 	}
 
@@ -4310,6 +4446,7 @@ namespace hb::server
 			sim.add_npc(self_test_creature(keeper_guid, found_field->identity.id, centre.x + 1, centre.y), 0.0));
 		player.talk_npc_guid = keeper_guid;
 		player.shop_id = static_cast<std::uint32_t>(general_shop_id);
+		player.entity.set_faction(hb::shared::game::faction::aresden); // a citizen: no traveler halving (HB-0588)
 
 		const auto gold = [&player, &rig]()
 		{
@@ -4360,6 +4497,11 @@ namespace hb::server
 
 		// SELL: the player gets qty x the after-tax unit value, the town qty x the unit tax.
 		const net::inventory_item* potions = stack_of(potion_id);
+		// HB-0596: priced through the live offer (the shop's buy_rate first), never the raw catalog value.
+		const shop_definition* general = rig.shops.shop_of(general_shop_id);
+		const game::shop_sale_offer potion_offer = potions != nullptr && general != nullptr
+			? sim.sale_offer(player, *potions, *potion, *general)
+			: game::shop_sale_offer{};
 		gold_before = gold();
 		held_before = treasury();
 		net::shop_sell_request sell_potions;
@@ -4368,9 +4510,10 @@ namespace hb::server
 		sell_potions.quantity = potions_bought;
 		sim.handle_shop_sell(player, sell_potions);
 		// HB-0564: paid the shown after-tax unit price x qty; the town takes the rest whole, its carry untouched.
-		const std::int64_t sale_total = static_cast<std::int64_t>(potion->value) * potions_bought;
-		const std::int64_t paid = static_cast<std::int64_t>(game::after_city_tax(potion->value, rate)) * potions_bought;
-		check(potions != nullptr && gold() == gold_before + paid && treasury() == held_before + (sale_total - paid) &&
+		const std::int64_t sale_total = potion_offer.pre_tax * potions_bought;
+		const std::int64_t paid = static_cast<std::int64_t>(potion_offer.unit) * potions_bought;
+		check(potions != nullptr && potion_offer.sellable && gold() == gold_before + paid &&
+		          treasury() == held_before + (sale_total - paid) &&
 		          !player.buyback_pool.empty() && player.buyback_pool.back().sale_value == paid,
 		      "city tax: a sale pays qty x the after-tax value, the town takes the rest, and the pool keeps what was "
 		      "paid");
@@ -4426,8 +4569,9 @@ namespace hb::server
 		sell_bow.npc_guid = keeper_guid;
 		sell_bow.guid = stack_of(long_bow_id)->guid;
 		sell_bow.quantity = 1;
+		const int bow_paid = sim.sale_offer(player, *stack_of(long_bow_id), *bow, *smithy).unit; // HB-0596: live offer
 		sim.handle_shop_sell(player, sell_bow);
-		check(gold() == gold_before + game::after_city_tax(bow->value, rate) && treasury() == held_before,
+		check(bow_paid > 0 && gold() == gold_before + bow_paid && treasury() == held_before,
 		      "city tax: a shop with no town pays the same after-tax value and credits nothing");
 		return check.ok();
 	}
@@ -7370,7 +7514,8 @@ namespace hb::server
 			                  {"pos_z", zero},
 			                  {"current_durability", std::move(durability)},
 			                  {"usage_count", zero},
-			                  {"is_soulbound", zero}}; // the fake store has no column defaults (HB-0502)
+			                  {"is_soulbound", zero},
+			                  {"color_id", zero}}; // the fake store has no column defaults (HB-0502, HB-0597)
 		};
 		write_unit played = atomic_unit("test play");
 		played.ops.push_back(item_row_insert(sword_guid, item_values(sword_item_id, fresh_durability)));
@@ -7392,7 +7537,8 @@ namespace hb::server
 		                                                     {"sale_value", sale_value},
 		                                                     {"current_durability", nullptr},
 		                                                     {"sold_at", sold_at},
-		                                                     {"is_soulbound", zero}})); // HB-0502: no defaults in the fake
+		                                                     {"is_soulbound", zero},
+		                                                     {"color_id", zero}})); // HB-0502/0603: no defaults in the fake
 		played.ops.push_back(position_row_update(character_id, {{"x", logout_x}}));
 		played.ops.push_back(character_row_update(character_id, {{"level", played_level}, {"cur_hp", played_hp}}));
 
@@ -10770,6 +10916,53 @@ namespace hb::server
 		return true;
 	}
 
+	std::vector<std::uint32_t> world_runtime::scan_sleepers_near(const client_session& session) const
+	{
+		std::vector<std::uint32_t> ids;
+		for (const std::uint32_t id : m_activity.roster_of(session.map_id))
+		{
+			const npc* subject = find_npc(id);
+			if (subject == nullptr || subject->awake || subject->dead)
+			{
+				continue;
+			}
+			if (hb::shared::game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(),
+			                                         subject->entity.tile_x(), subject->entity.tile_y()) <=
+			    m_npc_activation_radius_tiles)
+			{
+				ids.push_back(id);
+			}
+		}
+		return ids;
+	}
+
+	bool world_runtime::sleepers_match_scan(std::size_t& compared, std::size_t& largest)
+	{
+		// Every creature is put to sleep for the comparison so crowds of sleepers fall in range, then restored.
+		std::vector<bool> was_awake;
+		for (npc& subject : m_npcs)
+		{
+			was_awake.push_back(subject.awake);
+			subject.awake = false;
+		}
+		bool same = true;
+		for (const client_session& client : m_clients)
+		{
+			if (client.entered && !client.dead)
+			{
+				const std::vector<std::uint32_t> indexed = sleepers_near(client);
+				same = same && indexed == scan_sleepers_near(client);
+				compared += indexed.empty() ? 0 : 1;
+				largest = std::max(largest, indexed.size());
+			}
+		}
+		for (std::size_t slot = 0; slot < m_npcs.size(); ++slot)
+		{
+			m_npcs[slot].awake = was_awake[slot];
+		}
+		return same;
+	}
+
 	bool world_runtime::lookups_match_scan(const npc& subject, double now)
 	{
 		namespace game = hb::shared::game;
@@ -10924,6 +11117,8 @@ namespace hb::server
 		std::size_t chasing_peak = 0;
 		double tick_total_seconds = 0.0;
 		bool index_agrees = sim.tiles_match_scan();
+		std::size_t sleepers_compared = 0;
+		std::size_t sleepers_largest = 0;
 		for (int tick = 0; tick < tick_count; ++tick)
 		{
 			now += tick_seconds;
@@ -10960,10 +11155,14 @@ namespace hb::server
 				               std::all_of(sim.m_npcs.begin(), sim.m_npcs.end(),
 				                           [&sim, now](const npc& subject)
 				                           { return sim.lookups_match_scan(subject, now); });
+				index_agrees = index_agrees && sim.sleepers_match_scan(sleepers_compared, sleepers_largest);
 			}
 		}
 		check(index_agrees, "creature ai bench: on every tick the tile index lists what the full scans find, and on "
 		                    "every tenth it answers every creature's lookups as they do, ties included");
+
+		check(sleepers_compared != 0 && sleepers_largest >= 2,
+		      "creature ai bench: the wake lookup was compared with the roster scan on non-empty sets, two or more at once");
 
 		// Where everything ended, so two runs of one build can be told to agree.
 		std::uint64_t ending = fnv_offset;
@@ -11608,9 +11807,11 @@ namespace hb::server
 		namespace net = hb::shared::net;
 		hb::shared::util::self_test_checks check;
 
-		// 1. THE WIRE: the id, then twelve i32 in the contract's order.
+		// 1. THE WIRE: the id, twelve i32 in the contract's order, then the u8 INT-lift flag (HB-0568).
 		constexpr std::size_t rules_field_count = 12;
-		constexpr std::size_t rules_payload_bytes = net::message_id_size + rules_field_count * sizeof(std::int32_t);
+		constexpr std::size_t rules_payload_bytes =
+			net::message_id_size + rules_field_count * sizeof(std::int32_t) + sizeof(std::uint8_t);
+		constexpr std::uint8_t rules_flag_sample = 1; // the non-default value, so the byte is exercised
 		constexpr std::uint8_t rules_id_low = 0xF8;
 		net::world_rules sample;
 		sample.stat_cap_per = 1;
@@ -11625,6 +11826,7 @@ namespace hb::server
 		sample.shop_buyback_markup_per_mille = 10;
 		sample.shop_repair_rate_per_mille = 11;
 		sample.ranged_max_range_tiles = 12;
+		sample.spell_int_requirement_ignored = rules_flag_sample;
 		const net::message packed = sample.serialize();
 		const std::optional<net::world_rules> read_back = net::world_rules::deserialize(packed);
 		bool fields_in_order = packed.payload.size() == rules_payload_bytes;
@@ -11632,9 +11834,11 @@ namespace hb::server
 		{
 			fields_in_order = packed.payload[net::message_id_size + field * sizeof(std::int32_t)] == field + 1;
 		}
+		fields_in_order = fields_in_order && packed.payload.back() == rules_flag_sample;
 		check(fields_in_order && packed.payload[0] == rules_id_low && packed.payload[1] == 0 &&
 		          read_back.has_value() && *read_back == sample,
-		      "world_rules: id 0x00F8 then twelve little-endian i32 in the contract's order, 50 bytes, round trip");
+		      "world_rules: id 0x00F8, twelve little-endian i32 in the contract's order, then the u8 INT-lift flag, "
+		      "51 bytes, round trip");
 
 		constexpr int field_half = 4;
 		constexpr int player_offset = 2;
@@ -13860,8 +14064,7 @@ namespace hb::server
 
 		// 4. THE walk_ms DEFAULT PATH: 0 is the shared walk, a value retimes it, back to 0 reverts it; the glide is
 		// the walk, or the beat when the walk is longer.
-		const double default_walk_seconds = game::action_duration_seconds(
-			game::creature_action_timings[static_cast<std::size_t>(game::creature_action::walk)]);
+		const double default_walk_seconds = game::action_duration_seconds(game::timing_of(game::creature_action::walk));
 		const auto walk_of = [](const npc& subject)
 		{ return subject.entity.action_duration(static_cast<std::uint8_t>(game::creature_action::walk)); };
 		creature_template troll_row;

@@ -27,7 +27,7 @@ NAME_LOCALE = "enUS"
 COLUMNS = ("display_id", "color_id", "equip_position", "material_type", "item_type", "item_sub_type",
 	"is_equippable", "max_stack", "max_usage", "max_durability", "damage_min", "damage_max", "defense",
 	"mastery_id", "sex_restriction", "value", "is_sellable", "bind_type", "is_unique", "unique_equipped_limit",
-	"faction_restriction")
+	"faction_restriction", "is_dyable")
 EFFECT_SLOTS = ("effect_id1", "effect_id2", "effect_id3", "effect_id4")
 EFFECT_FIELDS = (("kind", "kind"), ("trigger", "trigger_type"), ("value_min", "value_min"),
 	("value_max", "value_max"), ("cooldown_ms", "cooldown_ms"))

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0573",
+  "summary": "Gate client login by version and build token",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T21:34:51Z",
+  "updated": "2026-10-14T21:37:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0568"
+    ]
+  },
+  "body": "Found during HB-0568 (2026-10-14): the client/server handshake has no build or version check. login_request carries only name and password; the only build-hash check is login<->world (0x0105/0x0106). A stale client can connect to a newer server and misread changed packets (today it is safe only because read_message tolerates trailing bytes). Proposal: a client build-id field at login, refused on mismatch with a clear message; a client<->server contract change.\n"
+}

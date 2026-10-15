@@ -37,6 +37,9 @@ namespace hb::server::login
 	{
 		sweep_request request;
 		request.owned = cache.owned();
+		// The animation table (HB-0544) is boot-only: the sweep never re-reads it, so the first-boot bytes stay
+		// served and match this process's table. Retuning it takes a restart.
+		std::erase(request.owned, hb::shared::net::cache_resource::animation);
 		request.locales = cache.locales();
 		{
 			const std::scoped_lock lock(m_mutex);

@@ -5,6 +5,7 @@
 #include "shared/db/database.h"
 #include "shared/util/claude_testing.h"
 
+#include <limits>
 #include <optional>
 #include <cstddef>
 #include <string>
@@ -93,9 +94,14 @@ namespace hb::server
 		[[nodiscard]] const load_report& report() const { return m_report; }
 
 	private:
+		// The largest price a cost row may hold: prices are int, and a wider amount would narrow into a wrong one.
+		static constexpr std::int64_t cost_amount_min = std::numeric_limits<int>::min();
+		static constexpr std::int64_t cost_amount_max = std::numeric_limits<int>::max();
+
 		// shop_item_costs onto the loaded listings: currency items only, gold as gold_price; a listing with no row or
-		// past max_shop_costs drops.
-		void attach_costs(hb::shared::db::database& world);
+		// past max_shop_costs drops. False (boot refused) when an amount does not fit the int a price is held in
+		// (HB-0533).
+		[[nodiscard]] bool attach_costs(hb::shared::db::database& world);
 		// Drops every listing with no cost row, past the cap, or naming one currency twice (HB-0531), each logged as a
 		// fault; the count dropped.
 		std::size_t prune_listings(const std::unordered_set<int>& priced, const std::unordered_set<int>& over_cap,

@@ -403,6 +403,9 @@
     <ClCompile Include="in_game_screen_pets.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
+    <ClCompile Include="particle_emitter.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="pet.cpp">
       <Filter>helbreath\entities</Filter>
     </ClCompile>
@@ -862,6 +865,9 @@
     <ClInclude Include="entity_hitmask.h">
       <Filter>helbreath\entities\hitmasks</Filter>
     </ClInclude>
+    <ClInclude Include="particle_emitter.h">
+      <Filter>engine</Filter>
+    </ClInclude>
     <ClInclude Include="pet.h">
       <Filter>helbreath\entities</Filter>
     </ClInclude>
@@ -1046,5 +1052,27 @@
     <ClInclude Include="world_connection.h">
       <Filter>helbreath\net</Filter>
     </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\light_probe.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\light_depth.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\column_depth.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\walk_behind.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+    <None Include="shaders\bubble_fade.hlsl">
+      <Filter>engine\shaders</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="client.rc">
+      <Filter>application</Filter>
+    </ResourceCompile>
   </ItemGroup>
 </Project>

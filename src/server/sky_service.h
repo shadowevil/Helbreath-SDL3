@@ -85,7 +85,11 @@ namespace hb::server
 			std::uint16_t day_seconds = 0;
 			std::uint16_t night_seconds = 0;
 		};
-		[[nodiscard]] phase_durations wire_phase_durations() const { return m_wire_phase_durations; }
+		// A paused clock sends no pace (zeros), which the client reads as "hold" until the next push.
+		[[nodiscard]] phase_durations wire_phase_durations() const
+		{
+			return m_clock_paused ? phase_durations{} : m_wire_phase_durations;
+		}
 
 		// A map's current levels (0..255 wire form); zeros for an unknown map.
 		struct sky_levels
@@ -111,6 +115,36 @@ namespace hb::server
 		// Takes the maps that are not among `present` out of the checkpoint, one warning each: their sky_state row
 		// went with the map, and an upsert of it is refused by the key to maps. Their weather still steps.
 		void drop_missing_maps(const std::vector<std::int64_t>& present);
+
+		// --- direct control (HB-0568: the offline demo's world commands; world thread) ---
+		// The weather bands in order, index for index with weather_bands.
+		enum class weather_kind : std::uint8_t
+		{
+			clear,
+			drizzle,
+			rain,
+			heavy_rain,
+			thunderstorm,
+		};
+		// Puts a map's weather (and clouds to match) at `intensity` (0..1) inside `kind`'s band at once and rests it
+		// there for `hold_seconds` before the sim rolls a new goal. False for a map the sky does not hold.
+		bool force_weather(std::int64_t map_id, weather_kind kind, double intensity, double hold_seconds,
+		                   double now_seconds);
+		// Moves the clock to t in [0, 1) (wrapped); the runtime pushes the clock after.
+		void set_time01(double time01);
+		// A paused clock holds its place; the weather keeps stepping.
+		void set_clock_paused(bool paused)
+		{
+			m_clock_paused = paused;
+		}
+		[[nodiscard]] bool clock_paused() const
+		{
+			return m_clock_paused;
+		}
+		[[nodiscard]] const sky_config& config() const
+		{
+			return m_config;
+		}
 
 #ifdef DEF_CLAUDE_TESTING
 		// Changed, unchanged, mixed, resumed and missing-map checkpoints, through a scripted backend.
@@ -204,6 +238,7 @@ namespace hb::server
 		// building map id -> its outdoor reference map's id (see load); levels_of resolves this chain outward
 		std::unordered_map<std::int64_t, std::int64_t> m_references;
 		double m_time01 = 0.5; // noon until load() resumes the stored clock
+		bool m_clock_paused = false; // set_clock_paused: update() leaves m_time01 where it is
 		// The clock the last checkpoint wrote; empty = unknown, so the next one writes it.
 		std::optional<double> m_saved_time01;
 		// A checkpoint that just lost a missing map goes again at once, not a period later.

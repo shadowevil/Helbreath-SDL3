@@ -102,6 +102,32 @@ namespace hb::server
 			return best;
 		}
 
+		// Calls `visit` with every occupant of `kind` within `radius` tiles (Chebyshev) of the tile, in no order.
+		template <typename visitor>
+		void for_each_within(std::int64_t map_id, int x, int y, int radius, occupant_kind kind, const visitor& visit) const
+		{
+			const map_cells* cells = cells_of(map_id);
+			if (cells == nullptr || radius < 0)
+			{
+				return;
+			}
+			for (int row = cells->row_of(y - radius); row <= cells->row_of(y + radius); ++row)
+			{
+				for (int column = cells->column_of(x - radius); column <= cells->column_of(x + radius); ++column)
+				{
+					for (const occupant& candidate : cells->cell(column, row))
+					{
+						const int dx = candidate.x > x ? candidate.x - x : x - candidate.x;
+						const int dy = candidate.y > y ? candidate.y - y : y - candidate.y;
+						if (candidate.kind == kind && std::max(dx, dy) <= radius)
+						{
+							visit(candidate);
+						}
+					}
+				}
+			}
+		}
+
 	private:
 		// Tiles per cell side, as a shift: 8 x 8 tiles, so an aggro radius reads a handful of cells.
 		static constexpr int cell_shift = 3;

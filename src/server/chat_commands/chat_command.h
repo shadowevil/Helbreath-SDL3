@@ -46,23 +46,31 @@ namespace hb::server::chat_commands
 		std::uint16_t request_id = 0; // the request's, for a command that answers later (HB-0477)
 	};
 
-	// One item row a command created, for the audit (hb_player chat_command_log_items).
+	// Which way an audited item moved (hb_player chat_command_log_items.direction, HB-0593). Never renumber a value.
+	enum class chat_command_item_direction : std::uint8_t
+	{
+		created = 0,
+		removed = 1,
+	};
+
+	// One item row a command created or removed, for the audit (hb_player chat_command_log_items).
 	struct chat_command_created_item
 	{
 		std::int64_t player_item_id = 0; // player_items.guid
 		std::int64_t item_id = 0;        // hb_world items id
 		std::int64_t quantity = 0;
 		std::int64_t color_id = 0;
+		chat_command_item_direction direction = chat_command_item_direction::created;
 	};
 
 	// What a command answers: the wire code and its raw arguments (at most chat_command_result::max_arguments),
-	// plus the server-only audit detail: whom it targeted and what it created.
+	// plus the server-only audit detail: whom it targeted and what it created or removed.
 	struct chat_command_result
 	{
 		hb::shared::net::chat_command_notice code = hb::shared::net::chat_command_notice::ok;
 		std::vector<std::string> args;
 		std::optional<std::int64_t> target_character_id;
-		std::vector<chat_command_created_item> created_items;
+		std::vector<chat_command_created_item> created_items; // removed rows too, by their direction
 		// The command answers later itself, echoing context.request_id; nothing is sent at dispatch (HB-0477).
 		bool deferred = false;
 	};

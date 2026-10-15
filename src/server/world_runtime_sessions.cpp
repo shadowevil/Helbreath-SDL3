@@ -207,9 +207,16 @@ namespace hb::server
 			log::info("world enter: character {} reached level {} under the current experience curve",
 			          claimed->character_id, session.stats.level);
 		}
+		// HB-0568: unlimited mana holds MP at its maximum from the first frame.
+		if (m_combat.spells.unlimited_mana)
+		{
+			session.current_mp = session.max_mp;
+		}
 		// Critical strikes (HB-0424): the stored count clamped to the settled level's cap; the minute clock starts now.
 		const int critical_cap = critical_strike_cap(session.stats.level);
-		session.critical_strikes = std::clamp(static_cast<int>(row.critical_strikes), 0, critical_cap);
+		session.critical_strikes = m_combat.critical_strikes_unlimited
+		                               ? critical_cap
+		                               : std::clamp(static_cast<int>(row.critical_strikes), 0, critical_cap);
 		session.next_critical_strike_seconds = m_now_seconds + critical_strike_regen_seconds;
 		session.sent_critical_strikes = session.critical_strikes;
 		session.sent_max_critical_strikes = critical_cap;
@@ -283,6 +290,7 @@ namespace hb::server
 			item.current_durability = static_cast<std::uint16_t>(durability);
 			item.max_durability = static_cast<std::uint16_t>(def->max_durability);
 			item.is_soulbound = item_row.is_soulbound ? 1 : 0; // HB-0502
+			item.color_id = static_cast<std::uint16_t>(item_row.color_id); // HB-0597
 			const int usage_count = static_cast<int>(item_row.usage_count);
 			if (usage_count != 0)
 			{
@@ -642,6 +650,9 @@ namespace hb::server
 		case message_id::use_item_request:
 			route_timed_request<use_item_request, &world_runtime::handle_use_item>(session, incoming, now);
 			break;
+		case message_id::use_item_on_item_request:
+			route_timed_request<use_item_on_item_request, &world_runtime::handle_use_item_on_item>(session, incoming, now);
+			break;
 		case message_id::revive_request:
 			route_timed_request<revive_request, &world_runtime::handle_revive>(session, incoming, now);
 			break;
@@ -695,6 +706,9 @@ namespace hb::server
 			break;
 		case message_id::chat_command_request:
 			route_timed_request<chat_command_request, &world_runtime::handle_chat_command>(session, incoming, now);
+			break;
+		case message_id::chat_value_query:
+			route_timed_request<chat_value_query, &world_runtime::handle_chat_value_query>(session, incoming, now);
 			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:

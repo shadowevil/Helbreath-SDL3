@@ -187,7 +187,6 @@ namespace hb::client
 
 		// the flat sale value (hb_world items.sell_price default) when the sell resolver cannot price an item
 		static constexpr int default_sell_price = 100;
-		static constexpr int default_max_durability = 1000; // equippables carry 1000 durability for now
 
 		// --- layout: the entry card, and the row pitch it repeats at ---
 		static constexpr int row_h = 64;        // one entry card's row pitch

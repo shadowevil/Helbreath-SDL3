@@ -310,7 +310,7 @@ namespace hb::client
 			values.emplace_back("tick_min", std::to_string(hb::shared::game::status_tick_roll_min));
 			values.emplace_back("tick_max", std::to_string(which.entry.magnitude));
 		}
-		// {arrow_protection_pct} stays unbound (visibly raw): the status cache blob carries only the magic row
+		values.emplace_back("arrow_protection_pct", std::to_string(row->arrow_protection_pct));
 		return values;
 	}
 

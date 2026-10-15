@@ -62,7 +62,11 @@ def clean_recipe(raw, catalog=None):
 				index, display_id))
 		if catalog is not None and not catalog.model_of(display_id):
 			raise ValueError("items[{}]: display_id {} has no model art".format(index, display_id))
-		recipe["items"].append({"display_id": display_id, "color_id": color_id, "equip_position": int(position)})
+		usage = item.get("color_usage", cfg.USAGE_ITEM)
+		if usage not in cfg.AUTHORABLE_USAGES or isinstance(usage, bool):
+			raise ValueError("items[{}]: color_usage must be one of {}".format(index, cfg.AUTHORABLE_USAGES))
+		recipe["items"].append({"display_id": display_id, "color_id": color_id, "color_usage": usage,
+			"equip_position": int(position)})
 
 	actions = dict(cfg.DEFAULT_ACTION_MAP)
 	actions.update(raw.get("actions", {}))

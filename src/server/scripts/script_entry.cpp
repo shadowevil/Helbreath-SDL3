@@ -13,17 +13,35 @@ namespace hb::server::scripts
 	{
 	}
 
-	void script_entry::record_fault(std::string_view what)
+	bool script_entry::mark_faulted(std::string_view what)
 	{
 		if (m_faulted)
 		{
-			return;
+			return false;
 		}
 		m_faulted = true;
 		m_fault = what;
+		return true;
+	}
+
+	void script_entry::record_fault(std::string_view what)
+	{
+		if (!mark_faulted(what))
+		{
+			return;
+		}
 		log::error("scripts: '{}' (id {}) disabled until restart - {}; its creatures, items and maps fall through to "
 		           "the next script or the default code",
 		           m_file_stem, m_id, what);
+	}
+
+	void script_entry::record_absent(std::string_view what)
+	{
+		if (!mark_faulted(what))
+		{
+			return;
+		}
+		log::debug("scripts: '{}' (id {}) skipped - {}", m_file_stem, m_id, what);
 	}
 
 	bool script_entry::take_slow_report()

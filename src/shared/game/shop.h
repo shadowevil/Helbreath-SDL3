@@ -90,4 +90,45 @@ namespace hb::shared::game
 		return value - static_cast<int>(city_tax_of(value, percent));
 	}
 
+	// The buy rate a shop may carry: 0 (pays nothing) up to the full value; 500 is 1999's half (HB-0588).
+	inline constexpr std::int32_t shop_buy_rate_max = static_cast<std::int32_t>(shop_per_mille_unit);
+	// 1999 halved a neutral (traveler) player's goods sale once more (Game.cpp:31089); gear is not halved.
+	inline constexpr std::int64_t shop_traveler_goods_divisor = 2;
+
+	// One unit's sale at a shop (HB-0588): pre_tax is the trade total the town taxes; unit is what the player is paid.
+	struct shop_sale_offer
+	{
+		bool sellable = false;
+		std::int64_t pre_tax = 0;
+		int unit = 0;
+	};
+
+	// THE sell price, shared by the quote and the sale (1999 Game.cpp:31084-31089, 31262-31283): value x buy rate,
+	// then gear (max_durability > 0) x remaining/max and refused at 0, goods halved again for a traveler, then the
+	// city tax. Integer floors in that order.
+	[[nodiscard]] constexpr shop_sale_offer shop_sale_unit_offer(int value, std::int32_t buy_rate_per_mille,
+	                                                             int current_durability, int max_durability,
+	                                                             bool traveler, int tax_percent)
+	{
+		std::int64_t scaled = static_cast<std::int64_t>(std::max(0, value)) *
+		                      std::clamp<std::int32_t>(buy_rate_per_mille, 0, shop_buy_rate_max) / shop_per_mille_unit;
+		if (max_durability > 0)
+		{
+			const int current = std::clamp(current_durability, 0, max_durability);
+			scaled = scaled * current / max_durability;
+		}
+		else if (traveler)
+		{
+			scaled /= shop_traveler_goods_divisor;
+		}
+		shop_sale_offer offer;
+		if (scaled <= 0)
+		{
+			return offer;
+		}
+		offer.pre_tax = std::min<std::int64_t>(scaled, std::numeric_limits<int>::max());
+		offer.unit = after_city_tax(static_cast<int>(offer.pre_tax), tax_percent);
+		offer.sellable = offer.unit > 0;
+		return offer;
+	}
 } // namespace hb::shared::game

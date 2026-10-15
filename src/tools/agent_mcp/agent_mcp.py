@@ -1625,12 +1625,15 @@ TOOLS = [
 		"description": "TESTING ITEM TINT (debug builds only, client side): force a recolour onto item art (HB-0441) - "
 		               "the luminance-preserving tint through each frame's tint mask, or the whole opaque frame when "
 		               "it has none. `display_id` picks one item display (omitted = every item); `rgb` is [r,g,b] "
-		               "0..255, or \"off\" to clear. Local only: nothing is sent to the server.",
+		               "0..255, or \"off\" to clear. `mode` \"add\" (HB-0569) lays signed offsets -255..255 over the "
+		               "art instead (the 1999 item colours); default \"luminance\". Local only: nothing is sent to "
+		               "the server.",
 		"inputSchema": {
 			"type": "object",
 			"properties": {
 				"display_id": {"type": "integer", "description": "item display id; omitted = every item"},
-				"rgb": {"type": ["array", "string"], "description": "[r, g, b] 0..255, or \"off\""},
+				"rgb": {"type": ["array", "string"], "description": "[r, g, b] 0..255 (-255..255 in add mode), or \"off\""},
+				"mode": {"type": "string", "enum": ["luminance", "add"], "description": "default luminance"},
 			},
 			"required": ["rgb"],
 		},
@@ -2687,7 +2690,7 @@ WORLD_TOOL_KEYS = {
 	"hb_set_time_of_day": ("client", "t01"),
 	"hb_set_audio": ("client", "master_muted", "master", "music", "effects", "persist"),
 	"hb_set_status": ("client", "status", "seconds", "target_id"),
-	"hb_set_item_tint": ("client", "display_id", "rgb"),
+	"hb_set_item_tint": ("client", "display_id", "rgb", "mode"),
 	"hb_cast_at": ("client", "object_id", "spell", "timeout_ms"),
 	"hb_path_bench": ("client", "fixture", "repeats", "raw"),
 	"hb_inject": ("client", "type", "rows", "object_id", "slot", "subtitle_id", "colour", "string_id", "audience", "id",
@@ -3509,6 +3512,8 @@ def run_world_tool(name, arguments, target):
 		args = {"rgb": arguments["rgb"]}
 		if arguments.get("display_id") is not None:
 			args["display_id"] = arguments["display_id"]
+		if arguments.get("mode"):
+			args["mode"] = arguments["mode"]
 		result, error = require_bridge(target, "set_item_tint", args)
 		if error:
 			return tool_error(error)

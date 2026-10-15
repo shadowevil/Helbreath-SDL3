@@ -33,6 +33,13 @@ namespace hb::client
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
 		// double-clicking a consumable uses it (guid); the owner sends the use_item_request
 		void set_use_handler(std::function<void(std::uint64_t)> handler) { m_on_use = std::move(handler); }
+		// a double-click is offered to the owner first (as the drag payload); returning true consumes it (a shop sale)
+		void set_double_click_handler(std::function<bool(const drag_payload&)> handler) { m_on_double_click = std::move(handler); }
+		// the front-most item under a SCREEN point, or 0 (an armed dye picks its target with it; HB-0597)
+		[[nodiscard]] std::uint64_t item_at_screen(int screen_x, int screen_y, screen_context& ctx)
+		{
+			return item_at(screen_x - m_panel.x, screen_y - m_panel.y, ctx);
+		}
 
 		void on_open(screen_context& ctx) override; // size to the chest sprite + centre, BEFORE the first render
 
@@ -73,6 +80,8 @@ namespace hb::client
 		bool handle_mouse_move(const event& incoming, screen_context& ctx);
 		bool handle_mouse_up(const event& incoming, screen_context& ctx);
 		void use_or_equip(std::uint64_t guid); // a double-click: a consumable is used, an equippable equipped
+		[[nodiscard]] drag_payload make_payload(const panel_item& item) const; // the drag payload for a bag item
+		bool offer_double_click(std::uint64_t guid); // true when the owner's override consumed the double-click
 		void begin_grab(std::uint64_t guid, int local_x, int local_y); // raise the item and hand it to the broker
 		void refresh_hover(const event& incoming, screen_context& ctx);
 		// the item's art rect relative to its position (opaque content bounds, or the placeholder square)
@@ -116,6 +125,7 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_equip;
 		std::function<void(std::uint64_t)> m_on_unequip; // fired when a worn item is dropped here from the doll
 		std::function<void(std::uint64_t)> m_on_use;     // fired when a consumable is double-clicked (use it)
+		std::function<bool(const drag_payload&)> m_on_double_click; // owner override, tried before use/equip
 
 		item_hitmask m_item_masks;      // pixel-perfect inventory-icon hit masks, lazily loaded
 		std::uint64_t m_hover_guid = 0; // item under the cursor (highlight), refreshed on each move

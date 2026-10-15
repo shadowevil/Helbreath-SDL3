@@ -1,0 +1,18 @@
+{
+  "id": "HB-0575",
+  "summary": "Localization key role.gm fails the key-shape check",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T21:45:38Z",
+  "updated": "2026-10-14T21:45:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen in the HB-0568 demo and the real game: item_service logs \"localization: key 'role.gm' is not <identifier>.<entity>.<field>\" at boot.\n"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0572",
+  "summary": "Game and demo icon from the Helbreath logo",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T19:39:38Z",
+  "updated": "2026-10-14T20:21:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0568"
+    ]
+  },
+  "body": "User 2026-10-14: set the main game and demo icon to C:\\Users\\ShadowEvil\\Pictures\\Helbreath\\Helbreath Icon copy.png (512x512 PNG, Helbreath The Heldenian logo). Exe icon (multi-size .ico via .rc) + window/taskbar icon.\n"
+}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "appearance_colors.h" // item_color
 #include "attribute_labels.h" // attribute_count - the seven primary attributes
 #include "dialog.h"
 #include "inventory_panel.h"  // panel_item
@@ -32,6 +33,8 @@ namespace hb::client
 
 		void set_look(const hb::shared::game::appearance& look) { m_look = look; }
 		void set_items(std::span<const panel_item> items);
+		// the worn item under a screen point, slot OR doll, or 0 (a drag source, and an armed dye's target; HB-0597)
+		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const;
 		void set_unequip_handler(std::function<void(std::uint64_t)> handler) { m_on_unequip = std::move(handler); }
 		// (guid, target_slot): target_slot names the finger a ring was dropped on, 0 lets the server choose
 		void set_equip_handler(std::function<void(std::uint64_t, std::uint8_t)> handler)
@@ -170,7 +173,7 @@ namespace hb::client
 			int order = 0;
 			std::uint64_t guid = 0;
 			int display_id = 0;         // for its tint mask (HB-0441)
-			std::uint16_t color_id = 0; // its tint (HB-0450)
+			appearance::item_color color; // its tint and palette usage (HB-0450, HB-0569)
 		};
 		struct slot_rect
 		{
@@ -183,16 +186,15 @@ namespace hb::client
 		static constexpr int panel_width = 335; // 25% wider than the original 268 so the stat columns breathe
 		static constexpr int panel_height = 392;
 
-		// --- doll draw layers, back to front (equip_layer_order); shirt first, then the cape, under the
-		// armour and helm (user order) ---
-		static constexpr int layer_cape = 2;
-		static constexpr int layer_leggings = 3;
-		static constexpr int layer_shirt = 1;
+		// --- doll draw layers, back to front (equip_layer_order); the 1999 DrawDialogBox_Character order ---
+		static constexpr int layer_cape = 1;
+		static constexpr int layer_leggings = 2;
+		static constexpr int layer_shirt = 3;
 		static constexpr int layer_feet = 4;
 		static constexpr int layer_chest_armor = 5;
-		static constexpr int layer_helm = 6;
+		static constexpr int layer_off_hand = 6;
 		static constexpr int layer_main_hand = 7;
-		static constexpr int layer_off_hand = 8;
+		static constexpr int layer_helm = 8;
 		static constexpr int layer_undrawn = layer_chest_armor; // an accessory with no doll overlay: the order is moot
 
 		// the doll's sprite_collection slots, and the sex code that picks the female doll
@@ -297,7 +299,6 @@ namespace hb::client
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it
 		// unequips); m_items never changes during it - the server's resnapshot does that
-		[[nodiscard]] std::uint64_t worn_item_at(int local_x, int local_y, screen_context& ctx) const; // slot OR doll
 		[[nodiscard]] std::uint64_t doll_item_at(int local_x, int local_y, screen_context& ctx) const; // doll overlays
 		// An equipped piece's on-doll draw origin, returning its frame or -1 if it has no overlay; draw_doll and
 		// doll_item_at share it so the placement math lives in one place.

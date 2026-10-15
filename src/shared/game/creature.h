@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/animation_table.h"
 #include "shared/game/entity.h"
 
 #include <algorithm>
@@ -10,31 +11,6 @@
 
 namespace hb::shared::game
 {
-
-	// The canonical entity ACTION ID the server sends; every entity pak stores its sheets in this order, an absent
-	// action keeping an empty sheet (the 1999 mob slots: stand / walk / attack / damage / dying).
-	enum class creature_action : std::uint8_t
-	{
-		stand,
-		walk,
-		attack,
-		hit,
-		dying,
-		count,
-	};
-
-	constexpr std::size_t creature_action_count = static_cast<std::size_t>(creature_action::count);
-
-	// Default monster timing (4 frames per direction, our own periods): stand/walk loop, the one-shots hold their
-	// final frame. A kind with other needs overrides action_timing_at / action_count.
-	constexpr std::array<action_timing, creature_action_count> creature_action_timings{{
-		{150, 4, true},  // stand
-		{80, 4, true},   // walk: a QUICK tile-slide (~320ms); the creature then rests until its ATime cadence
-		                 // (move_delay_ms), so even the fastest (ATime 400) keeps pace
-		{90, 4, false},  // attack
-		{110, 4, false}, // hit
-		{140, 4, false}, // dying (holds its final frame)
-	}};
 
 	// A generic world creature (monster / npc) with a stable display_id for its art; one needing its own logic
 	// derives from creature or entity.
@@ -81,7 +57,7 @@ namespace hb::shared::game
 				{
 					continue; // a missing/empty sheet for this action: keep its default
 				}
-				const action_timing& base = creature_action_timings[a];
+				const action_timing& base = animations().creature[a];
 				const int total_ms =
 					base.frame_period_ms * static_cast<int>(base.frames_per_direction);
 				m_timings[a].frames_per_direction = real_frames;
@@ -145,8 +121,8 @@ namespace hb::shared::game
 		// adding half a millisecond before truncating rounds a period to the nearest ms
 		static constexpr double round_to_nearest_ms = 0.5;
 
-		// per-INSTANCE timing: the default table, re-keyed by set_sheet_frame_counts() to this display_id's own sheets
-		std::array<action_timing, creature_action_count> m_timings = creature_action_timings;
+		// per-INSTANCE timing: the process table (animations()), re-keyed by set_sheet_frame_counts() to this display_id's own sheets
+		std::array<action_timing, creature_action_count> m_timings = animations().creature;
 	};
 
 } // namespace hb::shared::game

@@ -13,6 +13,7 @@
 #include "sound_manager.h"
 #include "sprite.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 #include "shared/util/log.h"
@@ -282,7 +283,7 @@ namespace hb::client
 			};
 			const std::array<int, appearance_row_count> counts{
 				game::appearance_sex_count, palette_count(game::appearance_usage::skin),
-				game::appearance_hair_style_count, palette_count(game::appearance_usage::hair),
+				game::animations().hair_style_count, palette_count(game::appearance_usage::hair),
 				palette_count(game::appearance_usage::underwear)};
 			const std::array<int*, appearance_row_count> values{&m_gender, &m_skin, &m_hair_style, &m_hair_color,
 			                                                    &m_underwear_color};

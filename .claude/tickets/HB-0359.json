@@ -1,7 +1,7 @@
 {
   "id": "HB-0359",
   "summary": "Dev tooling papercuts: Invoke-HbMysql headers, dev_servers log line, launch mute CRLF, stale handles, items reader",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:06Z",
-  "updated": "2026-10-05T19:29:06Z",
+  "updated": "2026-10-14T17:49:13Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0319"
     ]
   },
-  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\n- `Invoke-HbMysql` prints no column headers, so unlabelled rows are easy to misread.\n- `dev_servers.ps1` logs \"could not copy server binaries ... user-mapped section\" when restarted straight after a stop, although the binaries already matched the build.\n- `hb_flow launch` config mute writes `client.json` LF-only while the client rewrites it CRLF, so naive diffs are noisy.\n- `hb_flow launch` should drop `hb_clients` handles that point at the port it launches on.\n- No tracked reader for a character's items with their definitions' max durability (`hb_flow items` or `test_accounts.py show-items`); agents write the joins by hand."
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\n- `Invoke-HbMysql` prints no column headers, so unlabelled rows are easy to misread.\n- `dev_servers.ps1` logs \"could not copy server binaries ... user-mapped section\" when restarted straight after a stop, although the binaries already matched the build.\n- `hb_flow launch` config mute writes `client.json` LF-only while the client rewrites it CRLF, so naive diffs are noisy.\n- `hb_flow launch` should drop `hb_clients` handles that point at the port it launches on.\n- No tracked reader for a character's items with their definitions' max durability (`hb_flow items` or `test_accounts.py show-items`); agents write the joins by hand.\n\n**User triage 2026-10-14:** PM tooling; fixed as needed, no ticket.\n"
 }

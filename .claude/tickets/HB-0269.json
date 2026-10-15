@@ -1,7 +1,7 @@
 {
   "id": "HB-0269",
   "summary": "wake_creatures_near walks the map's whole creature roster on every player step; the tile index can answer it",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "server",
   "created": "2026-10-01T17:34:32Z",
-  "updated": "2026-10-01T17:34:32Z",
+  "updated": "2026-10-14T18:23:28Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0266"
     ]
   },
-  "body": "Found during HB-0266 (server agent, 2026-10-01); left out of that ticket's scope.\n\nworld_runtime::wake_creatures_near walks the whole creature roster of the player's map on every validated player step (and on enter and warp), comparing each sleeping creature's distance to the activation radius. On middleland that is 377 creatures per step per player.\n\nHB-0266 added a per-map tile index (src/server/tile_index.h) that answers 'who is within N tiles' from 8x8 cells; it holds LIVE creatures whether awake or asleep, so the wake pass can become a lookup of the cells around the mover with a 'not awake' accept.\n\nNot measured in isolation: the sim report's creature-ai timers do not cover it (it runs in the move handler, not in tick_npcs). Measure first (Debug and Release, .claude/docs/performance_measurement.md), then change.\n"
+  "body": "Found during HB-0266 (server agent, 2026-10-01); left out of that ticket's scope.\n\nworld_runtime::wake_creatures_near walks the whole creature roster of the player's map on every validated player step (and on enter and warp), comparing each sleeping creature's distance to the activation radius. On middleland that is 377 creatures per step per player.\n\nHB-0266 added a per-map tile index (src/server/tile_index.h) that answers 'who is within N tiles' from 8x8 cells; it holds LIVE creatures whether awake or asleep, so the wake pass can become a lookup of the cells around the mover with a 'not awake' accept.\n\nNot measured in isolation: the sim report's creature-ai timers do not cover it (it runs in the move handler, not in tick_npcs). Measure first (Debug and Release, .claude/docs/performance_measurement.md), then change.\n\n**User triage 2026-10-14:** Still walks the roster (world_runtime_creature_ai.cpp:467-484), not the tile index; stays open.\n\n**Verified 2026-10-14:** world_self_test_verify.ps1 PASS on the new build (includes the sleepers_near vs roster-scan equivalence check).\n"
 }

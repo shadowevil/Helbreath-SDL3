@@ -65,7 +65,7 @@ namespace hb::client
 
 	std::uint8_t in_game_screen::attack_modes_now() const
 	{
-		// HB-0378: both halves raw, the Ctrl+A latch and a held Ctrl; the server reads them through may_strike
+		// HB-0378: both halves raw, the Home-key latch and a held Ctrl; the server reads them through may_strike
 		return hb::shared::net::pack_attack_modes(m_context.game.safe_attack, m_context.ctrl_down);
 	}
 
@@ -102,6 +102,11 @@ namespace hb::client
 		if (m_player_dead)
 		{
 			return cursor_frame_default;
+		}
+		// HB-0597: an armed dye picks an item, so it shows 1999's item-select reticle everywhere
+		if (m_dye_tool_guid != 0)
+		{
+			return cursor_frame_select_item;
 		}
 		// an armed spell-book effect OR spell: show the casting cursor everywhere, so a click casts (not a move)
 		if (!m_cast_effect_id.empty() || !m_cast_spell_id.empty())
@@ -166,9 +171,10 @@ namespace hb::client
 	bool in_game_screen::cursor_centered() const
 	{
 		// centre-anchor only the grab-hand frames (their two frames differ in size, so a top-left anchor would
-		// make the hand jump between them); every other cursor keeps the pointer's top-left tip anchor.
+		// make the hand jump between them) and the item-select reticle (1999 aims with its centre); every other
+		// cursor keeps the pointer's top-left tip anchor.
 		const int frame = cursor_frame();
-		return frame == cursor_frame_grab_1 || frame == cursor_frame_grab_2;
+		return frame == cursor_frame_grab_1 || frame == cursor_frame_grab_2 || frame == cursor_frame_select_item;
 	}
 
 	const remote_entity* in_game_screen::remote_of(std::uint32_t object_id) const

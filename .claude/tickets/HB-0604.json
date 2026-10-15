@@ -1,0 +1,20 @@
+{
+  "id": "HB-0604",
+  "summary": "Dyed item shows its normal colour while on the ground",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-15T16:38:57Z",
+  "updated": "2026-10-15T16:38:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0597"
+    ]
+  },
+  "body": "Found 2026-10-15 (HB-0603): ground_item_appeared (protocol.h ~2339) has no colour field, so a dyed item lying on the ground draws in its type's colour (it regains its dye on pickup). Fix: append u16 color_id to ground_item_appeared (server fills from ground_item.color_id; client draws via color_of_piece).\n"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0588",
+  "summary": "Shop sell-back to match 1999: buy_rate 500 + durability wear",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T12:07:03Z",
+  "updated": "2026-10-15T12:46:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0585"
+    ]
+  },
+  "body": "User 2026-10-15 wants shop prices to match 1999 as closely as possible. In 1999, goods and consumables sold back at price/2 (HGServer/Game.cpp:31084), halved again for a neutral player (:31089). Weapons and armour sold back at price x remaining/max durability x 0.5 (Game.cpp:31262-31283), and could not be sold at 0 durability. Ours pays value x buy_rate/1000 (world_runtime_shops.cpp:220-224) with no wear term, and shop_service.cpp:47 refuses any buy_rate other than 1000 at boot. Server: accept buy_rate 500 and add the wear term (plus the neutral halving if it fits our faction model). SQL then sets buy_rate 500 in a one-line migration.\n"
+}

@@ -1,7 +1,7 @@
 {
   "id": "HB-0426",
   "summary": "Safe mode: Home key, and right-click the combat button to toggle",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-14T18:31:30Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Safe mode needs to be moved to the 'home' key and enabled/disabled via right click on the combat button on the action bar.\""
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"Safe mode needs to be moved to the 'home' key and enabled/disabled via right click on the combat button on the action bar.\"\n\n**User triage 2026-10-14:** Needs working.\n\n**Verified 2026-10-14 (test agent):** Home toggles (notices + state), right-click combat button toggles, Ctrl+A inert, Home in chat input moves the caret only; icon red/yellow in combat stance.\n"
 }

@@ -1,0 +1,1898 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="application">
+      <UniqueIdentifier>{93a88592-0b55-59e2-a108-c98ac5262057}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\client">
+      <UniqueIdentifier>{0578ebb4-a714-5a14-891d-ed6d7a528975}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\demo">
+      <UniqueIdentifier>{e8097991-7b32-5bcf-a987-87fb478448a9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\demo\replaced">
+      <UniqueIdentifier>{ec7d9b45-1bec-58cd-a453-a9ffb6b8b9c7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\demo\world">
+      <UniqueIdentifier>{0d38ce9d-3e6f-5017-b6c0-1a1d6f142353}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\loginserver">
+      <UniqueIdentifier>{ad37c839-9bbb-529b-b624-7da628c5f3a6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\settings">
+      <UniqueIdentifier>{8f47ba30-9762-5f39-85e3-9b0f6a4a88b3}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="application\testing">
+      <UniqueIdentifier>{b8a5acf7-de08-54d3-a1eb-595a83a3c8e0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine">
+      <UniqueIdentifier>{c55dbfb4-5872-5b97-937f-3a0b6e65f8cc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\assets">
+      <UniqueIdentifier>{ca940acc-6352-5793-9a2d-5c3fb771f04c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\audio">
+      <UniqueIdentifier>{cc7a4938-e447-5ba6-9312-f85bb45d1ee2}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\audio\backend">
+      <UniqueIdentifier>{474a09f0-0fd4-59ef-ab3d-c218225e5796}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\demo">
+      <UniqueIdentifier>{0cbe7630-4496-5495-8886-2c1ef2fe1f88}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\demo\db">
+      <UniqueIdentifier>{8f5f27e5-3947-5d8b-8820-1faf0020c7f7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\demo\vault">
+      <UniqueIdentifier>{a6b04bfb-eaa0-513c-a309-18b4a147fb0d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\fonts">
+      <UniqueIdentifier>{e6f648ac-e4dd-5819-9afb-36038f764137}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\lighting">
+      <UniqueIdentifier>{83c25bef-76fb-5ff1-bc56-f6900cfd5108}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\rendering">
+      <UniqueIdentifier>{0f76f9f1-9a84-5746-9c88-e38dfcf7cfca}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\scaling">
+      <UniqueIdentifier>{8a6708e0-fea2-5459-96db-6817926a994f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\screen_framework">
+      <UniqueIdentifier>{948f27c5-2f5d-5572-9679-46973941cabc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shaders">
+      <UniqueIdentifier>{2713e193-2b28-5ef6-b167-fac0bb20ba96}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shared">
+      <UniqueIdentifier>{71cee2ab-c1b5-589e-82a2-47d71a82d8dc}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shared\db">
+      <UniqueIdentifier>{47c3d3be-239f-51c2-9717-17a80efba3d6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shared\game">
+      <UniqueIdentifier>{78da1c3c-de7f-57d0-8c45-997a1334944e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shared\net">
+      <UniqueIdentifier>{fe1512cb-550a-514b-b374-0e156467de69}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\shared\util">
+      <UniqueIdentifier>{20727c06-03b6-53e7-9a1f-9d6afbd30914}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\sprites">
+      <UniqueIdentifier>{9cfb0ffa-da98-5654-8ed1-60552cee5e83}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\tiles">
+      <UniqueIdentifier>{6ea25074-9656-54dd-9b3e-351e7f44c35b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="engine\ui">
+      <UniqueIdentifier>{69700405-6464-59c0-908e-82ebc5a23654}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath">
+      <UniqueIdentifier>{1f910aaf-a7d2-51b3-a2d7-16ff0e8f0f54}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content">
+      <UniqueIdentifier>{b3eab034-5d42-5dc3-ae0f-41f620aed1ef}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content\emoji">
+      <UniqueIdentifier>{a240f4c6-2a65-53db-ba43-93116cc3ce73}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content\items">
+      <UniqueIdentifier>{1b0531ab-63f0-5300-ad7a-ab895cf49af8}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\content\objects">
+      <UniqueIdentifier>{bbccc0e7-21ca-5d70-90b0-c65003356e90}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs">
+      <UniqueIdentifier>{d7bb0488-6046-5914-8ecd-c5f5ea2ae337}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\character">
+      <UniqueIdentifier>{dea96815-2a24-5c8e-bdd1-92664f40906d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\drag_drop">
+      <UniqueIdentifier>{c54d71da-47a1-5535-8a2e-674392c3c20b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\maps">
+      <UniqueIdentifier>{2fe38a42-2b04-5d89-b06e-4e4a76ca9b21}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\revival">
+      <UniqueIdentifier>{f5681699-f29a-5092-815d-83788ab08f7d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\shop">
+      <UniqueIdentifier>{88732597-bf64-53da-a9f4-2cac88bf4d69}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\skills">
+      <UniqueIdentifier>{7dff4e33-610d-5ecc-819d-68e2cb9d3d66}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\entities">
+      <UniqueIdentifier>{6311d3b5-cd0e-50a2-9b96-43ac3766d504}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\entities\hitmasks">
+      <UniqueIdentifier>{2876e379-fed0-573d-9d26-934df92428a1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\entities\renderers">
+      <UniqueIdentifier>{0412d001-1b98-58e1-8c9e-2270117a40be}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\entities\shadows">
+      <UniqueIdentifier>{9ee34468-61d4-51c4-824b-4907d865acc9}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\hud">
+      <UniqueIdentifier>{c4d65585-36e3-5c6b-8a11-1e105dabe447}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\hud\minimap">
+      <UniqueIdentifier>{caf15fe8-4f56-5c02-be54-feb33c6f721f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\hud\status">
+      <UniqueIdentifier>{2e7f670f-8662-5dce-ba25-dad4cd47468a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\net">
+      <UniqueIdentifier>{960763d5-6f36-5868-8b6a-7d0a7e28b4de}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\screens">
+      <UniqueIdentifier>{03566e5a-dc46-5364-b71b-94deace773ab}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\screens\in_game">
+      <UniqueIdentifier>{f04fc9c7-d058-5d89-8647-59fd87235fc1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server">
+      <UniqueIdentifier>{c2b8be34-85ac-5866-981d-310af2ad3f74}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\chat_commands">
+      <UniqueIdentifier>{6058edbc-40c9-5926-8d0a-d07c337f2b22}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts">
+      <UniqueIdentifier>{17bb1551-8b45-599b-8d32-0a3b732a2f7a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\behavior">
+      <UniqueIdentifier>{a8b18410-b699-5a75-a7b0-f735ddca3b7d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity">
+      <UniqueIdentifier>{e51f9655-d993-5a2f-bb27-ceef535b7c75}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\attack_modules">
+      <UniqueIdentifier>{ebb27296-0ff1-5dec-929e-f9ae6a8c9c3a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\beholder">
+      <UniqueIdentifier>{6da75112-33a5-5c0f-8ab2-ed5d04ba69c1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\centaurus">
+      <UniqueIdentifier>{c22787d1-a33b-59cc-a0bb-0ebef3907369}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\cyclops">
+      <UniqueIdentifier>{502c7019-d050-55c6-a20b-586d3f70d548}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\demon">
+      <UniqueIdentifier>{af5ff9a1-be64-58c6-b911-1c8ead996d72}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\dragon">
+      <UniqueIdentifier>{50536bc7-4f4d-5a6d-9a33-fd255607a073}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\ettin">
+      <UniqueIdentifier>{3e9bcf9c-1d0d-5830-9bbc-f832194cca6f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\fire_wyvern">
+      <UniqueIdentifier>{96b5a9d2-d0a3-55fe-9ba7-6b86238ef49f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\frost">
+      <UniqueIdentifier>{72a178a3-d2cf-558d-b16f-a956fe8c4a54}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\gargoyle">
+      <UniqueIdentifier>{c60dcfad-8896-52a4-9cbf-cdc104ace688}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\giant_frog">
+      <UniqueIdentifier>{445fcf4d-2426-55b9-8b66-ac3a8cc1b28f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\giant_lizard">
+      <UniqueIdentifier>{ace1349b-9237-530d-8153-67bf501042b0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\guard">
+      <UniqueIdentifier>{e38d9989-a830-5fc9-bd4f-8d749d52c476}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\hellclaw">
+      <UniqueIdentifier>{7f577e29-21b8-5af5-be9a-0cb04a58af9d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\hellhound">
+      <UniqueIdentifier>{2ca4116a-182c-5d2a-81fa-ba018830adca}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\liche">
+      <UniqueIdentifier>{e7a85046-218e-54b1-a51c-5447e2d34311}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\master_mage_orc">
+      <UniqueIdentifier>{a858e7ef-57e1-5056-8414-b7fed5a35bbb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\minotaur">
+      <UniqueIdentifier>{2be5a428-1a61-5147-8576-09b34dc4646a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\nizie">
+      <UniqueIdentifier>{d98df3b0-6878-5034-8b15-cb8d7b0f1ffd}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\ogre">
+      <UniqueIdentifier>{bdd5a10a-4a4c-5b81-bf49-390df7ce00b0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\orc_mage">
+      <UniqueIdentifier>{6cec0107-81e6-59e2-a904-ab4703840d05}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\skeleton">
+      <UniqueIdentifier>{fdcc21ae-d0a6-53db-bdb6-5f2d3db69bcf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\stalker">
+      <UniqueIdentifier>{e8035c3f-f8cd-54a3-8ce6-d6e7ba122a6a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\tentocle">
+      <UniqueIdentifier>{be46e5a1-63ad-51dd-9653-015576e8713c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\tigerworm">
+      <UniqueIdentifier>{c8b58506-9746-55a5-bd38-0c101b9e847e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\unicorn">
+      <UniqueIdentifier>{7924d0ab-cf4d-5e74-a4dc-5283cbb6eda0}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity\wyvern">
+      <UniqueIdentifier>{d4056eb6-4090-58c4-ac51-3b2b7b30605d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\server\scripts\entity_modifier">
+      <UniqueIdentifier>{afc7777c-d570-5149-a13c-11ed50881a8d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\spells">
+      <UniqueIdentifier>{1a296fc0-24e4-5e8c-9c13-31e8ddaeb743}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\spells\lightning">
+      <UniqueIdentifier>{af6e72e9-1249-5b9d-840d-e27834c06ddb}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world">
+      <UniqueIdentifier>{cfe51906-8e24-548b-84e5-b1f9c22d53be}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world\atmosphere">
+      <UniqueIdentifier>{62812488-465d-5145-b916-3c4a2e71b5e6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\world\lighting_data">
+      <UniqueIdentifier>{78f5dec8-b5fd-5736-a76a-704f02a227be}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="window">
+      <UniqueIdentifier>{eb89a29c-98c1-5631-bbc8-5eeed959c433}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(HbRoot)src\client\account_create_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\agent_bridge.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\agent_journal.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\frame_timing.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\packet_journal.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\process_memory.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ambient_director.cpp">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\appearance_colors.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\application.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\asset_archives.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\audio_impl.cpp">
+      <Filter>engine\audio\backend</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)external\stb\include\stb\stb_vorbis.c">
+      <Filter>engine\audio\backend</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\camera.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\character_create_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\character_select_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\character_sheet_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\chat_command_input.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\chat_overlay.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\content_cache.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\portrait.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\bigmap_dialog.cpp">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\entering_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\content_box.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\dialog.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\drag_broker.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\connection_lost_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\mailbox_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\yes_no_dialog.cpp">
+      <Filter>helbreath\dialogs\drag_drop</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\quantity_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\npc_dialogue_bar.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\clipboard.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\exit_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\entity_hitmask.cpp">
+      <Filter>helbreath\entities\hitmasks</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\creature_renderer.cpp">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\player_renderer.cpp">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\font.cpp">
+      <Filter>engine\fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\font_cache.cpp">
+      <Filter>engine\fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\client_config.cpp">
+      <Filter>application</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\game_settings.cpp">
+      <Filter>application\settings</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\graphics_settings.cpp">
+      <Filter>application\settings</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\inventory_panel.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\inventory_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\item_art.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\doll_layout.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\item_catalog.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tint_recolor.cpp">
+      <Filter>engine\sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\item_hitmask.cpp">
+      <Filter>helbreath\entities\hitmasks</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\emoji_store.cpp">
+      <Filter>helbreath\content\emoji</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\item_text.cpp">
+      <Filter>helbreath\content\items</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\lang.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\map_environment.cpp">
+      <Filter>helbreath\world\lighting_data</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\weather.cpp">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\effect_player.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\spell_player.cpp">
+      <Filter>helbreath\spells</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\bolt_geometry.cpp">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\static_electricity.cpp">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\critical_static.cpp">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\set_shadow_trail.cpp">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tuning_json.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\spell_book_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\skills_dialog.cpp">
+      <Filter>helbreath\dialogs\skills</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\spell_text.cpp">
+      <Filter>helbreath\content</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tooltip_style.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\version_stamp.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\panel.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\fog_field.cpp">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\particle_system.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\particle_emitter.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\pet.cpp">
+      <Filter>helbreath\entities</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\pivot_reload.cpp">
+      <Filter>application\testing</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\text_box.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\helbreath_game.cpp">
+      <Filter>application\client</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\light_emitters.cpp">
+      <Filter>helbreath\world\lighting_data</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_agent.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_audio.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_debug_overlays.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_dialogs.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_hud.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_input.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_interaction.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_items.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_lighting.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_movement.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_network.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_objects.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_occlusion.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_overlays.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_pets.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_shop.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_spell_book.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_spells.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_status_visuals.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_critical_static.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\in_game_screen_world_draw.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\loading_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\login_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\minimap.cpp">
+      <Filter>helbreath\hud\minimap</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\minimap_cache.cpp">
+      <Filter>helbreath\hud\minimap</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\minimap_dialog.cpp">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ogg_decode.cpp">
+      <Filter>engine\audio\backend</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\overlay.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\screen_manager.cpp">
+      <Filter>engine\screen_framework</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\gm_tag_art.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\say_bubbles.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\rich_text.cpp">
+      <Filter>engine\fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\status_feed.cpp">
+      <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sdl_renderer.cpp">
+      <Filter>engine\rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\server_request.cpp">
+      <Filter>helbreath\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\shadow.cpp">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\status_icon_bar.cpp">
+      <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\puff_trail.cpp">
+      <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\status_overlays.cpp">
+      <Filter>helbreath\hud\status</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\splash_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sprite.cpp">
+      <Filter>engine\sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\resurrect_offer_dialog.cpp">
+      <Filter>helbreath\dialogs\revival</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\revive_dialog.cpp">
+      <Filter>helbreath\dialogs\revival</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\settings_dialog.cpp">
+      <Filter>helbreath\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\shop_dialog.cpp">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\shop_confirm_dialog.cpp">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\settings_catalog.cpp">
+      <Filter>application\settings</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\settings_controls.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sound_bindings.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sound_catalog.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sound_manager.cpp">
+      <Filter>engine\audio</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sound_settings.cpp">
+      <Filter>application\settings</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\stat_allocate_dialog.cpp">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\settings_screen.cpp">
+      <Filter>helbreath\screens</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sprite_collection.cpp">
+      <Filter>engine\sprites</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\pixel_art_upscaler.cpp">
+      <Filter>engine\scaling</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\sharp_resampler.cpp">
+      <Filter>engine\scaling</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ui_frame_sizes.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tile_atlas.cpp">
+      <Filter>engine\tiles</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tile_sheet_cache.cpp">
+      <Filter>engine\tiles</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ui_controls.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ui_icons.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\ui_layout.cpp">
+      <Filter>engine\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tile_sheet_set.cpp">
+      <Filter>engine\tiles</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tile_variant.cpp">
+      <Filter>engine\tiles</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\teleport_smoke.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\destination_aim.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\tap_marker.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\world_connection.cpp">
+      <Filter>helbreath\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\stb_implementation.cpp">
+      <Filter>engine\assets</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\truetype_implementation.c">
+      <Filter>engine\fonts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\window.cpp">
+      <Filter>window</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\client\worker_pool.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
+    <ClInclude Include="$(HbRoot)src\client\account_create_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\agent_bridge.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\agent_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\frame_timing.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\packet_journal.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\process_memory.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\agent_widget.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ambient_director.h">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\angles.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\application.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\asset_archives.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\camera.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\cover_fit.h">
+      <Filter>engine\scaling</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\character_create_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\character_select_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\character_sheet_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\dialogs.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\chat_command_input.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\chat_overlay.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\content_cache.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\portrait.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\bigmap_dialog.h">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\entering_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\content_box.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\dialog.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\connection_lost_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\mailbox_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\yes_no_dialog.h">
+      <Filter>helbreath\dialogs\drag_drop</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\quantity_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\dialog_id.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\drag_broker.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\drag_payload.h">
+      <Filter>helbreath\dialogs\drag_drop</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_drop_target.h">
+      <Filter>helbreath\dialogs\drag_drop</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\npc_dialogue_bar.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_typewriter.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\appearance_colors.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\attribute_labels.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\asset_ids.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\clipboard.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\events.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\exit_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\inventory_panel.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\inventory_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_art.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\doll_layout.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_catalog.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tint_recolor.h">
+      <Filter>engine\sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_hitmask.h">
+      <Filter>helbreath\entities\hitmasks</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_text.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\item_ui_constants.h">
+      <Filter>helbreath\content\items</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\fireflies.h">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\emoji_store.h">
+      <Filter>helbreath\content\emoji</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\lang.h">
+      <Filter>engine\assets</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\map_environment.h">
+      <Filter>helbreath\world\lighting_data</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\object_display_ids.h">
+      <Filter>helbreath\content\objects</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\object_tree_table.h">
+      <Filter>helbreath\content\objects</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\weather.h">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\effect_player.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\spell_player.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\bolt_geometry.h">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\static_electricity.h">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\critical_static.h">
+      <Filter>helbreath\spells\lightning</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\set_shadow_trail.h">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tuning_json.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\spell_book_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\skills_dialog.h">
+      <Filter>helbreath\dialogs\skills</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\mastery_display.h">
+      <Filter>helbreath\dialogs\skills</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\skills_placeholder.h">
+      <Filter>helbreath\dialogs\skills</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\spell_text.h">
+      <Filter>helbreath\content</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tooltip_style.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\version_stamp.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\panel.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\fog_field.h">
+      <Filter>helbreath\world\atmosphere</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\particle_system.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\particle_emitter.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\pet.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\pivot_reload.h">
+      <Filter>application\testing</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\text_box.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\resurrect_offer_dialog.h">
+      <Filter>helbreath\dialogs\revival</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\revive_dialog.h">
+      <Filter>helbreath\dialogs\revival</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\settings_dialog.h">
+      <Filter>helbreath\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\shop_dialog.h">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\shop_confirm_dialog.h">
+      <Filter>helbreath\dialogs\shop</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\stat_allocate_dialog.h">
+      <Filter>helbreath\dialogs\character</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\settings_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_colors.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_controls.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_icons.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_layout.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_effects.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\client_session.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\doll.h">
+      <Filter>helbreath\entities</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\entity_hitmask.h">
+      <Filter>helbreath\entities\hitmasks</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\creature_renderer.h">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\entity_renderer.h">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\player_renderer.h">
+      <Filter>helbreath\entities\renderers</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\font.h">
+      <Filter>engine\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\font_cache.h">
+      <Filter>engine\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\game.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\client_config.h">
+      <Filter>application</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\game_settings.h">
+      <Filter>application\settings</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\graphics_settings.h">
+      <Filter>application\settings</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\helbreath_game.h">
+      <Filter>application\client</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\in_game_screen.h">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\light_controller.h">
+      <Filter>engine\lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\light_emitters.h">
+      <Filter>helbreath\world\lighting_data</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\light_field.h">
+      <Filter>engine\lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\light_shaders.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\smoke_shader.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\aa_shaders.h">
+      <Filter>engine\shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\light_source.h">
+      <Filter>engine\lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\loading_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\login_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\main_menu_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\minimap.h">
+      <Filter>helbreath\hud\minimap</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\minimap_cache.h">
+      <Filter>helbreath\hud\minimap</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\minimap_dialog.h">
+      <Filter>helbreath\dialogs\maps</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\object_shadow_table.h">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ogg_decode.h">
+      <Filter>engine\audio\backend</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\overlay.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\renderer.h">
+      <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\screen.h">
+      <Filter>engine\screen_framework</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\screen_manager.h">
+      <Filter>engine\screen_framework</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\gm_tag_art.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\say_bubbles.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\rich_text.h">
+      <Filter>engine\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\status_feed.h">
+      <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sdl_renderer.h">
+      <Filter>engine\rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\server_request.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\shadow.h">
+      <Filter>helbreath\entities\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\status_icon_bar.h">
+      <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\flash_spec.h">
+      <Filter>helbreath\spells</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\puff_trail.h">
+      <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\status_overlays.h">
+      <Filter>helbreath\hud\status</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\settings_catalog.h">
+      <Filter>application\settings</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\settings_controls.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sound_bindings.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sound_catalog.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sound_manager.h">
+      <Filter>engine\audio</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sound_settings.h">
+      <Filter>application\settings</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\splash_screen.h">
+      <Filter>helbreath\screens</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sprite.h">
+      <Filter>engine\sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sprite_collection.h">
+      <Filter>engine\sprites</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\pixel_art_upscaler.h">
+      <Filter>engine\scaling</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\sharp_resampler.h">
+      <Filter>engine\scaling</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\ui_frame_sizes.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\stb_config.h">
+      <Filter>engine\fonts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tile_atlas.h">
+      <Filter>engine\tiles</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tile_sheet_cache.h">
+      <Filter>engine\tiles</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tile_sheet_set.h">
+      <Filter>engine\tiles</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tile_variant.h">
+      <Filter>engine\tiles</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\teleport_smoke.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\destination_aim.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\tap_marker.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\window.h">
+      <Filter>window</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\world_assets.h">
+      <Filter>helbreath\world</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\world_connection.h">
+      <Filter>helbreath\net</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\client\worker_pool.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClCompile Include="$(HbRoot)src\shared\game\character_creation.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\chat_command_parse.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\rich_text_parse.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\db\schemas.cpp">
+      <Filter>engine\shared\db</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\entity.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\entity_registry.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\map_file.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\map_repository.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\object_footprint.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\path_candidates.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\path_planner.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\pathfinding.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\game\relationship.cpp">
+      <Filter>engine\shared\game</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\compression.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\net\cache_service.cpp">
+      <Filter>engine\shared\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\net\connection.cpp">
+      <Filter>engine\shared\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\net\protocol.cpp">
+      <Filter>engine\shared\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\net\tcp_socket.cpp">
+      <Filter>engine\shared\net</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\config.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\database_config.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\file_source.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\log.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\precise_sleep.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\version.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\shared\util\password.cpp">
+      <Filter>engine\shared\util</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_chat_commands.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_chat_commands.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\chat_commands\chat_command_manager.cpp">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\chat_commands\cmd_gm.cpp">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\chat_commands\cmd_reload.cpp">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\chat_commands\cmd_spawn.cpp">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\chat_log.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\combat_config.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\content_reload.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\creature_activity.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\creature_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\tile_index.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\dialogue_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\gameobject_catalog.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\item_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\leveling.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\map_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\pending_entries.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\persistence_backend.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\persistence_character.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\persistence_player.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\persistence_worker.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\shop_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\sky_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\spell_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\spell_shop_service.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_config.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_casting.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_masteries.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_chat.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_combat.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_creature_ai.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_death.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_fields.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_ground_items.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_inventory.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_leveling.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_login_link.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_movement.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_npc_interaction.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_persistence.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_sessions.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_shops.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_spawns.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_world_controls.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_spell_outcomes.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_spell_targeting.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_statuses.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_streaming.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_summons.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_content.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_hook_points.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_groundwork_b.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_scripts.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_scripts.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_modifiers.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_motion.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_test_spawns.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_script_hooks.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_guards.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\world_runtime_self_test_creature_combat.cpp">
+      <Filter>helbreath\server</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\hook_context.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\behavior\behavior_faction_enforcer.cpp">
+      <Filter>helbreath\server\scripts\behavior</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity\attack_modules\physical_attack_module.cpp">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity\attack_modules\spellcasting_module.cpp">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_base.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_berserk.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_warded.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_armored.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_poisonous.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_venomous.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_explosive.cpp">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\hook_table.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_entry.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_host.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_registry.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_settings.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_settings_self_test.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_state.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_strings.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="$(HbRoot)src\server\scripts\script_text.cpp">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClCompile>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\all_chat_commands.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\chat_command_manager.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\chat_command.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\chat_command_id.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\cmd_gm.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\cmd_reload.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_commands\cmd_spawn.h">
+      <Filter>helbreath\server\chat_commands</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\active_status.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\app.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\chat_log.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\combat_config.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\content_reload.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\creature_activity.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\creature_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\tile_index.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\dialogue_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\gameobject_catalog.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\item_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\leveling.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\map_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\named_columns.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\npc.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\pending_entries.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence_backend.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence_character.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence_player.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence_unit.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\persistence_worker.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\schema_identity.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\server_services.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\service_util.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\shop_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\sky_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\spell_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\spell_shop_service.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\world_config.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\world_runtime.h">
+      <Filter>helbreath\server</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\all_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\attack_options.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\behavior_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\behavior\behavior_faction_enforcer.h">
+      <Filter>helbreath\server\scripts\behavior</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\attack_modules\combat_script.h">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\attack_modules\physical_attack_module.h">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\attack_modules\creature_spells.h">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\beholder\entity_beholder.h">
+      <Filter>helbreath\server\scripts\entity\beholder</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\centaurus\entity_centaurus.h">
+      <Filter>helbreath\server\scripts\entity\centaurus</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\demon\entity_demon.h">
+      <Filter>helbreath\server\scripts\entity\demon</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\dragon\entity_dragon.h">
+      <Filter>helbreath\server\scripts\entity\dragon</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\ettin\entity_ettin.h">
+      <Filter>helbreath\server\scripts\entity\ettin</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\fire_wyvern\entity_fire_wyvern.h">
+      <Filter>helbreath\server\scripts\entity\fire_wyvern</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\frost\entity_frost.h">
+      <Filter>helbreath\server\scripts\entity\frost</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\gargoyle\entity_gargoyle.h">
+      <Filter>helbreath\server\scripts\entity\gargoyle</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\giant_frog\entity_giant_frog.h">
+      <Filter>helbreath\server\scripts\entity\giant_frog</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\giant_lizard\entity_giant_lizard.h">
+      <Filter>helbreath\server\scripts\entity\giant_lizard</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\hellclaw\entity_hellclaw.h">
+      <Filter>helbreath\server\scripts\entity\hellclaw</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\liche\entity_liche.h">
+      <Filter>helbreath\server\scripts\entity\liche</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\master_mage_orc\entity_master_mage_orc.h">
+      <Filter>helbreath\server\scripts\entity\master_mage_orc</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\minotaur\entity_minotaur.h">
+      <Filter>helbreath\server\scripts\entity\minotaur</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\nizie\entity_nizie.h">
+      <Filter>helbreath\server\scripts\entity\nizie</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\ogre\entity_ogre.h">
+      <Filter>helbreath\server\scripts\entity\ogre</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\orc_mage\entity_orc_mage.h">
+      <Filter>helbreath\server\scripts\entity\orc_mage</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\skeleton\entity_skeleton.h">
+      <Filter>helbreath\server\scripts\entity\skeleton</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\stalker\entity_stalker.h">
+      <Filter>helbreath\server\scripts\entity\stalker</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\tentocle\entity_tentocle.h">
+      <Filter>helbreath\server\scripts\entity\tentocle</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\tigerworm\entity_tigerworm.h">
+      <Filter>helbreath\server\scripts\entity\tigerworm</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\unicorn\entity_unicorn.h">
+      <Filter>helbreath\server\scripts\entity\unicorn</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\wyvern\entity_wyvern.h">
+      <Filter>helbreath\server\scripts\entity\wyvern</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\attack_modules\spellcasting_module.h">
+      <Filter>helbreath\server\scripts\entity\attack_modules</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\cyclops\entity_cyclops.h">
+      <Filter>helbreath\server\scripts\entity\cyclops</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\guard\entity_guard_aresden.h">
+      <Filter>helbreath\server\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\guard\entity_guard_elvine.h">
+      <Filter>helbreath\server\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\guard\entity_guard_neutral.h">
+      <Filter>helbreath\server\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\guard\guard_combat_settings.h">
+      <Filter>helbreath\server\scripts\entity\guard</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity\hellhound\entity_hellhound.h">
+      <Filter>helbreath\server\scripts\entity\hellhound</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_base.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_berserk.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_warded.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_armored.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_poisonous.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_venomous.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifier\entity_modifier_explosive.h">
+      <Filter>helbreath\server\scripts\entity_modifier</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\creature_hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_modifiers.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\entity_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\hook_context.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\hook_enums.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\hook_id.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\hook_table.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\item_hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\item_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\map_hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\map_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\player_hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\probe_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_api.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_binding.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_entry.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_setting_fields.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_host.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_layers.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_registry.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_types.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\world_hooks.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\world_scripts.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_settings.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_state.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_strings.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="$(HbRoot)src\server\scripts\script_text.h">
+      <Filter>helbreath\server\scripts</Filter>
+    </ClInclude>
+    <ClCompile Include="$(HbRoot)src\loginserver\world_link.cpp">
+      <Filter>application\loginserver</Filter>
+    </ClCompile>
+    <ClCompile Include="src\db\snapshot_connection.cpp">
+      <Filter>engine\demo\db</Filter>
+    </ClCompile>
+    <ClCompile Include="src\db\snapshot_database.cpp">
+      <Filter>engine\demo\db</Filter>
+    </ClCompile>
+    <ClCompile Include="src\db\snapshot_schema.cpp">
+      <Filter>engine\demo\db</Filter>
+    </ClCompile>
+    <ClCompile Include="src\db\snapshot_schema_identity.cpp">
+      <Filter>engine\demo\db</Filter>
+    </ClCompile>
+    <ClCompile Include="src\db\snapshot_store.cpp">
+      <Filter>engine\demo\db</Filter>
+    </ClCompile>
+    <ClCompile Include="src\demo_commands.cpp">
+      <Filter>application\demo\replaced</Filter>
+    </ClCompile>
+    <ClCompile Include="src\login_link.cpp">
+      <Filter>application\demo\world</Filter>
+    </ClCompile>
+    <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\main_menu_screen.cpp">
+      <Filter>application\demo\replaced</Filter>
+    </ClCompile>
+    <ClCompile Include="src\world_host.cpp">
+      <Filter>application\demo\world</Filter>
+    </ClCompile>
+    <ClCompile Include="vault\vault.cpp">
+      <Filter>engine\demo\vault</Filter>
+    </ClCompile>
+    <ClInclude Include="src\db\snapshot_store.h">
+      <Filter>engine\demo\db</Filter>
+    </ClInclude>
+    <ClInclude Include="src\demo_commands.h">
+      <Filter>application\demo\replaced</Filter>
+    </ClInclude>
+    <ClInclude Include="src\login_link.h">
+      <Filter>application\demo\world</Filter>
+    </ClInclude>
+    <ClInclude Include="src\world_host.h">
+      <Filter>application\demo\world</Filter>
+    </ClInclude>
+    <ClInclude Include="vault\vault.h">
+      <Filter>engine\demo\vault</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

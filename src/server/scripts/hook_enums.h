@@ -37,6 +37,7 @@ namespace hb::server::scripts
 		summon_expired,
 		summon_abandoned, // its summoner is beyond twice the streaming radius, or on another map
 		summon_owner_left, // its summoner logged out or lost the connection; it died on the spot (HB-0412)
+		cleared,           // taken out of the world by a world control (HB-0568)
 	};
 
 	// How a creature came to its new target.
@@ -127,6 +128,7 @@ namespace hb::server::scripts
 	{
 		sale,
 		pickup,
+		granted, // made by a world control (HB-0568)
 	};
 
 	enum class pool_kind : std::uint8_t

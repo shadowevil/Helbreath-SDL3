@@ -330,6 +330,21 @@ namespace hb::client
 #endif
 	}
 
+	void in_game_screen::end_held_move()
+	{
+		m_left_held = false;
+		m_mouse_held = false;
+		m_right_held = false;
+		m_pickup_held = false;
+		m_tap_ring_owed = false;
+		m_attack_target_id = 0;
+		m_path.clear();
+		m_path_index = 0;
+		// intent only: an in-flight step slides to its tile; the goal stays so advance_along_path's arrival
+		// branch settles the pose once that slide ends (it clears the goal itself)
+		m_has_move_goal = m_has_move_goal && m_player.is_moving();
+	}
+
 	void in_game_screen::handle_object_dialog_open(const hb::shared::net::object_dialog_open& open)
 	{
 #ifdef DEF_CLAUDE_TESTING
@@ -347,6 +362,7 @@ namespace hb::client
 		}
 		// one object window at a time: the server already ended the previous one (superseded)
 		m_object_window_id = open.object_id;
+		end_held_move(); // the window may eat the mouse-up: no held move outlives its opening (HB-0576)
 		m_dialogs.open(dialog_id::mailbox); // replaces an open instance in place, with a fresh Close
 		hb::log::info("object window: mailbox opened at object {}", open.object_id);
 	}

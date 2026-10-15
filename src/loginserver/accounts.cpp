@@ -1,14 +1,13 @@
 #include "accounts.h"
 
+#include "shared/game/character_creation.h"
 #include "shared/game/item.h"
-#include "shared/game/spawn.h"
 #include "shared/util/ascii.h"
 #include "shared/util/log.h"
 #include "shared/util/password.h"
 #include "shared/util/unix_time.h"
 
 #include <algorithm>
-#include <array>
 #include <optional>
 #include <utility>
 #include <variant>
@@ -17,19 +16,6 @@
 namespace hb::server::login
 {
 	using hb::shared::net::account_create_result;
-
-	bool account_service::is_valid_name(const std::string& name)
-	{
-		if (name.size() < hb::shared::net::account_name_min_size ||
-		    name.size() > hb::shared::net::account_name_size)
-		{
-			return false;
-		}
-		return std::all_of(name.begin(), name.end(), [](char character)
-		                   { return (character >= 'a' && character <= 'z') ||
-		                            (character >= 'A' && character <= 'Z') ||
-		                            (character >= '0' && character <= '9'); });
-	}
 
 	bool account_service::is_valid_password(const std::string& password)
 	{
@@ -92,7 +78,7 @@ namespace hb::server::login
 
 	account_create_result account_service::create(const hb::shared::net::account_create_request& request)
 	{
-		if (!is_valid_name(request.name) || !is_valid_password(request.password) ||
+		if (!hb::shared::game::is_valid_name(request.name) || !is_valid_password(request.password) ||
 		    !is_valid_email(request.email))
 		{
 			log::info("account create rejected (invalid input) for '{}'", request.name);
@@ -234,7 +220,7 @@ namespace hb::server::login
 
 	std::optional<slow_work> account_service::next_slow_work(const hb::shared::net::account_create_request& request)
 	{
-		if (!is_valid_name(request.name) || !is_valid_email(request.email) ||
+		if (!hb::shared::game::is_valid_name(request.name) || !is_valid_email(request.email) ||
 		    m_player_db.count("accounts", {{"name", request.name}}) != 0)
 		{
 			return std::nullopt; // create() refuses these without hashing
@@ -419,157 +405,10 @@ namespace hb::server::login
 			return response;
 		}
 
-		response.result = create_character_verdict(account_id, request);
+		response.result =
+			hb::shared::game::create_character(m_player_db, m_world_db, account_id, request, now_seconds()).result;
 		response.characters = characters_of(account_id);
 		return response;
-	}
-
-	bool account_service::colors_exist(const hb::shared::game::appearance& look)
-	{
-		using usage = hb::shared::game::appearance_usage;
-		const std::array picked = {std::pair{usage::skin, look.skin}, std::pair{usage::hair, look.hair_color},
-		                           std::pair{usage::underwear, look.underwear_color}};
-		for (const auto& [kind, id] : picked)
-		{
-			const std::int64_t found = m_world_db.count(
-				"appearance_colors", {{"usage", static_cast<std::int64_t>(kind)}, {"id", static_cast<std::int64_t>(id)}});
-			if (found != 1)
-			{
-				return false;
-			}
-		}
-		return true;
-	}
-
-	hb::shared::net::character_create_result
-	account_service::create_character_verdict(std::int64_t account_id,
-	                                          const hb::shared::net::character_create_request& request)
-	{
-		using result = hb::shared::net::character_create_result;
-
-		// Re-validated here against the creation rule (each stat in [base, base+creation_points], summing to
-		// base*count+creation_points), never against an archetype preset - a preset is only a client-side starting fill.
-		int stat_sum = 0;
-		bool stats_in_range = true;
-		for (const std::uint8_t stat : request.stats)
-		{
-			stat_sum += stat;
-			stats_in_range = stats_in_range &&
-			                 stat >= hb::shared::net::character_stat_base &&
-			                 stat <= hb::shared::net::character_stat_base + hb::shared::net::character_creation_points;
-		}
-		if (!is_valid_name(request.name) || !hb::shared::game::is_valid(request.look) || !colors_exist(request.look) ||
-		    !stats_in_range || stat_sum != hb::shared::net::character_stat_creation_sum)
-		{
-			log::info("character create rejected (invalid input): '{}'", request.name);
-			return result::invalid_input;
-		}
-
-		if (m_player_db.count("characters", {{"account_id", account_id}}) >=
-		    static_cast<std::int64_t>(hb::shared::net::character_slot_count))
-		{
-			return result::account_full;
-		}
-		if (m_player_db.count("characters", {{"name", request.name}}) != 0)
-		{
-			return result::name_taken;
-		}
-
-		// The starting map's id, read from world at create time and never cached at boot. Without it there is no
-		// position to write, so no character.
-		const hb::shared::db::row_set starting_rows = m_world_db.select_rows(
-			"maps", {"id"}, {{"internal_name", std::string(hb::shared::game::starting_map_name)}}, 1);
-		if (starting_rows.empty())
-		{
-			log::error("character create refused for '{}': starting map '{}' is not in hb_world", request.name,
-			           hb::shared::game::starting_map_name);
-			return result::server_error;
-		}
-		const std::int64_t starting_map_id = starting_rows[0].int64(starting_rows.column("id"));
-
-		// HB-0489: every mastery a new character starts above 0 (the resistances), read at create time like the map.
-		const hb::shared::db::row_set mastery_rows = m_world_db.select_rows("masteries", {"id", "start_mastery"}, {});
-		if (m_world_db.last_failure().kind != hb::shared::db::failure_kind::none)
-		{
-			log::error("character create refused for '{}': the hb_world mastery roster could not be read", request.name);
-			return result::server_error;
-		}
-
-		// The character row and its starting-position row are written atomically: a character
-		// must never exist without a position the world server can read.
-		hb::shared::db::database::transaction guard(m_player_db);
-
-		const std::int64_t row_id = m_player_db.insert(
-			"characters",
-			{{"account_id", account_id},
-		     {"name", request.name},
-		     {"sex", static_cast<std::int64_t>(request.look.sex)},
-		     {"skin", static_cast<std::int64_t>(request.look.skin)},
-		     {"hair_style", static_cast<std::int64_t>(request.look.hair_style)},
-		     {"hair_color", static_cast<std::int64_t>(request.look.hair_color)},
-		     {"underwear_color", static_cast<std::int64_t>(request.look.underwear_color)},
-		     {"strength", static_cast<std::int64_t>(request.stats[0])},
-		     {"vitality", static_cast<std::int64_t>(request.stats[1])},
-		     {"dexterity", static_cast<std::int64_t>(request.stats[2])},
-		     {"intelligence", static_cast<std::int64_t>(request.stats[3])},
-		     {"magic", static_cast<std::int64_t>(request.stats[4])},
-		     {"spirit", static_cast<std::int64_t>(request.stats[5])},
-		     {"agility", static_cast<std::int64_t>(request.stats[6])},
-		     {"unspent_stat_points", static_cast<std::int64_t>(0)},
-		     // charisma was dropped from the stat lineup (see migration 0010) but its column is still NOT NULL, so
-		     // write the base floor to satisfy the constraint; it is orphaned - never read or shown again.
-		     {"charisma", static_cast<std::int64_t>(hb::shared::net::character_stat_base)},
-		     {"created_at", now_seconds()}});
-		if (row_id < 0)
-		{
-			// the UNIQUE constraint also backstops creation races
-			return m_player_db.count("characters", {{"name", request.name}}) != 0 ? result::name_taken
-			                                                                      : result::server_error;
-		}
-
-		// A new character is parked at the starting map's initial point (sentinel position),
-		// resolved to a concrete tile by the world server at entry.
-		const std::int64_t position_id = m_player_db.insert(
-			"character_position",
-			{{"character_id", row_id},
-		     {"map_id", starting_map_id},
-		     {"x", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
-		     {"y", static_cast<std::int64_t>(hb::shared::game::position_use_initial_point)},
-		     {"direction", static_cast<std::int64_t>(hb::shared::game::default_spawn_direction)}});
-		if (position_id < 0)
-		{
-			log::error("character create: failed to store starting position for '{}'", request.name);
-			return result::server_error;
-		}
-		const hb::shared::db::column_index mastery_id_column = mastery_rows.column("id");
-		const hb::shared::db::column_index start_column = mastery_rows.column("start_mastery");
-		for (const hb::shared::db::row_set::row_view mastery : mastery_rows)
-		{
-			const std::int64_t start_mastery = mastery.int64(start_column);
-			if (start_mastery <= 0)
-			{
-				continue; // no row = 0
-			}
-			const std::int64_t written = m_player_db.insert(
-				"character_masteries", {{"character_id", row_id},
-			                            {"mastery_id", mastery.int64(mastery_id_column)},
-			                            {"mastery", start_mastery},
-			                            {"progress", std::int64_t{0}}});
-			if (written < 0)
-			{
-				log::error("character create: failed to store starting mastery {} for '{}'",
-				           mastery.int64(mastery_id_column), request.name);
-				return result::server_error;
-			}
-		}
-		if (!guard.commit())
-		{
-			log::error("character create: failed to commit '{}'", request.name);
-			return result::server_error;
-		}
-
-		log::info("character created: '{}' (id {}, account {})", request.name, row_id, account_id);
-		return result::ok;
 	}
 
 	enter_game_prep account_service::resolve_enter_game(const hb::shared::net::enter_game_request& request)

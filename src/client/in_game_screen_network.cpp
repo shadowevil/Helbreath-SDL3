@@ -208,6 +208,23 @@ namespace hb::client
 		return true;
 	}
 
+	void in_game_screen::receive_chat_value_options(const hb::shared::net::chat_value_options& options)
+	{
+		for (auto& [name, held] : m_held_items_cache)
+		{
+			if (held.query_id != 0 && held.query_id == options.query_id)
+			{
+				held.query_id = 0;
+				held.status = options.status;
+				held.entries = options.entries;
+				held.received_at = std::chrono::steady_clock::now();
+				m_chat.values_changed();
+				return;
+			}
+		}
+		// no match: the input closed (the cache was dropped) or a newer query replaced it
+	}
+
 	void in_game_screen::poll_network()
 	{
 		if (m_connection_closed_on_purpose)
@@ -607,6 +624,12 @@ namespace hb::client
 								if (as_player.is_combat_stance() != combat)
 								{
 									as_player.set_combat_stance(combat);
+								}
+								// The answer to our ask: from here Tab reads the server's pose. A mismatch may be
+								// an older broadcast, so the ask stays until answered or lapsed.
+								if (is_self && m_stance_request.pending && m_stance_request.combat == combat)
+								{
+									m_stance_request.pending = false;
 								}
 							}
 							// Dead / revived: the only channel for either on a remote.
@@ -1123,6 +1146,11 @@ namespace hb::client
 					// The full owned-item snapshot: rebuild the bag view wholesale.
 					if (const auto update = hb::shared::net::inventory_update::deserialize(incoming))
 					{
+						if (!m_held_items_cache.empty())
+						{
+							m_held_items_cache.clear(); // HB-0593: our own bag moved (a GM giving to self): ask again
+							m_chat.values_changed();
+						}
 						const std::vector<std::pair<int, bool>> worn_before = worn_gear();
 						const std::vector<panel_item> bag_before = m_owned_items; // what a pickup is proven against
 						m_owned_items.clear();
@@ -1147,6 +1175,7 @@ namespace hb::client
 							entry.current_durability = static_cast<int>(owned.current_durability);
 							entry.max_durability = static_cast<int>(owned.max_durability);
 							entry.is_soulbound = owned.is_soulbound != 0; // HB-0502: bound by its first equip
+							entry.color_id = owned.color_id; // HB-0597: this copy's dye; 0 = the definition's tint
 							if (def != nullptr)
 							{
 								apply_item_definition(entry, *def);
@@ -1172,8 +1201,13 @@ namespace hb::client
 								m_owned_items.push_back(std::move(entry));
 							}
 						}
+						apply_shop_sell_offers();
 						report_bag_gains(bag_before);
 						report_drop();
+						if (m_dye_tool_guid != 0 && find_owned_item_by_guid(m_dye_tool_guid) == nullptr)
+						{
+							m_dye_tool_guid = 0; // the dye was spent or moved away: the pick ends
+						}
 						m_context.worn_item_ids.clear();
 						for (const panel_item& worn : m_equipped_items)
 						{
@@ -1283,9 +1317,7 @@ namespace hb::client
 						// an open shop lives inside the interaction: ending it closes the window too
 						if (m_shop_npc_guid == end->npc_guid)
 						{
-							m_shop_npc_guid = 0;
-							m_shop_stock.clear();
-							m_shop_sold.clear();
+							clear_shop_state();
 							m_dialogs.close_by_id(dialog_id::shop);
 						}
 						// ...and so does a study (magic-shop.md 5c.1): the book returns to what it was - a walk out of
@@ -1295,6 +1327,10 @@ namespace hb::client
 							end_spell_study(false);
 						}
 					}
+				}
+				else if (id == hb::shared::net::message_id::shop_sell_offers)
+				{
+					handle_shop_sell_offers(incoming);
 				}
 				else if (id == hb::shared::net::message_id::spell_shop_open)
 				{
@@ -1315,6 +1351,8 @@ namespace hb::client
 						// this shop, so the book goes back to what it was before the study began
 						end_spell_study(false);
 						m_shop_npc_guid = open->npc_guid;
+						m_shop_sell_offers.clear(); // the new shop's offers follow in shop_sell_offers
+						apply_shop_sell_offers();
 						m_shop_stock.assign(open->stock.begin(), open->stock.end());
 						m_shop_sold.assign(open->sold.begin(), open->sold.end());
 						// the window replaces the conversation bar (the bar's plate would cover the window's
@@ -1365,6 +1403,14 @@ namespace hb::client
 					if (const auto result = hb::shared::net::chat_command_result::deserialize(incoming))
 					{
 						m_chat.receive_command_result(result->request_id, static_cast<std::uint16_t>(result->code), result->arguments);
+					}
+				}
+				else if (id == hb::shared::net::message_id::chat_value_options)
+				{
+					// HB-0593: a held_item_ref list the palette asked for
+					if (const auto options = hb::shared::net::chat_value_options::deserialize(incoming))
+					{
+						receive_chat_value_options(*options);
 					}
 				}
 				else if (id == hb::shared::net::message_id::chat_rejected)

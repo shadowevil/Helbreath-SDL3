@@ -68,6 +68,13 @@ namespace hb::client
 		// so a partial set still boots and only the missing content renders empty.
 		explicit asset_archives(const std::filesystem::path& data_dir);
 
+		// Process-wide key for encrypted archives (32 bytes, copied). Set before any mount; an empty span
+		// clears it, and an empty key mounts exactly as before. Used by every client .hba mount.
+		static void set_mount_key(std::span<const std::uint8_t> key);
+
+		// The stored key; empty when none was set.
+		[[nodiscard]] static std::span<const std::uint8_t> mount_key();
+
 		// Pinned in place: slots and the merged directory borrow the mounts by address.
 		asset_archives(const asset_archives&) = delete;
 		asset_archives& operator=(const asset_archives&) = delete;

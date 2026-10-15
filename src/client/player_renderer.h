@@ -7,6 +7,7 @@
 #include "shared/game/animation.h"  // direction_count (the per-facing depth tables)
 #include "shared/game/appearance.h" // appearance_sex_count
 #include "shared/game/entity.h"
+#include "shared/game/entity_action.h" // entity_action::run (the run cape table)
 
 #include <array>
 #include <cstdint>
@@ -85,6 +86,7 @@ namespace hb::client
 			sprite_collection hair{"hair"};
 			shadow_caster body_shadow; // projected shadows of the body sprites (same action/frame indexing)
 			bool loaded = false;
+			bool hair_overflow_logged = false; // the hair roster outgrew this sheet group; warned once
 		};
 
 		// Where a cape sits against the body at a facing (the original's _cMantleDrawingOrder).
@@ -95,20 +97,19 @@ namespace hb::client
 			over_head    // above the head but below the hands - the side facings
 		};
 
-		// Per facing 0-7 (the original's direction 1-8 minus one): N/NE/E show the back, SE/S/SW face the camera.
-		static constexpr std::array<cape_depth, hb::shared::game::direction_count> cape_depth_by_facing{
-			cape_depth::frontmost, cape_depth::frontmost,   cape_depth::frontmost,  cape_depth::behind_body,
-			cape_depth::behind_body, cape_depth::behind_body, cape_depth::over_head, cape_depth::over_head};
-		// The main-hand weapon draws behind the body at N, W and NW (the original's _cDrawingOrder).
-		static constexpr std::array<bool, hb::shared::game::direction_count> weapon_behind_by_facing{
-			true, false, false, false, false, false, true, true};
-		// A bow follows the LEFT hand: behind the body at N, NE and E, where that hand is hidden (HB-0385).
-		static constexpr std::array<bool, hb::shared::game::direction_count> bow_behind_by_facing{
-			true, true, true, false, false, false, false, false};
+		// The layering rules, read from entities.hba data/player_layers.json (HB-0544).
+		struct layer_rules
+		{
+			std::array<cape_depth, hb::shared::game::direction_count> cape_depth_by_facing{};
+			std::array<cape_depth, hb::shared::game::direction_count> cape_depth_on_run_by_facing{}; // the run table
+			std::array<bool, hb::shared::game::direction_count> weapon_behind_by_facing{};
+			int cape_frontmost_rank = 0;
+			int cape_over_head_rank = 0;
+			int default_rank = 0;
+			std::unordered_map<int, int> equip_rank; // equip_position id -> back-to-front rank
+		};
 
-		// Over-body layer ranks (scaled x10 so a cape can slot at a half-step between head and left_hand).
-		static constexpr int cape_frontmost_rank = 1000;
-		static constexpr int cape_over_head_rank = 55;
+		static constexpr std::string_view layer_rules_path = "data/player_layers.json";
 
 		// The archive groups the character art loads from.
 		static constexpr std::string_view underwear_group_male = "sprites/underwear_male";
@@ -116,44 +117,45 @@ namespace hb::client
 		static constexpr std::string_view hair_group_male = "sprites/hair_male";
 		static constexpr std::string_view hair_group_female = "sprites/hair_female";
 
+		// Reads layer_rules_path into m_rules; a missing or bad file logs an error and leaves every rank 0 (gear layers visibly wrong).
+		void load_layer_rules();
 		// The per-facing layering rules.
-		[[nodiscard]] static int equip_layer_rank(int equip_position);
-		[[nodiscard]] static constexpr cape_depth cape_depth_for(std::uint8_t facing)
+		[[nodiscard]] int equip_layer_rank(int equip_position) const;
+		[[nodiscard]] cape_depth cape_depth_for(std::uint8_t facing, bool running) const
 		{
-			return cape_depth_by_facing[facing % hb::shared::game::direction_count];
+			const auto& table = running ? m_rules.cape_depth_on_run_by_facing : m_rules.cape_depth_by_facing;
+			return table[facing % hb::shared::game::direction_count];
 		}
-		[[nodiscard]] static constexpr bool cape_behind_body(std::uint8_t facing)
+		[[nodiscard]] bool cape_behind_body(std::uint8_t facing, bool running) const
 		{
-			return cape_depth_for(facing) == cape_depth::behind_body;
+			return cape_depth_for(facing, running) == cape_depth::behind_body;
 		}
-		[[nodiscard]] static constexpr int cape_over_body_rank(std::uint8_t facing)
+		[[nodiscard]] int cape_over_body_rank(std::uint8_t facing, bool running) const
 		{
-			return cape_depth_for(facing) == cape_depth::frontmost ? cape_frontmost_rank : cape_over_head_rank;
+			return cape_depth_for(facing, running) == cape_depth::frontmost ? m_rules.cape_frontmost_rank
+			                                                       : m_rules.cape_over_head_rank;
 		}
-		[[nodiscard]] static constexpr bool weapon_behind_body(std::uint8_t facing)
+		[[nodiscard]] bool weapon_behind_body(std::uint8_t facing) const
 		{
-			return weapon_behind_by_facing[facing % hb::shared::game::direction_count];
-		}
-		[[nodiscard]] static constexpr bool bow_behind_body(std::uint8_t facing)
-		{
-			return bow_behind_by_facing[facing % hb::shared::game::direction_count];
+			return m_rules.weapon_behind_by_facing[facing % hb::shared::game::direction_count];
 		}
 		[[nodiscard]] static bool is_cape(const equipped_visual& piece);
-		// The right-hand weapon only; a bow (left hand) and the shield are not, so they keep their own depth.
+		// The right-hand weapon or a bow (the 1999 client drew both as the weapon); the shield keeps its own depth.
 		[[nodiscard]] static bool is_weapon(const equipped_visual& piece);
-		[[nodiscard]] static bool is_bow(const equipped_visual& piece);
 		// Does this piece draw in the under-body pass at this facing?
-		[[nodiscard]] static bool piece_behind_body(const equipped_visual& piece, std::uint8_t facing);
+		[[nodiscard]] bool piece_behind_body(const equipped_visual& piece, std::uint8_t facing, bool running) const;
 		// Does anything at all hide behind the body at this facing? (lets the under pass skip early)
-		[[nodiscard]] static constexpr bool any_behind_body(std::uint8_t facing)
+		[[nodiscard]] bool any_behind_body(std::uint8_t facing, bool running) const
 		{
-			return cape_behind_body(facing) || weapon_behind_body(facing) || bow_behind_body(facing);
+			return cape_behind_body(facing, running) || weapon_behind_body(facing);
 		}
 
 		// The body layers.
 		void ensure_loaded(std::uint8_t sex);
-		// Hair sheets are style-major, action-minor: style S at action A is S * entity_action_count + A.
-		[[nodiscard]] static std::size_t hair_slot(const hb::shared::game::appearance& look, std::size_t action);
+		// Hair sheets are style-major, action-minor: style S at action A is S * entity_action_count + A. The style wraps
+		// by the cached roster, clamped to the styles the loaded group holds.
+		[[nodiscard]] static std::size_t hair_slot(sex_set& set, const hb::shared::game::appearance& look,
+		                                           std::size_t action);
 		// The layer's appearance tint scaled per channel by the status modulate, carrying modulate's alpha.
 		[[nodiscard]] static color modulated(const color& layer_tint, const color& modulate);
 		// The body->underwear->hair composite; `blit(sprite&, const color&)` paints one layer. Defined in the .cpp.
@@ -176,7 +178,12 @@ namespace hb::client
 		                     int y, std::uint8_t alpha, const color* modulate = nullptr);
 		// The pieces drawn OVER the body at this facing, in layer order - shared by both over-body draws.
 		[[nodiscard]] std::vector<const equipped_visual*> over_body_order(std::span<const equipped_visual> worn,
-		                                                                  std::uint8_t facing) const;
+		                                                                  std::uint8_t facing, bool running) const;
+		// The run gait has its own cape table (the original's _cMantleDrawingOrderOnRun).
+		[[nodiscard]] static bool is_running(std::uint8_t action_id)
+		{
+			return action_id == static_cast<std::uint8_t>(hb::shared::game::entity_action::run);
+		}
 
 		// The worn footprints.
 		// A model's white footprint bakes, from the same group as its pak; cached like equipment_pak.
@@ -189,6 +196,7 @@ namespace hb::client
 		renderer& m_target;
 		const asset_archives& m_archives;
 		std::array<sex_set, hb::shared::game::appearance_sex_count> m_sets;
+		layer_rules m_rules;
 		std::unordered_map<std::string, std::unique_ptr<sprite_collection>> m_equipment_paks;
 		// parallel to m_equipment_paks and populated on the same miss
 		std::unordered_map<std::string, std::unique_ptr<shadow_caster>> m_equipment_silhouettes;

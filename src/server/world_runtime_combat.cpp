@@ -224,6 +224,11 @@ namespace hb::server
 			log::debug("arrival grace: {} damage from {} to '{}' refused", -delta, source.id, victim.name);
 			delta = 0;
 		}
+		// A world control's invulnerability (HB-0568) refuses harm the same way.
+		if (delta < 0 && victim.invulnerable)
+		{
+			delta = 0;
+		}
 		// The damage hooks (HB-0395), after armour, before HP lands: a blow cut to 0 lands as a zero one.
 		if (delta < 0)
 		{
@@ -569,8 +574,12 @@ namespace hb::server
 		}
 
 		// The per-swing stance latch, a safety net for a lost stance_change_request. After the swing floor (which
-		// bounds its broadcasts), before the target checks (the stance is real either way).
-		adopt_combat_stance(session, request.stance != stance_peace);
+		// bounds its broadcasts), before the target checks; an explicit request in play always wins.
+		const bool attack_combat_stance = request.stance != stance_peace;
+		if (attack_may_latch_stance(session, attack_combat_stance, now))
+		{
+			adopt_combat_stance(session, attack_combat_stance);
+		}
 
 		// A creature first, else another player - never the attacker itself.
 		npc* target_npc = find_npc(request.target_id);
@@ -756,8 +765,11 @@ namespace hb::server
 		// The attack is accepted: a critical spends the one it holds, and the owner's count moves at once.
 		if (attack_type == attack_type_critical)
 		{
-			--session.critical_strikes;
-			send_player_vitals(session);
+			if (!m_combat.critical_strikes_unlimited)
+			{
+				--session.critical_strikes;
+				send_player_vitals(session);
+			}
 		}
 
 		// A peace-stance attack of any type is animation-only (combat_design.md); it still costs the cooldown.

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0568",
+  "summary": "Standalone offline demo: one map, a few items and creatures, launches into the world",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T18:46:15Z",
+  "updated": "2026-10-15T13:17:07Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User request 2026-10-14 (side project): \"a simple offline test demo I can send to someone. Just needs the basic functionality, minimal files, the simple beginner map and a few entities.\"\nClarified: a true standalone demo - limited content, single map, a few items; no servers or MySQL for the recipient; the game launches straight into the world with a character already created.\n\nFirst step: a design survey (what runs in-process, file-backed store, content cut, packaging), approved by the user before any build.\n\n**User direction 2026-10-14:** a separate program. Source, its own solution and projects live in `demo/` at the repo root; the shippable build goes to `demo/published`. Fully playable with NO server (no login/world server, no MySQL). Supersedes the bundled-servers plan.\n\n**User, 2026-10-15:** Good, already deployed. Confirmed.\n"
+}

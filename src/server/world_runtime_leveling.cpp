@@ -410,8 +410,12 @@ namespace hb::server
 		return true;
 	}
 
-	int world_runtime::critical_strike_cap(int level)
+	int world_runtime::critical_strike_cap(int level) const
 	{
+		if (m_combat.critical_strike_cap_override > 0)
+		{
+			return m_combat.critical_strike_cap_override;
+		}
 		return std::max(0, level) / levels_per_critical_strike;
 	}
 
@@ -419,7 +423,11 @@ namespace hb::server
 	{
 		const int cap = critical_strike_cap(session.stats.level);
 		session.critical_strikes = std::clamp(session.critical_strikes, 0, cap);
-		if (now >= session.next_critical_strike_seconds)
+		if (m_combat.critical_strikes_unlimited)
+		{
+			session.critical_strikes = cap;
+		}
+		else if (now >= session.next_critical_strike_seconds)
 		{
 			session.next_critical_strike_seconds = now + critical_strike_regen_seconds;
 			session.critical_strikes = std::min(cap, session.critical_strikes + 1);

@@ -472,19 +472,34 @@ namespace hb::server
 		{
 			return;
 		}
-		for (const std::uint32_t id : m_activity.roster_of(session.map_id))
+		for (const std::uint32_t id : sleepers_near(session))
 		{
 			npc* subject = find_npc(id);
-			if (subject == nullptr || subject->awake || subject->dead)
-			{
-				continue;
-			}
-			if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), subject->entity.tile_x(),
-			                             subject->entity.tile_y()) <= m_npc_activation_radius_tiles)
+			if (subject != nullptr && !subject->awake && !subject->dead)
 			{
 				wake_creature(*subject, now, scripts::wake_cause::player_near);
 			}
 		}
+	}
+
+	std::vector<std::uint32_t> world_runtime::sleepers_near(const client_session& session) const
+	{
+		// Roster order (the old scan's) is restored by the sort: each wake draws from the roll, so the draws must
+		// fall to the same creatures.
+		std::vector<std::uint32_t> ids;
+		m_tiles.for_each_within(session.map_id, session.entity.tile_x(), session.entity.tile_y(),
+		                        m_npc_activation_radius_tiles, tile_index::occupant_kind::creature,
+		                        [this, &ids](const tile_index::occupant& listed)
+		                        {
+			                        const npc* subject = find_npc(listed.id);
+			                        if (subject != nullptr && !subject->awake && !subject->dead)
+			                        {
+				                        ids.push_back(listed.id);
+			                        }
+		                        });
+		std::ranges::sort(ids, [this](std::uint32_t left, std::uint32_t right)
+		                  { return find_npc(left)->roster_order < find_npc(right)->roster_order; });
+		return ids;
 	}
 
 	void world_runtime::sleep_settled_creatures(double now)

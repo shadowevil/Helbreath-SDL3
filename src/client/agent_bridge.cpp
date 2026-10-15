@@ -1094,22 +1094,37 @@ namespace hb::client
 			result["tint"] = "off";
 			return;
 		}
+		std::string mode_name;
+		if (!read_arg(args, "mode", std::string{"luminance"}, mode_name, error))
+		{
+			return;
+		}
+		if (mode_name != "luminance" && mode_name != "add")
+		{
+			error = "set_item_tint 'mode' is \"luminance\" or \"add\"";
+			return;
+		}
+		const bool add = mode_name == "add";
 		constexpr std::size_t rgb_channels = 3;
 		constexpr int channel_max = 255;
+		const int channel_min = add ? -channel_max : 0; // add takes signed offsets
 		const bool valid = rgb != args.end() && rgb->is_array() && rgb->size() == rgb_channels &&
-		                   std::ranges::all_of(*rgb, [](const json& c)
+		                   std::ranges::all_of(*rgb, [&](const json& c)
 		                   {
-			                   return c.is_number_integer() && c.get<int>() >= 0 && c.get<int>() <= channel_max;
+			                   return c.is_number_integer() && c.get<int>() >= channel_min && c.get<int>() <= channel_max;
 		                   });
 		if (!valid)
 		{
-			error = "set_item_tint needs 'rgb': [r, g, b] (each 0..255) or \"off\"";
+			error = "set_item_tint needs 'rgb': [r, g, b] (0..255, or -255..255 in add mode) or \"off\"";
 			return;
 		}
-		const color tint{static_cast<std::uint8_t>((*rgb)[0].get<int>()), static_cast<std::uint8_t>((*rgb)[1].get<int>()),
-		                 static_cast<std::uint8_t>((*rgb)[2].get<int>())};
+		const appearance::palette_tint tint{add ? hb::shared::game::tint_blend::add : hb::shared::game::tint_blend::luminance,
+		                                    static_cast<std::int16_t>((*rgb)[0].get<int>()),
+		                                    static_cast<std::int16_t>((*rgb)[1].get<int>()),
+		                                    static_cast<std::int16_t>((*rgb)[2].get<int>())};
 		item_art::force_tint(target, tint);
 		result["display_id"] = target;
+		result["mode"] = mode_name;
 		result["tint"] = *rgb;
 	}
 

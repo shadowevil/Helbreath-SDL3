@@ -57,6 +57,21 @@ namespace hb::client
 		return frames;
 	}
 
+	namespace
+	{
+		std::vector<std::uint8_t> g_mount_key;
+	}
+
+	void asset_archives::set_mount_key(std::span<const std::uint8_t> key)
+	{
+		g_mount_key.assign(key.begin(), key.end());
+	}
+
+	std::span<const std::uint8_t> asset_archives::mount_key()
+	{
+		return g_mount_key;
+	}
+
 	asset_archives::asset_archives(const std::filesystem::path& data_dir)
 	{
 		for (std::string_view name : category_names)
@@ -70,7 +85,7 @@ namespace hb::client
 			}
 			try
 			{
-				m_mounts.push_back(hb::hba::archive::mount(path));
+				m_mounts.push_back(hb::hba::archive::mount(path, mount_key()));
 				log::info("asset archives: mounted {} ({} entries)", path.filename().string(), m_mounts.back().size());
 			}
 			catch (const std::exception& error)

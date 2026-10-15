@@ -58,7 +58,8 @@ namespace hb::client
 		// display-changed path; lazy entries stay and age out through the cap.
 		void set_dialog_scale(float device_scale, float dialog_scale);
 
-		// A long-lived binding. Idempotent; throws when its first bake fails (a failed font load).
+		// A long-lived binding. Idempotent; throws when the face has no data. The atlas bakes on the binding's
+		// first draw or measure, and re-bakes the same way after a scale change (HB-0387).
 		[[nodiscard]] font& pin(font_face face, float logical_height, font_density density);
 		// The lazy path: bakes at logical_height * device scale * draw_scale, metrics stay logical. A failed
 		// bake falls back to the nearest baked size of the face.
@@ -116,6 +117,8 @@ namespace hb::client
 			int logical_hundredths = 0; // the LOGICAL glyph height, in hundredths of a logical pixel
 			int device_hundredths = 0;  // logical_hundredths * the total device scale: the cache key proper
 			font_density density = font_density::screen; // which live scale it follows; pinned entries only
+			// the device size of the atlas actually held; 0 until a pinned entry's first bake lands
+			int held_device_hundredths = 0;
 			bool pinned = false;
 			std::uint64_t last_used_order = 0; // LRU order: a counter, so two lookups in one frame still order
 			// The last LOOKUP, for idle age. A pinned entry draws through a stored reference, so reading idle
@@ -176,11 +179,11 @@ namespace hb::client
 		face_source& register_face(font_face face, const asset_archives& archives, face_kind kind);
 		[[nodiscard]] const face_source& source_for(font_face face) const;
 		[[nodiscard]] std::unique_ptr<font> make_font(const face_source& source, float logical_height,
-		                                              float device_scale);
-		// Bakes a new entry and appends it. Throws on a bake failure (at() catches; pin() does not).
+		                                              float device_scale, font::bake_mode mode);
+		// Appends a new entry: a lazy one bakes now (throws on failure, at() catches), a pinned one on first use.
 		entry& bake(font_face face, int logical_hundredths, int device_hundredths, bool pinned,
 		            font_density density);
-		// Re-bakes an entry IN PLACE at a new device size; a failure keeps the previous atlas and key.
+		// Re-keys a pinned entry to a new device size; its font re-bakes IN PLACE on next use.
 		void retarget(entry& target_entry, int device_hundredths);
 		void retarget_to_density(entry& pinned_entry);
 		// Reports what a bake cost - wall time and atlas bytes, per face and size (coding_standards.md 14).

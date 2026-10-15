@@ -1,0 +1,20 @@
+{
+  "id": "HB-0603",
+  "summary": "Dyed item colour lost on drop, pickup and buy-back",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "server",
+  "created": "2026-10-15T16:33:51Z",
+  "updated": "2026-10-15T17:19:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0597"
+    ]
+  },
+  "body": "A dyed item loses its colour whenever its player_items row is removed and re-created: drop to the ground (world_runtime_ground_items.cpp:243 item_row_remove; ground_items has no color_id), pickup (item_row_insert at world_runtime_inventory.cpp ~876 writes no color_id), shop sale and buy-back (buyback_history carries no color_id). The paid dye is silently lost. Fix needs a color_id column on ground_items and buyback_history (SQL) and the server carrying it through. Found while wiring HB-0597.\n\n**2026-10-15 (PM):** Implemented with HB-0597; self-tests (drop/pickup, sale/buy-back) PASS; deployed 11:57.\n\n**2026-10-15:** Confirmed with HB-0597 (user: it is working).\n"
+}

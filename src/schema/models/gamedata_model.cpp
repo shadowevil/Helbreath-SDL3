@@ -27,6 +27,8 @@ namespace hb::shared::schema::models
 				// world shops(id): the shop the item was sold to; its buy-back list is per shop (HB-0538).
 				t.integer("shop_id");
 				t.integer("item_id");
+				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
@@ -59,6 +61,8 @@ namespace hb::shared::schema::models
 				t.integer("x");
 				t.integer("y");
 				t.integer("z").defaults("0");
+				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
 				t.integer("usage_count").defaults("0");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.

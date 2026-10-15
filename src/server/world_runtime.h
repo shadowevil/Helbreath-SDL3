@@ -28,6 +28,7 @@
 #include "shared/game/item.h"
 #include "shared/game/player.h"
 #include "shared/game/relationship.h"
+#include "shared/game/shop.h"
 #include "shared/game/spell.h"
 #include "shared/net/cache_service.h"
 #include "shared/net/connection.h"
@@ -39,6 +40,7 @@
 #include "shared/util/unix_time.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -100,12 +102,23 @@ namespace hb::server
 	class world_runtime
 	{
 	public:
+		// HB-0568: extra chat commands a host adds beside register_all, applied by the constructor's command load.
+		// register_commands adds classes after register_all; amend_catalog edits the hb_world rows before they are
+		// linked: rows of its own, and parameter choices (hb_world keeps none). Empty in the game.
+		struct chat_command_extension
+		{
+			std::function<void(chat_commands::chat_command_manager&)> register_commands;
+			std::function<void(std::vector<hb::shared::game::chat_command_def>&)> amend_catalog;
+		};
+
 		// `world` is read here, for the world-enter cache; the runtime keeps no database handle (db_off_tick P4).
 		world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
 		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
 		              persistence_worker& persistence, persistence_worker& cache_reader, const world_config& config,
-		              std::uint16_t interserver_port, std::uint16_t game_port, std::string bind_address);
+		              std::uint16_t interserver_port, std::uint16_t game_port, std::string bind_address,
+		              chat_command_extension extension = {},
+		              scripts::absent_reference_policy absent_references = scripts::absent_reference_policy::fault);
 		// Drains both database workers while this runtime is whole: a completion holds `this`, so none may run
 		// after it is gone (risk R5). run() drains first on every normal path; this covers a throw out of run().
 		~world_runtime();
@@ -117,6 +130,11 @@ namespace hb::server
 		// and `gamedata` are read by the boot steps only; from the loop on, every database call is a persistence job.
 		[[nodiscard]] int run(hb::shared::db::database& player, hb::shared::db::database& gamedata,
 		                      double run_seconds);
+		// Asks run() to leave its loop at the next pass, as a run_seconds expiry does; safe from any thread.
+		void request_stop()
+		{
+			m_stop_requested.store(true, std::memory_order_relaxed);
+		}
 
 		// Swaps in a reloaded worldserver.json between two ticks: every tunable the runtime reads, the sky's and the
 		// chat log's live keys. Things that hold a stamp of their own (a drop, a countdown) keep it.
@@ -131,7 +149,15 @@ namespace hb::server
 
 		// The script files (HB-0395): every registered script's settings in `scripts_dir` read (written when missing),
 		// and its state from `scripts_dir`/metadata, before run() spawns anything. A runtime never opened keeps no files.
-		void open_script_files(const std::filesystem::path& scripts_dir);
+		// memory_only (the offline demo): no metadata folder is read, created or written - state lives in memory and
+		// is lost at exit, and no settings file is written: a missing one runs on the code defaults in memory.
+		enum class script_state_mode : std::uint8_t
+		{
+			persisted,
+			memory_only,
+		};
+		void open_script_files(const std::filesystem::path& scripts_dir,
+		                       script_state_mode state_mode = script_state_mode::persisted);
 
 		// The fingerprint each catalog was loaded at (app.cpp hashes before it loads). A group left unset is
 		// reloaded by the first cache check (HB-0253).
@@ -139,6 +165,11 @@ namespace hb::server
 		void set_assets_dir(const std::filesystem::path& assets_dir)
 		{
 			m_assets_dir = assets_dir;
+		}
+		// HB-0582: the DEV test spawns file every content reload re-reads; only app.cpp sets it, on a DEV build.
+		void set_test_spawns_file(const test_spawns_file& file)
+		{
+			m_test_spawns_file = file;
 		}
 		// HB-0477: applies any new hb_world / hb_gamedata data migrations on the cache reader, then runs a cache sweep
 		// (trigger "manual"). issuer names who asked in the log.
@@ -177,6 +208,74 @@ namespace hb::server
 		// character is not in the world.
 		bool set_gm_mode(std::int64_t character_id, bool on);
 
+		// --- world controls (HB-0568: the offline demo's commands) ---
+		// Each runs the game's own path, so its effects and packets match play. World thread only: call them from a
+		// chat command's execute (or between ticks); none is thread-safe. A config reload restores the sky and spawn
+		// rate dials to the file's values.
+
+		// The map an entered character stands on; nullopt when it is not in the world.
+		[[nodiscard]] std::optional<std::int64_t> map_of_character(std::int64_t character_id) const;
+		// A map's weather at `intensity` (0..1) inside `kind`'s band, held for the sky's longest dwell; false for a map
+		// the sky does not hold. Its players get it with the next sky push.
+		bool set_weather(std::int64_t map_id, sky_service::weather_kind kind, double intensity);
+		// The world clock to `hour` (0..24, 6 = sunrise, 18 = sunset), pushed to every client.
+		void set_time_of_day(double hour);
+		// One full day-night cycle in real minutes (> 0); false when refused. Pushed to every client.
+		bool set_day_length(double minutes);
+		// A paused clock holds the hour (the client holds too); the weather keeps moving.
+		void set_clock_paused(bool paused);
+		// Fills every spawn and every random spawn rule to its cap now, map limits kept. Returns creatures placed.
+		int respawn_all();
+		// Up to `count` creatures of `creature_id` on free tiles near the character, as random spawns (never saved,
+		// counted against the map's random cap). `with_modifiers` keeps the usual modifier roll; false spawns them
+		// plain. Returns creatures placed; 0 for an unknown character or creature.
+		int spawn_creature(std::int64_t character_id, int creature_id, int count, bool with_modifiers);
+		// A creature template by id (digits) or internal name; nullptr when none matches (HB-0587).
+		[[nodiscard]] const creature_template* creature_by_ref(std::string_view text) const;
+		// Takes every creature but summons out of the world (their saved rows too); spawns refill on their timers.
+		int clear_creatures();
+		// The respawn speed in percent of normal (100 = as configured, 200 = twice as fast); false when <= 0.
+		// Running countdowns restart at the new rate.
+		bool set_spawn_rate(double percent);
+		// Tops HP, MP and SP up; false when the character is not in the world or is dead.
+		bool heal(std::int64_t character_id);
+		// Gold into the purse through the one gold path; returns what was granted (0 when it does not fit).
+		std::int64_t give_gold(std::int64_t character_id, std::int64_t amount);
+		// Up to `quantity` of an item into the bag (gold goes through give_gold); returns the count granted.
+		int give_item(std::int64_t character_id, int item_id, int quantity);
+		// --- GM item commands (HB-0593) ---
+		// An entered character by name, any case; nullopt when nobody of that name is in the world.
+		[[nodiscard]] std::optional<std::int64_t> character_by_name(std::string_view name) const;
+		// An item definition by id (digits) or internal name. A name resolves only when exactly one id carries it;
+		// more than one sets `ambiguous` and returns nullptr.
+		[[nodiscard]] const item_definition* item_by_ref(std::string_view text, bool& ambiguous) const;
+		// item_by_ref narrowed to what the character holds (bag, worn or currency): a name several ids share resolves
+		// to the one held; several held sets `ambiguous`. nullptr when nothing matches or the character is absent.
+		[[nodiscard]] const item_definition* held_item_by_ref(std::int64_t character_id, std::string_view text,
+		                                                      bool& ambiguous) const;
+		// One owned row a grant or a removal touched: its guid and the units added to it or taken from it.
+		struct item_row_change
+		{
+			std::int64_t guid = 0;
+			std::int64_t quantity = 0;
+		};
+		// give_item reporting the rows it touched: each minted row, and a held stack topped up (its guid and the
+		// units it took). `overfill` lets new rows past the bag's slot limit up to its ceiling (slots_under_ceiling).
+		int give_item(std::int64_t character_id, int item_id, int quantity, bool overfill,
+		              std::vector<item_row_change>& rows);
+		// Takes up to `quantity` of an item from the character: a currency through spend_currency, clamped to what is
+		// held; anything else from bag and worn rows, lowest guid first. One atomic unit, then a snapshot. Returns the
+		// count removed; `rows` gets each touched row and the units taken from it.
+		int take_item(std::int64_t character_id, int item_id, int quantity, std::vector<item_row_change>& rows);
+		// Experience through the game's one award path (levels, heal, points, packets); false when not in the world.
+		bool award_experience(std::int64_t character_id, std::uint64_t amount);
+		// Back to a fresh character: level 1, no experience, every stat at its base, the creation points unspent,
+		// full pools; saved at once. Inventory, gear, spells, position and faction are kept.
+		bool reset_character(std::int64_t character_id);
+		// GM mode does not stop damage; this does: every harmful health change lands as zero. Not persisted.
+		bool set_invulnerable(std::int64_t character_id, bool on);
+		[[nodiscard]] std::optional<bool> invulnerable_of(std::int64_t character_id) const;
+
 	private:
 		// --- tick / loop timing tunables ---
 		static constexpr std::chrono::milliseconds tick_interval{50};        // simulation cadence (~20 TPS)
@@ -210,10 +309,21 @@ namespace hb::server
 		static constexpr std::string_view unit_equip = "equip";
 		static constexpr std::string_view unit_durability = "durability";
 		static constexpr std::string_view unit_item_use = "item use";
+		static constexpr std::string_view unit_item_dye = "item dye"; // HB-0597: colour set + dye spent, one unit
 		static constexpr std::string_view unit_ammo_spent = "ammo spent";
 		static constexpr std::string_view unit_drop = "drop";
 		static constexpr std::string_view unit_pickup = "pickup";
+		static constexpr std::string_view unit_world_control_grant = "world control grant";
+		// --- world controls (HB-0568) ---
+		static constexpr int world_control_spawn_radius_tiles = 8; // spawn_creature's search around the caller
+		// spawn_creature leaves this share of a map's creature limit free, so fixed respawns and random groups still
+		// find room after a GM fills the map (HB-0587); a tenth keeps a 100-creature map 10 places for its spawns.
+		static constexpr int world_control_spawn_reserve_percent = 10;
+		static constexpr int world_control_percent_whole = 100;
+		static constexpr double hours_per_day = 24.0;              // set_time_of_day's hour onto the clock's t
+		static constexpr double spawn_rate_percent_normal = 100.0; // set_spawn_rate's percent onto the factor
 		static constexpr std::string_view unit_item_grant = "item grant";
+		static constexpr std::string_view unit_item_remove = "item remove"; // HB-0593 /removeitem
 		static constexpr std::string_view unit_shop_buy = "shop buy";
 		static constexpr std::string_view unit_shop_sell = "shop sell";
 		static constexpr std::string_view unit_shop_buyback = "shop buy-back";
@@ -318,6 +428,9 @@ namespace hb::server
 		static constexpr std::uint8_t attack_type_critical = 2;
 		static constexpr std::uint8_t stance_peace = 0; // attack_request.stance: a peace-stance swing is animation-only
 		static constexpr double stance_change_min_interval_seconds = 0.25; // floor between stance changes (ours)
+		// An explicit stance change outranks an attack's stance latch this long: covers a round trip plus a swing
+		// queued before the Tab, so a stale attack never undoes the request (ours).
+		static constexpr double stance_request_outranks_latch_seconds = 1.0;
 		static constexpr double facing_change_min_interval_seconds = 0.05; // floor between accepted turns (ours)
 
 		// --- combat / durability ---
@@ -588,6 +701,8 @@ namespace hb::server
 			double last_attack_seconds = 0.0; // monotonic time of the last melee swing (attack-cooldown floor)
 			double last_stance_change_seconds = 0.0; // monotonic time of the last ACCEPTED explicit stance change
 			                                         // (stance_change_min_interval_seconds bounds the broadcast)
+			bool stance_pending = false;             // a request arrived inside the floor; applied when it expires
+			bool pending_combat_stance = false;      // the stance that request asked for (the latest one wins)
 			double last_facing_change_seconds = 0.0; // monotonic time of the last ACCEPTED turn in place
 			                                         // (facing_change_min_interval_seconds bounds the broadcast)
 			// Object ids this connection was told about, centred on the player's own position (anti-maphack).
@@ -652,6 +767,11 @@ namespace hb::server
 			// and the first line fills the bucket.
 			double chat_tokens = 0.0;
 			double chat_tokens_seconds = 0.0;
+			// HB-0593: the chat_value_query bucket, apart from chat's so a dropdown never costs a line. Same rules:
+			// the first query starts the bucket full.
+			bool value_query_started = false;
+			double value_query_tokens = 0.0;
+			double value_query_tokens_seconds = 0.0;
 			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
 			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
 			// applies at the next world enter. Read only through effective_role.
@@ -660,6 +780,8 @@ namespace hb::server
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
+			// HB-0568: set_invulnerable; every harmful health change lands as zero. Never persisted.
+			bool invulnerable = false;
 			// Who attacked this player recently, and until when (aggression_mark); read when a player kills a player.
 			// Expired entries drop as the list is walked, so it holds at most one per current opponent.
 			std::vector<aggression_mark> aggressors;
@@ -777,6 +899,7 @@ namespace hb::server
 			dropped,
 			sold,
 			unloaded, // the character left the world holding it
+			removed,  // taken by a GM command (HB-0593 /removeitem)
 		};
 		// Why a worn item went back to the bag.
 		enum class unequip_cause : std::uint8_t
@@ -791,6 +914,7 @@ namespace hb::server
 		{
 			sale,
 			pickup,
+			granted, // a world control (HB-0568)
 		};
 		// Why a player entered or left a map.
 		enum class map_change_reason : std::uint8_t
@@ -1006,6 +1130,7 @@ namespace hb::server
 			// the dropped instance's wear, restored on pickup; nullopt (NULL) = never initialised, enters at full
 			std::optional<int> current_durability;
 			std::optional<std::int64_t> owner_character_id;                   // characters(id); nullopt = free
+			std::uint16_t color_id = 0; // HB-0603: the dropped copy's dye (ground_items.color_id); 0 = the type's own
 			hb::shared::util::unix_seconds dropped_at{};                       // floored
 			hb::shared::util::unix_seconds despawn_at{};                       // dropped + lifetime, ceiled
 			std::optional<hb::shared::util::unix_seconds> owner_protect_until; // dropped + owner window, ceiled;
@@ -1502,6 +1627,10 @@ namespace hb::server
 		// runs the effect in loop time, consumes one use and re-sends the inventory.
 		void handle_use_item(client_session& session, const hb::shared::net::use_item_request& request,
 		                     double now);
+		// HB-0597: uses an owned dye (a dye_item on_item_use effect) on another owned is_dyable item, bag or worn. The
+		// colour change and the spent dye are one write unit; a refusal spends nothing and answers with a notice.
+		void handle_use_item_on_item(client_session& session,
+		                             const hb::shared::net::use_item_on_item_request& request, double now);
 		// Runs one item's use-effect; healing goes through apply_health_delta as a positive delta, so healing and
 		// damage share one entry point.
 		// False when the effect refused (its notice sent): the use is then not spent (HB-0524).
@@ -1523,7 +1652,7 @@ namespace hb::server
 		                                                                    hb::shared::game::equip_position item_position,
 		                                                                    std::uint8_t requested_slot) const;
 		// Every item definition's color_id (HB-0450) is 0 or an appearance_colors id of usage item; false names the
-		// first that is not. The boot refuses to serve on false.
+		// first that is not; likewise every dye_item effect's colour (HB-0597). The boot refuses to serve on false.
 		[[nodiscard]] bool item_tints_resolve(std::string& fault) const;
 		// Every item definition's mastery_id (HB-0489) names a row of the loaded mastery roster; false names the first
 		// that does not. The boot refuses to serve on false.
@@ -1532,7 +1661,7 @@ namespace hb::server
 		// its own entity_hp channel.
 		void send_player_vitals(client_session& session);
 		// The most critical strikes a level allows (HB-0424): floor(level / levels_per_critical_strike).
-		[[nodiscard]] static int critical_strike_cap(int level);
+		[[nodiscard]] int critical_strike_cap(int level) const;
 		// The minute clock: clamps to the cap, grants one when due, and pushes a vitals_update when the count or its
 		// cap differs from what the client last got.
 		void regen_critical_strikes(client_session& session, double now);
@@ -1540,6 +1669,9 @@ namespace hb::server
 		// max_usage, destroy one unit (a stack loses one; the last unit's row + entry go). Queued write-behind.
 		void consume_item_usage(client_session& session, hb::shared::net::inventory_item& item,
 		                        const item_definition& def, hb::shared::util::unix_seconds now);
+		// consume_item_usage's ops appended to the caller's unit instead of a unit of their own (HB-0597).
+		void append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
+		                       const item_definition& def, hb::shared::util::unix_seconds now, write_unit& unit);
 		// Re-send the character's full owned-item snapshot (after an equip/unequip changes locations).
 		void send_inventory_snapshot(client_session& session);
 		// The player's VISIBLE worn set (display_id + slot for every equipped item) - what observers need to draw
@@ -1561,6 +1693,16 @@ namespace hb::server
 		// the client renders what comes back.
 		void handle_stance_change(client_session& session, const hb::shared::net::stance_change_request& request,
 		                          double now);
+		// The stance gate itself, with no broadcast: true when `combat` is to be adopted now; a request inside the
+		// flood floor is held as pending instead of dropped, so the final pose is always the last one asked for.
+		[[nodiscard]] static bool accept_stance_request(client_session& session, bool combat, double now);
+		// The held stance once the flood floor has passed, cleared as it is returned; nullopt when none is due.
+		[[nodiscard]] static std::optional<bool> take_due_stance(client_session& session, double now);
+		// The attack's stance latch: true when `combat` may be adopted from an attack, i.e. no explicit request is
+		// held and none landed within stance_request_outranks_latch_seconds. Never touches a held request.
+		[[nodiscard]] static bool attack_may_latch_stance(const client_session& session, bool combat, double now);
+		// Applies every held stance whose flood floor has passed (the 20 Hz tick).
+		void flush_pending_stances(double now);
 		// Tells every observer which way this player now faces (entity_facing_changed); the turner is not echoed.
 		void broadcast_facing(const client_session& subject);
 		// The client turned in place: silently refused or adopted and broadcast, with the thinnest gate list of any
@@ -1623,9 +1765,11 @@ namespace hb::server
 		[[nodiscard]] hb::shared::net::ground_item_appeared make_ground_item_appeared(const ground_item& item) const;
 		// The one way an item reaches the ground (a drop or a conjured item): z-stacked and streamed, its insert
 		// appended to `unit`. Returns the instance id, or 0 at per_tile_max; a nullopt owner/durability is NULL.
+		// `color_id` is the copy's dye (HB-0603), restored on pickup; 0 = the type's own colour.
 		std::uint32_t spawn_ground_item(std::int64_t map_id, int x, int y, const item_definition& def,
 		                                int quantity, std::optional<int> durability,
-		                                std::optional<std::int64_t> owner_character_id, write_unit& unit);
+		                                std::optional<std::int64_t> owner_character_id, write_unit& unit,
+		                                std::uint16_t color_id = 0);
 		// Tell every observer that already knows this item that it vanished, and forget it from their sets.
 		void broadcast_ground_item_vanished(std::uint32_t instance_id);
 
@@ -1974,6 +2118,8 @@ namespace hb::server
 		// Drops a reaped instance from the list and every index, past creature_despawned with its reason.
 		void remove_npc(std::uint32_t object_id,
 		                scripts::despawn_reason reason = scripts::despawn_reason::corpse_reaped);
+		// Takes a creature out for good: vanished for every observer, its saved row removed, then remove_npc.
+		void retire_creature(std::uint32_t id, scripts::despawn_reason reason);
 		// Wakes a creature a player came near, or one that was struck, afflicted or hunted.
 		void wake_creature(npc& subject, double now, scripts::wake_cause cause);
 		// A creature starting to simulate: its first decision staggered and its regen clock restarted, then
@@ -1981,6 +2127,8 @@ namespace hb::server
 		void start_awake(npc& subject, double now, scripts::wake_cause cause);
 		// Wakes every sleeping creature inside the activation radius of a player who stepped or arrived.
 		void wake_creatures_near(const client_session& session, double now);
+		// The sleeping, live creatures inside the activation radius of a player, in roster order (HB-0269).
+		[[nodiscard]] std::vector<std::uint32_t> sleepers_near(const client_session& session) const;
 		// Puts the tick's sleep candidates to sleep: each is saved once through the gate, then stops simulating.
 		void sleep_settled_creatures(double now);
 		// Lays a live summon down dead on the spot (HB-0412): observers see it die, it counts for nothing, and the
@@ -3034,6 +3182,8 @@ namespace hb::server
 		// Self-test of the anti-speedhack budget, where both failures are quiet: an honest run never refused, a
 		// post-stall burst accepted up to the allowance, a flood held to the floor, a slow stretching all of it.
 		[[nodiscard]] static bool self_test_move_rate_budget();
+		// HB-0591: stance switches at will - staggered, mid-swing - and a flood of requests ends at the last one.
+		[[nodiscard]] static bool self_test_stance_change_at_will();
 		// The weighted pick-one checked exhaustively at its boundaries, since an off-by-one still looks plausible
 		// over a few Create Food casts.
 		[[nodiscard]] static bool self_test_roll_group_pick();
@@ -3247,6 +3397,19 @@ namespace hb::server
 		// HB-0479: the GM wire bytes, the world-enter self notice, /gm on/off/toggle/bad_value with its observer
 		// broadcast, GM world chat to everyone, a non-GM traveler still refused, and the probe's audit detail.
 		[[nodiscard]] static bool self_test_gm_mode(hb::shared::db::database& world, map_service& maps);
+		// HB-0587: /spawn by id and by name, plain and modified, never persisted; an unknown creature, an amount
+		// outside 1..max_amount and a bad flag each refused.
+		[[nodiscard]] static bool self_test_spawn_command(hb::shared::db::database& world, map_service& maps);
+		// HB-0593: the chat_value packets, /createitem (bag limit, force), /removeitem (over-ask), the dropdown query's
+		// gate and the audit direction.
+		[[nodiscard]] static bool self_test_item_commands(hb::shared::db::database& world, map_service& maps);
+		// HB-0597: dyes - the use_item_on_item_request wire, a dyed bag and worn item (unit + broadcast), the refusals
+		// spending nothing, a plain use ignored, Clear back to 0 and the colour read back by the character load.
+		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
+		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
+		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
+		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
+		                                                    int dyed_item_id, int dye_colour);
 		// HB-0515: the traveler cap, the hall town, each refusal notice and the grant.
 		[[nodiscard]] static bool self_test_citizenship(hb::shared::db::database& world, map_service& maps);
 		// HB-0519: both switch directions, a traveler, the wrong town, the cooldown, the criminal, the reach, and the
@@ -3280,6 +3443,9 @@ namespace hb::server
 		// pushes nothing; an unchanged check swaps nothing. HB-0330/0334: a footprint and a use range edit reach
 		// the maps' catalog, and a refused footprint keeps the old one.
 		[[nodiscard]] static bool self_test_content_reload(hb::shared::db::database& world, map_service& maps);
+		// HB-0582: the DEV test spawns file - bad entries skipped, ids, the wander override, never stored, the
+		// fingerprint that makes /reload re-read it, and a broken file that never fails the load.
+		[[nodiscard]] static bool self_test_test_spawns(hb::shared::db::database& world, map_service& maps);
 		// HB-0133: each shop sell refusal is told to the player - a stale shop closed, a missing item and an
 		// unsellable one answered with their notice - and nothing is sold.
 		[[nodiscard]] static bool self_test_shop_sell_refusals(hb::shared::db::database& world, map_service& maps);
@@ -3564,6 +3730,11 @@ namespace hb::server
 		                                                       const prey_terms& terms);
 		[[nodiscard]] npc* scan_nearest_prey_creature(const npc& subject, int radius, const prey_terms& terms);
 		[[nodiscard]] bool scan_player_near(const npc& subject, int radius) const;
+		// HB-0269: the roster walk sleepers_near replaced.
+		[[nodiscard]] std::vector<std::uint32_t> scan_sleepers_near(const client_session& session) const;
+		// Compares both for every entered player with all creatures asleep (restored after); counts the non-empty
+		// answers and the largest.
+		[[nodiscard]] bool sleepers_match_scan(std::size_t& compared, std::size_t& largest);
 		// Does the tile index list exactly the entered, living players and the live creatures, each on its own
 		// tile? Logs the first difference.
 		[[nodiscard]] bool tiles_match_scan() const;
@@ -4001,10 +4172,19 @@ namespace hb::server
 		[[nodiscard]] int taxed_sell_price(const item_definition& def) const;
 		// HB-0527: a faction shop opens for its own faction only, and for any character in GM mode.
 		[[nodiscard]] static bool shop_serves(const client_session& session, const shop_definition& shop);
+		// The one faction gate for every shop request (open, buy, sell, buy-back, repair): a refusal answers with the
+		// wrong-faction notice and a log line.
+		[[nodiscard]] bool shop_access_allowed(client_session& session, const shop_definition& shop);
 		// A shop lists and sells a faction-restricted ware to its faction, and to any character in GM mode.
 		[[nodiscard]] bool shop_serves_item(const client_session& session, const item_definition& def) const;
-		// What THIS shop values one unit at before the tax (HB-0521): floor(value x buy_rate / 1000).
-		[[nodiscard]] static int shop_unit_value(const item_definition& def, const shop_definition& shop);
+		// HB-0588: what THIS shop pays THIS player for one unit of THIS bag item - the one price the sale credits and
+		// shop_sell_offers shows (game::shop_sale_unit_offer; currency and unsellable items are never sellable).
+		[[nodiscard]] hb::shared::game::shop_sale_offer sale_offer(const client_session& session,
+		                                                          const hb::shared::net::inventory_item& item,
+		                                                          const item_definition& def,
+		                                                          const shop_definition& shop) const;
+		// HB-0588: the open shop's offer for every bag item, one bundled shop_sell_offers; nothing when no shop is open.
+		void send_shop_sell_offers(client_session& session);
 		// Resume the town treasuries from hb_gamedata (gamedata migration 0001); a missing row reads as 0.
 		void load_town_treasuries(hb::shared::db::database& gamedata);
 		[[nodiscard]] static const row_shape& town_treasury_shape();
@@ -4080,10 +4260,17 @@ namespace hb::server
 		// `guids`, fanned), every statement appended to `unit`. Returns the count granted, which is all of it only
 		// when the caller asked bag_intake_of first: the rest is NOT granted, so the caller must refuse it first.
 		// Each minted row arrives with `origin`; a top-up mints none. `soulbound` (HB-0502) binds what it grants: a
-		// minted row arrives bound, a topped-up stack becomes bound; a bind is never cleared here.
+		// minted row arrives bound, a topped-up stack becomes bound; a bind is never cleared here. `color_id` (HB-0603)
+		// dyes each minted row (a returning dyed copy); a top-up keeps the held stack's colour.
 		static int grant_item(client_session& session, const item_definition& def, int quantity, int durability,
 		                      row_id_sequence& guids, hb::shared::util::unix_seconds now, write_unit& unit,
-		                      item_origin origin = item_origin::granted, bool soulbound = false);
+		                      item_origin origin = item_origin::granted, bool soulbound = false,
+		                      std::uint16_t color_id = 0);
+		// Mints up to `rows` new rows of `quantity` units (each at most the stack cap), never joining a held stack and
+		// never past the snapshot's row bound. Returns the units minted. grant_item's mint, and a multi-stack grant's.
+		static int mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
+		                          int durability, row_id_sequence& guids, hb::shared::util::unix_seconds now,
+		                          write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id = 0);
 
 		// --- durability (.claude/design/plans/completed/shop-dialog.md, phase 2a) ---
 		// Wears one point off the equipped weapon after a landed hit; at 0 it auto-unequips.
@@ -4121,6 +4308,33 @@ namespace hb::server
 		// answered to the caller alone, and audited when the caller's role is above player.
 		void handle_chat_command(client_session& session, const hb::shared::net::chat_command_request& request,
 		                         double now);
+		// HB-0593: one dropdown query - rate limited on its own bucket (excess dropped silently), checked against the
+		// live command (a held_item_ref parameter at or below the caller's effective role, else denied), answered
+		// to the caller alone with the named online player's held items. Never audited.
+		void handle_chat_value_query(client_session& session, const hb::shared::net::chat_value_query& query,
+		                             double now);
+		[[nodiscard]] bool take_value_query_token(client_session& session, double now);
+		// The distinct items a session holds (bag and worn), summed per item id, flagged when any row is worn.
+		[[nodiscard]] static std::vector<hb::shared::net::chat_value_entry> held_item_entries(
+			const client_session& session);
+		// An entered session by name, any case; nullptr when none.
+		[[nodiscard]] client_session* find_session_by_name(std::string_view name);
+		[[nodiscard]] const client_session* find_session_by_name(std::string_view name) const;
+		// What a world-control grant (give_item) takes of `quantity`: the held stack topped up, then as many new rows
+		// (stacks, or one per unit) as fit the free slots - under the force ceiling with `overfill`, else the limit.
+		// The force ceiling is exactly floor(limit * 1.5) (user rule): bag_slot_ceiling's floor does not apply here.
+		static constexpr int gm_force_bag_ceiling_numerator = 3;   // force overfills to 3/2 of the limit
+		static constexpr int gm_force_bag_ceiling_denominator = 2;
+		struct command_intake
+		{
+			int topped_up = 0;  // units into the held stack
+			int minted = 0;     // units into new rows
+			int new_rows = 0;   // the new rows those take
+		};
+		[[nodiscard]] command_intake command_intake_of(const client_session& session, const item_definition& def,
+		                                               int quantity, bool overfill) const;
+		static constexpr int value_query_burst = 4;                // queries a burst may carry
+		static constexpr double value_query_refill_seconds = 0.5;  // one query back per half second
 		// Boot: registers every command class, reads hb_world roles and the command rows, and links them. A failed
 		// read leaves no command live (logged); the world still serves.
 		void load_chat_commands(hb::shared::db::database& world);
@@ -4210,6 +4424,7 @@ namespace hb::server
 		// --- injected services (owned by app.cpp; outlive this runtime) ---
 		hb::shared::net::cache_service m_cache; // world-enter cache authority (loc_item/effect/map/creature)
 		chat_commands::chat_command_manager m_chat_commands; // HB-0478: the commands and their hb_world rows
+		chat_command_extension m_chat_command_extension;     // HB-0568: a host's extra commands; empty in the game
 		// The script layers (HB-0395): declared before m_scripts, which holds pointers to the state source and the
 		// text sink, so the host is destroyed first.
 		scripts::script_strings m_script_strings;             // every script text by id: the script_strings cache
@@ -4237,7 +4452,7 @@ namespace hb::server
 		// --- scripts (HB-0395): the registry and every entity's hook table. Declared after the catalogs it reads and
 		// after the script layers whose pointers it holds (next to m_cache), so it is destroyed before them.
 		script_bridge m_script_bridge{*this};
-		scripts::script_host m_scripts{m_creatures, m_items, m_maps, m_spells};
+		scripts::script_host m_scripts; // built in the constructor, with the host's absent_reference_policy
 #ifdef DEF_CLAUDE_TESTING
 		bool m_resave_every_creature = false; // set_resave_every_creature
 #endif
@@ -4292,6 +4507,7 @@ namespace hb::server
 
 		// --- construction parameters kept for reference, and the preload -> enter-game handoff ---
 		pending_entries m_pending;
+		std::atomic<bool> m_stop_requested = false; // request_stop(), read by run()'s loop
 		std::string m_bind_address; // the interface both listeners bind (json bind_address)
 		std::uint16_t m_interserver_port = 0;
 		std::uint16_t m_game_port = 0;
@@ -4381,6 +4597,7 @@ namespace hb::server
 		std::vector<reload_waiter> m_reload_waiters_in_flight;
 		std::vector<reload_waiter> m_reload_waiters_next;
 		std::filesystem::path m_assets_dir;            // set_assets_dir; data migrations live under it
+		test_spawns_file m_test_spawns_file;           // set_test_spawns_file; nullopt = no test spawns (HB-0582)
 		// What the last tick spent per phase before servicing clients, in seconds, for the hitch warning in
 		// service_clients; 0 for a phase that did not run.
 		double m_phase_sim_seconds = 0.0;

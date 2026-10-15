@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include "camera.h"            // world_point
+#include "particle_emitter.h"  // particle_field - the pet's sparks
 #include "renderer.h"          // color
 #include "sprite_collection.h"
 
@@ -81,19 +82,6 @@ namespace hb::client
 		}
 	};
 
-	// A short-lived additive spark in world px.
-	struct pet_spark
-	{
-		double x = 0.0;
-		double y = 0.0;
-		double vx = 0.0;
-		double vy = 0.0;
-		double life = 0.0;
-		double max_life = 0.0;
-		double brightness = 1.0; // peak alpha share (0..1)
-		color tint{255, 255, 255, 255};
-	};
-
 	// A pet as the client sees it: anchored to its owner and animated on its own clock.
 	class pet
 	{
@@ -128,8 +116,8 @@ namespace hb::client
 		// Seconds since the summon flash began (< 0 = none playing).
 		[[nodiscard]] double flash_elapsed() const { return m_flash_elapsed; }
 
-		std::vector<pet_spark>& sparks() { return m_sparks; }
-		[[nodiscard]] const std::vector<pet_spark>& sparks() const { return m_sparks; }
+		particle_field& sparks() { return m_sparks; }
+		[[nodiscard]] const particle_field& sparks() const { return m_sparks; }
 
 	private:
 		static constexpr double flash_off = -1.0;
@@ -143,7 +131,7 @@ namespace hb::client
 		double m_flash_elapsed = flash_off; // a summoned pet starts under its flash (the constructor)
 		world_point m_anchor;
 		bool m_anchored = false; // false until first placed, and again after a re-summon: the next placement snaps
-		std::vector<pet_spark> m_sparks;
+		particle_field m_sparks;
 	};
 
 	// The pets' registry and their sheets, loaded on first sight.

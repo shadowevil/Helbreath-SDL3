@@ -3,6 +3,7 @@
 #include "persistence_player.h"
 
 #include "chat_commands/cmd_gm.h"
+#include "chat_commands/cmd_spawn.h"
 
 #include "shared/game/chat_command_parse.h"
 #include "shared/util/self_test.h"
@@ -12,6 +13,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -182,6 +184,12 @@ namespace hb::server
 			check(full.has_value() && full->size() == 2 && full->front().category == game::chat_command_category::admin &&
 			          full->back().category == game::chat_command_category::general,
 			      "chat commands blob: each row's category round-trips (HB-0529)");
+			commands.front().parameters.front().choices = {"clear", "rain"};
+			const auto with_choices = game::parse_chat_commands_blob(game::serialize_chat_commands_blob(commands, 0));
+			check(with_choices.has_value() && with_choices->front().parameters.front().choices.size() == 2 &&
+			          with_choices->front().parameters.front().choices[1] == "rain",
+			      "chat commands blob: a parameter's choices round-trip (HB-0570)");
+			commands.front().parameters.front().choices.clear();
 			std::vector<std::uint8_t> odd = game::serialize_chat_commands_blob(commands, 0);
 			constexpr std::size_t first_category_at = 4; // u16 count, then the row's u16 id
 			odd[first_category_at] = game::last_chat_command_category + 1;
@@ -561,6 +569,124 @@ namespace hb::server
 		deferred.deferred = true;
 		check(deferred.deferred && !chat_commands::chat_command_result{}.deferred,
 		      "reload: a command answers at dispatch unless it marks itself deferred");
+		return check.ok();
+	}
+
+	bool world_runtime::self_test_spawn_command(hb::shared::db::database& world, map_service& maps)
+	{
+		hb::shared::util::self_test_checks check;
+		constexpr int field_half = 6;
+		constexpr std::uint32_t gm_object = 0x7F000111;
+		constexpr std::int64_t gm_character = 9111;
+		constexpr int orc_id = 6;
+		constexpr std::string_view orc_name = "orc";
+		constexpr int plain_amount = 3;
+		constexpr int modified_amount = 2;
+		constexpr int always_percent = 100;
+		using chat_commands::cmd_spawn;
+
+		self_test_rig rig(world, maps);
+		const std::optional<self_test_field> field = self_test_clear_field(maps, field_half);
+		check(rig.loaded && field.has_value(), "spawn command: the catalogs load and a map has clear ground");
+		if (!rig.loaded || !field.has_value())
+		{
+			return check.ok();
+		}
+		world_runtime& sim = *rig.sim;
+		client_session& gm =
+			sim.self_test_enter_player(gm_object, gm_character, field->identity, field->centre.x, field->centre.y);
+		gm.role_level = game::gm_role_level;
+		gm.gm_available = true;
+		gm.gm_mode = true;
+		// every roll a modifier, so "plain" can only come from the flag
+		sim.m_scripts.set_modifier_chance_percent(always_percent);
+
+		// /spawn <creature:creature_ref> <amount:uint> [modifiers:boolean], as hb_world defines it
+		game::chat_command_def def;
+		def.id = static_cast<std::uint16_t>(chat_commands::chat_command_id::spawn);
+		def.invoker = "spawn";
+		def.role_level = game::gm_role_level;
+		def.parameters.push_back(game::chat_command_parameter_def{
+			0, game::chat_value_kind::creature_ref, false, game::gm_role_level, "chatcmd.creature_spawn.param.creature",
+			""});
+		def.parameters.push_back(game::chat_command_parameter_def{
+			1, game::chat_value_kind::unsigned_integer, false, game::gm_role_level, "chatcmd.creature_spawn.param.amount",
+			""});
+		def.parameters.push_back(game::chat_command_parameter_def{
+			2, game::chat_value_kind::boolean, true, game::gm_role_level, "chatcmd.creature_spawn.param.modifiers", ""});
+		cmd_spawn command;
+		chat_commands::chat_command_context context{sim, gm_character, 0, game::gm_role_level, "gm"};
+		const auto run = [&command, &context, &def](std::vector<std::string> words)
+		{
+			std::vector<game::parsed_argument> args;
+			const game::chat_command_parse_result parsed =
+				game::validate_chat_command(words, def, game::gm_role_level, args);
+			if (parsed.code != net::chat_command_notice::ok)
+			{
+				chat_commands::chat_command_result refused;
+				refused.code = parsed.code;
+				refused.args = parsed.notice_arguments;
+				return refused;
+			}
+			return command.execute(context, args);
+		};
+		const auto orcs = [&sim]()
+		{
+			std::vector<const npc*> found;
+			for (const npc& subject : sim.m_npcs)
+			{
+				if (subject.creature_id == orc_id)
+				{
+					found.push_back(&subject);
+				}
+			}
+			return found;
+		};
+
+		const chat_commands::chat_command_result plain = run({std::to_string(orc_id), std::to_string(plain_amount)});
+		const std::vector<const npc*> after_plain = orcs();
+		const bool all_plain = std::ranges::all_of(after_plain, [](const npc* subject)
+		                                           { return subject->modifier == scripts::entity_modifier_id{}; });
+		const bool none_saved = std::ranges::none_of(after_plain, [](const npc* subject)
+		                                             { return subject->is_persisted() || subject->spawn_id != 0; });
+		check(plain.code == net::chat_command_notice::ok && plain.args.size() == 3 &&
+		          plain.args[0] == "chatcmd.creature_spawn.ok" && plain.args[1] == std::to_string(plain_amount) &&
+		          after_plain.size() == static_cast<std::size_t>(plain_amount) && all_plain && none_saved,
+		      "spawn command: /spawn 6 3 places three plain orcs that no spawn point owns and nothing saves");
+
+		// the one save gate both the sleep save and the map save pass: forced, it still writes nothing for these
+		const bool no_save_row = std::ranges::none_of(after_plain, [&sim](const npc* subject)
+		{
+			npc& body = *sim.find_npc(subject->entity.id());
+			return sim.take_creature_save(body, sim.m_now_seconds, true).has_value();
+		});
+		check(no_save_row, "spawn command: a forced save of each spawned creature writes no spawned_creatures row");
+
+		const chat_commands::chat_command_result modified =
+			run({std::string(orc_name), std::to_string(modified_amount), "on"});
+		const std::vector<const npc*> after_modified = orcs();
+		const auto modified_count = std::ranges::count_if(after_modified, [](const npc* subject)
+		                                                  { return subject->modifier != scripts::entity_modifier_id{}; });
+		check(modified.code == net::chat_command_notice::ok &&
+		          after_modified.size() == static_cast<std::size_t>(plain_amount + modified_amount) &&
+		          modified_count == modified_amount,
+		      "spawn command: /spawn orc 2 on resolves the internal name and each rolls a modifier");
+
+		const std::size_t before_refusals = orcs().size();
+		const chat_commands::chat_command_result unknown = run({"no_such_creature", "1"});
+		const chat_commands::chat_command_result zero = run({std::to_string(orc_id), "0"});
+		const chat_commands::chat_command_result over =
+			run({std::to_string(orc_id), std::to_string(cmd_spawn::max_amount + 1)});
+		const chat_commands::chat_command_result flag = run({std::to_string(orc_id), "1", "maybe"});
+		check(unknown.code == net::chat_command_notice::command_failed && !unknown.args.empty() &&
+		          unknown.args[0] == "chatcmd.creature_spawn.fail.creature",
+		      "spawn command: an unknown creature is refused by name");
+		check(zero.code == net::chat_command_notice::bad_value && over.code == net::chat_command_notice::bad_value &&
+		          zero.args.size() == 2 && zero.args[0] == "chatcmd.creature_spawn.param.amount",
+		      "spawn command: an amount of 0 or past max_amount is bad_value on the amount");
+		check(flag.code == net::chat_command_notice::bad_value && flag.args.size() == 2 && flag.args[1] == "maybe",
+		      "spawn command: a flag that is not a boolean is bad_value");
+		check(orcs().size() == before_refusals, "spawn command: a refusal places nothing");
 		return check.ok();
 	}
 

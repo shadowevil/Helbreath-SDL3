@@ -1,0 +1,20 @@
+{
+  "id": "HB-0592",
+  "summary": "Remove temporary Frostmourne item and art",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T15:07:14Z",
+  "updated": "2026-10-15T15:41:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0589"
+    ]
+  },
+  "body": "User 2026-10-15: remove the temporary Frostmourne (HB-0589) altogether: item 115 + player copies + localization (new migration), art in items.hba (sprites/items/frostmourne/*, atlas frames equip 221/222, ground 392, inventory 392, items.json display 375) and its entry in character_sounds.json (sounds.hba).\n\n**2026-10-15 (PM):** Art removed + deployed. Player 0004 (bag copies) applied at the 10:36 restart. World 0089 (item + text) held in sql scratch until HB-0594 is settled.\n\n**2026-10-15 (PM):** world 0089 applied at the 10:41 restart; item 115 and its text are gone. Done.\n"
+}

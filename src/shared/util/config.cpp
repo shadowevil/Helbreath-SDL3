@@ -1,5 +1,6 @@
 #include "shared/util/config.h"
 
+#include "shared/util/file_source.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/self_test.h"
@@ -132,12 +133,7 @@ namespace hb::shared::config
 
 		[[nodiscard]] std::optional<std::string> read_bytes(const std::filesystem::path& file)
 		{
-			std::ifstream in(file, std::ios::binary);
-			if (!in)
-			{
-				return std::nullopt;
-			}
-			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return hb::shared::util::file_source::read_text(file); // the host's archive first, then the disk (HB-0568)
 		}
 
 	} // namespace
@@ -605,8 +601,7 @@ namespace hb::shared::config
 	std::optional<candidate> load_at_boot(const key_table& table, const std::filesystem::path& base,
 	                                      const std::filesystem::path& local, std::span<const std::string> header)
 	{
-		std::error_code code;
-		if (!std::filesystem::exists(base, code))
+		if (!hb::shared::util::file_source::exists(base))
 		{
 			write_template(table, base, header);
 		}

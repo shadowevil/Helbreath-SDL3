@@ -549,3 +549,29 @@ gamedata `4118225ac8e985d9`, player `0d1e87134921bacb`).
 Filed: Schemata `SCH-0002` (2026-09-30), `C:\Users\ShadowEvil\source\entityframeworkcpp\.claude\tickets\SCH-0002.json`.
 Delivered: rc.14 (`dd9de4c`), vendored 2026-09-30 (HB-0183). `Model::fingerprint(Dialect)`; our fingerprints moved once on
 that upgrade for rc.12's R30, not for R44 (see the rc.14 status above).
+
+## Added 2026-10-14, from HB-0569 (appearance_colors.blend_mode)
+
+**R45 - a backfill step between adding a column and adding its checks (medium, blocks a wanted default).**
+`ensure_schema` adds a new column, its DEFAULT and every table/column CHECK in one pass, and data migrations run only
+before the pass (`before_schema`, cannot see the column) or after it (cannot run before the checks). So a column whose
+default must differ from what rows already stored should take cannot be introduced. Case: `appearance_colors.blend_mode`
+(0 = add/subtract, 1 = luminance recolour). The wanted default is 0, but every existing row (and the 0076 baseline's
+inserts, which omit the column) is a recolour row, and `ck_appearance_colors_character_mode` (`usage NOT IN (1,2,3) OR
+blend_mode = 1`) rejects any usage 1-3 row that takes 0. Measured by design (not run): with DEFAULT 0 the pass adds the
+column as 0 for all 41 rows and the check fails the add; no hook exists in between. Source of `ensure_schema` was not read;
+the contract is from the vendored README ("a backfill is invisible to [the differ]"; migrations are separate).
+Ask: a migration phase (e.g. `-- phase: after_columns`) that runs after new columns exist and before new checks and
+foreign keys are added, so a backfill UPDATE can set the rows before the constraints apply. Acceptance: a model adding
+a column with DEFAULT 0 plus a CHECK that existing rows violate applies cleanly when that phase's file sets the rows first.
+Our side: ships DEFAULT 1 now (HB-0569, world 0078); switch the DEFAULT to 0 in a later migration once R45 ships and the
+release is out.
+Status: shipped in rc.21 as SCH-0044 (`-- phase: after_columns`, run by `migrate_and_ensure`). HB-0569 took DEFAULT 0
+through world baseline 0079 instead (the column already existed); adopting the phase needs R46.
+
+**R46 - a caller step inside `migrate_and_ensure` (medium, blocks adopting after_columns). Filed as SCH-0046.**
+Our startup (`src/schema/ensure.cpp`) writes the environment stamp between the schema pass and the seed, and every seed
+write is gated on it, so it cannot call `migrate_and_ensure()`, which offers no caller step. We keep our own phased order
+and our loader refuses `-- phase: after_columns` until then. Ask: a hook (e.g. `MigrateAndEnsureOptions::before_seed`)
+run once after the schema and after_columns passes and before after_schema, or a stepwise startup object. Acceptance:
+ensure.cpp becomes one `migrate_and_ensure()` call with the stamp in the hook, and after_columns files run.

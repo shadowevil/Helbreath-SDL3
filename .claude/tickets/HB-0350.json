@@ -1,7 +1,7 @@
 {
   "id": "HB-0350",
   "summary": "First occluder stamp of a session costs ~24 ms on the frame (shader/state/target setup, Debug)",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "client",
   "created": "2026-10-04T22:39:05Z",
-  "updated": "2026-10-05T00:04:58Z",
+  "updated": "2026-10-14T17:48:16Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
       "HB-0341"
     ]
   },
-  "body": "Found by the client agent during HB-0349 (2026-10-04), measured with the new frame-time recorder (Debug, gpu/vulkan, RTX 3060 laptop, cap 60 / vsync off).\n\nThe first frame that draws the HB-0341 occluder stamp pays its whole setup on the frame: render_occluders 24.5 ms (a 44 ms frame), with 4 GPU shader / render-state creations and two world-sized render targets (6.8 MB) created that frame. It happens once per session, the first time a large building comes into view (or on the world-entry frame when the player spawns beside one).\n\nNot fixed in HB-0349: a real warm-up needs one warm draw per shader / blend / target format (SDL_GPU builds the pipeline lazily on first draw), not just creating the shader and state early. Candidate: at world entry, after the first begin_world_layer, open the occluder and depth stamps and draw one transparent 1x1 quad through each custom state (column stamp, walk-behind test, bubble fade, depth-lit), so the pipelines are compiled inside the entry frame that is already a load frame.\n\nRelease cost not measured (the recorder is Debug-only).\n"
+  "body": "Found by the client agent during HB-0349 (2026-10-04), measured with the new frame-time recorder (Debug, gpu/vulkan, RTX 3060 laptop, cap 60 / vsync off).\n\nThe first frame that draws the HB-0341 occluder stamp pays its whole setup on the frame: render_occluders 24.5 ms (a 44 ms frame), with 4 GPU shader / render-state creations and two world-sized render targets (6.8 MB) created that frame. It happens once per session, the first time a large building comes into view (or on the world-entry frame when the player spawns beside one).\n\nNot fixed in HB-0349: a real warm-up needs one warm draw per shader / blend / target format (SDL_GPU builds the pipeline lazily on first draw), not just creating the shader and state early. Candidate: at world entry, after the first begin_world_layer, open the occluder and depth stamps and draw one transparent 1x1 quad through each custom state (column stamp, walk-behind test, bubble fade, depth-lit), so the pipelines are compiled inside the entry frame that is already a load frame.\n\nRelease cost not measured (the recorder is Debug-only).\n\n**User triage 2026-10-14:** Blocked until an issue arises.\n"
 }

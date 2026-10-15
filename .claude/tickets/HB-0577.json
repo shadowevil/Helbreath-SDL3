@@ -1,0 +1,18 @@
+{
+  "id": "HB-0577",
+  "summary": "Pick-up cursor animation jumps between frames (misaligned)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T23:49:22Z",
+  "updated": "2026-10-15T13:17:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User correction 2026-10-14: it is the CURSOR's pick-up animation, not the character. The pick-up cursor should stay stationary and just open/close its hand; instead it jumps between frames as if its frames are not aligned (frame pivots/offsets inconsistent across the animation). Likely fix: align the cursor frames' pivots on the asset (no code offsets).\n\n**User, 2026-10-15:** Fixed - confirmed by hand test.\n"
+}

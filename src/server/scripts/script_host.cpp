@@ -14,10 +14,11 @@ namespace hb::server::scripts
 {
 
 	script_host::script_host(const creature_service& creatures, const item_service& items, const map_service& maps,
-	                         const spell_service& spells)
+	                         const spell_service& spells, absent_reference_policy absent)
 		: m_creatures_catalog(creatures), m_items_catalog(items), m_maps_catalog(maps), m_spells_catalog(spells)
 	{
 		register_all(m_registry);
+		m_registry.set_absent_reference_policy(absent);
 		// A new sequence every boot, as the creature rng has; a self-test seeds it.
 		std::random_device entropy;
 		const std::uint64_t high_word = entropy();

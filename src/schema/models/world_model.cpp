@@ -79,8 +79,8 @@ namespace hb::shared::schema::models
 				t.integer("command_id").key();
 				t.integer("position").key().check("position >= 0");
 				// Shape. value_kind: 1 int, 2 uint, 3 text_word, 4 text_rest, 5 player_name, 6 item_ref, 7 creature_ref,
-				// 8 map_ref, 9 bool (hb::shared::game::chat_command_value_kind).
-				t.integer("value_kind").check("value_kind BETWEEN 1 AND 9");
+				// 8 map_ref, 9 bool, 10 held_item_ref (hb::shared::game::chat_command_value_kind).
+				t.integer("value_kind").check("value_kind BETWEEN 1 AND 10");
 				t.integer("is_optional").defaults("0").flag();
 				// Gate: the lowest role level that may supply this parameter; 0 = anyone who may run the command.
 				t.integer("role_level").defaults("0");
@@ -245,7 +245,7 @@ namespace hb::shared::schema::models
 				// game::item_effect and game::effect_trigger (shared/game/item.h); widen the range when one is appended,
 				// retiring the old range so the database drops it.
 				t.integer("kind").check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
-				                                    static_cast<int>(game::item_effect::cast_on_self)));
+				                                    static_cast<int>(game::item_effect::dye_item)));
 				// The 0017 range, before magic_damage_penalty (HB-0388), and the one before summon_pet (HB-0436).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::mana_save)));
@@ -260,6 +260,9 @@ namespace hb::shared::schema::models
 				// The range before cast_on_self (HB-0524).
 				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
 				                           static_cast<int>(game::item_effect::cure_poison)));
+				// The range before dye_item (HB-0597).
+				t.retire_check(std::format("kind BETWEEN {} AND {}", static_cast<int>(game::item_effect::heal),
+				                           static_cast<int>(game::item_effect::cast_on_self)));
 				// `trigger` is a MySQL reserved word.
 				t.integer("trigger_type")
 					.check(std::format("trigger_type BETWEEN {} AND {}",
@@ -282,16 +285,54 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0544: the per-action animation timing, one row per (actor_kind, action); was the constexpr tables
+				// in shared/game/entity_action.h and creature.h.
+				table_builder t("action_timings");
+				// Identity. Authored ids, written explicitly (key() without rowid() keeps the CHECK, ER 3818).
+				t.integer("id").key().check("id > 0");
+				// actor_kind: 1 player (entity_action), 2 creature default (creature_action).
+				t.integer("actor_kind").check("actor_kind IN (1, 2)");
+				t.integer("action").check("action >= 0");
+				t.text("internal_name").max_length(authored_name_max_length).check("internal_name = lower(internal_name)");
+				// Timing.
+				t.integer("frame_period_ms").check("frame_period_ms > 0");
+				t.integer("frames_per_direction").check("frames_per_direction BETWEEN 1 AND 255");
+				t.integer("loops").flag();
+				t.unique_index("UX_action_timings_actor_kind_action", {"actor_kind", "action"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0544: the hair style roster; ids are the appearance hair_style values, contiguous from 0.
+				table_builder t("hair_styles");
+				t.integer("id").key().check("id >= 0");
+				t.text("internal_name").max_length(authored_name_max_length).check("internal_name = lower(internal_name)");
+				model.add_table(t.take());
+			}
+
+			{
 				// Every authored colour, per usage (HB-0442). id 0 is never a row: a stored 0 means "default, no tint".
-				// How a usage applies its colour (multiply, luminance tint) is code, not a column.
+				// blend_mode (HB-0569): 0 = signed add/subtract offsets (the 1999 item colours; usages 4 and 5, and
+				// 6 rows that opt in), 1 = luminance recolour with channels 0..255 (usages 1-3 and authored tints).
+				// DEFAULT 0; every seeded row states its mode (world baseline 0079).
 				table_builder t("appearance_colors");
 				t.integer("usage").key().check(std::format("`usage` BETWEEN {} AND {}",
 				                                            static_cast<int>(game::appearance_usage_first),
 				                                            static_cast<int>(game::appearance_usage_last)));
 				t.integer("id").key().check("id > 0");
-				t.integer("red").check("red BETWEEN 0 AND 255");
-				t.integer("green").check("green BETWEEN 0 AND 255");
-				t.integer("blue").check("blue BETWEEN 0 AND 255");
+				t.integer("blend_mode").defaults("0").check("blend_mode IN (0, 1)");
+				t.integer("red");
+				t.integer("green");
+				t.integer("blue");
+				// The 0..255 channel checks, before offsets (HB-0569).
+				t.retire_check("red BETWEEN 0 AND 255");
+				t.retire_check("green BETWEEN 0 AND 255");
+				t.retire_check("blue BETWEEN 0 AND 255");
+				t.table_check("ck_appearance_colors_red", "(blend_mode = 1 AND red BETWEEN 0 AND 255) OR (blend_mode = 0 AND red BETWEEN -255 AND 255)");
+				t.table_check("ck_appearance_colors_green", "(blend_mode = 1 AND green BETWEEN 0 AND 255) OR (blend_mode = 0 AND green BETWEEN -255 AND 255)");
+				t.table_check("ck_appearance_colors_blue", "(blend_mode = 1 AND blue BETWEEN 0 AND 255) OR (blend_mode = 0 AND blue BETWEEN -255 AND 255)");
+				// Skin, hair and underwear are always recolours.
+				t.table_check("ck_appearance_colors_character_mode", "`usage` NOT IN (1, 2, 3) OR blend_mode = 1");
 				model.add_table(t.take());
 			}
 
@@ -331,8 +372,8 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.text("item_name");
 				t.integer("display_id");
-				// 1 = a player may recolour this piece (player_items.color_id); HB-0442.
-				t.integer("recolor").defaults("0").flag();
+				// 1 = a player may dye this piece with a Dye (player_items.color_id); HB-0442, HB-0597. Was recolor.
+				t.integer("is_dyable").defaults("0").flag().renamed_from("recolor");
 				// The item's own fixed tint: an appearance_colors id of usage `item`; 0 = the art as drawn (HB-0450). Not a
 				// foreign key: 0 is a real state no row can hold, and the usage is implied. The server refuses boot on a bad id.
 				t.integer("color_id").defaults("0").check("color_id >= 0");

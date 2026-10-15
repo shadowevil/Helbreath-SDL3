@@ -4,6 +4,7 @@
 #include "content_cache.h"
 #include "item_catalog.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
 #include "shared/game/item.h"
@@ -198,7 +199,7 @@ namespace hb::client
 		                                                   : static_cast<std::uint8_t>(game::entity_action::hit);
 		const std::size_t nominal_frames =
 			target_is_creature
-				? game::creature_action_timings[static_cast<std::size_t>(game::creature_action::hit)].frames_per_direction
+				? game::timing_of(game::creature_action::hit).frames_per_direction
 				: game::timing_of(game::entity_action::hit).frames_per_direction;
 		return target.action_duration(hit_action) / static_cast<double>(nominal_frames);
 	}

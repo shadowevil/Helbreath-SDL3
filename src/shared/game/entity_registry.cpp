@@ -34,12 +34,14 @@ namespace hb::shared::game
 				entry.display_id = item.at("display_id").get<std::uint16_t>();
 				entry.internal_name = item.at("internal_name").get<std::string>();
 
-				if (entry.display_id != m_entries.size())
+				if (entry.display_id < m_entries.size())
 				{
-					log::error("entity registry: non-contiguous display_id {} (expected {})",
+					log::error("entity registry: display_id {} out of order (expected {} or above)",
 					           entry.display_id, m_entries.size());
 					return false;
 				}
+				// a retired id leaves a gap: pad it with unnamed slots that entry_of() reports as unknown
+				m_entries.resize(entry.display_id);
 				m_by_name.emplace(entry.internal_name, entry.display_id);
 				m_entries.push_back(std::move(entry));
 			}
@@ -79,6 +81,10 @@ namespace hb::shared::game
 		doc["entities"] = nlohmann::ordered_json::array();
 		for (const entity_entry& entry : m_entries)
 		{
+			if (entry.internal_name.empty())
+			{
+				continue;
+			}
 			doc["entities"].push_back(
 				{{"display_id", entry.display_id}, {"internal_name", entry.internal_name}});
 		}
@@ -100,7 +106,7 @@ namespace hb::shared::game
 
 	const entity_entry* entity_registry::entry_of(std::uint16_t display_id) const
 	{
-		if (display_id >= m_entries.size())
+		if (display_id >= m_entries.size() || m_entries[display_id].internal_name.empty())
 		{
 			return nullptr;
 		}

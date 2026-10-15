@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/animation_table.h"
 #include "shared/game/entity.h"
 #include "shared/game/entity_action.h"
 
@@ -129,8 +130,8 @@ namespace hb::shared::game
 		bool m_combat_stance = false; // false = peace, true = combat (drives walk/rest action + the swing pose)
 		engagement m_engagement = engagement::civilian; // PvP opt-in (see get_engagement)
 		int m_criminal_count = 0;                        // > 0 = flagged; incremented only by killing a player
-		// per-INSTANCE timing: the default table, with the swing re-timed by set_attack_swing_seconds
-		std::array<action_timing, entity_action_count> m_timings = action_timings;
+		// per-INSTANCE timing: the process table (animations()), with the swing re-timed by set_attack_swing_seconds
+		std::array<action_timing, entity_action_count> m_timings = animations().player;
 	};
 
 } // namespace hb::shared::game

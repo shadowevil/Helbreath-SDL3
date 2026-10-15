@@ -9,7 +9,7 @@
 #
 #   deploy_assets.ps1 -Side client -Dest <dir>   # fonts, sprites, music, sounds, data/
 #                                                 #   + a maps/ copy (.map only)
-#   deploy_assets.ps1 -Side server -Dest <dir>   # db/ migrations + a maps/ copy (.map only)
+#   deploy_assets.ps1 -Side server -Dest <dir>   # db/ migrations + dev/ + a maps/ copy (.map only)
 #                                                 #   + the MySQL client runtime DLLs
 #
 # Incremental (robocopy skips unchanged) and self-healing: the maps copy is mirrored, so any
@@ -94,6 +94,9 @@ else
 {
 	# Server-owned db migrations (player/world/...). Mirrored so dropped migrations are purged.
 	Robo (Join-Path $stage 'server\db') (Join-Path $destFull 'db') @('/MIR')
+	# HB-0582: DEV-only server files (the test spawns file). The server reads them on a DEV build only; the demo
+	# package copies an explicit file list and never takes this folder.
+	Robo (Join-Path $stage 'server\dev') (Join-Path $destFull 'dev') @('/MIR')
 	# The MySQL client runtime (external/mysql/mysql.props says why it is not copied by the build).
 	Robo (Join-Path $repoRoot 'external\mysql\lib\x64') $destFull $serverRuntimeDlls
 	# robocopy skips a missing source file silently; a server without these fails before it can log why

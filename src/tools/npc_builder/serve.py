@@ -22,6 +22,7 @@ from PIL import Image
 import bake
 import npc_config as cfg
 import recipe as recipe_module
+import tint_drafts
 
 BIND_ADDRESS = "127.0.0.1"
 DEFAULT_PORT = 8765
@@ -32,6 +33,7 @@ MAX_BODY_BYTES = 1 << 20
 ICON_PATH = re.compile(r"^/api/icon/(\d+)\.png$")
 RECIPE_PATH = re.compile(r"^/api/recipe/([a-z0-9_]{1,40})$")
 JSON_TYPE = "application/json"
+PREVIEW_COLOR_ID = -1       # transient id for the unsaved draft colour; real draft ids are 1 or more
 
 
 class app_state:
@@ -39,6 +41,7 @@ class app_state:
 		self.store, self.catalog, self.comp = bake.build_context(refresh_db)
 		self.lock = threading.Lock()      # one compositor (and one hbacli temp file) at a time
 		os.makedirs(cfg.RECIPE_DIR, exist_ok=True)
+		self.tints = tint_drafts.tint_drafts(self.catalog)
 
 	def meta(self):
 		return {"items": self.catalog.describe_items(), "palette": self.catalog.palette_json(),
@@ -46,7 +49,36 @@ class app_state:
 			"action_choices": cfg.CREATURE_ACTION_CHOICES, "default_recipe": recipe_module.default_recipe(),
 			"hair_style_count": cfg.HAIR_STYLE_COUNT, "equip_positions": cfg.EQUIP_POSITION_NAMES,
 			"catalog_source": self.catalog.source, "output_root": cfg.OUTPUT_ROOT,
+			"tint_drafts": self.listing_locked(), "item_usage": cfg.USAGE_ITEM, "armor_usage": cfg.USAGE_ARMOR, "weapon_usage": cfg.USAGE_WEAPON,
+			"weapon_positions": list(cfg.WEAPON_POSITIONS),
 			"recipes": sorted(f[:-5] for f in os.listdir(cfg.RECIPE_DIR) if f.endswith(".json"))}
+
+	def apply_preview(self, recipe, body):
+		"""Tint the listed worn items with a not-yet-saved colour (caller holds the lock); returns True if applied."""
+		preview = body.get("preview")
+		if not preview:
+			return False
+		indices = preview.get("indices") if isinstance(preview, dict) else None
+		if (not isinstance(indices, list) or
+				any(not isinstance(i, int) or isinstance(i, bool) for i in indices)):
+			raise ValueError("preview: {rgb: [r,g,b], indices: [worn item numbers]}")
+		mode = tint_drafts.clean_mode(preview.get("blend_mode", cfg.BLEND_ADD))
+		rgb = tint_drafts.clean_rgb(preview.get("rgb"), mode)
+		hit = False
+		for index in indices:
+			if 0 <= index < len(recipe["items"]):
+				recipe["items"][index]["color_id"] = PREVIEW_COLOR_ID
+				hit = True
+		if hit:
+			for usage in cfg.AUTHORABLE_USAGES:      # a worn piece resolves armour or weapon by its slot
+				self.catalog.drafts.setdefault(usage, {})[PREVIEW_COLOR_ID] = tuple(rgb)
+				self.catalog.draft_modes.setdefault(usage, {})[PREVIEW_COLOR_ID] = mode
+		return hit
+
+	def end_preview(self):
+		for usage in cfg.AUTHORABLE_USAGES:
+			self.catalog.drafts.get(usage, {}).pop(PREVIEW_COLOR_ID, None)
+			self.catalog.draft_modes.get(usage, {}).pop(PREVIEW_COLOR_ID, None)
 
 	def render(self, body):
 		recipe = recipe_module.clean_recipe(body["recipe"], self.catalog)
@@ -55,7 +87,11 @@ class app_state:
 			raise ValueError("unknown creature action")
 		with self.lock:
 			self.comp.notes.clear()
-			sheet, frames, info = self.comp.render_action(recipe, action)
+			try:
+				self.apply_preview(recipe, body)
+				sheet, frames, info = self.comp.render_action(recipe, action)
+			finally:
+				self.end_preview()
 			notes = sorted(self.comp.notes)
 		buffer = io.BytesIO()
 		Image.fromarray(np.ascontiguousarray(sheet), "RGBA").save(buffer, "PNG")
@@ -66,7 +102,11 @@ class app_state:
 		recipe = recipe_module.clean_recipe(body["recipe"], self.catalog)
 		with self.lock:
 			self.comp.notes.clear()
-			image, pivot_x, pivot_y, info = self.comp.compose_doll(recipe)
+			try:
+				self.apply_preview(recipe, body)
+				image, pivot_x, pivot_y, info = self.comp.compose_doll(recipe)
+			finally:
+				self.end_preview()
 			notes = sorted(self.comp.notes)
 		buffer = io.BytesIO()
 		Image.fromarray(np.ascontiguousarray(image), "RGBA").save(buffer, "PNG")
@@ -87,6 +127,31 @@ class app_state:
 		with open(os.path.join(cfg.RECIPE_DIR, recipe["name"] + ".json"), "w", encoding="utf-8", newline="\n") as handle:
 			json.dump(recipe, handle, indent=1)
 		return {"saved": recipe["name"], "recipe": recipe}
+
+	def listing_locked(self):
+		with self.lock:
+			return self.tints.listing()
+
+	def tint_create(self, body):
+		with self.lock:      # drafts feed catalog.drafts, which renders read
+			self.tints.create(body.get("rgb"), body.get("label", ""), body.get("usage", cfg.USAGE_ARMOR),
+				body.get("blend_mode", cfg.BLEND_ADD))
+			return {"tint_drafts": self.tints.listing()}
+
+	def tint_update(self, body):
+		with self.lock:
+			self.tints.update(body.get("id"), body.get("rgb"), body.get("label"), body.get("usage", cfg.USAGE_ARMOR),
+				body.get("blend_mode"))
+			return {"tint_drafts": self.tints.listing()}
+
+	def tint_delete(self, body):
+		with self.lock:
+			self.tints.delete(body.get("id"), body.get("usage", cfg.USAGE_ARMOR))
+			return {"tint_drafts": self.tints.listing()}
+
+	def tint_export(self, body):
+		with self.lock:
+			return self.tints.export()
 
 	def load_recipe(self, name):
 		path = os.path.join(cfg.RECIPE_DIR, name + ".json")
@@ -142,7 +207,9 @@ class handler(http.server.BaseHTTPRequestHandler):
 		if length > MAX_BODY_BYTES:
 			self.send_json(413, {"error": "body too large"})
 			return
-		routes = {"/api/render": self.state.render, "/api/bake": self.state.bake, "/api/doll": self.state.doll, "/api/recipe": self.state.save_recipe}
+		routes = {"/api/render": self.state.render, "/api/bake": self.state.bake, "/api/doll": self.state.doll, "/api/recipe": self.state.save_recipe,
+			"/api/tint/create": self.state.tint_create, "/api/tint/update": self.state.tint_update,
+			"/api/tint/delete": self.state.tint_delete, "/api/tint/export": self.state.tint_export}
 		route = routes.get(urllib.parse.urlparse(self.path).path)
 		if route is None:
 			self.send_json(404, {"error": "not found"})

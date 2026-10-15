@@ -1,7 +1,7 @@
 {
   "id": "HB-0360",
   "summary": "Server diagnostics wanted by test runs: awake counts, sleep-save, leash drops, wire-command counts",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:06Z",
-  "updated": "2026-10-05T19:29:06Z",
+  "updated": "2026-10-14T17:48:16Z",
   "links": {
     "commits": [],
     "files": [],
@@ -20,5 +20,5 @@
       "HB-0319"
     ]
   },
-  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\n- Per-map awake count in the sim report.\n- A per-creature sleep-save debug line.\n- A server log line for a leash drop.\n- A wire-command count per batch in the world log; `environment.md` should say Com_* deltas are how to count wire commands."
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\n- Per-map awake count in the sim report.\n- A per-creature sleep-save debug line.\n- A server log line for a leash drop.\n- A wire-command count per batch in the world log; `environment.md` should say Com_* deltas are how to count wire commands.\n\n**User triage 2026-10-14:** Blocked until needed.\n"
 }

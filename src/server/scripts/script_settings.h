@@ -51,8 +51,16 @@ namespace hb::server::scripts
 
 		explicit script_settings_files(script_strings& strings) : m_strings(strings) {}
 
+		// What the boot read does with a missing or bad file. in_memory (the offline demo, HB-0568) writes nothing:
+		// the folder is not created, nothing is set aside, and the script runs on its code defaults.
+		enum class missing_file_mode : std::uint8_t
+		{
+			write_default,
+			in_memory,
+		};
 		// The boot read: every entry's file in `directory` (created when missing) written, set aside or applied.
-		void open(const std::filesystem::path& directory, std::span<script_entry* const> entries);
+		void open(const std::filesystem::path& directory, std::span<script_entry* const> entries,
+		          missing_file_mode mode = missing_file_mode::write_default);
 		[[nodiscard]] bool is_open() const { return m_open; }
 		[[nodiscard]] const std::filesystem::path& directory() const { return m_directory; }
 		// The live read: each changed, settled file applied or refused.
@@ -90,6 +98,7 @@ namespace hb::server::scripts
 		std::filesystem::path m_directory;
 		std::vector<watched> m_files;
 		bool m_open = false;
+		missing_file_mode m_missing_mode = missing_file_mode::write_default;
 	};
 
 #ifdef DEF_CLAUDE_TESTING

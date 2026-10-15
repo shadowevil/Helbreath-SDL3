@@ -346,6 +346,9 @@ namespace hb::server
 			{
 				config.spells.summon_placement_radius_tiles = placement_radius;
 			}
+			config.spells.ignore_int_requirement =
+				spells.value("ignore_int_requirement", config.spells.ignore_int_requirement);
+			config.spells.unlimited_mana = spells.value("unlimited_mana", config.spells.unlimited_mana);
 			const int follow_distance = spells.value("summon_follow_distance_tiles",
 			                                         config.spells.summon_follow_distance_tiles);
 			if (follow_distance < 0)
@@ -434,6 +437,12 @@ namespace hb::server
 		if (combat.contains("death") && combat["death"].is_object())
 		{
 			config.revive_hp_fraction = combat["death"].value("revive_hp_fraction", config.revive_hp_fraction);
+		}
+		if (combat.contains("critical_strikes") && combat["critical_strikes"].is_object())
+		{
+			const auto& strikes = combat["critical_strikes"];
+			config.critical_strike_cap_override = strikes.value("cap_override", config.critical_strike_cap_override);
+			config.critical_strikes_unlimited = strikes.value("unlimited", config.critical_strikes_unlimited);
 		}
 		// STR melee scaling + percentage defense mitigation (the 80% cap lives here so it retunes without a rebuild)
 		config.str_damage_bonus_max = combat.value("str_damage_bonus_max", config.str_damage_bonus_max);

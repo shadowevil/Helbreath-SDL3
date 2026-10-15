@@ -389,7 +389,7 @@ namespace hb::client
 		                                       {"draws", strike_cost.draws},
 		                                       {"arcs", strike_cost.arcs}};
 		// The two attack_modes halves a request would carry now (HB-0378); a cast's targeting reads the latch alone.
-		probe["safe_mode"] = m_context.game.safe_attack; // the sticky Ctrl+A latch
+		probe["safe_mode"] = m_context.game.safe_attack; // the sticky Home-key latch
 		probe["force_held"] = m_context.ctrl_down;       // hardware Ctrl or the bridge's modifier latch
 
 		// The two Illusion states, neither answerable from a screenshot.
@@ -578,7 +578,7 @@ namespace hb::client
 	{
 		// handle_event's order: the bar (unless a window sits over it), then the windows, then the world locks
 		constexpr std::string_view screen_owner = "screen:in_game";
-		const dialog* window = m_dialogs.agent_front_dialog_at(m_context, logical_x, logical_y);
+		const dialog* window = m_dialogs.front_dialog_at(m_context, logical_x, logical_y);
 		const bool windows_first = m_dialogs.has_modal() || m_dialogs.windows_cover_bar(m_context);
 		int hud_px = 0;
 		int hud_py = 0;

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0591",
+  "summary": "Tab stance toggle sometimes ignored; must always switch, even mid-tile",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T15:03:59Z",
+  "updated": "2026-10-15T15:40:52Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: pressing Tab sometimes does not switch stance (peace/combat). It must ALWAYS switch at will, including mid-tile (while moving).\n\n**2026-10-15 (PM):** Client + server fixes built (full Debug build exit 0); review changes requested (stale attack latch), fixed; re-review PASS (low notes only). World self-test verify PASS incl. new stance test. Deployed with the 10:36 restart. Awaiting user hand-test.\n\n**User hand-test 2026-10-15:** all 4 checks passed (Tab standing/walking/running mid-tile, double Tab, during swing and after hit, attack then Tab stays peace).\n"
+}

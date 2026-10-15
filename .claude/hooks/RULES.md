@@ -27,7 +27,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
                           A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
-                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d); cpp/ - one module per
+                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d);
+                          wk1_database_values.py (WK1e, WK1l, WK1c); pt1_player_text.py (PT1); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -61,6 +62,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
 | 31 | G1 | `rules/execute/g1_working_untracked.py` |
 | 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | `rules/write/f1_vs_filters.py` |
+| 33 | WK1e, WK1l, WK1c | `rules/write/wk1_database_values.py` |
+| 34 | PT1 | `rules/write/pt1_player_text.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -110,10 +113,11 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   length), and A1 tokenized the case's one 200 KB word twice. `hooklib.shell.word_spans` reads the same words in one
   linear pass (sect. 24 "round 4"), and the case now takes 0.14-0.20 s (20 runs, median 0.15 s) against the unchanged
   2.0 s bound, where live took 1.42-2.23 s (10 runs, median 1.97 s);
-  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
+  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it. Sect. 33's WK1 module adds 99
+  cases and sect. 34's PT1 module 147 (2058 -> 2304 on the round-6 stage, 0 failures; 2026-10-14).
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
 - **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
   the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
   normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
@@ -2029,6 +2033,229 @@ text, so a write to it can be judged.
   History now covers 9 filters files and 51 commit/file pairs (the migration commit and `path_bench` joined); counts per id are
   unchanged except that the migrated HEAD itself is clean.
   Per call, one 29 KB client file judges in about 3 ms; a hook call adds one interpreter start, as every module does.
+
+## 33. every database magic value goes to the wiki - WK1e, WK1l, WK1c (class c, log-only)
+
+User, 2026-10-06: "Going forward any magic value in the database such as a item type, npc faction npc flag etc... Should
+have that understanding sent to the wiki agent to avoid misunderstanding how things work." Recorded in `CLAUDE.md`
+("Every database magic value goes to the wiki", under "findings, and work that is not ours").
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (no rule mentions the wiki; S1 is the
+  database layer's SQL text, P1/P2 popups, C1-C21 style). The duty is to SEND a meaning to the `hb-wiki-documentation`
+  session, which is another session: no hook sees a message sent there, and the PM sends it, usually after the agent
+  that wrote the value has reported. So compliance is not checkable (class d). What a write DOES show is the moment a
+  coded value is introduced, which is the trigger for the duty; the hook is a reminder at that moment, never a gate.
+  - **Checkable (WK1e, WK1l, WK1c).** The write that adds or changes a coded value, in the two places this project
+    defines one: a shared game enum and a migration (below).
+  - **Not checkable (d).** That the wiki request was sent, what it said, and whether it was complete; a coded value
+    introduced by an INSERT/UPDATE row (the meaning lives in the enum already, and a value in a data row is not told
+    from any other number); one defined in `effects.json` / `spells.json` / `lang.json` (inside `.hba` archives, so
+    not a file a write hook can read); a value defined in `src/schema/**` model code (its column lists are not
+    legends); which of the three a human would call a "magic value" (a sentinel such as `sell_price 0 = not sellable`
+    counts to the rule's words and to WK1l).
+- **A git pre-commit check fits better than a per-edit hook for the follow-up, and a build step does not.** The hook
+  fires per edit, so one migration or one enum fires several times in a wave; the reminder wants to be once per change
+  set. A pre-commit check over the staged diff (`git diff --cached` for the same three shapes) would report once, and
+  could also require a `wiki:` bullet in `dev-changelog.md` for the change set, which is the nearest thing to a
+  receipt for "sent" (`dev-changelog.md` is where agents already report new values to the PM). A build-time check has
+  nothing to read: the wiki is out of tree. Neither is built: a git hook is outside `.claude/hooks/` and is the
+  user's to approve, and the `wiki:` bullet convention does not exist yet.
+- **Scope: a PROJECT hook, not global.** Every pattern it reads is this repo's: the `src/shared/game/` enum headers,
+  the `stage/server/db/{world,player,gamedata}/NNNN_*.sql` migration layout, the `wiki-ok` waiver, the
+  `hb-wiki-documentation` session and the CLAUDE.md rule. Nothing about it generalises across projects.
+- **Where it hangs: a NEW module,** `rules/write/wk1_database_values.py`, registered with the write action in
+  `std_guard.py` and the collector; `settings.json` needs no change. Its own id family (WK1), message, waiver and
+  self-test cases, as every rule has.
+
+**What it checks** (a rule reports only the lines the write CHANGES, like the C++ rules; a new file is all new):
+
+- **WK1e: an enumerator with an explicit value** (`name = 3,`, a trailing comment allowed) added or changed inside an
+  `enum class`/`enum struct` body in a `.h` under `src/shared/game/`. The explicit value is the discriminator, found by
+  census: of the 36 enums in that directory, the 33 that carry stored or wire codes all give every enumerator an
+  explicit value, and the 3 that do not (`direction`, `creature_action`, `entity_action`) are runtime-only. An enum
+  whose comment run directly above its head (up to 8 `//` lines, or the head line) or whose enumerator line says
+  `never stored`, `never persisted`, `never in a file` or `runtime only` is exempt: the headers already use that
+  wording (`relationship`: "recomputed ... and never stored"; `object_blocked`: "RUNTIME ONLY, never in a file").
+  An offline Edit snippet shows no enum head, so there any changed line shaped like an enumerator counts.
+- **WK1l: a code legend in a migration comment.** A changed line of a numbered migration whose `--` comment (outside a
+  string) holds `<integer> = <word or paren>`: `0 = traveler`, `kind 6 = apply_status`, `-1 = not buyable`. Not
+  flagged: `>= 3`, `2.0 = double`, a number inside a string literal, an INSERT value.
+- **WK1c: a coded-name integer column.** A changed line of a migration that declares an `INTEGER` column (a CREATE
+  TABLE line, or `ALTER TABLE t ADD COLUMN`) whose name is `faction`, `engagement`, `kind`, `category`, `behaviour`,
+  `target`, `element`, `action`, `sex`, `pool`, `location`, `status`, `state`, `mode`, `type`, `class`, `flag(s)`,
+  `trigger`, `policy`, `shape`, `reason`, `result` or ends in `_type`, `_kind`, `_category`, `_behaviour`, `_policy`,
+  `_shape`, `_state`, `_mode`, `_flag(s)`, `_class`, `_element`, `_position`, `_location`, `_status`, `_target`,
+  `_stat`, `_pool`, `_trigger`, `_reason`, `_result`, `_code`. Not flagged: a TEXT column, an UPDATE or an index that
+  names one, a column such as `hp_max`.
+- **Migration scope:** only `stage/server/db/{world,player,gamedata}/NNNN_*.sql`. Never `dev/` fixtures,
+  `world/data/`, `authoring/` or a file outside `stage/server/db/`.
+- **Waiver:** `// wiki-ok: <why>` (C++, the shared `hooklib/waiver.py` parser) or `-- wiki-ok: <why>` (SQL; a small
+  local reader, same line or the unbroken comment run up to `WAIVER_COMMENT_LINES` above it) with a non-blank reason,
+  for an enum or column that is not a stored code. A bare `wiki-ok:` does not waive.
+- **The message** names the rule and the CLAUDE.md section, says the PM sends table and column, value -> meaning and
+  the defining file to the `hb-wiki-documentation` session in the same wave, and that an agent reports the new value
+  to the PM with its changelog bullets. The same text serves the PM and an agent; a log row carries `agent`.
+
+**Measured 2026-10-06.**
+
+- **Self-test:** 99 cases for WK1 (79 table cases: WK1e 30, WK1l 24, WK1c 25; the other 20 are the entry, on-disk, log,
+  deny and hostile checks); the collector total is 1795 with WK1 alone (1696 before), 0 failures in 3 of 3 full runs. Every id has must-fire
+  and must-not-fire cases, including the waiver forms, the `wiki-ok:` bare marker, the dev-fixture and `data/` paths,
+  implicit-value enums, the "never stored" comment forms, and a 20,000-line hostile file (inside 2 s).
+- **Replay** (`replay.py --show WK1e|WK1l|WK1c`, this project's transcripts, 5,827 Write/Edit calls): WK1e 4 calls (3
+  Edit, 1 Write), 11 lines, 2 files; WK1l 0; WK1c 0. The window holds no numbered-migration write (the 34 `.sql`
+  writes in it are `dev/` fixtures and scratch under `working/`), so WK1l and WK1c have no replay evidence here. With
+  `--pre-move`: WK1e 5 calls / 14 lines, WK1l 1 call (`0012_engagement_default_combatant.sql`, a legend), WK1c 0.
+  - **WK1e hand-check, all 4 calls:** `gameobject.h` Write of `gameobject_category` (stored): real. `gameobject.h` Edit
+    adding `gameobject_dialog_kind::mailbox` (stored, `gameobject_dialog.dialog_id`): real; the same call's
+    `gameobject_action::dialog` is a cache code, not a database column: a false positive by the rule's own words, but a
+    coded value all the same. `item.h` Edit adding `ammunition` / `bow` / `arrow` (`item_type`, `item_sub_type`): real.
+    `item.h` Edit adding `ammo_type` (`items.ammo_type`): real. 10 of 11 lines are stored codes, 3.5 of 4 calls.
+    (The first run also fired on `map_file.h` `object_blocked = 0x10, // RUNTIME ONLY`; the exemption above removed it.)
+- **Census, every file as it stands, judged as whole-file Writes (the upper bound a fresh Write would show):** 139
+  migrations, 28 shared game headers. WK1e 176 enumerators in 8 of 28 headers; WK1l 91 lines in 35 of 139 migrations;
+  WK1c 26 lines in 13 of 139.
+  - **Hand-checked random samples, 25 each:** WK1c 25 of 25 are real coded columns. WK1l 24 of 25 are real legends of a
+    stored value or sentinel; the one false positive cites the 1999 source (`Type 3 = DEF_MAGICTYPE_DAMAGE_AREA
+    (Game.cpp:17822)`, `0059_second_wave_spells.sql`). WK1e: 21 of 25 are stored codes; the 4 that are not are wire or
+    computed results (`spell_learn_result::learned`, `spell_hit_result::resisted`, `attack_permission::forbidden` and
+    `needs_force`) and by the headers' own comments `attack_permission`, `holiday`, `spell_hit_result`, `spell_learn_result` and
+    `gameobject_action` are wire, computed or cache codes: 23 of the 176 enumerators, 13% (`relationship` is exempt).
+  - **Honest limit of the figure:** a hit says a coded value is MENTIONED or DECLARED on a changed line, not that it is
+    NEW to the wiki. A migration that restates an existing legend (`0117`: `reapply_policy 4 = strongest`) fires, and is
+    still the moment to check the wiki has it. False positives by this rule's own words are the non-stored ones above:
+    0% (WK1c), 4% (WK1l) and 13-16% (WK1e) by line in the census, 1 of 11 lines on the replay.
+- **Cost:** in-process 1.3 ms (a `spell.h` Write against its disk copy) and 1.9 ms (a 472-line migration); a live
+  Edit through `std_guard.py`, JSON on stdin, 280-315 ms wall including interpreter start-up and module load, rule time
+  1-9 ms in the log row (end to end: an Edit of the real `item.h` logs WK1e, a new migration logs WK1l and WK1c, the
+  waived one, a `dev/` fixture and a no-op edit print and log nothing, garbage on stdin allows).
+
+**Is it ready to enforce? No, and it should not be.** It is a reminder for a duty the hook cannot see being met, so a
+deny would block a write for something that is done afterwards, by someone else (the PM), in another session. Keep it
+log-only permanently, as S1 is. Review the hit log before deciding anything: a pre-commit once-per-change-set check
+(above) is the better home for any harder edge. `ENFORCE` is untouched; the self-test asserts no WK1 id is in it.
+
+## 34. player-seen text describes the feature as implemented - PT1 (class c, log-only)
+
+User, 2026-10-06: "Going forward, avoid writing messages like that in player seen area's - assume the feature is
+implemented". Refined the same day: "A short comment in the spell creation is fine - or in the code where it might be
+implemented, but write descriptions as if the feature is already there. Placeholders where values may go eventually is
+fine." Recorded in `CLAUDE.md` ("code (binding)", "Player-seen text describes the feature as implemented"). The trigger
+was the Arrow Protection text "No bow exists in this world yet, so it turns nothing aside".
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (C2 is comment length, S1 SQL text, P1/P2
+  popups, WK1 coded values). By the user's refinement only the player-seen STRING LITERAL is judged: a SQL comment, a code
+  comment and an unbound `{token}` placeholder are never hits.
+  - **Checkable (PT1).** A string literal of a `localization` statement (`INSERT [OR REPLACE] INTO localization`,
+    `REPLACE INTO localization`, `UPDATE localization`) in a SQL file under `stage/server/db/world/` (migrations and
+    `world/data/`), when it says a feature is missing or unbuilt.
+  - **Not checkable by a Write/Edit hook (d).** The client's `lang.json` lives INSIDE `stage/client/data/general.hba`, so
+    no file write shows it; it is written through the Workbench MCP's `set_entry_text(path, text)`, whose `text` is the
+    whole entry, so a `PreToolUse` matcher on that tool could read it but cannot tell which lines are new (it would judge
+    the whole file on every save, a flood of old hits). Not built: it needs a `settings.json` matcher and a new action,
+    outside this module. Player text in a C++ string literal is a standards fault of its own (strings live in lang.json),
+    and text in a table other than `localization`. And the judgement itself: a phrase list is a floor, so wording not on
+    it ("No arrow has ever flown here") passes.
+- **A scan of the data fits better than a hook for the part a hook cannot reach, and a git pre-commit check for the
+  rest.** One script that reads every `localization` row from the built world database (or the migrations) and `lang.json`
+  from the archive, and applies PT1's phrase list, would cover the seed dumps, `lang.json` and every writer (Bash, a
+  script, the Workbench) once per run, and belongs in the verify scripts. A pre-commit check over the staged diff would
+  report once per change set. Neither is built (a git hook is the user's to approve).
+- **Scope: a PROJECT hook, not global.** The table, the paths, the `built-ok` waiver and a phrase list tuned to this
+  project's corpus are all this repo's.
+- **Where it hangs:** a NEW module, `rules/write/pt1_player_text.py`, registered with the write action in `std_guard.py`
+  and the collector; `settings.json` unchanged. It reuses WK1's SQL helpers (`migration_source`, `sql_waived`, which gained
+  a marker parameter) and `hooklib/output.py`.
+
+**What it checks.** A rule reports only the lines the write CHANGES. The SQL is scanned once with a comment/string/`;`
+tokenizer (comments and strings run to the end of the text when unterminated, so a hostile file stays linear); the
+statements whose head is a localization write contribute their string literals; a literal that sits in a WHERE clause (a condition on the old row, such as `WHERE text = 'No bow exists ...'`) is
+not judged, a WHERE ruling the rest of its own parenthesis level; each literal is matched with its
+`{...}` placeholders blanked (to a filler that is neither a space nor a word character, so a token neither joins nor
+splits a phrase) and a multi-word phrase matches across a run of up to 16 whitespace characters (`GAP_MAX`), a line wrap included; a match is reported on the line it starts on (a multi-line literal reports the right line).
+The phrase families, all case-insensitive except the markers:
+
+- said outright: `unimplemented`, `not (yet) implemented`, `not yet supported | in the game | in this world | exist...`,
+  `yet to be implemented | added to the game | added to this world`;
+- markers: `coming soon`, `under construction`, `work in progress`, `placeholder text | description | name`, and the upper-case
+  `WIP`, `TODO`, `TBD` (`lorem ipsum`);
+- promised: `will | would be implemented`, `will | would be added | introduced later | soon | in a future | in the next | with
+  a next ... | to the game | to the world`, `in a future | later update | version | patch | release | build`, `when | once it
+  | the X is implemented`;
+- absent: `no <noun> exists in this world | the game | anywhere in the game` followed by `yet | currently | as of now |
+  right now | at present | for now` (without the marker "No finer blade exists in the world." is in-world praise and
+  passes), `does not | doesn't exist (in this world) yet`, `exist(s) ... yet` (no comma, so "exists, yet few take it" passes);
+- inert: `does | do nothing (at all) yet | for now | at present | currently`, `no effect yet | for now ...`, `nothing uses |
+  consumes | fires it yet`.
+- **Not matched on purpose (the false-positive risk the user named, and the in-world shapes found in the corpus):** a
+  bare `yet` (an NPC "not yet laid out for trade", "Nothing sealed yet", a status "for two seconds yet"), a bare `does
+  nothing` (Berserk: "It does nothing whatever for spellcraft"), `not yet ready | built | available`, `will be built`, `once
+  the wall is built`, `will be added to your party`, `No finer blade exists in the world`, a literal in a WHERE clause, and lower-case `todo` /
+  `wip`. Each is a must-not-fire case.
+- **Waiver:** `-- built-ok: <why>` (non-blank reason) on the line or in the unbroken comment run above it, for a phrase that
+  is in-world speech and not build state. A bare `built-ok:` does not waive.
+- **Scope of files:** `stage/server/db/world/**/*.sql` only. Not `dev/`, `player/`, `gamedata/`, a non-`.sql` file, or a
+  text over 1,000,000 characters (the cap every module uses). The generated seed dumps `world/data/0001-0008` are 1.6-2 MB
+  ("DO NOT HAND-EDIT ... re-extract") and so are over the cap by design.
+- **The message** names the rule and the CLAUDE.md bullet: describe what it does once built, build state belongs in docs and
+  tickets, a `{token}` placeholder or a SQL comment may say what is pending, `built-ok` for in-world speech.
+
+**Measured 2026-10-06.**
+
+- **Self-test:** 147 cases (PT1's own; the collector total is 1942, 1795 before), 0 failures in 3 of 3 full runs. 107 table
+  cases, 55 must-fire and 52 must-not-fire (every statement form, every phrase family, the ordinary-prose shapes, placeholders, comments in three
+  positions, other tables and other statements on the same line, a `;` inside a literal, the waiver forms, the
+  other paths) plus line-number checks, the on-disk path (an edit that touches an unrelated line, one that rewrites the
+  phrase's line, one that removes it), the log and deny path, and hostile inputs (20,000 statements, an endless `/*`, an
+  endless quote, a 100 KB literal, inside 2 s together; and 19 whitespace-run shapes, each inside 1 s: 50,000 spaces,
+  newlines or tabs after `no`, `when the`, `once the`, `not` and `does nothing`, `no ` x20,000, `when the ` x20,000,
+  `when the` plus five spaces x20,000, and 50,000 spaces before a real phrase). Mutation-style finding while building it: the census showed the
+  `world/data` dumps missed because a statement head sat after a long comment block (the head window was capped at 200
+  characters); now uncapped, with two regression cases (an 880-character `--` block and a `/* */` block above a statement).
+- **Corpus: every localization string literal in the world SQL, 12,214 in 63 of 134 files (12,036 once the 178 literals that sit in a
+  WHERE clause are set aside, see the second review fix).** Candidate phrases tried first:
+  bare `yet` hits 21 literals (the Arrow Protection phrase and three in-world uses), `does nothing` hits 10 (Berserk
+  only); neither is in the rule. The rule's phrase list fires on exactly the three Arrow Protection variants and on
+  nothing else: **0 false positives in 12,036 judged literals.**
+- **Migration census, as whole-file Writes:** with the 1 MB cap in force, 2 files / 4 lines (`0109` lines 201, 264;
+  `0110` lines 222, 241), all the Arrow Protection phrase. With the cap lifted, to see the dumps: 9 files / 18 lines, three
+  distinct texts, all the same phrase (`0109`, `0110`, `world/data/0001-0006` and `0008`); `0016_arrow_protection_text_with_bows.sql`,
+  which corrects it, is clean. 18 of 18 real. The slowest file (a 2 MB dump) took under 100 ms.
+- **Replay** (`replay.py --pre-move --show PT1`, 7,667 Write/Edit calls): 0 hits. The history holds 44 Write/Edit calls
+  on `stage/server/db/world/**.sql`, one of which mentions `localization`, and none holds the phrase: the Arrow Protection
+  text was written outside the window or by a script. So the replay proves nothing about recall and one real write about
+  false positives; the census is the evidence.
+- **Honest limit of recall:** only one family of phrase exists in the real data, so the other families (`coming soon`,
+  `TODO`, `not yet implemented`, ...) are measured by self-test cases alone. They are guesses at how the wording will recur.
+- **Cost:** in-process 2.2 ms on a 242-line migration (median of 20); live, JSON on stdin, 310-370 ms wall including
+  interpreter start-up, rule time 2-7 ms. End to end: a new migration holding the phrase logs PT1 on the phrase's line (a
+  `-- ... TODO` comment on line 1 is ignored); an edit of the real `0109` that rewrites the phrase's line logs line 201
+  only; the corrected text, the waived line, a comment-only phrase, a `{not_yet_implemented}` placeholder, an edit that
+  touches another line, a `player/` file and garbage on stdin all print and log nothing.
+
+**Second review, 2026-10-06 (three nits, each fixed with cases, each shown to be caught by reverting it).** (1) WK1's
+`sql_waived` (shared by PT1) scanned down to index -1, so a waiver on the LAST line of a file waived a hit in the
+first three lines (`lines[-1]`); it stops at 0 now (WK1l 2 and WK1c 2 new must-fire cases, PT1 2; reverting fails 4 and 2
+cases). (2) PT1 judged literals in a WHERE clause, so a corrective `UPDATE localization SET text = 'fixed' WHERE ... text =
+'No bow exists ...'` fired; only literals outside every WHERE are judged now (reverting fails 5 cases; the corpus drops
+178 literals, hits unchanged at 18). (3) the "no X exists in this world" family needs a build-state marker (reverting
+fails 2 cases, the keener-blade ones, where words follow the sentence). Also `\s+` in multi-word phrases (4 cases) and a
+neutral placeholder filler. The Arrow Protection text still fires.
+
+**Third review, 2026-10-06 (one regression from the `\s+` nit, fixed).** An unbounded `\s+` between two words, beside the
+overlapping `[\w' -]` / `[\w ]` classes of the "no X exists", "when the X is implemented" and "once the X is implemented"
+alternatives, backtracks quadratically: `when the` plus 4,000 spaces took 8.1 s (`once the` 7.2 s, `no` 2.2 s) against the
+10 s hook timeout, which fails open, so a long run could have switched the rule off for that write. The gap is
+`\s{1,16}` now (`spaced()`, `GAP_MAX`); a longer run is not a phrase (`not` + 17 spaces + `implemented` passes, with 16 it
+fires). Measured after the fix: 50,000 spaces after `no` 0.05 s, after `when the` 0.04 s, after `once the` 0.06 s; the
+worst of 100 hostile whitespace shapes (every phrase opener x spaces, newlines, tabs, `no ` x20,000, `when the` plus five
+spaces x10,000, ...) 0.22 s. Reverting the bound fails the new cases (3.2 s on `when the` at only 3,000 spaces, plus the
+17-space case). The other `[\w ]` classes are bounded and carry no `\s` beside them.
+
+**Is it ready to enforce? No.** The false-positive side is clean on 12,036 literals, but recall is measured on one phrase
+and English wording drifts, so a miss is silent while an over-reach would block a legitimate in-world line. It is a
+reminder at the moment of writing. Keep it log-only; `ENFORCE` is untouched and the self-test asserts it. The user's call
+if hits over time earn more.
 
 ## install, 2026-09-28
 

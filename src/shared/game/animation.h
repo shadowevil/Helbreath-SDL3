@@ -20,6 +20,8 @@ namespace hb::shared::game
 		int frame_period_ms = 0;              // time one sprite frame stays on screen
 		std::size_t frames_per_direction = 0; // animation length per facing direction
 		bool loops = false;                   // looping actions repeat; one-shot actions finish and hold
+
+		[[nodiscard]] constexpr bool operator==(const action_timing&) const = default;
 	};
 
 	// Full duration of one animation cycle (a one-shot action finishes after this).

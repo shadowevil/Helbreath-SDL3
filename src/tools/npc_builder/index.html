@@ -59,6 +59,36 @@
 	</section>
 
 	<section class="panel">
+		<h2>Item tints</h2>
+		<p class="hint">Game palette (read-only): armour, weapon and item-definition colours (add/subtract swatches show mid-grey shifted by the offsets). Click a swatch to tint the ticked worn items it fits (item colours fit any piece; armour/weapon palettes fit their slots: weapons are right hand, two hand, bow).</p>
+		<div class="swatches" id="live-tints"></div>
+		<h3>Drafts</h3>
+		<p class="hint">Tool-only. They are not in the game until the SQL agent lands a migration.</p>
+		<p class="hint warn" id="tint-warning" hidden>Palette is from migrations, not the live hb_world: draft ids may collide with the database. Exports are marked UNVERIFIED.</p>
+		<ul class="worn" id="drafts"></ul>
+		<h3 id="tint-editor-title">New draft</h3>
+		<div class="row wrap">
+			<label>Palette <select id="tint-usage"><option value="4">armour</option><option value="5">weapon</option></select></label>
+			<label>Mode <select id="tint-mode"><option value="0">add / subtract</option><option value="1">luminance recolour</option></select></label>
+		</div>
+		<p class="hint" id="tint-mode-hint"></p>
+		<div class="row wrap">
+			<input type="color" id="tint-color" value="#808080" title="pick a colour">
+			<label>Label <input id="tint-label" maxlength="40" placeholder="optional"></label>
+		</div>
+		<div class="row wrap"><label>R <input type="range" id="tint-rs" min="-255" max="255" value="0"> <input type="number" id="tint-r" min="-255" max="255" value="0" class="rgb"></label></div>
+		<div class="row wrap"><label>G <input type="range" id="tint-gs" min="-255" max="255" value="0"> <input type="number" id="tint-g" min="-255" max="255" value="0" class="rgb"></label></div>
+		<div class="row wrap"><label>B <input type="range" id="tint-bs" min="-255" max="255" value="0"> <input type="number" id="tint-b" min="-255" max="255" value="0" class="rgb"></label></div>
+		<div class="row wrap">
+			<button id="tint-add" class="primary">Add draft</button>
+			<button id="tint-clear" hidden title="drop the live preview and restore the real tints">Clear preview</button>
+			<button id="tint-new" hidden>Done editing</button>
+			<button id="tint-export">Export proposal</button>
+		</div>
+		<pre id="tint-report" class="report"></pre>
+	</section>
+
+	<section class="panel">
 		<h2>Recipe</h2>
 		<div class="row wrap">
 			<button id="save">Save recipe</button>

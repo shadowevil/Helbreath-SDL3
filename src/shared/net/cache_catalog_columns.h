@@ -71,7 +71,7 @@ namespace hb::shared::net
 			{"id", "item_name", "display_id", "equip_position", "material_type", "item_type", "item_sub_type",
 			 "effect_id1", "effect_id2", "effect_id3", "effect_id4", "max_stack", "damage_min", "damage_max",
 			 "defense", "sex_restriction", "value", "is_sellable", "max_durability", "ammo_sub_type", "color_id",
-			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type"});
+			 "faction_restriction", "mastery_id", "unique_equipped_limit", "is_unique", "bind_type", "is_dyable"});
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 		static constexpr hb::shared::db::column_index item_name = position_of(names, "item_name");
 		static constexpr hb::shared::db::column_index display_id = position_of(names, "display_id");
@@ -96,6 +96,7 @@ namespace hb::shared::net
 		static constexpr hb::shared::db::column_index unique_equipped_limit = position_of(names, "unique_equipped_limit");
 		static constexpr hb::shared::db::column_index is_unique = position_of(names, "is_unique");
 		static constexpr hb::shared::db::column_index bind_type = position_of(names, "bind_type");
+		static constexpr hb::shared::db::column_index is_dyable = position_of(names, "is_dyable");
 	};
 
 	struct item_set_definition_columns
@@ -154,12 +155,32 @@ namespace hb::shared::net
 	// hb_world appearance_colors (HB-0442): one colour of one usage.
 	struct appearance_color_columns
 	{
-		static constexpr auto names = std::to_array<std::string_view>({"usage", "id", "red", "green", "blue"});
+		static constexpr auto names = std::to_array<std::string_view>({"usage", "id", "blend_mode", "red", "green", "blue"});
 		static constexpr hb::shared::db::column_index usage = position_of(names, "usage");
 		static constexpr hb::shared::db::column_index id = position_of(names, "id");
+		static constexpr hb::shared::db::column_index blend_mode = position_of(names, "blend_mode");
 		static constexpr hb::shared::db::column_index red = position_of(names, "red");
 		static constexpr hb::shared::db::column_index green = position_of(names, "green");
 		static constexpr hb::shared::db::column_index blue = position_of(names, "blue");
+	};
+
+	// hb_world action_timings (HB-0544): one animation's timing, one row per (actor_kind, action).
+	struct action_timing_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>(
+			{"actor_kind", "action", "frame_period_ms", "frames_per_direction", "loops"});
+		static constexpr hb::shared::db::column_index actor_kind = position_of(names, "actor_kind");
+		static constexpr hb::shared::db::column_index action = position_of(names, "action");
+		static constexpr hb::shared::db::column_index frame_period_ms = position_of(names, "frame_period_ms");
+		static constexpr hb::shared::db::column_index frames_per_direction = position_of(names, "frames_per_direction");
+		static constexpr hb::shared::db::column_index loops = position_of(names, "loops");
+	};
+
+	// hb_world hair_styles (HB-0544): the hair style roster, ids contiguous from 0.
+	struct hair_style_columns
+	{
+		static constexpr auto names = std::to_array<std::string_view>({"id"});
+		static constexpr hb::shared::db::column_index id = position_of(names, "id");
 	};
 
 	// hb_world masteries (HB-0489): the mastery roster.

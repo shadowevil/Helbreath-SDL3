@@ -245,6 +245,13 @@ namespace hb::server
 			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
 			keys.push_back(integer_key("combat.critical_flat_bonus", seeded.critical_flat_bonus, 0.0, amount_high,
 			                           reload_class::live, "Flat damage added to a critical attack.", "HP"));
+			keys.push_back(integer_key("combat.critical_strikes.cap_override", seeded.critical_strike_cap_override, 0.0,
+			                           static_cast<double>(std::numeric_limits<std::uint8_t>::max()), reload_class::live,
+			                           "Critical strikes every character may hold, at any level; 0 = one per 10 levels. "
+			                           "It travels as a u8."));
+			keys.push_back(switch_key("combat.critical_strikes.unlimited", seeded.critical_strikes_unlimited,
+			                          reload_class::live,
+			                          "Whether a critical strike costs nothing: the count stays at the cap."));
 			keys.push_back(number_key("combat.corpse_linger_seconds", seeded.corpse_linger_seconds, 0.0,
 			                          one_hour_seconds, reload_class::live,
 			                          "How long a slain creature's body stays before it is removed.", "seconds"));
@@ -339,6 +346,11 @@ namespace hb::server
 			                                   one_hour_ms, reload_class::new_only,
 			                                   "How long a resurrection offer stands before it lapses.", "ms"),
 			                       "offers made after the change"));
+			keys.push_back(switch_key("combat.spells.ignore_int_requirement", seeded.spells.ignore_int_requirement,
+			                          reload_class::live,
+			                          "Whether any spell may be learned and cast whatever the caster's INT."));
+			keys.push_back(switch_key("combat.spells.unlimited_mana", seeded.spells.unlimited_mana,
+			                          reload_class::live, "Whether casting costs nothing: MP stays at its maximum."));
 			keys.push_back(integer_key("combat.ranged.min_damage_pct", seeded.ranged.min_damage_pct, 0.0, percent_whole,
 			                           reload_class::live,
 			                           "The share of the bow's roll a shot keeps at max range; the arrow's roll "
@@ -607,6 +619,7 @@ namespace hb::server
 				{"combat.spells", "Spell dials the spell catalog has no column for."},
 				{"combat.ranged", "Bow shots: how far they reach and how the bow's damage falls off with distance."},
 				{"combat.durability", "Gear wear."},
+				{"combat.critical_strikes", "How many critical strikes a character holds and whether they run out."},
 				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
 				{"ground_items", "Items lying on the ground, and the bag cap."},

@@ -121,7 +121,26 @@ namespace hb::server
 			end_npc_interaction(session, true);
 			return nullptr;
 		}
+		// Every request, not only the open, meets the faction check (HB-0532): citizenship may change mid-shop.
+		if (!shop_access_allowed(session, *shop))
+		{
+			return nullptr;
+		}
 		return shop;
+	}
+
+	bool world_runtime::shop_access_allowed(client_session& session, const shop_definition& shop)
+	{
+		if (shop_serves(session, shop))
+		{
+			return true;
+		}
+		// The conversation stays open; only the shop is refused (HB-0527).
+		send_action_notice(session, hb::shared::net::notice_code::shop_wrong_faction);
+		log::info("shop refused: '{}' (character {}, faction {}) may not use shop {} (faction {})", session.name,
+		          session.character_id, static_cast<int>(session.entity.get_faction()), shop.id,
+		          shop.faction_restriction);
+		return false;
 	}
 
 	const row_shape& world_runtime::town_treasury_shape()
@@ -198,11 +217,55 @@ namespace hb::server
 		return session.gm_mode || item_serves_faction(session, def);
 	}
 
-	int world_runtime::shop_unit_value(const item_definition& def, const shop_definition& shop)
+	hb::shared::game::shop_sale_offer world_runtime::sale_offer(const client_session& session,
+	                                                            const hb::shared::net::inventory_item& item,
+	                                                            const item_definition& def,
+	                                                            const shop_definition& shop) const
 	{
-		const std::int64_t scaled = static_cast<std::int64_t>(std::max(0, def.value)) *
-		                            std::max<std::int32_t>(0, shop.buy_rate_per_mille) / hb::shared::game::shop_per_mille_unit;
-		return static_cast<int>(std::min<std::int64_t>(scaled, std::numeric_limits<int>::max()));
+		namespace game = hb::shared::game;
+		if (def.item_type == static_cast<int>(game::item_type::currency) || !def.is_sellable)
+		{
+			return {};
+		}
+		// gear is what the catalog gives a durability; its wear reads against the instance's own maximum
+		const int max_durability = def.max_durability > 0 ? std::max<int>(1, item.max_durability) : 0;
+		const bool traveler = session.entity.get_faction() == game::faction::traveler;
+		return game::shop_sale_unit_offer(def.value, shop.buy_rate_per_mille, static_cast<int>(item.current_durability),
+		                                  max_durability, traveler, m_city_tax_percent);
+	}
+
+	void world_runtime::send_shop_sell_offers(client_session& session)
+	{
+		const shop_definition* shop = session.shop_id != 0 ? m_shops.shop_of(static_cast<int>(session.shop_id)) : nullptr;
+		if (shop == nullptr || session.talk_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_sell_offers offers;
+		offers.npc_guid = session.talk_npc_guid;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (item.location != location_inventory)
+			{
+				continue;
+			}
+			hb::shared::net::shop_sell_offer_row row;
+			row.guid = item.guid;
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (shop->can_sell && def != nullptr)
+			{
+				const hb::shared::game::shop_sale_offer offer = sale_offer(session, item, *def, *shop);
+				row.sellable = offer.sellable ? 1 : 0;
+				row.unit_offer = offer.sellable ? offer.unit : 0;
+			}
+			offers.offers.push_back(row);
+		}
+		// the bag is bounded by the snapshot's own bound, which is this list's cap
+		if (!offers.fits())
+		{
+			return;
+		}
+		session.conn.queue_message(offers.serialize());
 	}
 
 	world_runtime::currency_charge world_runtime::listing_charge(const shop_item& listing, int quantity)
@@ -280,13 +343,8 @@ namespace hb::server
 			             target->internal_name, found->shop_id);
 			return;
 		}
-		if (!shop_serves(session, *shop))
+		if (!shop_access_allowed(session, *shop))
 		{
-			// The conversation stays open; only the shop is refused (HB-0527).
-			send_action_notice(session, hb::shared::net::notice_code::shop_wrong_faction);
-			log::info("shop refused: '{}' (character {}, faction {}) may not open shop {} (faction {})", session.name,
-			          session.character_id, static_cast<int>(session.entity.get_faction()), shop->id,
-			          shop->faction_restriction);
 			return;
 		}
 
@@ -330,6 +388,7 @@ namespace hb::server
 		}
 		open.sold = load_buyback_rows(session);
 		session.conn.queue_message(open.serialize());
+		send_shop_sell_offers(session);
 	}
 
 	std::size_t world_runtime::trim_buyback_pool(client_session& session, int shop_id, std::size_t keep,
@@ -502,7 +561,7 @@ namespace hb::server
 		{
 			input.known = knows_spell(session, spell->id);
 			input.for_sale = spell->buyable;
-			input.required_int = spell->required_int;
+			input.required_int = m_combat.spells.ignore_int_requirement ? 0 : spell->required_int;
 			input.required_spirit = spell->required_spirit;
 			input.price = spell->learn_cost;
 		}
@@ -609,7 +668,7 @@ namespace hb::server
 		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
 		if (shop == nullptr)
 		{
-			return; // logged, and the window closed, by validate_shop_action
+			return; // logged by validate_shop_action (a dead-session or stale request closes the window; a faction refusal leaves it open)
 		}
 		// Every refusal below tells the player and logs which it was (HB-0133).
 		if (!shop->can_sell)
@@ -645,13 +704,15 @@ namespace hb::server
 			                 std::format("'{}' is not sellable", def->item_name));
 			return;
 		}
-		// HB-0521: valued at THIS shop's buy rate; a unit worth nothing here has no sale.
-		const int unit_value = shop_unit_value(*def, *shop);
-		if (unit_value <= 0)
+		// HB-0588: the one shared price - buy rate, wear (a broken item has no sale, as in 1999), the traveler halving
+		// and the tax; a unit worth nothing here has no sale. The client was shown this same offer.
+		const hb::shared::game::shop_sale_offer offer = sale_offer(session, *found, *def, *shop);
+		if (!offer.sellable)
 		{
 			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
-			                 std::format("'{}' has no sale value here (value {}, buy rate {})", def->item_name,
-			                             def->value, shop->buy_rate_per_mille));
+			                 std::format("'{}' has no sale value here (value {}, buy rate {}, durability {}/{})",
+			                             def->item_name, def->value, shop->buy_rate_per_mille, found->current_durability,
+			                             found->max_durability));
 			return;
 		}
 
@@ -661,17 +722,17 @@ namespace hb::server
 		const int stack = std::max(1, static_cast<int>(found->quantity));
 		const int durability = static_cast<int>(found->current_durability);
 		const bool sold_bound = found->is_soulbound != 0; // HB-0502: the buy-back copy keeps it
+		const std::uint16_t sold_colour = found->color_id; // HB-0603: and its dye
 		int quantity = static_cast<int>(request.quantity);
 		if (quantity <= 0 || quantity > stack)
 		{
 			quantity = stack;
 		}
 		const bool sell_all = quantity >= stack;
-		// HB-0564: the player is paid exactly what the client shows - the after-tax unit price x quantity - since the
-		// rate never reaches the client; the town takes the rest of the trade total.
-		const std::int64_t sale_total = static_cast<std::int64_t>(unit_value) * quantity;
-		const std::int64_t credit =
-			static_cast<std::int64_t>(hb::shared::game::after_city_tax(unit_value, m_city_tax_percent)) * quantity;
+		// HB-0564/0588: the player is paid exactly the pushed offer - the after-tax unit price x quantity - since the
+		// tax rate never reaches the client; the town takes the rest of the trade total.
+		const std::int64_t sale_total = offer.pre_tax * quantity;
+		const std::int64_t credit = static_cast<std::int64_t>(offer.unit) * quantity;
 		// The purse takes gold only up to its cap: a sale whose credit would not fit is refused before anything
 		// changes, so no gold is ever dropped in silence.
 		if (!gold_fits(session, credit))
@@ -701,6 +762,7 @@ namespace hb::server
 			row.current_durability = durability;
 			row.sold_at = unix_time::to_db(now);
 			row.is_soulbound = sold_bound;
+			row.color_id = sold_colour;
 			unit.ops.push_back(buyback_row_insert(row.id, {{"account_id", session.account_id},
 			                                               {"character_id", session.character_id},
 			                                               {"shop_id", static_cast<std::int64_t>(shop->id)},
@@ -709,7 +771,8 @@ namespace hb::server
 			                                               {"sale_value", credit},
 			                                               {"current_durability", static_cast<std::int64_t>(durability)},
 			                                               {"sold_at", row.sold_at},
-			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}}}));
+			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}},
+			                                               {"color_id", static_cast<std::int64_t>(sold_colour)}}));
 			session.buyback_pool.push_back(row);
 		}
 		grant_gold(session, credit, gold_source::sale, unit);
@@ -803,7 +866,7 @@ namespace hb::server
 		}
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
-		                               pooled->is_soulbound);
+		                               pooled->is_soulbound, pooled->color_id);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;
@@ -1053,7 +1116,15 @@ namespace hb::server
 			return 0;
 		}
 		// A new stack arrives as what paid it; currency never wears.
-		const item_origin origin = source == gold_source::pickup ? item_origin::picked_up : item_origin::sale_proceeds;
+		item_origin origin = item_origin::sale_proceeds;
+		if (source == gold_source::pickup)
+		{
+			origin = item_origin::picked_up;
+		}
+		else if (source == gold_source::granted)
+		{
+			origin = item_origin::granted;
+		}
 		const int granted = grant_item(session, *def, static_cast<int>(gained), 0, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, origin);
 		if (granted < gained)

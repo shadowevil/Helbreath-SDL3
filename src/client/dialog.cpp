@@ -771,7 +771,9 @@ namespace hb::client
 		return "dialog:" + std::string(dialog_id_name(m_id));
 	}
 
-	bool dialog::agent_hits_screen_point(const screen_context& ctx, int x, int y) const
+#endif
+
+	bool dialog::hits_screen_point(const screen_context& ctx, int x, int y) const
 	{
 		int local_x = x;
 		int local_y = y;
@@ -781,7 +783,6 @@ namespace hb::client
 		}
 		return hit(local_x, local_y);
 	}
-#endif
 
 	// ------------------------------------------------------------- policy classes
 
@@ -962,6 +963,36 @@ namespace hb::client
 			if (window->id() == id)
 			{
 				return window.get();
+			}
+		}
+		return nullptr;
+	}
+
+	const dialog* dialog_manager::front_dialog_at(const screen_context& ctx, int x, int y) const
+	{
+		// route_button's order: the modal tier front to back, then - with no modal to swallow the click - the normal
+		const dialog* front_modal = nullptr;
+		for (const dialog_tier want : {dialog_tier::modal, dialog_tier::normal})
+		{
+			for (std::size_t i = m_dialogs.size(); i-- > 0;)
+			{
+				const dialog& window = *m_dialogs[i];
+				if (window.tier() != want)
+				{
+					continue;
+				}
+				if (want == dialog_tier::modal && front_modal == nullptr)
+				{
+					front_modal = &window;
+				}
+				if (window.hits_screen_point(ctx, x, y))
+				{
+					return &window;
+				}
+			}
+			if (front_modal != nullptr)
+			{
+				return front_modal;
 			}
 		}
 		return nullptr;
@@ -1450,38 +1481,8 @@ namespace hb::client
 
 	std::string dialog_manager::agent_front_owner_at(const screen_context& ctx, int x, int y) const
 	{
-		const dialog* front = agent_front_dialog_at(ctx, x, y);
+		const dialog* front = front_dialog_at(ctx, x, y);
 		return front != nullptr ? front->agent_owner() : std::string{};
-	}
-
-	const dialog* dialog_manager::agent_front_dialog_at(const screen_context& ctx, int x, int y) const
-	{
-		// route_button's order: the modal tier front to back, then - with no modal to swallow the click - the normal
-		const dialog* front_modal = nullptr;
-		for (const dialog_tier want : {dialog_tier::modal, dialog_tier::normal})
-		{
-			for (std::size_t i = m_dialogs.size(); i-- > 0;)
-			{
-				const dialog& window = *m_dialogs[i];
-				if (window.tier() != want)
-				{
-					continue;
-				}
-				if (want == dialog_tier::modal && front_modal == nullptr)
-				{
-					front_modal = &window;
-				}
-				if (window.agent_hits_screen_point(ctx, x, y))
-				{
-					return &window;
-				}
-			}
-			if (front_modal != nullptr)
-			{
-				return front_modal;
-			}
-		}
-		return nullptr;
 	}
 
 	const dialog* dialog_manager::agent_world_blocker() const

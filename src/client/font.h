@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -93,23 +94,36 @@ namespace hb::client
 			emoji,
 		};
 
+		// When a constructor rasterizes the atlas: at once, or on the first draw / measure that needs it.
+		enum class bake_mode
+		{
+			now,
+			on_first_use,
+		};
+
 		// One face at one size. pixel_height is the LOGICAL glyph height; the atlas bakes at pixel_height *
 		// device_scale so glyphs draw 1:1 crisp, while metrics stay logical.
 		font(renderer& target, const std::filesystem::path& ttf_path, float pixel_height, float device_scale);
 
 		// The same, from TTF bytes already in memory (the archive set); `label` names the face in logs.
 		font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
-		     float pixel_height, float device_scale);
+		     float pixel_height, float device_scale, bake_mode mode = bake_mode::now);
 
 		// A SPARSE face (icon or emoji): bakes only the listed codepoints, drawn by codepoint through
 		// draw_icon / draw_emoji.
 		font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
 		     float pixel_height, float device_scale, std::span<const int> codepoints,
-		     sparse_face kind = sparse_face::icon);
+		     sparse_face kind = sparse_face::icon, bake_mode mode = bake_mode::now);
 
 		// Re-bakes the atlas at a new device scale (crisp text after a resolution / fullscreen change),
 		// updating this font IN PLACE so existing references stay valid.
-		void rebake(renderer& target, float device_scale);
+		void rebake(renderer& target, float device_scale) const;
+		// The same re-bake, deferred to the next draw or measure that needs the atlas (HB-0387): a font that is
+		// never drawn again at this scale never pays for it. Repeated calls keep only the latest scale.
+		void rebake_on_use(renderer& target, float device_scale);
+		// Called after each deferred bake with whether it succeeded and its wall time, so the owner can report a
+		// costly one and re-key a failed one.
+		void set_bake_observer(std::function<void(bool, double)> observer);
 
 		// Draws with (x, y) as the TOP-LEFT of the text line.
 		void draw_text(renderer& target, std::string_view text, int x, int y, const color& text_color);
@@ -202,12 +216,14 @@ namespace hb::client
 
 		[[nodiscard]] int get_line_height() const
 		{
+			bake_if_pending();
 			return m_line_height;
 		}
 
 		// The logical distance from a line's top to its baseline, where glyphs without descenders end.
 		[[nodiscard]] float get_ascent() const
 		{
+			bake_if_pending();
 			return m_ascent;
 		}
 
@@ -300,9 +316,23 @@ namespace hb::client
 		static constexpr std::size_t colour_channels = 3; // RGB before the alpha
 		static constexpr std::size_t alpha_channel = 3;   // RGBA byte offset of the alpha
 
+		// Runs the deferred bake, if one is owed. Every path that reads the atlas or its metrics calls this first,
+		// which is why the baked state below is mutable.
+		void bake_if_pending() const
+		{
+			if (m_bake_pending)
+			{
+				bake_pending();
+			}
+		}
+		void bake_pending() const;
+		// Parses the face tables as a bake would, throwing on corrupt bytes; a deferred font calls it up front.
+		void validate_face() const;
+
 		// nullptr for characters outside the baked range (drawing skips them)
 		[[nodiscard]] const glyph* find_glyph(int character) const
 		{
+			bake_if_pending();
 			if (character < first_glyph || character > first_glyph + glyph_count - 1)
 			{
 				return nullptr;
@@ -332,14 +362,14 @@ namespace hb::client
 		[[nodiscard]] std::unique_ptr<glyph_set> bake_style(renderer& target, bool bold, float slant) const;
 
 		// Bakes (or re-bakes) at pixel_height * device_scale: glyph sources in atlas pixels, metrics logical.
-		void bake_truetype(renderer& target, float pixel_height, float device_scale);
+		void bake_truetype(renderer& target, float pixel_height, float device_scale) const;
 		// The sparse ICON set, via stb's packer, which takes an explicit codepoint list.
-		void bake_icons(renderer& target, float pixel_height, float device_scale);
+		void bake_icons(renderer& target, float pixel_height, float device_scale) const;
 		// The sparse COLOUR EMOJI set: rasterized through colr_truetype and shelf-packed into one atlas.
-		void bake_emoji(renderer& target, float pixel_height, float device_scale);
+		void bake_emoji(renderer& target, float pixel_height, float device_scale) const;
 
 		// Commits the logical ascent, line height and atlas scale after a bake, the atlas scale last.
-		void commit_line_metrics(int ascent, int descent, int line_gap, float font_scale, float device_scale);
+		void commit_line_metrics(int ascent, int descent, int line_gap, float font_scale, float device_scale) const;
 
 		// The sparse (icon or emoji) glyph for a codepoint, or nullptr when this face does not carry it.
 		[[nodiscard]] const glyph* find_sparse(int codepoint) const;
@@ -348,26 +378,30 @@ namespace hb::client
 		// Expands an alpha coverage bitmap to white RGBA, so one atlas serves every tint.
 		[[nodiscard]] static std::vector<std::uint8_t> white_rgba_from_alpha(const std::vector<std::uint8_t>& alpha);
 
-		std::unique_ptr<texture> m_atlas;
-		std::array<glyph, glyph_count> m_glyphs{};
+		mutable std::unique_ptr<texture> m_atlas;
+		mutable std::array<glyph, glyph_count> m_glyphs{};
 		// a sparse face's codepoints (SORTED) and their glyphs, parallel; empty for a text face
 		std::vector<int> m_sparse_codepoints;
-		std::vector<glyph> m_sparse_glyphs;
+		mutable std::vector<glyph> m_sparse_glyphs;
 		sparse_face m_sparse_face = sparse_face::icon; // which rasterizer built m_sparse_glyphs
-		float m_ascent = 0.0f;
-		float m_x_height = 0.0f;  // logical height of a lowercase 'x' above the baseline (the strike's middle)
-		rect m_solid_source{};    // a solid texel in the atlas, for rules; empty when there is none
-		int m_line_height = 0;
-		float m_atlas_scale = 1.0f; // atlas pixels per logical pixel (the device scale baked at)
+		mutable float m_ascent = 0.0f;
+		mutable float m_x_height = 0.0f;  // logical height of a lowercase 'x' above the baseline (the strike's middle)
+		mutable rect m_solid_source{};    // a solid texel in the atlas, for rules; empty when there is none
+		mutable int m_line_height = 0;
+		mutable float m_atlas_scale = 1.0f; // atlas pixels per logical pixel (the device scale baked at)
 		// the TTF bytes, kept resident for re-bakes at a new device scale
+		mutable bool m_bake_pending = false;       // a bake is owed at m_pending_scale (rebake_on_use)
+		renderer* m_bake_target = nullptr; // the renderer to bake into; it outlives every font
+		float m_pending_scale = 1.0f;
+		std::function<void(bool, double)> m_bake_observer;
 		std::vector<std::uint8_t> m_ttf_data;
 		std::string m_ttf_label; // face name for load logs (the archive entry name)
 		float m_pixel_height = 0.0f;
-		std::size_t m_atlas_bytes = 0; // the committed atlas's RGBA byte size - see atlas_bytes()
+		mutable std::size_t m_atlas_bytes = 0; // the committed atlas's RGBA byte size - see atlas_bytes()
 		// the style atlases, baked on first use and dropped on a re-bake; the slant each was attempted at (empty =
 		// never tried, so a failed bake is not retried every frame)
-		std::array<std::unique_ptr<glyph_set>, style_slots> m_styles;
-		std::array<std::optional<float>, style_slots> m_style_slants{};
+		mutable std::array<std::unique_ptr<glyph_set>, style_slots> m_styles;
+		mutable std::array<std::optional<float>, style_slots> m_style_slants{};
 	};
 
 } // namespace hb::client

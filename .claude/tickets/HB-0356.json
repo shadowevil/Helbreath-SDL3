@@ -1,7 +1,7 @@
 {
   "id": "HB-0356",
   "summary": "Test fixtures for agent runs: spawn, aggro, immune target, position write, kit gaps",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-10-05T19:29:05Z",
-  "updated": "2026-10-05T19:49:39Z",
+  "updated": "2026-10-14T17:48:16Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0361"
     ]
   },
-  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nFixtures the test agent asked for, none of which exist today:\n- Spawn a creature at a tile / near the player; set it aggressive; make an immune target (for 30-swing runs).\n- A load_measure option that spawns aggressive creatures at the start point (Release pathing number, HB-0266).\n- A way to bring a hostile to a guard (guard walk-back, HB-0265).\n- A guarded position write for pool characters (today the PM edits `character_position` while logged out).\n- The test kit has no summon spell, so summon behaviour cannot be smoke-tested.\n- Pool characters keep the HP of their last run (Pool01 enters at 30/92 and town slimes kill it): reset HP on checkout.\n- A fresh pool checkout showed 2 leftover buy-back rows (Dagger 115): the kit reseed does not clear buy-back.\nServer-side debug commands need the server agent; kit and pool changes are PM tooling (`src/tools/test_accounts/`).\n\n- The kit has no attack spell, so `hb_cast_at` cannot show a LANDED cast live (Pool01 knows heal, stamina_recovery, defense_shield, recall; heal on an NPC is cancelled). Found 2026-10-05 by the HB-0361 harness work.\n"
+  "body": "Split from HB-0236 / HB-0319 (bridge cleanup, 2026-10-05); found by test runs 2026-09-30..10-03.\n\nFixtures the test agent asked for, none of which exist today:\n- Spawn a creature at a tile / near the player; set it aggressive; make an immune target (for 30-swing runs).\n- A load_measure option that spawns aggressive creatures at the start point (Release pathing number, HB-0266).\n- A way to bring a hostile to a guard (guard walk-back, HB-0265).\n- A guarded position write for pool characters (today the PM edits `character_position` while logged out).\n- The test kit has no summon spell, so summon behaviour cannot be smoke-tested.\n- Pool characters keep the HP of their last run (Pool01 enters at 30/92 and town slimes kill it): reset HP on checkout.\n- A fresh pool checkout showed 2 leftover buy-back rows (Dagger 115): the kit reseed does not clear buy-back.\nServer-side debug commands need the server agent; kit and pool changes are PM tooling (`src/tools/test_accounts/`).\n\n- The kit has no attack spell, so `hb_cast_at` cannot show a LANDED cast live (Pool01 knows heal, stamina_recovery, defense_shield, recall; heal on an NPC is cancelled). Found 2026-10-05 by the HB-0361 harness work.\n\n**User triage 2026-10-14:** PM toolset; fix as needed, no ticket.\n"
 }

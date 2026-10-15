@@ -45,6 +45,10 @@ namespace hb::client::item_text
 	[[nodiscard]] std::string effect_markup(const content_cache& content,
 	                                        const hb::shared::net::item_effect_cache_row& effect);
 
+	// HB-0597: a dye's colour line, "Colour: <swatch>" with the swatch drawn in the colour it dyes (an
+	// appearance_colors id of usage item); 0 = the line saying it restores an item's own colour
+	[[nodiscard]] std::string dye_color_markup(int color_id);
+
 	// the header's second line (markup): "<sub-type> - <slot>", or whichever of the two the item has; a stack of
 	// more than one shows "Stack of **N**" in the slot's place (stackables have no slot)
 	[[nodiscard]] std::string sub_line(int item_sub_type, int equip_position, int quantity);
@@ -58,7 +62,7 @@ namespace hb::client::item_text
 
 	// the footer: the material on the left, "**30** gold each" / "Not sold" on the right
 	[[nodiscard]] std::string footer_material(int material_type);
-	[[nodiscard]] std::string footer_price(int sell_price, int quantity);
+	[[nodiscard]] std::string footer_price(int unit_offer, int quantity);
 
 	// a currency stack's one line: its amount, bold
 	[[nodiscard]] std::string currency_amount(int quantity);

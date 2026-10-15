@@ -57,6 +57,7 @@ namespace hb::client
 		entry.unique_equipped_limit = static_cast<int>(def.unique_equipped_limit);
 		entry.is_unique = def.is_unique != 0;
 		entry.bind_type = static_cast<int>(def.bind_type);
+		entry.is_dyable = def.is_dyable != 0;
 		entry.name = def.item_name; // the raw internal name doubles as the loc key (localized at render)
 	}
 
@@ -350,6 +351,12 @@ namespace hb::client
 			show_notice(hb::shared::net::notice_code::item_broken);
 			return;
 		}
+		// HB-0597: a dye is not used on its own; it arms a pick of the item it colours
+		if (const panel_item* item = find_owned_item_by_guid(guid); item != nullptr && is_dye(*item))
+		{
+			begin_dye_target(*item);
+			return;
+		}
 		hb::shared::net::use_item_request request;
 		request.guid = guid;
 		m_connection.queue(request.serialize());
@@ -362,5 +369,113 @@ namespace hb::client
 			play_sound_at(m_player, sound_bindings::character(sound_bindings::character_sound::consume,
 			                                                  m_player.look().sex));
 		}
+	}
+
+	const hb::shared::net::item_effect_cache_row* in_game_screen::dye_effect_of(const panel_item& item) const
+	{
+		for (const std::uint16_t effect_id : item.effect_ids)
+		{
+			const hb::shared::net::item_effect_cache_row* effect =
+				effect_id != game::no_item_effect ? m_context.content.item_effect_of(effect_id) : nullptr;
+			if (effect != nullptr && static_cast<game::item_effect>(effect->kind) == game::item_effect::dye_item)
+			{
+				return effect;
+			}
+		}
+		return nullptr;
+	}
+
+	void in_game_screen::cancel_dye_target()
+	{
+		if (m_dye_tool_guid == 0)
+		{
+			return;
+		}
+		m_dye_tool_guid = 0;
+		show_local_notice("feed.dye_cancelled", status_kind::info);
+	}
+
+	void in_game_screen::begin_dye_target(const panel_item& dye)
+	{
+		m_dye_tool_guid = dye.guid;
+		m_status_feed.push(status_kind::info, "feed.dye_pick_target", {item_display_name(dye.item_id, dye.name)});
+	}
+
+	bool in_game_screen::handle_dye_target_event(const event& incoming)
+	{
+		const bool escape = incoming.type == event_type::key_down && incoming.key == key_code::escape;
+		const bool right_click = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::right;
+		if (escape || right_click)
+		{
+			cancel_dye_target();
+			return true;
+		}
+		if (incoming.type != event_type::mouse_button_down || incoming.button != mouse_button::left)
+		{
+			return false;
+		}
+		const std::uint64_t target = item_under_cursor(incoming.x, incoming.y);
+		if (target == 0)
+		{
+			return false; // not an item: the HUD and windows still answer; the world ignores it (handle_event)
+		}
+		pick_dye_target(target);
+		return true;
+	}
+
+	std::uint64_t in_game_screen::item_under_cursor(int screen_x, int screen_y)
+	{
+		// only the window a click reaches first: an item under another window (or a modal) is not picked
+		const dialog* front = m_dialogs.front_dialog_at(m_context, screen_x, screen_y);
+		if (front == nullptr)
+		{
+			return 0;
+		}
+		if (front->id() == dialog_id::inventory)
+		{
+			return m_dialogs.find_as<inventory_dialog>(dialog_id::inventory)->item_at_screen(screen_x, screen_y, m_context);
+		}
+		if (front->id() == dialog_id::character_sheet)
+		{
+			return m_dialogs.find_as<character_sheet_dialog>(dialog_id::character_sheet)
+				->worn_item_at(screen_x, screen_y, m_context);
+		}
+		return 0;
+	}
+
+	void in_game_screen::pick_dye_target(std::uint64_t target_guid)
+	{
+		// a local refusal keeps the pick armed for another try; the server checks the same again
+		if (target_guid == m_dye_tool_guid)
+		{
+			show_notice(hb::shared::net::notice_code::dye_target_missing);
+			return;
+		}
+		const panel_item* target = find_owned_item_by_guid(target_guid);
+		if (target == nullptr || !target->is_dyable)
+		{
+			show_notice(hb::shared::net::notice_code::item_not_dyable);
+			return;
+		}
+		// the same colour again spends a dye for nothing (Clear on an undyed item included)
+		if (const panel_item* dye = find_owned_item_by_guid(m_dye_tool_guid); dye != nullptr)
+		{
+			const hb::shared::net::item_effect_cache_row* effect = dye_effect_of(*dye);
+			if (effect != nullptr && static_cast<int>(target->color_id) == effect->value_min)
+			{
+				show_notice(hb::shared::net::notice_code::item_already_that_colour);
+				return;
+			}
+		}
+		if (m_player_dead || !m_networked)
+		{
+			m_dye_tool_guid = 0;
+			return;
+		}
+		hb::shared::net::use_item_on_item_request request;
+		request.tool_guid = m_dye_tool_guid;
+		request.target_guid = target_guid;
+		m_connection.queue(request.serialize());
+		m_dye_tool_guid = 0;
 	}
 } // namespace hb::client

@@ -107,6 +107,8 @@ namespace hb::server
 		bool summon_defends_summoner = true;     // whether a summon also attacks what attacks its summoner
 		double resurrect_hp_fraction = 0.5;      // fraction of max HP a resurrected player stands up with, in (0, 1]
 		int resurrect_offer_ms = 30000;          // ms a resurrection offer stands before it lapses
+		bool ignore_int_requirement = false;     // HB-0568: true = no spell's INT requirement gates learning or casting
+		bool unlimited_mana = false;             // HB-0568: true = casting spends no MP and MP is held at max
 
 		[[nodiscard]] bool operator==(const spell_tuning&) const = default;
 	};
@@ -181,6 +183,10 @@ namespace hb::server
 		int armor_wear_per_hit = 1;  // durability a hit taken takes off one random worn piece
 		// The share of max HP the Revive button stands a player up with; MP and SP are left as they were.
 		double revive_hp_fraction = 1.0;
+		// Critical strikes (HB-0568). 0 = the cap is level / 10 as ever; above 0 it is this for every level.
+		int critical_strike_cap_override = 0;
+		// True = a critical never spends a strike and the count is held at the cap.
+		bool critical_strikes_unlimited = false;
 
 		[[nodiscard]] bool operator==(const combat_config&) const = default;
 	};

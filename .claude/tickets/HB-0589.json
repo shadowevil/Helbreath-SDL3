@@ -1,0 +1,18 @@
+{
+  "id": "HB-0589",
+  "summary": "Temporary item: Frostmourne sword, granted to ShadowEvil",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T14:40:53Z",
+  "updated": "2026-10-15T14:49:44Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: temporary add of the WoW-maker sword frostmourne_d_01 (sprite_output\\items\\frostmourne_d_01), a sword like the Flameberge; grant it to character ShadowEvil.\n\n**User 2026-10-15:** The new item worked nicely. Confirmed.\n"
+}

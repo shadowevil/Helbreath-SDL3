@@ -63,8 +63,8 @@ namespace hb::client
 		                          });
 		shop->set_repair_handler([this](std::uint64_t guid) { send_shop_repair_request(guid, false); });
 		shop->set_repair_all_handler([this]() { send_shop_repair_request(0, true); });
-		// the sell confirm shows the real dropped item + what the shop pays for the whole stack (the server
-		// credits sell_price x quantity, so the display multiplies the same way)
+		// the sell confirm shows the real dropped item + the open shop's exact offer for the whole stack (the server
+		// credits unit_offer x quantity); no offer row reads as a refusal
 		shop->set_sell_item_resolver(
 			[this](std::uint64_t guid, panel_item& out, int& sale)
 			{
@@ -74,7 +74,9 @@ namespace hb::client
 					return false;
 				}
 				out = *owned;
-				sale = owned->sell_price * std::max(1, owned->quantity);
+				const int unit_offer = owned->shop_offer.value_or(0);
+				out.sellable = unit_offer > 0;
+				sale = unit_offer * std::max(1, owned->quantity);
 				return true;
 			});
 		// the repair slot reads the live instance wear; sell_price rides on the panel_item so the dialog's
@@ -170,6 +172,7 @@ namespace hb::client
 			entry.item = make_shop_panel_item(row.item_id, 1);
 			// HB-0506: the gold part shows only when it is more than 0 - or the ware has no item cost at all (Free)
 			entry.buy_price = (row.buy_price == 0 && !row.costs.empty()) ? -1 : row.buy_price;
+			entry.item.shop_buy_price = static_cast<int>(row.buy_price);
 			for (const hb::shared::net::shop_cost_row& cost : row.costs)
 			{
 				shop_cost_entry cost_entry;
@@ -199,6 +202,7 @@ namespace hb::client
 			shop_sold_entry entry;
 			entry.item = make_shop_panel_item(row.item_id, static_cast<int>(row.quantity));
 			entry.sale_value = row.sale_value;
+			entry.item.shop_buy_price = hb::shared::game::shop_buyback_price(row.sale_value, m_shop_rates);
 			sold.push_back(std::move(entry));
 		}
 		shop->set_sold(sold);
@@ -324,5 +328,55 @@ namespace hb::client
 		request.guid = guid;
 		request.repair_all = repair_all ? 1 : 0;
 		m_connection.queue(request.serialize());
+	}
+	void in_game_screen::handle_shop_sell_offers(const hb::shared::net::message& incoming)
+	{
+		const auto list = hb::shared::net::shop_sell_offers::deserialize(incoming);
+		if (!list)
+		{
+			hb::log::warning("dropped a malformed shop_sell_offers ({} bytes); keeping current offers",
+			                 incoming.payload.size());
+			return;
+		}
+		if (list->npc_guid != m_shop_npc_guid || m_shop_npc_guid == 0)
+		{
+			return; // a stale list from a shop already left
+		}
+		m_shop_sell_offers.clear();
+		for (const hb::shared::net::shop_sell_offer_row& row : list->offers)
+		{
+			if (row.sellable != 0 && row.unit_offer < 0)
+			{
+				hb::log::warning("shop_sell_offers: negative offer {} for guid {}; shown as refused", row.unit_offer,
+				                 row.guid);
+			}
+			m_shop_sell_offers[row.guid] = row.sellable != 0 ? std::max(0, static_cast<int>(row.unit_offer)) : 0;
+		}
+		apply_shop_sell_offers();
+	}
+
+	void in_game_screen::apply_shop_sell_offers()
+	{
+		for (panel_item& owned : m_owned_items)
+		{
+			const auto offer = m_shop_sell_offers.find(owned.guid);
+			if (m_shop_npc_guid != 0 && offer != m_shop_sell_offers.end())
+			{
+				owned.shop_offer = offer->second;
+			}
+			else
+			{
+				owned.shop_offer.reset();
+			}
+		}
+	}
+
+	void in_game_screen::clear_shop_state()
+	{
+		m_shop_npc_guid = 0;
+		m_shop_stock.clear();
+		m_shop_sold.clear();
+		m_shop_sell_offers.clear();
+		apply_shop_sell_offers();
 	}
 } // namespace hb::client

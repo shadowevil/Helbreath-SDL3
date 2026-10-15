@@ -1,7 +1,7 @@
 {
   "id": "HB-0433",
   "summary": "Berserked creatures and players get a 'Berserked' subtitle",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -12,7 +12,7 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-09T14:24:23Z",
+  "updated": "2026-10-14T19:20:42Z",
   "links": {
     "commits": [],
     "files": [],
@@ -21,5 +21,5 @@
       "HB-0406"
     ]
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When a creature or player is berserked, they should get a subtitle that says 'Berserked' - this should also flow into the modifier subtitle for berserk.\" Applies to the Berserk spell status and the Berserk creature modifier (whose subtitle is 'Berserk' today)."
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): \"When a creature or player is berserked, they should get a subtitle that says 'Berserked' - this should also flow into the modifier subtitle for berserk.\" Applies to the Berserk spell status and the Berserk creature modifier (whose subtitle is 'Berserk' today).\n\n**User triage 2026-10-14:** Needs working.\n\n**Verified 2026-10-14 (test agent):** hb_set_status berserk on an Aresden Guard: nameplate shows Berserked (yellow) between name and allegiance.\n\n**User hand-test 2026-10-14:** A creature with the Berserk MODIFIER shows 'Berserk' (server modifier subtitle) and no 'Berserked' - the status line only appears for the berserk STATUS. Ticket intent: berserked creatures read 'Berserked'.\n\n**User hand-test 2026-10-14:** Giant Scorpion with the Berserk modifier shows one line, \"Berserked\".\n"
 }

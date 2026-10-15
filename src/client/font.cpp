@@ -50,7 +50,7 @@ namespace hb::client
 		return rgba;
 	}
 
-	void font::commit_line_metrics(int ascent, int descent, int line_gap, float font_scale, float device_scale)
+	void font::commit_line_metrics(int ascent, int descent, int line_gap, float font_scale, float device_scale) const
 	{
 		m_ascent = static_cast<float>(ascent) * font_scale / device_scale;
 		m_line_height = static_cast<int>(
@@ -65,18 +65,25 @@ namespace hb::client
 	}
 
 	font::font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
-	           float pixel_height, float device_scale)
+	           float pixel_height, float device_scale, bake_mode mode)
 		: m_ttf_data(ttf_bytes.begin(), ttf_bytes.end()), m_ttf_label(label), m_pixel_height(pixel_height)
 	{
 		if (m_ttf_data.empty())
 		{
 			throw std::runtime_error(std::format("font has no data: {}", m_ttf_label));
 		}
+		if (mode == bake_mode::on_first_use)
+		{
+			validate_face();
+			rebake_on_use(target, device_scale);
+			return;
+		}
 		bake_truetype(target, pixel_height, device_scale);
 	}
 
 	font::font(renderer& target, std::span<const std::uint8_t> ttf_bytes, std::string_view label,
-	           float pixel_height, float device_scale, std::span<const int> codepoints, sparse_face kind)
+	           float pixel_height, float device_scale, std::span<const int> codepoints, sparse_face kind,
+	           bake_mode mode)
 		: m_sparse_face(kind), m_ttf_data(ttf_bytes.begin(), ttf_bytes.end()), m_ttf_label(label),
 		  m_pixel_height(pixel_height)
 	{
@@ -93,6 +100,12 @@ namespace hb::client
 		std::sort(m_sparse_codepoints.begin(), m_sparse_codepoints.end());
 		m_sparse_codepoints.erase(std::unique(m_sparse_codepoints.begin(), m_sparse_codepoints.end()),
 		                          m_sparse_codepoints.end());
+		if (mode == bake_mode::on_first_use)
+		{
+			validate_face();
+			rebake_on_use(target, device_scale);
+			return;
+		}
 		if (kind == sparse_face::emoji)
 		{
 			bake_emoji(target, pixel_height, device_scale);
@@ -101,8 +114,69 @@ namespace hb::client
 		bake_icons(target, pixel_height, device_scale);
 	}
 
-	void font::rebake(renderer& target, float device_scale)
+	void font::validate_face() const
 	{
+		// the same table parse the bake starts with, without rasterizing: corrupt bytes are fatal here, not per frame
+		stbtt_fontinfo info{};
+		if (stbtt_InitFont(&info, m_ttf_data.data(), stbtt_GetFontOffsetForIndex(m_ttf_data.data(), ttf_face_index)) == 0)
+		{
+			throw std::runtime_error(std::format("not a valid TrueType font: {}", m_ttf_label));
+		}
+		if (m_sparse_face == sparse_face::emoji && !m_sparse_codepoints.empty())
+		{
+			// a face without COLR + CPAL would bake a silent empty atlas
+			colr_fontinfo colr_info{};
+			if (colr_InitFont(&colr_info, &info) == 0)
+			{
+				throw std::runtime_error(std::format("not a COLR colour font: {}", m_ttf_label));
+			}
+		}
+	}
+
+	void font::rebake_on_use(renderer& target, float device_scale)
+	{
+		m_bake_target = &target;
+		m_pending_scale = device_scale;
+		m_bake_pending = true;
+	}
+
+	void font::set_bake_observer(std::function<void(bool, double)> observer)
+	{
+		m_bake_observer = std::move(observer);
+	}
+
+	void font::bake_pending() const
+	{
+		m_bake_pending = false; // cleared first: a failed bake is not retried every frame
+		const auto started = std::chrono::steady_clock::now();
+		bool baked = true;
+		try
+		{
+			rebake(*m_bake_target, m_pending_scale);
+		}
+		catch (const std::exception& error)
+		{
+			baked = false;
+			if (m_atlas == nullptr)
+			{
+				// a first bake that fails leaves the font blank: it draws nothing and measures zero
+				log::error("font first bake failed for {}, the font stays blank: {}", m_ttf_label, error.what());
+			}
+			else
+			{
+				log::warning("font re-bake failed for {}, keeping the current atlas: {}", m_ttf_label, error.what());
+			}
+		}
+		if (m_bake_observer)
+		{
+			m_bake_observer(
+				baked, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+		}
+	}
+
+	void font::rebake(renderer& target, float device_scale) const
+	{
+		m_bake_pending = false; // an immediate bake supersedes any owed one
 		if (m_ttf_data.empty())
 		{
 			return; // no face bytes held (a font that failed to load): nothing to re-bake
@@ -123,6 +197,7 @@ namespace hb::client
 
 	const font::glyph* font::find_sparse(int codepoint) const
 	{
+		bake_if_pending();
 		const auto found = std::lower_bound(m_sparse_codepoints.begin(), m_sparse_codepoints.end(), codepoint);
 		if (found == m_sparse_codepoints.end() || *found != codepoint)
 		{
@@ -150,6 +225,7 @@ namespace hb::client
 	void font::draw_icon_scaled(renderer& target, int codepoint, float x, float y, float scale,
 	                            const color& icon_color)
 	{
+		bake_if_pending();
 		const glyph* found = find_sparse(codepoint);
 		if (found == nullptr || m_atlas == nullptr || found->source.width <= 0)
 		{
@@ -176,7 +252,7 @@ namespace hb::client
 		draw_icon_scaled(target, codepoint, x, y, scale, color{channel_max, channel_max, channel_max, alpha});
 	}
 
-	void font::bake_icons(renderer& target, float pixel_height, float device_scale)
+	void font::bake_icons(renderer& target, float pixel_height, float device_scale) const
 	{
 		// bake at the OUTPUT pixel height so glyphs are full-resolution; metrics are kept logical below
 		const float bake_height = pixel_height * device_scale;
@@ -205,7 +281,8 @@ namespace hb::client
 		// PackFontRanges takes an explicit codepoint array; icons are scattered through the Private Use Area
 		stbtt_pack_range range{};
 		range.font_size = bake_height;
-		range.array_of_unicode_codepoints = m_sparse_codepoints.data();
+		std::vector<int> codepoints = m_sparse_codepoints; // stb takes a mutable array; bake_icons is const
+		range.array_of_unicode_codepoints = codepoints.data();
 		range.num_chars = static_cast<int>(m_sparse_codepoints.size());
 		range.chardata_for_range = packed.data();
 
@@ -242,7 +319,7 @@ namespace hb::client
 		commit_line_metrics(ascent, descent, line_gap, font_scale, device_scale);
 	}
 
-	void font::bake_emoji(renderer& target, float pixel_height, float device_scale)
+	void font::bake_emoji(renderer& target, float pixel_height, float device_scale) const
 	{
 		// bake at the OUTPUT pixel height: the atlas is NEAREST-sampled, so only a matching density is crisp
 		const float bake_height = pixel_height * device_scale;
@@ -400,7 +477,7 @@ namespace hb::client
 		commit_line_metrics(ascent, descent, line_gap, font_scale, device_scale);
 	}
 
-	void font::bake_truetype(renderer& target, float pixel_height, float device_scale)
+	void font::bake_truetype(renderer& target, float pixel_height, float device_scale) const
 	{
 		// bake at the OUTPUT pixel height so glyphs are full-resolution; metrics are kept logical below
 		const float bake_height = pixel_height * device_scale;
@@ -492,6 +569,11 @@ namespace hb::client
 	void font::draw_glyph_run(renderer& target, std::string_view text, float x, float y, float scale,
 	                          const color& text_color, bool additive, const glyph_set* style)
 	{
+		bake_if_pending();
+		if (m_atlas == nullptr || (style != nullptr && style->atlas == nullptr))
+		{
+			return; // a blank font (its first bake failed) draws nothing
+		}
 		const texture& atlas = style != nullptr ? *style->atlas : *m_atlas;
 		// Snap in the FINAL presented space (dialog push-scale included) and back-compute the logical dest, so
 		// every glyph lands on a window pixel off one baseline. Inside a UI-scale scope the size also snaps.
@@ -556,6 +638,11 @@ namespace hb::client
 
 	void font::draw_text_pixels(renderer& target, std::string_view text, int x, int y, const color& text_color)
 	{
+		bake_if_pending();
+		if (m_atlas == nullptr)
+		{
+			return;
+		}
 		// atlas pixels per logical font unit: offsets and advances are logical, sources are atlas pixels
 		const float to_pixels = m_atlas_scale;
 		const float baseline = static_cast<float>(y) + std::round(m_ascent * to_pixels);
@@ -581,6 +668,7 @@ namespace hb::client
 
 	int font::line_height_pixels() const
 	{
+		bake_if_pending();
 		return static_cast<int>(std::lround(static_cast<float>(m_line_height) * m_atlas_scale));
 	}
 
@@ -634,6 +722,7 @@ namespace hb::client
 
 	const font::glyph_set* font::style_set(renderer& target, synthetic_style style)
 	{
+		bake_if_pending();
 		if ((!style.embolden && style.slant == 0.0f) || m_atlas == nullptr || m_ttf_data.empty() ||
 		    !m_sparse_codepoints.empty())
 		{
@@ -823,6 +912,7 @@ namespace hb::client
 
 	int font::stroke_atlas() const
 	{
+		bake_if_pending();
 		return static_cast<int>(
 			std::max(min_stroke_pixels, std::round(m_pixel_height * m_atlas_scale * stroke_height_share)));
 	}
@@ -830,6 +920,7 @@ namespace hb::client
 	void font::draw_rule(renderer& target, rule_kind kind, float x, float y, float width, float scale,
 	                     const color& rule_color, float slant)
 	{
+		bake_if_pending();
 		if (m_atlas == nullptr || m_solid_source.width <= 0 || width <= 0.0f)
 		{
 			return;
@@ -864,6 +955,7 @@ namespace hb::client
 
 	int font::measure_text_styled(std::string_view text, synthetic_style style) const
 	{
+		bake_if_pending();
 		if (!style.embolden)
 		{
 			return measure_text(text);

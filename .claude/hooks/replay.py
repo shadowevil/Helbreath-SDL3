@@ -15,6 +15,8 @@ the measurement before any rule is enforced.
     python .claude/hooks/replay.py --pre-move --show A1b --sample 40   # soft art resize (A1c client, A1d no filter)
     python .claude/hooks/replay.py --show P1d --sample 40              # a src/client popup with no kit button (P1k: prompt lang key)
     python .claude/hooks/replay.py --show P2h --sample 40              # a src/client popup placed against the view height (P2m: hand-rolled centring)
+    python .claude/hooks/replay.py --show PT1 --sample 40               # a localization literal saying a feature is missing or unbuilt
+    python .claude/hooks/replay.py --show WK1e --sample 40             # a shared game enumerator with a value (WK1l: migration legend, WK1c: coded column)
 
 Offline, so it differs from the live hook: files are not read, so an Edit is judged on
 its new_string alone (diffed against old_string) and a Write as a new file. The rules
@@ -94,10 +96,13 @@ from rules.write import p2_popup_centre  # noqa: E402
 from rules.write import cpp  # noqa: E402 - importing it registers the C++ rules in cpp_source.RULES
 from rules.write import s1_schemata_gap  # noqa: E402
 from rules.write import w3_outside_root  # noqa: E402
+from rules.write import wk1_database_values  # noqa: E402
+from rules.write import pt1_player_text  # noqa: E402
 
 MSG = {**cpp.MSG, **w1_dev_servers.MSG, **g1_working_untracked.MSG, **w2_literal_delete_paths.MSG, **w3_outside_root.MSG,
        **w5_agent_spawns_agent.MSG, **s1_schemata_gap.MSG, **a1_sharp_scaling.MSG,
-       **p1_popup_buttons.MSG, **p2_popup_centre.MSG, **f1_vs_filters.MSG}
+       **p1_popup_buttons.MSG, **p2_popup_centre.MSG, **f1_vs_filters.MSG,
+       **wk1_database_values.MSG, **pt1_player_text.MSG}
 
 PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 DEFAULT_ROOT = os.path.join(PROJECTS, "C--Users-ShadowEvil-source-Helbreath-SDL-Helbreath")
@@ -210,6 +215,10 @@ def main():
     p2_shown = []
     f1_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0, "shell": 0})
     f1_shown = []
+    wk_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+    wk_shown = []
+    pt_by = collections.defaultdict(lambda: {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+    pt_shown = []
     for ts, session, block, agent_id, cwd in tool_calls(roots, args.since):
         calls += 1
         name = block.get("name")
@@ -293,6 +302,28 @@ def main():
                     if args.show == rid:
                         for ln, text in found:
                             f1_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit":
+                wk_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                for rel, rid, found, _whole in wk1_database_values.evaluate_tool(wk_event, offline=True):
+                    agg = wk_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    if args.show == rid:
+                        for ln, text in found:
+                            wk_shown.append((ts, rel, name, ln + 1, text))
+            if name != "NotebookEdit":
+                pt_event = {"tool_name": name, "tool_input": block.get("input") or {}}
+                for rel, rid, found, _whole in pt1_player_text.evaluate_tool(pt_event, offline=True):
+                    agg = pt_by[rid]
+                    agg["calls"] += 1
+                    agg["lines"] += len(found)
+                    agg["files"].add(rel)
+                    agg["Write" if name == "Write" else "Edit"] += 1
+                    if args.show == rid:
+                        for ln, text in found:
+                            pt_shown.append((ts, rel, name, ln + 1, text))
             w3ev = {"tool_name": name, "cwd": cwd, "tool_input": block.get("input") or {}}
             t0 = time.perf_counter()
             w3_hits = w3_outside_root.evaluate_tool(w3ev)
@@ -391,6 +422,14 @@ def main():
         agg = p2_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
         print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
               % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
+    for rid in pt1_player_text.MSG:
+        agg = pt_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+        print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
+    for rid in wk1_database_values.MSG:
+        agg = wk_by.get(rid, {"calls": 0, "lines": 0, "files": set(), "Write": 0, "Edit": 0})
+        print("%-5s %6d calls (%d Edit, %d Write) %6d lines %6d files  %s"
+              % (rid, agg["calls"], agg["Edit"], agg["Write"], agg["lines"], len(agg["files"]), ascii(MSG[rid][:60])))
     print("\nbash/powershell calls: %d, W1 hits: %d  %s"
           % (shell_calls, w1_calls, ascii(MSG["W1"][:70])))
     print("bash/powershell calls: %d, G1 calls flagged: %d, hits: %d  %s"
@@ -411,7 +450,7 @@ def main():
               "median %.3fms  p95 %.3fms  max %.3fms  (n=%d)"
               % (st[0] * 1000, st[n // 2] * 1000, st[int(n * 0.95)] * 1000, st[-1] * 1000, n))
     if args.show and args.show not in ("W1", "W2", "W3", "W5", "G1"):
-        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown + f1_shown
+        all_hits = shown + s1_shown + a1_shown + p1_shown + p2_shown + f1_shown + wk_shown + pt_shown
         rows = list(all_hits)
         if args.sample:
             random.Random(args.seed).shuffle(rows)

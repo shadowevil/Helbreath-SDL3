@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="helbreath\chat\commands\cmd">
@@ -199,6 +199,12 @@
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_item_commands.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_dyes.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -206,6 +212,15 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\cmd_reload.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_spawn.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_create_item.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_commands\cmd_remove_item.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
     <ClCompile Include="chat_commands\chat_command_manager.cpp">
@@ -333,6 +348,9 @@
     <ClCompile Include="world_runtime_spawns.cpp">
       <Filter>helbreath\creatures</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_world_controls.cpp">
+      <Filter>helbreath\world</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_spell_outcomes.cpp">
       <Filter>helbreath\spells</Filter>
     </ClCompile>
@@ -385,6 +403,9 @@
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_motion.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_test_spawns.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_script_hooks.cpp">
@@ -456,6 +477,15 @@
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\cmd_reload.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_spawn.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_create_item.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_commands\cmd_remove_item.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
     <ClInclude Include="chat_commands\chat_command_id.h">

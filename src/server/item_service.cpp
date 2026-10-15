@@ -38,6 +38,7 @@ namespace hb::server
 			def.item_name = items_columns.text(row, "item_name");
 			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
 			def.color_id = static_cast<int>(items_columns.integer(row, "color_id"));
+			def.is_dyable = items_columns.integer(row, "is_dyable") != 0;
 			def.equip_position = static_cast<int>(items_columns.integer(row, "equip_position"));
 			def.material_type = static_cast<int>(items_columns.integer(row, "material_type"));
 			def.item_type = static_cast<int>(items_columns.integer(row, "item_type"));

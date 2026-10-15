@@ -1,0 +1,29 @@
+// HB-0582: the DEV-only test spawns. The world server reads this file on a DEV build only (never TEST, PROD or
+// the demo), and /reload re-reads it, so a changed entry needs no restart. Deployed from stage/server/dev to
+// bin/server/dev. These creatures are never stored: a boot or reload remakes them.
+//
+// Each entry:
+//   creature          the creature's internal_name (hb_world creatures)
+//   map               the map's internal_name (hb_world maps)
+//   point             [x, y] the anchor tile; it must be walkable
+//   rect              optional {x, y, w, h} spawn area; omitted = the point alone
+//   spawn_limit       how many live at once (1 or more)
+//   respawn_delay_ms  the wait before a dead one comes back
+//   facing            optional 0-7 (4 = south); omitted = a random facing
+//   wander            optional wander radius in tiles, over the creature's wander_distance; 0 stays put
+// A bad entry (unknown creature or map, a blocked point, a rect off the map or with no walkable tile, a bad
+// value) is warned about once and skipped. Every reload respawns the test creatures from the entries as they read.
+{
+	"spawns": [
+		{
+			"creature": "training_dummy",
+			"map": "default",
+			"point": [138, 37],
+			"rect": {"x": 135, "y": 34, "w": 7, "h": 7},
+			"spawn_limit": 1,
+			"respawn_delay_ms": 1000,
+			"facing": 4,
+			"wander": 0
+		}
+	]
+}

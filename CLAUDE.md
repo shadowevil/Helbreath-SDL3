@@ -92,7 +92,9 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   the `.hba` assets and the client side of the wire protocol. **`test`** owns no source at all: it
   drives the debug client, runs the verify scripts, reads logs and databases, and reports evidence,
   writing only `build/screenshots/` and `working/.claude-working/`. Anything owned by none of them -
-  docs, build, versioning, tooling - is **project** work and stays with the PM.
+  docs, build, versioning, tooling - is **project** work and stays with the PM. **`demo`** (user,
+  2026-10-14) owns `demo/**` and builds and publishes the offline single-player demo of the current
+  version; use it whenever the user asks to publish a demo. Its src seams go through the PM.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent

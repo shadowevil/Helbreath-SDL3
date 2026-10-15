@@ -1,0 +1,20 @@
+{
+  "id": "HB-0600",
+  "summary": "Pool kit writes item rows while the world runs -> duplicate guids, dropped saves",
+  "status": "open",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-15T16:16:02Z",
+  "updated": "2026-10-15T16:16:02Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0593"
+    ]
+  },
+  "body": "Found 2026-10-15 (HB-0593 test): test_accounts.py checkout/kit writes player_items rows while the world server is running. The world allocates item guids from MAX(guid)+1 read once at boot, so kit rows took guids the world later minted -> /createitem's persistence unit failed (1062 duplicate 6000402) and was dropped whole; in-memory items shared guids with DB rows of another character (risk of overwriting another character's items on save). Mitigated by hard-killing the world (no save). Fix options: kit refuses while a world server is up (or routes through the world), and/or the world allocator re-checks/advances past MAX on a duplicate-key failure instead of dropping the unit.\n"
+}

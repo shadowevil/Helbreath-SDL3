@@ -1,14 +1,14 @@
 {
   "id": "HB-0387",
   "summary": "Bake fonts on demand and cache them for reuse",
-  "status": "open",
-  "severity": "low",
+  "status": "done",
+  "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
   "tags": [],
   "author": "user",
   "created": "2026-10-07T11:10:29Z",
-  "updated": "2026-10-07T11:10:29Z",
+  "updated": "2026-10-14T19:03:23Z",
   "links": {
     "commits": [],
     "files": [
@@ -16,5 +16,5 @@
     ],
     "tickets": []
   },
-  "body": "User, 2026-10-07: \"fonts should be baked on demand and cached for future use. Baking right away is fine but not really needed\".\n\nToday (`src/client/font_cache.h`): registration bakes nothing. A lazy path `at()` bakes a size on first use, keeps it in an in-memory LRU, and evicts it. `pin()` bindings bake at once and are re-baked in place whenever the display magnification or the dialog UI scale moves. So most of the cost happens at startup and on every scale change, and nothing survives a restart.\n\nTo decide and build:\n- Bake pinned bindings on first draw instead of at pin time.\n- After a scale change, re-bake a binding only when it is next drawn.\n- \"Cached for future use\": confirm with the user whether that means an in-memory cache for the session (largely in place) or a disk cache that persists across runs (keyed by face, size, scale and the font bytes' hash, invalidated when any of them changes).\n- Measure startup and scale-change bake time before and after (Debug and Release, `.claude/docs/performance_measurement.md`).\n"
+  "body": "User, 2026-10-07: \"fonts should be baked on demand and cached for future use. Baking right away is fine but not really needed\".\n\nToday (`src/client/font_cache.h`): registration bakes nothing. A lazy path `at()` bakes a size on first use, keeps it in an in-memory LRU, and evicts it. `pin()` bindings bake at once and are re-baked in place whenever the display magnification or the dialog UI scale moves. So most of the cost happens at startup and on every scale change, and nothing survives a restart.\n\nTo decide and build:\n- Bake pinned bindings on first draw instead of at pin time.\n- After a scale change, re-bake a binding only when it is next drawn.\n- \"Cached for future use\": confirm with the user whether that means an in-memory cache for the session (largely in place) or a disk cache that persists across runs (keyed by face, size, scale and the font bytes' hash, invalidated when any of them changes).\n- Measure startup and scale-change bake time before and after (Debug and Release, `.claude/docs/performance_measurement.md`).\n\n**User triage 2026-10-14:** Higher priority. Prebaking is not needed: no measurable benefit.\n\n**User hand-test 2026-10-14:** Resolution change and UI scale down/up: text crisp, nothing missing.\n"
 }

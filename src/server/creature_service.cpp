@@ -1,10 +1,19 @@
 #include "creature_service.h"
 
+#include "map_service.h"
 #include "named_columns.h"
 
+#include "shared/game/animation.h"
 #include "shared/util/log.h"
+#include "shared/util/version.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <exception>
+#include <format>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,7 +22,92 @@
 namespace hb::server
 {
 
-	bool creature_service::load(hb::shared::db::database& world)
+#ifdef DEF_CLAUDE_TESTING
+	namespace
+	{
+		// The facings a test spawn may fix (0-7), or creature_spawn_def::spawn_facing_random.
+		constexpr int last_facing = static_cast<int>(hb::shared::game::direction_count) - 1;
+
+		// A test spawn's rect lies wholly on its map and holds at least one walkable tile.
+		bool rect_usable(const creature_spawn_def& spawn, const hb::shared::game::map_data& map)
+		{
+			const int last_x = spawn.range_x + spawn.range_width - 1;
+			const int last_y = spawn.range_y + spawn.range_height - 1;
+			if (!map.in_bounds(spawn.range_x, spawn.range_y) || !map.in_bounds(last_x, last_y))
+			{
+				return false;
+			}
+			for (int y = spawn.range_y; y <= last_y; ++y)
+			{
+				for (int x = spawn.range_x; x <= last_x; ++x)
+				{
+					if (map.is_passable(x, y))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// One test spawn entry read from its json object; the reason it is refused, or empty.
+		std::string read_test_entry(const nlohmann::json& entry, creature_spawn_def& spawn)
+		{
+			const nlohmann::json& point = entry.at("point");
+			spawn.point_x = point.at(0).get<int>();
+			spawn.point_y = point.at(1).get<int>();
+			if (const auto rect = entry.find("rect"); rect != entry.end())
+			{
+				spawn.range_x = rect->at("x").get<int>();
+				spawn.range_y = rect->at("y").get<int>();
+				spawn.range_width = rect->at("w").get<int>();
+				spawn.range_height = rect->at("h").get<int>();
+			}
+			spawn.spawn_limit = entry.at("spawn_limit").get<int>();
+			spawn.respawn_delay_ms = entry.at("respawn_delay_ms").get<int>();
+			spawn.facing = entry.value("facing", creature_spawn_def::spawn_facing_random);
+			if (const auto wander = entry.find("wander"); wander != entry.end())
+			{
+				spawn.wander_radius = wander->get<int>();
+			}
+			if (spawn.spawn_limit < 1 || spawn.respawn_delay_ms < 0 || spawn.range_width < 0 || spawn.range_height < 0)
+			{
+				return "spawn_limit below 1, or a negative respawn_delay_ms or rect size";
+			}
+			if (spawn.facing < creature_spawn_def::spawn_facing_random || spawn.facing > last_facing)
+			{
+				return "facing outside 0-7 (or omitted for a random one)";
+			}
+			if (spawn.wander_radius.has_value() && *spawn.wander_radius < 0)
+			{
+				return "a negative wander radius";
+			}
+			return {};
+		}
+	} // namespace
+#endif
+
+	std::optional<std::string> creature_service::test_spawns_text(const test_spawns_file& test_spawns)
+	{
+		// The gate is here as well as at the caller: only a Debug DEV build reads test spawns, whatever it is handed.
+#ifdef DEF_CLAUDE_TESTING
+		if (!test_spawns.has_value() || hb::shared::channel() != hb::shared::build_channel::dev)
+		{
+			return std::nullopt;
+		}
+		std::ifstream in(*test_spawns, std::ios::binary);
+		if (!in)
+		{
+			return std::nullopt;
+		}
+		return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+#else
+		static_cast<void>(test_spawns);
+		return std::nullopt;
+#endif
+	}
+
+	bool creature_service::load(hb::shared::db::database& world, const test_spawns_file& test_spawns)
 	{
 		m_templates.clear();
 		m_spawns.clear();
@@ -69,11 +163,13 @@ namespace hb::server
 
 		// every map id hb_world holds, so a spawn on an unknown map is refused here rather than at its first roll
 		std::unordered_set<std::int64_t> known_map_ids;
-		const hb::shared::db::row_set maps_rows = m_report.read(world, "maps", {"id"}, {});
+		std::unordered_map<std::string, std::int64_t> map_ids_by_name;
+		const hb::shared::db::row_set maps_rows = m_report.read(world, "maps", {"id", "internal_name"}, {});
 		const named_columns maps_columns(maps_rows);
 		for (const hb::shared::db::row_set::row_view row : maps_rows)
 		{
 			known_map_ids.insert(maps_columns.integer(row, "id"));
+			map_ids_by_name.emplace(maps_columns.text(row, "internal_name"), maps_columns.integer(row, "id"));
 		}
 
 		const hb::shared::db::row_set creature_spawns_rows =
@@ -111,6 +207,14 @@ namespace hb::server
 
 		load_random_spawns(world, known_map_ids);
 		load_map_limits(world, known_map_ids);
+#ifdef DEF_CLAUDE_TESTING
+		if (const std::optional<std::string> text = test_spawns_text(test_spawns))
+		{
+			load_test_spawns(*test_spawns, *text, map_ids_by_name);
+		}
+#else
+		static_cast<void>(test_spawns);
+#endif
 
 		log::info("creatures: loaded {} template(s), {} active spawn(s), {} map(s) with random spawns, {} map "
 		          "creature limit(s)",
@@ -192,6 +296,108 @@ namespace hb::server
 			}
 			m_map_limits[map_id] = limit;
 		}
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void creature_service::load_test_spawns(const std::filesystem::path& file, const std::string& text,
+	                                        const std::unordered_map<std::string, std::int64_t>& map_ids_by_name)
+	{
+		nlohmann::json document;
+		try
+		{
+			// allow_exceptions=true, ignore_comments=true
+			document = nlohmann::json::parse(text, nullptr, true, true);
+		}
+		catch (const std::exception& failure)
+		{
+			log::warning("creatures: test spawns file '{}' is not valid json - no test spawns ({})", file.string(),
+			             failure.what());
+			return;
+		}
+		std::unordered_map<std::string, int> creature_ids_by_name;
+		for (const auto& [id, tmpl] : m_templates)
+		{
+			creature_ids_by_name.emplace(tmpl.internal_name, id);
+		}
+		const nlohmann::json spawns = document.is_object() ? document.value("spawns", nlohmann::json::array())
+		                                                   : nlohmann::json::array();
+		int next_id = 0;
+		std::size_t loaded = 0;
+		for (const nlohmann::json& entry : spawns)
+		{
+			// Ids count down from -1 in entry order, so they never meet a creature_spawns id.
+			--next_id;
+			creature_spawn_def spawn;
+			spawn.id = next_id;
+			spawn.from_test_file = true;
+			std::string refusal;
+			std::string creature_name;
+			try
+			{
+				creature_name = entry.at("creature").get<std::string>();
+				const std::string map_name = entry.at("map").get<std::string>();
+				const auto creature = creature_ids_by_name.find(creature_name);
+				const auto map = map_ids_by_name.find(map_name);
+				if (creature == creature_ids_by_name.end())
+				{
+					refusal = std::format("no creature '{}'", creature_name);
+				}
+				else if (map == map_ids_by_name.end())
+				{
+					refusal = std::format("no map '{}'", map_name);
+				}
+				else
+				{
+					spawn.creature_id = creature->second;
+					spawn.map_id = map->second;
+					refusal = read_test_entry(entry, spawn);
+				}
+			}
+			catch (const std::exception& failure)
+			{
+				refusal = failure.what();
+			}
+			if (!refusal.empty())
+			{
+				log::warning("creatures: test spawn {} ('{}') skipped - {}", -spawn.id, creature_name, refusal);
+				continue;
+			}
+			m_spawns.push_back(std::move(spawn));
+			++loaded;
+		}
+		log::info("creatures: {} DEV test spawn(s) from '{}'", loaded, file.string());
+	}
+#endif
+
+	void creature_service::screen_test_spawns(const map_service& maps)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		std::erase_if(m_spawns, [&maps](const creature_spawn_def& spawn)
+		{
+			if (!spawn.from_test_file)
+			{
+				return false;
+			}
+			const hb::shared::game::map_data* map = maps.map_of(spawn.map_id);
+			if (map == nullptr || !map->is_passable(spawn.point_x, spawn.point_y))
+			{
+				log::warning("creatures: test spawn {} skipped - its point ({},{}) on '{}' is off the map or blocked",
+				             -spawn.id, spawn.point_x, spawn.point_y, maps.label_of(spawn.map_id));
+				return true;
+			}
+			if (spawn.range_width > 0 && spawn.range_height > 0 && !rect_usable(spawn, *map))
+			{
+				log::warning("creatures: test spawn {} skipped - its rect ({},{} {}x{}) on '{}' runs off the map or "
+				             "holds no walkable tile",
+				             -spawn.id, spawn.range_x, spawn.range_y, spawn.range_width, spawn.range_height,
+				             maps.label_of(spawn.map_id));
+				return true;
+			}
+			return false;
+		});
+#else
+		static_cast<void>(maps); // a Release build loads no test spawns, so there is nothing to screen
+#endif
 	}
 
 	int creature_service::creature_limit_of(std::int64_t map_id) const

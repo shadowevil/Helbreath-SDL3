@@ -13,6 +13,9 @@ namespace hb::server::chat_commands
 	{
 		gm = 1,     // HB-0479: /gm [on|off]
 		reload = 2, // HB-0477: /reload - data migrations, then a content sweep
+		spawn = 3,  // HB-0587: /spawn <creature> <amount> [modifiers] - GM creatures that never respawn
+		create_item = 4, // HB-0593: /createitem <item> [amount] [player] [force]
+		remove_item = 5, // HB-0593: /removeitem <player> <item> [amount]
 #ifdef DEF_CLAUDE_TESTING
 		// the self-tests' command: no hb_world row ever carries it
 		self_test_probe = 0xFFFF,

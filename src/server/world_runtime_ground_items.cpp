@@ -106,6 +106,7 @@ namespace hb::server
 		const hb::shared::db::column_index dropped_at_at = ground_rows.column("dropped_at");
 		const hb::shared::db::column_index despawn_at_at = ground_rows.column("despawn_at");
 		const hb::shared::db::column_index owner_protect_until_at = ground_rows.column("owner_protect_until");
+		const hb::shared::db::column_index color_id_at = ground_rows.column("color_id");
 		for (const hb::shared::db::row_set::row_view row : ground_rows)
 		{
 			ground_item item;
@@ -130,6 +131,7 @@ namespace hb::server
 				item.current_durability = static_cast<int>(*durability);
 			}
 			item.owner_character_id = as_nullable_int64(row.cell(owner_character_id_at));
+			item.color_id = static_cast<std::uint16_t>(as_int64(row.cell(color_id_at))); // HB-0603
 			item.dropped_at = unix_time::unix_seconds_from_db(as_int64(row.cell(dropped_at_at)));
 			item.despawn_at = unix_time::unix_seconds_from_db(as_int64(row.cell(despawn_at_at)));
 			if (const std::optional<std::int64_t> protect = as_nullable_int64(row.cell(owner_protect_until_at)))
@@ -256,7 +258,8 @@ namespace hb::server
 	std::uint32_t world_runtime::spawn_ground_item(std::int64_t map_id, int x, int y,
 	                                               const item_definition& def, int quantity,
 	                                               std::optional<int> durability,
-	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit)
+	                                               std::optional<std::int64_t> owner_character_id, write_unit& unit,
+	                                               std::uint16_t color_id)
 	{
 		// The one way an item reaches the ground (drops and Create Food). Returns the placed id, or 0 when the
 		// tile's stack is at its cap.
@@ -296,6 +299,7 @@ namespace hb::server
 		item.quantity = quantity;
 		item.current_durability = durability;
 		item.owner_character_id = owner_character_id; // the owning CHARACTER; nullopt = free for all
+		item.color_id = color_id;                     // HB-0603: the dye travels with the copy
 		item.dropped_at = windows.dropped_at;
 		item.despawn_at = windows.despawn_at;
 		item.owner_protect_until = windows.owner_protect_until; // set exactly when there is an owner
@@ -319,6 +323,7 @@ namespace hb::server
 		                                      {"quantity", static_cast<std::int64_t>(item.quantity)},
 		                                      {"current_durability", nullable_cell(stored_durability)},
 		                                      {"owner_character_id", nullable_cell(item.owner_character_id)},
+		                                      {"color_id", static_cast<std::int64_t>(item.color_id)},
 		                                      {"dropped_at", unix_time::to_db(item.dropped_at)},
 		                                      {"despawn_at", unix_time::to_db(item.despawn_at)},
 		                                      {"owner_protect_until", nullable_cell(stored_protect)}}));
@@ -386,7 +391,7 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_drop);
 		const std::uint32_t placed = spawn_ground_item(session.map_id, dx, dy, *def, drop_qty,
 		                                               static_cast<int>(found->current_durability),
-		                                               session.character_id, unit);
+		                                               session.character_id, unit, found->color_id);
 		if (placed == 0)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::ground_tile_full);
@@ -507,7 +512,8 @@ namespace hb::server
 			def->id == m_items.gold_item_id()
 				? static_cast<int>(grant_gold(session, intake.accepted, gold_source::pickup, unit))
 				: grant_item(session, *def, intake.accepted, pickup_durability, m_item_guids,
-				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up);
+				             std::chrono::floor<std::chrono::seconds>(now_ms), unit, item_origin::picked_up,
+				             false, top->color_id);
 		const int left = ground_quantity - taken;
 		const std::uint32_t ground_id = top->instance_id;
 		if (left > 0)

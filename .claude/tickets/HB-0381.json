@@ -1,14 +1,14 @@
 {
   "id": "HB-0381",
   "summary": "Install the reviewed WK1 and PT1 log-only hook rules",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
   "tags": [],
   "author": "pm",
   "created": "2026-10-07T03:19:49Z",
-  "updated": "2026-10-07T03:19:49Z",
+  "updated": "2026-10-14T18:00:39Z",
   "links": {
     "commits": [],
     "files": [],

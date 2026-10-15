@@ -178,6 +178,73 @@ namespace hb::server
 		return work(m_connection);
 	}
 
+	volatile_persistence_backend::volatile_persistence_backend(hb::shared::db::connection* read_connection)
+		: m_read_connection(read_connection)
+	{
+	}
+
+	bool volatile_persistence_backend::open()
+	{
+		return true;
+	}
+
+	void volatile_persistence_backend::close()
+	{
+		m_pending_ops.clear();
+	}
+
+	bool volatile_persistence_backend::begin()
+	{
+		m_pending_ops.clear();
+		return true;
+	}
+
+	bool volatile_persistence_backend::execute(const write_op& op, bool replay)
+	{
+		// The store applies every statement idempotently, so a replay needs nothing of its own.
+		static_cast<void>(replay);
+		m_pending_ops.push_back(unshaped(op));
+		return true;
+	}
+
+	bool volatile_persistence_backend::execute_run(std::span<const write_op> run, bool replay)
+	{
+		for (const write_op& op : run)
+		{
+			static_cast<void>(execute(op, replay));
+		}
+		return true;
+	}
+
+	bool volatile_persistence_backend::commit()
+	{
+		for (const write_op& op : m_pending_ops)
+		{
+			m_store.apply(op);
+		}
+		m_pending_ops.clear();
+		return true;
+	}
+
+	void volatile_persistence_backend::rollback()
+	{
+		m_pending_ops.clear();
+	}
+
+	hb::shared::db::failure volatile_persistence_backend::last_failure() const
+	{
+		return {};
+	}
+
+	persistence_completion volatile_persistence_backend::run_read(const read_work& work)
+	{
+		if (m_read_connection == nullptr)
+		{
+			return work(m_unopened);
+		}
+		return work(*m_read_connection);
+	}
+
 #ifdef DEF_CLAUDE_TESTING
 	scripted_persistence_backend::scripted_persistence_backend(std::vector<scripted_failure> script)
 		: m_script(std::move(script))

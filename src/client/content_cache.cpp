@@ -2,6 +2,7 @@
 
 #include "appearance_colors.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/item.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
@@ -41,8 +42,12 @@ namespace hb::client
 	}
 
 	content_cache::content_cache(std::filesystem::path directory)
-		: m_directory(std::move(directory))
+		: m_memory_only(s_memory_only), m_directory(std::move(directory))
 	{
+		if (m_memory_only)
+		{
+			return; // no directory is made: nothing of this cache touches the disk
+		}
 		std::error_code ec;
 		std::filesystem::create_directories(m_directory, ec);
 		if (ec)
@@ -109,6 +114,8 @@ namespace hb::client
 			return "appearance_colors";
 		case net::cache_resource::masteries:
 			return "masteries";
+		case net::cache_resource::animation:
+			return "animation";
 		case net::cache_resource::loc_mastery:
 			return "loc_mastery";
 		default:
@@ -156,7 +163,7 @@ namespace hb::client
 		{
 			return false; // the same bytes again: nothing to write and no view to rebuild
 		}
-		if (!write_file(path_of(resource), bytes))
+		if (!m_memory_only && !write_file(path_of(resource), bytes))
 		{
 			hb::log::warning("cache: failed to write '{}' - it will re-fetch next session", resource_label(resource));
 		}
@@ -166,6 +173,10 @@ namespace hb::client
 
 	void content_cache::load(std::span<const net::cache_resource> resources)
 	{
+		if (m_memory_only)
+		{
+			return; // nothing persisted to read; the handshake delivers every resource
+		}
 		std::vector<net::cache_resource> loaded;
 		for (const net::cache_resource resource : resources)
 		{
@@ -297,6 +308,9 @@ namespace hb::client
 			break;
 		case net::cache_resource::appearance_colors:
 			rebuild_appearance_colors();
+			break;
+		case net::cache_resource::animation:
+			rebuild_animation();
 			break;
 		case net::cache_resource::npc_dialogue:
 			rebuild_npc_dialogue();
@@ -491,6 +505,27 @@ namespace hb::client
 		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::appearance_colors);
 		appearance::set_palette(bytes != nullptr ? net::parse_appearance_colors_blob(*bytes)
 		                                         : std::vector<net::appearance_color_cache_row>{});
+	}
+
+	void content_cache::rebuild_animation()
+	{
+		// the animation timings + hair roster (HB-0544); a missing or bad blob keeps the table already in force
+		const std::vector<std::uint8_t>* bytes = bytes_of(net::cache_resource::animation);
+		if (bytes == nullptr)
+		{
+			return;
+		}
+		const std::optional<hb::shared::game::animation_table> table = net::parse_animation_blob(*bytes);
+		if (table.has_value() && hb::shared::game::set_animations(*table))
+		{
+			return;
+		}
+		if (!m_animation_rejected_logged)
+		{
+			hb::log::warning("cache: the animation blob ({} byte(s)) is not a valid table; keeping the previous one",
+			                 bytes->size());
+			m_animation_rejected_logged = true;
+		}
 	}
 
 	void content_cache::rebuild_object_footprints()

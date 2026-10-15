@@ -25,13 +25,15 @@ namespace hb::client
 	// server, world-enter from the world server; one list for both send sites and the startup disk load.
 	namespace cache_resources
 	{
-		inline constexpr std::array<hb::shared::net::cache_resource, 4> char_select = {
+		inline constexpr std::array<hb::shared::net::cache_resource, 5> char_select = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			// loc_map too, for the character cards' map names; world_enter keeps it for a direct-to-world path
 			hb::shared::net::cache_resource::loc_map,
 			// the appearance palette (HB-0442): the cards and character create draw and pick from it
-			hb::shared::net::cache_resource::appearance_colors};
-		inline constexpr std::array<hb::shared::net::cache_resource, 20> world_enter = {
+			hb::shared::net::cache_resource::appearance_colors,
+			// HB-0544: animation timings + the hair roster, before any entity is built
+			hb::shared::net::cache_resource::animation};
+		inline constexpr std::array<hb::shared::net::cache_resource, 21> world_enter = {
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
 			hb::shared::net::cache_resource::status_effects, hb::shared::net::cache_resource::object_footprints,
@@ -43,8 +45,9 @@ namespace hb::client
 			// HB-0478: the caller's own command list and its strings (empty for a player below the role)
 			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
 			// HB-0489: the mastery roster and its strings
-			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery};
-		inline constexpr std::array<hb::shared::net::cache_resource, 22> all = {
+			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
+			hb::shared::net::cache_resource::animation};
+		inline constexpr std::array<hb::shared::net::cache_resource, 23> all = {
 			hb::shared::net::cache_resource::archetype_presets, hb::shared::net::cache_resource::loc_archetype,
 			hb::shared::net::cache_resource::items, hb::shared::net::cache_resource::creatures,
 			hb::shared::net::cache_resource::npc_dialogue, hb::shared::net::cache_resource::spells,
@@ -55,7 +58,8 @@ namespace hb::client
 			hb::shared::net::cache_resource::loc_spell, hb::shared::net::cache_resource::loc_status,
 			hb::shared::net::cache_resource::script_strings, hb::shared::net::cache_resource::appearance_colors,
 			hb::shared::net::cache_resource::chat_commands, hb::shared::net::cache_resource::loc_chat_command,
-			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery};
+			hb::shared::net::cache_resource::masteries, hb::shared::net::cache_resource::loc_mastery,
+			hb::shared::net::cache_resource::animation};
 	} // namespace cache_resources
 
 	// The key -> text table merged from the loc_* resources; resolve() falls back to the raw internal name, so
@@ -87,6 +91,11 @@ namespace hb::client
 	public:
 		explicit content_cache(std::filesystem::path directory);
 
+		// Host-selected, process-wide, set BEFORE the game builds its cache (HB-0568 demo): caches built after
+		// it keep every blob in memory only - no directory, no disk read, no disk write. Default off.
+		static void set_memory_only(bool memory_only) { s_memory_only = memory_only; }
+		[[nodiscard]] bool memory_only() const { return m_memory_only; }
+
 		// once at startup: last session's persisted blobs, so a returning client holds content before connecting
 		void load(std::span<const hb::shared::net::cache_resource> resources);
 
@@ -111,6 +120,15 @@ namespace hb::client
 		}
 		// the cached item definition for an item_id, or nullptr (the client renders a placeholder)
 		[[nodiscard]] const hb::shared::net::item_cache_row* item_of(std::uint16_t item_id) const;
+		// every cached item / creature template, for the command palette's value lists (HB-0570)
+		[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::net::item_cache_row>& items() const
+		{
+			return m_items;
+		}
+		[[nodiscard]] const std::unordered_map<std::uint16_t, hb::shared::net::creature_cache_row>& creatures() const
+		{
+			return m_creatures;
+		}
 		// THE gold item id found in the items cache (HB-0468); 0 when no row, or more than one, is gold
 		[[nodiscard]] std::uint32_t gold_item_id() const { return m_gold_item_id; }
 		// the configured item effect an item's slot names (HB-0388), or nullptr: an empty slot or a cache miss
@@ -185,6 +203,7 @@ namespace hb::client
 		void rebuild_gameobject_interactions();
 		void rebuild_object_footprints();
 		void rebuild_appearance_colors();
+		void rebuild_animation();
 		void rebuild_npc_dialogue();
 		void rebuild_chat_commands();
 		void rebuild_masteries();
@@ -222,6 +241,9 @@ namespace hb::client
 		static constexpr int guid_fourth_shift = 48;
 		static constexpr std::uint64_t guid_last_mask = 0xffffffffffffULL;
 
+		inline static bool s_memory_only = false;
+		bool m_memory_only = false; // s_memory_only as it stood at construction
+		bool m_animation_rejected_logged = false; // a bad animation blob warns once
 		std::filesystem::path m_directory;
 		std::map<hb::shared::net::cache_resource, blob> m_blobs;
 		content_localization m_localization;

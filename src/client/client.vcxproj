@@ -137,6 +137,7 @@
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
+    <ClCompile Include="particle_emitter.cpp" />
     <ClCompile Include="pet.cpp" />
     <ClCompile Include="pivot_reload.cpp" />
     <ClCompile Include="text_box.cpp" />
@@ -306,6 +307,7 @@
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
+    <ClInclude Include="particle_emitter.h" />
     <ClInclude Include="pet.h" />
     <ClInclude Include="pivot_reload.h" />
     <ClInclude Include="text_box.h" />
@@ -389,6 +391,16 @@
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />
     <ClInclude Include="worker_pool.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="client.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\light_probe.hlsl" />
+    <None Include="shaders\light_depth.hlsl" />
+    <None Include="shaders\column_depth.hlsl" />
+    <None Include="shaders\walk_behind.hlsl" />
+    <None Include="shaders\bubble_fade.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

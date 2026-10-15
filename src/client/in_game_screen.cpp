@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <map>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -52,6 +53,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 
 // The in-game screen's core: construction, world entry, warps, map load, death marks, the world clock, update and render.
@@ -161,6 +163,19 @@ namespace hb::client
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)
 		{ return m_context.content.localization().resolve(key, key); };
+		// HB-0570: the palette's item / creature value lists, localized name shown, internal name inserted;
+		// HB-0593: a held_item_ref lists what the named player holds, asked of the server
+		m_chat.m_value_candidates = [this](hb::shared::game::chat_value_kind kind, std::uint16_t command_id,
+		                                   std::span<const std::string> earlier_args)
+		{
+			using hb::shared::game::chat_value_kind;
+			if (kind == chat_value_kind::held_item_ref)
+			{
+				return held_item_candidates(command_id, earlier_args);
+			}
+			return kind == chat_value_kind::item_ref ? item_ref_candidates() : creature_ref_candidates();
+		};
+		m_chat.m_on_command_closed = [this]() { m_held_items_cache.clear(); };
 		m_chat.m_on_command = [this](std::uint16_t command_id, std::uint16_t request_id,
 		                             const std::vector<std::string>& args)
 		{ return send_chat_command_request(command_id, request_id, args); };
@@ -260,6 +275,7 @@ namespace hb::client
 
 	void in_game_screen::mark_connection_lost()
 	{
+		m_dye_tool_guid = 0; // HB-0597: the pick dies with the link; the lost-connection notice says enough
 		m_phase = phase::disconnected;
 		// update() stops here, so a teleport fade would stay black over the notice: show the last view instead
 		m_warp_fade = warp_fade::none;
@@ -381,6 +397,7 @@ namespace hb::client
 		m_crit_attack_range = static_cast<int>(rules.crit_attack_range);
 		// ...and the bow's straight-line reach; the shared attack circle caps it (attack_reach.h)
 		m_ranged_max_range_tiles = static_cast<int>(rules.ranged_max_range_tiles);
+		m_spell_int_requirement_ignored = rules.spell_int_requirement_ignored != 0;
 		// the shop prices with these exact per-mille integers, so the shown price is the debited one
 		m_shop_rates.buyback_markup_per_mille = rules.shop_buyback_markup_per_mille;
 		m_shop_rates.repair_rate_per_mille = rules.shop_repair_rate_per_mille;
@@ -399,13 +416,15 @@ namespace hb::client
 				.add("defense_cap_per_mille", rules.defense_cap_per_mille)
 				.add("shop_buyback_markup_per_mille", rules.shop_buyback_markup_per_mille)
 				.add("shop_repair_rate_per_mille", rules.shop_repair_rate_per_mille)
-				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles);
+				.add("ranged_max_range_tiles", rules.ranged_max_range_tiles)
+				.add("spell_int_requirement_ignored", rules.spell_int_requirement_ignored);
 		});
 #endif
 	}
 
 	void in_game_screen::apply_warp(const hb::shared::net::world_warp& warp, bool reload_map)
 	{
+		cancel_dye_target(); // HB-0597: a map change or teleport ends an armed dye pick
 		// Snap to the destination behind full black, then drop the old map's AOI; the buffered new AOI is
 		// flagged for replay, which drains in this same frame's pump before the draw.
 		clear_map_objects();
@@ -806,6 +825,19 @@ namespace hb::client
 			                                      currency != nullptr ? currency->item_name : std::string_view{})});
 		}
 			return;
+		// HB-0597 dyes: 43 confirms, 44 / 45 / 46 refuse
+		case hb::shared::net::notice_code::item_dyed:
+			m_status_feed.push(status_kind::progress, "world.notice.item_dyed");
+			return;
+		case hb::shared::net::notice_code::item_not_dyable:
+			id = "world.notice.item_not_dyable";
+			break;
+		case hb::shared::net::notice_code::dye_target_missing:
+			id = "world.notice.dye_target_missing";
+			break;
+		case hb::shared::net::notice_code::item_already_that_colour:
+			id = "world.notice.item_already_that_colour";
+			break;
 		case hb::shared::net::notice_code::none:
 		default:
 			return; // nothing to show
@@ -1030,7 +1062,7 @@ namespace hb::client
 				{
 					summary.worn.push_back(hb::shared::net::worn_item{
 						static_cast<std::uint16_t>(piece.display_id), static_cast<std::uint8_t>(piece.worn_slot),
-						item_art::color_of_piece(m_context.content, piece.item_id, piece.color_id)});
+						item_art::color_of_piece(m_context.content, piece.item_id, piece.color_id).id});
 				}
 			}
 			return;
@@ -1041,6 +1073,7 @@ namespace hb::client
 	{
 		// The screen keeps polling through its fade-out; this marks the closed link as ours, not a drop.
 		m_connection_closed_on_purpose = true;
+		m_dye_tool_guid = 0; // HB-0597: leaving the world drops an armed dye pick
 		m_connection.close();
 		// the ping belonged to the world link we just dropped; leaving it would report a stale value after a
 		// logout or a character switch until the next world's first probe lands
@@ -1054,6 +1087,7 @@ namespace hb::client
 			return; // idempotent: the killing attack_event and an hp<=0 update can both report the same death
 		}
 		m_player_dead = true;
+		cancel_dye_target(); // HB-0597: a dead player picks nothing
 		// play the death animation (one-shot: it runs then holds its final frame) and drop every in-flight intent
 		// so the body holds still - no queued path, no queued/held attack, no held pickup, no lingering flinch.
 		m_player.start_action(game::entity_action::dying);
@@ -1427,9 +1461,7 @@ namespace hb::client
 		{
 			// The user closed the shop window: leave the keeper. Server ends clear the guid first.
 			send_npc_leave_request(m_shop_npc_guid);
-			m_shop_npc_guid = 0;
-			m_shop_stock.clear();
-			m_shop_sold.clear();
+			clear_shop_state();
 		}
 		// The user closed a studying book: leave the teacher (magic-shop.md 5c.1).
 		if (m_spell_shop_npc_guid != 0 && !m_dialogs.is_open(dialog_id::spell_book))
@@ -1967,6 +1999,12 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 		agent_walk_watch(); // before this frame's step, so it settles what the last one left (a warp fade included)
 #endif
+		const bool modal_up = m_dialogs.has_modal();
+		if (modal_up && !m_modal_was_up)
+		{
+			end_held_move();
+		}
+		m_modal_was_up = modal_up;
 		update_move_hold(step_seconds); // HB-0354: this frame's swing / cast edge, before any step is decided
 		if (m_phase == phase::entered && m_warp_fade == warp_fade::none)
 		{
@@ -3161,4 +3199,142 @@ namespace hb::client
 	{
 		return !m_critical_strike_count.has_value() || *m_critical_strike_count > 0;
 	}
+
+	std::vector<chat_value_candidate> in_game_screen::item_ref_candidates() const
+	{
+		const content_cache& content = m_context.content;
+		// a name several ids share inserts the id, so the server's name-uniqueness rule never fails a pick
+		std::unordered_map<std::string, int> name_uses;
+		for (const auto& [id, row] : content.items())
+		{
+			++name_uses[row.item_name];
+		}
+		std::vector<chat_value_candidate> out;
+		for (const auto& [id, row] : content.items())
+		{
+			if (!row.item_name.empty())
+			{
+				out.push_back(chat_value_candidate{item_text::display_name(content, row.item_name, id),
+				                                   name_uses[row.item_name] > 1 ? std::to_string(id) : row.item_name});
+			}
+		}
+		std::sort(out.begin(), out.end(),
+		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		return out;
+	}
+
+	std::vector<chat_value_candidate> in_game_screen::creature_ref_candidates() const
+	{
+		namespace loc = hb::shared::game::localization;
+		const content_cache& content = m_context.content;
+		std::vector<chat_value_candidate> out;
+		for (const auto& [id, row] : content.creatures())
+		{
+			if (!row.internal_name.empty())
+			{
+				out.push_back(chat_value_candidate{
+					content.localization().resolve(loc::ns_creature, row.internal_name, loc::field_name, row.internal_name),
+					row.internal_name});
+			}
+		}
+		std::sort(out.begin(), out.end(),
+		          [](const chat_value_candidate& a, const chat_value_candidate& b) { return a.label < b.label; });
+		return out;
+	}
+
+	std::vector<chat_value_candidate> in_game_screen::held_item_candidates(std::uint16_t command_id,
+	                                                                       std::span<const std::string> earlier_args)
+	{
+		using hb::shared::game::chat_value_kind;
+		std::vector<chat_value_candidate> out;
+		const hb::shared::game::chat_command_def* entry = nullptr;
+		for (const auto& command : m_context.content.chat_commands())
+		{
+			if (command.id == command_id)
+			{
+				entry = &command;
+				break;
+			}
+		}
+		if (entry == nullptr)
+		{
+			return out;
+		}
+		// the nearest earlier player_name argument names whose items are listed
+		std::optional<std::string> player;
+		const std::size_t limit = std::min(earlier_args.size(), entry->parameters.size());
+		for (std::size_t i = limit; i-- > 0;)
+		{
+			if (entry->parameters[i].value_kind == chat_value_kind::player_name)
+			{
+				player = earlier_args[i];
+				break;
+			}
+		}
+		if (!player.has_value() || player->empty() || !m_networked)
+		{
+			return out; // offline there is no server to ask, so no "loading" row either
+		}
+		std::string key = *player;
+		std::transform(key.begin(), key.end(), key.begin(),
+		               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		held_items_entry& held = m_held_items_cache[key];
+		const auto now = std::chrono::steady_clock::now();
+		const bool stale = !held.status.has_value() ||
+		                   std::chrono::duration<double>(now - held.received_at).count() >= held_items_max_age_seconds;
+		const bool reply_lost = held.query_id != 0 &&
+		                        std::chrono::duration<double>(now - held.sent_at).count() >= held_items_reply_timeout_seconds;
+		if (stale && (held.query_id == 0 || reply_lost))
+		{
+			held.sent_at = now;
+			held.query_id = m_next_value_query_id++;
+			if (m_next_value_query_id == 0)
+			{
+				m_next_value_query_id = 1; // 0 means "none in flight"
+			}
+			hb::shared::net::chat_value_query query;
+			query.command_id = command_id;
+			query.position = static_cast<std::uint8_t>(earlier_args.size());
+			query.query_id = held.query_id;
+			query.player_name = *player;
+			m_connection.queue(query.serialize());
+		}
+		using hb::shared::net::chat_value_status;
+		if (!held.status.has_value())
+		{
+			out.push_back(chat_value_candidate{std::string(lang::get("chat.value.loading")), {}, true});
+			return out;
+		}
+		if (*held.status == chat_value_status::player_not_found)
+		{
+			out.push_back(chat_value_candidate{std::string(lang::get("chat.value.not_online")), {}, true});
+			return out;
+		}
+		if (*held.status != chat_value_status::ok)
+		{
+			out.push_back(chat_value_candidate{std::string(lang::get("chat.value.denied")), {}, true});
+			return out;
+		}
+		const content_cache& content = m_context.content;
+		for (const auto& item : held.entries)
+		{
+			std::string name = std::to_string(item.item_id);
+			if (const auto row = content.items().find(static_cast<std::uint16_t>(item.item_id));
+			    row != content.items().end())
+			{
+				name = item_text::display_name(content, row->second.item_name, static_cast<int>(item.item_id));
+			}
+			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
+			out.push_back(chat_value_candidate{
+				std::vformat(std::string(lang::get(worn ? "chat.value.held_worn" : "chat.value.held")),
+				             std::make_format_args(name, item.quantity)),
+				std::to_string(item.item_id)});
+		}
+		if (out.empty())
+		{
+			out.push_back(chat_value_candidate{std::string(lang::get("chat.value.holds_nothing")), {}, true});
+		}
+		return out;
+	}
+
 } // namespace hb::client

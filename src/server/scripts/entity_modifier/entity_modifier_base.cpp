@@ -45,7 +45,10 @@ namespace hb::server::scripts
 
 	hook_flow labelled_modifier::handle_after_spawn(hook_creature_after_spawn& hook)
 	{
-		hook.context.set_subtitle(modifier_subtitle_key, m_colour);
+		if (shows_subtitle())
+		{
+			hook.context.set_subtitle(modifier_subtitle_key, m_colour);
+		}
 		set_aura(hook.context);
 		spawned(hook);
 		return hook_flow::continue_chain;

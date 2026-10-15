@@ -1,0 +1,21 @@
+{
+  "id": "HB-0583",
+  "summary": "Remove the test Ogre and Cat (art, creatures, test spawns)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T05:31:19Z",
+  "updated": "2026-10-15T05:37:35Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0578",
+      "HB-0580"
+    ]
+  },
+  "body": "User 2026-10-15: the Ogre and Cat were a test. Remove them from the game files (entities.hba art + registry ids 84/85) and the server (creatures 104/105 + names, via a new migration; test_spawns.json entries). Keep the DEV test spawns route (HB-0582) and the training dummy.\n"
+}

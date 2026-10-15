@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "tint_recolor.h"
 #include "sharp_resampler.h"
 
 #include "shared/game/sprite_sheet.h"
@@ -92,7 +93,7 @@ namespace hb::client
 		// opaque pixel), as a cached one-frame sprite drawn as frame 0 with the same pivot and logical size; nullptr
 		// when either atlas is not kept on the CPU or the frames do not fit (the caller then draws the plain frame).
 		[[nodiscard]] sprite* recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
-		                                const color& tint);
+		                                const tint_recolor::tint_spec& tint);
 		static constexpr int no_mask = -1;
 
 #ifdef DEF_CLAUDE_TESTING
@@ -198,11 +199,15 @@ namespace hb::client
 		// HB-0441 recolors, keyed by (frame, mask, tint rgb); a bad request is cached as nullptr so it is tried once
 		std::unordered_map<std::uint64_t, std::unique_ptr<sprite>> m_recolored;
 		ui_smoothing m_smoothing = ui_smoothing::never;
+		// key bits: 63..44 frame, 43..28 mask, 27 mode, 26..18 red, 17..9 green, 8..0 blue (channels biased by 255)
 		static constexpr int recolor_key_frame_shift = 44;
-		static constexpr int recolor_key_mask_shift = 24;
-		static constexpr std::uint64_t recolor_key_field_mask = (std::uint64_t{1} << 20) - 1; // 20-bit frame ids
-		static constexpr int red_shift = 16;
-		static constexpr int green_shift = 8;
+		static constexpr int recolor_key_mask_shift = 28;
+		static constexpr std::uint64_t recolor_key_frame_mask = (std::uint64_t{1} << 20) - 1; // 20-bit frame ids
+		static constexpr std::uint64_t recolor_key_mask_mask = (std::uint64_t{1} << 16) - 1;  // 16-bit mask ids
+		static constexpr int recolor_key_mode_shift = 27;
+		static constexpr int recolor_key_channel_bits = 9;
+		static constexpr int recolor_key_channel_bias = 255; // signed offsets -255..255 -> 0..510
+		static_assert(20 + 16 + 1 + 3 * recolor_key_channel_bits == 64, "recolor key fields must fill the 64-bit key");
 		// a recolor bake slower than this is reported (a derived bake reports its cost only when costly)
 		static constexpr double recolor_report_ms = 2.0;
 	};

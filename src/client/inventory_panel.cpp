@@ -148,6 +148,11 @@ namespace hb::client
 			const bool penalty = item_text::effect_is_penalty(effect->kind);
 			rows.push_back(row_spec{row_kind::line, std::move(line), {},
 			                        penalty ? ui_colors::requirement_unmet : tooltip_style::effect_color});
+			if (static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::dye_item)
+			{
+				rows.push_back(row_spec{row_kind::line, item_text::dye_color_markup(effect->value_min), {},
+				                        tooltip_style::effect_color});
+			}
 		}
 	}
 
@@ -229,7 +234,7 @@ namespace hb::client
 		const bool has_body = std::any_of(rows.begin(), rows.end(), [](const row_spec& row)
 		                                  { return row.kind != row_kind::name && row.kind != row_kind::sub; });
 		rows.push_back(row_spec{has_body ? row_kind::footer : row_kind::grid, item_text::footer_material(item.material_type),
-		                        item_text::footer_price(item.sellable ? item.sell_price : 0, item.quantity), tooltip_style::label_color,
+		                        footer_price_of(item), tooltip_style::label_color,
 		                        tooltip_style::label_color});
 		namespace loc = hb::shared::game::localization;
 		const std::string description =
@@ -241,6 +246,16 @@ namespace hb::client
 			rows.push_back(row_spec{row_kind::description, std::move(text), {}, tooltip_style::faint_color});
 		}
 		return rows;
+	}
+
+	std::string inventory_panel::footer_price_of(const panel_item& item)
+	{
+		if (item.shop_buy_price)
+		{
+			// a ware or buy-back row: the total the player pays (a gold-free ware shows its costs elsewhere)
+			return *item.shop_buy_price > 0 ? item_text::footer_price(*item.shop_buy_price, 1) : std::string{};
+		}
+		return item.shop_offer ? item_text::footer_price(*item.shop_offer, item.quantity) : std::string{};
 	}
 
 	int inventory_panel::block_width(const rich_text::block& block)

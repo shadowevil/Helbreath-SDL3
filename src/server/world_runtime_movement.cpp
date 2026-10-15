@@ -405,6 +405,8 @@ namespace hb::server
 
 	void world_runtime::adopt_combat_stance(client_session& session, bool combat)
 	{
+		// Any adoption is the newest word on the pose, so a held request it outran is void.
+		session.stance_pending = false;
 		if (session.entity.is_combat_stance() == combat)
 		{
 			return;
@@ -414,38 +416,77 @@ namespace hb::server
 		broadcast_status(session);
 	}
 
+	bool world_runtime::accept_stance_request(client_session& session, bool combat, double now)
+	{
+		// Stance switches at will (HB-0591): no stagger, swing or slide gate. A swing in flight keeps the stance
+		// its request carried; resolution never reads the pose. Only a corpse refuses.
+		if (session.dead)
+		{
+			return false;
+		}
+		if (session.entity.is_combat_stance() == combat)
+		{
+			session.stance_pending = false; // back to the current pose: a held opposite request is cancelled
+			return false;
+		}
+		// FLOOD: never dropped, only held; the tick applies the latest once the floor passes.
+		if (now - session.last_stance_change_seconds < stance_change_min_interval_seconds)
+		{
+			session.stance_pending = true;
+			session.pending_combat_stance = combat;
+			return false;
+		}
+		session.last_stance_change_seconds = now;
+		return true;
+	}
+
+	std::optional<bool> world_runtime::take_due_stance(client_session& session, double now)
+	{
+		if (!session.stance_pending || now - session.last_stance_change_seconds < stance_change_min_interval_seconds)
+		{
+			return std::nullopt;
+		}
+		session.stance_pending = false;
+		if (session.dead || session.entity.is_combat_stance() == session.pending_combat_stance)
+		{
+			return std::nullopt;
+		}
+		session.last_stance_change_seconds = now;
+		return session.pending_combat_stance;
+	}
+
+	bool world_runtime::attack_may_latch_stance(const client_session& session, bool combat, double now)
+	{
+		if (session.stance_pending || session.entity.is_combat_stance() == combat)
+		{
+			return false;
+		}
+		return now - session.last_stance_change_seconds >= stance_request_outranks_latch_seconds;
+	}
+
+	void world_runtime::flush_pending_stances(double now)
+	{
+		for (client_session& session : m_clients)
+		{
+			if (!session.entered || !session.stance_pending || !session.conn.is_open())
+			{
+				continue;
+			}
+			const std::optional<bool> due = take_due_stance(session, now);
+			if (due.has_value())
+			{
+				adopt_combat_stance(session, *due);
+			}
+		}
+	}
+
 	void world_runtime::handle_stance_change(client_session& session,
 	                                         const hb::shared::net::stance_change_request& request, double now)
 	{
-		// Drew or sheathed: the gates a swing passes, since a state that forbids swinging forbids re-gripping.
-		// 1. DEAD: a corpse holds the dying pose.
-		if (session.dead)
+		if (accept_stance_request(session, request.combat_stance != stance_peace, now))
 		{
-			return;
+			adopt_combat_stance(session, request.combat_stance != stance_peace);
 		}
-		// 2. STAGGERED: the same lock handle_move enforces.
-		if (now < session.flinch_until)
-		{
-			return;
-		}
-		// 3. MID-SWING: the full swing duration (is the blow in flight?), not handle_attack's graced floor.
-		if (now - session.last_attack_seconds < static_cast<double>(m_combat.attack_swing_ms) / units::milliseconds_per_second)
-		{
-			return;
-		}
-		// 4. FLOOD: last, so it only throttles a request that would otherwise be accepted.
-		if (now - session.last_stance_change_seconds < stance_change_min_interval_seconds)
-		{
-			return;
-		}
-		// Deliberately not gated on mid-slide (unlike combat_design.md fork 3), or a walking player could never draw.
-		const bool combat = request.combat_stance != stance_peace;
-		if (session.entity.is_combat_stance() == combat)
-		{
-			return; // already in that pose: nothing to adopt, nothing to broadcast, no floor to stamp
-		}
-		session.last_stance_change_seconds = now;
-		adopt_combat_stance(session, combat);
 	}
 
 	void world_runtime::handle_facing_change(client_session& session,

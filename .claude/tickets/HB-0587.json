@@ -1,0 +1,18 @@
+{
+  "id": "HB-0587",
+  "summary": "GM /spawn <creature id> <amount> [modifiers] command",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T11:59:18Z",
+  "updated": "2026-10-15T12:46:36Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: GM-only chat command /spawn <creature id> <amount> [modifiers, default false]. It places real creatures near the GM that do not respawn (not a persistent spawn point). With modifiers true, each creature may roll entity modifiers as usual.\n"
+}

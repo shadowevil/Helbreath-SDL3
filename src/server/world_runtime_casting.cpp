@@ -251,7 +251,8 @@ namespace hb::server
 		//    unmet wins, in the order stat_gate_notice pins (see decisions/world-self-test.md).
 		const std::optional<hb::shared::net::notice_code> unmet =
 		    stat_gate_notice(session.stats.intelligence, session.stats.level, session.stats.spirit,
-		                     spell->required_int, spell->required_level, spell->required_spirit);
+		                     m_combat.spells.ignore_int_requirement ? 0 : spell->required_int, spell->required_level,
+		                     spell->required_spirit);
 		if (unmet.has_value())
 		{
 			log::debug("cast refused: player {} fails a stat requirement for '{}' (notice {}) - "
@@ -296,6 +297,10 @@ namespace hb::server
 				                                    .mana_cost = mana_cost};
 			}));
 		mana_cost = std::max(0, mana_cost);
+		if (m_combat.spells.unlimited_mana)
+		{
+			mana_cost = 0; // HB-0568: casting spends nothing
+		}
 		if (session.current_mp < mana_cost)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_mana);

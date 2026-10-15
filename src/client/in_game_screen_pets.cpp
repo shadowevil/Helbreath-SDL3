@@ -25,6 +25,7 @@ namespace hb::client
 	void in_game_screen::on_pet_appeared(const hb::shared::net::entity_appeared& appeared)
 	{
 		m_pet_art.ensure_registry(m_context.archives);
+		m_particle_emitters.ensure_loaded(m_context.archives);
 		const pet_entry* entry = m_pet_art.entry_of(appeared.pet_id);
 		// a tier past the pet's authored list takes its last one (an unknown pet never draws)
 		const std::uint8_t tier =
@@ -129,14 +130,7 @@ namespace hb::client
 				                    pet_snap_distance);
 			}
 			subject.advance(step_seconds);
-			std::vector<pet_spark>& sparks = subject.sparks();
-			for (pet_spark& spark : sparks)
-			{
-				spark.life -= step_seconds;
-				spark.x += spark.vx * step_seconds;
-				spark.y += spark.vy * step_seconds;
-			}
-			std::erase_if(sparks, [](const pet_spark& spark) { return spark.life <= 0.0; });
+			subject.sparks().step(step_seconds);
 			pet_draw placed;
 			if (place_pet(subject, 0.0, placed))
 			{
@@ -149,20 +143,14 @@ namespace hb::client
 	{
 		const pet_entry& entry = *placed.entry;
 		const pet_tier_look& look = entry.tier_look(subject.tier());
-		std::vector<pet_spark>& sparks = subject.sparks();
+		particle_field& sparks = subject.sparks();
 		const auto roll = [&](double per_second) { return m_pet_rng.range_real(0.0, 1.0) < per_second * step_seconds; };
 		if (look.body_sparks > 0.0 && roll(look.body_sparks))
 		{
-			pet_spark spark;
-			spark.x = placed.ring_centre.x + m_pet_rng.range_real(-pet_body_spark_spread, pet_body_spark_spread);
-			spark.y = placed.ring_centre.y + m_pet_rng.range_real(-pet_body_spark_spread, pet_body_spark_spread);
-			spark.vx = m_pet_rng.range_real(-pet_body_spark_drift, pet_body_spark_drift);
-			spark.vy = -m_pet_rng.range_real(pet_body_spark_rise_min, pet_body_spark_rise_max);
-			spark.life = pet_body_spark_life;
-			spark.max_life = pet_body_spark_life;
-			spark.brightness = pet_body_spark_brightness;
-			spark.tint = entry.tint;
-			sparks.push_back(spark);
+			if (const particle_emitter_spec* body = m_particle_emitters.find(particle_emitter_id::pet_body_spark); body != nullptr)
+			{
+				sparks.spawn(*body, placed.ring_centre, entry.tint, m_pet_rng);
+			}
 		}
 		if (look.orb_sparks <= 0.0)
 		{
@@ -190,16 +178,12 @@ namespace hb::client
 			const double tilt = entry.orb_tilt * direction;
 			const double ex = std::cos(angle) * entry.orb_radius_x;
 			const double ey = std::sin(angle) * entry.orb_radius_y;
-			pet_spark spark;
-			spark.x = placed.ring_centre.x + ex * std::cos(tilt) - ey * std::sin(tilt);
-			spark.y = placed.ring_centre.y + ex * std::sin(tilt) + ey * std::cos(tilt);
-			spark.vx = m_pet_rng.range_real(-pet_orb_spark_drift, pet_orb_spark_drift);
-			spark.vy = m_pet_rng.range_real(pet_orb_spark_fall_min, pet_orb_spark_fall_max);
-			spark.life = pet_orb_spark_life;
-			spark.max_life = pet_orb_spark_life;
-			spark.brightness = pet_orb_spark_brightness;
-			spark.tint = entry.tint;
-			sparks.push_back(spark);
+			if (const particle_emitter_spec* orb = m_particle_emitters.find(particle_emitter_id::pet_orb_spark); orb != nullptr)
+			{
+				const world_point at{placed.ring_centre.x + ex * std::cos(tilt) - ey * std::sin(tilt),
+				                     placed.ring_centre.y + ex * std::sin(tilt) + ey * std::cos(tilt)};
+				sparks.spawn(*orb, at, entry.tint, m_pet_rng);
+			}
 		}
 	}
 
@@ -452,34 +436,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const std::string_view effect = entry->sparkle_effect;
-		int frame_start = 0;
-		int frame_count = 0;
-		m_effects.window_of(effect, frame_start, frame_count);
-		if (frame_count <= 0)
-		{
-			return;
-		}
-		const auto whiten = [](std::uint8_t channel)
-		{
-			return static_cast<std::uint8_t>(
-				std::lround(channel + (entity_opaque_alpha - channel) * pet_spark_whiten));
-		};
-		for (const pet_spark& spark : subject.sparks())
-		{
-			// one twinkle over the spark's life: the sheet grows, flares and shrinks on its own
-			const double spent = spark.max_life > 0.0 ? 1.0 - spark.life / spark.max_life : 1.0;
-			const int frame = frame_start + std::clamp(static_cast<int>(spent * frame_count), 0, frame_count - 1);
-			const color tint{whiten(spark.tint.r), whiten(spark.tint.g), whiten(spark.tint.b), entity_opaque_alpha};
-			const auto shown = static_cast<std::uint8_t>(
-				std::lround(std::clamp(spark.brightness * alpha, 0.0, 1.0) * entity_opaque_alpha));
-			if (shown == 0)
-			{
-				continue;
-			}
-			m_effects.draw_frame(target, m_camera, effect, frame, spark.x, spark.y, effect_player::blend_mode::additive,
-			                     tint, shown);
-		}
+		subject.sparks().draw(target, m_camera, m_effects, entry->sparkle_effect, alpha);
 	}
 
 	const flash_spec& in_game_screen::pet_flash(const pet& subject) const

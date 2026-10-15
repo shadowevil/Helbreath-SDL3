@@ -25,6 +25,7 @@ namespace hb::server
 		std::string item_name; // canonical internal name (logs / at-a-glance)
 		int display_id = 0;
 		int color_id = 0;       // items.color_id: the fixed tint, an appearance_colors id of usage item; 0 = none
+		bool is_dyable = false; // items.is_dyable (HB-0597): a Dye may set a held copy's player_items.color_id
 		int equip_position = 0; // equip_position enum (0 = none)
 		int material_type = 0;
 		int item_type = 0;

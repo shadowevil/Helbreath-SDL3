@@ -29,6 +29,11 @@ namespace hb::client
 {
 	namespace game = hb::shared::game;
 
+	bool in_game_screen::int_requirement_unmet(int player_int, int required_int) const
+	{
+		return !m_spell_int_requirement_ignored && player_int < required_int;
+	}
+
 	spell_book_entry in_game_screen::make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const
 	{
 		// One book row from its cache row: every figure is the server's, for both the own and the study book.
@@ -52,7 +57,7 @@ namespace hb::client
 		entry.hands_unmet = entry.requires_wand && !game::hands_free_to_cast(worn_hands());
 		// Castability is derived, never stored (4.17), and display only; INT before SPI, then the item, then the hands.
 		entry.lock = spell_text::spell_lock::none;
-		if (player_int < static_cast<int>(row.required_int))
+		if (int_requirement_unmet(player_int, static_cast<int>(row.required_int)))
 		{
 			entry.lock = spell_text::spell_lock::insufficient_int;
 		}
@@ -217,7 +222,7 @@ namespace hb::client
 		// Every row carries a study verdict, known ones included (magic-shop.md sect. 5).
 		for (spell_book_entry& mine : rows)
 		{
-			mine.int_unmet = player_int < mine.required_int;
+			mine.int_unmet = int_requirement_unmet(player_int, mine.required_int);
 			mine.spirit_unmet = player_spirit < mine.required_spirit;
 		}
 		for (const hb::shared::net::spell_shop_row& offered : m_spell_shop_rows)
@@ -242,7 +247,7 @@ namespace hb::client
 			}
 			else
 			{
-				entry.int_unmet = player_int < entry.required_int;
+				entry.int_unmet = int_requirement_unmet(player_int, entry.required_int);
 				entry.spirit_unmet = player_spirit < entry.required_spirit;
 				entry.gold_unmet = m_player_gold < offered.price;
 				entry.study = (entry.int_unmet || entry.spirit_unmet || entry.gold_unmet) ? spell_study_state::short_of

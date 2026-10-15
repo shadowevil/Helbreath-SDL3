@@ -69,32 +69,47 @@ namespace hb::server
 		for (const std::uint32_t id : m_reap_ids)
 		{
 			const npc* retiring = find_npc(id);
-			if (retiring == nullptr)
+			if (retiring != nullptr)
 			{
-				continue;
+				retire_creature(id, retiring->dismissed_as.value_or(scripts::despawn_reason::corpse_reaped));
 			}
-			// Retire it: vanish for every observer, drop the persisted row, erase; the spawn slot frees.
-			hb::shared::net::entity_vanished message;
-			message.object_id = id;
-			message.reason = static_cast<std::uint8_t>(hb::shared::game::entity_vanish_reason::removed);
-			const hb::shared::net::message serialized = message.serialize();
-			for (client_session& observer : m_clients)
-			{
-				if (observer.entered && known_contains(observer.known_ids, id))
-				{
-					observer.conn.queue_message(serialized);
-					std::erase(observer.known_ids, id);
-				}
-			}
-			// A summon or a random spawn was never persisted, so there is no row to remove.
-			if (retiring->is_persisted())
-			{
-				m_persistence.enqueue(single_statement_unit(
-					unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
-					                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
-			}
-			remove_npc(id, retiring->dismissed_as.value_or(scripts::despawn_reason::corpse_reaped));
 		}
+	}
+
+	void world_runtime::retire_creature(std::uint32_t id, scripts::despawn_reason reason)
+	{
+		const npc* retiring = find_npc(id);
+		if (retiring == nullptr)
+		{
+			return;
+		}
+		// A living one still fills its spawn (a death frees the slot as it lays the body down): free it here, or its
+		// spawn would count it forever and never respawn (HB-0582).
+		if (!retiring->dead)
+		{
+			count_alive(*retiring, -1);
+		}
+		// Retire it: vanish for every observer, drop the persisted row, erase; the spawn slot frees.
+		hb::shared::net::entity_vanished message;
+		message.object_id = id;
+		message.reason = static_cast<std::uint8_t>(hb::shared::game::entity_vanish_reason::removed);
+		const hb::shared::net::message serialized = message.serialize();
+		for (client_session& observer : m_clients)
+		{
+			if (observer.entered && known_contains(observer.known_ids, id))
+			{
+				observer.conn.queue_message(serialized);
+				std::erase(observer.known_ids, id);
+			}
+		}
+		// A summon or a random spawn was never persisted, so there is no row to remove.
+		if (retiring->is_persisted())
+		{
+			m_persistence.enqueue(single_statement_unit(
+				unit_creature_reap, write_op{write_kind::remove, hb::shared::db::schema_kind::gamedata,
+				                             std::string(spawned_creatures_table), {}, {{"guid", static_cast<std::int64_t>(id)}}}));
+		}
+		remove_npc(id, reason);
 	}
 
 	bool world_runtime::summon_abandoned(const npc& summon, const client_session* summoner)
@@ -281,7 +296,10 @@ namespace hb::server
 				break;
 			}
 			npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y, spawn_kind::boot_fresh);
-			rows.ops.push_back(take_creature_insert(instance, now));
+			if (instance.is_persisted())
+			{
+				rows.ops.push_back(take_creature_insert(instance, now));
+			}
 			add_npc(std::move(instance), now, spawn_kind::boot_fresh);
 			++alive;
 			++fresh;
@@ -386,6 +404,8 @@ namespace hb::server
 	                                           const creature_spawn_def& spawn, int min_sight_range_tiles)
 	{
 		instance.spawn_id = spawn.id;
+		instance.test_spawn = spawn.from_test_file;
+		instance.wander_override = spawn.wander_radius;
 		apply_creature_template(instance, tmpl, min_sight_range_tiles);
 	}
 
@@ -395,7 +415,7 @@ namespace hb::server
 		namespace game = hb::shared::game;
 		instance.internal_name = tmpl.internal_name;
 		instance.creature_id = tmpl.id;
-		instance.wander_radius = tmpl.wander_distance;
+		instance.wander_radius = instance.wander_override.value_or(tmpl.wander_distance);
 		// The sight floor (user, 2026-10-01): only a creature that hunts on sight is lifted to it.
 		instance.aggro_radius =
 			tmpl.is_aggressive ? std::max(min_sight_range_tiles, tmpl.sight_range) : tmpl.sight_range;
@@ -419,8 +439,7 @@ namespace hb::server
 		instance.entity.set_player_proof(!instance.is_summon() && keeps_the_peace(tmpl));
 		// The template's walk (walk_ms; 0 = the shared default, so a reload back to 0 reverts it).
 		instance.move_delay_ms = tmpl.move_delay_ms;
-		const double default_walk_seconds = game::action_duration_seconds(
-			game::creature_action_timings[static_cast<std::size_t>(game::creature_action::walk)]);
+		const double default_walk_seconds = game::action_duration_seconds(game::timing_of(game::creature_action::walk));
 		instance.entity.set_walk_seconds(tmpl.walk_ms > 0
 		                                     ? static_cast<double>(tmpl.walk_ms) / units::milliseconds_per_second
 		                                     : default_walk_seconds);
@@ -622,8 +641,11 @@ namespace hb::server
 			return nullptr; // nowhere passable in the spawn's rectangle/ring
 		}
 		npc instance = roll_creature(spawn, *tmpl, tile->x, tile->y, spawn_kind::respawn);
-		m_persistence.enqueue(
-			single_statement_unit(unit_creature_respawn, take_creature_insert(instance, m_now_seconds)));
+		if (instance.is_persisted())
+		{
+			m_persistence.enqueue(
+				single_statement_unit(unit_creature_respawn, take_creature_insert(instance, m_now_seconds)));
+		}
 		return &add_npc(std::move(instance), m_now_seconds, spawn_kind::respawn);
 	}
 

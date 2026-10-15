@@ -6,7 +6,10 @@
 #include "shared/util/claude_testing.h"
 
 #include <cstdint>
+#include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -17,6 +20,15 @@ namespace hb::server
 	// The ceiling on every non-player creature living on a map that has no map_creature_limits row (HB-0416): the
 	// user's "about 1k max" per map.
 	inline constexpr int default_map_creature_limit = 1000;
+
+	class map_service;
+
+	// HB-0582: where the DEV-only test spawns file lives, or nullopt for none. Only app.cpp sets it, and only on a DEV
+	// build; TEST, PROD and the demo (which never passes one) load no test spawns.
+	using test_spawns_file = std::optional<std::filesystem::path>;
+	// Its place under the server's assets_dir (deployed from stage/server/dev).
+	inline constexpr std::string_view test_spawns_directory = "dev";
+	inline constexpr std::string_view test_spawns_file_name = "test_spawns.json";
 
 	// A creature gameplay template (hb_world creatures). display_id is the entity_registry art handle
 	// (never the PK), so several templates may reuse one art; stats are rolled per spawned instance.
@@ -78,6 +90,10 @@ namespace hb::server
 		int respawn_delay_ms = 5000;
 		static constexpr int spawn_facing_random = -1; // facing: a random facing per instance
 		int facing = spawn_facing_random; // fixed spawn facing 0-7 (4 = south), or random (monster default)
+		// HB-0582: a DEV test spawn from the test spawns file (a negative id, its entry order); never persisted.
+		bool from_test_file = false;
+		// HB-0582: the test file's wander radius in place of the template's wander_distance; nullopt = the template's.
+		std::optional<int> wander_radius;
 	};
 
 	// One creature a map's random spawn rolls by weight, leading followers_min..followers_max of its own kind
@@ -109,7 +125,13 @@ namespace hb::server
 	public:
 		// Loads all creatures and active creature_spawns from hb_world. Spawns whose creature_id has no
 		// template, or whose map_id is unknown, are skipped (logged). Returns false only on a hard failure.
-		[[nodiscard]] bool load(hb::shared::db::database& world);
+		// HB-0582: with a test spawns file (DEV only), its entries are added after the rows; a bad entry is warned
+		// about once and skipped, never a fault, so it can neither stop a boot nor refuse a reload.
+		[[nodiscard]] bool load(hb::shared::db::database& world, const test_spawns_file& test_spawns = {});
+		// Drops each test spawn whose anchor is off its map or blocked, one warning each; the maps are the booted ones.
+		void screen_test_spawns(const map_service& maps);
+		// The test spawns file's text, or nullopt: no file given, not a DEV build, or unreadable. Hashed by the reload.
+		[[nodiscard]] static std::optional<std::string> test_spawns_text(const test_spawns_file& test_spawns);
 
 		[[nodiscard]] const creature_template* template_of(int creature_id) const;
 		[[nodiscard]] const std::vector<creature_spawn_def>& spawns() const { return m_spawns; }
@@ -141,6 +163,11 @@ namespace hb::server
 		void load_random_spawns(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
 		// The map_creature_limits rows; a row on an unknown map or below 1 is dropped (a fault).
 		void load_map_limits(hb::shared::db::database& world, const std::unordered_set<std::int64_t>& known_map_ids);
+#ifdef DEF_CLAUDE_TESTING
+		// The test spawns file's entries, each named by creature and map internal_name.
+		void load_test_spawns(const std::filesystem::path& file, const std::string& text,
+		                      const std::unordered_map<std::string, std::int64_t>& map_ids_by_name);
+#endif
 
 		std::unordered_map<int, creature_template> m_templates; // by creatures.id
 		std::vector<creature_spawn_def> m_spawns;               // active spawns, map resolved to a name

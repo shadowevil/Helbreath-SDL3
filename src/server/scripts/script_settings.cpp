@@ -2,6 +2,7 @@
 
 #include "server/scripts/script_entry.h"
 
+#include "shared/util/file_source.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 
@@ -23,12 +24,7 @@ namespace hb::server::scripts
 
 		[[nodiscard]] std::optional<std::string> read_bytes(const std::filesystem::path& file)
 		{
-			std::ifstream in(file, std::ios::binary);
-			if (!in)
-			{
-				return std::nullopt;
-			}
-			return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			return hb::shared::util::file_source::read_text(file); // the host's archive first, then the disk (HB-0568)
 		}
 
 		// Entity, behavior and modifier scripts run a creature filter step; a settings change may move it.
@@ -178,17 +174,38 @@ namespace hb::server::scripts
 
 	std::uint64_t script_settings_files::open_one(script_entry& entry, const std::filesystem::path& file)
 	{
-		std::error_code code;
-		if (!std::filesystem::exists(file, code))
+		const bool in_memory = m_missing_mode == missing_file_mode::in_memory;
+		const bool missing = !hb::shared::util::file_source::exists(file);
+		if (missing && !in_memory)
 		{
 			static_cast<void>(write_default(entry, file));
 		}
-		std::optional<std::string> bytes = read_bytes(file);
+		// In memory, a missing file reads as the default text it would have been written as.
+		std::optional<std::string> bytes =
+			missing && in_memory ? std::optional<std::string>(default_file_text(entry)) : read_bytes(file);
 		std::string fault = "the file cannot be read";
 		if (bytes.has_value() && apply(entry, *bytes, fault))
 		{
 			return hb::shared::util::fnv1a_64(*bytes);
 		}
+		if (in_memory)
+		{
+			// Nothing is set aside or rewritten: the script runs on its code defaults.
+			entry.reset_settings();
+			if (missing)
+			{
+				// The code's own defaults refused: a script bug, not a file to fix (as the persisted path says).
+				log::error("script {}: its own default settings are refused ({}) - running on the code defaults",
+				           entry.file_stem(), fault);
+			}
+			else
+			{
+				log::warning("script {}: {} is bad ({}) - the script runs on its code defaults", entry.file_stem(),
+				             file.filename().string(), fault);
+			}
+			return 0;
+		}
+		std::error_code code;
 		// AT BOOT a bad file is set aside, one per script, and the script runs on its code defaults.
 		std::filesystem::path bad = file;
 		bad += bad_extension;
@@ -211,12 +228,17 @@ namespace hb::server::scripts
 		return bytes.has_value() ? hb::shared::util::fnv1a_64(*bytes) : 0;
 	}
 
-	void script_settings_files::open(const std::filesystem::path& directory, std::span<script_entry* const> entries)
+	void script_settings_files::open(const std::filesystem::path& directory, std::span<script_entry* const> entries,
+	                                 missing_file_mode mode)
 	{
 		m_directory = directory;
+		m_missing_mode = mode;
 		m_files.clear();
 		std::error_code code;
-		std::filesystem::create_directories(directory, code);
+		if (mode == missing_file_mode::write_default)
+		{
+			std::filesystem::create_directories(directory, code);
+		}
 		if (code)
 		{
 			log::error("scripts: cannot create the settings folder {} ({}) - every script runs on its code defaults",
