@@ -1,7 +1,7 @@
 {
   "id": "HB-0607",
   "summary": "Socials: ignore list",
-  "status": "in_progress",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "user",
   "created": "2026-10-15T17:56:44Z",
-  "updated": "2026-10-15T17:56:52Z",
+  "updated": "2026-10-15T17:57:39Z",
   "links": {
     "commits": [],
     "files": [],
-    "tickets": []
+    "tickets": [
+      "HB-0563"
+    ]
   },
-  "body": "User 2026-10-15: part of the dev-22-socials patch. Design questions to settle with the user before work starts.\n"
+  "body": "User 2026-10-15: part of the dev-22-socials patch. Design questions to settle with the user before work starts.\n\nDuplicate, filed by mistake 2026-10-15: tracked by HB-0563.\n"
 }
