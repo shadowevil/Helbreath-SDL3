@@ -1,0 +1,20 @@
+{
+  "id": "HB-0555",
+  "summary": "World drops a 75.7 KB outbound message over the 48 KB cap at entry",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T16:01:28Z",
+  "updated": "2026-10-14T16:14:23Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "bin/server/worldserver.log"
+    ],
+    "tickets": []
+  },
+  "body": "bin/server/worldserver.log (09:53 build) 2026-10-14 10:59:23.535: '[ERROR] dropping outbound message: payload 75740 exceeds cap 49152' at Pool01's first world entry (debug client from build/bin/x64/debug, HB-0541 test). A message the client needed was silently dropped. Identify the message (likely a cache or snapshot at entry), then split/batch it or raise the cap with a measured reason. Check whether the current build still produces it.\n"
+}

@@ -79,7 +79,8 @@ namespace hb::server
 			std::string(job_cache_recheck),
 			[this, owned = m_cache.owned(), locales = m_cache.locales(), options = m_cache.options(), serving = m_content_fingerprints,
 			 trigger = std::string(reason), migrate = apply_data_migrations,
-			 assets_dir = m_assets_dir](hb::shared::db::connection& connection) -> persistence_completion
+			 assets_dir = m_assets_dir,
+			 test_spawns = m_test_spawns_file](hb::shared::db::connection& connection) -> persistence_completion
 			{
 				using hb::shared::net::cache_service;
 				migration_outcome migrations;
@@ -95,7 +96,7 @@ namespace hb::server
 					// The client blobs FIRST, the server's catalogs after (HB-0253): whatever a blob holds, the
 					// catalog read after it holds too, so a client is never shown a row the server did not load.
 					rebuilt = cache_service::rebuild_all(world, owned, locales, options);
-					content = content_reload::build(world, serving);
+					content = content_reload::build(world, serving, test_spawns);
 				}
 				catch (const std::exception& failure)
 				{
@@ -401,8 +402,15 @@ namespace hb::server
 		std::size_t clamped = 0;
 		std::size_t orphaned = 0;
 		std::unordered_set<std::uint32_t> reannounce;
+		std::vector<std::uint32_t> test_spawned;
 		for (npc& instance : m_npcs)
 		{
+			if (instance.test_spawn)
+			{
+				// HB-0582: test spawn ids are file order, so the fresh entries respawn them rather than inherit them.
+				test_spawned.push_back(instance.entity.id());
+				continue;
+			}
 			const creature_template* tmpl = m_creatures.template_of(instance.creature_id);
 			if (tmpl == nullptr)
 			{
@@ -430,6 +438,10 @@ namespace hb::server
 			}
 		}
 		reannounce_creatures(reannounce);
+		for (const std::uint32_t id : test_spawned)
+		{
+			retire_creature(id, scripts::despawn_reason::cleared);
+		}
 		// A spawn that left the catalog no longer counts down; its live creatures stay until they die.
 		const std::vector<creature_spawn_def>& spawns = m_creatures.spawns();
 		std::erase_if(m_spawn_respawn_time, [&spawns](const std::pair<const int, double>& timer)

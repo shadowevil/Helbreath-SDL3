@@ -25,7 +25,7 @@ REDIRECT_TOKEN = re.compile(r"^\d*(>>?|<)")  # 2>nul, 2>&1, >>out.log, <in.txt, 
 # a heredoc operator: `<<` or `<<-`, but never one half of a `<<<` here-string (W2 hotfix, 2026-09-29)
 HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)(-?)")
 COMMENT_START = re.compile(r"(?:^|\s)#")  # an unquoted `#` at a word start begins a comment
-COMMENT_AFTER_OPERATOR = "\n;&|()"  # a `#` right after one of these starts a word, so a comment (split_top_level)
+COMMENT_AFTER_OPERATOR = "\n;&|()<>"  # a `#` right after one of these starts a word, so a comment (split_top_level)
 HEREDOC_WORD_END = set(";&|<>()")  # an unquoted delimiter word stops at whitespace or one of these
 # shell grammar that can prefix a command in its segment without being the command itself: a loop or
 # `if` body after `do`/`then`/`else`, an `if`/`while`/`until` condition, `time [-p]`, `!`, a `(`
@@ -147,7 +147,15 @@ def comment_starts(cmd, i):
     return (i - 2 - k) % 2 == 0
 
 
-def split_top_level(cmd, bodies=None):
+def brace_opens_group(cmd, i):
+    """Whether the `{` at cmd[i] stands alone as a word (a Bash group or function body): at the start or after a blank or
+    an operator, and followed by a blank or the end."""
+    before = i == 0 or cmd[i - 1] in GROUP_BRACE_BEFORE
+    after = i + 1 >= len(cmd) or cmd[i + 1] in SHLEX_WHITESPACE
+    return before and after
+
+
+def split_top_level(cmd, bodies=None, powershell=None):
     """cmd split into segments at an unquoted ; && || | & { } or a bare newline (a doubled ;/&/|
     counts as one boundary). `{`/`}` are split too (audit finding, 2026-09-28) so a delete nested in
     a PowerShell `if (...) { ... }`/`foreach (...) { ... }`/scriptblock, or a bash `{ ...; }` group
@@ -168,7 +176,16 @@ def split_top_level(cmd, bodies=None):
     what to cut), but no quote opens and nothing splits inside it (round-4 nested-code finding: an apostrophe in
     `# it's` opened a phantom quote that swallowed the next line's delete). Not inside an open backquote (bash ends
     the substitution at its closing backquote, comment or not), and not at all in a command holding a PowerShell
-    `<#` block comment (its ` #>` is no line comment): there the old reading stands."""
+    `<#` block comment (its ` #>` is no line comment): there the old reading stands.
+
+    `powershell` names the shell (round 5, HB-0373). None keeps the shell-blind reading above (W1, G1, A1, F1). False
+    reads Bash: a backslash escapes the next character (`\\;` is no boundary, `\\'` opens no quote: P2), a
+    backslash-newline joins the lines (P4), a `<#` is nothing special (item 1), and a `{` glued to a word is brace
+    expansion, kept in the word with its matching `}` (P1: `rm -rf /c/x/{a,b}/$d` used to read as `rm -rf /c/x/`); only a
+    `{` standing alone as a word opens a group. True reads PowerShell: a backtick escapes the next character, a
+    backtick-newline joins the lines, and a `<# ... #>` block comment becomes a blank (it ends a word, P3) with nothing
+    inside it opening a quote or splitting (item 1). In every mode a bare `{}` word is a word, not a block (item 2:
+    `find -exec CMD {} \\;`)."""
     segments = []
     buf = []
     i = 0
@@ -176,7 +193,12 @@ def split_top_level(cmd, bodies=None):
     quote = None
     pending = []
     expansion_depth = 0  # open `${` braces: their `{` and `}` belong to the word, not a block
-    line_comments = PS_BLOCK_COMMENT not in cmd
+    line_comments = powershell is not None or PS_BLOCK_COMMENT not in cmd
+    bash = powershell is False
+    escape = None if powershell is None else ("`" if powershell else "\\")
+    string_escape = "`" if powershell else "\\"  # the escape inside "...": PowerShell's backtick, else a backslash
+    word_braces = 0  # Bash: open `{` glued to a word (brace expansion): their `{` and `}` belong to the word
+    ps_blocks = []  # PowerShell: per open `{`, the word buffer a glued block interrupted, or None for a free one
     backquote_open = False
     while i < n:
         c = cmd[i]
@@ -184,22 +206,68 @@ def split_top_level(cmd, bodies=None):
             buf.append(c)
             if c == quote:
                 quote = None
-            elif c == "\\" and quote == '"' and i + 1 < n:
+            elif c == string_escape and quote == '"' and i + 1 < n:
                 buf.append(cmd[i + 1])
                 i += 1
             i += 1
+            continue
+        if c == escape and i + 1 < n:
+            if cmd[i + 1] == "\n":
+                i += 2  # a line continuation: the two lines are one
+                continue
+            buf.append(cmd[i:i + 2])  # an escaped character is plain text
+            i += 2
             continue
         if c in ("'", '"'):
             quote = c
             buf.append(c)
             i += 1
             continue
+        if powershell and cmd.startswith(PS_BLOCK_COMMENT, i):
+            close = cmd.find(PS_BLOCK_COMMENT_END, i + 2)
+            if close >= 0:
+                buf.append(" ")  # a block comment ends the word before it and holds nothing that runs
+                i = close + len(PS_BLOCK_COMMENT_END)
+                continue
+        if c == "{" and cmd.startswith("{}", i):
+            buf.append("{}")  # a bare `{}` (find's and xargs' placeholder) is a word
+            i += 2
+            continue
+        if bash and c == "{" and not (i > 0 and cmd[i - 1] == "$") and not brace_opens_group(cmd, i):
+            word_braces += 1
+            buf.append(c)
+            i += 1
+            continue
+        if bash and c == "}" and word_braces > 0 and expansion_depth == 0:
+            word_braces -= 1
+            buf.append(c)
+            i += 1
+            continue
+        if bash and word_braces and (c in SHLEX_WHITESPACE or c in ";&|()"):
+            word_braces = 0  # brace expansion never spans a blank or an operator
         if (c == "{" and i > 0 and cmd[i - 1] == "$") or (c == "}" and expansion_depth > 0):
             expansion_depth += 1 if c == "{" else -1
             buf.append(c)
             i += 1
             continue
-        if c == "`" and (i == 0 or cmd[i - 1] != "\\"):
+        if powershell and c == "{":
+            if i > 0 and cmd[i - 1] not in GROUP_BRACE_BEFORE:
+                # a block glued to a word (`a{b}c`, `%{...}`): its text is a segment of its own and the word keeps a `{}`
+                # in its place, so the arguments after the `}` stay with their command (round-5 review item 4)
+                ps_blocks.append(buf)
+                buf = []
+                i += 1
+                continue
+            ps_blocks.append(None)  # a free-standing block: cut as before
+        if powershell and c == "}" and ps_blocks:
+            outer = ps_blocks.pop()
+            if outer is not None:
+                segments.append("".join(buf))
+                buf = outer
+                buf.append("{}")
+                i += 1
+                continue
+        if c == "`" and not powershell and (i == 0 or cmd[i - 1] != "\\"):
             backquote_open = not backquote_open
         if c == "#" and line_comments and not backquote_open and expansion_depth == 0 and comment_starts(cmd, i):
             eol = cmd.find("\n", i)
@@ -223,6 +291,7 @@ def split_top_level(cmd, bodies=None):
         buf.append(c)
         i += 1
     segments.append("".join(buf))
+    segments.extend("".join(outer) for outer in ps_blocks if outer is not None)  # words around an unclosed block
     return [s for s in segments if s.strip()]
 
 
@@ -305,6 +374,20 @@ EXPANSION_OPENERS = {"${": "}", "$(": ")", "$[": "]", "<(": ")", ">(": ")"}
 NESTED_CLOSERS = {"(": ")", "{": "}", "[": "]"}
 EXPANSION_UNSAFE = "'\"`\\"  # inside an expansion, a quote, backtick or backslash can move where it ends: no cut
 PS_BLOCK_COMMENT = "<#"
+PS_BLOCK_COMMENT_END = "#>"
+# PowerShell's argument breaks beyond shlex's four (P3): its other whitespace, as escapes so the source stays ASCII
+PS_EXTRA_BLANKS = "\u000b\u000c\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a" \
+                  "\u2028\u2029\u202f\u205f\u3000"
+PS_PAREN_GLUE = " \t\r\n$@(,:=!"  # a `(` after one of these is part of an expression, not a new argument
+PS_SPLIT_HINT = re.compile("[" + PS_EXTRA_BLANKS + "]|[^ \\t\\r\\n$@(,:=!][({]")
+PS_HERE_STRING = re.compile(r"""@(['"])[ \t]*\r?\n.*?\n\1@""", re.S)  # collapse_here_strings
+PS_HERE_STRING_MAX = 64  # here-string openers collapse_here_strings reads per segment
+PS_GLUED_OPENERS = "({"  # a `(` or `{` glued to a word starts a new argument (ps_split_arguments)
+MAX_COMMAND_CHARS = 128 * 1024  # longer commands are not parsed: W2 / W3 judge them from the raw text (review item 5)
+EXE_EXTENSION = ".exe"
+BRACE_MAX = 64  # brace-expansion words read per word; past it the unexpanded word is judged with them
+BRACE_WORD_MAX = 4096  # characters of a word brace expansion reads; a longer word is judged as written
+GROUP_BRACE_BEFORE = " \t\r\n;&|()"  # what may precede a `{` that opens a Bash group (brace_opens_group)
 # where a comment ends: a LF in both shells; PowerShell 5.1 also ends one at a lone CR (round-4 review N1; it does
 # not at U+0085, U+2028 or U+2029)
 COMMENT_END_PS = re.compile(r"[\r\n]")
@@ -502,12 +585,102 @@ def shell_tokens(segment, powershell=False):
     return None if toks is None else [t.text for t in toks]
 
 
+def ps_split_arguments(s):
+    """s with what PowerShell also reads as an argument break made a plain space (P3, HB-0373): its extra whitespace
+    (PS_EXTRA_BLANKS: NBSP, NEL, VT, FF, U+2003, U+2028, U+3000, ...), and a blank before an unquoted `(` glued to a word
+    (`C:\\x\\a('..')` is the two arguments `C:\\x\\a` and `..`). Quoted text is left alone."""
+    out = []
+    quote = None
+    braced = False  # inside a `${...}` variable name, where `(` is a plain character: `${env:ProgramFiles(x86)}`
+    for i, c in enumerate(s):
+        if quote:
+            if c == quote:
+                quote = None
+        elif braced:
+            braced = c != "}"
+        elif c == "{" and i > 0 and s[i - 1] == "$":
+            braced = True
+        elif c in ("'", '"'):
+            quote = c
+        elif c in PS_EXTRA_BLANKS:
+            c = " "
+        elif c in PS_GLUED_OPENERS and i > 0 and s[i - 1] not in PS_PAREN_GLUE:
+            out.append(" ")
+        out.append(c)
+    return "".join(out)
+
+
 def prepared_text(segment, powershell):
     """The text shlex is given for a segment: its command prefix and a leading call operator removed, a PowerShell
-    comma list split into words."""
+    comma list split into words and PowerShell's other argument breaks made blanks (ps_split_arguments)."""
     s = strip_command_prefix(segment).strip()
     s = re.sub(r"^&\s*", "", s)  # a leading PowerShell call operator
-    return expand_ps_commas(s) if powershell else s
+    if not powershell:
+        return s
+    if PS_SPLIT_HINT.search(s):
+        s = ps_split_arguments(s)
+    return expand_ps_commas(s)
+
+
+def collapse_here_strings(segment):
+    """segment with every PowerShell here-string (`@'` or `@"` at a line end, through a line starting `'@` / `"@`)
+    replaced by an empty `''`: its body is one argument whose quotes are data, which no word reader here pairs. Used only
+    for a segment that does not tokenize as written (round-5 re-review, the replay's two here-string false positives)."""
+    if segment.count("@'") + segment.count('@"') > PS_HERE_STRING_MAX:
+        return segment  # each unclosed opener scans to the end: past this many, the segment stays as written
+    return PS_HERE_STRING.sub("''", segment)
+
+
+def command_word(word, powershell):
+    """A command word as the shell finds it (P4, HB-0373): quotes removed (`r''m`, `r"m"`, `rm""`), the escape character
+    removed (Bash `\\rm`, PowerShell `` r`m ``), any directory dropped (`/bin/rm`), `.exe` dropped, lowercase."""
+    w = word.replace("'", "").replace('"', "").replace("`" if powershell else "\\", "")
+    w = w.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return w[:-len(EXE_EXTENSION)] if w.endswith(EXE_EXTENSION) else w
+
+
+def brace_alternatives(word, start):
+    """(open, close, [alternative, ...]) for the first Bash brace expansion in word at or after start - a `{` (not `${`)
+    whose matching `}` holds a top-level comma - or None. One pass with a stack of open braces and their commas; of the
+    expansions closed, the one opened first wins (Bash expands left to right)."""
+    stack = []
+    best = None
+    for j in range(start, len(word)):
+        ch = word[j]
+        if ch == "{":
+            stack.append((j, []))
+        elif ch == "," and stack:
+            stack[-1][1].append(j)
+        elif ch == "}" and stack:
+            o, commas = stack.pop()
+            if commas and (o == 0 or word[o - 1] != "$") and (best is None or o < best[0]):
+                best = (o, j, commas)
+    if best is None:
+        return None
+    o, j, commas = best
+    cuts = [o] + commas + [j]
+    return o, j, [word[cuts[k] + 1:cuts[k + 1]] for k in range(len(cuts) - 1)]
+
+
+def brace_expand(word):
+    """word's Bash brace expansions (`/c/x/{a,b}/f` -> `/c/x/a/f`, `/c/x/b/f`; nested too), at most BRACE_MAX words; past
+    that, the words so far plus word itself (P1, HB-0373). [word] when it holds none."""
+    if "{" not in word or "," not in word or len(word) > BRACE_WORD_MAX:
+        return [word]
+    done = []
+    work = [(word, 0)]
+    while work and len(done) < BRACE_MAX:
+        w, start = work.pop()
+        found = brace_alternatives(w, start)
+        if found is None:
+            done.append(w)
+            continue
+        i, j, alternatives = found
+        for alt in reversed(alternatives):
+            work.append((w[:i] + alt + w[j + 1:], i))
+    if work:
+        done.append(word)  # past the cap: the unexpanded word is judged too
+    return done
 
 
 def lazy_trust(segment, powershell):
@@ -548,6 +721,9 @@ def shell_tokens_q(segment, powershell=False):
         if len(t) >= 2 and t[0] == t[-1] and t[0] in ("'", '"'):
             t = t[1:-1]
         out.append(Token(t, single))
+    if out and not powershell and not out[0].single_quoted and out[0].text.startswith("{"):
+        # a Bash brace expansion as the command word is the command and its first arguments: `{rm,-rf,$d}` (P1)
+        out[:1] = [Token(w, False) for w in brace_expand(out[0].text)]
     return out
 
 
@@ -596,8 +772,11 @@ def delete_verb_targets_q(seg, powershell=False):
     PowerShell -LiteralPath (space or colon form), literal_path. Only that first value: the comma-split array
     after it cannot be told from a second positional (-Path, which does glob), so it is not marked."""
     toks = shell_tokens_q(seg, powershell)
-    if not toks or toks[0].text.lower() not in DELETE_VERBS:
+    if not toks or command_word(toks[0].text, powershell) not in DELETE_VERBS:
         return None
+    if not powershell:  # each Bash brace expansion of a target is a target of its own (P1)
+        toks = toks[:1] + [Token(w, t.single_quoted) for t in toks[1:]
+                           for w in ([t.text] if t.single_quoted else brace_expand(t.text))]
     flags = []
     targets = []
     literal_next = False  # the next positional word is the value of a PowerShell -LiteralPath

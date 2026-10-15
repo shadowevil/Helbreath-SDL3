@@ -1,0 +1,20 @@
+{
+  "id": "HB-0534",
+  "summary": "Skills tab placeholders look like placeholders: generic draft rows (Skill 1.., dashes for values, dashed italic sketch style) and a small PLACEHOLDER stamp (option D)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T13:24:06Z",
+  "updated": "2026-10-14T14:30:48Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0487"
+    ]
+  },
+  "body": "\n\n## Review 2026-10-14\nSonnet review: round 1 changes requested (2 medium, 4 low); round 2 pass. Open nits: stale 'window corner' comment on stamp_margin; lang keys and on-screen layout at ui_scale 0.5/1.5 unverified by review.\n\nVerified by the user in game, 2026-10-14. Follow-up nit: the build warns C4100 about an unused 'area' parameter at skills_dialog.cpp:357.\n"
+}

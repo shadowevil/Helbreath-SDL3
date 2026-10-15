@@ -303,7 +303,8 @@ namespace hb::shared::config
 		port.low = port_low;
 		port.high = port_high;
 		add(database_user_key, value_kind::text, "DEV only; TEST and PROD read HB_DB_USER and refuse it here.");
-		add(database_password_key, value_kind::text, "DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here.");
+		add(database_password_key, value_kind::text, "DEV only; TEST and PROD read HB_DB_PASSWORD and refuse it here.")
+			.secret = true;
 		key_spec& wait = add(database_ready_wait_key, value_kind::integer,
 		                     "Longest wait for the other server's schema before giving up.");
 		wait.low = 1.0;

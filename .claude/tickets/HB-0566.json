@@ -1,0 +1,20 @@
+{
+  "id": "HB-0566",
+  "summary": "Double-click a bag item sells it while a shop is open",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T17:33:01Z",
+  "updated": "2026-10-14T18:16:18Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/client/inventory_dialog.cpp:446"
+    ],
+    "tickets": []
+  },
+  "body": "With a shop open, double-clicking a bag item equips or uses it. It should sell it instead, exactly as if it had been dragged onto the shop: same sell confirm (unless skipped), same stack amount picker, same not-sellable notice.\n\nEntry: inventory_dialog.cpp double-click -> use_or_equip; shop drop path in in_game_screen_shop.cpp (sell handler).\n\n**Verified 2026-10-14 (test agent):** Buy tab equips, sell tab sells (skip on: Wooden Shield 10000->10291 gold), confirm shows when skip off, stack opens the 1-5 picker, no shop equips.\n"
+}

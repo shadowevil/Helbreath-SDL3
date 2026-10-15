@@ -20,6 +20,9 @@
       <Filter>engine</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="password_worker.cpp">
+      <Filter>engine</Filter>
+    </ClCompile>
     <ClCompile Include="schema_identity.cpp">
       <Filter>application</Filter>
     </ClCompile>
@@ -33,6 +36,9 @@
     </ClInclude>
     <ClInclude Include="app.h" />
     <ClInclude Include="cache_reader.h">
+      <Filter>engine</Filter>
+    </ClInclude>
+    <ClInclude Include="password_worker.h">
       <Filter>engine</Filter>
     </ClInclude>
     <ClInclude Include="schema_identity.h">

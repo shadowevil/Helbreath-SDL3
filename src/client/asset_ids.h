@@ -293,7 +293,8 @@ namespace hb::client::ui_widgets
 }
 
 // The mastery and skill icon sheet (`sprites/mastery_icons/00`, HB-0487): one 192x192 frame per icon on a 5-wide
-// grid, in file-name order. Members are named for the art file; only mastery_display and skills_placeholder map them to rows.
+// grid, in file-name order. Members are named for the art file; only mastery_display maps them to rows. The skill icons
+// (dash, cleave, ...) are the user's art, reserved for real skills (the Skills tab's placeholder rows draw none).
 namespace hb::client::mastery_icons
 {
 	enum frame : std::size_t

@@ -176,7 +176,7 @@ namespace hb::server
 			for (const shop_item& listing : rig.shops.items_of(candidate->id))
 			{
 				const item_definition* ware = rig.items.definition_of(listing.item_id);
-				if (ware != nullptr && ware->id != game::gold_item_id)
+				if (ware != nullptr && ware->id != rig.items.gold_item_id())
 				{
 					shop = candidate;
 					ware_id = listing.item_id;
@@ -184,9 +184,9 @@ namespace hb::server
 				}
 			}
 		}
-		check(shop != nullptr && rig.items.definition_of(game::gold_item_id) != nullptr,
+		check(shop != nullptr && rig.items.definition_of(rig.items.gold_item_id()) != nullptr,
 		      "item fire points: the world has gold and a shop that buys and sells");
-		if (shop == nullptr || rig.items.definition_of(game::gold_item_id) == nullptr)
+		if (shop == nullptr || rig.items.definition_of(rig.items.gold_item_id()) == nullptr)
 		{
 			return check.ok();
 		}
@@ -317,8 +317,8 @@ namespace hb::server
 		      "item fire points: a pickup arrives as picked_up");
 		const std::uint64_t picked = player.inventory.back().guid;
 		const auto purse = std::find_if(player.inventory.begin(), player.inventory.end(),
-		                                [](const net::inventory_item& item)
-		                                { return static_cast<int>(item.item_id) == game::gold_item_id; });
+		                                [&rig](const net::inventory_item& item)
+		                                { return static_cast<int>(item.item_id) == rig.items.gold_item_id(); });
 		const std::uint64_t purse_guid = purse != player.inventory.end() ? purse->guid : 0;
 		const std::int64_t purse_held = purse != player.inventory.end() ? static_cast<std::int64_t>(purse->quantity) : 0;
 		from = notes.size();
@@ -344,8 +344,8 @@ namespace hb::server
 		// 6. SPENT: paying out the whole purse departs its stack as spent.
 		from = notes.size();
 		const auto new_purse = std::find_if(player.inventory.begin(), player.inventory.end(),
-		                                    [](const net::inventory_item& item)
-		                                    { return static_cast<int>(item.item_id) == game::gold_item_id; });
+		                                    [&rig](const net::inventory_item& item)
+		                                    { return static_cast<int>(item.item_id) == rig.items.gold_item_id(); });
 		const std::uint64_t new_purse_guid = new_purse != player.inventory.end() ? new_purse->guid : 0;
 		write_unit spend_unit = atomic_unit(unit_shop_buy);
 		const bool spent = sim.spend_gold(player, sim.player_gold(player), spend_unit);

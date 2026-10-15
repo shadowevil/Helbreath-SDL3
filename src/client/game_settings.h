@@ -101,7 +101,7 @@ namespace hb::client
 		// the chat log's size in logical px as the grip left it; 0 = never set (chat_overlay.h clamps it)
 		int chat_log_width = 0;
 		int chat_log_height = 0;
-		// the Ctrl+A latch sparing allies and the caster from your area spells (spells.md 4.58; see
+		// the Home-key latch sparing allies and the caster from your area spells (spells.md 4.58; see
 		// decisions/creatures-and-npcs/combat-ui-and-controls.md)
 		bool safe_attack = false;
 

@@ -8,7 +8,9 @@
 #include "shared/util/self_test.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -36,6 +38,7 @@ namespace hb::server
 			def.item_name = items_columns.text(row, "item_name");
 			def.display_id = static_cast<int>(items_columns.integer(row, "display_id"));
 			def.color_id = static_cast<int>(items_columns.integer(row, "color_id"));
+			def.is_dyable = items_columns.integer(row, "is_dyable") != 0;
 			def.equip_position = static_cast<int>(items_columns.integer(row, "equip_position"));
 			def.material_type = static_cast<int>(items_columns.integer(row, "material_type"));
 			def.item_type = static_cast<int>(items_columns.integer(row, "item_type"));
@@ -72,6 +75,18 @@ namespace hb::server
 			def.max_durability = std::max(0, static_cast<int>(items_columns.integer(row, "max_durability")));
 			m_definitions.emplace(def.id, std::move(def));
 		}
+		hb::shared::game::gold_item_finder gold_finder;
+		for (const auto& [item_id, definition] : m_definitions)
+		{
+			gold_finder.add(item_id, definition.item_type, definition.item_sub_type);
+		}
+		if (!gold_finder.unique().has_value())
+		{
+			log::error("items: {} gold item(s) found; exactly one items row must be item_type currency with sub-type gold",
+			           gold_finder.count());
+			return false;
+		}
+		m_gold_item_id = *gold_finder.unique();
 		const items_by_name item_ids_by_name = index_by_name(m_definitions);
 
 		const hb::shared::db::row_set item_effects_rows = m_report.read(world, "item_effects", {}, {});
@@ -471,7 +486,43 @@ namespace hb::server
 	void item_service::self_test_define(item_definition definition)
 	{
 		const int id = definition.id;
+		if (definition.item_type == static_cast<int>(hb::shared::game::item_type::currency) &&
+		    definition.item_sub_type == static_cast<int>(hb::shared::game::item_sub_type::gold))
+		{
+			m_gold_item_id = id;
+		}
 		m_definitions.insert_or_assign(id, std::move(definition));
+	}
+
+	bool item_service::self_test_gold_item()
+	{
+		namespace game = hb::shared::game;
+		constexpr int currency = static_cast<int>(game::item_type::currency);
+		constexpr int gold = static_cast<int>(game::item_sub_type::gold);
+		constexpr int token_id = 3;
+		constexpr int first_gold_id = 1;
+		constexpr int renumbered_gold_id = 77;
+		constexpr int misplaced_id = 9;
+		hb::shared::util::self_test_checks check;
+		const auto find = [](std::initializer_list<std::array<int, 3>> rows)
+		{
+			game::gold_item_finder finder;
+			for (const std::array<int, 3>& row : rows)
+			{
+				finder.add(row[0], row[1], row[2]);
+			}
+			return finder;
+		};
+		check(find({{first_gold_id, currency, gold}, {token_id, currency, 0}}).unique() == first_gold_id,
+		      "gold item: the one gold row is found, a plain currency beside it is not");
+		check(find({{token_id, currency, 0}, {renumbered_gold_id, currency, gold}}).unique() == renumbered_gold_id,
+		      "gold item: a renumbered gold row is found with no code change");
+		check(!find({{token_id, currency, 0}}).unique().has_value(), "gold item: no gold row is no answer");
+		check(!find({{first_gold_id, currency, gold}, {renumbered_gold_id, currency, gold}}).unique().has_value(),
+		      "gold item: two gold rows are no answer");
+		check(!find({{misplaced_id, static_cast<int>(game::item_type::resource), gold}}).unique().has_value(),
+		      "gold item: the gold sub-type on a non-currency row does not count");
+		return check.ok();
 	}
 
 	bool item_service::self_test_item_sets()

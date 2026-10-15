@@ -131,6 +131,7 @@ namespace hb::server
 		std::optional<std::int64_t> current_durability;
 		std::int64_t usage_count = 0;
 		bool is_soulbound = false; // HB-0502: a soulbound_on_equip instance first worn
+		std::int64_t color_id = 0; // HB-0597: this copy's dye, an appearance_colors usage item id; 0 = the type's own
 	};
 
 	// One hb_player.character_spells row.
@@ -153,11 +154,13 @@ namespace hb::server
 	{
 		bool is_soulbound = false; // HB-0502: the sold instance was bound; the buy-back copy stays bound
 		std::int64_t id = 0;
+		int shop_id = 0; // HB-0538: the shop it was sold at, the only one that buys it back
 		int item_id = 0;
 		int quantity = 1;
 		int sale_value = 0;
 		std::optional<int> current_durability; // NULL = never initialised, restores full
 		std::int64_t sold_at = 0;
+		std::uint16_t color_id = 0; // HB-0603: the sold copy's dye, kept by the buy-back copy; 0 = the type's own
 	};
 
 	struct stored_character
@@ -183,9 +186,8 @@ namespace hb::server
 	[[nodiscard]] stored_character load_stored_character(row_source& source, std::int64_t character_id,
 	                                                     std::int64_t account_id);
 
-#ifdef DEF_CLAUDE_TESTING
-	// The self-test's database: what a scripted backend committed, as rows a character load can read.
-	class scripted_row_store final : public row_source
+	// Rows held in memory: what a scripted or volatile backend committed, as rows a character load can read.
+	class memory_row_store final : public row_source
 	{
 	public:
 		// Applies one committed statement: an insert adds its values (a replayed key changes nothing), an update
@@ -204,6 +206,8 @@ namespace hb::server
 
 		std::map<table_key, std::vector<hb::shared::db::row>> m_tables;
 	};
+
+#ifdef DEF_CLAUDE_TESTING
 
 	// A source over another that counts its reads and fails one table, to see what a load asked for.
 	class probing_row_source final : public row_source

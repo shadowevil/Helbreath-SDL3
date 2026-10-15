@@ -734,7 +734,8 @@ namespace hb::client
 				if (display != nullptr && !display->model.empty())
 				{
 					worn.push_back(
-						equipped_visual{display->model, piece.equip_position, piece.display_id, piece.color_id});
+						equipped_visual{display->model, piece.equip_position, piece.display_id,
+						                appearance::item_color{piece.color_id, hb::shared::game::appearance_usage::item}});
 				}
 			}
 			const auto action = static_cast<std::uint8_t>(character.action());

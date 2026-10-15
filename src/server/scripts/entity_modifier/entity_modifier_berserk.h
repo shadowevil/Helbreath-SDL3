@@ -32,11 +32,6 @@ namespace hb::server::scripts
 			whole_number("melee_damage_percent", &berserk_settings::melee_damage_percent, min_melee_damage_percent,
 		                 max_melee_damage_percent),
 			aura_setting::field};
-
-		[[nodiscard]] static localization_block default_localization()
-		{
-			return modifier_subtitle_text("Berserk");
-		}
 	};
 
 	class entity_modifier_berserk final : public labelled_modifier
@@ -54,6 +49,8 @@ namespace hb::server::scripts
 
 	protected:
 		void subscribe_more(hook_subscriptions& hooks) override;
+		// The client shows the one "Berserked" line from the aura status, so no subtitle is authored here.
+		[[nodiscard]] bool shows_subtitle() const override { return false; }
 
 	private:
 		hook_flow handle_on_attack(hook_creature_on_attack& hook);

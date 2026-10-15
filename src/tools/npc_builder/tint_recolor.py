@@ -5,6 +5,8 @@ Source map (src/client/tint_recolor.cpp):
   luma_exponent                lines 67-73   HB-0474: maps the frame's mean luma onto the tint's
   recolor_pixel                lines 75-83   strength 1 for a worn piece, base alpha kept
   recolor_frame                lines 98-155  per-frame mean luma over alpha > 0, then every pixel
+  add path                     lines 122-148 HB-0569: out = clamp(base + round(offset * strength), 0, 255) where
+                                             alpha > 0, alpha unchanged (strength 1 here: no mask)
 Float32 throughout, as the C++ does; pow/log may differ from it by one ulp, so a channel can differ by 1.
 """
 
@@ -52,8 +54,21 @@ def to_channel(value):
 	return np.floor(np.clip(value, F32(0), F32(1)) * MAX + ROUND_HALF).astype(np.uint8)
 
 
-def recolor_frame(pixels, tint):
-	"""pixels: HxWx4 uint8 RGBA; tint: (r, g, b) 0-255. Returns a new HxWx4 uint8 array, alpha untouched."""
+def add_frame(pixels, offsets):
+	"""blend_mode 0: offsets are signed (-255..255); only pixels with alpha > 0 move. Integer maths, exact."""
+	out = pixels.copy()
+	opaque = pixels[..., 3] > 0
+	for channel in range(3):
+		moved = np.clip(pixels[..., channel].astype(np.int32) + int(offsets[channel]), 0, cfg.CHANNEL_MAX)
+		out[..., channel] = np.where(opaque, moved, pixels[..., channel]).astype(np.uint8)
+	return out
+
+
+def recolor_frame(pixels, tint, mode=cfg.BLEND_LUMINANCE):
+	"""pixels: HxWx4 uint8 RGBA; tint: (r, g, b) - 0-255 colour, or signed offsets when mode is BLEND_ADD.
+	Returns a new HxWx4 uint8 array, alpha untouched."""
+	if mode == cfg.BLEND_ADD:
+		return add_frame(pixels, tint)
 	rgb = pixels[..., :3].astype(F32) / MAX
 	opaque = pixels[..., 3] > 0
 	count = int(opaque.sum())

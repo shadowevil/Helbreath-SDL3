@@ -2,16 +2,24 @@
 
 #include "appearance_colors.h"
 #include "asset_archives.h"
+#include "client_config.h"
 #include "item_art.h"     // tint_for - a worn piece's tint (HB-0475)
 #include "item_catalog.h" // model_group_prefix - where an item's worn sheets live
 #include "renderer.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/animation.h"     // direction_count (skip placeholder equipment sheets)
 #include "shared/game/entity_action.h" // entity_action_count (player hair indexing)
 #include "shared/game/item.h"          // equip_position (the worn-layer order)
 
+#include "shared/util/log.h"
+
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,37 +32,66 @@ namespace hb::client
 	player_renderer::player_renderer(renderer& target, const asset_archives& archives)
 		: m_target(target), m_archives(archives)
 	{
+		load_layer_rules();
 	}
 
-	// Back-to-front over-body order: clothing and armour first, then the hands; an unlisted slot draws last.
-	int player_renderer::equip_layer_rank(int equip_position)
+	// Back-to-front over-body order: clothing and armour first, then the hands; an unlisted slot takes default_rank.
+	int player_renderer::equip_layer_rank(int equip_position) const
 	{
-		using ep = game::equip_position;
-		switch (static_cast<ep>(equip_position))
+		const auto found = m_rules.equip_rank.find(equip_position);
+		return found != m_rules.equip_rank.end() ? found->second : m_rules.default_rank;
+	}
+
+	void player_renderer::load_layer_rules()
+	{
+		const std::vector<std::uint8_t> bytes = m_archives.read_data(layer_rules_path);
+		if (bytes.empty())
 		{
-		case ep::back:
-			return 0; // cape (its real depth is facing-driven; see cape_over_body_rank)
-		case ep::pants:
-			return 10;
-		case ep::feet:
-			return 20; // boots
-		case ep::under_armor:
-			return 25; // shirt / hauberk: under the chest armour and robes
-		case ep::body:
-		case ep::full_body:
-			return 30; // chest armour / body suit
-		case ep::head:
-			return 50; // helm (over the hair)
-		case ep::left_hand:
-			return 60; // shield / off-hand
-		case ep::right_hand:
-			return 70; // one-handed weapon
-		case ep::two_hand:
-			return 80; // two-handed weapon
-		case ep::bow:
-			return 60; // bow: held in the left hand, so it shares the shield's depth
-		default:
-			return 90; // neck / fingers: no world overlay, drawn last if ever present
+			log::error("player_renderer: no {} in the archive set - worn gear layers without rules", layer_rules_path);
+			return;
+		}
+		try
+		{
+			const nlohmann::json doc = client_config::parse_with_comments(bytes.begin(), bytes.end());
+			const std::map<std::string, cape_depth, std::less<>> depth_names{
+				{"behind_body", cape_depth::behind_body},
+				{"frontmost", cape_depth::frontmost},
+				{"over_head", cape_depth::over_head}};
+			layer_rules rules;
+			const auto& depths = doc.at("cape_depth_by_facing");
+			const auto& run_depths = doc.at("cape_depth_on_run_by_facing");
+			const auto& weapons = doc.at("weapon_behind_by_facing");
+			if (depths.size() != game::direction_count || run_depths.size() != game::direction_count ||
+			    weapons.size() != game::direction_count)
+			{
+				log::error("player_renderer: {} needs {} facings per table", layer_rules_path, game::direction_count);
+				return;
+			}
+			for (std::size_t facing = 0; facing < game::direction_count; ++facing)
+			{
+				const auto named = depth_names.find(depths[facing].get<std::string>());
+				const auto named_run = depth_names.find(run_depths[facing].get<std::string>());
+				if (named == depth_names.end() || named_run == depth_names.end())
+				{
+					log::error("player_renderer: {} unknown cape depth at facing {}", layer_rules_path, facing);
+					return;
+				}
+				rules.cape_depth_by_facing[facing] = named->second;
+				rules.cape_depth_on_run_by_facing[facing] = named_run->second;
+				rules.weapon_behind_by_facing[facing] = weapons[facing].get<bool>();
+			}
+			rules.cape_frontmost_rank = doc.at("cape_rank").at("frontmost").get<int>();
+			rules.cape_over_head_rank = doc.at("cape_rank").at("over_head").get<int>();
+			rules.default_rank = doc.at("default_rank").get<int>();
+			for (const auto& [position, rank] : doc.at("equip_rank").items())
+			{
+				rules.equip_rank[std::stoi(position)] = rank.get<int>();
+			}
+			m_rules = std::move(rules);
+		}
+		catch (const std::exception& error)
+		{
+			log::error("player_renderer: {} parse failed: {}", layer_rules_path, error.what());
 		}
 	}
 
@@ -66,23 +103,31 @@ namespace hb::client
 	bool player_renderer::is_weapon(const equipped_visual& piece)
 	{
 		const auto pos = static_cast<game::equip_position>(piece.equip_position);
-		return pos == game::equip_position::right_hand || pos == game::equip_position::two_hand;
+		return pos == game::equip_position::right_hand || pos == game::equip_position::two_hand ||
+		       pos == game::equip_position::bow;
 	}
 
-	bool player_renderer::is_bow(const equipped_visual& piece)
+	bool player_renderer::piece_behind_body(const equipped_visual& piece, std::uint8_t facing, bool running) const
 	{
-		return static_cast<game::equip_position>(piece.equip_position) == game::equip_position::bow;
+		return (is_cape(piece) && cape_behind_body(facing, running)) || (is_weapon(piece) && weapon_behind_body(facing));
 	}
 
-	bool player_renderer::piece_behind_body(const equipped_visual& piece, std::uint8_t facing)
+	std::size_t player_renderer::hair_slot(sex_set& set, const game::appearance& look, std::size_t action)
 	{
-		return (is_cape(piece) && cape_behind_body(facing)) || (is_weapon(piece) && weapon_behind_body(facing)) ||
-		       (is_bow(piece) && bow_behind_body(facing));
-	}
-
-	std::size_t player_renderer::hair_slot(const game::appearance& look, std::size_t action)
-	{
-		return (look.hair_style % game::appearance_hair_style_count) * game::entity_action_count + action;
+		const std::size_t roster = game::animations().hair_style_count;
+		const std::size_t loaded_styles = set.hair.slot_count() / game::entity_action_count;
+		std::size_t styles = roster;
+		if (roster > loaded_styles)
+		{
+			if (!set.hair_overflow_logged)
+			{
+				log::warning("player_renderer: {} hair styles cached but the sheets hold {}; wrapping to the loaded ones",
+				             roster, loaded_styles);
+				set.hair_overflow_logged = true;
+			}
+			styles = std::max<std::size_t>(loaded_styles, 1);
+		}
+		return (look.hair_style % styles) * game::entity_action_count + action;
 	}
 
 	// Multiplying by the appearance tint is what makes this a SELF-composite: it adds the pixel actually drawn.
@@ -108,6 +153,12 @@ namespace hb::client
 		static_cast<void>(
 			set.underwear.load_group(m_target, m_archives, female ? underwear_group_female : underwear_group_male));
 		static_cast<void>(set.hair.load_group(m_target, m_archives, female ? hair_group_female : hair_group_male));
+		// hair sheets are style-major; a roster larger than the group is clamped (and warned) in hair_slot
+		if (set.hair.slot_count() % game::entity_action_count != 0)
+		{
+			log::warning("player_renderer: {} holds {} hair sheets, not a whole number of {}-action styles",
+			             female ? hair_group_female : hair_group_male, set.hair.slot_count(), game::entity_action_count);
+		}
 		// the body shadows project from the SAME body group, so they index by the same (action, frame)
 		static_cast<void>(set.body_shadow.load(m_archives, body_prefix));
 		set.loaded = true;
@@ -160,7 +211,7 @@ namespace hb::client
 		const appearance::appearance_tints tints = appearance::tints_for(look);
 		blit(set.body[action], tints.skin);
 		blit(set.underwear[action], tints.underwear);
-		blit(set.hair[hair_slot(look, action)], tints.hair);
+		blit(set.hair[hair_slot(set, look, action)], tints.hair);
 	}
 
 	void player_renderer::draw_faded_layers(sex_set& set, std::size_t action, const game::appearance& look,
@@ -231,7 +282,7 @@ namespace hb::client
 		// HB-0475: a tinted piece draws its recolored frame (the same blend as its icons; no mask = the whole piece)
 		sprite* art = &sheet;
 		std::size_t art_frame = frame;
-		if (const std::optional<color> tint = item_art::tint_for(piece.display_id, piece.color_id); tint.has_value())
+		if (const std::optional<appearance::palette_tint> tint = item_art::tint_for(piece.display_id, piece.color); tint.has_value())
 		{
 			if (sprite* tinted = sheet.recolored(m_target, frame, sheet, sprite::no_mask, *tint); tinted != nullptr)
 			{
@@ -255,15 +306,15 @@ namespace hb::client
 	}
 
 	std::vector<const equipped_visual*> player_renderer::over_body_order(std::span<const equipped_visual> worn,
-	                                                                     std::uint8_t facing) const
+	                                                                     std::uint8_t facing, bool running) const
 	{
-		const auto piece_rank = [facing](const equipped_visual& p)
-		{ return is_cape(p) ? cape_over_body_rank(facing) : equip_layer_rank(p.equip_position); };
+		const auto piece_rank = [this, facing, running](const equipped_visual& p)
+		{ return is_cape(p) ? cape_over_body_rank(facing, running) : equip_layer_rank(p.equip_position); };
 		std::vector<const equipped_visual*> order;
 		order.reserve(worn.size());
 		for (const equipped_visual& piece : worn)
 		{
-			if (piece_behind_body(piece, facing))
+			if (piece_behind_body(piece, facing, running))
 			{
 				continue; // hidden behind the body for this facing - already drawn under
 			}
@@ -333,14 +384,15 @@ namespace hb::client
 		{
 			return;
 		}
-		if (!any_behind_body(facing))
+		const bool running = is_running(action_id);
+		if (!any_behind_body(facing, running))
 		{
 			return; // nothing hides behind the body at this facing
 		}
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
 		for (const equipped_visual& piece : worn)
 		{
-			if (piece_behind_body(piece, facing))
+			if (piece_behind_body(piece, facing, running))
 			{
 				draw_worn_piece(piece, item_sprite, frame, x, y, alpha);
 			}
@@ -355,8 +407,9 @@ namespace hb::client
 		{
 			return;
 		}
+		const bool running = is_running(action_id);
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
-		for (const equipped_visual* piece : over_body_order(worn, facing))
+		for (const equipped_visual* piece : over_body_order(worn, facing, running))
 		{
 			draw_worn_piece(*piece, item_sprite, frame, x, y, alpha);
 		}
@@ -398,9 +451,10 @@ namespace hb::client
 		{
 			return;
 		}
+		const bool running = is_running(action_id);
 		// the same filter and rank order as draw_equipment (over_body_order is shared)
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
-		for (const equipped_visual* piece : over_body_order(worn, facing))
+		for (const equipped_visual* piece : over_body_order(worn, facing, running))
 		{
 			draw_worn_piece(*piece, item_sprite, frame, x, y, alpha, &modulate);
 		}
@@ -416,7 +470,8 @@ namespace hb::client
 		{
 			return;
 		}
-		if (!any_behind_body(facing))
+		const bool running = is_running(action_id);
+		if (!any_behind_body(facing, running))
 		{
 			return; // nothing hides behind the body at this facing
 		}
@@ -424,7 +479,7 @@ namespace hb::client
 		const std::size_t item_sprite = worn_item_sprite(look, action_id);
 		for (const equipped_visual& piece : worn)
 		{
-			if (piece_behind_body(piece, facing))
+			if (piece_behind_body(piece, facing, running))
 			{
 				draw_worn_piece(piece, item_sprite, frame, x, y, alpha, &modulate);
 			}

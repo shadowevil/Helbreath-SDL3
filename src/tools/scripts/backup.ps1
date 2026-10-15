@@ -76,6 +76,8 @@ switch ($Action) {
 			if ($kind -eq 'REL') {
 				New-Item -ItemType Directory -Force (Split-Path $live) | Out-Null
 				Copy-Item -LiteralPath (Join-Path $setDir $relative) -Destination $live -Force
+				# A restored file keeps its old mtime, so MSBuild would skip recompiling against it (HB-0232).
+				(Get-Item -LiteralPath $live).LastWriteTime = Get-Date
 				$restored++
 			}
 			elseif ($kind -eq 'NEW' -and (Test-Path $live)) {

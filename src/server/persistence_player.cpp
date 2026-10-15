@@ -83,6 +83,16 @@ namespace hb::server
 		                std::string(character_position_table), std::move(values), {{"character_id", character_id}}};
 	}
 
+	write_op position_row_overwrite(std::int64_t character_id, std::int64_t map_id, std::int64_t x, std::int64_t y,
+	                                std::int64_t direction)
+	{
+		static const row_shape shape{hb::shared::db::schema_kind::player,
+		                             std::string(character_position_table),
+		                             {"character_id", "map_id", "x", "y", "direction"},
+		                             {"character_id"}};
+		return shaped_row(write_kind::overwrite, shape, {character_id, map_id, x, y, direction});
+	}
+
 	write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values)
 	{
 		const std::string key(buyback_history_key);

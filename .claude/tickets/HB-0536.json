@@ -1,0 +1,20 @@
+{
+  "id": "HB-0536",
+  "summary": "Bag overflow past the ceiling goes to mail (after mail lands)",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T14:08:22Z",
+  "updated": "2026-10-14T17:48:18Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0282"
+    ]
+  },
+  "body": "User, 2026-10-14 (HB-0282): \"The player should never have more than the bag limit or previous bag limit. IF that were to ever occur, then we should eventually send the item to them in the mail, once that lands.\"\n\nThe 1.5x ceiling is there for a limit that gets lowered (e.g. 200 -> 50): the player keeps their items but cannot pick up any more. Today, a character holding more than the ceiling keeps every row and the server logs it (world_runtime_sessions.cpp load). Once mail exists, the items over the ceiling go to the player's mail on login.\n\n**User triage 2026-10-14:** Blocked until the mail system arrives.\n"
+}

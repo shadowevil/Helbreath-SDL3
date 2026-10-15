@@ -1,0 +1,21 @@
+{
+  "id": "HB-0535",
+  "summary": "Summons: +25% stats and their creature script (on hold)",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T13:50:18Z",
+  "updated": "2026-10-14T17:51:42Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0431",
+      "HB-0457"
+    ]
+  },
+  "body": "User request 2026-10-09 (split from HB-0431 on 2026-10-14; the user is not yet sure about this approach, so it is a proposal, not approved work):\n- \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n\n**2026-10-14:** the one ticket for the summon +25% stats and creature script; HB-0457 closed as its duplicate. Blocked until further notice (user).\n"
+}

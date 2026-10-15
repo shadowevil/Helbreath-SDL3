@@ -134,6 +134,9 @@ namespace hb::server
 		// HB-0516: shop.city_tax_percent, server-only - never in world_rules, a packet or a notice
 		static constexpr int default_city_tax_percent = 3;
 		int city_tax_percent = default_city_tax_percent;
+		// HB-0537: shop.buyback_pool_max, the sales a character can buy back; past it the oldest is dropped
+		static constexpr int default_buyback_pool_max = 12;
+		int buyback_pool_max = default_buyback_pool_max;
 		std::size_t max_players = 500;
 	};
 

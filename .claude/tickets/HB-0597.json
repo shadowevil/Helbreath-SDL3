@@ -1,0 +1,20 @@
+{
+  "id": "HB-0597",
+  "summary": "1999 dye items + dye effect + is_dyable",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T15:25:25Z",
+  "updated": "2026-10-15T17:19:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0569"
+    ]
+  },
+  "body": "User 2026-10-15: create every 1999 dye colour as an item from the Forge template #0115 ('Dye (<COLOR NAME>)', display 373, type 8 sub 3, draft) - new item ids (115 is the retiring Frostmourne id, do not reuse). New item effect: applies the dye's colour to an existing item; the effect value is the colour and also drives the recolour of the dye potion's mask. Apply flow: use the dye, cursor goes to target mode, click an item (bag or doll). Every item may be dyed, gated by a new items column is_dyable. Sold at the 1999 shop with 1999 prices. Related: HB-0569 (item tints, held for dyes).\n\n**User 2026-10-15:** The Item Forge must be updated too: offer every colour we have today (appearance_colors) and every new field (is_dyable, any dye effect kind).\n\n**User decisions 2026-10-15:** rename items.recolor to is_dyable (one flag). Default dyeable: all wearables EXCEPT hero armor/capes, Santa Costume, necklaces, rings. Create AND sell all 15 dyes (marta_shop, 100 each). Add a Clear dye that resets colour to the item's normal colour. PM defaults: names of colour ids 2-4 follow what the seeded colours look like (row 3 gold, row 4 crimson); dyes stack 1, single use; bag or doll target. Design notes: per-item colour column player_items.color_id is unused today (not loaded, not on wire, worn uses type colour) - must be wired; dye colours copied into usage 6 as ids 7-21; new effect kind 11 dye_item; new use_item_on_item_request packet; inventory_item gains u16 color_id (29 -> 31 bytes).\n\n**2026-10-15 (PM):** Cursor check (user asked): 1999 used cursor frame 10 (four-corner reticle, static, hotspot at its centre) for item-target mode (Game.cpp:2566-2567). Our dye mode used frame 5 (spell orb). Changed to cursor_frame_select_item = 10, centre-anchored. Picture: build/screenshots/cursor_select_item.png.\n\n**2026-10-15 (PM):** Built (exit 0), world self-tests PASS (incl. dyes). Opus review: 2 medium + 5 low client/server -> fixed; re-review PASS. Cursor -> frame 10 centred. DEV boot 11:57 applied 0092 (recolor -> is_dyable rename, rows kept) + 0093 (dyes). Deployed. Live bot test skipped: pool checkout kits rows while the world runs (HB-0600 hazard) - user hand-test requested. Follow-ups: HB-0603 done in this change, HB-0604 (ground colour). Item Forge update pending.\n\n**User 2026-10-15:** Armor/weapons/clothes use the Add/Subtract step (as built: dye effect values 7-21). The dye potions need a proper tint using the mask -> world 0094 gives each dye potion a luminance (replace) colour, ids 22-36.\n\n**User 2026-10-15:** 'It is working. Nice job.' - dyes confirmed in game.\n"
+}

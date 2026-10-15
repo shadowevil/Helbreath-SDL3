@@ -13,14 +13,14 @@ namespace hb::client::item_art
 	// encapsulation (as item_catalog's store).
 	namespace
 	{
-		std::unordered_map<int, color>& forced_tints()
+		std::unordered_map<int, appearance::palette_tint>& forced_tints()
 		{
-			static std::unordered_map<int, color> tints;
+			static std::unordered_map<int, appearance::palette_tint> tints;
 			return tints;
 		}
 	} // namespace
 
-	void force_tint(int display_id, std::optional<color> tint)
+	void force_tint(int display_id, std::optional<appearance::palette_tint> tint)
 	{
 		if (tint.has_value())
 		{
@@ -33,22 +33,27 @@ namespace hb::client::item_art
 	}
 #endif
 
-	std::uint16_t color_of_item(const content_cache& content, int item_id)
+	appearance::item_color color_of_item(const content_cache& content, int item_id)
 	{
 		const hb::shared::net::item_cache_row* def =
 			item_id > 0 ? content.item_of(static_cast<std::uint16_t>(item_id)) : nullptr;
-		return def != nullptr ? def->color_id : 0;
+		return appearance::item_color{def != nullptr ? def->color_id : std::uint16_t{0},
+		                              hb::shared::game::appearance_usage::item};
 	}
 
-	std::uint16_t color_of_piece(const content_cache& content, int item_id, std::uint16_t wire_color_id)
+	appearance::item_color color_of_piece(const content_cache& content, int item_id, std::uint16_t wire_color_id)
 	{
-		return wire_color_id != 0 ? wire_color_id : color_of_item(content, item_id);
+		if (wire_color_id != 0)
+		{
+			return appearance::item_color{wire_color_id, hb::shared::game::appearance_usage::item};
+		}
+		return color_of_item(content, item_id);
 	}
 
-	std::optional<color> tint_for(int display_id, std::uint16_t color_id)
+	std::optional<appearance::palette_tint> tint_for(int display_id, const appearance::item_color& piece_color)
 	{
 #ifdef DEF_CLAUDE_TESTING
-		const std::unordered_map<int, color>& tints = forced_tints();
+		const std::unordered_map<int, appearance::palette_tint>& tints = forced_tints();
 		if (const auto own = tints.find(display_id); own != tints.end())
 		{
 			return own->second;
@@ -60,19 +65,19 @@ namespace hb::client::item_art
 #else
 		static_cast<void>(display_id);
 #endif
-		if (color_id == 0)
+		if (piece_color.id == 0)
 		{
 			return std::nullopt;
 		}
-		return appearance::color_of(hb::shared::game::appearance_usage::item, color_id);
+		return appearance::color_of(piece_color.usage, piece_color.id);
 	}
 
 	frame_ref resolve(renderer& target, sprite_collection& atlases, std::size_t atlas_sprite, int display_id,
-	                  int frame, std::uint16_t color_id)
+	                  int frame, const appearance::item_color& piece_color)
 	{
 		sprite& atlas = atlases[atlas_sprite];
 		const frame_ref plain{&atlas, static_cast<std::size_t>(frame)};
-		const std::optional<color> tint = tint_for(display_id, color_id);
+		const std::optional<appearance::palette_tint> tint = tint_for(display_id, piece_color);
 		if (!tint.has_value() || frame < 0)
 		{
 			return plain;

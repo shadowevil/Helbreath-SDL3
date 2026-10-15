@@ -262,7 +262,7 @@ namespace hb::client
 			try
 			{
 				// THE independent read: a private, short-lived, directory-only mount, never the client's own
-				const hb::hba::archive fresh = hb::hba::archive::mount(file);
+				const hb::hba::archive fresh = hb::hba::archive::mount(file, asset_archives::mount_key());
 				report.archives.push_back(file.stem().string());
 				apply_archive(fresh, file.stem().string(), groups, entry, report);
 			}

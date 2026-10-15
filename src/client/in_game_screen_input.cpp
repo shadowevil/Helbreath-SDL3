@@ -35,6 +35,27 @@ namespace hb::client
 		m_dialogs.handle_event(incoming, m_context);
 	}
 
+	void in_game_screen::toggle_safe_attack()
+	{
+		m_context.game.safe_attack = !m_context.game.safe_attack;
+		// Persisted at the toggle, since client.json is only written when a setting is applied (user report,
+		// 2026-09-08).
+		if (m_context.persist_game_settings)
+		{
+			m_context.persist_game_settings();
+		}
+		// A client-local notice: the toggle is the client's own.
+		show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
+		                                             : "world.local_notice.safe_attack_off",
+		                  status_kind::info);
+		hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::state_player, "safe_attack_changed",
+		               [this](journal_fields& fields)
+		               { fields.add("safe_attack", m_context.game.safe_attack); });
+#endif
+	}
+
 	bool in_game_screen::handle_hud_press(const event& incoming)
 	{
 		// A press on the HUD bar is consumed; the stance button toggles, a grid cell opens its window.
@@ -61,7 +82,7 @@ namespace hb::client
 					// the click sound is BUTTON feedback (the press did happen); the pose itself
 					// waits on the server's entity_status_changed, as the Tab path does.
 					m_context.audio.play_ui_click();
-					request_stance_change(!m_player.is_combat_stance());
+					toggle_stance();
 				}
 			}
 			else
@@ -101,6 +122,12 @@ namespace hb::client
 					m_dialogs.toggle(dialog_id::skills);
 				}
 			}
+		}
+		else if (hud_stance_rect().contains(hud_px, hud_py))
+		{
+			// right-click on the combat button flips safe mode (HB-0426)
+			m_context.audio.play_ui_click();
+			toggle_safe_attack();
 		}
 		return true;
 	}
@@ -159,6 +186,13 @@ namespace hb::client
 		// Hit-test order follows draw order: the bar's press outranks normal windows, but not a modal,
 		// a capturing window or a live item drag (measured 2026-09-06: a window over the bar ate its clicks),
 		// nor a window drawn over the bar because it is too tall to fit above it (HB-0286).
+		// HB-0597: an armed dye owns Escape, right-click and a left-click on an item, ahead of every normal window;
+		// a modal, a capturing window and a live drag answer first (Escape closes the modal, not the pick)
+		if (m_dye_tool_guid != 0 && !m_dialogs.has_modal() && !m_dialogs.any_capturing() &&
+		    !m_dialogs.broker().active() && handle_dye_target_event(incoming))
+		{
+			return;
+		}
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
 		    && handle_hud_press(incoming))
@@ -168,6 +202,12 @@ namespace hb::client
 		// Every window is a dialog in the manager: a modal owns every event; Escape closes the top-most
 		// dismissable window first.
 		if (m_dialogs.handle_event(incoming, m_context))
+		{
+			return;
+		}
+		// an armed dye's left-click on no item neither walks nor attacks; the pick stays armed
+		if (m_dye_tool_guid != 0 && incoming.type == event_type::mouse_button_down &&
+		    incoming.button == mouse_button::left)
 		{
 			return;
 		}
@@ -192,27 +232,10 @@ namespace hb::client
 			hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
 			return;
 		}
-		// Ctrl+A latches safe attack mode (the original's chord, Game.cpp:25003-25011); it starts off (user,
-		// 2026-09-08).
-		if (incoming.type == event_type::key_down && incoming.key == key_code::a && incoming.ctrl)
+		// Home latches safe attack mode (HB-0426; it was Ctrl+A); it starts off (user, 2026-09-08).
+		if (incoming.type == event_type::key_down && incoming.key == key_code::home)
 		{
-			m_context.game.safe_attack = !m_context.game.safe_attack;
-			// Persisted at the toggle, since client.json is only written when a setting is applied (user report,
-			// 2026-09-08).
-			if (m_context.persist_game_settings)
-			{
-				m_context.persist_game_settings();
-			}
-			// A client-local notice: the toggle is the client's own.
-			show_local_notice(m_context.game.safe_attack ? "world.local_notice.safe_attack_on"
-			                                             : "world.local_notice.safe_attack_off",
-			                  status_kind::info);
-			hb::log::info("safe attack mode {}", m_context.game.safe_attack ? "on" : "off");
-#ifdef DEF_CLAUDE_TESTING
-			journal_record(journal_channel::state_player, "safe_attack_changed",
-			               [this](journal_fields& fields)
-			               { fields.add("safe_attack", m_context.game.safe_attack); });
-#endif
+			toggle_safe_attack();
 			return;
 		}
 		// M (no Ctrl) toggles the near-full-screen big map (Ctrl+M, below, is the corner-minimap show/hide).
@@ -232,10 +255,10 @@ namespace hb::client
 			hb::log::info("minimap {}", m_context.game.show_minimap ? "shown" : "hidden");
 			return;
 		}
-		// Tab asks the server for the other stance and renders its broadcast; nothing is latched locally.
-		if (incoming.type == event_type::key_down && incoming.key == key_code::tab && !m_player_dead)
+		// Tab asks the server for the other stance and renders its broadcast; an auto-repeat is not a new press.
+		if (incoming.type == event_type::key_down && incoming.key == key_code::tab && !incoming.repeat)
 		{
-			request_stance_change(!m_player.is_combat_stance());
+			toggle_stance();
 			return;
 		}
 #ifdef DEF_CLAUDE_TESTING

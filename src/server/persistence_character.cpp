@@ -65,6 +65,7 @@ namespace hb::server
 			parsed.current_durability = stored.nullable_integer("current_durability");
 			parsed.usage_count = stored.integer("usage_count");
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
+			parsed.color_id = stored.integer("color_id");
 			return parsed;
 		}
 
@@ -72,6 +73,7 @@ namespace hb::server
 		{
 			buyback_pool_row parsed;
 			parsed.id = stored.integer("id");
+			parsed.shop_id = static_cast<int>(stored.integer("shop_id")); // BIGINT in the model
 			parsed.item_id = static_cast<int>(stored.integer("item_id"));
 			parsed.quantity = static_cast<int>(stored.integer("quantity"));
 			parsed.sale_value = static_cast<int>(stored.integer("sale_value"));
@@ -81,6 +83,7 @@ namespace hb::server
 			}
 			parsed.sold_at = stored.integer("sold_at");
 			parsed.is_soulbound = stored.integer("is_soulbound") != 0;
+			parsed.color_id = static_cast<std::uint16_t>(stored.integer("color_id")); // HB-0603
 			return parsed;
 		}
 
@@ -129,7 +132,7 @@ namespace hb::server
 
 			const auto items = source.select(schema_kind::player, std::string(player_items_table),
 			                                 {"guid", "item_id", "quantity", "location", "worn_slot", "pos_x", "pos_y", "pos_z",
-			                                  "current_durability", "usage_count", "is_soulbound"},
+			                                  "current_durability", "usage_count", "is_soulbound", "color_id"},
 			                                 by_character);
 			if (!items.has_value())
 			{
@@ -168,7 +171,7 @@ namespace hb::server
 
 			const auto buyback = source.select(
 				schema_kind::gamedata, std::string(buyback_history_table),
-				{"id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound"},
+				{"id", "shop_id", "item_id", "quantity", "sale_value", "current_durability", "sold_at", "is_soulbound", "color_id"},
 				{{"account_id", account_id}, {"character_id", character_id}});
 			if (!buyback.has_value())
 			{
@@ -270,8 +273,7 @@ namespace hb::server
 		return loaded;
 	}
 
-#ifdef DEF_CLAUDE_TESTING
-	bool scripted_row_store::matches(const hb::shared::db::row& row, const hb::shared::db::where& condition)
+	bool memory_row_store::matches(const hb::shared::db::row& row, const hb::shared::db::where& condition)
 	{
 		return std::ranges::all_of(condition,
 		                           [&row](const auto& wanted)
@@ -281,7 +283,7 @@ namespace hb::server
 		                           });
 	}
 
-	void scripted_row_store::apply(const write_op& op)
+	void memory_row_store::apply(const write_op& op)
 	{
 		std::vector<hb::shared::db::row>& rows = m_tables[table_key{op.schema, op.table}];
 		if (op.kind == write_kind::insert)
@@ -318,7 +320,7 @@ namespace hb::server
 		std::erase_if(rows, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); });
 	}
 
-	std::optional<hb::shared::db::row_set> scripted_row_store::select(
+	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 		const hb::shared::db::where& condition)
 	{
@@ -345,6 +347,5 @@ namespace hb::server
 		}
 		return found;
 	}
-#endif
 
 } // namespace hb::server

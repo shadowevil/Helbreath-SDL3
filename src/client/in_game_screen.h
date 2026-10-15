@@ -28,6 +28,7 @@
 #include "puff_trail.h" // the staggered fading puffs a status display leaves behind (HB-0409)
 #include "say_bubbles.h" // the overhead say lines (chat phase 5) - fed off chat_overlay::m_on_say
 #include "screen.h"
+#include "settings_controls.h" // hover_dwell - the shared hint dwell the action-bar tooltips rest on
 #include "shadow.h"
 #include "sound_bindings.h" // what plays each sound (creature/action, weapon class, named events)
 #include "sound_manager.h" // voice_handle (the wind-up voice, stopped with the wind-up)
@@ -52,7 +53,7 @@
 #include "shared/game/path_planner.h"
 #include "shared/game/pathfinding.h"
 #include "shared/game/player.h"
-#include "shared/game/ranged_attack.h" // ranged_view_corner_tiles - the shot reach before world_rules arrives
+#include "shared/game/ranged_attack.h" // attack_reach_tiles - the shot reach before world_rules arrives
 #include "shared/game/relationship.h" // combatant_identity - what the nameplate/cursor resolve against
 #include "shared/game/shop.h"         // shop_rates - the pushed prices the shop window and buy clamp use
 #include "shared/util/claude_testing.h"
@@ -292,6 +293,9 @@ namespace hb::client
 		// 640x480 view. The world is black where no ground is drawn (map edge); the connecting/failed
 		// status screens use a plain dusk fill instead.
 		static constexpr color world_void_color{0, 0, 0, 255};
+		// HB-0591: an unanswered stance ask counts as in flight this long - past any sane round trip, then the
+		// server's (silent) refusal is assumed and Tab toggles from the shown pose again.
+		static constexpr std::chrono::milliseconds stance_request_window{1000};
 		static constexpr color background_color{40, 44, 54, 255};
 		static constexpr color title_color{236, 232, 220, 255};
 		static constexpr color label_color{214, 214, 222, 255};
@@ -334,6 +338,7 @@ namespace hb::client
 		static constexpr int cursor_frame_sword = 3;       // attack an attackable target
 		static constexpr int cursor_frame_friendly = 4;    // a friendly ally (no attack)
 		static constexpr int cursor_frame_cast = 5;        // an armed spell-book effect (a click casts, not moves)
+		static constexpr int cursor_frame_select_item = 10; // an item waits for a target item (a dye); centre-anchored
 
 		// --- the world clock, run locally and corrected by the server ---
 		// World time t is a point on a circle that wraps at midnight: half a cycle is the farthest two times can be.
@@ -409,6 +414,8 @@ namespace hb::client
 		static constexpr int health_danger_percent = 20;
 		// a pickup's feed line waits this long for the snapshot that proves it; a refusal never sends one
 		static constexpr double pickup_report_window_seconds = 3.0;
+		// HB-0558: buys awaiting proof; past this the oldest is dropped (more than a burst of clicks can queue)
+		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
 		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
@@ -687,6 +694,9 @@ namespace hb::client
 		// hb_world status_effects.internal_name of the two statuses that recolour the HP bar
 		static constexpr std::string_view poison_status_name = "poison";
 		static constexpr std::string_view burn_status_name = "burn";
+		// hb_world status_effects.internal_name whose carrier gets the 'Berserked' plate line (HB-0433)
+		static constexpr std::string_view berserk_status_name = "berserk";
+		static constexpr std::string_view berserk_aura_status_name = "berserk_aura"; // the Berserk modifier's visual-only status
 		// what the HP bar shows; a burn outranks poison (it can kill, poison stops at 1 HP)
 		enum class hp_bar_status
 		{
@@ -780,19 +790,7 @@ namespace hb::client
 		// The glow's breathing on top of its tier strength.
 		static constexpr double pet_glow_pulse = 0.08;
 		static constexpr double pet_glow_pulse_speed = 3.0; // radians per second
-		// Sparks: body sparks rise in the pet's colour, orb sparks fall gold. Speeds in world px per second.
-		static constexpr double pet_body_spark_spread = 15.0;
-		static constexpr double pet_body_spark_drift = 4.0;
-		static constexpr double pet_body_spark_rise_min = 12.0;
-		static constexpr double pet_body_spark_rise_max = 22.0;
-		static constexpr double pet_body_spark_life = 1.2;
-		static constexpr double pet_body_spark_brightness = 1.0;
-		static constexpr double pet_orb_spark_drift = 5.0;
-		static constexpr double pet_orb_spark_fall_min = 6.0;
-		static constexpr double pet_orb_spark_fall_max = 14.0;
-		static constexpr double pet_orb_spark_life = 0.7;
-		static constexpr double pet_orb_spark_brightness = 0.75; // the orbs' glints sit under the body's
-		static constexpr double pet_spark_whiten = 0.6; // share of the way from the pet's colour to white: a warm glint
+		// Sparks: the look is data (effects.hba data/particle_emitters.json, HB-0449); see particle_emitter_id.
 		static constexpr std::uint64_t pet_spark_seed = 0x706574ull; // "pet": sparks need no fresh seed per run
 		// The ground light under a lit tier, before the lifted-pool share and reach.
 		static constexpr double pet_pool_radius = 11.0; // subtle: a faint tint under the angel (user, 2026-10-10)
@@ -1018,7 +1016,7 @@ namespace hb::client
 
 		// click-to-move pacing
 		// while the mouse is held, re-path toward the cursor this often
-		static constexpr double repath_interval_seconds = 0.5;
+		static constexpr double repath_interval_seconds = 0.25;
 		// right-click facing turns at most ~10/s (the original cadence)
 		static constexpr double facing_throttle_seconds = 0.1;
 		// re-probe the server clock + round-trip this often
@@ -1672,10 +1670,12 @@ namespace hb::client
 		// TARGET: may the player attack this entity now - a no-damage zone, then the shared may_strike table on its
 		// permission, safe mode and a held Ctrl (HB-0378). Swings and bow shots; never read while a spell is armed.
 		[[nodiscard]] bool attackable_target(const remote_entity& remote) const;
-		// The attack_modes bits a request carries now (HB-0378): the Ctrl+A latch (persisted, starts off) and a
+		// The attack_modes bits a request carries now (HB-0378): the Home-key latch (persisted, starts off) and a
 		// held Ctrl. Cast TARGETING still reads the latch alone (user rule, 2026-09-07).
 		[[nodiscard]] std::uint8_t attack_modes_now() const;
 		[[nodiscard]] bool spell_safe_attack_armed() const;
+		// Flips the persisted safe-attack latch with its notice (Home key, right-click on the combat button; HB-0426).
+		void toggle_safe_attack();
 		// Whether a swing would be no-op'd by the zone: the whole map's damage flag, or a no-damage pad under
 		// either party. The server is the real authority; this keeps the cursor and the click honest.
 		[[nodiscard]] bool zone_blocks_damage(const hb::shared::game::entity& target) const;
@@ -1802,6 +1802,8 @@ namespace hb::client
 		[[nodiscard]] std::string plate_name_of(const remote_entity& remote) const;
 		// HB-0430: a summon's remaining lifetime as m:ss - only on the summoner's own copy, empty otherwise.
 		[[nodiscard]] static std::string plate_summon_countdown_of(const remote_entity& remote);
+		// Whether the entity carries the Berserk status (HB-0433): the plate's 'Berserked' subtitle.
+		[[nodiscard]] bool is_berserked(const remote_entity& remote) const;
 		// Line 2: the allegiance, or 1999's "(Unknown)" under `disguises_factions`; the caller picks the colour.
 		[[nodiscard]] std::string plate_allegiance_of(const hb::shared::game::entity& subject,
 		                                              bool is_player) const;
@@ -2153,8 +2155,8 @@ namespace hb::client
 		void show_notice_text(std::string text, status_kind kind);
 		// HB-0480: the status feed, top-centre; every general status line goes here
 		status_feed m_status_feed{m_context};
-		// the feed's own derived lines: a pickup proven by the next snapshot, a level gained, hunger crossing down
-		void report_pickup(const std::vector<panel_item>& bag_before);
+		// the feed's own derived lines: a pickup or buy proven by the next snapshot, a level gained, hunger crossing down
+		void report_bag_gains(const std::vector<panel_item>& bag_before);
 		void report_hunger();
 		void report_health();
 		bool m_health_danger_armed = true;
@@ -2162,6 +2164,17 @@ namespace hb::client
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
 		double m_pending_pickup_seconds = 0.0;        // left in its report window
+		// HB-0558: sent buys and buy-backs awaiting the snapshot that proves them, oldest first
+		struct pending_purchase
+		{
+			std::uint32_t item_id = 0;
+			std::int64_t quantity = 0; // how many the request should add
+			double seconds = 0.0;      // left in its report window
+		};
+		std::vector<pending_purchase> m_pending_purchases;
+		void queue_pending_purchase(std::uint32_t item_id, std::int64_t quantity);
+		void drop_refused_purchase(hb::shared::net::notice_code code);
+		[[nodiscard]] static std::int64_t bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id);
 		// HB-0511: a sent drop, proven by the next snapshot holding less of it (the drop sound waits for that)
 		void report_drop();
 		std::uint64_t m_pending_drop_sound_guid = 0;  // the item a sent drop should remove (0 = none pending)
@@ -2179,7 +2192,7 @@ namespace hb::client
 		std::vector<placed_label> m_ground_label_plates; // the last frame's plates, for the click and hover hit-test
 		bool m_prev_alt_down = false;         // previous-frame Alt state, for toggle-mode edge detection
 		bool m_alt_click_since_press = false; // a click during this Alt hold: an Alt+click, not a label toggle
-		// Safe attack mode is the Ctrl+A latch in game_settings::safe_attack, persisted (2026-09-08).
+		// Safe attack mode is the Home-key / combat-button latch in game_settings::safe_attack, persisted (2026-09-08).
 
 		// Click-to-move: the planned steps, the next index and the standing destination for held re-pathing.
 		std::vector<hb::shared::game::tile_coord> m_path;
@@ -2207,6 +2220,7 @@ namespace hb::client
 		std::deque<path_request_record> m_path_history;
 #endif
 		bool m_mouse_held = false;
+		bool m_modal_was_up = false; // HB-0576: the last frame's modal state, to catch the frame one opens
 		// HB-0400: a ground press the move gate held back still owes its tap ring, shown when the held follow's
 		// first walk is ordered; cleared by that walk or by the release.
 		bool m_tap_ring_owed = false;
@@ -2258,8 +2272,20 @@ namespace hb::client
 		// Use an owned consumable (double-clicked): the server runs its effect, consumes a unit, and re-sends the
 		// inventory (and streams any HP change). No-op when not networked.
 		void send_use_item(std::uint64_t guid);
+		// HB-0597 dyes: using a dye arms a pick; a left-click on a bag or paper-doll item sends
+		// use_item_on_item_request, Escape or right-click cancels. The server re-checks everything.
+		[[nodiscard]] const hb::shared::net::item_effect_cache_row* dye_effect_of(const panel_item& item) const;
+		[[nodiscard]] bool is_dye(const panel_item& item) const { return dye_effect_of(item) != nullptr; }
+		void begin_dye_target(const panel_item& dye);
+		void cancel_dye_target(); // drops an armed pick with a "cancelled" line (death, warp, leaving the world)
+		bool handle_dye_target_event(const event& incoming);
+		[[nodiscard]] std::uint64_t item_under_cursor(int screen_x, int screen_y);
+		void pick_dye_target(std::uint64_t target_guid);
+		std::uint64_t m_dye_tool_guid = 0; // the armed dye (0 = no pick armed)
 		// Ask the server for a stance; the pose moves only on its entity_status_changed; refusals are silent.
 		void request_stance_change(bool combat);
+		// Tab / the HUD button: ask for the opposite of the stance last asked for (or shown, once that ask lapsed).
+		void toggle_stance();
 		// Tell the server we turned in place; adopted locally, and the server echoes it to observers only.
 		void send_facing_change(std::uint8_t direction);
 		// Ask the server to revive the dead player at their home-town spawn (no-op when not networked).
@@ -2386,6 +2412,25 @@ namespace hb::client
 		// HB-0478: a resolved command (id + raw argument words) to the world server
 		bool send_chat_command_request(std::uint16_t command_id, std::uint16_t request_id,
 		                               const std::vector<std::string>& args);
+		// HB-0593: the items a named player holds, for a held_item_ref parameter's palette list. One query in flight
+		// per name; an answer older than held_items_max_age_seconds is asked again.
+		struct held_items_entry
+		{
+			std::optional<hb::shared::net::chat_value_status> status; // nullopt = asked, no answer yet
+			std::vector<hb::shared::net::chat_value_entry> entries;
+			std::chrono::steady_clock::time_point received_at{};
+			std::uint16_t query_id = 0; // the query in flight (0 = none)
+			std::chrono::steady_clock::time_point sent_at{};
+		};
+		static constexpr double held_items_max_age_seconds = 5.0; // a GM's list stays near-live while typing
+		static constexpr double held_items_reply_timeout_seconds = 3.0; // a reply this late is lost: ask again
+		std::unordered_map<std::string, held_items_entry> m_held_items_cache; // key: lowered player name
+		std::uint16_t m_next_value_query_id = 1;
+		[[nodiscard]] std::vector<chat_value_candidate> held_item_candidates(std::uint16_t command_id,
+		                                                                     std::span<const std::string> earlier_args);
+		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
+		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
+		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};
@@ -2503,6 +2548,12 @@ namespace hb::client
 		void refresh_shop_wallet();
 		// The owned bag/equipped item with this guid, or nullptr - the sell/repair resolvers + the broken gate.
 		[[nodiscard]] const panel_item* find_owned_item_by_guid(std::uint64_t guid) const;
+		// HB-0588: stores the open shop's exact sell offers (ignored when the npc is not the open shop)
+		void handle_shop_sell_offers(const hb::shared::net::message& incoming);
+		// HB-0588: stamps the open shop's offers onto the bag view (no shop = no offer on any item)
+		void apply_shop_sell_offers();
+		// HB-0588: forgets the open shop and its offers (npc_interact_end, or the player closing the window)
+		void clear_shop_state();
 		// wire senders (no-ops when not networked / no shop open, like every other send_*)
 		void send_shop_open_request(std::uint32_t npc_guid, std::uint32_t offering_id);
 		void send_shop_buy_request(std::uint32_t item_id, int quantity);
@@ -2513,6 +2564,8 @@ namespace hb::client
 		std::uint32_t m_shop_npc_guid = 0; // the NPC whose shop is open (0 = none); every request carries it
 		std::vector<hb::shared::net::shop_stock_row> m_shop_stock; // the open shop's wares (card index -> item_id)
 		std::vector<hb::shared::net::shop_sold_row> m_shop_sold;   // the buy-back pool (card index -> buyback_id)
+		// HB-0588: the open shop's exact unit offer per bag guid (0 = refused); a missing guid has no offer
+		std::unordered_map<std::uint64_t, int> m_shop_sell_offers;
 		int m_player_gold = 0;     // summed bag gold stacks (the shop wallet read-out + affordability tints)
 		int m_repair_all_cost = 0; // summed shared repair cost over every damaged owned + equipped item
 		hb::shared::game::shop_rates m_shop_rates; // the world_rules shop rates; shared defaults until they arrive
@@ -2536,6 +2589,8 @@ namespace hb::client
 		// ONE BOOK ROW FROM ITS CACHE ROW - the single place a row is built, known or not, so an unknown row's
 		// tooltip quotes this character's scaled figures exactly as a known row's does.
 		[[nodiscard]] spell_book_entry make_spell_book_entry(const hb::shared::net::spell_cache_row& row) const;
+		// True when the player's INT is short of a spell's requirement, unless the world rule ignores INT (HB-0568).
+		[[nodiscard]] bool int_requirement_unmet(int player_int, int required_int) const;
 		// Whether an item of this definition is worn now: a spell's required item gates its book row (HB-0388).
 		[[nodiscard]] bool wears_item(std::uint16_t item_id) const;
 		// The worn definitions and whether each is broken, sorted: an inventory snapshot compares them to re-judge the
@@ -2649,6 +2704,7 @@ namespace hb::client
 		// The pets (HB-0437), keyed by their object id; kept apart from m_remote_entities so nothing picks one.
 		std::unordered_map<std::uint32_t, pet> m_pets;
 		pet_art m_pet_art;
+		particle_emitter_library m_particle_emitters; // every data-driven particle emitter (HB-0449)
 		// by pet id, resolved on that pet's first sight, since the lookup allocates
 		std::unordered_map<std::uint8_t, const flash_spec*> m_pet_flashes;
 		std::vector<pet_draw> m_pet_draws; // this frame's, rebuilt with m_draw_items
@@ -2730,6 +2786,8 @@ namespace hb::client
 		bool handle_hud_press(const event& incoming);
 		// A button release ends that button's held state before any window can consume it (HB-0362).
 		void release_held_button(const event& incoming);
+		// HB-0576: a popup opening ends every held move (the window may eat the mouse-up): flags and queued path.
+		void end_held_move();
 
 		// How a HUD number sits in its anchor: right, centred, or badge-centred (differs by up to 1px).
 		enum class hud_number_align
@@ -2872,6 +2930,15 @@ namespace hb::client
 		double m_server_cast_seconds = 0.0;
 		// Dead: awaiting a revive; immovable until revived or warped home.
 		bool m_player_dead = false;
+		// HB-0591: the stance asked for and not yet answered. Tab flips from it while pending; the server's
+		// matching status clears it, and a refusal (silent) lets it lapse back to the server's truth.
+		struct stance_request_state
+		{
+			bool pending = false;
+			bool combat = false;
+			std::chrono::steady_clock::time_point lapses{};
+		};
+		stance_request_state m_stance_request{};
 
 		// Dash afterimage trail: captured poses drawn additively; collapses once the lunge ends.
 		struct ghost_sample
@@ -2891,7 +2958,9 @@ namespace hb::client
 		// first push, which leaves the default animation timing in place.
 		double m_attack_swing_seconds = 0.0;
 		// A bow shot's farthest straight-line reach in tiles, from world_rules; the 12x9 view box bounds it anyway.
-		int m_ranged_max_range_tiles = hb::shared::game::ranged_view_corner_tiles;
+		int m_ranged_max_range_tiles = hb::shared::game::attack_reach_tiles;
+		// World rule (HB-0568): when set, no spell's INT requirement gates learning or casting.
+		bool m_spell_int_requirement_ignored = false;
 
 		// One bow shot (HB-0375): the draw plays, the arrow leaves at the shot's release point and flies straight to its
 		// target, and the server's ranged_impact (applied at its estimated landing) shows no earlier than the arrow lands.
@@ -3208,6 +3277,15 @@ namespace hb::client
 		std::uint32_t m_status_icons_revision = 0;
 		// The hovered status slot this frame, shared by the hit test and the later tooltip draw.
 		int m_status_icon_hover = -1;
+		// HB-0423: the action-bar cell under the cursor this frame (-1 none), and the dwell its hint waits on
+		int m_hud_action_hover = -1;
+		hover_dwell m_hud_action_hint;
+		// the lang.json hint naming what each action-bar cell opens, indexed like the cells
+		static constexpr std::array<std::string_view, hud_grid_cols * hud_grid_rows> hud_action_hint_ids{
+			"world.tooltip.character_sheet", "world.tooltip.inventory", "world.tooltip.spell_book",
+			"world.tooltip.skills",          "world.tooltip.chat_history", "world.tooltip.settings"};
+		static_assert(hud_action_hint_ids.size() == static_cast<std::size_t>(hud_grid_cols * hud_grid_rows),
+		              "one action-bar hint per grid cell");
 	};
 
 	// Templated, so it lives where every caller can instantiate it: the bodies (world draw) and the pets.

@@ -294,6 +294,15 @@ entry itself. Format and rules: `.claude/docs/changelog_format.md`.
 2. PM takes a `backup.ps1` change set covering every file to be touched.
 3. PM agrees the cross-boundary contracts and dispatches the agents.
 4. Agents implement inside their own areas, delete their scratch, and report back.
+4a. **Review gate** (user rule, 2026-10-14: "a required review after any change to any code or SQL. Even if
+   it's a simple sonnet review check"). Every change to code (`src/**`, `external/**` source, tool scripts) or SQL
+   (`stage/server/db/**`, `src/schema/**`) is read by a separate `review` agent BEFORE it is built for the live
+   pair, booted, or committed. The reviewer is read-only and is never the author. It gets the diff (or file list)
+   and the ticket, and returns `pass` or `changes requested` with file:line findings. A `changes requested` goes
+   back to the authoring agent, and the fix is reviewed again. The PM records the verdict on the ticket. Default
+   model Sonnet; use Opus for wire protocol, economy, permissions, concurrency and destructive migrations.
+   Migrations are reviewed before any dev boot applies them, since an applied migration can never be edited.
+   An agent's own verify build or self-test may run before review; deploying, booting live, and committing wait for it.
 5. PM checks `git status --short` for strays, builds, and verifies in the running game where the change is visible.
 6. PM writes `user-changelog.md` and `dev-changelog.md` - MERGING into the branch's living entry
    when one is already there, which after the first change on a branch it always is.

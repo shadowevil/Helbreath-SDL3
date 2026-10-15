@@ -76,6 +76,8 @@ namespace hb::server::scripts
 		[[nodiscard]] const std::string& fault() const { return m_fault; }
 		// Disables the script, with one error line naming it and `what` - the first time only.
 		void record_fault(std::string_view what);
+		// Disables it as record_fault does, with a debug line only: its target is absent from a trimmed catalog.
+		void record_absent(std::string_view what);
 		// Whether its subscribers run: enabled and not faulted.
 		[[nodiscard]] bool active() const { return m_enabled && !m_faulted; }
 		// A subscriber ran past the time budget: true the first time only, so the warning is logged once per script.
@@ -91,6 +93,8 @@ namespace hb::server::scripts
 		script_entry(script_type type, std::uint16_t id, std::string_view name, script_flags flags);
 
 	private:
+		// The shared half of record_fault and record_absent: false when it was already disabled.
+		bool mark_faulted(std::string_view what);
 		script_type m_type = script_type::entity;
 		std::uint16_t m_id = 0;
 		std::string m_name;

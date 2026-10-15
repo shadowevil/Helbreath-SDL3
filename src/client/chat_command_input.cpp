@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <utility>
 
 namespace hb::client
 {
@@ -27,6 +28,8 @@ namespace hb::client
 		constexpr int score_description_contains = 500;
 		constexpr int score_invoker_letters = 300;
 		constexpr int score_description_letters = 100;
+		// most value candidates one list carries
+		constexpr std::size_t max_value_candidates = 200;
 
 		std::string lowered(std::string_view text)
 		{
@@ -50,6 +53,25 @@ namespace hb::client
 				++at;
 			}
 			return true;
+		}
+
+		// the space-separated words of `typed` from `first_space` on (the argument words after the invoker)
+		std::vector<std::string_view> argument_words(std::string_view typed, std::size_t first_space)
+		{
+			std::vector<std::string_view> words;
+			std::size_t at = first_space;
+			while (at < typed.size())
+			{
+				const std::size_t start = typed.find_first_not_of(' ', at);
+				if (start == std::string_view::npos)
+				{
+					break;
+				}
+				const std::size_t end = std::min(typed.find(' ', start), typed.size());
+				words.push_back(typed.substr(start, end - start));
+				at = end;
+			}
+			return words;
 		}
 	} // namespace
 
@@ -111,7 +133,91 @@ namespace hb::client
 		return std::min(finished, entry.parameters.size() - 1);
 	}
 
-	std::string chat_command_input::ghost_suffix(const chat_command_defs& commands, std::string_view typed)
+	std::optional<std::string> chat_command_input::value_query(std::string_view typed,
+	                                                           const hb::shared::game::chat_command_def& entry)
+	{
+		const std::size_t first_space = typed.find(' ');
+		if (first_space == std::string_view::npos || entry.parameters.empty())
+		{
+			return std::nullopt;
+		}
+		const std::vector<std::string_view> words = argument_words(typed, first_space);
+		const bool word_open = typed.back() != ' ' && !words.empty();
+		const std::size_t finished = word_open ? words.size() - 1 : words.size();
+		if (finished >= entry.parameters.size())
+		{
+			return std::nullopt;
+		}
+		return word_open ? std::string(words.back()) : std::string{};
+	}
+
+	std::vector<std::string> chat_command_input::finished_arguments(std::string_view typed)
+	{
+		std::vector<std::string> words;
+		const std::size_t first_space = typed.find(' ');
+		if (first_space == std::string_view::npos)
+		{
+			return words;
+		}
+		for (const std::string_view word : argument_words(typed, first_space))
+		{
+			words.emplace_back(word);
+		}
+		if (!words.empty() && typed.back() != ' ')
+		{
+			words.pop_back(); // the word under the caret is not finished
+		}
+		return words;
+	}
+
+	std::vector<chat_value_candidate> chat_command_input::value_candidates(
+		const hb::shared::game::chat_command_parameter_def& param, const chat_value_provider* provider,
+		std::string_view query, std::uint16_t command_id, std::span<const std::string> earlier_args)
+	{
+		std::vector<chat_value_candidate> source;
+		if (!param.choices.empty())
+		{
+			for (const std::string& choice : param.choices)
+			{
+				source.push_back(chat_value_candidate{choice, choice});
+			}
+		}
+		else if (provider != nullptr && *provider &&
+		         (param.value_kind == hb::shared::game::chat_value_kind::item_ref ||
+		          param.value_kind == hb::shared::game::chat_value_kind::creature_ref ||
+		          param.value_kind == hb::shared::game::chat_value_kind::held_item_ref))
+		{
+			source = (*provider)(param.value_kind, command_id, earlier_args);
+		}
+		std::vector<chat_value_candidate> out;
+		std::vector<std::pair<int, std::size_t>> ranked; // score, index into source
+		for (std::size_t i = 0; i < source.size(); ++i)
+		{
+			if (source[i].placeholder)
+			{
+				out.push_back(std::move(source[i]));
+				continue;
+			}
+			const int score = match_score(query, source[i].value, source[i].label);
+			if (score >= 0)
+			{
+				ranked.emplace_back(score, i);
+			}
+		}
+		std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+		for (const auto& [score, index] : ranked)
+		{
+			if (out.size() >= max_value_candidates)
+			{
+				break;
+			}
+			out.push_back(std::move(source[index]));
+		}
+		return out;
+	}
+
+	std::string chat_command_input::ghost_suffix(const chat_command_defs& commands, std::string_view typed,
+	                                             const chat_value_provider* provider)
 	{
 		const std::size_t first_space = typed.find(' ');
 		if (first_space == std::string_view::npos)
@@ -136,17 +242,31 @@ namespace hb::client
 			return {};
 		}
 		const auto& param = entry->parameters[argument_index(typed, *entry)];
-		if (param.value_kind != hb::shared::game::chat_value_kind::boolean)
+		const std::size_t word_start = typed.rfind(' ') + 1;
+		const std::string_view word = typed.substr(word_start);
+		if (param.value_kind == hb::shared::game::chat_value_kind::boolean && param.choices.empty())
+		{
+			for (const std::string_view candidate : boolean_words)
+			{
+				if (candidate.size() > word.size() && same_letters(candidate.substr(0, word.size()), word))
+				{
+					return std::string(candidate.substr(word.size()));
+				}
+			}
+			return {};
+		}
+		if (!value_query(typed, *entry).has_value())
 		{
 			return {};
 		}
-		const std::size_t word_start = typed.rfind(' ') + 1;
-		const std::string_view word = typed.substr(word_start);
-		for (const std::string_view candidate : boolean_words)
+		// the top-ranked candidate the typed word is a prefix of
+		const std::vector<std::string> earlier = finished_arguments(typed);
+		for (const chat_value_candidate& candidate : value_candidates(param, provider, word, entry->id, earlier))
 		{
-			if (candidate.size() > word.size() && same_letters(candidate.substr(0, word.size()), word))
+			if (candidate.value.size() > word.size()
+			    && same_letters(std::string_view(candidate.value).substr(0, word.size()), word))
 			{
-				return std::string(candidate.substr(word.size()));
+				return candidate.value.substr(word.size());
 			}
 		}
 		return {};
@@ -221,6 +341,16 @@ namespace hb::client
 		      "chatcmd argument index follows the caret word");
 		check(ghost_suffix(list, "te") == "ll" && ghost_suffix(list, "x").empty() && ghost_suffix(list, "tell ").empty(),
 		      "chatcmd ghost completes an invoker");
+		chat_command_def weather;
+		weather.invoker = "weather";
+		weather.parameters.resize(1);
+		weather.parameters[0].value_kind = chat_value_kind::text_word;
+		weather.parameters[0].choices = {"clear", "rain", "snow"};
+		const chat_command_defs weather_list{weather};
+		check(ghost_suffix(weather_list, "weather r") == "ain" && value_candidates(weather.parameters[0], nullptr, "s").size() == 1,
+		      "chatcmd choices complete and filter");
+		check(value_query("weather ", weather).has_value() && !value_query("weather rain ", weather).has_value(),
+		      "chatcmd value query ends after the last parameter");
 		std::vector<parsed_argument> out;
 		const auto ok = parse_chat_command("/tell Bob hello  there", list[0], player_role_level, out);
 		check(ok.code == chat_command_notice::ok && out.size() == 2 && out[1].text.find("hello") == 0, "chatcmd shared parse ok");

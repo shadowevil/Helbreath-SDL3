@@ -70,6 +70,23 @@ namespace hb::client
 			log::warning("entity_hitmask: sprite group {} is empty or absent", prefix);
 			return kind;
 		}
+		fill_masks(kind, prefix, sprites);
+		return kind;
+	}
+
+	void entity_hitmask::build_from_decoded(std::uint32_t key, std::string_view prefix,
+	                                        const std::vector<loaded_sprite>& sprites)
+	{
+		if (m_masks.contains(key) || sprites.empty())
+		{
+			return; // already built (the lazy path got there first), or nothing to build from
+		}
+		fill_masks(m_masks[key], prefix, sprites);
+	}
+
+	void entity_hitmask::fill_masks(kind_masks& kind, std::string_view prefix,
+	                                const std::vector<loaded_sprite>& sprites)
+	{
 		kind.sheets.reserve(sprites.size());
 		for (const loaded_sprite& sheet : sprites)
 		{
@@ -146,10 +163,9 @@ namespace hb::client
 		}
 		kind.usable = true;
 #ifdef DEF_CLAUDE_TESTING
-		log::debug("entity_hitmask: {} body box l{} t{} r{} b{} (foot-anchor relative)", prefix, kind.body_box.left,
+		log::debug("entity_hitmask: {} body box l{} t{} r{} b{} (foot-anchor relative)", std::string(prefix), kind.body_box.left,
 		           kind.body_box.top, kind.body_box.right, kind.body_box.bottom);
 #endif
-		return kind;
 	}
 
 	entity_hitmask::silhouette_box entity_hitmask::body_bounds(const hb::shared::game::entity& subject,

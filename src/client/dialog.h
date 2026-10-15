@@ -126,10 +126,11 @@ namespace hb::client
 		// Agent-bridge widget discovery in LOGICAL screen space: the base chrome plus agent_page_widgets, mapped
 		// through the window's UI scale here. NOT virtual, so no window can skip the mapping.
 		[[nodiscard]] std::vector<agent_widget> agent_widgets(screen_context& ctx);
-		// the owner name its widgets carry ("dialog:<id>"), and whether a LOGICAL screen point lands on the window
+		// the owner name its widgets carry ("dialog:<id>")
 		[[nodiscard]] std::string agent_owner() const;
-		[[nodiscard]] bool agent_hits_screen_point(const screen_context& ctx, int x, int y) const;
 #endif
+		// whether a LOGICAL screen point lands on the window (its UI scale applied)
+		[[nodiscard]] bool hits_screen_point(const screen_context& ctx, int x, int y) const;
 
 	protected:
 		// The two content-box header kinds header_kind() picks between.
@@ -447,6 +448,9 @@ namespace hb::client
 			return static_cast<T*>(find(id));
 		}
 		[[nodiscard]] bool has_modal() const;
+		// The window a click at a LOGICAL screen point reaches first: the front-most window under it, any modal when
+		// one is open (a modal swallows every click), or nullptr when no window takes it.
+		[[nodiscard]] const dialog* front_dialog_at(const screen_context& ctx, int x, int y) const;
 		// True when some window owns the mouse wherever the cursor is (mid-drag or popup open); the HUD bar asks
 		// before pre-empting a press, so dragging a window across it is never interrupted.
 		[[nodiscard]] bool any_capturing() const;
@@ -497,8 +501,6 @@ namespace hb::client
 		// The owner of the window a click at a LOGICAL screen point reaches first: the front-most window under it,
 		// any modal when one is open (a modal swallows every click), or empty when no window takes it.
 		[[nodiscard]] std::string agent_front_owner_at(const screen_context& ctx, int x, int y) const;
-		// The window behind that answer (agent_front_owner_at's own rule), or nullptr when none takes the point.
-		[[nodiscard]] const dialog* agent_front_dialog_at(const screen_context& ctx, int x, int y) const;
 		// The open window whose cover swallows world clicks (the big map), or nullptr.
 		[[nodiscard]] const dialog* agent_world_blocker() const;
 

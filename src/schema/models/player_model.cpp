@@ -79,6 +79,8 @@ namespace hb::shared::schema::models
 				// The created instance (player_items.guid), with no key: the entry outlives the item.
 				t.integer("player_item_id").null();
 				// What. item_id is the world items.id definition, with no key: the entry outlives a retired item.
+				// direction: 0 created, 1 removed (HB-0593).
+				t.integer("direction").defaults("0").flag();
 				t.integer("item_id");
 				t.integer("quantity").check("quantity > 0");
 				t.integer("color_id").defaults("0").check("color_id >= 0");

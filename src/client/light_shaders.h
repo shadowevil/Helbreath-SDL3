@@ -32,6 +32,7 @@ namespace hb::client
 		std::size_t size = 0;
 	};
 
+	// <generated:begin light_probe_hlsl>
 	inline constexpr std::string_view light_probe_hlsl = R"hlsl(
 // SDL_GPU fragment bindings: textures t[n] and samplers s[n] in space2, uniforms b[n] in space3; SDL's
 // renderer holds t0 (the sprite), SDL_GPURenderStateCreateInfo::sampler_bindings follow from t1.
@@ -52,9 +53,11 @@ float4 main(pixel_input input) : SV_Target0
 	return float4(texel.r * 0.2, saturate(texel.g * 2.5), texel.b * 0.2, texel.a);
 }
 )hlsl";
+	// <generated:end light_probe_hlsl>
 
 	// A pipeline PROBE (hard green, alpha kept): proves HLSL -> bytecode -> SDL_CreateGPUShader ->
 	// SDL_CreateGPURenderState end to end by looking. Not shipped behaviour.
+	// <generated:begin light_probe_dxil>
 	inline constexpr std::uint8_t light_probe_dxil[] = {
 		0x44, 0x58, 0x42, 0x43, 0x7d, 0x30, 0xff, 0x68, 0xf6, 0x07, 0xf4, 0x18,
 		0xd4, 0x2e, 0x26, 0xc6, 0x1c, 0x4d, 0xcd, 0x58, 0x01, 0x00, 0x00, 0x00,
@@ -402,11 +405,13 @@ float4 main(pixel_input input) : SV_Target0
 		0x01, 0x40, 0x10, 0x0c, 0x90, 0x3a, 0xd8, 0xe0, 0x00, 0x0e, 0xd0, 0x00,
 		0x41, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end light_probe_dxil>
 
 	inline constexpr shader_blob light_probe_blobs[] = {
 		{shader_format::dxil, light_probe_dxil, sizeof(light_probe_dxil)},
 	};
 
+	// <generated:begin light_depth_hlsl>
 	inline constexpr std::string_view light_depth_hlsl = R"hlsl(
 // DEPTH-AWARE LIGHT: no light on pixels of sprites that sort IN FRONT of it (plans/partial/lighting-rework-design.md
 // sect. 1c, depth stamp encoding). Bindings as light_probe_hlsl: t/s in space2, b in space3.
@@ -454,9 +459,11 @@ float4 main(pixel_input input) : SV_Target0
 	return texel;
 }
 )hlsl";
+	// <generated:end light_depth_hlsl>
 
 	// The DEPTH-AWARE light shader: a light's draw is multiplied down wherever the depth stamp says a sprite in
 	// FRONT of it holds the pixel. Build: dxil_build_command / spirv_build_command above.
+	// <generated:begin light_depth_spirv>
 	inline constexpr std::uint8_t light_depth_spirv[] = {
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x50, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -649,7 +656,9 @@ float4 main(pixel_input input) : SV_Target0
 		0x06, 0x00, 0x00, 0x00, 0x4f, 0x00, 0x00, 0x00, 0xfd, 0x00, 0x01, 0x00,
 		0x38, 0x00, 0x01, 0x00,
 	};
+	// <generated:end light_depth_spirv>
 
+	// <generated:begin light_depth_dxil>
 	inline constexpr std::uint8_t light_depth_dxil[] = {
 		0x44, 0x58, 0x42, 0x43, 0x85, 0x48, 0xd8, 0x71, 0xbc, 0x20, 0x9e, 0x98,
 		0x81, 0x6e, 0xd2, 0x2e, 0x4e, 0x3a, 0x15, 0x67, 0x01, 0x00, 0x00, 0x00,
@@ -1071,6 +1080,7 @@ float4 main(pixel_input input) : SV_Target0
 		0x20, 0x01, 0x40, 0x10, 0x0c, 0x90, 0x5d, 0xd0, 0x03, 0x5a, 0xa0, 0x85,
 		0x55, 0xf0, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end light_depth_dxil>
 
 	// SPIR-V first, the preferred backend's format (one row matches a device); a device with no matching row
 	// degrades to "shaders unavailable" rather than failing.
@@ -1079,6 +1089,7 @@ float4 main(pixel_input input) : SV_Target0
 		{shader_format::dxil, light_depth_dxil, sizeof(light_depth_dxil)},
 	};
 
+	// <generated:begin column_depth_hlsl>
 	inline constexpr std::string_view column_depth_hlsl = R"hlsl(
 // WALK-BEHIND COLUMN STAMP (HB-0341): a large object's WHOLE silhouette stamped with one row per tile column, the
 // column picked by the pixel's x - the art is never cut. Writes the depth-stamp encoding. Bindings as light_probe_hlsl.
@@ -1113,9 +1124,11 @@ float4 main(pixel_input input) : SV_Target0
 	return float4(whole * row_step, row - whole, 0.0, texel.a);
 }
 )hlsl";
+	// <generated:end column_depth_hlsl>
 
 	// The COLUMN STAMP shader (HB-0341): a large object's per-column rows into a stamp.
 	// Build: dxil_build_command / spirv_build_command above.
+	// <generated:begin column_depth_spirv>
 	inline constexpr std::array<std::uint8_t, 2108> column_depth_spirv{
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x49, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -1294,7 +1307,9 @@ float4 main(pixel_input input) : SV_Target0
 		0x3e, 0x00, 0x03, 0x00, 0x06, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00,
 		0xfd, 0x00, 0x01, 0x00, 0x38, 0x00, 0x01, 0x00,
 	};
+	// <generated:end column_depth_spirv>
 
+	// <generated:begin column_depth_dxil>
 	inline constexpr std::array<std::uint8_t, 4996> column_depth_dxil{
 		0x44, 0x58, 0x42, 0x43, 0x17, 0xa0, 0x85, 0xb5, 0x9e, 0x65, 0x98, 0xc9,
 		0x5f, 0x85, 0xce, 0x08, 0x07, 0xf7, 0x3d, 0xed, 0x01, 0x00, 0x00, 0x00,
@@ -1714,6 +1729,7 @@ float4 main(pixel_input input) : SV_Target0
 		0x5b, 0x86, 0x34, 0x08, 0xfa, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end column_depth_dxil>
 
 	// SPIR-V first, as for light_depth_blobs.
 	inline constexpr std::array column_depth_blobs{
@@ -1721,6 +1737,7 @@ float4 main(pixel_input input) : SV_Target0
 		shader_blob{shader_format::dxil, column_depth_dxil.data(), column_depth_dxil.size()},
 	};
 
+	// <generated:begin walk_behind_hlsl>
 	inline constexpr std::string_view walk_behind_hlsl = R"hlsl(
 // WALK-BEHIND TEST (HB-0341): a character drawn exactly as SDL draws it, except where the occluder stamp holds a
 // large object's column NEARER than the character's own row. Bindings as light_probe_hlsl.
@@ -1810,10 +1827,12 @@ float4 main(pixel_input input) : SV_Target0
 	return texel;
 }
 )hlsl";
+	// <generated:end walk_behind_hlsl>
 
 	// The WALK-BEHIND TEST shader (HB-0341): drops a character's pixels under a nearer column, or inside the
 	// see-through bubble (HB-0342) draws them faintly instead.
 	// Build: as above.
+	// <generated:begin walk_behind_spirv>
 	inline constexpr std::array<std::uint8_t, 3788> walk_behind_spirv{
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x91, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -2132,7 +2151,9 @@ float4 main(pixel_input input) : SV_Target0
 		0x3e, 0x00, 0x03, 0x00, 0x06, 0x00, 0x00, 0x00, 0x90, 0x00, 0x00, 0x00,
 		0xfd, 0x00, 0x01, 0x00, 0x38, 0x00, 0x01, 0x00,
 	};
+	// <generated:end walk_behind_spirv>
 
+	// <generated:begin walk_behind_dxil>
 	inline constexpr std::array<std::uint8_t, 5524> walk_behind_dxil{
 		0x44, 0x58, 0x42, 0x43, 0xcb, 0x09, 0x38, 0xaa, 0x78, 0x6b, 0xa8, 0x5d,
 		0xf7, 0x55, 0x0d, 0x8a, 0xd2, 0xb5, 0xc1, 0x25, 0x01, 0x00, 0x00, 0x00,
@@ -2596,6 +2617,7 @@ float4 main(pixel_input input) : SV_Target0
 		0x10, 0x98, 0x78, 0x07, 0x94, 0x40, 0x89, 0x7f, 0x08, 0x10, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end walk_behind_dxil>
 
 	// SPIR-V first, as for light_depth_blobs.
 	inline constexpr std::array walk_behind_blobs{
@@ -2603,6 +2625,7 @@ float4 main(pixel_input input) : SV_Target0
 		shader_blob{shader_format::dxil, walk_behind_dxil.data(), walk_behind_dxil.size()},
 	};
 
+	// <generated:begin bubble_fade_hlsl>
 	inline constexpr std::string_view bubble_fade_hlsl = R"hlsl(
 // SEE-THROUGH BUBBLE (HB-0342): an occluder's art drawn exactly as SDL draws it, except that inside the ellipse
 // around the local player its alpha fades. Bindings as light_probe_hlsl.
@@ -2650,9 +2673,11 @@ float4 main(pixel_input input) : SV_Target0
 	return texel;
 }
 )hlsl";
+	// <generated:end bubble_fade_hlsl>
 
 	// The SEE-THROUGH BUBBLE shader (HB-0342): an occluder's pixels fade inside the bubble, the rest stays opaque.
 	// Build: as above.
+	// <generated:begin bubble_fade_spirv>
 	inline constexpr std::array<std::uint8_t, 2448> bubble_fade_spirv{
 		0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0e, 0x00,
 		0x5f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x11, 0x00, 0x02, 0x00,
@@ -2859,7 +2884,9 @@ float4 main(pixel_input input) : SV_Target0
 		0x03, 0x00, 0x00, 0x00, 0x3e, 0x00, 0x03, 0x00, 0x06, 0x00, 0x00, 0x00,
 		0x5e, 0x00, 0x00, 0x00, 0xfd, 0x00, 0x01, 0x00, 0x38, 0x00, 0x01, 0x00,
 	};
+	// <generated:end bubble_fade_spirv>
 
+	// <generated:begin bubble_fade_dxil>
 	inline constexpr std::array<std::uint8_t, 4972> bubble_fade_dxil{
 		0x44, 0x58, 0x42, 0x43, 0x30, 0x7a, 0x6b, 0x83, 0x83, 0x3a, 0xcc, 0xf5,
 		0x40, 0xe6, 0xc3, 0x01, 0x97, 0x56, 0x3c, 0xbd, 0x01, 0x00, 0x00, 0x00,
@@ -3277,6 +3304,7 @@ float4 main(pixel_input input) : SV_Target0
 		0x06, 0xc8, 0x3b, 0xb4, 0x02, 0x3a, 0xa0, 0xc3, 0x2f, 0x04, 0x08, 0x00,
 		0x00, 0x00, 0x00, 0x00,
 	};
+	// <generated:end bubble_fade_dxil>
 
 	// SPIR-V first, as for light_depth_blobs.
 	inline constexpr std::array bubble_fade_blobs{

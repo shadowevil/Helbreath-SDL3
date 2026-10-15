@@ -1,0 +1,20 @@
+{
+  "id": "HB-0545",
+  "summary": "Event and effect bindings (spell charge, flameburst, footprints, arrow sound, cursor frames) move to config",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:41Z",
+  "updated": "2026-10-14T15:23:41Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group H (findings 15, 16, 19): in_game_screen.h:378 energy_ball_8 and :380 hero_item_flameburst; :360-361 footprint effects and :559 arrow_flight sound; :331-338,388-394 cursor frames and object_cursor_rules. Data home: spell/effects config bindings; the object cursor frame goes in gameobject data (see the group A ticket).\n"
+}

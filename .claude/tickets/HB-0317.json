@@ -1,7 +1,7 @@
 {
   "id": "HB-0317",
   "summary": "client.vcxproj always deploys to bin/client after Build - no build-only opt-out",
-  "status": "open",
+  "status": "wont_do",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "client",
   "created": "2026-10-03T22:31:19Z",
-  "updated": "2026-10-05T00:04:55Z",
+  "updated": "2026-10-14T17:48:15Z",
   "links": {
     "commits": [],
     "files": [
@@ -20,5 +20,5 @@
       "HB-0311"
     ]
   },
-  "body": "Found 2026-10-03 while building HB-0311 under a \"build to build/ only, do not deploy\" instruction.\n\n`DeployClientAssets` runs `AfterTargets=\"Build\"` with no Condition, so every Build of the client project (and of\nthe solution) copies client.exe + SDL3.dll + the .hba set into bin/client. There is no property to skip it.\n\n- `/t:CoreBuild` fails (MSB4057: target \"CoreCompile\" does not exist - the Common CoreBuild, not the Cpp one).\n- What worked: build `src\\shared\\shared.vcxproj` (Build), then `src\\client\\client.vcxproj\n  /t:BuildGenerateSources;BuildCompile;BuildLink` - compiles and links into build/ without the deploy target.\n  Note that target list does NOT rebuild shared.lib, so shared must be built first.\n\nSuggested fix (project/build owner): add `Condition=\"'$(SkipClientDeploy)' != 'true'\"` to the target so a build-only\nrun is `/p:SkipClientDeploy=true`, and document it in environment.md sect. 2. Not changed here.\n"
+  "body": "Found 2026-10-03 while building HB-0311 under a \"build to build/ only, do not deploy\" instruction.\n\n`DeployClientAssets` runs `AfterTargets=\"Build\"` with no Condition, so every Build of the client project (and of\nthe solution) copies client.exe + SDL3.dll + the .hba set into bin/client. There is no property to skip it.\n\n- `/t:CoreBuild` fails (MSB4057: target \"CoreCompile\" does not exist - the Common CoreBuild, not the Cpp one).\n- What worked: build `src\\shared\\shared.vcxproj` (Build), then `src\\client\\client.vcxproj\n  /t:BuildGenerateSources;BuildCompile;BuildLink` - compiles and links into build/ without the deploy target.\n  Note that target list does NOT rebuild shared.lib, so shared must be built first.\n\nSuggested fix (project/build owner): add `Condition=\"'$(SkipClientDeploy)' != 'true'\"` to the target so a build-only\nrun is `/p:SkipClientDeploy=true`, and document it in environment.md sect. 2. Not changed here.\n\n**User triage 2026-10-14:** Fine as is.\n"
 }

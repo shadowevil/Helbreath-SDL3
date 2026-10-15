@@ -192,12 +192,19 @@ namespace hb::server
 			                                      : (id == sc::entity_modifier_id::berserk
 			                                             ? std::string(sc::berserk_settings::default_aura)
 			                                             : std::string());
+			// HB-0433: berserk authors no subtitle (the client names it from the status), so it ships no text.
+			const std::string subtitle_key(sc::modifier_subtitle_key);
+			const bool has_subtitle = shipped.contains("localization") && shipped.at("localization").contains("enUS") &&
+			                          shipped.at("localization").at("enUS").contains(subtitle_key);
+			const bool subtitle_right =
+				id == sc::entity_modifier_id::berserk
+					? !has_subtitle
+					: has_subtitle && shipped.at("localization").at("enUS").at(subtitle_key) == std::string(label);
 			texts_ship = texts_ship && reads && shipped.contains("weight") && shipped.contains("aura") &&
-			             shipped["aura"] == expected_aura &&
-			             shipped["localization"]["enUS"][std::string(sc::modifier_subtitle_key)] == std::string(label);
+			             shipped.at("aura") == expected_aura && subtitle_right;
 		}
 		check(texts_ship, "entity modifiers: six registered, each default file holds its weight, its aura (only "
-		                  "poisonous names one) and its subtitle text, and reads back clean");
+		                  "poisonous names one) and its subtitle text (none for berserk), and reads back clean");
 
 		// --- each modifier's hooks, fired on a fake world ---
 		sc::script_cost cost;
@@ -256,9 +263,8 @@ namespace hb::server
 		check(strikes(berserk, sc::delivery_kind::melee, melee_damage) == 2 * melee_damage &&
 		          strikes(berserk, sc::delivery_kind::arrow, melee_damage) == melee_damage &&
 		          strikes(berserk, sc::delivery_kind::spell, melee_damage) == melee_damage &&
-		          awarded(berserk) == base_experience && !fake.subtitles().empty() &&
-		          fake.subtitles().back().key == sc::modifier_subtitle_key && fake.subtitles().back().colour.has_value(),
-		      "entity modifiers: berserk doubles its melee blows only, adds no experience, and shows its subtitle");
+		          awarded(berserk) == base_experience && fake.subtitles().empty(),
+		      "entity modifiers: berserk doubles its melee blows only, adds no experience, and sets no subtitle");
 
 		sc::hook_table warded = table_of(sc::entity_modifier_id::warded);
 		spawn_it(warded);

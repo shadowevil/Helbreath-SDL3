@@ -1,6 +1,7 @@
 #include "shared/game/map_file.h"
 
 #include "shared/util/compression.h"
+#include "shared/util/file_source.h"
 #include "shared/util/hash.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -8,7 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
-#include <fstream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 
@@ -21,25 +22,13 @@ namespace hb::shared::game
 
 		std::vector<std::uint8_t> read_whole_file(const std::filesystem::path& path)
 		{
-			std::ifstream file(path, std::ios::binary | std::ios::ate);
-			if (!file.is_open())
+			// The host's archive first, then the disk (HB-0568).
+			std::optional<std::vector<std::uint8_t>> data = util::file_source::read(path);
+			if (!data.has_value())
 			{
 				throw std::runtime_error(std::format("failed to open map: {}", path.string()));
 			}
-			const std::streamoff raw_size = file.tellg();
-			if (raw_size < 0)
-			{
-				throw std::runtime_error(std::format("failed to size map: {}", path.string()));
-			}
-			const auto size = static_cast<std::size_t>(raw_size);
-			file.seekg(0, std::ios::beg);
-			std::vector<std::uint8_t> data(size);
-			file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(size));
-			if (file.fail())
-			{
-				throw std::runtime_error(std::format("failed to read map: {}", path.string()));
-			}
-			return data;
+			return std::move(*data);
 		}
 
 		// Validates the fixed header and returns the parsed values plus the section count.

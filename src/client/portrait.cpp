@@ -3,11 +3,12 @@
 #include "appearance_colors.h"
 #include "item_art.h"
 #include "item_catalog.h"
-#include "item_ui_constants.h" // slot_anchor / doll_anchors / doll_anchor_offset (shared with the doll)
+#include "doll_layout.h" // anchor_offset (shared with the doll)
 #include "player_renderer.h"   // player_female_sex
 #include "screen.h"
 #include "sprite.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/item.h"
 
 #include <cmath>
@@ -58,7 +59,7 @@ namespace hb::client
 		{
 			return;
 		}
-		const int hair = look.hair_style % game::appearance_hair_style_count;
+		const int hair = look.hair_style % game::animations().hair_style_count;
 		const hb::shared::sprite_sheet::sprite_frame underwear = doll[underwear_layer].get_frame(0);
 		const hb::shared::sprite_sheet::sprite_frame hair_frame =
 			doll[hair_layer].get_frame(static_cast<std::size_t>(hair));
@@ -81,13 +82,13 @@ namespace hb::client
 		const auto place = [&](const hb::shared::sprite_sheet::sprite_frame& f)
 		{ return place_px(f.pivot_x, f.pivot_y, f.logical_width(), f.logical_height()); };
 
-		// one slot's worn piece(s), on the SAME per-slot doll anchor as the Character sheet (item_ui_constants.h)
+		// one slot's worn piece(s), on the SAME per-slot doll anchor as the Character sheet (doll_layout.h)
 		sprite& equip = ctx.item_atlases[item_catalog::equip_atlas_sprite];
 		const auto draw_slot = [&](int slot)
 		{
 			int off_x = 0;
 			int off_y = 0;
-			if (!doll_anchor_offset(slot, sex, off_x, off_y))
+			if (!doll_layout::anchor_offset(slot, sex, off_x, off_y))
 			{
 				return;
 			}

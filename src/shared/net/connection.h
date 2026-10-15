@@ -21,9 +21,6 @@ namespace hb::shared::net
 	inline constexpr std::uint8_t protocol_version = 1;
 	inline constexpr std::uint8_t frame_flags_none = 0;
 
-	// A frame announcing more than this marks the stream corrupt and drops the connection; sized for the bundled
-	// cache handshake, well under the u16 frame-length ceiling.
-	inline constexpr std::size_t max_payload_size = 48 * 1024;
 
 #ifdef DEF_CLAUDE_TESTING
 	// HB-0399 measurement: a connection's outbound traffic by key. The key is the message id; an entity message's

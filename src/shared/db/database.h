@@ -260,8 +260,16 @@ namespace hb::shared::db
 	class live_row
 	{
 	public:
+		// The live path: the driver's current row (database.cpp only).
 		explicit live_row(const schemata::RowView& row)
-			: m_row(row)
+			: m_row(&row)
+		{
+		}
+
+		// The snapshot path (offline demo): row `row` of `rows`, held by reference, which must outlive this view.
+		live_row(const row_set& rows, std::size_t row)
+			: m_rows(&rows)
+			, m_index(row)
 		{
 		}
 
@@ -277,7 +285,10 @@ namespace hb::shared::db
 		[[nodiscard]] std::span<const std::uint8_t> blob(column_index column) const;
 
 	private:
-		const schemata::RowView& m_row;
+		// Exactly one of the two sources is set: m_row (live) or m_rows + m_index (snapshot).
+		const schemata::RowView* m_row = nullptr;
+		const row_set* m_rows = nullptr;
+		std::size_t m_index = 0;
 	};
 
 	// Called with each row of a for_each_row read, in order; false stops the read after that row.

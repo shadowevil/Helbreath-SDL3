@@ -1,5 +1,6 @@
 #include "shared/game/map_repository.h"
 
+#include "shared/util/file_source.h"
 #include "shared/util/log.h"
 
 #include <cctype>
@@ -25,23 +26,22 @@ namespace hb::shared::game
 	{
 		m_by_name.clear();
 
-		if (!std::filesystem::is_directory(directory))
+		const std::vector<std::filesystem::path> files = util::file_source::list(directory);
+		if (files.empty() && !std::filesystem::is_directory(directory))
 		{
 			log::warning("map directory not found: {}", directory.string());
 			return;
 		}
 
-		for (const auto& dir_entry : std::filesystem::directory_iterator(directory))
+		for (const std::filesystem::path& file_path : files)
 		{
-			if (!dir_entry.is_regular_file())
-				continue;
-			if (lowercase_extension(dir_entry.path()) != ".map")
+			if (lowercase_extension(file_path) != ".map")
 				continue;
 
 			map_header_info header;
 			try
 			{
-				header = read_map_header(dir_entry.path());
+				header = read_map_header(file_path);
 			}
 			catch (const std::exception& error)
 			{
@@ -56,11 +56,11 @@ namespace hb::shared::game
 				// fail loudly rather than silently shadow one map with another.
 				throw std::runtime_error(std::format("duplicate map name '{}' in {} and {}",
 				                                     header.internal_name, existing->second.path.string(),
-				                                     dir_entry.path().string()));
+				                                     file_path.string()));
 			}
 
 			entry record;
-			record.path = dir_entry.path();
+			record.path = file_path;
 			record.width = header.width;
 			record.height = header.height;
 			record.content_hash = header.content_hash;

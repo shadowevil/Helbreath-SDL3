@@ -227,6 +227,58 @@ function Invoke-VerifyServerPair {
 	}
 }
 
+function Invoke-VerifyServerPairUntilServing {
+	<# For a build without --run-seconds (Release compiles it out with DEF_CLAUDE_TESTING): boot login + world,
+	wait until both log their listening line, keep them up -HoldSeconds, then stop them. Same result shape as
+	Invoke-VerifyServerPair; the exit codes are those of a forced stop, so callers judge the logs only. #>
+	param(
+		[Parameter(Mandatory)][string]$Directory,
+		[Parameter(Mandatory)][string]$WorldExe,
+		[Parameter(Mandatory)][string]$LoginExe,
+		[Parameter(Mandatory)][int]$WorldPort,
+		[Parameter(Mandatory)][int]$LoginPort,
+		[double]$HoldSeconds = 2,
+		[int]$TimeoutSeconds = $script:verify_boot_timeout_seconds
+	)
+	$world = Start-VerifyServer -Exe $WorldExe -Directory $Directory -LogName 'worldserver.log'
+	$login = Start-VerifyServer -Exe $LoginExe -Directory $Directory -LogName 'loginserver.log'
+	$pair = @($world, $login)
+	$waits = @(
+		@((Join-Path $Directory 'worldserver.log'), ($script:verify_world_listening -f $WorldPort)),
+		@((Join-Path $Directory 'loginserver.log'), ($script:verify_login_listening -f $LoginPort))
+	)
+	# One deadline for both waits, as the Debug path has one bound for the whole run.
+	$deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+	$state = 'found'
+	foreach ($wait in $waits) {
+		$left = [int][math]::Max(1, ($deadline - (Get-Date)).TotalSeconds)
+		$state = Wait-VerifyLogLine -LogFile $wait[0] -Pattern ([regex]::Escape($wait[1])) -Processes $pair -TimeoutSeconds $left
+		if ($state -ne 'found') {
+			break
+		}
+	}
+	# A server that dies during the hold has already logged its listening line, so the hold watches the processes.
+	$died = $false
+	if ($state -eq 'found') {
+		$hold_end = (Get-Date).AddSeconds($HoldSeconds)
+		while (-not $died -and (Get-Date) -lt $hold_end) {
+			$died = ($world.HasExited -or $login.HasExited)
+			Start-Sleep -Milliseconds $script:verify_poll_milliseconds
+		}
+		$died = ($died -or $world.HasExited -or $login.HasExited)
+	}
+	Stop-VerifyServers
+	return [pscustomobject]@{
+		timed_out  = ($state -eq 'timeout')
+		wait_state = $state
+		died       = $died
+		world_exit = $world.ExitCode
+		login_exit = $login.ExitCode
+		world_log  = Read-VerifyLog (Join-Path $Directory 'worldserver.log')
+		login_log  = Read-VerifyLog (Join-Path $Directory 'loginserver.log')
+	}
+}
+
 function Invoke-VerifyServerAlone {
 	<# Boot ONE server and wait for it to exit (a refusal exits at once; a boot runs --run-seconds).
 	Returns exit code, log and timed_out. #>

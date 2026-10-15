@@ -1,7 +1,7 @@
 {
   "id": "HB-0174",
   "summary": "Big map's first open per map decodes minimap level 0 in one frame (~310 ms Debug, ~28 ms Release)",
-  "status": "open",
+  "status": "blocked",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "client",
   "created": "2026-09-30T14:22:33Z",
-  "updated": "2026-09-30T14:22:33Z",
+  "updated": "2026-10-14T17:49:13Z",
   "links": {
     "commits": [],
     "files": [
@@ -22,5 +22,5 @@
       "HB-0162"
     ]
   },
-  "body": "Since HB-0153, a map's minimap loads levels 1-3 on entry, and the big map's full-resolution level 0 (2096x2096, 16.8 MB RGBA) decodes on its **first open** per map. Each level is kept in the session minimap cache (64 MiB budget, whole pyramids evicted LRU), so later opens cost nothing.\n\nThe first open is now a one-frame hitch, where before it was part of the map entry. By the investigation's replica, level 0 is 75% of the old minimap cost: about **310 ms** median in Debug and **28 ms** in Release (replica, `working/.claude-working/client/map_entry_investigation.md` sect. 4). The Debug share is almost all zstd; HB-0162 (optimized Debug zstd) would take it to about 30 ms.\n\n**Options:**\n- Decode level 0 on a `worker_pool` job once the map is entered. The GPU upload stays on the render thread at the first open.\n- Or accept the hitch, since only the big map pays it.\n\n**Done when:** the first big-map open of a map has no frame over 50 ms in Debug, or the hitch is accepted and this is closed.\n"
+  "body": "Since HB-0153, a map's minimap loads levels 1-3 on entry, and the big map's full-resolution level 0 (2096x2096, 16.8 MB RGBA) decodes on its **first open** per map. Each level is kept in the session minimap cache (64 MiB budget, whole pyramids evicted LRU), so later opens cost nothing.\n\nThe first open is now a one-frame hitch, where before it was part of the map entry. By the investigation's replica, level 0 is 75% of the old minimap cost: about **310 ms** median in Debug and **28 ms** in Release (replica, `working/.claude-working/client/map_entry_investigation.md` sect. 4). The Debug share is almost all zstd; HB-0162 (optimized Debug zstd) would take it to about 30 ms.\n\n**Options:**\n- Decode level 0 on a `worker_pool` job once the map is entered. The GPU upload stays on the render thread at the first open.\n- Or accept the hitch, since only the big map pays it.\n\n**Done when:** the first big-map open of a map has no frame over 50 ms in Debug, or the hitch is accepted and this is closed.\n\n**User triage 2026-10-14:** Still decodes level 0 on first open (minimap_cache.cpp:110); blocked until the big map overhaul.\n"
 }

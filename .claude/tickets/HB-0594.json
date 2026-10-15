@@ -1,0 +1,20 @@
+{
+  "id": "HB-0594",
+  "summary": "DEV hb_world content hash (dd9b647d...) does not match 0088's stated header hash (279f5671...) although 0088 is applied",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "sql",
+  "created": "2026-10-15T15:09:55Z",
+  "updated": "2026-10-15T15:41:39Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0592"
+    ]
+  },
+  "body": "\n\n**2026-10-15 (PM):** Root cause found: 0088's header hash was wrong (fresh chain = DEV = dd9b647d...). Corrected by 0089's header per the 0028/0040 precedent. Draft hashes for 0089/0090 verified on a fresh chain.\n\n**2026-10-15 (PM):** 0089 placed with the correction note; boot applied it. Done.\n"
+}

@@ -2,6 +2,8 @@
 
 #include "renderer.h"
 
+#include "shared/game/appearance.h"
+
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -15,6 +17,18 @@ namespace hb::client
 	// recolors.
 	namespace tint_recolor
 	{
+		// A resolved palette tint (HB-0569): luminance = `color` is the target hue; add = signed per-channel offsets
+		// (-255..255) laid over the art, the 1999 item-colour model.
+		struct tint_spec
+		{
+			hb::shared::game::tint_blend mode = hb::shared::game::tint_blend::luminance;
+			std::int16_t r = 0;
+			std::int16_t g = 0;
+			std::int16_t b = 0;
+
+			[[nodiscard]] constexpr bool operator==(const tint_spec&) const = default;
+		};
+
 		// An atlas on the CPU: tightly packed RGBA8, `atlas_width` pixels a row.
 		struct atlas_view
 		{
@@ -23,12 +37,13 @@ namespace hb::client
 			int atlas_height = 0;
 		};
 
-		// The frame `base` of `atlas` recolored toward `tint` (its alpha ignored), masked by `mask` of `mask_atlas`
+		// The frame `base` of `atlas` recolored by `tint` (luminance: toward its hue; add: channel offsets clamped to
+		// 0..255 and scaled by the mask weight), masked by `mask` of `mask_atlas`
 		// when it has a size, as a tightly packed base.width x base.height RGBA8 block. Alpha is the base's own.
 		// Empty when either rect leaves its atlas or the mask's size differs from the base's.
 		[[nodiscard]] std::vector<std::uint8_t> recolor_frame(const atlas_view& atlas, const rect& base,
 		                                                      const atlas_view& mask_atlas, const rect& mask,
-		                                                      const color& tint);
+		                                                      const tint_spec& spec);
 
 		// The luminance curve exponent that carries a frame's mean luminance `frame_luma` to the tint's own
 		// (HB-0474): above 1 darkens, below 1 brightens, 1 keeps the art's brightness. Black and white stay fixed,

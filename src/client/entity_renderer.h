@@ -1,5 +1,6 @@
 #pragma once
 
+#include "appearance_colors.h" // item_color
 #include "graphics_settings.h" // shadow_mode
 #include "shadow.h"            // shadow_projection
 
@@ -21,7 +22,7 @@ namespace hb::client
 		std::string model;
 		int equip_position = 0;
 		int display_id = 0;          // the piece's item display (the tint override keys on it)
-		std::uint16_t color_id = 0;  // HB-0475: items.color_id, the worn layer's tint; 0 = untinted
+		appearance::item_color color; // HB-0475/0569: the worn layer's tint and its palette usage; id 0 = untinted
 	};
 
 	// Fully opaque - what every draw that is not fading a corpse passes for `alpha`.

@@ -28,7 +28,7 @@ namespace hb::shared::game
 		right_finger = 10,
 		left_finger = 11,
 		back = 12,       // cape
-		bow = 13,        // held in the left hand, occupies both hands (HB-0460)
+		bow = 13,        // occupies both hands and draws as the weapon (HB-0460, HB-0571)
 		finger = 14,     // a ring: an ITEM's position only, worn in right_finger (10) or left_finger (11)
 		full_body = 15,  // a body suit: replaces every armor / clothing slot, keeps neck, fingers and hands
 	};
@@ -163,7 +163,33 @@ namespace hb::shared::game
 		angelic_pendant = 30, // armor, neck slot; the six angel pendants (HB-0512)
 		boots = 31,           // armor, feet slot (HB-0514)
 		scroll = 32,          // consumable read from the bag; its effect casts a spell (HB-0524)
+		gold = 33,            // currency: THE wallet currency (HB-0468); exactly one items row carries it
 		// sword, axe, plate, ... added as items need them
+	};
+
+	// Finds THE gold item in data (HB-0468): the one row of item_type currency and sub-type gold. Feed it every item
+	// row (server definitions, client cache); unique() is empty unless exactly one row matched.
+	class gold_item_finder
+	{
+	public:
+		void add(int item_id, int type, int sub_type)
+		{
+			if (type == static_cast<int>(item_type::currency) && sub_type == static_cast<int>(item_sub_type::gold))
+			{
+				m_first_id = m_count == 0 ? item_id : m_first_id;
+				++m_count;
+			}
+		}
+
+		[[nodiscard]] std::size_t count() const { return m_count; }
+		[[nodiscard]] std::optional<int> unique() const
+		{
+			return m_count == 1 ? std::optional<int>(m_first_id) : std::nullopt;
+		}
+
+	private:
+		int m_first_id = 0;
+		std::size_t m_count = 0;
 	};
 
 	// How an item is bound (hb_world items.bind_type, HB-0502): a bound item cannot be dropped or given away.
@@ -267,6 +293,7 @@ namespace hb::shared::game
 		restore_stamina = 8,    // on_item_use: restore SP by a rolled amount in [value_min, value_max] (HB-0450)
 		cure_poison = 9,        // on_item_use: removes the poison status (HB-0466)
 		cast_on_self = 10,      // on_item_use: casts spell value_min on the user, free of mana and wind-up (HB-0524)
+		dye_item = 11,          // on_item_use: sets a held is_dyable item's color_id to value_min (usage 6 id; 0 = normal) (HB-0597)
 	};
 
 	// An item's effect slots (items.effect_id1..effect_id4), each an item_effects row id; 0 = an empty slot.
@@ -277,7 +304,7 @@ namespace hb::shared::game
 	inline constexpr std::array item_effect_kinds = {
 		item_effect::heal, item_effect::satiate_hunger, item_effect::magic_damage_bonus, item_effect::mana_save,
 		item_effect::magic_damage_penalty, item_effect::summon_pet, item_effect::restore_mana,
-		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self};
+		item_effect::restore_stamina, item_effect::cure_poison, item_effect::cast_on_self, item_effect::dye_item};
 
 	// The kind's localization key segment: 'effect.<key>.description'. Empty for none or an unknown code.
 	[[nodiscard]] constexpr std::string_view item_effect_key(item_effect kind)
@@ -304,6 +331,8 @@ namespace hb::shared::game
 			return "cure_poison";
 		case item_effect::cast_on_self:
 			return "cast_on_self";
+		case item_effect::dye_item:
+			return "dye_item";
 		case item_effect::none:
 			break;
 		}

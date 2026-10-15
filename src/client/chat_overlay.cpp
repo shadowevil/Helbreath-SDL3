@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <span>
@@ -892,8 +893,17 @@ namespace hb::client
 		close_picker("input_opened");
 	}
 
+	void chat_overlay::values_changed()
+	{
+		m_command_key.clear(); // the next refresh rebuilds the rows with the new values
+	}
+
 	void chat_overlay::close_input()
 	{
+		if (m_on_command_closed)
+		{
+			m_on_command_closed();
+		}
 		m_input_open = false;
 		m_command_mode = false;
 		m_command_pending_id = 0; // a closed input waits for nothing; a late reply is stale
@@ -1050,7 +1060,8 @@ namespace hb::client
 
 	bool chat_overlay::command_dropdown_open() const
 	{
-		return m_command_mode && !m_command_rows.empty() && !m_command_resolved;
+		// a resolved panel still lists value candidates (HB-0570): the arrows move that selection too
+		return m_command_mode && !m_command_rows.empty() && (!m_command_resolved || m_command_values);
 	}
 
 	void chat_overlay::apply_line(const sent_line& line)
@@ -1150,8 +1161,11 @@ namespace hb::client
 		// HB-0477: a command_failed carrying a reason says it (a cache key resolves to its text)
 		if (code == command_code_failed && !args.empty() && !args[0].empty())
 		{
-			const std::string reason =
+			// HB-0593: the reason's own arguments follow it and fill its {0}.., as an ok's do
+			const std::string reason_pattern =
 				args[0].starts_with(command_key_prefix) && m_resolve_text ? m_resolve_text(args[0]) : args[0];
+			const std::string reason =
+				fill_command_slots(reason_pattern, std::vector<std::string>(args.begin() + 1, args.end()));
 			return fill_command_slots(std::string(lang::get(id_command_failed_reason)), {reason});
 		}
 		const std::string id = std::format("{}{}", id_command_notice_prefix, code);
@@ -1239,17 +1253,22 @@ namespace hb::client
 		m_command_key = key;
 		m_command_rows.clear();
 		m_command_resolved = false;
+		m_command_values = false;
+		m_command_optional_fresh = false;
 		m_command_selected = 0;
 		m_command_scroll = 0;
 		m_command_content_height = 0;
 		m_command_empty_query.clear();
 		m_command_live_error.clear();
+		m_command_ghost.clear();
 		m_command_none_available = m_command_mode && (held == nullptr || held->empty());
 		if (!m_command_mode || held == nullptr || held->empty())
 		{
 			return;
 		}
 		const chat_command_word word = chat_command_input::first_word(m_field.get_value());
+		// HB-0570: the completion is worked out once per key change, never per frame
+		m_command_ghost = chat_command_input::ghost_suffix(*held, m_field.get_value(), &m_value_candidates);
 		const hb::shared::game::chat_command_def* entry =
 			word.has_argument_space ? chat_command_input::find(*held, word.invoker) : nullptr;
 		std::vector<std::pair<command_row, std::string>> built; // a row and its unwrapped description
@@ -1270,12 +1289,34 @@ namespace hb::client
 					i == current});
 			}
 			built.emplace_back(std::move(head), resolve_key(entry->description_key));
-			for (const auto& param : entry->parameters)
+			// HB-0570: the values the current parameter offers (choices, items, creatures) for the word typed
+			std::vector<chat_value_candidate> values;
+			if (const auto query = chat_command_input::value_query(m_field.get_value(), *entry); query.has_value())
 			{
+				m_command_optional_fresh = query->empty() && entry->parameters[current].is_optional;
+				const std::vector<std::string> earlier = chat_command_input::finished_arguments(m_field.get_value());
+				values = chat_command_input::value_candidates(entry->parameters[current], &m_value_candidates, *query,
+				                                              entry->id, earlier);
+			}
+			m_command_values = !values.empty();
+			for (std::size_t param_index = 0; param_index < entry->parameters.size(); ++param_index)
+			{
+				const auto& param = entry->parameters[param_index];
+				if (m_command_values && param_index != current)
+				{
+					continue; // the value list takes the room the other parameters' rows would
+				}
 				std::string syntax = param.is_optional ? "[" : "<";
 				syntax += resolve_key(param.name_key);
 				syntax += param.is_optional ? "]" : ">";
 				built.emplace_back(command_row{std::move(syntax)}, resolve_key(param.description_key));
+			}
+			for (const chat_value_candidate& value : values)
+			{
+				command_row row{value.label};
+				row.is_value = !value.placeholder; // HB-0593: a status line is shown, never picked
+				row.invoker = value.value;
+				built.emplace_back(std::move(row), std::string{});
 			}
 			// the shared parser, live: a bad value or surplus argument is named before Enter (a missing one is not
 			// an error until the line is sent)
@@ -1285,7 +1326,7 @@ namespace hb::client
 				hb::shared::game::player_role_level, parsed);
 			// a word still being typed that a completion could finish is not wrong yet: the error waits for the
 			// token to be finished (a space, or Enter)
-			const bool completing = !chat_command_input::ghost_suffix(*held, m_field.get_value()).empty();
+			const bool completing = !m_command_ghost.empty();
 			if (!completing && (verdict.code == hb::shared::net::chat_command_notice::bad_value ||
 			                    verdict.code == hb::shared::net::chat_command_notice::too_many_arguments))
 			{
@@ -1402,7 +1443,7 @@ namespace hb::client
 			row.top = m_command_content_height;
 			row.height = command_row_pad_y * 2 + syntax_height
 			             + row.description.height;
-			if (!row.header && first_pickable && !m_command_resolved)
+			if (!row.header && first_pickable && (!m_command_resolved || row.is_value))
 			{
 				m_command_selected = static_cast<int>(m_command_rows.size());
 				first_pickable = false;
@@ -1439,9 +1480,15 @@ namespace hb::client
 		m_command_scroll = std::clamp(m_command_scroll - wheel * command_wheel_pixels, 0, last);
 	}
 
+	bool chat_overlay::command_row_pickable(std::size_t index) const
+	{
+		const command_row& row = m_command_rows[index];
+		return !row.header && (!m_command_resolved || row.is_value);
+	}
+
 	bool chat_overlay::handle_command_key(key_code key)
 	{
-		if (m_command_resolved || m_command_rows.empty())
+		if ((m_command_resolved && !m_command_values) || m_command_rows.empty())
 		{
 			return false;
 		}
@@ -1450,7 +1497,7 @@ namespace hb::client
 		const auto step = [&](int direction)
 		{
 			int next = m_command_selected + direction;
-			while (next >= 0 && next <= last && m_command_rows[static_cast<std::size_t>(next)].header)
+			while (next >= 0 && next <= last && !command_row_pickable(static_cast<std::size_t>(next)))
 			{
 				next += direction;
 			}
@@ -1470,9 +1517,31 @@ namespace hb::client
 			return true;
 		case key_code::tab:
 		case key_code::enter:
-			// Enter on a listed match inserts it, never sends (HB-0494); a resolved panel lets Enter send
+		{
+			// Enter on a listed match inserts it, never sends (HB-0494); a resolved panel lets Enter send, except
+			// while it lists values for a word that is not yet one of them (HB-0570)
+			if (!command_row_pickable(static_cast<std::size_t>(m_command_selected)))
+			{
+				return false; // HB-0593: only status rows listed - nothing to insert, so Enter sends the line
+			}
+			if (key == key_code::enter && m_command_optional_fresh)
+			{
+				return false; // HB-0593: no word typed for an optional parameter: Enter sends, Tab still inserts
+			}
+			const command_row& pick = m_command_rows[static_cast<std::size_t>(m_command_selected)];
+			if (pick.is_value && key == key_code::enter)
+			{
+				const std::string& text = m_field.get_value();
+				const std::string_view word = std::string_view(text).substr(text.rfind(' ') + 1);
+				if (word.size() == pick.invoker.size() &&
+				    word_prefixes_value(word, pick.invoker))
+				{
+					return false; // the value is already typed in full: Enter sends
+				}
+			}
 			insert_command_row(m_command_selected);
 			return true;
+		}
 		default:
 			return false;
 		}
@@ -1484,14 +1553,28 @@ namespace hb::client
 		{
 			return; // the line is frozen while its command waits
 		}
+		if (m_command_rows[static_cast<std::size_t>(index)].is_value)
+		{
+			insert_command_value(index);
+			return;
+		}
 		// only the command word: the space resolves it, so the panel turns to its parameters and stays up
 		m_field.set_value(m_command_rows[static_cast<std::size_t>(index)].invoker + " ");
 		refresh_command_panel(faces());
 	}
 
+	void chat_overlay::insert_command_value(int index)
+	{
+		const std::string text = m_field.get_value();
+		const std::string head = text.substr(0, text.rfind(' ') + 1);
+		m_field.set_value(head + m_command_rows[static_cast<std::size_t>(index)].invoker + " ");
+		refresh_command_panel(faces());
+	}
+
 	int chat_overlay::command_row_at(int pointer_x, int pointer_y) const
 	{
-		if (m_command_resolved || m_command_panel.width <= 0 || !m_command_panel.contains(pointer_x, pointer_y))
+		if ((m_command_resolved && !m_command_values) || m_command_panel.width <= 0 ||
+		    !m_command_panel.contains(pointer_x, pointer_y))
 		{
 			return -1;
 		}
@@ -1501,7 +1584,7 @@ namespace hb::client
 			const command_row& row = m_command_rows[index];
 			if (along >= row.top && along < row.top + row.height)
 			{
-				return row.header ? -1 : static_cast<int>(index);
+				return command_row_pickable(index) ? static_cast<int>(index) : -1;
 			}
 		}
 		return -1;
@@ -1586,8 +1669,9 @@ namespace hb::client
 			                     area.y < m_command_panel.y + chat_picker_pad_y + view;
 			const std::string id = std::format("chat.command.{}{}", row.header ? "header" : "row", index);
 			add_widget_value(out, id, widget_kind::list_item, row.syntax, to_screen(area),
-			                 !m_command_resolved && static_cast<int>(index) == m_command_selected ? "selected" : "",
-			                 !row.header && !m_command_resolved && !pending);
+			                 (!m_command_resolved || m_command_values) && static_cast<int>(index) == m_command_selected
+			                     ? "selected" : "",
+			                 command_row_pickable(index) && !pending);
 			out.back().visible = in_view;
 		}
 	}
@@ -1610,6 +1694,14 @@ namespace hb::client
 		return strip.height;
 	}
 
+	bool chat_overlay::word_prefixes_value(std::string_view word, std::string_view value)
+	{
+		return word.size() <= value.size() &&
+		       std::equal(word.begin(), word.end(), value.begin(), [](char a, char b)
+		                  { return std::tolower(static_cast<unsigned char>(a)) ==
+		                           std::tolower(static_cast<unsigned char>(b)); });
+	}
+
 	std::string chat_overlay::command_ghost() const
 	{
 		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
@@ -1618,7 +1710,22 @@ namespace hb::client
 		{
 			return {};
 		}
-		return chat_command_input::ghost_suffix(*held, m_field.get_value());
+		if (m_command_values && m_command_selected >= 0 &&
+		    m_command_selected < static_cast<int>(m_command_rows.size()) &&
+		    m_command_rows[static_cast<std::size_t>(m_command_selected)].is_value)
+		{
+			// the ghost is the highlighted row's remainder, so Tab inserts what is shown; no ghost unless it extends the word
+			const std::string& value = m_command_rows[static_cast<std::size_t>(m_command_selected)].invoker;
+			const std::string& text = m_field.get_value();
+			const std::string_view word = std::string_view(text).substr(text.rfind(' ') + 1);
+			if (value.size() > word.size() &&
+			    word_prefixes_value(word, value))
+			{
+				return value.substr(word.size());
+			}
+			return {};
+		}
+		return m_command_ghost;
 	}
 
 	void chat_overlay::draw_command_panel(renderer& target, const chat_faces& face_set)
@@ -1682,8 +1789,9 @@ namespace hb::client
 				continue;
 			}
 			// a match list highlights the pick; a resolved list, the command over its parameters
-			const bool highlighted = m_command_resolved ? index == 0
-			                                            : static_cast<int>(index) == m_command_selected;
+			const bool highlighted = m_command_values ? static_cast<int>(index) == m_command_selected
+			                         : m_command_resolved ? index == 0
+			                                              : static_cast<int>(index) == m_command_selected;
 			if (highlighted)
 			{
 				draw_dropdown_selection(target, m_command_panel, row_y, row.height);
@@ -1692,6 +1800,14 @@ namespace hb::client
 			if (row.pieces.empty())
 			{
 				face_set.body.draw_text_shadowed(target, row.syntax, syntax_x, text_y, syntax_ink, ui_colors::text_shadow);
+				if (row.is_value && row.invoker != row.syntax)
+				{
+					// the inserted internal name, beside the localized one
+					face_set.chip.draw_text_shadowed(target, row.invoker,
+					                                 syntax_x + face_set.body.measure_text(row.syntax) +
+					                                     command_description_indent,
+					                                 text_y, ui_colors::chat_notice, ui_colors::text_shadow);
+				}
 			}
 			else
 			{

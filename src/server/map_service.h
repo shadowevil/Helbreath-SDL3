@@ -181,6 +181,9 @@ namespace hb::server
 		// loaded; a test restores what it flipped.
 		bool self_test_set_damage_allowed(std::int64_t map_id, bool allowed);
 		bool self_test_set_nodamage(std::int64_t map_id, int x, int y, bool on);
+		// HB-0483: no seeded map is inactive, so a test takes a loaded one out of service (still in the catalog, as an
+		// active = 0 row) and puts it back. False when the map is not loaded.
+		bool self_test_set_active(std::int64_t map_id, bool active);
 #endif
 
 	private:

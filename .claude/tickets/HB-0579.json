@@ -1,0 +1,22 @@
+{
+  "id": "HB-0579",
+  "summary": "Ogre export: west-facing rows duplicate the east rows",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "client",
+  "created": "2026-10-15T03:52:25Z",
+  "updated": "2026-10-15T04:55:44Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "stage/client/data/entities.hba"
+    ],
+    "tickets": [
+      "HB-0578"
+    ]
+  },
+  "body": "Source export hb-npc-wow-maker/sprite_output/ogre: in all five sheets, rows 5/6/7 (SW/W/NW) are pixel-identical to rows 3/2/1 (SE/E/NE) - same pixels, same pivots, not mirrored. The Ogre packed as display_id 84 (entities.hba sprites/entities/ogre/00-04) therefore faces east when moving west. Fix: re-export the ogre with real renders (or true mirrors with mirrored pivotX = -(w + pivotX)) for directions 5-7, then repack those rows. No client-side mirroring.\n\n## Evidence (done, 2026-10-14)\nRepacked sprites/entities/ogre/00-04 in stage/client/data/entities.hba from the re-exported sheets (00->00, 01->01, 03->02, 02->03, 04->04), using the new sprites.json rects and pivots (pivot = offsetX/offsetY, direction-major, 64 frames). After a reload from disk, every frame table matches sprites.json, every sheet pixel-matches its source PNG, and frame 0 of rows 5/6/7 differs from rows 3/2/1 in all 5 sheets. Archive sha256 da1861b77692ba6ec4e99c0afd95289f5024026868cdd75cd313ce7ac48d66e9, 655 entries. Not deployed to bin/.\n\n## Facing fix repacked (2026-10-14, client)\nRe-exported clockwise sheets repacked over ogre/00-04 (display 84) and wild_cat/00-04 (display 85) in stage/client/data/entities.hba; slots 00->00, 01->01, 03->02, 02->03, 04->04; rects and pivots from the new sprites.json (offsetX/Y as pivot, direction-major). Verified by reloading from disk: all 10 frame tables match the source (64 frames each), and the extracted pixels of ogre/00, ogre/02 and wild_cat/03 are identical to their sources. Frame 0 of each walk row matches the cyclops reference (2 = right, 6 = left). Archive sha256 8f6b2af9277dd528ea42319d03051ba7926ec9f8ed75b2ac614d74c996f64600. Not deployed.\n"
+}

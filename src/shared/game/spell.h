@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shared/game/attack_reach.h"
+
 #include <cstdint>
 
 namespace hb::shared::game
@@ -8,12 +10,11 @@ namespace hb::shared::game
 	// The spell system's shared enum codes, assigned by legacy world 0055 and STABLE (wire, cache blob, database); a new
 	// value takes the next number. Never displayed raw: labels come from lang.json (spells.md 4.2).
 
-	// THE CAST-RANGE FLOOR: a spell reaches at least the 4:3 view (20x15 tiles, corner ~12.2), applied as a FLOOR in
-	// both the cast gate (server/spell_service.cpp) and the cache row (cache_service.cpp) - they must agree.
-	constexpr int spell_view_range_tiles = 13;
-
 	// THE PROTECTION CONVENTION (user, 2026-09-07; spells.md 4.39): how much a victim is protected against one
 	// aspect - 0 none, 100 immune. Inverted and renamed in legacy world 0078; absence always means no protection.
+	// the percent-stopped range of any protection row (magic, arrow): 0 none, 100 immune
+	constexpr int protection_pct_none = 0;
+	constexpr int protection_pct_immune = 100;
 	constexpr int magic_protection_pct_none = 0;   // protects against nothing - the default everywhere
 	constexpr int magic_protection_pct_immune = 100; // total immunity, and only ever when authored outright
 

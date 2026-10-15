@@ -1,0 +1,9 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="demo.vcxproj" Id="5d3e2a10-6c68-4b7e-9d0a-0568de000001" />
+  <Folder Name="/tools/">
+    <Project Path="tools/trim_archive/trim_archive.vcxproj" Id="5d3e2a10-6c68-4b7e-9d0a-0568de000002" />
+  </Folder>
+</Solution>

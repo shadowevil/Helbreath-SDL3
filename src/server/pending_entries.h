@@ -22,6 +22,7 @@ namespace hb::server
 		std::string character_name;
 		std::int64_t map_id = 0; // resolved spawn map (hb_world maps.id)
 		spawn_point spawn;
+		bool recalled = false; // the stored position was unusable: the claim saves the landing tile (HB-0483)
 		double deadline_seconds = 0.0; // absolute monotonic deadline (loop clock)
 		// The whole character, read by the preload job (db_off_tick P4): the claim restores it with no read.
 		stored_character character;

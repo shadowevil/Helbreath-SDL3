@@ -113,6 +113,7 @@
     <ClCompile Include="inventory_panel.cpp" />
     <ClCompile Include="inventory_dialog.cpp" />
     <ClCompile Include="item_art.cpp" />
+    <ClCompile Include="doll_layout.cpp" />
     <ClCompile Include="item_catalog.cpp" />
     <ClCompile Include="tint_recolor.cpp" />
     <ClCompile Include="item_hitmask.cpp" />
@@ -136,6 +137,7 @@
     <ClCompile Include="panel.cpp" />
     <ClCompile Include="fog_field.cpp" />
     <ClCompile Include="particle_system.cpp" />
+    <ClCompile Include="particle_emitter.cpp" />
     <ClCompile Include="pet.cpp" />
     <ClCompile Include="pivot_reload.cpp" />
     <ClCompile Include="text_box.cpp" />
@@ -275,6 +277,7 @@
     <ClInclude Include="inventory_panel.h" />
     <ClInclude Include="inventory_dialog.h" />
     <ClInclude Include="item_art.h" />
+    <ClInclude Include="doll_layout.h" />
     <ClInclude Include="item_catalog.h" />
     <ClInclude Include="tint_recolor.h" />
     <ClInclude Include="item_hitmask.h" />
@@ -304,6 +307,7 @@
     <ClInclude Include="panel.h" />
     <ClInclude Include="fog_field.h" />
     <ClInclude Include="particle_system.h" />
+    <ClInclude Include="particle_emitter.h" />
     <ClInclude Include="pet.h" />
     <ClInclude Include="pivot_reload.h" />
     <ClInclude Include="text_box.h" />
@@ -387,6 +391,16 @@
     <ClInclude Include="world_assets.h" />
     <ClInclude Include="world_connection.h" />
     <ClInclude Include="worker_pool.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="client.rc" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="shaders\light_probe.hlsl" />
+    <None Include="shaders\light_depth.hlsl" />
+    <None Include="shaders\column_depth.hlsl" />
+    <None Include="shaders\walk_behind.hlsl" />
+    <None Include="shaders\bubble_fade.hlsl" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)src\shared\shared.vcxproj">

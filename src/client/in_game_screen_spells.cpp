@@ -8,7 +8,7 @@
 #include "shared/game/creature.h"
 #include "shared/game/entity_action.h" // post_action_move_hold_seconds, shared with the server
 #include "shared/game/item.h"          // item_set_bonus (the Hero set flourish)
-#include "shared/game/pathfinding.h"    // chebyshev_distance, the server's cast-range rule
+#include "shared/game/attack_reach.h"   // within_attack_reach, the one attack circle
 #include "shared/game/spell.h"          // spell_target
 #include "shared/game/tile_geometry.h"
 #include "shared/net/protocol.h"
@@ -216,8 +216,8 @@ namespace hb::client
 		{
 			return destination_aim::verdict::own_tile;
 		}
-		// the server's own rule: Chebyshev distance against the row's cast_range_tiles
-		if (game::chebyshev_distance(m_player.tile_x(), m_player.tile_y(), tile.x, tile.y) > row.cast_range_tiles)
+		// the server's own rule: the shared attack circle (HB-0415), at the row's cast_range_tiles
+		if (!game::within_attack_reach(tile.x - m_player.tile_x(), tile.y - m_player.tile_y(), row.cast_range_tiles))
 		{
 			return destination_aim::verdict::out_of_range;
 		}

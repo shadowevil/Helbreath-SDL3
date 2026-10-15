@@ -121,7 +121,26 @@ namespace hb::server
 			end_npc_interaction(session, true);
 			return nullptr;
 		}
+		// Every request, not only the open, meets the faction check (HB-0532): citizenship may change mid-shop.
+		if (!shop_access_allowed(session, *shop))
+		{
+			return nullptr;
+		}
 		return shop;
+	}
+
+	bool world_runtime::shop_access_allowed(client_session& session, const shop_definition& shop)
+	{
+		if (shop_serves(session, shop))
+		{
+			return true;
+		}
+		// The conversation stays open; only the shop is refused (HB-0527).
+		send_action_notice(session, hb::shared::net::notice_code::shop_wrong_faction);
+		log::info("shop refused: '{}' (character {}, faction {}) may not use shop {} (faction {})", session.name,
+		          session.character_id, static_cast<int>(session.entity.get_faction()), shop.id,
+		          shop.faction_restriction);
+		return false;
 	}
 
 	const row_shape& world_runtime::town_treasury_shape()
@@ -164,14 +183,22 @@ namespace hb::server
 		// The exact share in hundredths, plus the fraction carried from earlier trades (user ruling, HB-0516).
 		town_treasury& held = m_town_treasuries[*town];
 		const std::int64_t exact = trade_total * m_city_tax_percent + held.tax_remainder;
-		const std::int64_t credited = exact / hb::shared::game::city_tax_percent_whole;
-		held.gold += credited;
 		held.tax_remainder = exact % hb::shared::game::city_tax_percent_whole;
+		deposit_town_gold(town, exact / hb::shared::game::city_tax_percent_whole, unit);
+	}
+
+	void world_runtime::deposit_town_gold(std::optional<hb::shared::game::faction> town, std::int64_t gold,
+	                                      write_unit& unit)
+	{
+		if (!town.has_value() || gold < 0)
+		{
+			return;
+		}
+		town_treasury& held = m_town_treasuries[*town];
+		held.gold += gold;
 		// Absolute values in the trade's own unit: a missing row comes back, and a replay lands the same values.
 		unit.ops.push_back(shaped_row(write_kind::overwrite, town_treasury_shape(),
 		                              {static_cast<std::int64_t>(*town), held.gold, held.tax_remainder}));
-		log::debug("shop: town {} treasury +{} -> {} (carry {}/100)", static_cast<int>(*town), credited, held.gold,
-		           held.tax_remainder);
 	}
 
 	int world_runtime::taxed_sell_price(const item_definition& def) const
@@ -190,24 +217,101 @@ namespace hb::server
 		return session.gm_mode || item_serves_faction(session, def);
 	}
 
-	int world_runtime::shop_unit_value(const item_definition& def, const shop_definition& shop)
+	hb::shared::game::shop_sale_offer world_runtime::sale_offer(const client_session& session,
+	                                                            const hb::shared::net::inventory_item& item,
+	                                                            const item_definition& def,
+	                                                            const shop_definition& shop) const
 	{
-		const std::int64_t scaled = static_cast<std::int64_t>(std::max(0, def.value)) *
-		                            std::max<std::int32_t>(0, shop.buy_rate_per_mille) / hb::shared::game::shop_per_mille_unit;
-		return static_cast<int>(std::min<std::int64_t>(scaled, std::numeric_limits<int>::max()));
+		namespace game = hb::shared::game;
+		if (def.item_type == static_cast<int>(game::item_type::currency) || !def.is_sellable)
+		{
+			return {};
+		}
+		// gear is what the catalog gives a durability; its wear reads against the instance's own maximum
+		const int max_durability = def.max_durability > 0 ? std::max<int>(1, item.max_durability) : 0;
+		const bool traveler = session.entity.get_faction() == game::faction::traveler;
+		return game::shop_sale_unit_offer(def.value, shop.buy_rate_per_mille, static_cast<int>(item.current_durability),
+		                                  max_durability, traveler, m_city_tax_percent);
 	}
 
-	std::optional<int> world_runtime::missing_currency(const client_session& session, const shop_item& listing,
-	                                                   int quantity) const
+	void world_runtime::send_shop_sell_offers(client_session& session)
 	{
+		const shop_definition* shop = session.shop_id != 0 ? m_shops.shop_of(static_cast<int>(session.shop_id)) : nullptr;
+		if (shop == nullptr || session.talk_npc_guid == 0)
+		{
+			return;
+		}
+		hb::shared::net::shop_sell_offers offers;
+		offers.npc_guid = session.talk_npc_guid;
+		for (const hb::shared::net::inventory_item& item : session.inventory)
+		{
+			if (item.location != location_inventory)
+			{
+				continue;
+			}
+			hb::shared::net::shop_sell_offer_row row;
+			row.guid = item.guid;
+			const item_definition* def = m_items.definition_of(static_cast<int>(item.item_id));
+			if (shop->can_sell && def != nullptr)
+			{
+				const hb::shared::game::shop_sale_offer offer = sale_offer(session, item, *def, *shop);
+				row.sellable = offer.sellable ? 1 : 0;
+				row.unit_offer = offer.sellable ? offer.unit : 0;
+			}
+			offers.offers.push_back(row);
+		}
+		// the bag is bounded by the snapshot's own bound, which is this list's cap
+		if (!offers.fits())
+		{
+			return;
+		}
+		session.conn.queue_message(offers.serialize());
+	}
+
+	world_runtime::currency_charge world_runtime::listing_charge(const shop_item& listing, int quantity)
+	{
+		currency_charge charge;
+		charge[m_items.gold_item_id()] = static_cast<std::int64_t>(listing.gold_price) * quantity;
 		for (const listing_cost& part : listing.costs)
 		{
-			if (player_currency(session, part.currency_item_id) < static_cast<std::int64_t>(part.amount) * quantity)
+			charge[part.currency_item_id] += static_cast<std::int64_t>(part.amount) * quantity;
+		}
+		return charge;
+	}
+
+	std::optional<int> world_runtime::short_currency(const client_session& session,
+	                                                 const currency_charge& charge) const
+	{
+		for (const auto& [currency_item_id, amount] : charge)
+		{
+			if (player_currency(session, currency_item_id) < amount)
 			{
-				return part.currency_item_id;
+				return currency_item_id;
 			}
 		}
 		return std::nullopt;
+	}
+
+	bool world_runtime::spend_charge(client_session& session, const currency_charge& charge, write_unit& unit)
+	{
+		// Every currency planned first, nothing touched: one map key per currency, so the plans never overlap.
+		std::vector<std::vector<gold_debit_step>> plans;
+		for (const auto& [currency_item_id, amount] : charge)
+		{
+			std::optional<std::vector<gold_debit_step>> plan = plan_currency_debit(session, currency_item_id, amount);
+			if (!plan.has_value())
+			{
+				return false;
+			}
+			plans.push_back(std::move(*plan));
+		}
+		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
+		for (const std::vector<gold_debit_step>& plan : plans)
+		{
+			queue_gold_debit(plan, now, unit);
+			apply_gold_debit(session, plan);
+		}
+		return true;
 	}
 
 	void world_runtime::handle_shop_open(client_session& session,
@@ -239,13 +343,8 @@ namespace hb::server
 			             target->internal_name, found->shop_id);
 			return;
 		}
-		if (!shop_serves(session, *shop))
+		if (!shop_access_allowed(session, *shop))
 		{
-			// The conversation stays open; only the shop is refused (HB-0527).
-			send_action_notice(session, hb::shared::net::notice_code::shop_wrong_faction);
-			log::info("shop refused: '{}' (character {}, faction {}) may not open shop {} (faction {})", session.name,
-			          session.character_id, static_cast<int>(session.entity.get_faction()), shop->id,
-			          shop->faction_restriction);
 			return;
 		}
 
@@ -281,8 +380,42 @@ namespace hb::server
 			}
 			open.stock.push_back(std::move(row));
 		}
+		// A cap lowered live drops the oldest extras here, so the pool shown is the pool kept (HB-0537).
+		write_unit trimmed = atomic_unit(unit_shop_buyback);
+		if (trim_buyback_pool(session, shop->id, static_cast<std::size_t>(m_buyback_pool_max), trimmed) > 0)
+		{
+			enqueue_player_unit(session.character_id, std::move(trimmed));
+		}
 		open.sold = load_buyback_rows(session);
 		session.conn.queue_message(open.serialize());
+		send_shop_sell_offers(session);
+	}
+
+	std::size_t world_runtime::trim_buyback_pool(client_session& session, int shop_id, std::size_t keep,
+	                                             write_unit& unit)
+	{
+		const auto of_shop = [shop_id](const buyback_pool_row& row) { return row.shop_id == shop_id; };
+		std::size_t dropped = 0;
+		while (static_cast<std::size_t>(std::ranges::count_if(session.buyback_pool, of_shop)) > keep)
+		{
+			auto oldest = session.buyback_pool.end();
+			for (auto row = session.buyback_pool.begin(); row != session.buyback_pool.end(); ++row)
+			{
+				if (!of_shop(*row))
+				{
+					continue;
+				}
+				if (oldest == session.buyback_pool.end() || row->sold_at < oldest->sold_at ||
+				    (row->sold_at == oldest->sold_at && row->id < oldest->id))
+				{
+					oldest = row;
+				}
+			}
+			unit.ops.push_back(buyback_row_remove(oldest->id));
+			session.buyback_pool.erase(oldest);
+			++dropped;
+		}
+		return dropped;
 	}
 
 	std::vector<hb::shared::net::shop_sold_row> world_runtime::load_buyback_rows(const client_session& session) const
@@ -291,6 +424,10 @@ namespace hb::server
 		std::vector<buyback_pool_row> rows;
 		for (const buyback_pool_row& row : session.buyback_pool)
 		{
+			if (row.shop_id != static_cast<int>(session.shop_id))
+			{
+				continue; // another shop's sale: bought back only there (HB-0538)
+			}
 			if (m_items.definition_of(row.item_id) == nullptr)
 			{
 				log::warning("shop: buy-back row {} references unknown item {} (not served)", row.id, row.item_id);
@@ -301,9 +438,10 @@ namespace hb::server
 		std::sort(rows.begin(), rows.end(),
 		          [](const buyback_pool_row& a, const buyback_pool_row& b)
 		          { return a.sold_at != b.sold_at ? a.sold_at > b.sold_at : a.id > b.id; });
-		if (rows.size() > static_cast<std::size_t>(hb::shared::game::shop_buyback_pool_max))
+		// newest first, so a trim keeps the newest
+		if (rows.size() > static_cast<std::size_t>(m_buyback_pool_max))
 		{
-			rows.resize(static_cast<std::size_t>(hb::shared::game::shop_buyback_pool_max));
+			rows.resize(static_cast<std::size_t>(m_buyback_pool_max));
 		}
 
 		std::vector<hb::shared::net::shop_sold_row> sold;
@@ -423,7 +561,7 @@ namespace hb::server
 		{
 			input.known = knows_spell(session, spell->id);
 			input.for_sale = spell->buyable;
-			input.required_int = spell->required_int;
+			input.required_int = m_combat.spells.ignore_int_requirement ? 0 : spell->required_int;
 			input.required_spirit = spell->required_spirit;
 			input.price = spell->learn_cost;
 		}
@@ -492,14 +630,15 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full); // refused before the charge
 			return;
 		}
-		const std::int64_t cost = static_cast<std::int64_t>(listing->gold_price) * quantity;
+		// The WHOLE charge checked before anything is spent (HB-0506, HB-0531): a shortfall names it, changes nothing.
+		const currency_charge charge = listing_charge(*listing, quantity);
+		const std::int64_t cost = charge.at(m_items.gold_item_id()); // the gold part: taxed and audited
 		if (player_gold(session) < cost)
 		{
 			send_action_notice(session, hb::shared::net::notice_code::cannot_afford);
 			return;
 		}
-		// Every other currency checked before anything is spent (HB-0506): a shortfall names it and changes nothing.
-		if (const std::optional<int> short_of = missing_currency(session, *listing, quantity))
+		if (const std::optional<int> short_of = short_currency(session, charge))
 		{
 			send_action_notice(session, hb::shared::net::notice_code::not_enough_currency,
 			                   static_cast<std::uint32_t>(*short_of));
@@ -509,16 +648,9 @@ namespace hb::server
 		// none or all. Nothing waits on MySQL, so the whole quantity is granted and charged.
 		write_unit unit = atomic_unit(unit_shop_buy);
 		const unix_time::unix_seconds now = unix_time::now_unix_seconds();
-		if (!spend_gold(session, cost, unit))
+		if (!spend_charge(session, charge, unit))
 		{
-			return; // cannot happen after the check above; charged before granting, so a miss grants nothing
-		}
-		for (const listing_cost& part : listing->costs)
-		{
-			if (!spend_currency(session, part.currency_item_id, static_cast<std::int64_t>(part.amount) * quantity, unit))
-			{
-				return; // cannot happen after missing_currency; the unit is dropped, so nothing lands
-			}
+			return; // cannot happen after the check above; all or nothing, so a miss charges and grants nothing
 		}
 		const int granted =
 			grant_item(session, *def, quantity, def->max_durability, m_item_guids, now, unit, item_origin::bought);
@@ -536,7 +668,7 @@ namespace hb::server
 		const shop_definition* shop = validate_shop_action(session, request.npc_guid);
 		if (shop == nullptr)
 		{
-			return; // logged, and the window closed, by validate_shop_action
+			return; // logged by validate_shop_action (a dead-session or stale request closes the window; a faction refusal leaves it open)
 		}
 		// Every refusal below tells the player and logs which it was (HB-0133).
 		if (!shop->can_sell)
@@ -572,13 +704,15 @@ namespace hb::server
 			                 std::format("'{}' is not sellable", def->item_name));
 			return;
 		}
-		// HB-0521: valued at THIS shop's buy rate; a unit worth nothing here has no sale.
-		const int unit_value = shop_unit_value(*def, *shop);
-		if (unit_value <= 0)
+		// HB-0588: the one shared price - buy rate, wear (a broken item has no sale, as in 1999), the traveler halving
+		// and the tax; a unit worth nothing here has no sale. The client was shown this same offer.
+		const hb::shared::game::shop_sale_offer offer = sale_offer(session, *found, *def, *shop);
+		if (!offer.sellable)
 		{
 			refuse_shop_sell(session, request, hb::shared::net::notice_code::not_sellable,
-			                 std::format("'{}' has no sale value here (value {}, buy rate {})", def->item_name,
-			                             def->value, shop->buy_rate_per_mille));
+			                 std::format("'{}' has no sale value here (value {}, buy rate {}, durability {}/{})",
+			                             def->item_name, def->value, shop->buy_rate_per_mille, found->current_durability,
+			                             found->max_durability));
 			return;
 		}
 
@@ -588,16 +722,17 @@ namespace hb::server
 		const int stack = std::max(1, static_cast<int>(found->quantity));
 		const int durability = static_cast<int>(found->current_durability);
 		const bool sold_bound = found->is_soulbound != 0; // HB-0502: the buy-back copy keeps it
+		const std::uint16_t sold_colour = found->color_id; // HB-0603: and its dye
 		int quantity = static_cast<int>(request.quantity);
 		if (quantity <= 0 || quantity > stack)
 		{
 			quantity = stack;
 		}
 		const bool sell_all = quantity >= stack;
-		// HB-0516: the whole stack is taxed once, on the trade total, never per unit (user ruling).
-		const std::int64_t sale_total = static_cast<std::int64_t>(unit_value) * quantity;
-		const std::int64_t city_tax = hb::shared::game::city_tax_of(sale_total, m_city_tax_percent);
-		const std::int64_t credit = sale_total - city_tax;
+		// HB-0564/0588: the player is paid exactly the pushed offer - the after-tax unit price x quantity - since the
+		// tax rate never reaches the client; the town takes the rest of the trade total.
+		const std::int64_t sale_total = offer.pre_tax * quantity;
+		const std::int64_t credit = static_cast<std::int64_t>(offer.unit) * quantity;
 		// The purse takes gold only up to its cap: a sale whose credit would not fit is refused before anything
 		// changes, so no gold is ever dropped in silence.
 		if (!gold_fits(session, credit))
@@ -611,37 +746,43 @@ namespace hb::server
 		write_unit unit = atomic_unit(unit_shop_sell);
 		keep_or_remove_owned_stack(session, found, sell_all ? 0 : stack - quantity, now, unit, item_departure::sold);
 
-		// track the sale for buy-back while the pool has room; a sale past the cap still sells, it is just
-		// no longer recoverable (the client shows the pool full)
-		const bool tracked = session.buyback_pool.size() < static_cast<std::size_t>(game::shop_buyback_pool_max);
+		// Tracked for buy-back: a full pool drops its oldest row in this same unit to make room (HB-0537). A cap of 0
+		// tracks nothing.
+		const std::size_t pool_cap = static_cast<std::size_t>(m_buyback_pool_max);
+		const bool tracked = pool_cap > 0;
+		trim_buyback_pool(session, shop->id, tracked ? pool_cap - 1 : 0, unit);
 		if (tracked)
 		{
 			buyback_pool_row row;
 			row.id = m_buyback_ids.take();
+			row.shop_id = shop->id;
 			row.item_id = item_id;
 			row.quantity = quantity;
 			row.sale_value = static_cast<int>(credit);
 			row.current_durability = durability;
 			row.sold_at = unix_time::to_db(now);
 			row.is_soulbound = sold_bound;
+			row.color_id = sold_colour;
 			unit.ops.push_back(buyback_row_insert(row.id, {{"account_id", session.account_id},
 			                                               {"character_id", session.character_id},
+			                                               {"shop_id", static_cast<std::int64_t>(shop->id)},
 			                                               {"item_id", static_cast<std::int64_t>(item_id)},
 			                                               {"quantity", static_cast<std::int64_t>(quantity)},
 			                                               {"sale_value", credit},
 			                                               {"current_durability", static_cast<std::int64_t>(durability)},
 			                                               {"sold_at", row.sold_at},
-			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}}}));
+			                                               {"is_soulbound", std::int64_t{sold_bound ? 1 : 0}},
+			                                               {"color_id", static_cast<std::int64_t>(sold_colour)}}));
 			session.buyback_pool.push_back(row);
 		}
 		grant_gold(session, credit, gold_source::sale, unit);
-		credit_city_tax(town_of_map(session.map_id), sale_total, unit);
+		deposit_town_gold(town_of_map(session.map_id), sale_total - credit, unit);
 		enqueue_player_unit(session.character_id, std::move(unit));
 		send_inventory_snapshot(session);
 		send_shop_state(session);
 		log::info("shop audit: '{}' (character {}) SOLD {}x '{}' (guid {}) for {} gold at shop {}{}",
 		          session.name, session.character_id, quantity, def->item_name, request.guid, credit, shop->id,
-		          tracked ? "" : " [buy-back pool full - not tracked]");
+		          tracked ? "" : " [buy-back off - not tracked]");
 	}
 
 	void world_runtime::refuse_shop_sell(client_session& session, const hb::shared::net::shop_sell_request& request,
@@ -662,12 +803,17 @@ namespace hb::server
 		}
 		// The session's own pool (loaded at entry): a row of another character is simply not in it.
 		const auto pooled = std::find_if(session.buyback_pool.begin(), session.buyback_pool.end(),
-		                                 [&request](const buyback_pool_row& row)
-		                                 { return row.id == static_cast<std::int64_t>(request.buyback_id); });
+		                                 [&request, shop](const buyback_pool_row& row)
+		                                 {
+			                                 // only this shop's own sales (HB-0538)
+			                                 return row.id == static_cast<std::int64_t>(request.buyback_id) &&
+			                                        row.shop_id == shop->id;
+		                                 });
 		if (pooled == session.buyback_pool.end())
 		{
-			log::debug("shop: '{}' asked for buy-back row {}, not in its pool (already bought back, or not its own)",
-			           session.name, request.buyback_id);
+			// already bought back, evicted past the cap (HB-0537), or not its own: gone, and the list is refreshed
+			send_action_notice(session, hb::shared::net::notice_code::item_gone);
+			send_shop_state(session);
 			return;
 		}
 		const std::int64_t buyback_id = pooled->id;
@@ -700,7 +846,7 @@ namespace hb::server
 			send_action_notice(session, hb::shared::net::notice_code::inventory_full);
 			return; // refused before the charge; the row stays in the pool
 		}
-		// The taken share of the sale, rounded down (the paid value x taken, as the sale was priced), at the usual markup.
+		// The taken share of the sale, rounded down; it costs exactly what the seller received (HB-0564), untaxed.
 		const int taken_sale_value = static_cast<int>(static_cast<std::int64_t>(sale_value) * taken / quantity);
 		const std::int64_t price = hb::shared::game::shop_buyback_price(taken_sale_value, m_shop_rates);
 		if (player_gold(session) < price)
@@ -720,8 +866,7 @@ namespace hb::server
 		}
 		const int granted = grant_item(session, *def, taken, restore_durability, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, item_origin::bought_back,
-		                               pooled->is_soulbound);
-		credit_city_tax(town_of_map(session.map_id), price, unit);
+		                               pooled->is_soulbound, pooled->color_id);
 		if (taken < quantity)
 		{
 			pooled->quantity = quantity - taken;
@@ -761,6 +906,7 @@ namespace hb::server
 		{
 			item.current_durability = item.max_durability;
 			session.worn_item_guids.erase(item.guid); // the restore writes the absolute value itself
+			session.durability_unsent.erase(item.guid); // the repair's snapshot carries the value
 			unit.ops.push_back(item_row_update(
 				item.guid, {{"current_durability", static_cast<std::int64_t>(item.max_durability)},
 				            {"last_updated", now}}));
@@ -850,7 +996,7 @@ namespace hb::server
 
 	std::int64_t world_runtime::player_gold(const client_session& session) const
 	{
-		return player_currency(session, hb::shared::game::gold_item_id);
+		return player_currency(session, m_items.gold_item_id());
 	}
 
 	std::int64_t world_runtime::player_currency(const client_session& session, int currency_item_id) const
@@ -868,7 +1014,7 @@ namespace hb::server
 
 	bool world_runtime::spend_gold(client_session& session, std::int64_t amount, write_unit& unit)
 	{
-		return spend_currency(session, hb::shared::game::gold_item_id, amount, unit);
+		return spend_currency(session, m_items.gold_item_id(), amount, unit);
 	}
 
 	bool world_runtime::spend_currency(client_session& session, int currency_item_id, std::int64_t amount,
@@ -957,10 +1103,10 @@ namespace hb::server
 		{
 			return 0;
 		}
-		const item_definition* def = m_items.definition_of(game::gold_item_id);
+		const item_definition* def = m_items.definition_of(m_items.gold_item_id());
 		if (def == nullptr)
 		{
-			log::error("gold: gold item definition (id {}) missing - {} gold not granted", game::gold_item_id, amount);
+			log::error("gold: gold item definition (id {}) missing - {} gold not granted", m_items.gold_item_id(), amount);
 			return 0;
 		}
 		// player_gold_gaining may change it, or refuse it (0).
@@ -970,7 +1116,15 @@ namespace hb::server
 			return 0;
 		}
 		// A new stack arrives as what paid it; currency never wears.
-		const item_origin origin = source == gold_source::pickup ? item_origin::picked_up : item_origin::sale_proceeds;
+		item_origin origin = item_origin::sale_proceeds;
+		if (source == gold_source::pickup)
+		{
+			origin = item_origin::picked_up;
+		}
+		else if (source == gold_source::granted)
+		{
+			origin = item_origin::granted;
+		}
 		const int granted = grant_item(session, *def, static_cast<int>(gained), 0, m_item_guids,
 		                               unix_time::now_unix_seconds(), unit, origin);
 		if (granted < gained)
@@ -987,7 +1141,7 @@ namespace hb::server
 		{
 			return true;
 		}
-		const item_definition* def = m_items.definition_of(hb::shared::game::gold_item_id);
+		const item_definition* def = m_items.definition_of(m_items.gold_item_id());
 		return def != nullptr && amount <= static_cast<std::int64_t>(unlimited_stack_cap) &&
 		       bag_intake_of(session, *def, static_cast<int>(amount)).accepted >= amount;
 	}

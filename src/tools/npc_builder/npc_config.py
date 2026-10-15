@@ -11,6 +11,7 @@ STAGE_DATA = os.path.join(REPO, "stage", "client", "data")
 OUTPUT_ROOT = os.path.join(REPO, "working", "npc_builds")
 CACHE_DIR = os.path.join(OUTPUT_ROOT, "_cache")
 RECIPE_DIR = os.path.join(OUTPUT_ROOT, "_recipes")
+TINT_DIR = os.path.join(OUTPUT_ROOT, "_tints")
 DB_SCRIPT = os.path.join(REPO, "src", "tools", "scripts", "db_schemas.ps1")
 HBACLI_ENV = "HBACLI"
 HBACLI_DEFAULT = os.path.abspath(os.path.join(REPO, "..", "hba-lib", "build", "bin", "x64", "release", "hbacli.exe"))
@@ -54,11 +55,15 @@ ITEMS_JSON_ENTRY = "data/items.json"
 SHEET_NAME = "{:02d}"
 
 # shared/game/appearance.h appearance_usage
-USAGE_SKIN, USAGE_HAIR, USAGE_UNDERWEAR, USAGE_ITEM = 1, 2, 3, 6
+USAGE_SKIN, USAGE_HAIR, USAGE_UNDERWEAR, USAGE_ARMOR, USAGE_WEAPON, USAGE_ITEM = 1, 2, 3, 4, 5, 6
+BLEND_ADD, BLEND_LUMINANCE = 0, 1      # appearance_colors.blend_mode: signed offsets / luminance recolour
+OFFSET_MAX = 255                       # add rows hold offsets in -255..255
+AUTHORABLE_USAGES = (USAGE_ARMOR, USAGE_WEAPON, USAGE_ITEM)
 
 # shared/game/item.h equip_position
 EP_NONE, EP_HEAD, EP_BODY, EP_UNDER_ARMOR, EP_PANTS, EP_FEET, EP_NECK = 0, 1, 2, 3, 4, 5, 6
 EP_LEFT_HAND, EP_RIGHT_HAND, EP_TWO_HAND, EP_BACK, EP_BOW, EP_FULL_BODY = 7, 8, 9, 12, 13, 15
+WEAPON_POSITIONS = (EP_RIGHT_HAND, EP_TWO_HAND, EP_BOW)   # instance colour uses the weapon usage here (HB-0569)
 EQUIP_POSITION_NAMES = {1: "head", 2: "body", 3: "under_armor", 4: "pants", 5: "feet", 6: "neck", 7: "left_hand",
 	8: "right_hand", 9: "two_hand", 12: "back", 13: "bow", 15: "full_body"}
 
@@ -81,7 +86,7 @@ LUMA_RED, LUMA_GREEN, LUMA_BLUE = 0.3, 0.59, 0.11
 MIN_LUMA_EXPONENT, MAX_LUMA_EXPONENT = 0.25, 4.0
 LUMA_EPSILON = 0.01
 
-# client/item_ui_constants.h doll_anchors (male x,y then female x,y per equip_position) and the reference point
+# items.hba data/doll_layout.json was client/item_ui_constants.h doll_anchors (male x,y then female x,y per equip_position) and the reference point
 DOLL_ANCHORS = {1: (72, 135, 72, 139), 2: (171, 290, 171, 290), 3: (171, 290, 171, 290), 4: (171, 290, 171, 290),
 	5: (171, 290, 171, 290), 6: (35, 120, 35, 120), 7: (90, 170, 84, 175), 8: (57, 186, 60, 191),
 	9: (57, 186, 60, 191), 10: (32, 193, 32, 193), 11: (98, 182, 98, 182), 12: (41, 137, 45, 143),

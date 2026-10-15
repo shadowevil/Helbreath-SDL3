@@ -1,0 +1,20 @@
+{
+  "id": "HB-0567",
+  "summary": "NPC builder: author new item tints with live preview",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T17:57:20Z",
+  "updated": "2026-10-14T19:03:23Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/tools/npc_builder/app.js"
+    ],
+    "tickets": []
+  },
+  "body": "User request 2026-10-14: \"build onto the NPC builder so I can author new item tints as I see fit\".\n\nTints are game data (hb_world palette), so the builder authors and previews new tints in its own files and hands accepted ones to SQL as a migration; the game DB stays the truth.\n\n**User hand-test 2026-10-14:** Live draft preview, add, edit and export all working.\n"
+}

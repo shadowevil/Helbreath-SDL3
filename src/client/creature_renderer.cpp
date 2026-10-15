@@ -15,8 +15,8 @@ namespace hb::client
 	namespace game = hb::shared::game;
 
 	creature_renderer::creature_renderer(renderer& target, const asset_archives& archives,
-	                                     const game::entity_registry& registry)
-		: m_target(target), m_archives(archives), m_registry(registry)
+	                                     const game::entity_registry& registry, entity_hitmask& hitmask)
+		: m_target(target), m_archives(archives), m_registry(registry), m_hitmask(hitmask)
 	{
 	}
 
@@ -39,11 +39,15 @@ namespace hb::client
 
 		const std::string prefix = std::string(entity_art_group_prefix) + entry->internal_name;
 		art.sheets = std::make_unique<sprite_collection>(entry->internal_name);
-		const bool loaded = art.sheets->load_group(m_target, m_archives, prefix);
-		if (loaded)
+		// one decode feeds the shadow caster, the hitmask and the sprites; it is freed when this scope ends
+		std::vector<loaded_sprite> decoded = m_archives.load_group(prefix);
+		if (!decoded.empty())
 		{
 			// the shadow caster reads the SAME group, so it indexes by the same (action sheet, frame)
-			art.usable = art.shadow.load(m_archives, prefix);
+			const bool shadowed = art.shadow.load_decoded(decoded, prefix);
+			m_hitmask.build_from_decoded(display_id, prefix, decoded);
+			// last: the sprite collection takes the sheets over
+			art.usable = shadowed && art.sheets->load_decoded(m_target, std::move(decoded), prefix);
 		}
 		if (!art.usable)
 		{

@@ -23,7 +23,14 @@ namespace hb::client::appearance
 		stored_palette() = std::move(rows);
 	}
 
-	color color_of(game::appearance_usage usage, std::uint16_t id)
+	// the plain colour of a luminance-mode row (skin, underwear and hair rows always are)
+	static color plain_color(const palette_tint& tint)
+	{
+		return color{static_cast<std::uint8_t>(tint.r), static_cast<std::uint8_t>(tint.g),
+		             static_cast<std::uint8_t>(tint.b)};
+	}
+
+	palette_tint color_of(game::appearance_usage usage, std::uint16_t id)
 	{
 		const std::vector<net::appearance_color_cache_row>& rows = stored_palette();
 		const std::uint16_t settled = net::appearance_color_or_first(rows, usage, id);
@@ -31,17 +38,17 @@ namespace hb::client::appearance
 		{
 			if (row.usage == static_cast<std::uint8_t>(usage) && row.id == settled)
 			{
-				return color{row.red, row.green, row.blue};
+				return palette_tint{static_cast<game::tint_blend>(row.blend_mode), row.red, row.green, row.blue};
 			}
 		}
-		return untinted_color;
+		return palette_tint{game::tint_blend::luminance, untinted_color.r, untinted_color.g, untinted_color.b};
 	}
 
 	appearance_tints tints_for(const game::appearance& look)
 	{
-		return {color_of(game::appearance_usage::skin, look.skin),
-		        color_of(game::appearance_usage::underwear, look.underwear_color),
-		        color_of(game::appearance_usage::hair, look.hair_color)};
+		return {plain_color(color_of(game::appearance_usage::skin, look.skin)),
+		        plain_color(color_of(game::appearance_usage::underwear, look.underwear_color)),
+		        plain_color(color_of(game::appearance_usage::hair, look.hair_color))};
 	}
 
 	std::vector<std::uint16_t> ids_of(game::appearance_usage usage)

@@ -229,7 +229,7 @@ namespace hb::server
 		                                   .reach = {.min_tiles = melee_reach, .max_tiles = past_sight}};
 		install(sc::attack_list{long_swing}, attack_hooks);
 		const std::optional<hb::shared::net::attack_event> far_swing = gate(mid_gap);
-		check(sim.reach_of(hunter) == hb::shared::game::spell_view_range_tiles && far_swing.has_value() &&
+		check(sim.reach_of(hunter) == hb::shared::game::attack_reach_tiles && far_swing.has_value() &&
 		          sim.m_scripts.refused_answers(sc::hook_id::creature_before_attack) == 1,
 		      "declared attacks: a reach past the view range (not the sight) is clamped to it and counted as refused");
 
@@ -239,6 +239,34 @@ namespace hb::server
 		check(!unscripted.has_value() && sim.reach_of(hunter) == melee_reach &&
 		          calls_of_hook(journal, sc::hook_id::creature_before_attack) == 0,
 		      "declared attacks: with no declaration the creature's own swing and reach stand");
+
+		// AN UNKNOWN SPELL ID (a script naming a missing spell) has a band nothing holds: no crash, no cast.
+		constexpr std::int32_t missing_spell_id = 65'000;
+		const sc::attack_option ghost_spell{.kind = sc::attack_kind::spell,
+		                                    .spell_id = missing_spell_id,
+		                                    .reach = {.min_tiles = spell_from, .max_tiles = spell_reach},
+		                                    .cast_with_swing = true};
+		install(sc::attack_list{ghost_spell}, attack_hooks);
+		hunter.current_mp = ample_mana;
+		const std::size_t casts_ghost = sim.m_pending_casts.size();
+		const std::optional<hb::shared::net::attack_event> ghost_cast = gate(spell_gap);
+		check(!sim.attack_band(ghost_spell).holds(spell_gap) && !ghost_cast.has_value() &&
+		          sim.m_pending_casts.size() == casts_ghost,
+		      "declared attacks: a creature naming an unknown spell id has no reach and casts nothing");
+
+		// THE CIRCLE FOR SPELLS (HB-0415): a spell band is held against the circle's whole-tile gap, so a creature at
+		// (13,13) - 18.4 tiles out - cannot cast and one at (15,0) can; a swing's melee band stays on the square.
+		const sc::reach_band full_circle{.min_tiles = melee_reach, .max_tiles = game::attack_reach_tiles};
+		check(!full_circle.holds(game::reach_gap_tiles(13, 13)) && full_circle.holds(game::reach_gap_tiles(15, 0)) &&
+		          full_circle.holds(game::reach_gap_tiles(10, 11)) && !full_circle.holds(game::reach_gap_tiles(11, 11)) &&
+		          full_circle.holds(game::reach_gap_tiles(12, 9)),
+		      "declared attacks: a spell band holds (15,0), (10,11) and (12,9) but not (13,13) or (11,11)");
+		const sc::reach_band melee_band = clamped_reach({.min_tiles = melee_reach, .max_tiles = melee_reach});
+		check(melee_band.holds(game::chebyshev_distance(0, 0, 1, 1)) &&
+		          !melee_band.holds(game::chebyshev_distance(0, 0, 2, 0)) &&
+		          clamped_reach({.min_tiles = melee_reach, .max_tiles = past_sight}).max_tiles ==
+		              game::attack_reach_tiles,
+		      "declared attacks: a melee band still measures the square (a diagonal neighbour is adjacent)");
 		return check.ok();
 	}
 
@@ -1363,6 +1391,37 @@ namespace hb::server
 		          gone_message.payload.size() == net::message_id_size + vanished_payload_bytes,
 		      "pets: entity_vanished carries its reason in a 5-byte payload");
 
+		// HB-0544, on the same verify world: the seeded animation rows load as exactly the compiled defaults and the blob
+		// round-trips; the resource id is pinned, and a malformed blob parses as nothing.
+		net::cache_service animation_cache;
+		const std::array animation_owned = {net::cache_resource::animation};
+		const std::array<std::string, 1> animation_locales = {std::string(net::cache_default_locale)};
+		const bool animation_loaded = animation_cache.load(world, animation_owned, animation_locales);
+		const std::span<const std::uint8_t> animation_bytes =
+			animation_cache.structure_bytes(net::cache_resource::animation);
+		const std::optional<game::animation_table> seeded_animation = net::parse_animation_blob(animation_bytes);
+		const std::vector<std::uint8_t> default_blob = net::serialize_animation_blob(game::default_animation);
+		constexpr std::size_t timing_bytes = 4; // u16 period + u8 frames + u8 loops
+		constexpr std::size_t count_bytes = 3;  // hair count + the two action counts
+		constexpr std::size_t animation_blob_bytes =
+			count_bytes + timing_bytes * (game::entity_action_count + game::creature_action_count);
+		check(animation_loaded && seeded_animation.has_value() && *seeded_animation == game::default_animation &&
+		          default_blob.size() == animation_blob_bytes &&
+		          std::ranges::equal(default_blob, animation_bytes),
+		      "animation: the seeded action_timings + hair_styles equal the compiled defaults, byte for byte");
+		std::vector<std::uint8_t> zero_hair = default_blob;
+		zero_hair[0] = 0;
+		std::vector<std::uint8_t> animation_trailing = default_blob;
+		animation_trailing.push_back(0);
+		std::vector<std::uint8_t> short_count = default_blob;
+		short_count[1] = static_cast<std::uint8_t>(game::entity_action_count - 1);
+		constexpr std::uint16_t pinned_animation_id = 23;
+		check(!net::parse_animation_blob(zero_hair).has_value() && !net::parse_animation_blob(animation_trailing).has_value() &&
+		          !net::parse_animation_blob(short_count).has_value() &&
+		          static_cast<std::uint16_t>(net::cache_resource::animation) == pinned_animation_id &&
+		          !net::is_localized_cache_resource(net::cache_resource::animation),
+		      "animation: cache resource 23 is a structure; a zero hair count, wrong action count or trailing byte is refused");
+
 		// HB-0442, on the same verify world: the appearance_colors cache loads, round-trips, and settles a stored id.
 		net::cache_service palette_cache;
 		const std::array palette_owned = {net::cache_resource::appearance_colors};
@@ -1377,6 +1436,25 @@ namespace hb::server
 		          net::serialize_appearance_colors_blob(palette) ==
 		              std::vector<std::uint8_t>(palette_bytes.begin(), palette_bytes.end()),
 		      "appearance colors: the cache loads the seeded palette sorted by (usage, id) and round-trips byte for byte");
+		// HB-0569: a row carries blend_mode and signed channels; the reader consumes the blob exactly; every loaded row
+		// holds its mode's range (luminance 0..255, add -255..255).
+		constexpr std::int16_t signed_offset = -99;
+		const std::vector<net::appearance_color_cache_row> signed_rows = {
+			net::appearance_color_cache_row{.usage = static_cast<std::uint8_t>(game::appearance_usage::armor), .id = 10,
+		                                    .blend_mode = static_cast<std::uint8_t>(game::tint_blend::add),
+		                                    .red = signed_offset, .green = 0, .blue = 255}};
+		std::vector<std::uint8_t> signed_bytes = net::serialize_appearance_colors_blob(signed_rows);
+		const bool signed_round_trip = net::parse_appearance_colors_blob(signed_bytes) == signed_rows;
+		signed_bytes.push_back(0);
+		const bool palette_in_range = std::ranges::all_of(palette, [](const net::appearance_color_cache_row& row)
+		{
+			const bool luminance = row.blend_mode == static_cast<std::uint8_t>(game::tint_blend::luminance);
+			const int low = luminance ? 0 : -255;
+			return (luminance || row.blend_mode == static_cast<std::uint8_t>(game::tint_blend::add)) && row.red >= low &&
+			       row.green >= low && row.blue >= low && row.red <= 255 && row.green <= 255 && row.blue <= 255;
+		});
+		check(signed_round_trip && net::parse_appearance_colors_blob(signed_bytes).empty() && palette_in_range,
+		      "appearance colors: blend_mode and signed channels round-trip, a trailing byte is refused, loaded rows hold their range");
 		constexpr std::uint16_t missing_color = 0xFFFF;
 		const std::uint16_t first_skin =
 			net::appearance_color_or_first(palette, game::appearance_usage::skin, missing_color);

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0585",
+  "summary": "1999 values: upgrade tiers, Advanced Wand MS10-30, older items",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T11:53:01Z",
+  "updated": "2026-10-15T12:25:13Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0584"
+    ]
+  },
+  "body": "User 2026-10-15 follow-ups to HB-0584:\n- Dark Knight Master Sword is an upgrade of the Dark Knight Giant Sword: 15-25% better.\n- Dark Mage Master Wand is the same kind of 15-25% upgrade over the Dark Mage Magic Wand, applied to magic damage.\n- Advanced Magic Wand becomes three items, MS10/MS20/MS30, at +5/+10/+15% damage over the basic magic wand.\n- Kite = Lagi Shield and Heater = Knight Shield are confirmed. Golden Axe = GoldenAxe(LLF) is confirmed.\n- Every older in-game item (ids 1-68, 70) with a 1999 match is set to its 1999 values (the Short Bow prompted this), with a low-confidence list.\n"
+}

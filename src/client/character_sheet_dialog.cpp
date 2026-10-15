@@ -7,13 +7,15 @@
 #include "item_art.h"
 #include "item_catalog.h"
 #include "item_text.h" // display_name: the name a slot row reports
-#include "item_ui_constants.h" // doll_anchor_offset - the on-doll overlay anchors, shared with the portrait
+#include "doll_layout.h" // the on-doll overlay anchors, shared with the portrait
+#include "item_ui_constants.h" // item_double_click_window / _slop
 #include "lang.h"
 #include "panel.h" // draw_outline (the 1px box border)
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
 
+#include "shared/game/animation_table.h"
 #include "shared/game/item.h"
 #include "shared/util/units.h"
 
@@ -56,9 +58,9 @@ namespace hb::client
 			return layer_cape;
 		case ep::right_hand:
 		case ep::two_hand:
+		case ep::bow:
 			return layer_main_hand;
 		case ep::left_hand:
-		case ep::bow:
 			return layer_off_hand;
 		default:
 			return layer_undrawn;
@@ -346,7 +348,7 @@ namespace hb::client
 		}
 		int off_x = 0;
 		int off_y = 0;
-		if (!doll_anchor_offset(item.worn_slot, sex, off_x, off_y))
+		if (!doll_layout::anchor_offset(item.worn_slot, sex, off_x, off_y))
 		{
 			return -1;
 		}
@@ -431,6 +433,7 @@ namespace hb::client
 		payload.guid = worn->guid;
 		payload.display_id = worn->display_id;
 		payload.item_id = worn->item_id;
+		payload.color_id = worn->color_id;
 		payload.inventory_frame = inventory_frame;
 		payload.equip_position = worn->equip_position;
 		payload.source_kind = drag_source_kind::equip_slot;
@@ -492,7 +495,7 @@ namespace hb::client
 		const appearance::appearance_tints tints = appearance::tints_for(m_look);
 		const int sex = m_look.sex % game::appearance_sex_count;
 		const hb::shared::sprite_sheet::sprite_frame body = m_doll[doll_body].get_frame(0);
-		const int hair = m_look.hair_style % game::appearance_hair_style_count;
+		const int hair = m_look.hair_style % game::animations().hair_style_count;
 
 		m_doll[doll_body].draw_tinted(target, 0, anchor_x, anchor_y, tints.skin);
 		m_doll[doll_underwear].draw_tinted(target, 0, anchor_x, anchor_y, tints.underwear);
@@ -522,7 +525,7 @@ namespace hb::client
 		{
 			const item_art::frame_ref art =
 				item_art::resolve(target, ctx.item_atlases, item_catalog::equip_atlas_sprite, o.display_id, o.frame,
-				                  o.color_id);
+				                  o.color);
 			art.art->draw(target, art.frame, o.draw_x, o.draw_y);
 			if (o.guid == m_hover_worn_guid)
 			{

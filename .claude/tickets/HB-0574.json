@@ -1,0 +1,18 @@
+{
+  "id": "HB-0574",
+  "summary": "Client sound bindings warn at every launch",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T21:45:37Z",
+  "updated": "2026-10-14T21:45:37Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Seen in the HB-0568 demo play test and in the real game: the client logs 5 'sound bindings ... names 2 sounds' warnings at every launch, from its own data.\n"
+}

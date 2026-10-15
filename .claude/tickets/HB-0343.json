@@ -1,7 +1,7 @@
 {
   "id": "HB-0343",
   "summary": "Script the HLSL shader embed (compile DXIL + SPIR-V, write the byte arrays)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "pm",
   "created": "2026-10-04T20:42:28Z",
-  "updated": "2026-10-05T00:04:57Z",
+  "updated": "2026-10-14T18:23:28Z",
   "links": {
     "commits": [],
     "files": [

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0549",
+  "summary": "NPC builder reads doll layout from items.hba instead of its own copy",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:29:14Z",
+  "updated": "2026-10-14T15:29:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0469"
+    ]
+  },
+  "body": "Follow-up from HB-0469: src/tools/npc_builder/npc_config.py:84 still keeps its own DOLL_ANCHORS copy of the paper-doll layout. It should read data/doll_layout.json from items.hba so the layout has one source.\n"
+}

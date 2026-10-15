@@ -11,6 +11,8 @@
 #include <schemata/query/rows.h>
 #include <schemata/schema/migrate.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <format>
 #include <type_traits>
@@ -178,6 +180,13 @@ namespace hb::shared::db
 			return filter;
 		}
 
+		// The one ASCII case rule for column names, as the live RowView lookup applies it.
+		bool equal_ignoring_ascii_case(std::string_view left, std::string_view right)
+		{
+			return std::ranges::equal(left, right, [](char a, char b)
+			                          { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+		}
+
 		// The rows a write reaches: no condition is every row, which Schemata has a write say outright.
 		schemata::RowFilter reaching(const where& condition)
 		{
@@ -200,37 +209,97 @@ namespace hb::shared::db
 
 	std::size_t live_row::width() const
 	{
-		return m_row.size();
+		if (m_row == nullptr)
+		{
+			return (*m_rows)[m_index].width();
+		}
+		return m_row->size();
 	}
 
 	std::optional<column_index> live_row::find_column(std::string_view name) const
 	{
-		return m_row.column_index(name);
+		if (m_row == nullptr)
+		{
+			const std::vector<std::string>& names = m_rows->columns();
+			for (column_index at = 0; at < names.size(); ++at)
+			{
+				if (equal_ignoring_ascii_case(names[at], name))
+				{
+					return at;
+				}
+			}
+			return std::nullopt;
+		}
+		return m_row->column_index(name);
 	}
 
 	bool live_row::is_null(column_index column) const
 	{
-		return m_row.is_null(column);
+		if (m_row == nullptr)
+		{
+			return (*m_rows)[m_index].is_null(column);
+		}
+		return m_row->is_null(column);
 	}
 
 	std::int64_t live_row::int64(column_index column) const
 	{
-		return m_row.get_int64(column);
+		if (m_row == nullptr)
+		{
+			const value& cell = (*m_rows)[m_index].cell(column);
+			if (std::holds_alternative<std::nullptr_t>(cell))
+			{
+				return 0;
+			}
+			return std::get<std::int64_t>(cell);
+		}
+		return m_row->get_int64(column);
 	}
 
 	double live_row::real(column_index column) const
 	{
-		return m_row.get_double(column);
+		if (m_row == nullptr)
+		{
+			const value& cell = (*m_rows)[m_index].cell(column);
+			if (std::holds_alternative<std::nullptr_t>(cell))
+			{
+				return 0.0;
+			}
+			if (const std::int64_t* whole = std::get_if<std::int64_t>(&cell))
+			{
+				return static_cast<double>(*whole);
+			}
+			return std::get<double>(cell);
+		}
+		return m_row->get_double(column);
 	}
 
 	std::string_view live_row::text(column_index column) const
 	{
-		return m_row.get_text(column);
+		if (m_row == nullptr)
+		{
+			const value& cell = (*m_rows)[m_index].cell(column);
+			if (std::holds_alternative<std::nullptr_t>(cell))
+			{
+				return {};
+			}
+			return std::get<std::string>(cell);
+		}
+		return m_row->get_text(column);
 	}
 
 	std::span<const std::uint8_t> live_row::blob(column_index column) const
 	{
-		return as_bytes(m_row.get_blob(column));
+		if (m_row == nullptr)
+		{
+			const value& cell = (*m_rows)[m_index].cell(column);
+			if (std::holds_alternative<std::nullptr_t>(cell))
+			{
+				return {};
+			}
+			return std::get<std::vector<std::uint8_t>>(cell);
+		}
+		return as_bytes(m_row->get_blob(column));
 	}
 
 	database::database(attach_key, connection& owner, schema_kind kind, const schemata::Model& model)

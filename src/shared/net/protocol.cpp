@@ -319,10 +319,11 @@ namespace hb::shared::net
 			writer.write_u8(item.worn_slot);
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_x));
 			writer.write_u16(static_cast<std::uint16_t>(item.pos_y));
-			writer.write_u8(item.pos_z);
+			writer.write_u16(item.pos_z);
 			writer.write_u16(item.current_durability);
 			writer.write_u16(item.max_durability);
 			writer.write_u8(item.is_soulbound); // appended (HB-0502)
+			writer.write_u16(item.color_id); // appended (HB-0597)
 		}
 
 		void read_inventory_item(payload_reader& reader, inventory_item& item)
@@ -334,10 +335,11 @@ namespace hb::shared::net
 			item.worn_slot = reader.read_u8();
 			item.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			item.pos_y = static_cast<std::int16_t>(reader.read_u16());
-			item.pos_z = reader.read_u8();
+			item.pos_z = reader.read_u16();
 			item.current_durability = reader.read_u16();
 			item.max_durability = reader.read_u16();
 			item.is_soulbound = reader.read_u8();
+			item.color_id = reader.read_u16();
 		}
 
 		// the buy-back pool list (shop_open and shop_state carry the identical shape)
@@ -758,6 +760,7 @@ namespace hb::shared::net
 		writer.write_i32(shop_buyback_markup_per_mille);
 		writer.write_i32(shop_repair_rate_per_mille);
 		writer.write_i32(ranged_max_range_tiles);
+		writer.write_u8(spell_int_requirement_ignored);
 		return writer.take();
 	}
 
@@ -777,6 +780,7 @@ namespace hb::shared::net
 			rules.shop_buyback_markup_per_mille = reader.read_i32();
 			rules.shop_repair_rate_per_mille = reader.read_i32();
 			rules.ranged_max_range_tiles = reader.read_i32();
+			rules.spell_int_requirement_ignored = reader.read_u8();
 		});
 	}
 
@@ -1289,6 +1293,50 @@ namespace hb::shared::net
 		});
 	}
 
+	message shop_sell_offers::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u32(npc_guid);
+		// the caller checked fits(); every row is written, so an oversize list fails at the frame, never quietly
+		writer.write_u16(static_cast<std::uint16_t>(offers.size()));
+		for (const shop_sell_offer_row& row : offers)
+		{
+			writer.write_u64(row.guid);
+			writer.write_i32(row.unit_offer);
+			writer.write_u8(row.sellable);
+		}
+		return writer.take();
+	}
+
+	std::optional<shop_sell_offers> shop_sell_offers::deserialize(const message& received)
+	{
+		bool within_bound = true;
+		std::optional<shop_sell_offers> value =
+			read_message<shop_sell_offers>(received, [&within_bound](payload_reader& reader, auto& offers_message)
+		{
+			offers_message.npc_guid = reader.read_u32();
+			const std::size_t count = reader.read_u16();
+			if (count > max_shop_sell_offers)
+			{
+				within_bound = false; // refused, never clamped
+				return;
+			}
+			offers_message.offers.reserve(count);
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
+			{
+				shop_sell_offer_row row;
+				row.guid = reader.read_u64();
+				row.unit_offer = reader.read_i32();
+				row.sellable = reader.read_u8();
+				offers_message.offers.push_back(row);
+			}
+		});
+		if (!within_bound)
+		{
+			return std::nullopt;
+		}
+		return value;
+	}
 	//============================================================================
 	// chat (.claude/design/plans/completed/chat_system.md)
 	//============================================================================
@@ -1429,6 +1477,99 @@ namespace hb::shared::net
 			return std::nullopt;
 		}
 		return result;
+	}
+
+	message chat_value_query::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(command_id);
+		writer.write_u8(position);
+		writer.write_u16(query_id);
+		const std::size_t size = std::min(player_name.size(), character_name_size);
+		writer.write_u8(static_cast<std::uint8_t>(size));
+		for (std::size_t byte = 0; byte < size; ++byte)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(player_name[byte]));
+		}
+		return writer.take();
+	}
+
+	std::optional<chat_value_query> chat_value_query::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<chat_value_query> query =
+			read_message<chat_value_query>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			value.command_id = reader.read_u16();
+			value.position = reader.read_u8();
+			value.query_id = reader.read_u16();
+			const std::size_t size = reader.read_u8();
+			if (size == 0 || size > character_name_size || size > reader.remaining())
+			{
+				well_formed = false;
+				return;
+			}
+			value.player_name.assign(size, char{});
+			for (std::size_t byte = 0; byte < size; ++byte)
+			{
+				value.player_name[byte] = static_cast<char>(reader.read_u8());
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return query;
+	}
+
+	message chat_value_options::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(query_id);
+		writer.write_u8(static_cast<std::uint8_t>(status));
+		// never over the bound: the server builds one entry per distinct item held
+		const std::size_t count = std::min(entries.size(), max_chat_value_entries);
+		writer.write_u16(static_cast<std::uint16_t>(count));
+		for (std::size_t at = 0; at < count; ++at)
+		{
+			writer.write_u32(entries[at].item_id);
+			writer.write_u32(entries[at].quantity);
+			writer.write_u8(entries[at].flags);
+		}
+		return writer.take();
+	}
+
+	std::optional<chat_value_options> chat_value_options::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<chat_value_options> options =
+			read_message<chat_value_options>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			value.query_id = reader.read_u16();
+			value.status = static_cast<chat_value_status>(reader.read_u8());
+			const std::size_t count = reader.read_u16();
+			if (count > max_chat_value_entries)
+			{
+				well_formed = false; // refused, never clamped
+				return;
+			}
+			value.entries.reserve(count);
+			for (std::size_t at = 0; at < count && reader.is_valid(); ++at)
+			{
+				chat_value_entry entry;
+				entry.item_id = reader.read_u32();
+				entry.quantity = reader.read_u32();
+				entry.flags = reader.read_u8();
+				value.entries.push_back(entry);
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return options;
 	}
 
 	message debug_kill_request::serialize() const
@@ -2083,6 +2224,7 @@ namespace hb::shared::net
 			writer.write_u8(row.unique_equipped_limit); // appended (HB-0502)
 			writer.write_u8(row.is_unique);
 			writer.write_u8(row.bind_type);
+			writer.write_u8(row.is_dyable); // appended (HB-0597)
 		}
 		const std::size_t set_count = std::min(catalog.sets.size(), max_cache_rows);
 		writer.write_u16(static_cast<std::uint16_t>(set_count));
@@ -2152,6 +2294,7 @@ namespace hb::shared::net
 			row.unique_equipped_limit = reader.read_u8();
 			row.is_unique = reader.read_u8();
 			row.bind_type = reader.read_u8();
+			row.is_dyable = reader.read_u8();
 			catalog.items.push_back(std::move(row));
 		}
 		const std::size_t set_count = std::min<std::size_t>(reader.read_u16(), max_cache_rows);
@@ -2437,6 +2580,7 @@ namespace hb::shared::net
 			// the third flag appended too (legacy world 0106): this row links into the world server, so both binaries must come
 			// from one source state or the catalogue silently empties
 			writer.write_u8(row.masks_identity);
+			writer.write_u16(row.arrow_protection_pct); // appended last (HB-0380)
 		}
 		return writer.take_bytes();
 	}
@@ -2459,11 +2603,12 @@ namespace hb::shared::net
 			row.disguises_factions = reader.read_u8();
 			row.inverts_movement = reader.read_u8();
 			row.masks_identity = reader.read_u8();
+			row.arrow_protection_pct = reader.read_u16();
 			rows.push_back(std::move(row));
 		}
-		if (!reader.is_valid())
+		if (!reader.is_valid() || reader.remaining() != 0)
 		{
-			// corrupt blob -> no status defs. The gameplay effect is unchanged (the server applies statuses
+			// corrupt or old-layout blob -> no status defs. The gameplay effect is unchanged (the server applies statuses
 			// either way); the client simply has no name and no aura to draw until the next fetch.
 			return {};
 		}
@@ -2538,9 +2683,10 @@ namespace hb::shared::net
 		{
 			writer.write_u8(rows[i].usage);
 			writer.write_u16(rows[i].id);
-			writer.write_u8(rows[i].red);
-			writer.write_u8(rows[i].green);
-			writer.write_u8(rows[i].blue);
+			writer.write_u8(rows[i].blend_mode);
+			writer.write_u16(static_cast<std::uint16_t>(rows[i].red));
+			writer.write_u16(static_cast<std::uint16_t>(rows[i].green));
+			writer.write_u16(static_cast<std::uint16_t>(rows[i].blue));
 		}
 		return writer.take_bytes();
 	}
@@ -2556,16 +2702,69 @@ namespace hb::shared::net
 			appearance_color_cache_row row;
 			row.usage = reader.read_u8();
 			row.id = reader.read_u16();
-			row.red = reader.read_u8();
-			row.green = reader.read_u8();
-			row.blue = reader.read_u8();
+			row.blend_mode = reader.read_u8();
+			row.red = static_cast<std::int16_t>(reader.read_u16());
+			row.green = static_cast<std::int16_t>(reader.read_u16());
+			row.blue = static_cast<std::int16_t>(reader.read_u16());
 			rows.push_back(row);
 		}
-		if (!reader.is_valid())
+		if (!reader.is_valid() || reader.remaining() != 0)
 		{
 			return {}; // corrupt blob -> every colour falls back until the next fetch
 		}
 		return rows;
+	}
+
+	namespace
+	{
+		void write_animation_timings(payload_writer& writer, std::span<const hb::shared::game::action_timing> timings)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(timings.size()));
+			for (const hb::shared::game::action_timing& timing : timings)
+			{
+				writer.write_u16(static_cast<std::uint16_t>(timing.frame_period_ms));
+				writer.write_u8(static_cast<std::uint8_t>(timing.frames_per_direction));
+				writer.write_u8(timing.loops ? 1 : 0);
+			}
+		}
+
+		// false when the blob's count is not the compiled one; the reader goes invalid on a short blob.
+		bool read_animation_timings(payload_reader& reader, std::span<hb::shared::game::action_timing> timings)
+		{
+			if (reader.read_u8() != timings.size())
+			{
+				return false;
+			}
+			for (hb::shared::game::action_timing& timing : timings)
+			{
+				timing.frame_period_ms = reader.read_u16();
+				timing.frames_per_direction = reader.read_u8();
+				timing.loops = reader.read_u8() != 0;
+			}
+			return reader.is_valid();
+		}
+	} // namespace
+
+	std::vector<std::uint8_t> serialize_animation_blob(const hb::shared::game::animation_table& table)
+	{
+		payload_writer writer; // framing-free
+		writer.write_u8(table.hair_style_count);
+		write_animation_timings(writer, table.player);
+		write_animation_timings(writer, table.creature);
+		return writer.take_bytes();
+	}
+
+	std::optional<hb::shared::game::animation_table> parse_animation_blob(std::span<const std::uint8_t> bytes)
+	{
+		hb::shared::game::animation_table table;
+		payload_reader reader(bytes);
+		table.hair_style_count = reader.read_u8();
+		if (!read_animation_timings(reader, table.player) || !read_animation_timings(reader, table.creature) ||
+		    !reader.is_valid() || reader.remaining() != 0 || !hb::shared::game::is_valid_animation_table(table))
+		{
+			return std::nullopt;
+		}
+		return table;
 	}
 
 	std::vector<std::uint8_t> serialize_masteries_blob(const std::vector<mastery_cache_row>& rows)
@@ -3431,28 +3630,84 @@ namespace hb::shared::net
 	message inventory_update::serialize() const
 	{
 		payload_writer writer(id);
-		const std::size_t count = std::min(items.size(), max_inventory_items);
-		writer.write_u16(static_cast<std::uint16_t>(count));
-		for (std::size_t i = 0; i < count; ++i)
+		writer.write_u16(slot_limit);
+		writer.write_u16(slots_used);
+		// the caller checked fits(); every row is written, so an oversize snapshot fails at the frame, never quietly
+		writer.write_u16(static_cast<std::uint16_t>(items.size()));
+		for (const inventory_item& item : items)
 		{
-			write_inventory_item(writer, items[i]);
+			write_inventory_item(writer, item);
 		}
 		return writer.take();
 	}
 
 	std::optional<inventory_update> inventory_update::deserialize(const message& received)
 	{
-		return read_message<inventory_update>(received, [](payload_reader& reader, auto& value)
+		bool within_bound = true;
+		std::optional<inventory_update> update =
+			read_message<inventory_update>(received, [&within_bound](payload_reader& reader, auto& value)
 		{
-			const std::size_t count = std::min<std::size_t>(reader.read_u16(), max_inventory_items);
+			value.slot_limit = reader.read_u16();
+			value.slots_used = reader.read_u16();
+			const std::size_t count = reader.read_u16();
+			if (count > max_inventory_items)
+			{
+				within_bound = false; // refused, never clamped
+				return;
+			}
 			value.items.reserve(count);
-			for (std::size_t i = 0; i < count; ++i)
+			for (std::size_t i = 0; i < count && reader.is_valid(); ++i)
 			{
 				inventory_item item;
 				read_inventory_item(reader, item);
 				value.items.push_back(item);
 			}
 		});
+		if (!within_bound)
+		{
+			return std::nullopt;
+		}
+		return update;
+	}
+
+	message item_durability_update::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(static_cast<std::uint16_t>(items.size()));
+		for (const item_durability_entry& entry : items)
+		{
+			writer.write_u64(entry.guid);
+			writer.write_u16(entry.current_durability);
+		}
+		return writer.take();
+	}
+
+	std::optional<item_durability_update> item_durability_update::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		const std::size_t count = reader.read_u16();
+		if (count > max_item_durability_entries)
+		{
+			return std::nullopt; // refused, never clamped
+		}
+		item_durability_update value;
+		value.items.reserve(count);
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			item_durability_entry entry;
+			entry.guid = reader.read_u64();
+			entry.current_durability = reader.read_u16();
+			value.items.push_back(entry);
+		}
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt;
+		}
+		return value;
 	}
 
 	message inventory_move_request::serialize() const
@@ -3461,7 +3716,7 @@ namespace hb::shared::net
 		writer.write_u64(guid);
 		writer.write_u16(static_cast<std::uint16_t>(pos_x));
 		writer.write_u16(static_cast<std::uint16_t>(pos_y));
-		writer.write_u8(pos_z);
+		writer.write_u16(pos_z);
 		return writer.take();
 	}
 
@@ -3472,7 +3727,7 @@ namespace hb::shared::net
 			value.guid = reader.read_u64();
 			value.pos_x = static_cast<std::int16_t>(reader.read_u16());
 			value.pos_y = static_cast<std::int16_t>(reader.read_u16());
-			value.pos_z = reader.read_u8();
+			value.pos_z = reader.read_u16();
 		});
 	}
 
@@ -3517,6 +3772,31 @@ namespace hb::shared::net
 	{
 		return read_message<use_item_request>(received, [](payload_reader& reader, auto& value)
 		{ value.guid = reader.read_u64(); });
+	}
+
+	message use_item_on_item_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(tool_guid);
+		writer.write_u64(target_guid);
+		return writer.take();
+	}
+
+	std::optional<use_item_on_item_request> use_item_on_item_request::deserialize(const message& received)
+	{
+		payload_reader reader(received.payload);
+		if (static_cast<message_id>(reader.read_u16()) != id)
+		{
+			return std::nullopt;
+		}
+		use_item_on_item_request value;
+		value.tool_guid = reader.read_u64();
+		value.target_guid = reader.read_u64();
+		if (!reader.is_valid() || reader.remaining() != 0)
+		{
+			return std::nullopt; // short, or trailing bytes past target_guid
+		}
+		return value;
 	}
 
 	message creature_spawn_region::serialize() const

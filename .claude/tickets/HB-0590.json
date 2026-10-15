@@ -1,0 +1,18 @@
+{
+  "id": "HB-0590",
+  "summary": "Weapon swing sound missing on attack (1999 plays one)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T14:49:44Z",
+  "updated": "2026-10-15T15:37:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: no weapon swing sound when attacking; the 1999 client plays one. Add it as 1999 does.\n\n**User 2026-10-15:** Sound works nicely now. Confirmed.\n\n**2026-10-15 (PM):** Fixes deployed; user confirmed Falchion/Frostmourne swing. Long sword/hammer/short sword were already mapped.\n"
+}

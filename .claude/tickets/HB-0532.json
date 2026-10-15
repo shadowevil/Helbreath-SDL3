@@ -1,0 +1,20 @@
+{
+  "id": "HB-0532",
+  "summary": "Faction shops: shop_serves is checked only at open; buy and buy-back skip it",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T13:20:28Z",
+  "updated": "2026-10-14T18:31:30Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0527"
+    ]
+  },
+  "body": "\n\n**User triage 2026-10-14:** Faction checks at every point of contact with the shop system.\n\n**Verified 2026-10-14 (test agent):** Pool04 opens aresden_knight_shop; Pool05 (Elvine) refused with the faction notice. Buy/sell/buy-back/repair gates covered by self-test (world_self_test_verify PASS).\n"
+}

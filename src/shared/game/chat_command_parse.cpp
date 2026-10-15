@@ -131,6 +131,7 @@ namespace hb::shared::game
 				}
 				return parsed;
 			case chat_value_kind::item_ref:
+			case chat_value_kind::held_item_ref:
 			case chat_value_kind::creature_ref:
 			case chat_value_kind::map_ref:
 				if (is_digits(raw))
@@ -319,6 +320,12 @@ namespace hb::shared::game
 				writer.write_u8(parameter->is_optional ? 1 : 0);
 				writer.write_string(parameter->name_key);
 				writer.write_string(parameter->description_key);
+				const std::size_t choice_count = std::min(parameter->choices.size(), max_chat_choices);
+				writer.write_u8(static_cast<std::uint8_t>(choice_count));
+				for (std::size_t choice = 0; choice < choice_count; ++choice)
+				{
+					writer.write_string(parameter->choices[choice]);
+				}
 			}
 		}
 		return writer.take_bytes();
@@ -350,6 +357,11 @@ namespace hb::shared::game
 				parameter.is_optional = reader.read_u8() != 0;
 				parameter.name_key = reader.read_string();
 				parameter.description_key = reader.read_string();
+				const std::size_t choice_count = reader.read_u8();
+				for (std::size_t choice = 0; choice < choice_count && reader.is_valid(); ++choice)
+				{
+					parameter.choices.push_back(reader.read_string());
+				}
 				command.parameters.push_back(std::move(parameter));
 			}
 			commands.push_back(std::move(command));

@@ -72,6 +72,7 @@ bin/client/remembered_account.txt
 bin/*/data/
 bin/*/maps/
 bin/*/db/
+bin/*/dev/
 
 # Reference material - the frozen 1999 source, analysis docs, and retired tooling - lives at
 # working/reference/ since the 2026-09-28 layout change (it was reference/ at root), so the working/

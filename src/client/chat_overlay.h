@@ -57,6 +57,12 @@ namespace hb::client
 		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
 		std::function<const chat_command_defs*()> m_commands;
 		std::function<std::string(const std::string& key)> m_resolve_text;
+		// HB-0570: the item / creature value lists for the palette (a parameter's own choices need no provider)
+		chat_value_provider m_value_candidates;
+		// HB-0593: the input closed; server-backed value lists are dropped so the next command asks afresh
+		std::function<void()> m_on_command_closed;
+		// HB-0593: a server-backed value list arrived; the panel rebuilds on its next refresh
+		void values_changed();
 		// HB-0529: sends the request under this request_id; false = nothing went out (no link), so nothing waits
 		std::function<bool(std::uint16_t command_id, std::uint16_t request_id, const std::vector<std::string>& args)>
 			m_on_command;
@@ -425,6 +431,8 @@ namespace hb::client
 		[[nodiscard]] std::string command_strip_text() const;
 		// the grey completion of the word being typed (empty unless the caret is at the end of the line)
 		[[nodiscard]] std::string command_ghost() const;
+		// true when the value begins with the word, ignoring case (HB-0570); callers compare lengths
+		[[nodiscard]] static bool word_prefixes_value(std::string_view word, std::string_view value);
 		void note_recent_command(std::uint16_t command_id);
 #ifdef DEF_CLAUDE_TESTING
 	public:
@@ -451,6 +459,10 @@ namespace hb::client
 		bool handle_command_key(key_code key);
 		// puts the row's command word (and a space) in the field; the panel turns to its parameters and stays
 		void insert_command_row(int index);
+		// HB-0570: the typed word under the caret replaced by the value row's value, plus a space
+		void insert_command_value(int index);
+		// whether the row can be picked in the current panel (a header or a plain parameter row cannot)
+		[[nodiscard]] bool command_row_pickable(std::size_t index) const;
 		// the listed match under a pointer in the panel, or -1 (none, or the panel shows one resolved command)
 		[[nodiscard]] int command_row_at(int pointer_x, int pointer_y) const;
 		// keeps the selected row inside the view; the wheel scrolls by pixels
@@ -733,14 +745,18 @@ namespace hb::client
 			bool header = false;                   // a category header: drawn, never picked
 			rich_text::block description;          // from the loc cache, laid out to the panel ONCE
 			std::string invoker;                   // a match row's invoker (Tab completes it); empty on a parameter row
+			bool is_value = false;                 // HB-0570: a value candidate; `invoker` holds the value to insert
 			int top = 0;                           // from the content top, in px
 			int height = 0;                        // syntax line + description lines + padding
 		};
 		std::vector<command_row> m_command_rows;
 		bool m_command_resolved = false; // rows are the resolved command's header + parameters
-		int m_command_selected = 0;      // the highlighted match (never on a resolved list)
+		int m_command_selected = 0;      // the highlighted match, or value candidate (never a resolved parameter row)
+		bool m_command_optional_fresh = false; // HB-0593: the caret starts a fresh word on an optional parameter
+		bool m_command_values = false;   // HB-0570: the resolved panel lists value candidates under the parameter
 		int m_command_content_height = 0; // every row stacked, measured with the rows
 		int m_command_scroll = 0;        // px from the content top to the view top
+		std::string m_command_ghost;     // the typed line's completion, built with the rows (HB-0570)
 		std::string m_command_key;       // what the rows were built from; a different key rebuilds them
 		std::string m_command_empty_query; // no command matches this query (empty = the list has rows)
 		bool m_command_none_available = false; // the session holds no commands at all: the panel says so

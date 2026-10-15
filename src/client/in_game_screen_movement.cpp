@@ -750,10 +750,21 @@ namespace hb::client
 		hb::shared::net::stance_change_request request;
 		request.combat_stance = combat ? stance_combat : stance_peace;
 		m_connection.queue(request.serialize());
+		m_stance_request.pending = true;
+		m_stance_request.combat = combat;
+		m_stance_request.lapses = std::chrono::steady_clock::now() + stance_request_window;
 		hb::log::info("stance change requested: {}", combat ? "combat" : "peace");
 #ifdef DEF_CLAUDE_TESTING
 		journal_stance_requested(combat);
 #endif
+	}
+
+	void in_game_screen::toggle_stance()
+	{
+		// Flip from the unanswered ask if there is one, otherwise from the server's truth.
+		const bool in_flight = m_stance_request.pending && std::chrono::steady_clock::now() < m_stance_request.lapses;
+		const bool current = in_flight ? m_stance_request.combat : m_player.is_combat_stance();
+		request_stance_change(!current);
 	}
 
 	void in_game_screen::send_facing_change(std::uint8_t direction)

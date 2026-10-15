@@ -1,6 +1,6 @@
 #include "world_config.h"
 
-#include "shared/game/ranged_attack.h"
+#include "shared/game/attack_reach.h"
 #include "shared/net/ports.h"
 #include "shared/net/protocol.h"
 #include "shared/util/database_config.h"
@@ -47,8 +47,8 @@ namespace hb::server
 		constexpr double regen_cut_high = 0.9;       // the hard ceiling on an interval cut
 		constexpr double weight_high = 1000.0;       // a pool-formula multiplier
 		constexpr double crit_range_high = 6.0;
-		// A bow cannot outreach the fixed 12x9 view box's corner (shared/game/ranged_attack.h).
-		constexpr double ranged_range_high = static_cast<double>(hb::shared::game::ranged_view_corner_tiles);
+		// A bow cannot outreach the shared attack circle (shared/game/attack_reach.h).
+		constexpr double ranged_range_high = static_cast<double>(hb::shared::game::attack_reach_tiles);
 		constexpr double ranged_exponent_high = 10.0; // past it the curve is a cliff at max range
 		constexpr double swing_low_ms = 100.0;
 		constexpr double swing_high_ms = 5000.0;
@@ -59,15 +59,18 @@ namespace hb::server
 		constexpr double level_high = 10'000.0;
 		// A stat travels as a u16 (world_enter_response.stats, stats_updated): no cap above it can be shown (HB-0313).
 		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
-		constexpr double shop_markup_low = 1.0; // below it selling and buying back earns gold
 		constexpr double shop_rate_high = 10.0;
 		constexpr double experience_base_high = 1.0e9;
 		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double ground_lifetime_low_ms = 1000.0;
-		// The soft cap (user, 2026-10-01): what one inventory snapshot frame carries. The wire's u16 is the hard one.
-		constexpr double bag_slots_high = 1800.0;
+		// The limit's top (user, 2026-10-14): what one inventory snapshot frame carries (HB-0282).
+		constexpr double bag_slots_high = static_cast<double>(hb::shared::net::max_inventory_items);
+		// HB-0537: the buy-back cap's top is the rows one shop message carries in its u8 count.
+		static_assert(hb::shared::net::max_shop_sold <= std::numeric_limits<std::uint8_t>::max() &&
+		                  world_config::default_buyback_pool_max <= static_cast<int>(hb::shared::net::max_shop_sold),
+		              "the buy-back cap must fit the shop message's sold rows");
 		// A stat cap below what a new character is made with would refuse every character.
 		constexpr double stat_cap_per_low =
 			static_cast<double>(hb::shared::net::character_stat_base + hb::shared::net::character_creation_points);
@@ -242,6 +245,13 @@ namespace hb::server
 			                           reload_class::live, "Flat damage added to a dash attack.", "HP"));
 			keys.push_back(integer_key("combat.critical_flat_bonus", seeded.critical_flat_bonus, 0.0, amount_high,
 			                           reload_class::live, "Flat damage added to a critical attack.", "HP"));
+			keys.push_back(integer_key("combat.critical_strikes.cap_override", seeded.critical_strike_cap_override, 0.0,
+			                           static_cast<double>(std::numeric_limits<std::uint8_t>::max()), reload_class::live,
+			                           "Critical strikes every character may hold, at any level; 0 = one per 10 levels. "
+			                           "It travels as a u8."));
+			keys.push_back(switch_key("combat.critical_strikes.unlimited", seeded.critical_strikes_unlimited,
+			                          reload_class::live,
+			                          "Whether a critical strike costs nothing: the count stays at the cap."));
 			keys.push_back(number_key("combat.corpse_linger_seconds", seeded.corpse_linger_seconds, 0.0,
 			                          one_hour_seconds, reload_class::live,
 			                          "How long a slain creature's body stays before it is removed.", "seconds"));
@@ -336,6 +346,11 @@ namespace hb::server
 			                                   one_hour_ms, reload_class::new_only,
 			                                   "How long a resurrection offer stands before it lapses.", "ms"),
 			                       "offers made after the change"));
+			keys.push_back(switch_key("combat.spells.ignore_int_requirement", seeded.spells.ignore_int_requirement,
+			                          reload_class::live,
+			                          "Whether any spell may be learned and cast whatever the caster's INT."));
+			keys.push_back(switch_key("combat.spells.unlimited_mana", seeded.spells.unlimited_mana,
+			                          reload_class::live, "Whether casting costs nothing: MP stays at its maximum."));
 			keys.push_back(integer_key("combat.ranged.min_damage_pct", seeded.ranged.min_damage_pct, 0.0, percent_whole,
 			                           reload_class::live,
 			                           "The share of the bow's roll a shot keeps at max range; the arrow's roll "
@@ -343,7 +358,7 @@ namespace hb::server
 			                           "percent"));
 			keys.push_back(integer_key("combat.ranged.max_range_tiles", seeded.ranged.max_range_tiles, 1.0,
 			                           ranged_range_high, reload_class::live,
-			                           "How far a shot reaches in a straight line, never past the 12x9 view box.",
+			                           "How far a shot reaches in a straight line, never past the shared attack circle.",
 			                           "tiles"));
 			keys.push_back(above(number_key("combat.ranged.falloff_exponent", seeded.ranged.falloff_exponent, 0.0,
 			                                ranged_exponent_high, reload_class::live,
@@ -574,10 +589,6 @@ namespace hb::server
 			                       "creatures that spawn after the change"));
 
 			const hb::shared::game::shop_rates shop;
-			keys.push_back(number_key("shop.buyback_markup", rate_of(shop.buyback_markup_per_mille), shop_markup_low,
-			                          shop_rate_high, reload_class::live,
-			                          "A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A "
-			                          "change closes every open shop."));
 			keys.push_back(number_key("shop.repair_rate", rate_of(shop.repair_rate_per_mille), 0.0, shop_rate_high,
 			                          reload_class::live,
 			                          "A full repair costs the sell value times this, in proportion to the wear; rounded "
@@ -587,6 +598,11 @@ namespace hb::server
 			                           "The town's cut of every shop sale, in percent, rounded down: a sale pays the "
 			                           "player the rest, a purchase credits it from the price paid. Server-only.",
 			                           "percent"));
+			keys.push_back(integer_key("shop.buyback_pool_max", world_config::default_buyback_pool_max, 0.0,
+			                           static_cast<double>(hb::shared::net::max_shop_sold), reload_class::live,
+			                           "The sales a character can buy back. A sale past it drops the oldest; a lower "
+			                           "value drops the oldest extras at the next sale or shop open. 0 = no buy-back.",
+			                           "sales"));
 		}
 
 		[[nodiscard]] std::vector<config::block_note> world_block_notes()
@@ -603,6 +619,7 @@ namespace hb::server
 				{"combat.spells", "Spell dials the spell catalog has no column for."},
 				{"combat.ranged", "Bow shots: how far they reach and how the bow's damage falls off with distance."},
 				{"combat.durability", "Gear wear."},
+				{"combat.critical_strikes", "How many critical strikes a character holds and whether they run out."},
 				{"combat.death", "What dying costs; only the Revive button's HP exists so far."},
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
 				{"ground_items", "Items lying on the ground, and the bag cap."},
@@ -615,11 +632,6 @@ namespace hb::server
 				{"scripts", "The script framework; each script's own tunables live in scripts/<script>.json."},
 				{"shop", "Shop prices the item rows do not carry; the client is sent the same numbers."},
 			};
-		}
-
-		[[nodiscard]] std::string value_text(const nlohmann::json& value)
-		{
-			return value.is_null() ? std::string("(unset)") : value.dump();
 		}
 
 		// A `low` key above its `high` partner is a fault.
@@ -775,11 +787,11 @@ namespace hb::server
 
 		const nlohmann::json& shop = block("shop");
 		hb::shared::game::shop_rates& rates = built.shop;
-		rates.buyback_markup_per_mille =
-			per_mille_of(shop.value("buyback_markup", rate_of(rates.buyback_markup_per_mille)));
 		rates.repair_rate_per_mille = per_mille_of(shop.value("repair_rate", rate_of(rates.repair_rate_per_mille)));
 		built.city_tax_percent = std::clamp(shop.value("city_tax_percent", built.city_tax_percent), 0,
 		                                    static_cast<int>(percent_whole));
+		built.buyback_pool_max = std::clamp(shop.value("buyback_pool_max", built.buyback_pool_max), 0,
+		                                    static_cast<int>(hb::shared::net::max_shop_sold));
 
 		built.max_players = document.value("max_players", built.max_players);
 		return built;
@@ -794,8 +806,10 @@ namespace hb::server
 		{
 			const key_spec& spec = *change.spec;
 			const nlohmann::json* current = config::key_table::value_at(running, spec.path);
-			const std::string current_text = current != nullptr ? value_text(*current) : value_text(nlohmann::json{});
-			const std::string after_text = value_text(change.after);
+			// shown_value: a secret key (a database credential) is never printed, not even in a refusal
+			const std::string current_text =
+				config::key_table::shown_value(spec, current != nullptr ? *current : nlohmann::json{});
+			const std::string after_text = config::key_table::shown_value(spec, change.after);
 			// The file moved but the server already runs this value (a refused or restart-only edit taken back):
 			// nothing changes, so no "X -> X" line and no applied key (HB-0318).
 			if (current != nullptr && *current == change.after)
@@ -810,7 +824,8 @@ namespace hb::server
 					"config: {} changed {} -> {}: this is RETROACTIVE - every character's unspent stat points are "
 					"recomputed from it at their next login, and a character that has spent more than it now earns has "
 					"all seven stats reset to {} with every point it earns given back to spend",
-					spec.path, value_text(change.before), after_text, hb::shared::net::character_stat_base));
+					spec.path, config::key_table::shown_value(spec, change.before), after_text,
+					hb::shared::net::character_stat_base));
 			}
 			const std::optional<int> floor = held_floor_of(spec.path, held);
 			if (floor.has_value() && change.after.is_number() && change.after.get<double>() < *floor)
@@ -974,6 +989,7 @@ namespace hb::server
 			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
 			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
+			       left.buyback_pool_max == right.buyback_pool_max &&
 			       left.city_hall == right.city_hall &&
 			       left.max_players == right.max_players;
 		}
@@ -1123,8 +1139,8 @@ namespace hb::server
 		          says(new_only.lines, "ground_items.lifetime_ms: 300000 -> 60000 [applies to new only: items dropped "
 		                               "after the change]"),
 		      "config reload: a new-only key is applied and its line says what it applies to");
-		// HB-0282: the bag limit's soft cap is one snapshot frame, and lowering it is accepted as a live key.
-		constexpr int bag_soft_cap = 1800;
+		// HB-0282: the bag limit's top is one snapshot frame, and lowering it is accepted as a live key.
+		constexpr int bag_soft_cap = static_cast<int>(hb::shared::net::max_inventory_items);
 		constexpr int lowered_bag_limit = 10;
 		constexpr std::string_view bag_limit_path = "ground_items.inventory_item_max";
 		std::vector<std::string> at_cap_faults;
@@ -1136,7 +1152,7 @@ namespace hb::server
 		check(at_cap_faults.empty() && over_cap_faults.size() == 1 && bag_lowered.changed &&
 		          bag_lowered.warnings.empty() &&
 		          says(bag_lowered.lines, "ground_items.inventory_item_max: 50 -> 10 [live]"),
-		      "config reload: the bag limit ranges 1 to 1800 and a lower value is applied live");
+		      "config reload: the bag limit ranges 1 to the snapshot bound and a lower value is applied live");
 		constexpr int new_port = 12999;
 		const nlohmann::json port_moved = with("port", new_port);
 		const reload_plan restart = plan_reload(defaults, defaults, port_moved, held);
@@ -1185,15 +1201,11 @@ namespace hb::server
 		check(wide_faults.size() == 1 && wire_faults.empty(),
 		      "config: a per-stat cap ranges up to 65535, what a stat can be on the wire");
 		// The shop rates are rounded to the per-mille numbers world_rules sends.
-		constexpr double unrounded_markup = 1.2346;
-		constexpr double quarter = 0.25;
-		nlohmann::json priced = with("shop.buyback_markup", unrounded_markup);
-		hb::shared::config::key_table::set_value(priced, "shop.repair_rate", quarter);
+		constexpr double unrounded_quarter = 0.2504;
+		const nlohmann::json priced = with("shop.repair_rate", unrounded_quarter);
 		const world_config priced_config = build_world_config(priced);
-		constexpr std::int32_t rounded_markup = 1235;
 		constexpr std::int32_t quarter_rate = 250;
 		check(build_world_config(defaults).shop == hb::shared::game::shop_rates{} &&
-		          priced_config.shop.buyback_markup_per_mille == rounded_markup &&
 		          priced_config.shop.repair_rate_per_mille == quarter_rate,
 		      "config: the shop rates build as per-mille, rounded to 0.001, and default to the shared shop_rates");
 		// HB-0318: a refused cap taken back out of the file (seen holds the refused value, the file the running one)

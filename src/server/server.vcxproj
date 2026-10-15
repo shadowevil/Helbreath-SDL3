@@ -49,10 +49,15 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="world_runtime_self_test_chat_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
+    <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_chat_commands.cpp" />
     <ClCompile Include="chat_commands\chat_command_manager.cpp" />
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
     <ClCompile Include="chat_commands\cmd_reload.cpp" />
+    <ClCompile Include="chat_commands\cmd_spawn.cpp" />
+    <ClCompile Include="chat_commands\cmd_create_item.cpp" />
+    <ClCompile Include="chat_commands\cmd_remove_item.cpp" />
     <ClCompile Include="app.cpp" />
     <ClCompile Include="chat_log.cpp" />
     <ClCompile Include="combat_config.cpp" />
@@ -95,6 +100,7 @@
     <ClCompile Include="world_runtime_sessions.cpp" />
     <ClCompile Include="world_runtime_shops.cpp" />
     <ClCompile Include="world_runtime_spawns.cpp" />
+    <ClCompile Include="world_runtime_world_controls.cpp" />
     <ClCompile Include="world_runtime_spell_outcomes.cpp" />
     <ClCompile Include="world_runtime_spell_targeting.cpp" />
     <ClCompile Include="world_runtime_statuses.cpp" />
@@ -108,6 +114,7 @@
     <ClCompile Include="world_runtime_self_test_scripts.cpp" />
     <ClCompile Include="world_runtime_self_test_modifiers.cpp" />
     <ClCompile Include="world_runtime_self_test_motion.cpp" />
+    <ClCompile Include="world_runtime_self_test_test_spawns.cpp" />
     <ClCompile Include="world_runtime_self_test_script_hooks.cpp" />
     <ClCompile Include="world_runtime_self_test_guards.cpp" />
     <ClCompile Include="world_runtime_self_test_creature_combat.cpp" />
@@ -139,6 +146,9 @@
     <ClInclude Include="chat_commands\chat_command_id.h" />
     <ClInclude Include="chat_commands\cmd_gm.h" />
     <ClInclude Include="chat_commands\cmd_reload.h" />
+    <ClInclude Include="chat_commands\cmd_spawn.h" />
+    <ClInclude Include="chat_commands\cmd_create_item.h" />
+    <ClInclude Include="chat_commands\cmd_remove_item.h" />
     <ClInclude Include="active_status.h" />
     <ClInclude Include="app.h" />
     <ClInclude Include="chat_log.h" />

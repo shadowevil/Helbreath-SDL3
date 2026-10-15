@@ -93,6 +93,9 @@
     <ClCompile Include="game\pathfinding.cpp">
       <Filter>helbreath\game\pathfinding</Filter>
     </ClCompile>
+    <ClCompile Include="game\character_creation.cpp">
+      <Filter>helbreath\game\entities</Filter>
+    </ClCompile>
     <ClCompile Include="game\relationship.cpp">
       <Filter>helbreath\game\combat</Filter>
     </ClCompile>
@@ -116,6 +119,9 @@
     </ClCompile>
     <ClCompile Include="util\database_config.cpp">
       <Filter>engine\util\config</Filter>
+    </ClCompile>
+    <ClCompile Include="util\file_source.cpp">
+      <Filter>engine\util</Filter>
     </ClCompile>
     <ClCompile Include="util\log.cpp">
       <Filter>engine\util</Filter>
@@ -173,6 +179,9 @@
     <ClInclude Include="game\entity.h">
       <Filter>helbreath\game\entities</Filter>
     </ClInclude>
+    <ClInclude Include="game\animation_table.h">
+      <Filter>helbreath\game\entities</Filter>
+    </ClInclude>
     <ClInclude Include="game\entity_action.h">
       <Filter>helbreath\game\entities</Filter>
     </ClInclude>
@@ -218,8 +227,14 @@
     <ClInclude Include="game\caster_gear.h">
       <Filter>helbreath\game\spells</Filter>
     </ClInclude>
+    <ClInclude Include="game\attack_reach.h">
+      <Filter>helbreath\game\combat</Filter>
+    </ClInclude>
     <ClInclude Include="game\ranged_attack.h">
       <Filter>helbreath\game\combat</Filter>
+    </ClInclude>
+    <ClInclude Include="game\character_creation.h">
+      <Filter>helbreath\game\entities</Filter>
     </ClInclude>
     <ClInclude Include="game\relationship.h">
       <Filter>helbreath\game\combat</Filter>
@@ -270,6 +285,9 @@
       <Filter>engine\util\testing</Filter>
     </ClInclude>
     <ClInclude Include="util\compression.h">
+      <Filter>engine\util</Filter>
+    </ClInclude>
+    <ClInclude Include="util\file_source.h">
       <Filter>engine\util</Filter>
     </ClInclude>
     <ClInclude Include="util\config.h">

@@ -1,0 +1,20 @@
+{
+  "id": "HB-0598",
+  "summary": "Remove bear and wolf creatures",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T15:25:25Z",
+  "updated": "2026-10-15T15:41:39Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0586"
+    ]
+  },
+  "body": "User 2026-10-15: remove the bear (black_bear, creature 106, display 84) and wolf (dire_wolf, creature 109, display 87) creatures - DB rows and art.\n\n**2026-10-15 (PM):** Art + registry gap support deployed (review PASS). World 0090 drafted, held behind 0089 / HB-0594.\n\n**2026-10-15 (PM):** world 0090 applied at the 10:41 restart; creatures 106/109 are gone; art already deployed. Done.\n"
+}

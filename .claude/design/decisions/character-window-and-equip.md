@@ -61,7 +61,7 @@ _Moved from `character_sheet_dialog.cpp` comments by the 2026-09-28 short-commen
 ## the portrait compositor's equipment overlay (2026-09-28 sweep of `portrait.cpp/h`)
 
 - **An equip frame reuses the SAME head-scaling as the base layers, via an ADJUSTED pivot.** The on-doll
-  equip anchor table and reference point (`item_ui_constants.h`, `doll_anchor_offset`) are the one source
+  equip anchor table and reference point (items.hba `data/doll_layout.json`, `doll_layout::anchor_offset`) are the one source
   shared with the Character sheet doll; an equip frame's on-figure position is that per-slot offset plus the
   frame's own pivot. Running it through the same head-reference scaling as the base body/underwear/hair
   layers lands the piece on the portrait exactly as it sits on the doll, because the head reference cancels

@@ -1,6 +1,7 @@
 #include "tint_recolor.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace hb::client::tint_recolor
@@ -11,6 +12,7 @@ namespace hb::client::tint_recolor
 	static constexpr float luma_green = 0.59f;
 	static constexpr float luma_blue = 0.11f;
 	static constexpr float channel_max = 255.0f;
+	static constexpr int channel_byte_max = 255;
 	static constexpr std::size_t rgba_bytes = 4;
 	static constexpr std::size_t alpha_offset = 3;
 	// The curve's exponent stays in [1/4, 4]: past that a near-black or near-white frame would crush to flat.
@@ -86,8 +88,12 @@ namespace hb::client::tint_recolor
 	}
 
 	std::vector<std::uint8_t> recolor_frame(const atlas_view& atlas, const rect& base, const atlas_view& mask_atlas,
-	                                        const rect& mask, const color& tint)
+	                                        const rect& mask, const tint_spec& spec)
 	{
+		const bool add_mode = spec.mode == hb::shared::game::tint_blend::add;
+		const color tint{static_cast<std::uint8_t>(std::clamp<int>(spec.r, 0, channel_byte_max)),
+		                 static_cast<std::uint8_t>(std::clamp<int>(spec.g, 0, channel_byte_max)),
+		                 static_cast<std::uint8_t>(std::clamp<int>(spec.b, 0, channel_byte_max))};
 		const bool masked = mask.width > 0 || mask.height > 0;
 		if (!inside(atlas, base) || (masked && (!inside(mask_atlas, mask) || mask.width != base.width ||
 		                                        mask.height != base.height)))
@@ -113,6 +119,35 @@ namespace hb::client::tint_recolor
 			}
 			return strength;
 		};
+		if (add_mode)
+		{
+			// HB-0569: add/subtract offsets, weighted by the mask; alpha stays and transparent pixels are untouched
+			const std::array<int, 3> offsets{spec.r, spec.g, spec.b};
+			std::size_t put = 0;
+			for (int row = 0; row < base.height; ++row)
+			{
+				for (int column = 0; column < base.width; ++column, put += rgba_bytes)
+				{
+					const std::size_t read = at(atlas, base.x + column, base.y + row);
+					const float strength = strength_at(column, row);
+					out[put + alpha_offset] = atlas.pixels[read + alpha_offset];
+					if (atlas.pixels[read + alpha_offset] == 0)
+					{
+						out[put] = atlas.pixels[read];
+						out[put + 1] = atlas.pixels[read + 1];
+						out[put + 2] = atlas.pixels[read + 2];
+						continue; // transparent pixels stay untouched
+					}
+					for (std::size_t channel = 0; channel < offsets.size(); ++channel)
+					{
+						const int moved = atlas.pixels[read + channel] +
+						                  static_cast<int>(std::lround(static_cast<float>(offsets[channel]) * strength));
+						out[put + channel] = static_cast<std::uint8_t>(std::clamp(moved, 0, channel_byte_max));
+					}
+				}
+			}
+			return out;
+		}
 		// HB-0474: the recolored area's mean luminance is mapped to the tint's, so a dark tint darkens as well
 		float weighted_luma = 0.0f;
 		float weight = 0.0f;

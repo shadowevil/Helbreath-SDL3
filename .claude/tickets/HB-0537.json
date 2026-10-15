@@ -1,0 +1,18 @@
+{
+  "id": "HB-0537",
+  "summary": "Buy-back pool: config limit, oldest sale drops off",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T14:29:10Z",
+  "updated": "2026-10-14T14:46:57Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-10-14: \"the buy-back limit, which should be a config setting is set to 12 - however when I sell more than 12, the older items don't disappear?\"\n\nToday: hb::shared::game::shop_buyback_pool_max = 12 is a compile-time constant (src/shared/game/shop.h:19). Once the pool is full, world_runtime_shops.cpp:643 stops tracking new sales, so the oldest rows stay and the newest are lost.\n\nWanted:\n- The limit is a world config setting.\n- A sale past the limit evicts the OLDEST row, both its buyback_history row and its pool entry, in the same atomic unit, so the newest sales are the ones you can buy back.\n\nVerified by the user in game, 2026-10-14: the pool keeps the newest sales and drops the oldest. Review passed, including the secret-redaction follow-up.\n"
+}

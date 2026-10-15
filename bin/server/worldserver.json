@@ -336,8 +336,6 @@
   },
   // Shop prices the item rows do not carry; the client is sent the same numbers.
   "shop": {
-    // A buy-back costs the sale value times this (1.15 = 15% more), rounded to 0.001. A change closes every open shop. Range: 1 to 10. [live]
-    "buyback_markup": 1.15,
     // A full repair costs the sell value times this, in proportion to the wear; rounded to 0.001. A change closes every open shop. Range: 0 to 10. [live]
     "repair_rate": 0.5
   }

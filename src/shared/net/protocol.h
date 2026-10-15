@@ -1,5 +1,6 @@
 #pragma once
 
+#include "shared/game/animation_table.h"
 #include "shared/game/appearance.h"
 #include "shared/game/item.h"
 #include "shared/game/object_footprint.h"
@@ -72,6 +73,7 @@ namespace hb::shared::net
 		unequip_request = 0x00A6,        // client: take this equipped item off, back to the bag
 		entity_equipment_updated = 0x00A7, // server: a visible player's worn equipment changed (broadcast to observers)
 		drop_item_request = 0x00A8,      // client: drop this owned item onto my tile (server validates the per-tile cap)
+		item_durability_update = 0x00AB, // server: owned items whose durability changed this tick (guid + value, coalesced)
 		action_notice = 0x00A9,          // server: a brief action-rejection reason for the player (notice_code)
 		use_item_request = 0x00AA,       // client: use this owned consumable (server runs its effect, consumes a unit)
 		// clock sync: the client asks the world server for its time so the Settings System tab can show it
@@ -202,6 +204,12 @@ namespace hb::shared::net
 		entity_gm_mode_changed = 0x0204, // server: a visible player (or you) turned GM mode on or off
 		// HB-0489 masteries (layout at the struct). Id MEASURED free on 2026-10-12.
 		character_masteries = 0x0205, // server -> the OWNER ONLY: every mastery the character holds, complete
+		shop_sell_offers = 0x0206,    // server -> the OWNER ONLY: the open shop's exact offer for every bag item
+		// HB-0593 a command argument's dropdown (layouts at the structs). Ids MEASURED free on 2026-10-15.
+		chat_value_query = 0x0207,   // client: list the values for this command parameter (a held_item_ref)
+		chat_value_options = 0x0208, // server -> the CALLER ONLY: those values
+		// HB-0597 dyes (layout at the struct). Id MEASURED free on 2026-10-15.
+		use_item_on_item_request = 0x0209, // client: use this owned tool item on that owned target item
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -250,8 +258,25 @@ namespace hb::shared::net
 	inline constexpr std::size_t chat_text_size = 192;
 	// The hard byte limit on a chat line's raw text, markers included: twice the visible cap.
 	inline constexpr std::size_t chat_wire_text_size = 384;
-	// cap on the items in one inventory_update (worn items count); the u16 count is clamped to it on both sides.
-	inline constexpr std::size_t max_inventory_items = 256;
+	// inventory_update (HB-0282): u16 id + u16 slot_limit + u16 slots_used + u16 count, then 31 bytes per row
+	inline constexpr std::size_t inventory_update_header_size = 8;
+	inline constexpr std::size_t inventory_item_wire_size = 31;
+	// The hard bound: the rows one frame carries. A larger snapshot is refused, never clamped.
+	inline constexpr std::size_t max_inventory_items =
+		(max_payload_size - inventory_update_header_size) / inventory_item_wire_size;
+	static_assert(inventory_update_header_size + max_inventory_items * inventory_item_wire_size <= max_payload_size,
+	              "an inventory snapshot at its bound must fit one frame");
+	// item_durability_update (HB-0335): u16 id + u16 count, then 10 bytes per entry (u64 guid, u16 current_durability)
+	inline constexpr std::size_t item_durability_update_header_size = 4;
+	inline constexpr std::size_t item_durability_entry_wire_size = 10;
+	// The hard bound: the entries one frame carries. A larger count is refused, never clamped.
+	inline constexpr std::size_t max_item_durability_entries =
+		(max_payload_size - item_durability_update_header_size) / item_durability_entry_wire_size;
+	static_assert(item_durability_update_header_size + max_item_durability_entries * item_durability_entry_wire_size <=
+	                  max_payload_size,
+	              "a durability update at its bound must fit one frame");
+	// The highest draw layer a row carries (u16 on the wire).
+	inline constexpr int inventory_pos_z_max = 0xFFFF;
 
 	// every payload leads with its u16 message id
 	inline constexpr std::size_t message_id_size = sizeof(std::uint16_t);
@@ -671,10 +696,12 @@ namespace hb::shared::net
 		std::int32_t str_damage_bonus_per_mille = 0;    // melee bonus at the STR cap, 1000 = +100%
 		std::int32_t defense_k = 0;                     // mitigation = min(cap, defense / (defense + k))
 		std::int32_t defense_cap_per_mille = 0;         // the most defense removes, 800 = 80%
-		std::int32_t shop_buyback_markup_per_mille = 0; // a buy-back costs the sale value times this, 1150 = x1.15
+		std::int32_t shop_buyback_markup_per_mille = 0; // unused, always 1000: a buy-back costs the sale value (HB-0565 retires it)
 		std::int32_t shop_repair_rate_per_mille = 0;    // a full repair costs the sell price times this, 500 = 0.5
-		// a bow shot's farthest reach in tiles (Euclidean), inside the fixed 12x9 view box (game/ranged_attack.h)
+		// a bow shot's farthest reach in tiles (Euclidean), inside the shared attack circle (game/attack_reach.h)
 		std::int32_t ranged_max_range_tiles = 0;
+		// HB-0568: 1 = no spell's INT requirement gates learning or casting (combat.spells.ignore_int_requirement)
+		std::uint8_t spell_int_requirement_ignored = 0;
 
 		[[nodiscard]] bool operator==(const world_rules&) const = default;
 		[[nodiscard]] message serialize() const;
@@ -942,8 +969,8 @@ namespace hb::shared::net
 
 	// upper bound on the buyable wares one shop_open carries (a u16 count; both sides clamp to it)
 	inline constexpr std::size_t max_shop_stock = 64;
-	// upper bound on the buy-back rows carried (a u8 count) - the pool itself is capped at
-	// hb::shared::game::shop_buyback_pool_max (12), so this only guards a malformed payload.
+	// upper bound on the buy-back rows carried (a u8 count); the world config's shop.buyback_pool_max tops out here
+	// (HB-0537), so the pool always fits.
 	inline constexpr std::size_t max_shop_sold = 16;
 
 	// one buyable ware of an open shop: which item, and the authoritative unit price the server will charge
@@ -1072,6 +1099,42 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<shop_state> deserialize(const message& received);
 	};
 
+	// shop_sell_offers (HB-0588): u16 id + u32 npc_guid + u16 count, then 13 bytes per row (u64 guid, i32 unit_offer,
+	// u8 sellable)
+	inline constexpr std::size_t shop_sell_offers_header_size = 8;
+	inline constexpr std::size_t shop_sell_offer_wire_size = 13;
+	// One row per bag item, so the bag's own frame bound caps the list.
+	inline constexpr std::size_t max_shop_sell_offers = max_inventory_items;
+	static_assert(shop_sell_offers_header_size + max_shop_sell_offers * shop_sell_offer_wire_size <= max_payload_size,
+	              "a full bag's sell offers must fit one frame");
+
+	// One bag item's offer at the open shop: the exact gold paid PER UNIT after tax (a sale of N pays unit_offer x N).
+	struct shop_sell_offer_row
+	{
+		std::uint64_t guid = 0;
+		std::int32_t unit_offer = 0; // 0 when not sellable
+		std::uint8_t sellable = 0;   // 0 = this shop will not buy it (currency, unsellable, broken, or worthless here)
+
+		[[nodiscard]] bool operator==(const shop_sell_offer_row&) const = default;
+	};
+
+	// Server -> owner ONLY (HB-0588): the open shop's offer for EVERY bag item, complete - sent after shop_open and
+	// after each inventory or durability update while the shop is open. A guid absent from the list has no offer.
+	// Deserialize refuses a count over max_shop_sell_offers (never clamped).
+	struct shop_sell_offers
+	{
+		static constexpr message_id id = message_id::shop_sell_offers;
+
+		std::uint32_t npc_guid = 0;
+		std::vector<shop_sell_offer_row> offers; // <= max_shop_sell_offers
+
+		[[nodiscard]] bool fits() const
+		{
+			return offers.size() <= max_shop_sell_offers;
+		}
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<shop_sell_offers> deserialize(const message& received);
+	};
 	//============================================================================
 	// the Wizard Tower magic shop (.claude/design/plans/completed/magic-shop.md sect. 7; frozen with the client 2026-09-15)
 	//============================================================================
@@ -1217,6 +1280,68 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<chat_command_result> deserialize(const message& received);
 	};
 
+	// HB-0593, client -> server: the values a held_item_ref parameter may take - the items the named player holds.
+	// Layout: u16 command_id, u8 position, u16 query_id, u8 name length (1..character_name_size) + name bytes;
+	// deserialize refuses another length or trailing bytes.
+	struct chat_value_query
+	{
+		static constexpr message_id id = message_id::chat_value_query;
+
+		std::uint16_t command_id = 0;
+		std::uint8_t position = 0;   // the held_item_ref parameter's position
+		std::uint16_t query_id = 0;  // client-chosen, echoed in chat_value_options
+		std::string player_name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_value_query> deserialize(const message& received);
+	};
+
+	// Why a chat_value_options list is empty. denied covers every refusal (no such command, a parameter that is not
+	// held_item_ref, a role too low), so a refusal never shows what exists. Never renumber a value.
+	enum class chat_value_status : std::uint8_t
+	{
+		ok = 0,
+		player_not_found = 1, // nobody of that name is in the world
+		denied = 2,
+	};
+
+	// chat_value_entry.flags bits
+	inline constexpr std::uint8_t chat_value_flag_worn = 0x01; // at least one row of it is worn
+
+	// One distinct item the player holds: its definition id, the quantity summed over its rows, and flags.
+	struct chat_value_entry
+	{
+		std::uint32_t item_id = 0;
+		std::uint32_t quantity = 0;
+		std::uint8_t flags = 0;
+
+		[[nodiscard]] bool operator==(const chat_value_entry&) const = default;
+	};
+
+	// chat_value_options: u16 id + u16 query_id + u8 status + u16 count, then 9 bytes per entry
+	inline constexpr std::size_t chat_value_options_header_size = 7;
+	inline constexpr std::size_t chat_value_entry_wire_size = 9;
+	// One entry per distinct item held, so the inventory's own bound caps the list.
+	inline constexpr std::size_t max_chat_value_entries = max_inventory_items;
+	static_assert(chat_value_options_header_size + max_chat_value_entries * chat_value_entry_wire_size <=
+	                  max_payload_size,
+	              "a full inventory's value list must fit one frame");
+
+	// HB-0593, server -> the CALLER ONLY: the answer to a chat_value_query. Layout: u16 query_id, u8 status
+	// (chat_value_status), u16 count (<= max_chat_value_entries), then count x {u32 item_id, u32 quantity, u8 flags}.
+	// Deserialize refuses a count over the bound or trailing bytes.
+	struct chat_value_options
+	{
+		static constexpr message_id id = message_id::chat_value_options;
+
+		std::uint16_t query_id = 0;
+		chat_value_status status = chat_value_status::ok;
+		std::vector<chat_value_entry> entries; // <= max_chat_value_entries
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<chat_value_options> deserialize(const message& received);
+	};
+
 	// Server -> the SPEAKER ONLY: the line you just sent was not delivered, and this is why. Never
 	// broadcast - nobody else needs to know, and a refusal is not content.
 	struct chat_rejected
@@ -1335,6 +1460,9 @@ namespace hb::shared::net
 		masteries = 21,
 		// strings (HB-0489): 'mastery.*' names + descriptions, plus 'mastery_bonus.*' labels - world-enter phase.
 		loc_mastery = 22,
+		// structure (HB-0544): every animation's timing + the hair style count (serialize_animation_blob) -
+		// char-select AND world-enter phase, served by both servers from the same rows. Not /reload-able (restart).
+		animation = 23,
 	};
 	// Whether a resource is a per-locale localization slice. An explicit list: the old id bands (structure 1..9,
 	// strings 10..19) ran out, so the id alone no longer says.
@@ -1407,6 +1535,8 @@ namespace hb::shared::net
 		std::uint8_t unique_equipped_limit = 0;
 		std::uint8_t is_unique = 0;
 		std::uint8_t bind_type = 0;
+		// APPENDED (HB-0597): items.is_dyable, 1 = a Dye may recolour a held copy (player_items.color_id)
+		std::uint8_t is_dyable = 0;
 	};
 
 	// One ITEM SET as the items cache carries it (HB-0465): its pieces and the bonus a full set grants. The name
@@ -1494,6 +1624,7 @@ namespace hb::shared::net
 		// spell stopped (0 none, 100 immune; inverted in legacy world 0078, keyed on `elemental` from 0112)
 		std::int32_t defense_bonus = 0;
 		std::uint16_t magic_protection_pct = 0;
+		std::uint16_t arrow_protection_pct = 0; // the same, for the `arrow` delivery row (HB-0380); wire-appended last
 		// the illusion flags ride the VIEWER, not the wire (.claude/design/decisions/wire-protocol.md sect. 5): each
 		// mirrors a hb_world status_effects column and fools only its own player; 0 = nobody is deceived
 		std::uint8_t disguises_factions = 0; // 1 = every entity the carrier sees reads as the carrier's faction
@@ -1612,22 +1743,32 @@ namespace hb::shared::net
 	[[nodiscard]] std::vector<object_footprint_cache_row> parse_object_footprints_blob(
 		std::span<const std::uint8_t> bytes);
 
-	// One appearance colour as the appearance_colors cache carries it (HB-0442); 6 bytes on the wire.
+	// One appearance colour as the appearance_colors cache carries it (HB-0442, HB-0569); 10 bytes on the wire.
 	struct appearance_color_cache_row
 	{
 		std::uint8_t usage = 0; // game::appearance_usage
 		std::uint16_t id = 0;   // hb_world appearance_colors.id, never 0 (0 = the default, untinted)
-		std::uint8_t red = 0;
-		std::uint8_t green = 0;
-		std::uint8_t blue = 0;
+		std::uint8_t blend_mode = 0; // game::tint_blend
+		std::int16_t red = 0;   // blend_mode luminance: 0..255; add: a signed offset, -255..255
+		std::int16_t green = 0;
+		std::int16_t blue = 0;
 
 		[[nodiscard]] bool operator==(const appearance_color_cache_row&) const = default;
 	};
-	// u16 row_count, then row_count x {u8 usage, u16 id, u8 red, u8 green, u8 blue}, sorted by (usage, id).
+	// u16 row_count, then row_count x {u8 usage, u16 id, u8 blend_mode, i16 red, i16 green, i16 blue} (i16 as its
+	// two's-complement u16), sorted by (usage, id). The reader consumes the blob exactly; trailing bytes make it corrupt.
 	[[nodiscard]] std::vector<std::uint8_t> serialize_appearance_colors_blob(
 		const std::vector<appearance_color_cache_row>& rows);
 	[[nodiscard]] std::vector<appearance_color_cache_row> parse_appearance_colors_blob(
 		std::span<const std::uint8_t> bytes);
+	// The animation cache blob (HB-0544): u8 hair_style_count; u8 player_count (entity_action_count), then per player
+	// action {u16 frame_period_ms, u8 frames_per_direction, u8 loops}; u8 creature_count (creature_action_count), then
+	// the same per creature action. Parse yields nullopt for a count other than the compiled enum's, a zero period or
+	// frame count, a zero hair count, or a byte short or over; the caller keeps its previous table.
+	[[nodiscard]] std::vector<std::uint8_t> serialize_animation_blob(const hb::shared::game::animation_table& table);
+	[[nodiscard]] std::optional<hb::shared::game::animation_table> parse_animation_blob(
+		std::span<const std::uint8_t> bytes);
+
 	// The colour id to draw: `id` when the palette holds it for `usage`, else the lowest id of that usage, else 0
 	// (no row of that usage at all).
 	[[nodiscard]] std::uint16_t appearance_color_or_first(std::span<const appearance_color_cache_row> palette,
@@ -1702,8 +1843,8 @@ namespace hb::shared::net
 		[[nodiscard]] static std::optional<cache_sync_request> deserialize(const message& received);
 	};
 
-	// Server -> client: per resource, UNCHANGED or the fresh hash + canonical bytes, all in one bundle (per-resource
-	// cache_update is the next step if it nears the cap - .claude/design/plans/partial/cache-system.md).
+	// Server -> client: per resource, UNCHANGED or the fresh hash + canonical bytes. The world server may answer one
+	// request with several of these, each under the payload cap (HB-0555); each is applied on its own.
 	struct cache_sync_response
 	{
 		static constexpr message_id id = message_id::cache_sync_response;
@@ -2053,7 +2194,7 @@ namespace hb::shared::net
 	};
 
 	// attack_request.attack_modes / spell_release_request.attack_modes (HB-0378, user 2026-10-06). bit0: the SAFE
-	// MODE latch (Ctrl+A), sent raw; bit1: the Ctrl override is HELD at the request (at the release for a cast).
+	// MODE latch (Home key or right-click the combat button), sent raw; bit1: the Ctrl override is HELD at the request (at the release for a cast).
 	// Bits 2-7 are reserved and sent 0. An old client's 1/0 reads as safe on / safe off without Ctrl: both protect.
 	inline constexpr std::uint8_t attack_mode_safe = 0x01;
 	inline constexpr std::uint8_t attack_mode_force = 0x02;
@@ -2308,6 +2449,11 @@ namespace hb::shared::net
 		criminal_cannot_return = 40, // refused: a criminal may not return to civilian
 		not_enough_currency = 41, // HB-0506: shop refused - not enough of action_notice.subject_item_id
 		shop_wrong_faction = 42,  // HB-0527: this shop serves another faction's citizens only
+		// HB-0597 dyes (use_item_on_item_request):
+		item_dyed = 43,           // the target took the dye's colour (or Clear's normal colour)
+		item_not_dyable = 44,     // refused: the target is not dyeable, or the tool is not a dye; nothing spent
+		dye_target_missing = 45,  // refused: the target is not an item you hold (bag or worn), or is the dye itself
+		item_already_that_colour = 46, // refused: the target already has the dye's colour (Clear on undyed); nothing spent
 	};
 
 	// Server -> client: a brief reason an action was rejected (drop onto a full tile, pickup with a full bag,
@@ -2334,25 +2480,59 @@ namespace hb::shared::net
 		std::uint8_t worn_slot = 0; // equip_position the piece occupies while equipped (10/11 for a ring); 0 = not worn
 		std::int16_t pos_x = 0;    // inventory-panel-relative position (free-floating layout)
 		std::int16_t pos_y = 0;
-		std::uint8_t pos_z = 1;    // draw layer (stacking order on the panel)
+		std::uint16_t pos_z = 1;   // draw layer (stacking order on the panel; u16 since HB-0282)
 		// per-instance durability (.claude/design/plans/completed/shop-dialog.md, phase 2a): 0 on a wearable = BROKEN
 		// until repaired; 0/0 = indestructible
 		std::uint16_t current_durability = 0;
 		std::uint16_t max_durability = 0;
 		// APPENDED (HB-0502): 1 once a soulbound_on_equip item was first worn (player_items.is_soulbound)
 		std::uint8_t is_soulbound = 0;
+		// APPENDED (HB-0597): player_items.color_id, this copy's dye (appearance_colors usage item); 0 = the item
+		// type's own colour (items.color_id)
+		std::uint16_t color_id = 0;
 	};
 
 	// Server -> client: the full snapshot of a character's owned items, sent at entry and on every change; the
-	// client replaces its whole view. The u16 count is clamped to max_inventory_items.
+	// client replaces its whole view. Layout: u16 slot_limit, u16 slots_used, u16 count (<= max_inventory_items),
+	// then count rows of inventory_item_wire_size. More rows than the bound is refused on both sides, never clamped.
 	struct inventory_update
 	{
 		static constexpr message_id id = message_id::inventory_update;
 
+		std::uint16_t slot_limit = 0; // the running ground_items.inventory_item_max
+		std::uint16_t slots_used = 0; // the slots the server counts (bag + worn rows, a stack one, currency none)
 		std::vector<inventory_item> items; // the character's complete current inventory (bag + worn)
 
+		// Whether the rows fit one frame; a sender checks it first, since serialize never drops a row.
+		[[nodiscard]] bool fits() const
+		{
+			return items.size() <= max_inventory_items;
+		}
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_update> deserialize(const message& received);
+	};
+
+	// One owned item's new durability (HB-0335).
+	struct item_durability_entry
+	{
+		std::uint64_t guid = 0;                // the owned item (player_items.guid)
+		std::uint16_t current_durability = 0;  // its durability now
+	};
+
+	// Server -> owner, at most once per tick: every owned item whose durability changed that tick without breaking,
+	// last value per guid. Breaking changes the bag, so it rides a full inventory_update instead.
+	struct item_durability_update
+	{
+		static constexpr message_id id = message_id::item_durability_update;
+
+		std::vector<item_durability_entry> items;
+
+		[[nodiscard]] bool fits() const
+		{
+			return items.size() <= max_item_durability_entries;
+		}
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<item_durability_update> deserialize(const message& received);
 	};
 
 	// Client -> server: the player dragged an owned item to a new panel position and layer; the server validates,
@@ -2364,7 +2544,7 @@ namespace hb::shared::net
 		std::uint64_t guid = 0;  // hb_player player_items.guid of the dragged item
 		std::int16_t pos_x = 0;  // new inventory-panel-relative position
 		std::int16_t pos_y = 0;
-		std::uint8_t pos_z = 1;  // new draw layer (a grab raises the item to the front of the stack)
+		std::uint16_t pos_z = 1; // new draw layer (a grab raises the item to the front of the stack)
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_move_request> deserialize(const message& received);
@@ -2405,6 +2585,19 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<use_item_request> deserialize(const message& received);
+	};
+
+	// Client -> server (HB-0597): use one owned item (a dye) on another owned item. Layout: u64 tool_guid,
+	// u64 target_guid; trailing bytes are refused. A refusal spends nothing and answers with an action_notice.
+	struct use_item_on_item_request
+	{
+		static constexpr message_id id = message_id::use_item_on_item_request;
+
+		std::uint64_t tool_guid = 0;   // player_items.guid of the item being used (the dye)
+		std::uint64_t target_guid = 0; // player_items.guid of the item it is used on (bag or worn)
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<use_item_on_item_request> deserialize(const message& received);
 	};
 
 	// DEBUG aid: a creature spawn's home tile and spawn rectangle for the tile-tint overlay; sent by debug servers

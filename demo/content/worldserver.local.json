@@ -1,0 +1,22 @@
+{
+  // The demo's world (HB-0568), over bin/server/worldserver.json: loopback only, ports apart from a dev world's,
+  // assets under server/ beside the exe, and no chat log written.
+  "bind_address": "127.0.0.1",
+  "port": 12251,
+  "interserver_port": 12351,
+  "assets_dir": "server",
+  // bare-hand critical strikes for the demo character: 16 held, never spent; every spell castable, mana never spent
+  "combat": {
+    "critical_strikes": {
+      "cap_override": 16,
+      "unlimited": true
+    },
+    "spells": {
+      "ignore_int_requirement": true,
+      "unlimited_mana": true
+    }
+  },
+  "chat_log": {
+    "enabled": false
+  }
+}

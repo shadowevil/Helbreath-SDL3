@@ -41,6 +41,14 @@ namespace hb::server::scripts
 		std::vector<entity_modifier_entry*> modifiers; // registration order
 	};
 
+	// What a script naming a creature, item, map or spell the catalog does not hold gets (HB-0568). A RENAMED
+	// reference always faults loudly; this only covers an absent one.
+	enum class absent_reference_policy : std::uint8_t
+	{
+		fault,         // the game: one error line, the script disabled until restart
+		skip_quietly,  // a trimmed catalog (the offline demo): disabled with a debug line only
+	};
+
 	class script_registry
 	{
 	public:
@@ -70,6 +78,11 @@ namespace hb::server::scripts
 			return find(script_id_kind<id_type>, static_cast<std::uint16_t>(id));
 		}
 		[[nodiscard]] bool empty() const { return m_entries.empty(); }
+		// Set before the first link; the game keeps fault.
+		void set_absent_reference_policy(absent_reference_policy policy)
+		{
+			m_absent_policy = policy;
+		}
 
 		// --- the filter steps: each rebuilds its lookup whole and replaces its kind's faults ---
 		void link_creatures(const creature_service& creatures);
@@ -120,6 +133,7 @@ namespace hb::server::scripts
 		                                      const item_service& items) const;
 
 		std::vector<std::unique_ptr<script_entry>> m_entries; // registration order
+		absent_reference_policy m_absent_policy = absent_reference_policy::fault;
 		// The same entries by kind, typed.
 		std::vector<creature_script_entry*> m_creature_scripts; // entity, behavior and modifier
 		std::vector<item_script_entry*> m_item_scripts;

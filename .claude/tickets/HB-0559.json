@@ -1,0 +1,25 @@
+{
+  "id": "HB-0559",
+  "summary": "Design: chat dialog (Chat / Messages / Social), resizable, real-asset mockups",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-14T17:02:59Z",
+  "updated": "2026-10-14T17:02:59Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "build/screenshots/chat_real_chat.png"
+    ],
+    "tickets": [
+      "HB-0423"
+    ]
+  },
+  "body": "Design agreed with the user on 2026-10-14. Mockups are in build/screenshots: chat_real_chat.png, chat_real_messages.png and chat_real_social.png.\n\n- **One resizable dialog.** It uses the kit frame, the title plate and the close button, with a corner resize grip. Its size and position are remembered, and it has a minimum size.\n- **Bottom section tabs**, styled like the Settings menu's bottom tabs: Chat | Messages (with an unread badge) | Social.\n- **Chat section.** Channel chips sit across the top: Local, Party, Guild, Town, Faction and System. Each is a toggle that filters a merged, timestamped log drawn in the channel colours. The input line below names the channel you are sending to.\n- **Messages section.** Recent correspondents are listed on the left, newest first, each with an online dot and an unread count or the time of the last message; offline names are greyed. The conversation sits on the right.\n- **Social section.** Friends and Ignored are on the left. On the right is a friend list showing level, location and online state, with message and remove buttons, plus an add-by-name field.\n- **Opening it.** The action bar's fifth button (\"Chat History\", HB-0423) opens this dialog.\n- **Private messages also appear in the TOP-LEFT world overlay**, in the original 1999 grey-ish whisper colour. Look that colour up in working/reference/original/.\n- **New widgets** belong in the UI kit (see the kit ticket); nothing is hand-rolled in the dialog.\n"
+}

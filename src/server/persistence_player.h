@@ -69,6 +69,9 @@ namespace hb::server
 	// --- hb_player.characters and character_position, one row per character ---
 	[[nodiscard]] write_op character_row_update(std::int64_t character_id, hb::shared::db::fields values);
 	[[nodiscard]] write_op position_row_update(std::int64_t character_id, hb::shared::db::fields values);
+	// The whole position row as an upsert: also puts back a row a character lacks (HB-0483's recall).
+	[[nodiscard]] write_op position_row_overwrite(std::int64_t character_id, std::int64_t map_id, std::int64_t x,
+	                                              std::int64_t y, std::int64_t direction);
 
 	// --- hb_gamedata.buyback_history, keyed by id ---
 	[[nodiscard]] write_op buyback_row_insert(std::int64_t id, hb::shared::db::fields values);

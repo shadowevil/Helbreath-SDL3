@@ -1,6 +1,9 @@
 #include "shared/net/cache_service.h"
 
 #include "shared/db/cell_readers.h"
+#include "shared/game/animation_table.h"
+#include "shared/game/appearance.h"
+#include "shared/game/attack_reach.h"
 #include "shared/game/damage.h"
 #include "shared/game/dialogue.h"
 #include "shared/game/gameobject.h"
@@ -22,6 +25,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -287,6 +291,7 @@ namespace hb::shared::net
 					std::clamp<std::int64_t>(wear_limit, 0, std::numeric_limits<std::uint8_t>::max()));
 				row.is_unique = cell_int(record, columns::is_unique) != 0 ? 1 : 0;
 				row.bind_type = static_cast<std::uint8_t>(bind_known ? bind : static_cast<std::int64_t>(game::item_bind::none));
+				row.is_dyable = cell_int(record, columns::is_dyable) != 0 ? 1 : 0; // HB-0597
 				// RULE (mirrors item_service): only armor or clothing carries defense; zero it on any other type so the
 				// client never shows / sums defense on a non-defensive item.
 				if (row.item_type != static_cast<std::uint16_t>(game::item_type::armor) &&
@@ -759,10 +764,8 @@ namespace hb::shared::net
 				row.circle = static_cast<std::uint16_t>(cell_int(record, spell_columns::circle));
 				row.cast_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cast_ms));
 				row.cooldown_ms = static_cast<std::uint16_t>(cell_int(record, spell_columns::cooldown_ms));
-				// the cast-range floor, the client's half: server/spell_service.cpp floors the same column with the same constant
-				row.cast_range_tiles = static_cast<std::uint16_t>(
-					std::max(static_cast<int>(cell_int(record, spell_columns::cast_range_tiles)),
-					         hb::shared::game::spell_view_range_tiles));
+				// the shared attack circle's radius (HB-0415), the client's half: server/spell_service.cpp sets the same
+				row.cast_range_tiles = static_cast<std::uint16_t>(hb::shared::game::attack_reach_tiles);
 				// the visible footprint, projected whole so the client derives its visual (spells.md 4.33), corridor included
 				row.area_x_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_x_tiles));
 				row.area_y_tiles = static_cast<std::uint16_t>(cell_int(record, spell_columns::area_y_tiles));
@@ -797,7 +800,8 @@ namespace hb::shared::net
 		// drive it. magic_protection_pct arrives looked up; the load reads live rows, the self-test a row_set.
 		template <class record_type>
 		[[nodiscard]] status_effect_cache_row project_status_effect_row(const record_type& record,
-		                                                                int magic_protection_pct)
+		                                                                int magic_protection_pct,
+		                                                                int arrow_protection_pct)
 		{
 			status_effect_cache_row row;
 			row.id = static_cast<std::uint16_t>(cell_int(record, status_column::id));
@@ -807,8 +811,11 @@ namespace hb::shared::net
 			row.defense_bonus = static_cast<std::int32_t>(cell_int(record, status_column::defense_bonus));
 			// clamped to the resolver's range; silent, since spell_service warns once at boot and this re-runs every recheck
 			row.magic_protection_pct = static_cast<std::uint16_t>(
-				std::clamp(magic_protection_pct, hb::shared::game::magic_protection_pct_none,
-				           hb::shared::game::magic_protection_pct_immune));
+				std::clamp(magic_protection_pct, hb::shared::game::protection_pct_none,
+				           hb::shared::game::protection_pct_immune));
+			row.arrow_protection_pct = static_cast<std::uint16_t>(
+				std::clamp(arrow_protection_pct, hb::shared::game::protection_pct_none,
+				           hb::shared::game::protection_pct_immune));
 			// THE THREE ILLUSION FLAGS (legacy world 0101 / 0103 / 0106; spells.md 4.50 items 25-28), normalized to 0/1. A NULL
 			// reads 0, which is already the neutral "nobody is deceived".
 			row.disguises_factions = static_cast<std::uint8_t>(cell_int(record, status_column::disguises_factions) != 0 ? 1 : 0);
@@ -827,31 +834,42 @@ namespace hb::shared::net
 			// travels, keyed on `elemental` from 0112 (magic_protection_type).
 			const int magic_protection_key = static_cast<int>(magic_protection_type(load_aspect_parents(world)));
 			std::unordered_map<int, int> magic_protection_by_status;
+			std::unordered_map<int, int> arrow_protection_by_status; // the `arrow` delivery row (HB-0380)
 			using modifier = status_effect_damage_modifier_columns;
 			world.for_each("status_effect_damage_modifiers", column_list(modifier::names), {},
-			               [&magic_protection_by_status, magic_protection_key](const live_row& record)
+			               [&magic_protection_by_status, &arrow_protection_by_status,
+			                magic_protection_key](const live_row& record)
 			{
-				if (static_cast<int>(cell_int(record, modifier::damage_type)) != magic_protection_key)
+				const int type_code = static_cast<int>(cell_int(record, modifier::damage_type));
+				const int status_id = static_cast<int>(cell_int(record, modifier::status_effect_id));
+				if (type_code == magic_protection_key)
 				{
-					return true;
+					magic_protection_by_status[status_id] = static_cast<int>(cell_int(record, modifier::protection_pct));
 				}
-				magic_protection_by_status[static_cast<int>(cell_int(record, modifier::status_effect_id))] =
-					static_cast<int>(cell_int(record, modifier::protection_pct));
+				else if (type_code == static_cast<int>(hb::shared::game::damage_type::arrow))
+				{
+					arrow_protection_by_status[status_id] = static_cast<int>(cell_int(record, modifier::protection_pct));
+				}
 				return true;
 			});
 
 			std::vector<status_effect_cache_row> rows;
 			world.for_each("status_effects", column_list(status_column::names), {},
-			               [&rows, &magic_protection_by_status](const live_row& record)
+			               [&rows, &magic_protection_by_status, &arrow_protection_by_status](const live_row& record)
 			{
 				// SPARSE: a status with no Magic Protection row protects against nothing, which is the default and the safe
 				// direction - never immunity.
 				const auto protection =
 					magic_protection_by_status.find(static_cast<int>(cell_int(record, status_column::id)));
-				rows.push_back(project_status_effect_row(record,
-				                                         protection != magic_protection_by_status.end()
-				                                             ? protection->second
-				                                             : hb::shared::game::magic_protection_pct_none));
+				const auto arrow_protection =
+					arrow_protection_by_status.find(static_cast<int>(cell_int(record, status_column::id)));
+				rows.push_back(project_status_effect_row(
+					record,
+					protection != magic_protection_by_status.end() ? protection->second
+					                                               : hb::shared::game::magic_protection_pct_none,
+					arrow_protection != arrow_protection_by_status.end()
+						? arrow_protection->second
+						: hb::shared::game::protection_pct_none));
 				return true;
 			});
 			std::sort(rows.begin(), rows.end(), by_id{});
@@ -869,11 +887,16 @@ namespace hb::shared::net
 			{
 				const std::int64_t usage = cell_int(record, columns::usage);
 				const std::int64_t id = cell_int(record, columns::id);
+				const std::int64_t blend_mode = cell_int(record, columns::blend_mode);
 				const std::int64_t red = cell_int(record, columns::red);
 				const std::int64_t green = cell_int(record, columns::green);
 				const std::int64_t blue = cell_int(record, columns::blue);
-				const auto channel_ok = [](std::int64_t value) { return value >= 0 && value <= channel_max; };
-				if (usage <= 0 || usage > std::numeric_limits<std::uint8_t>::max() || id <= 0 ||
+				const bool luminance = blend_mode == static_cast<std::int64_t>(hb::shared::game::tint_blend::luminance);
+				const bool add = blend_mode == static_cast<std::int64_t>(hb::shared::game::tint_blend::add);
+				const std::int64_t channel_min = luminance ? 0 : -channel_max; // luminance 0..255, add a signed offset
+				const auto channel_ok = [channel_min](std::int64_t value)
+				{ return value >= channel_min && value <= channel_max; };
+				if ((!luminance && !add) || usage <= 0 || usage > std::numeric_limits<std::uint8_t>::max() || id <= 0 ||
 				    id > std::numeric_limits<std::uint16_t>::max() || !channel_ok(red) || !channel_ok(green) ||
 				    !channel_ok(blue))
 				{
@@ -883,14 +906,117 @@ namespace hb::shared::net
 				}
 				rows.push_back(appearance_color_cache_row{.usage = static_cast<std::uint8_t>(usage),
 				                                          .id = static_cast<std::uint16_t>(id),
-				                                          .red = static_cast<std::uint8_t>(red),
-				                                          .green = static_cast<std::uint8_t>(green),
-				                                          .blue = static_cast<std::uint8_t>(blue)});
+				                                          .blend_mode = static_cast<std::uint8_t>(blend_mode),
+				                                          .red = static_cast<std::int16_t>(red),
+				                                          .green = static_cast<std::int16_t>(green),
+				                                          .blue = static_cast<std::int16_t>(blue)});
 				return true;
 			});
 			std::ranges::sort(rows, [](const appearance_color_cache_row& a, const appearance_color_cache_row& b)
 			                  { return a.usage != b.usage ? a.usage < b.usage : a.id < b.id; });
 			return rows;
+		}
+
+		// hb_world action_timings.actor_kind values (HB-0544).
+		constexpr std::int64_t actor_kind_player = 1;
+		constexpr std::int64_t actor_kind_creature = 2;
+
+		// One action_timings row as read, before its range checks.
+		struct action_timing_row
+		{
+			std::int64_t action = 0;
+			std::int64_t period = 0;
+			std::int64_t frames = 0;
+			std::int64_t loops = 0;
+		};
+
+		// One actor kind's action_timings rows into `timings`; false names the first gap, duplicate or out-of-range row.
+		[[nodiscard]] bool fill_action_timings(const std::vector<action_timing_row>& rows,
+		                                       std::span<hb::shared::game::action_timing> timings, std::string_view kind)
+		{
+			std::vector<bool> seen(timings.size(), false);
+			for (const auto& [action, period, frames, loops] : rows)
+			{
+				if (action < 0 || static_cast<std::size_t>(action) >= timings.size() ||
+				    seen[static_cast<std::size_t>(action)] || period <= 0 ||
+				    period > std::numeric_limits<std::uint16_t>::max() || frames <= 0 ||
+				    frames > std::numeric_limits<std::uint8_t>::max())
+				{
+					log::error("cache: action_timings {} action {} is a duplicate or outside the wire's ranges", kind,
+					           action);
+					return false;
+				}
+				seen[static_cast<std::size_t>(action)] = true;
+				timings[static_cast<std::size_t>(action)] = hb::shared::game::action_timing{
+					.frame_period_ms = static_cast<int>(period),
+					.frames_per_direction = static_cast<std::size_t>(frames),
+					.loops = loops != 0};
+			}
+			if (std::ranges::find(seen, false) != seen.end())
+			{
+				log::error("cache: action_timings lacks a {} action (needs all {})", kind, timings.size());
+				return false;
+			}
+			return true;
+		}
+
+		// The animation table (HB-0544) from action_timings + hair_styles; nullopt (logged) when a kind's actions
+		// are not exactly its enum's, or the hair ids are not exactly 0..N-1.
+		[[nodiscard]] std::optional<hb::shared::game::animation_table> load_animation(cache_catalog_reader& world)
+		{
+			using columns = action_timing_columns;
+			std::vector<action_timing_row> player_rows;
+			std::vector<action_timing_row> creature_rows;
+			bool kinds_ok = true;
+			world.for_each("action_timings", column_list(columns::names), {},
+			               [&](const live_row& record)
+			{
+				const std::int64_t kind = cell_int(record, columns::actor_kind);
+				const action_timing_row row{.action = cell_int(record, columns::action),
+				                            .period = cell_int(record, columns::frame_period_ms),
+				                            .frames = cell_int(record, columns::frames_per_direction),
+				                            .loops = cell_int(record, columns::loops)};
+				if (kind == actor_kind_player)
+				{
+					player_rows.push_back(row);
+				}
+				else if (kind == actor_kind_creature)
+				{
+					creature_rows.push_back(row);
+				}
+				else
+				{
+					log::error("cache: action_timings actor_kind {} is unknown", kind);
+					kinds_ok = false;
+				}
+				return true;
+			});
+			std::vector<std::int64_t> hair_ids;
+			world.for_each("hair_styles", column_list(hair_style_columns::names), {},
+			               [&hair_ids](const live_row& record)
+			{
+				hair_ids.push_back(cell_int(record, hair_style_columns::id));
+				return true;
+			});
+			std::ranges::sort(hair_ids);
+			bool hair_ok = !hair_ids.empty() && hair_ids.size() <= std::numeric_limits<std::uint8_t>::max();
+			for (std::size_t i = 0; hair_ok && i < hair_ids.size(); ++i)
+			{
+				hair_ok = hair_ids[i] == static_cast<std::int64_t>(i);
+			}
+			if (!hair_ok)
+			{
+				log::error("cache: hair_styles ids are not exactly 0..N-1 ({} rows)", hair_ids.size());
+			}
+			hb::shared::game::animation_table table;
+			table.hair_style_count = static_cast<std::uint8_t>(hair_ok ? hair_ids.size() : 0);
+			const bool player_ok = fill_action_timings(player_rows, table.player, "player");
+			const bool creature_ok = fill_action_timings(creature_rows, table.creature, "creature");
+			if (!kinds_ok || !hair_ok || !player_ok || !creature_ok)
+			{
+				return std::nullopt;
+			}
+			return table;
 		}
 
 		// The mastery roster with each mastery's rank bonuses (HB-0489), sorted by (sort_order, id); bonuses by
@@ -995,6 +1121,12 @@ namespace hb::shared::net
 				return serialize_appearance_colors_blob(load_appearance_colors(world));
 			case cache_resource::masteries:
 				return serialize_masteries_blob(load_masteries(world));
+			case cache_resource::animation:
+			{
+				// an invalid table serializes as nothing: every boot that parses it refuses (HB-0544)
+				const std::optional<hb::shared::game::animation_table> table = load_animation(world);
+				return table ? serialize_animation_blob(*table) : std::vector<std::uint8_t>{};
+			}
 			default:
 				return {};
 			}
@@ -1294,10 +1426,10 @@ namespace hb::shared::net
 			table.append(std::move(cells));
 			return table;
 		};
-		constexpr int protection_none = hb::shared::game::magic_protection_pct_none;
+		constexpr int protection_none = hb::shared::game::protection_pct_none;
 
 		// the unset record: a never-set flag is NULL and must read 0, the neutral "nobody is deceived"
-		const status_effect_cache_row unmigrated = project_status_effect_row(seeded({})[0], protection_none);
+		const status_effect_cache_row unmigrated = project_status_effect_row(seeded({})[0], protection_none, protection_none);
 		check(unmigrated.disguises_factions == 0 && unmigrated.inverts_movement == 0 &&
 		          unmigrated.masks_identity == 0,
 		      "status projection: a record with every illusion flag unset reads 0 (the neutral meaning)");
@@ -1305,31 +1437,31 @@ namespace hb::shared::net
 		// a seeded 1 reaches the row, pinned per flag and in both directions, since the fault was a missing read
 		const status_effect_cache_row disguise = project_status_effect_row(
 			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 0}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(disguise.disguises_factions == 1 && disguise.inverts_movement == 0 &&
 		          disguise.masks_identity == 0,
 		      "status projection: a seeded disguises_factions reaches the cache row, and only it");
 		const status_effect_cache_row mirrored = project_status_effect_row(
 			seeded({{"disguises_factions", 0}, {"inverts_movement", 1}, {"masks_identity", 0}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(mirrored.inverts_movement == 1 && mirrored.disguises_factions == 0 &&
 		          mirrored.masks_identity == 0,
 		      "status projection: a seeded inverts_movement reaches the cache row, and only it");
 		// legacy world 0106, pinned in isolation like the other two
 		const status_effect_cache_row masked = project_status_effect_row(
 			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(masked.masks_identity == 1 && masked.disguises_factions == 0 && masked.inverts_movement == 0,
 		      "status projection: a seeded masks_identity reaches the cache row, and only it");
 		// the shape 0106 seeds on `illusion` (16): the two flags must COMPOSE on one row (Illusion supersets Confusion)
 		const status_effect_cache_row illusion = project_status_effect_row(
 			seeded({{"disguises_factions", 1}, {"inverts_movement", 0}, {"masks_identity", 1}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(illusion.disguises_factions == 1 && illusion.masks_identity == 1,
 		      "status projection: illusion's disguises_factions and masks_identity compose on one row");
 		const status_effect_cache_row honest = project_status_effect_row(
 			seeded({{"disguises_factions", 0}, {"inverts_movement", 0}, {"masks_identity", 0}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(honest.disguises_factions == 0 && honest.inverts_movement == 0 && honest.masks_identity == 0,
 		      "status projection: an explicitly 0 illusion column stays 0");
 
@@ -1337,7 +1469,7 @@ namespace hb::shared::net
 		// anything non-zero must arrive as exactly 1 rather than travelling as itself.
 		const status_effect_cache_row odd = project_status_effect_row(
 			seeded({{"disguises_factions", 2}, {"inverts_movement", -1}, {"masks_identity", 7}})[0],
-			protection_none);
+			protection_none, protection_none);
 		check(odd.disguises_factions == 1 && odd.inverts_movement == 1 && odd.masks_identity == 1,
 		      "status projection: a non-zero illusion column normalizes to exactly 1");
 
@@ -1346,26 +1478,33 @@ namespace hb::shared::net
 		          disguise.display_id == "aura_illusion" && disguise.positive == 0 &&
 		          disguise.defense_bonus == 3,
 		      "status projection: the six pre-existing fields still project unchanged");
-		const status_effect_cache_row protected_row = project_status_effect_row(seeded({})[0], 250);
+		const status_effect_cache_row protected_row = project_status_effect_row(seeded({})[0], 250, 250);
 		check(protected_row.magic_protection_pct == hb::shared::game::magic_protection_pct_immune,
 		      "status projection: magic protection is still clamped to the resolver's range");
+		check(protected_row.arrow_protection_pct == hb::shared::game::protection_pct_immune,
+		      "status projection: arrow protection is clamped to 0..100 too");
+		const status_effect_cache_row arrow_ward = project_status_effect_row(seeded({})[0], protection_none, 35);
+		check(arrow_ward.arrow_protection_pct == 35 && arrow_ward.magic_protection_pct == protection_none,
+		      "status projection: an arrow value lands on the arrow field only");
 
-		// the last hop: the codec round trip pins the three flags at their offsets, and the row's exact byte count is
+		// the last hop: the codec round trip pins the flags and arrow protection at their offsets, and the row's exact byte count is
 		// asserted because this row links into the world server (a one-sided widening empties the catalogue).
 		status_effect_cache_row both = disguise;
 		both.inverts_movement = 1;
 		both.masks_identity = 1;
 		both.magic_protection_pct = 40;
+		both.arrow_protection_pct = 25;
 		const std::vector<std::uint8_t> blob = serialize_status_effects_blob({both});
 		// u16 count + u16 id + two length-prefixed strings + u8 positive + i32 defense + u16 protection +
-		// three u8 flags. The strings are what they are seeded as above, so this is an exact number.
+		// three u8 flags + u16 arrow protection. The strings are what they are seeded as above, so this is an exact number.
 		const std::size_t expected_bytes = sizeof(std::uint16_t) + sizeof(std::uint16_t) +
 		                                   sizeof(std::uint16_t) + both.internal_name.size() +
 		                                   sizeof(std::uint16_t) + both.display_id.size() +
 		                                   sizeof(std::uint8_t) + sizeof(std::int32_t) +
-		                                   sizeof(std::uint16_t) + 3 * sizeof(std::uint8_t);
+		                                   sizeof(std::uint16_t) + 3 * sizeof(std::uint8_t) +
+		                                   sizeof(std::uint16_t); // trailing arrow protection
 		check(blob.size() == expected_bytes,
-		      "status blob: one row is exactly the three-flag byte layout the client must parse");
+		      "status blob: one row is exactly the row byte layout the client must parse");
 		const std::vector<status_effect_cache_row> parsed = parse_status_effects_blob(blob);
 		check(parsed.size() == 1, "status blob: one row in, one row out");
 		if (parsed.size() == 1)
@@ -1377,8 +1516,9 @@ namespace hb::shared::net
 			          parsed.front().display_id == both.display_id &&
 			          parsed.front().positive == both.positive &&
 			          parsed.front().defense_bonus == both.defense_bonus &&
-			          parsed.front().magic_protection_pct == both.magic_protection_pct,
-			      "status blob: every field ahead of the three flags keeps its offset");
+			          parsed.front().magic_protection_pct == both.magic_protection_pct &&
+			          parsed.front().arrow_protection_pct == both.arrow_protection_pct,
+			      "status blob: every field of the row survives the round trip at its offset");
 		}
 		// A row that sets ONLY masks_identity, so the flag cannot be riding on a neighbour's byte.
 		const std::vector<status_effect_cache_row> parsed_masked =

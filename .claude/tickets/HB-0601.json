@@ -1,0 +1,20 @@
+{
+  "id": "HB-0601",
+  "summary": "Pasted /command line stays in SAY mode (no command hints)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-15T16:18:25Z",
+  "updated": "2026-10-15T16:18:25Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0593"
+    ]
+  },
+  "body": "Found 2026-10-15 (HB-0593 test): pasting a whole '/...' line arrives as one text event; chat_overlay.cpp ~2062 only treats '/' as a command start when the event is exactly 1 char, so command mode stays off (SAY field, no hint strip) - though Enter still sends the command. Fix: when a multi-char text event arrives with the caret at 0, route its first char through handle_invoker_text and insert the rest.\n"
+}

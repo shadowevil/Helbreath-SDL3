@@ -33,7 +33,7 @@ namespace hb::client
 			                          auto settings = std::make_unique<settings_dialog>(m_context);
 			                          // the System-tab session actions: Switch Character returns to character select
 			                          // (still signed in), Logout returns to the main menu. Both drop the world link.
-			                          settings->set_session_actions([this]() { switch_character(); },
+			                          settings->set_session_actions([this]() { },
 			                                                         [this]() { leave_to_menu(); });
 			                          return settings;
 		                          });
@@ -146,6 +146,16 @@ namespace hb::client
 		                       { send_equip(guid, static_cast<std::uint8_t>(hb::shared::game::equip_position::none)); });
 		// double-clicking a consumable uses it (drink a potion -> heal); the server runs the effect + consumes it.
 		inv->set_use_handler([this](std::uint64_t guid) { send_use_item(guid); });
+		// with a shop open, a double-click sells exactly like dropping the item on the shop (same confirm/picker/refusals)
+		inv->set_double_click_handler([this](const drag_payload& payload)
+		                              {
+			                              auto* shop = m_dialogs.find_as<shop_dialog>(dialog_id::shop);
+			                              if (shop == nullptr)
+			                              {
+				                              return false;
+			                              }
+			                              return shop->can_accept_drop(payload, 0, 0) && shop->accept_drop(payload, 0, 0, m_context);
+		                              });
 		// the bag is a drop target too: dropping a WORN item (dragged off the Character doll) here unequips it.
 		inv->set_unequip_handler([this](std::uint64_t guid) { send_unequip(guid); });
 		return inv;

@@ -66,14 +66,25 @@ namespace hb::client
 	}
 
 	sprite* sprite::recolored(renderer& target, std::size_t frame_index, const sprite& masks, int mask_frame,
-	                          const color& tint)
+	                          const tint_recolor::tint_spec& tint)
 	{
 		const std::uint64_t mask_id = static_cast<std::uint64_t>(mask_frame + 1); // no_mask -> 0
-		const std::uint64_t key = ((static_cast<std::uint64_t>(frame_index) & recolor_key_field_mask)
-		                           << recolor_key_frame_shift) |
-		                          ((mask_id & recolor_key_field_mask) << recolor_key_mask_shift) |
-		                          (static_cast<std::uint64_t>(tint.r) << red_shift) |
-		                          (static_cast<std::uint64_t>(tint.g) << green_shift) | tint.b;
+		if (mask_id > recolor_key_mask_mask)
+		{
+			log::warning("sprite '{}': tint mask {} exceeds the recolor key's 16-bit mask field - drawing plain", m_name,
+			             mask_frame);
+			return nullptr;
+		}
+		const auto channel = [](int value)
+		{
+			return static_cast<std::uint64_t>(value + recolor_key_channel_bias);
+		};
+		const std::uint64_t key =
+			((static_cast<std::uint64_t>(frame_index) & recolor_key_frame_mask) << recolor_key_frame_shift) |
+			((mask_id & recolor_key_mask_mask) << recolor_key_mask_shift) |
+			(static_cast<std::uint64_t>(tint.mode) << recolor_key_mode_shift) |
+			(channel(tint.r) << (2 * recolor_key_channel_bits)) | (channel(tint.g) << recolor_key_channel_bits) |
+			channel(tint.b);
 		if (const auto found = m_recolored.find(key); found != m_recolored.end())
 		{
 			return found->second.get();

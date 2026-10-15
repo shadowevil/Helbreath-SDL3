@@ -132,6 +132,12 @@ namespace hb::server::scripts
 					continue;
 				}
 				const std::string_view kind_name = reference_kind_name(kind);
+				if (!held.has_value() && m_absent_policy == absent_reference_policy::skip_quietly)
+				{
+					entry->record_absent(std::format("it names {} {} '{}', which this trimmed catalog does not hold",
+					                                 kind_name, reference.id, reference.internal_name));
+					break;
+				}
 				entry->record_fault(held.has_value()
 				                        ? std::format("it names {} {} '{}', which the catalog holds as '{}'", kind_name,
 				                                      reference.id, reference.internal_name, *held)
@@ -201,6 +207,12 @@ namespace hb::server::scripts
 			switch (entry->type())
 			{
 			case script_type::entity:
+				if (matched.empty() && m_absent_policy == absent_reference_policy::skip_quietly)
+				{
+					// A trimmed catalog left its creature out (HB-0568): it runs nowhere, quietly.
+					entry->record_absent("its creature type is not in this trimmed catalog");
+					break;
+				}
 				if (matched.size() != 1)
 				{
 					link_fault(m_creature_faults,

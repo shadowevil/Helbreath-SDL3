@@ -240,6 +240,8 @@ namespace hb::server
 			      "config push: a swap updates what live sessions hold, then pushes; entry enforces stats and sends the rules");
 			check(world_runtime::self_test_bag_slots(world, maps),
 			      "bag slots: the limit counts slots on every way into the bag, and a pickup takes what fits");
+			check(world_runtime::self_test_durability_update(world, maps),
+			      "durability update: the wire and its bound, one coalesced message per tick, none when quiet");
 			// HB-0326: the first click-to-use object (the mailbox) - its wire, its gate and its window's life.
 			check(world_runtime::self_test_object_interaction_wire(),
 			      "object wire: ids, the appended catalog id, the dialog messages and the interactions blob");
@@ -263,6 +265,7 @@ namespace hb::server
 			      "motion order: appear, step, swing, vanish in order; a player's step waits for no tick");
 			check(world_runtime::self_test_step_occupancy(), "spell beat occupancy rule");
 			check(world_runtime::self_test_move_rate_budget(), "anti-speedhack movement budget");
+			check(world_runtime::self_test_stance_change_at_will(), "stance switches at will, a flood ends at the last request");
 			check(world_runtime::self_test_roll_group_pick(), "spell outcome roll_group weighted pick");
 			check(world_runtime::self_test_multi_strike_footprint(), "spell multi-strike footprint and clip");
 			check(world_runtime::self_test_line_splash_footprint(), "spell corridor per-step splash footprint");
@@ -348,10 +351,10 @@ namespace hb::server
 			      "taken during the wind-up) holding the arm and sparing the mana");
 			// HB-0261: magic failure is unbuilt, so the release roll must never fizzle, whatever the INT.
 			check(world_runtime::self_test_spell_success_chance(), "spell release roll never fizzles at any INT");
-			// HB-0375: bow shots - the falloff curve, its clamp, the 12x9 reach box, the rounding rule, the delay and
+			// HB-0375: bow shots - the falloff curve, its clamp, the attack-circle reach, the rounding rule, the delay and
 			// the wire, then real shots on the world: the arrow spent at the click, the damage landing with the arrow.
 			check(world_runtime::self_test_ranged_falloff_and_reach(),
-			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the 12x9 box, the delay and the wire");
+			      "ranged: falloff 100/99/82/50% at 0/1/7.5/15 tiles, the clamp, the reach circle, the delay and the wire");
 			check(world_runtime::self_test_item_faction_ammo_sets(world, maps),
 			      "item rules: faction locks on equip/pickup/buy, ammo by sub-type (lowest guid), hero set bonus");
 			check(world_runtime::self_test_ranged_shot(world, maps),
@@ -409,10 +412,12 @@ namespace hb::server
 			// four slots, and a use reads the first on_item_use row.
 			check(item_service::self_test_shared_name_text(), "item text binds to every item sharing its name");
 			check(item_service::self_test_effect_slots(), "item effect slots: the trigger picks the slot");
+			check(item_service::self_test_gold_item(), "gold item: found by data, never by a fixed id");
 			check(item_service::self_test_item_sets(), "item sets: a full set grants its bonus, shared pieces count twice");
 			check(world_runtime::self_test_character_presence(), "character presence query: wire, id block and verdict");
 			check(world_runtime::self_test_interserver_hello(), "inter-server hb_schema hello: wire, ids and both verdicts");
 			check(world_runtime::self_test_cache_update_batch(), "cache_update_batch: wire layout and round trip");
+			check(world_runtime::self_test_cache_sync_split(), "cache_sync_response: split under the payload cap");
 			check(world_runtime::self_test_chat_commands(), "chat commands: wire, parser, blob, resolve, link and audit");
 			check(hb::shared::config::self_test_database_config(), "database config: channel and credential rules");
 			check(hb::shared::schema::self_test_failed_begin(database_connection),
@@ -470,6 +475,8 @@ namespace hb::server
 			      "content reload: a live creature and a held item take the new definition, pools clamped");
 			check(world_runtime::self_test_content_reload(world, maps),
 			      "content reload: swap before push, a refused reload keeps both sides, an unchanged check is idle");
+			check(world_runtime::self_test_test_spawns(world, maps),
+			      "test spawns: the DEV file's bad entries skipped, its wander override, never stored, re-read by a reload");
 			check(world_runtime::self_test_shop_sell_refusals(world, maps),
 			      "shop sell: every refusal sends its notice (or closes a stale shop) and nothing is sold");
 			check(world_runtime::self_test_spawn_tile_pick(world, maps),
@@ -484,6 +491,10 @@ namespace hb::server
 			      "map respawn: a player's map respawns, an empty one does not, the boot window, the fresh-spawn window");
 			check(world_runtime::self_test_preload_duplicate(world, maps),
 			      "preload: a character still in the world is refused as already_in_game");
+			check(world_runtime::self_test_entry_recall(world, maps),
+			      "entry recall: a bad saved position is recalled home, a total failure refused (HB-0483)");
+			check(world_runtime::self_test_entry_recall_round_trip(world, maps),
+			      "entry recall round trip: the recall rewrites the row, the next login is not recalled (HB-0483)");
 			check(world_runtime::self_test_post_action_move_hold(world, maps), "post-action move hold (HB-0354)");
 			check(world_runtime::self_test_async_preload(),
 			      "async preload: ordered read, ownership, nothing partial, the claim carries the character");
@@ -499,6 +510,12 @@ namespace hb::server
 			      "creature mana: own interval, 1-5% a regen, capped, nothing asleep, nothing caught up");
 			check(world_runtime::self_test_gm_mode(world, maps),
 			      "gm mode: wire, enter notice, /gm, observer broadcast, world chat to all, audit detail");
+			check(world_runtime::self_test_spawn_command(world, maps),
+			      "spawn command: by id and name, plain and modified, never persisted, each refusal named");
+			check(world_runtime::self_test_item_commands(world, maps),
+			      "item commands: chat_value wire, /createitem limit and force, /removeitem over-ask, query gate, audit");
+			check(world_runtime::self_test_dyes(world, maps),
+			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),
@@ -732,13 +749,24 @@ namespace hb::server
 		}
 		hb::shared::db::database& world = database_connection.view(hb::shared::db::schema_kind::world);
 
+		// HB-0582: the DEV-only test spawns file. Named here and only on a DEV build; TEST and PROD pass none, and the
+		// demo builds its own catalogs without this path, so neither ever reads one.
+		// A Debug build as well (DEF_CLAUDE_TESTING): a Release build holds none of it, whatever its channel.
+		test_spawns_file test_spawns;
+#ifdef DEF_CLAUDE_TESTING
+		if (hb::shared::channel() == hb::shared::build_channel::dev)
+		{
+			test_spawns = assets_dir / test_spawns_directory / test_spawns_file_name;
+		}
+#endif
+
 		// Each catalog's rows hashed BEFORE it is loaded (HB-0253): the cache check reloads a catalog whose hash
 		// has moved since, so an edit landing between the two is picked up by the first check, never missed. The
 		// object catalog loads with the maps, so this comes first.
 		content_fingerprints loaded_at{};
 		for (const content_group group : all_content_groups)
 		{
-			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group);
+			loaded_at[content_group_index(group)] = content_reload::fingerprint(world, group, test_spawns);
 		}
 
 		// Load the active maps the world admits players to, and confirm the starting map's
@@ -751,10 +779,11 @@ namespace hb::server
 
 		// Load the creature templates + their map spawns (the live population is built from these at boot).
 		creature_service creatures;
-		if (!creatures.load(world))
+		if (!creatures.load(world, test_spawns))
 		{
 			return 1;
 		}
+		creatures.screen_test_spawns(maps);
 
 		// Load the base item definitions + their localized text (the static item catalog a player's owned
 		// instances reference by item_id; resolved to a display_id when an inventory is sent to a client).
@@ -913,6 +942,7 @@ namespace hb::server
 		                      persistence, recheck_worker, tuning, interserver_port, game_port, bind_address);
 		runtime.set_content_fingerprints(loaded_at);
 		runtime.set_assets_dir(assets_dir); // request_content_reload reads new data migrations here (HB-0477)
+		runtime.set_test_spawns_file(test_spawns); // every content reload re-reads it (HB-0582)
 		// The hot reload (HB-0262): the loop asks this every few seconds and swaps a changed config between ticks.
 		config_reloader reloader(config_file, local_config_file, *loaded_config);
 		runtime.set_config_reloader(&reloader);

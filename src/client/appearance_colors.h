@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer.h"
+#include "tint_recolor.h"
 
 #include "shared/game/appearance.h"
 #include "shared/net/protocol.h"
@@ -24,11 +25,23 @@ namespace hb::client::appearance
 		color hair;
 	};
 
+	// A palette entry resolved (HB-0569): the blend mode and its signed channels. luminance rows hold the target
+	// colour (0..255 each); add rows hold offsets (-255..255) laid over the art.
+	using palette_tint = tint_recolor::tint_spec;
+
+	// An item's colour as the worn and icon draws carry it: the palette id plus the usage it indexes (definition
+	// colour = item, instance colour = weapon on a weapon slot, armor elsewhere).
+	struct item_color
+	{
+		std::uint16_t id = 0;
+		hb::shared::game::appearance_usage usage = hb::shared::game::appearance_usage::item;
+	};
+
 	// Replaces the palette whole; the content cache calls it on every appearance_colors rebuild.
 	void set_palette(std::vector<hb::shared::net::appearance_color_cache_row> rows);
 
 	// The colour `id` of `usage` resolves to (see above).
-	[[nodiscard]] color color_of(hb::shared::game::appearance_usage usage, std::uint16_t id);
+	[[nodiscard]] palette_tint color_of(hb::shared::game::appearance_usage usage, std::uint16_t id);
 
 	[[nodiscard]] appearance_tints tints_for(const hb::shared::game::appearance& look);
 

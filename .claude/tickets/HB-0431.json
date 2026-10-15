@@ -1,6 +1,6 @@
 {
   "id": "HB-0431",
-  "summary": "Summons: +25% stats, their creature script, and experience on kill",
+  "summary": "Summons: experience (none for killing one; its kills credit the summoner)",
   "status": "open",
   "severity": "medium",
   "owner_area": "server",
@@ -11,13 +11,14 @@
   ],
   "author": "user",
   "created": "2026-10-09T14:24:23Z",
-  "updated": "2026-10-11T22:49:26Z",
+  "updated": "2026-10-14T17:51:42Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": [
-      "HB-0412"
+      "HB-0412",
+      "HB-0535"
     ]
   },
-  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n- \"Summoned creatures should also yield experience points\""
+  "body": "User request 2026-10-09 (filed as a ticket, not for immediate work): - \"Summoned creatures should also get a 25% boost in all stats, HP, MP, Damage output and Defense.\"\n- \"Summoned creatures also need to get the normal creature script for that summon\"\n- \"Summoned creatures should also yield experience points\"\n\nUser ruling 2026-10-14: killing a summoned creature gives NO experience; a summon's kills DO earn experience for its summoner. The +25% stats and creature-script parts are still to verify.\n\n2026-10-14: the +25% stats and creature-script parts moved to HB-0535 (undecided). This ticket now covers experience only: no experience for killing a summon (built, world_runtime_combat.cpp:473); a summon's kills credit its summoner (to verify).\n"
 }

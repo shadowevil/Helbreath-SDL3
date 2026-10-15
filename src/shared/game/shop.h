@@ -10,14 +10,6 @@ namespace hb::shared::game
 	// Shop economy rules (.claude/design/plans/completed/shop-dialog.md), shared so the price the player sees is the
 	// price the server debits.
 
-	// the Gold currency item's hb_world items(id): the wallet every shop transaction debits/credits. The
-	// client also resolves the coin icon for price readouts from this id through the items cache.
-	inline constexpr int gold_item_id = 1;
-
-	// the buy-back pool holds at most this many previously-sold items per character; a sale past the cap
-	// still goes through but is NOT tracked for buy-back.
-	inline constexpr int shop_buyback_pool_max = 12;
-
 	// A rate in thousandths: 1000 is 1.0.
 	inline constexpr std::int64_t shop_per_mille_unit = 1000;
 
@@ -25,7 +17,8 @@ namespace hb::shared::game
 	// values and sends them in world_rules, so both sides price with the same integers.
 	struct shop_rates
 	{
-		static constexpr std::int32_t default_buyback_markup_per_mille = 1150; // a buy-back costs 15% more than the sale
+		// HB-0564: a buy-back costs exactly the sale value; kept only for the world_rules slot, sent as a neutral 1000
+		static constexpr std::int32_t default_buyback_markup_per_mille = 1000;
 		static constexpr std::int32_t default_repair_rate_per_mille = 500;     // a broken item costs half its sell value
 
 		std::int32_t buyback_markup_per_mille = default_buyback_markup_per_mille;
@@ -48,15 +41,11 @@ namespace hb::shared::game
 		return static_cast<int>(std::clamp<std::int64_t>(cost, 0, std::numeric_limits<int>::max()));
 	}
 
-	// Gold to buy a sold item back: sale_value x markup, rounded half up; 0 for a worthless sale.
-	[[nodiscard]] inline int shop_buyback_price(int sale_value, const shop_rates& rates)
+	// Gold to buy a sold item back (HB-0564): exactly what the seller received - no markup, no second city tax; 0
+	// for a worthless sale.
+	[[nodiscard]] constexpr int shop_buyback_price(int sale_value, const shop_rates&)
 	{
-		if (sale_value <= 0)
-		{
-			return 0;
-		}
-		const std::int64_t scaled = static_cast<std::int64_t>(sale_value) * std::max(0, rates.buyback_markup_per_mille);
-		return shop_saturate((scaled + shop_per_mille_unit / 2) / shop_per_mille_unit);
+		return std::max(0, sale_value);
 	}
 
 	// Gold to fully restore an item: ceil(missing/max x value x repair_rate); 0 when indestructible, whole or
@@ -101,4 +90,45 @@ namespace hb::shared::game
 		return value - static_cast<int>(city_tax_of(value, percent));
 	}
 
+	// The buy rate a shop may carry: 0 (pays nothing) up to the full value; 500 is 1999's half (HB-0588).
+	inline constexpr std::int32_t shop_buy_rate_max = static_cast<std::int32_t>(shop_per_mille_unit);
+	// 1999 halved a neutral (traveler) player's goods sale once more (Game.cpp:31089); gear is not halved.
+	inline constexpr std::int64_t shop_traveler_goods_divisor = 2;
+
+	// One unit's sale at a shop (HB-0588): pre_tax is the trade total the town taxes; unit is what the player is paid.
+	struct shop_sale_offer
+	{
+		bool sellable = false;
+		std::int64_t pre_tax = 0;
+		int unit = 0;
+	};
+
+	// THE sell price, shared by the quote and the sale (1999 Game.cpp:31084-31089, 31262-31283): value x buy rate,
+	// then gear (max_durability > 0) x remaining/max and refused at 0, goods halved again for a traveler, then the
+	// city tax. Integer floors in that order.
+	[[nodiscard]] constexpr shop_sale_offer shop_sale_unit_offer(int value, std::int32_t buy_rate_per_mille,
+	                                                             int current_durability, int max_durability,
+	                                                             bool traveler, int tax_percent)
+	{
+		std::int64_t scaled = static_cast<std::int64_t>(std::max(0, value)) *
+		                      std::clamp<std::int32_t>(buy_rate_per_mille, 0, shop_buy_rate_max) / shop_per_mille_unit;
+		if (max_durability > 0)
+		{
+			const int current = std::clamp(current_durability, 0, max_durability);
+			scaled = scaled * current / max_durability;
+		}
+		else if (traveler)
+		{
+			scaled /= shop_traveler_goods_divisor;
+		}
+		shop_sale_offer offer;
+		if (scaled <= 0)
+		{
+			return offer;
+		}
+		offer.pre_tax = std::min<std::int64_t>(scaled, std::numeric_limits<int>::max());
+		offer.unit = after_city_tax(static_cast<int>(offer.pre_tax), tax_percent);
+		offer.sellable = offer.unit > 0;
+		return offer;
+	}
 } // namespace hb::shared::game

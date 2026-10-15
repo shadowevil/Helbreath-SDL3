@@ -511,7 +511,16 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		m_commit_began = std::chrono::steady_clock::now();
 #endif
-		if (!m_backend->commit())
+		const auto commit_started = std::chrono::steady_clock::now();
+		const bool committed = m_backend->commit();
+		const auto commit_took =
+			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - commit_started);
+		if (commit_took >= slow_commit_threshold)
+		{
+			log::warning("persistence: COMMIT took {} ms ({}; check MySQL disk flush or contention)", commit_took.count(),
+			             committed ? "committed" : "failed");
+		}
+		if (!committed)
 		{
 			const hb::shared::db::failure_kind kind = m_backend->last_failure().kind;
 			m_backend->rollback();

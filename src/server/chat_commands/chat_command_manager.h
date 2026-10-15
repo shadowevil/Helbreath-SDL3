@@ -24,10 +24,16 @@ namespace hb::server::chat_commands
 	class chat_command_manager
 	{
 	public:
-		template <typename command_type>
-		void add(chat_command_id id)
+		// Registers a command class; `args` go to its constructor (none for the game's own commands).
+		template <typename command_type, typename... args_type>
+		void add(chat_command_id id, args_type&&... args)
 		{
-			m_commands[id] = std::make_unique<command_type>();
+			m_commands[id] = std::make_unique<command_type>(std::forward<args_type>(args)...);
+		}
+		// Unregisters a class before link() (HB-0568: a host dropping a game command); unknown ids are ignored.
+		void remove(chat_command_id id)
+		{
+			m_commands.erase(id);
 		}
 
 		// hb_world chat_commands + chat_command_parameters; nullopt when a read failed.

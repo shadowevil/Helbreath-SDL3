@@ -75,6 +75,12 @@ class compositor:
 		f = sheet.frames[frame]
 		return layer(modulate(sheet.frame_image(frame), tint), f["pivot_x"], f["pivot_y"])
 
+	def piece_spec(self, piece):
+		"""(blend_mode, rgb) of a worn piece's colour. The game resolves a worn item's colour as usage 6 (the item
+		definition's color_id), so that is the default; a colour authored from the armour or weapon palette keeps its
+		usage in piece["color_usage"]."""
+		return self.catalog.spec_of(piece.get("color_usage", cfg.USAGE_ITEM), piece["color_id"])
+
 	def piece_layer(self, recipe, piece, player_action, frame):
 		"""One worn piece's frame, recoloured when its color_id is non-zero (item_art::tint_for)."""
 		model = self.catalog.model_of(piece["display_id"])
@@ -91,10 +97,10 @@ class compositor:
 		f = sheet.frames[frame]
 		pixels = sheet.frame_image(frame)
 		if piece["color_id"] != 0:
-			tint = self.catalog.color_of(cfg.USAGE_ITEM, piece["color_id"])
-			key = (model, slot, frame, tint)
+			mode, tint = self.piece_spec(piece)
+			key = (model, slot, frame, mode, tint)
 			if key not in self.tinted:
-				self.tinted[key] = tint_recolor.recolor_frame(pixels, tint)
+				self.tinted[key] = tint_recolor.recolor_frame(pixels, tint, mode)
 			pixels = self.tinted[key]
 		return layer(pixels, f["pivot_x"], f["pivot_y"])
 
@@ -171,10 +177,10 @@ class compositor:
 		f = sheet.frames[frame]
 		pixels = sheet.frame_image(frame)
 		if piece["color_id"] != 0:
-			tint = self.catalog.color_of(cfg.USAGE_ITEM, piece["color_id"])
-			key = ("doll", frame, tint)
+			mode, tint = self.piece_spec(piece)
+			key = ("doll", frame, mode, tint, piece["display_id"])
 			if key not in self.tinted:
-				self.tinted[key] = tint_recolor.recolor_frame(pixels, tint)
+				self.tinted[key] = tint_recolor.recolor_frame(pixels, tint, mode)
 			pixels = self.tinted[key]
 		return layer(pixels, dx + f["pivot_x"], dy + f["pivot_y"])
 

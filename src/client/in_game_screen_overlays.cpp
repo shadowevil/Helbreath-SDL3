@@ -387,6 +387,13 @@ namespace hb::client
 							faction_y += scaled_line;
 						}
 					}
+					if (is_berserked(found->second))
+					{
+						const std::string berserked_label(lang::get("world.status.berserked_subtitle"));
+						draw_line(berserked_label, plate_font.measure_text(berserked_label), faction_y,
+						          ui_colors::subtitle_default_gold);
+						faction_y += scaled_line;
+					}
 					for (const subtitle_plate_line& line : subtitles.lines)
 					{
 						draw_line(line.text, line.width, faction_y, line.tint);
@@ -798,6 +805,19 @@ namespace hb::client
 		}
 		return std::vformat(lang::get("world.summon.owned_name"),
 		                    std::make_format_args(remote.summoner_name, creature));
+	}
+
+	bool in_game_screen::is_berserked(const remote_entity& remote) const
+	{
+		for (const hb::shared::net::active_status_entry& live : remote.statuses)
+		{
+			const hb::shared::net::status_effect_cache_row* row = m_context.content.status_effect_of(live.status_effect_id);
+			if (row != nullptr && (row->internal_name == berserk_status_name || row->internal_name == berserk_aura_status_name))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	std::string in_game_screen::plate_summon_countdown_of(const remote_entity& remote)

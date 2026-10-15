@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server/scripts/script_api.h"
+#include "shared/game/attack_reach.h"
 
 #include <nlohmann/json.hpp>
 
@@ -59,7 +60,7 @@ namespace hb::server::scripts
 		static constexpr std::size_t max_spells = 4; // attack_list::capacity leaves room for two swings besides
 		static constexpr int min_spell_id = 1;
 		static constexpr int max_spell_id = 65'535; // spells.id fits the wire's u16
-		static constexpr int max_cast_tiles = 13;   // the farthest cast range any spell has
+		static constexpr int max_cast_tiles = hb::shared::game::attack_reach_tiles; // the shared attack circle's radius: no cast reaches farther
 		static constexpr int min_chance_percent = 1;
 		static constexpr int max_aim_behind_tiles = 6;
 		static constexpr int max_cooldown_ms = 60'000;

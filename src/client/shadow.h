@@ -16,6 +16,7 @@ namespace hb::client
 {
 
 	class asset_archives;
+	struct loaded_sprite;
 	class renderer;
 
 	// Per-caster ground projection: the screen displacement of a caster pixel per unit of its HEIGHT above the
@@ -56,6 +57,8 @@ namespace hb::client
 		// Builds the resident alpha masks from an archive group, indexed as the matching sprite_collection
 		// draws. False (logged) on an empty/absent group, leaving every draw a safe no-op.
 		[[nodiscard]] bool load(const asset_archives& archives, std::string_view prefix);
+		// The same from an already-decoded group, so a caller that holds the pixels decodes them once (HB-0173).
+		[[nodiscard]] bool load_decoded(const std::vector<loaded_sprite>& sprites, std::string_view prefix);
 
 		// The shadow of (sheet, frame) at the sprite's own (sx, sy), laid along `projection`. A no-op when the
 		// mode is off, the strength is zero, the index is out of range, or the silhouette is empty.

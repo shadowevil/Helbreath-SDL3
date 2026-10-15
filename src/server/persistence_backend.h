@@ -78,6 +78,38 @@ namespace hb::server
 		hb::shared::db::failure m_own_failure;
 	};
 
+	// A backend that never touches a database (HB-0568, the demo): every commit lands in a memory_row_store that
+	// lives and dies with the process. Reads run on `read_connection` (null = an unopened one); they do not see
+	// the store.
+	class volatile_persistence_backend final : public persistence_backend
+	{
+	public:
+		explicit volatile_persistence_backend(hb::shared::db::connection* read_connection);
+
+		[[nodiscard]] bool open() override;
+		void close() override;
+		[[nodiscard]] bool begin() override;
+		[[nodiscard]] bool execute(const write_op& op, bool replay) override;
+		[[nodiscard]] bool execute_run(std::span<const write_op> run, bool replay) override;
+		[[nodiscard]] bool commit() override;
+		void rollback() override;
+		[[nodiscard]] hb::shared::db::failure last_failure() const override;
+		[[nodiscard]] persistence_completion run_read(const read_work& work) override;
+
+		// What committed, on the worker thread only.
+		[[nodiscard]] memory_row_store& store()
+		{
+			return m_store;
+		}
+
+	private:
+		// The open transaction's statements, applied to the store when it commits.
+		std::vector<write_op> m_pending_ops;
+		memory_row_store m_store;
+		hb::shared::db::connection* m_read_connection = nullptr;
+		hb::shared::db::connection m_unopened;
+	};
+
 #ifdef DEF_CLAUDE_TESTING
 	// The self-test's backend: records what landed, and fails the calls its script names.
 	class scripted_persistence_backend final : public persistence_backend
@@ -135,7 +167,7 @@ namespace hb::server
 			return m_run_statements;
 		}
 		// What committed, as rows a character load reads - on the worker thread, as a real read job would.
-		[[nodiscard]] scripted_row_store& store()
+		[[nodiscard]] memory_row_store& store()
 		{
 			return m_store;
 		}
@@ -160,7 +192,7 @@ namespace hb::server
 		std::vector<std::string> m_landed;
 		// The open transaction's statements, applied to the store when it commits.
 		std::vector<write_op> m_pending_ops;
-		scripted_row_store m_store;
+		memory_row_store m_store;
 		hb::shared::db::failure m_failure;
 		hb::shared::db::connection m_unopened;
 	};

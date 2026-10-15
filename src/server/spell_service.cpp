@@ -2,6 +2,7 @@
 
 #include "named_columns.h"
 
+#include "shared/game/attack_reach.h"
 #include "shared/game/localization.h"
 #include "shared/game/spell.h"
 #include "shared/net/protocol.h"
@@ -705,10 +706,9 @@ namespace hb::server
 				             spell.spell_name, spell.id, authored_beat_step_ms, spell.beat_step_ms,
 				             max_beat_offset_ms);
 			}
-			// Floored at load to view range (seeded 9, floored to 13);
-			// cache_service.cpp floors the client's copy the same way.
-			spell.cast_range_tiles = std::max(static_cast<int>(spell_columns.integer(record, "cast_range_tiles")),
-			                                  hb::shared::game::spell_view_range_tiles);
+			// Every cast reaches the one shared attack circle (HB-0415); the column is not read.
+			// cache_service.cpp projects the same radius to the client.
+			spell.cast_range_tiles = hb::shared::game::attack_reach_tiles;
 			spell.area_x_tiles = static_cast<int>(spell_columns.integer(record, "area_x_tiles"));
 			spell.area_y_tiles = static_cast<int>(spell_columns.integer(record, "area_y_tiles"));
 			spell.line_start_tiles = static_cast<int>(spell_columns.integer(record, "line_start_tiles"));

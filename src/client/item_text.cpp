@@ -1,5 +1,6 @@
 #include "item_text.h"
 
+#include "appearance_colors.h" // color_of: a dye's swatch
 #include "content_cache.h"
 #include "lang.h"
 #include "mastery_display.h" // loc_namespace: a mastery name resolves through it
@@ -12,6 +13,7 @@
 #include "shared/net/protocol.h"
 
 #include <algorithm>
+#include <format>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -307,6 +309,26 @@ namespace hb::client::item_text
 		return text;
 	}
 
+	std::string dye_color_markup(int color_id)
+	{
+		// HB-0597: 0 restores the definition's tint; any other id shows a swatch in the colour it dyes
+		if (color_id <= 0)
+		{
+			return lang::localized("item.tooltip.dye_clear");
+		}
+		constexpr int channel_max = 255;
+		constexpr int add_base = 128; // an Add tint offsets the art, so its swatch is that offset over mid grey
+		const appearance::palette_tint tint = appearance::color_of(hb::shared::game::appearance_usage::item,
+		                                                         static_cast<std::uint16_t>(color_id));
+		const int base = tint.mode == hb::shared::game::tint_blend::add ? add_base : 0;
+		const auto channel = [&](int value) { return std::clamp(base + value, 0, channel_max); };
+		const std::string swatch = std::format("[#{:02x}{:02x}{:02x}]{}[/]", channel(tint.r), channel(tint.g), channel(tint.b),
+		                                       rich_text::escape(lang::localized("item.tooltip.dye_swatch")));
+		std::string text = lang::localized("item.tooltip.dye_color");
+		lang::inject(text, "{swatch}", swatch);
+		return text;
+	}
+
 	std::string grouped_number(std::int64_t value)
 	{
 		constexpr int digits_per_group = 3; // thousands separators
@@ -389,13 +411,13 @@ namespace hb::client::item_text
 		return rich_text::escape(material_name(material_type));
 	}
 
-	std::string footer_price(int sell_price, int quantity)
+	std::string footer_price(int unit_offer, int quantity)
 	{
-		if (sell_price <= 0)
+		if (unit_offer <= 0)
 		{
 			return lang::localized("item.tooltip.not_sold");
 		}
-		return filled(quantity > 1 ? "item.tooltip.price_each" : "item.tooltip.price", "{n}", grouped_number(sell_price));
+		return filled(quantity > 1 ? "item.tooltip.price_each" : "item.tooltip.price", "{n}", grouped_number(unit_offer));
 	}
 
 	std::string currency_amount(int quantity)

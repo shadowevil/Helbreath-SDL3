@@ -24,7 +24,11 @@ namespace hb::shared::schema::models
 				t.integer("id").key().rowid();
 				t.integer("account_id");
 				t.integer("character_id");
+				// world shops(id): the shop the item was sold to; its buy-back list is per shop (HB-0538).
+				t.integer("shop_id");
 				t.integer("item_id");
+				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.
 				t.integer("current_durability").null();
@@ -33,14 +37,16 @@ namespace hb::shared::schema::models
 				t.integer("sale_value");
 				// Unix seconds.
 				t.integer("sold_at");
-				// Removing the character, account or item removes the sale (X4-X6); the composite key ties the redundant
+				// Removing the character, account, item or shop removes the sale (X4-X6, X15); the composite key ties the redundant
 				// account_id to the character's.
 				t.references_composite_in({"character_id", "account_id"}, "player", "characters",
 				                          {"id", "account_id"}, schemata::ReferentialAction::cascade);
 				t.references_in("account_id", "player", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::cascade);
-				// character_id first: it backs the composite key above.
-				t.index("idx_buyback_history_character", {"character_id", "account_id"});
+				t.references_in("shop_id", "world", "shops", "id", schemata::ReferentialAction::cascade);
+				// character_id first: it backs the composite key above; shop_id serves a character's list at one shop.
+				t.index("idx_buyback_history_character", {"character_id", "account_id", "shop_id"});
+				t.index("idx_buyback_history_shop_id", {"shop_id"});
 				t.index("idx_buyback_history_account_id", {"account_id"});
 				t.index("idx_buyback_history_item_id", {"item_id"});
 				model.add_table(t.take());
@@ -55,6 +61,8 @@ namespace hb::shared::schema::models
 				t.integer("x");
 				t.integer("y");
 				t.integer("z").defaults("0");
+				// The item's appearance_colors usage-6 (item) id, as player_items.color_id; 0 = the item type's colour (HB-0603).
+				t.integer("color_id").defaults("0").check("color_id >= 0");
 				t.integer("quantity").defaults("1");
 				t.integer("usage_count").defaults("0");
 				// NULL = never initialised, which reads as full. Was -1 standing in for that.

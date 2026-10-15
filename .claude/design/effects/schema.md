@@ -246,3 +246,25 @@ its preview draws nothing.
 
 `pet_sparkle` (effects.hba): blend add, 7 frames, 91x13 sheet, pivots centred; the client plays one twinkle over each
 pet spark's life, so `frame_ms` is unused. Hand-baked (the script is gone); the PNG in the archive is the source.
+
+### 6z. Particle emitters - `data/particle_emitters.json` (HB-0449, 2026-10-14)
+
+A general particle system. Definitions live in `effects.hba: data/particle_emitters.json`, `{"emitters": {"<int>": {...}}}`
+(`//` comments allowed), keyed by an INTEGER id that `particle_emitter_id` (`particle_emitter.h`) names in code. The host picks
+the id, spawn point, spawn rate and subject colour; the data owns the look and motion. A wrong-typed field or a non-integer
+key logs and skips that emitter. Today's users: 1 `pet_body_spark` and 2 `pet_orb_spark` (pets, HB-0437). Every key is optional.
+
+| key | value |
+|---|---|
+| `name` | for authors and logs only; never read for lookup |
+| `effect` | art effect id; omitted = the host names it (pets use their own `sparkle_effect`) |
+| `blend` | `"add"` (default), `"blend"` or `"none"` |
+| `offset_x`, `offset_y` | `[min, max]` (or one number) world px from the spawn point |
+| `velocity_x`, `velocity_y` | `[min, max]` world px per second (negative y rises) |
+| `life_ms` | life of one particle; the sheet's frames play once over it (a twinkle) |
+| `brightness` | peak alpha share, 0..1 |
+| `tint` | `[r,g,b]`; omitted = the host's subject colour |
+| `whiten` | 0..1, how far the tint moves toward white |
+
+A new particle is an enum value, a JSON entry and a host call to `particle_field::spawn` and `draw`; draw it after the
+darkness pass when it adds light.

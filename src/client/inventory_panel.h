@@ -6,6 +6,7 @@
 #include "tooltip_style.h" // item_fonts
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -43,15 +44,19 @@ namespace hb::client
 		int faction_restriction = 0; // game::faction (0 = any); gates equip + shows a "<faction> only" tooltip line
 		// the gameplay definition id (items cache / the wire) that keys cache lookups; 0 = unknown (a cache miss)
 		int item_id = 0;
-		// HB-0475: the tint a worn piece came with on the wire (another player's); 0 = take it from item_id's row
+		// HB-0475 / HB-0597: this copy's tint off the wire (a worn piece, or a dyed bag item); 0 = item_id's row
 		std::uint16_t color_id = 0;
 		// per-instance durability (plans/completed/shop-dialog.md 2a): 0/0 = indestructible, 0 of a positive max = broken
 		int current_durability = 0;
 		int max_durability = 0;
 		// what a shop pays for ONE unit (0 = not sellable): the same number the server charges with
 		int sell_price = 0;
-		// HB-0521: false = no shop buys it (the tooltip hides the price; sell_price still quotes repairs)
+		// HB-0521: false = no shop buys it (sell_price still quotes repairs)
 		bool sellable = true;
+		// HB-0588: the open shop's exact gold per unit (0 = that shop refuses it); empty = no shop open, no price line
+		std::optional<int> shop_offer;
+		// HB-0588: a shop ware's or buy-back row's gold price as one total (the player pays it); empty = not a ware
+		std::optional<int> shop_buy_price;
 		// the mastery wielding it trains (masteries.id; HB-0493), shown as the tooltip's Mastery row; -1 = none
 		int mastery_id = -1;
 		// HB-0502: how many may be worn (0 = no limit), at most one held, and game::item_bind
@@ -59,6 +64,7 @@ namespace hb::client
 		bool is_unique = false;
 		int bind_type = 0;
 		bool is_soulbound = false; // this instance was bound by its first equip (a soulbound_on_equip item)
+		bool is_dyable = false;    // HB-0597: a Dye may recolour this item (items.is_dyable)
 		std::string name;        // tooltip title (raw internal item name)
 		std::string description; // tooltip body (raw interim placeholder)
 	};
@@ -163,6 +169,8 @@ namespace hb::client
 		// the faces a row's two blocks measure and draw with
 		[[nodiscard]] static rich_text::faces faces_of(row_kind kind, const tooltip_style::item_fonts& faces);
 		// a laid-out block's widest row, and the worn-piece tick's width
+		// the footer's price column: a ware's buy price, else the open shop's sell offer, else nothing (HB-0588)
+		[[nodiscard]] static std::string footer_price_of(const panel_item& item);
 		[[nodiscard]] static int block_width(const rich_text::block& block);
 		[[nodiscard]] static int tick_width(const tooltip_style::item_fonts& faces);
 

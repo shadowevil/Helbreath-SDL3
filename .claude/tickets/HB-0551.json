@@ -1,0 +1,20 @@
+{
+  "id": "HB-0551",
+  "summary": "World self-test process grew to ~37 GB after PASSED",
+  "status": "open",
+  "severity": "critical",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:51:55Z",
+  "updated": "2026-10-14T15:53:35Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "build/worldselftest/worldserver.log"
+    ],
+    "tickets": []
+  },
+  "body": "World self-test run at 2026-10-14 10:43:44 (build/worldselftest/worldserver.log) logged PASSED 2427/2427 with no shutdown lines; about 25 s later a session-spawned process grew to ~37 GB and exhausted 64 GB RAM, taking the Claude app down. Suspect worldserver hanging/growing after self-test pass. Mitigation: PM watchdog kills test servers over 8 GB (user cap). Find cause; consider building the cap into the verify scripts (job object).\n\nRepro attempt 2026-10-14 ~11:05 (HB-0415 self-test run, 2428/2428): peak 119 MB, process exited right after PASSED. Not reproduced; the log ending at PASSED is normal, so the 37 GB process may not have been the self-test.\n"
+}

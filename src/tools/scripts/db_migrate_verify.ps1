@@ -117,6 +117,7 @@ $crossSchemaKeys = @(
 	@('X4', 'gamedata', 'buyback_history', 'character_id,account_id', 'player', 'characters', 'id,account_id', 'CASCADE'),
 	@('X5', 'gamedata', 'buyback_history', 'account_id', 'player', 'accounts', 'id', 'CASCADE'),
 	@('X6', 'gamedata', 'buyback_history', 'item_id', 'world', 'items', 'id', 'CASCADE'),
+	@('X15', 'gamedata', 'buyback_history', 'shop_id', 'world', 'shops', 'id', 'CASCADE'),
 	@('X7', 'gamedata', 'ground_items', 'item_id', 'world', 'items', 'id', 'CASCADE'),
 	@('X8', 'gamedata', 'ground_items', 'map_id', 'world', 'maps', 'id', 'CASCADE'),
 	@('X9', 'gamedata', 'ground_items', 'owner_character_id', 'player', 'characters', 'id', 'NO ACTION'),
@@ -505,7 +506,7 @@ try {
 	Write-Output '      no DDL, no history row, no fingerprint change in any schema'
 
 	# -----------------------------------------------------------------------------------------------
-	Write-Output '[5/10] cross-schema keys: X1-X11 + X13, one refused orphan per schema pair, one cascade'
+	Write-Output '[5/10] cross-schema keys: X1-X11, X13-X15, one refused orphan per schema pair, two cascades'
 
 	$kindOf = @{ $names.world = 'world'; $names.player = 'player'; $names.gamedata = 'gamedata' }
 	$found = @{}
@@ -546,20 +547,33 @@ try {
 
 	$refusal = Assert-OrphanRefused $names.player (New-ProbeInsert $names.player 'player_items' @{ account_id = "$account"; character_id = 'NULL'; item_id = "$missingItem" }) 'player -> world (X1)'
 	Write-Output "      player -> world   refused: $refusal"
-	$refusal = Assert-OrphanRefused $names.gamedata (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$($missingItem)"; character_id = "$($missingItem)"; item_id = "$item" }) 'gamedata -> player (X4/X5)'
+	# A probe shop of its own: a seeded shop is named by npc_offerings (NO ACTION), so it cannot be deleted for the X15 cascade.
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.world -Query (New-ProbeInsert $names.world 'shops' @{ internal_name = "'$probeName'" }) | Out-Null
+	$shop = Invoke-VerifyScalar -Connection $connection -Schema $names.world -Query "SELECT id FROM shops WHERE internal_name = '$probeName'"
+	$missingShop = [int64](Invoke-VerifyScalar -Connection $connection -Query "SELECT COALESCE(MAX(id), 0) + 1000000 FROM ``$($names.world)``.``shops``")
+	$refusal = Assert-OrphanRefused $names.gamedata (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$($missingItem)"; character_id = "$($missingItem)"; shop_id = "$shop"; item_id = "$item" }) 'gamedata -> player (X4/X5)'
 	Write-Output "      gamedata -> player refused: $refusal"
 	$refusal = Assert-OrphanRefused $names.gamedata (New-ProbeInsert $names.gamedata 'sky_state' @{ map_id = "$missingMap" }) 'gamedata -> world (X13)'
 	Write-Output "      gamedata -> world refused: $refusal"
 
 	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query (New-ProbeInsert $names.player 'characters' @{ account_id = "$account"; name = "'$probeName'"; created_at = "$now" }) | Out-Null
 	$character = Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT id FROM characters WHERE name = '$probeName'"
-	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.gamedata -Query (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; item_id = "$item"; sold_at = "$now" }) | Out-Null
+	$refusal = Assert-OrphanRefused $names.gamedata (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; shop_id = "$missingShop"; item_id = "$item"; sold_at = "$now" }) 'gamedata -> world shops (X15)'
+	Write-Output "      gamedata -> world shops refused: $refusal"
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.gamedata -Query (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; shop_id = "$shop"; item_id = "$item"; sold_at = "$now" }) | Out-Null
 	$held = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$($names.gamedata)``.``buyback_history`` WHERE character_id = $character"
 	if ([int]$held -ne 1) { Fail "the cascade probe's buy-back row was not written ($held row(s))" }
 	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query "DELETE FROM characters WHERE id = $character" | Out-Null
 	$held = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$($names.gamedata)``.``buyback_history`` WHERE character_id = $character"
 	if ([int]$held -ne 0) { Fail "deleting character $character left $held buy-back row(s) in gamedata - X4 did not cascade" }
 	Write-Output "      delete character $character -> its buy-back row gone from gamedata (X4 CASCADE)"
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.player -Query (New-ProbeInsert $names.player 'characters' @{ account_id = "$account"; name = "'$probeName'"; created_at = "$now" }) | Out-Null
+	$character = Invoke-VerifyScalar -Connection $connection -Schema $names.player -Query "SELECT id FROM characters WHERE name = '$probeName'"
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.gamedata -Query (New-ProbeInsert $names.gamedata 'buyback_history' @{ account_id = "$account"; character_id = "$character"; shop_id = "$shop"; item_id = "$item"; sold_at = "$now" }) | Out-Null
+	Invoke-HbMysql -Connection $connection -AllowWrite -Schema $names.world -Query "DELETE FROM shops WHERE id = $shop" | Out-Null
+	$held = Invoke-VerifyScalar -Connection $connection -Query "SELECT COUNT(*) FROM ``$($names.gamedata)``.``buyback_history`` WHERE shop_id = $shop"
+	if ([int]$held -ne 0) { Fail "deleting shop $shop left $held buy-back row(s) in gamedata - X15 did not cascade" }
+	Write-Output "      delete shop $shop -> its buy-back row gone from gamedata (X15 CASCADE)"
 
 	# -----------------------------------------------------------------------------------------------
 	Write-Output '[6/10] a destructive drift in player: refused by name, then applied under the DEV opt-in after a __pd_ copy'

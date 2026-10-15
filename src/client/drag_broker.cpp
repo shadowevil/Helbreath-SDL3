@@ -63,7 +63,7 @@ namespace hb::client
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, m_payload.display_id,
 			                  m_payload.inventory_frame,
-			                  item_art::color_of_item(ctx.content, m_payload.item_id));
+			                  item_art::color_of_piece(ctx.content, m_payload.item_id, m_payload.color_id));
 		target.push_scale_about(scale, ctx.mouse_x, ctx.mouse_y);
 		art.art->draw(target, art.frame, ctx.mouse_x - m_grab_dx, ctx.mouse_y - m_grab_dy);
 		target.pop_scale();

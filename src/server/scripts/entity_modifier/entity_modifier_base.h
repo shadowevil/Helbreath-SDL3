@@ -74,6 +74,8 @@ namespace hb::server::scripts
 	protected:
 		labelled_modifier(subtitle_colour colour, const aura_setting& aura) : m_colour(colour), m_aura(aura) {}
 		virtual void spawned([[maybe_unused]] hook_creature_after_spawn& hook) {}
+		// False for a modifier whose line comes from elsewhere (berserk: the client names it from the status).
+		[[nodiscard]] virtual bool shows_subtitle() const { return true; }
 		virtual void subscribe_more([[maybe_unused]] hook_subscriptions& hooks) {}
 
 	private:

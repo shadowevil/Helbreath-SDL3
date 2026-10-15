@@ -132,14 +132,17 @@ namespace hb::server
 	                             spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
 	                             chat_log& chat, persistence_worker& persistence, persistence_worker& cache_reader,
 	                             const world_config& config, std::uint16_t interserver_port,
-	                             std::uint16_t game_port, std::string bind_address)
+	                             std::uint16_t game_port, std::string bind_address,
+	                             chat_command_extension extension, scripts::absent_reference_policy absent_references)
 		: m_maps(maps), m_creatures(creatures),
 		  m_items(items), m_dialogue(dialogue), m_shops(shops), m_spells(spells), m_spell_shops(spell_shops),
 		  m_sky(sky), m_chat_log(chat), m_persistence(persistence), m_cache_reader(cache_reader),
+		  m_scripts(m_creatures, m_items, m_maps, m_spells, absent_references),
 		  m_combat(config.combat), m_leveling(config.leveling), m_ground(config.ground),
 		  m_creature_tuning(config.creatures), m_player_tuning(config.players), m_chat_tuning(config.chat),
 		  m_script_tuning(config.scripts), m_summon_tuning(config.summons), m_city_hall_tuning(config.city_hall),
 		  m_shop_rates(config.shop), m_city_tax_percent(config.city_tax_percent),
+		  m_buyback_pool_max(config.buyback_pool_max),
 		  m_bind_address(std::move(bind_address)), m_interserver_port(interserver_port), m_game_port(game_port),
 		  m_max_players(config.max_players),
 		  m_npc_activation_radius_tiles(activation_radius_tiles(config.creatures.activation_view_percent))
@@ -160,14 +163,24 @@ namespace hb::server
 			hb::shared::net::cache_resource::loc_creature,   hb::shared::net::cache_resource::loc_dialogue,
 			hb::shared::net::cache_resource::loc_spell,      hb::shared::net::cache_resource::loc_status,
 			hb::shared::net::cache_resource::appearance_colors, hb::shared::net::cache_resource::loc_chat_command,
-			hb::shared::net::cache_resource::masteries,      hb::shared::net::cache_resource::loc_mastery};
+			hb::shared::net::cache_resource::masteries,      hb::shared::net::cache_resource::loc_mastery,
+			hb::shared::net::cache_resource::animation};
 		const std::array<std::string, 1> cache_locales = {std::string(hb::shared::net::cache_default_locale)};
 		if (!m_cache.load(world, cache_owned, cache_locales,
 		                  hb::shared::net::cache_build_options{.city_tax_percent = m_city_tax_percent}))
 		{
 			log::warning("cache: world-enter cache failed to load - clients fall back to raw internal names");
 		}
+		// Animation timing and the hair roster (HB-0544) pace every entity: a table that fails to load or validate
+		// refuses the boot, and it is set before anything spawns (entities copy it). Not /reload-able: restart.
+		const std::optional<hb::shared::game::animation_table> animation =
+			hb::shared::net::parse_animation_blob(m_cache.structure_bytes(hb::shared::net::cache_resource::animation));
+		if (!animation.has_value() || !hb::shared::game::set_animations(*animation))
+		{
+			throw std::runtime_error("animation: hb_world action_timings / hair_styles did not load as a valid table");
+		}
 		static_cast<void>(supply_object_catalog_cache()); // nobody is connected yet: nothing to push
+		m_chat_command_extension = std::move(extension); // before the load that applies it (HB-0568)
 		load_chat_commands(world);
 		// An item tint the palette lacks would draw wrong on every client: refused at boot (HB-0450).
 		std::string tint_fault;
@@ -211,15 +224,23 @@ namespace hb::server
 		m_script_state.set_walks(script_state_walks());
 	}
 
-	void world_runtime::open_script_files(const std::filesystem::path& scripts_dir)
+	void world_runtime::open_script_files(const std::filesystem::path& scripts_dir, script_state_mode state_mode)
 	{
 		std::vector<scripts::script_entry*> entries;
 		for (const std::unique_ptr<scripts::script_entry>& entry : m_scripts.registry().entries())
 		{
 			entries.push_back(entry.get());
 		}
-		m_script_settings.open(scripts_dir, entries);
-		m_script_state.open(scripts_dir / scripts::script_state_store::directory_name, entries);
+		// memory_only (the demo) writes no settings file either: a missing one runs on the code defaults in memory.
+		m_script_settings.open(scripts_dir, entries,
+		                       state_mode == script_state_mode::memory_only
+		                           ? scripts::script_settings_files::missing_file_mode::in_memory
+		                           : scripts::script_settings_files::missing_file_mode::write_default);
+		if (state_mode == script_state_mode::persisted)
+		{
+			// Left unopened in memory_only: its step, serialize and drain are no-ops and nothing reaches disk.
+			m_script_state.open(scripts_dir / scripts::script_state_store::directory_name, entries);
+		}
 		// Again, now the files are read: the map and world instances are rebuilt with their saved state, and a filter
 		// that reads its settings sees the file's values (no creature exists yet).
 		m_scripts.set_state_source(&m_script_state);
@@ -336,6 +357,7 @@ namespace hb::server
 		m_combat = config.combat;
 		m_leveling = config.leveling;
 		m_shop_rates = config.shop;
+		m_buyback_pool_max = config.buyback_pool_max; // a lower cap trims at the next sale or shop open
 		m_ground = config.ground;
 		if (bag_limit_lowered)
 		{
@@ -450,6 +472,12 @@ namespace hb::server
 			{
 				send_player_vitals(session);
 			}
+			// HB-0568: unlimited mana switched on (or kept on) tops MP up through the one pool path, which streams it.
+			if (m_combat.spells.unlimited_mana && !session.dead && session.current_mp < session.max_mp)
+			{
+				static_cast<void>(apply_pool_delta(session, hb::shared::game::stat_pool::mp,
+				                                   session.max_mp - session.current_mp));
+			}
 		}
 		if (clock_moved)
 		{
@@ -473,6 +501,7 @@ namespace hb::server
 		rules.shop_buyback_markup_per_mille = m_shop_rates.buyback_markup_per_mille;
 		rules.shop_repair_rate_per_mille = m_shop_rates.repair_rate_per_mille;
 		rules.ranged_max_range_tiles = m_combat.ranged.max_range_tiles;
+		rules.spell_int_requirement_ignored = m_combat.spells.ignore_int_requirement ? 1 : 0;
 		return rules;
 	}
 
@@ -671,6 +700,7 @@ namespace hb::server
 				reap_dead_creatures(now); // finished corpses, and summons whose conjured lifetime ran out
 				// Resurrection offers expire here (spells.md 4.50 item 8): 50 ms jitter on a 30 s window is invisible.
 				expire_resurrect_offers(now);
+				flush_pending_stances(now); // stance requests held by the flood floor land once it passes
 				if (now - m_last_respawn_seconds >= respawn_check_interval_seconds)
 				{
 					respawn_creatures(now); // refill spawns toward their cap after kills (the dummy + monsters return)
@@ -769,6 +799,7 @@ namespace hb::server
 			m_cache_reader.pump();
 			m_phase_persistence_seconds = monotonic_seconds() - persistence_started;
 
+			flush_durability_sends(); // HB-0335: one 0x00AB per owner per pass, last value per item
 			flush_mastery_sends(); // HB-0490: one 0x0205 per owner per pass, however many gains it held
 			service_clients(now); // flush queued messages + read/dispatch incoming client packets, every iteration
 			if (now - m_last_world_save_seconds >= world_save_interval_seconds)
@@ -799,8 +830,9 @@ namespace hb::server
 				log::info("world: {} unclaimed reservation(s) expired", expired);
 			}
 
-			if (run_seconds > 0.0 &&
-			    std::chrono::duration<double>(tick_start - started).count() >= run_seconds)
+			const bool expired_run = run_seconds > 0.0 &&
+			    std::chrono::duration<double>(tick_start - started).count() >= run_seconds;
+			if (expired_run || m_stop_requested.load(std::memory_order_relaxed))
 			{
 				running = false;
 				continue;

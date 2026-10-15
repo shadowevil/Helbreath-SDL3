@@ -125,10 +125,13 @@ namespace hb::server
 	public:
 		// --- any thread that owns `world` ---
 		// The group's tables hashed row by row; nullopt when a read failed.
+		// The creatures group also hashes the DEV test spawns file's text (HB-0582), so an edit to it reloads the group.
 		[[nodiscard]] static std::optional<std::uint64_t> fingerprint(hb::shared::db::database& world,
-		                                                              content_group group);
+		                                                              content_group group,
+		                                                              const test_spawns_file& test_spawns = {});
 		// Fingerprints every group, then loads a fresh catalog for each whose fingerprint is not `serving`'s.
-		[[nodiscard]] static content_build build(hb::shared::db::database& world, const content_fingerprints& serving);
+		[[nodiscard]] static content_build build(hb::shared::db::database& world, const content_fingerprints& serving,
+		                                         const test_spawns_file& test_spawns = {});
 
 		// --- tick thread ---
 		// The cache resources a client must not receive while this group's reload is refused.
@@ -151,7 +154,8 @@ namespace hb::server
 		[[nodiscard]] static const std::vector<table_read>& tables_of(content_group group);
 
 		// Loads `group`'s fresh catalog into `build`; a failure is left in the group's state.
-		static void load_group(hb::shared::db::database& world, content_group group, content_build& build);
+		static void load_group(hb::shared::db::database& world, content_group group, content_build& build,
+		                       const test_spawns_file& test_spawns);
 		// Why this group's fresh catalog may not serve, or empty: a failed load, a fault the serving one does not
 		// carry, (spell shops) a refused spell catalog, or (game objects) what the placed objects refuse.
 		[[nodiscard]] static std::string refusal_of(content_group group, const content_build& build,

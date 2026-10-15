@@ -227,19 +227,20 @@ namespace hb::client
 		target_entry.last_used_at = std::chrono::steady_clock::now();
 	}
 
-	std::unique_ptr<font> font_cache::make_font(const face_source& source, float logical_height, float device_scale)
+	std::unique_ptr<font> font_cache::make_font(const face_source& source, float logical_height, float device_scale,
+	                                              font::bake_mode mode)
 	{
 		switch (source.kind)
 		{
 			case face_kind::sparse_icon:
 				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale,
-				                              source.codepoints, font::sparse_face::icon);
+				                              source.codepoints, font::sparse_face::icon, mode);
 			case face_kind::sparse_emoji:
 				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale,
-				                              source.codepoints, font::sparse_face::emoji);
+				                              source.codepoints, font::sparse_face::emoji, mode);
 			case face_kind::text:
 			default:
-				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale);
+				return std::make_unique<font>(m_target, source.ttf, source.label, logical_height, device_scale, mode);
 		}
 	}
 
@@ -251,8 +252,30 @@ namespace hb::client
 		const float device_scale = entry_device_scale(logical_hundredths, device_hundredths);
 
 		const auto started = std::chrono::steady_clock::now();
-		std::unique_ptr<font> baked_face = make_font(source, logical_height, device_scale);
+		// a pinned binding rasterizes on its first draw (HB-0387); a lazy one is asked for because it is about
+		// to be drawn, so it bakes now
+		std::unique_ptr<font> baked_face = make_font(
+			source, logical_height, device_scale, pinned ? font::bake_mode::on_first_use : font::bake_mode::now);
 		const double elapsed_ms = elapsed_ms_since(started);
+		if (pinned)
+		{
+			// the deferred bake reports its own cost when it runs
+			baked_face->set_bake_observer([this, face, logical_hundredths, density](bool baked_ok, double bake_ms) {
+				entry* owner = find_pinned(face, logical_hundredths, density);
+				if (owner == nullptr)
+				{
+					return;
+				}
+				if (!baked_ok)
+				{
+					// the key must name the atlas actually held, so a later retarget to this size tries again
+					owner->device_hundredths = owner->held_device_hundredths;
+					return;
+				}
+				owner->held_device_hundredths = owner->device_hundredths;
+				report_bake(*owner, bake_ms);
+			});
+		}
 
 		entry created;
 		created.face = face;
@@ -260,11 +283,15 @@ namespace hb::client
 		created.device_hundredths = device_hundredths;
 		created.density = density;
 		created.pinned = pinned;
+		created.held_device_hundredths = pinned ? 0 : device_hundredths;
 		created.baked = std::move(baked_face);
 		m_entries.push_back(std::move(created));
 		entry& stored = m_entries.back();
 		touch(stored);
-		report_bake(stored, elapsed_ms);
+		if (!pinned)
+		{
+			report_bake(stored, elapsed_ms);
+		}
 		return stored;
 	}
 
@@ -275,22 +302,11 @@ namespace hb::client
 		{
 			return;
 		}
-		const auto started = std::chrono::steady_clock::now();
-		try
-		{
-			// in place: the font keeps its address, so every reference pin() handed out stays valid
-			target_entry.baked->rebake(
-				m_target, entry_device_scale(target_entry.logical_hundredths, device_hundredths));
-		}
-		catch (const std::exception& error)
-		{
-			// font::rebake commits atomically, so the previous atlas still matches the key left in place
-			log::warning("font re-bake failed for {} at {:.2f} device px, keeping the current atlas: {}",
-			             face_name(target_entry.face), from_hundredths(device_hundredths), error.what());
-			return;
-		}
+		// owed, not paid: the font re-bakes on its next draw or measure, so a binding nobody draws at the new
+		// scale costs nothing and a burst of scale changes collapses into one bake (HB-0387)
+		target_entry.baked->rebake_on_use(
+			m_target, entry_device_scale(target_entry.logical_hundredths, device_hundredths));
 		target_entry.device_hundredths = device_hundredths;
-		report_bake(target_entry, elapsed_ms_since(started));
 	}
 
 	void font_cache::retarget_to_density(entry& pinned_entry)
@@ -308,7 +324,7 @@ namespace hb::client
 			return *existing->baked;
 		}
 		const int device_hundredths = to_hundredths(logical_height * density_scale(density));
-		// deliberately NOT caught: a failed pin is a failed font load, which the caller treats as fatal
+		// deliberately NOT caught: a face with no data throws here, which the caller treats as fatal
 		entry& created = bake(face, logical_hundredths, device_hundredths, true, density);
 		return *created.baked;
 	}

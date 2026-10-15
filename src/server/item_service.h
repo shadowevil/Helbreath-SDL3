@@ -25,6 +25,7 @@ namespace hb::server
 		std::string item_name; // canonical internal name (logs / at-a-glance)
 		int display_id = 0;
 		int color_id = 0;       // items.color_id: the fixed tint, an appearance_colors id of usage item; 0 = none
+		bool is_dyable = false; // items.is_dyable (HB-0597): a Dye may set a held copy's player_items.color_id
 		int equip_position = 0; // equip_position enum (0 = none)
 		int material_type = 0;
 		int item_type = 0;
@@ -121,6 +122,8 @@ namespace hb::server
 
 		[[nodiscard]] const item_definition* definition_of(int item_id) const;
 		[[nodiscard]] std::size_t definition_count() const { return m_definitions.size(); }
+		// THE gold item's id (HB-0468), resolved at load from the one currency row with sub-type gold; 0 until loaded.
+		[[nodiscard]] int gold_item_id() const { return m_gold_item_id; }
 		[[nodiscard]] const std::unordered_map<int, item_definition>& definitions() const { return m_definitions; }
 
 		[[nodiscard]] const effect_definition* effect_of(int effect_id) const;
@@ -167,6 +170,8 @@ namespace hb::server
 		[[nodiscard]] static bool self_test_effect_slots();
 		// HB-0465: a full set grants its bonus, an incomplete or cape-only one does not, a shared piece counts for both.
 		[[nodiscard]] static bool self_test_item_sets();
+		// HB-0468: gold is found by data (currency + sub-type gold), wherever its id sits; none or two is no answer.
+		[[nodiscard]] static bool self_test_gold_item();
 		// Test seams: a hand-built catalog for the world self-tests, which need no database.
 		void self_test_define(item_definition definition);
 		void self_test_define_effect(effect_definition effect);
@@ -181,6 +186,7 @@ namespace hb::server
 			"effect_id1", "effect_id2", "effect_id3", "effect_id4"};
 
 		std::unordered_map<int, item_definition> m_definitions; // by items.id
+		int m_gold_item_id = 0;                                 // the sole currency/gold row; 0 = none
 		std::unordered_map<int, effect_definition> m_effects;   // by item_effects.id
 		std::vector<item_set_definition> m_sets;                // sorted by id
 		load_report m_report;

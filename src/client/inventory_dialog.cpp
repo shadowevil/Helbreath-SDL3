@@ -183,7 +183,7 @@ namespace hb::client
 		// the icon, or its recolor when the item has a tint (HB-0441)
 		const item_art::frame_ref art =
 			item_art::resolve(target, ctx.item_atlases, item_catalog::inventory_atlas_sprite, item.display_id,
-			                  frame, item_art::color_of_item(ctx.content, item.item_id));
+			                  frame, item_art::color_of_piece(ctx.content, item.item_id, item.color_id));
 		sprite& inventory_icons = *art.art;
 		if (item.max_durability > 0 && item.current_durability == 0)
 		{
@@ -446,7 +446,10 @@ namespace hb::client
 		if (double_click)
 		{
 			m_double_click_timer = 0.0;
-			use_or_equip(hit);
+			if (!offer_double_click(hit))
+			{
+				use_or_equip(hit);
+			}
 			m_drag_guid = 0; // do not also start a drag from this press
 			return true;
 		}
@@ -521,15 +524,37 @@ namespace hb::client
 			m_item_raised = true;
 		}
 		// the broker owns the floating icon across windows; we keep the local grab for the reposition + snap
+		begin_item_drag(make_payload(*grabbed), m_item_drag_dx, m_item_drag_dy);
+	}
+
+	drag_payload inventory_dialog::make_payload(const panel_item& item) const
+	{
 		drag_payload payload;
-		payload.guid = grabbed->guid;
-		payload.display_id = grabbed->display_id;
-		payload.item_id = grabbed->item_id;
-		payload.inventory_frame = item_catalog::frame_for(grabbed->display_id, m_wearer_sex, false);
-		payload.equip_position = grabbed->equip_position;
+		payload.guid = item.guid;
+		payload.display_id = item.display_id;
+		payload.item_id = item.item_id;
+		payload.color_id = item.color_id;
+		payload.inventory_frame = item_catalog::frame_for(item.display_id, m_wearer_sex, false);
+		payload.equip_position = item.equip_position;
 		payload.source_kind = drag_source_kind::bag_slot;
 		payload.source_dialog_id = id();
-		begin_item_drag(payload, m_item_drag_dx, m_item_drag_dy);
+		return payload;
+	}
+
+	bool inventory_dialog::offer_double_click(std::uint64_t guid)
+	{
+		if (!m_on_double_click)
+		{
+			return false;
+		}
+		for (const panel_item& item : m_items)
+		{
+			if (item.guid == guid)
+			{
+				return m_on_double_click(make_payload(item));
+			}
+		}
+		return false;
 	}
 
 	void inventory_dialog::refresh_hover(const event& incoming, screen_context& ctx)

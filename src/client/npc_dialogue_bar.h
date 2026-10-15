@@ -9,12 +9,12 @@
 
 #include "shared/game/dialogue.h" // offering_kind
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace hb::client
@@ -137,28 +137,19 @@ namespace hb::client
 		// lazy-loads npc_portraits.pak on the first open (not every player meets an NPC every session)
 		void ensure_portraits();
 
-		// the npc_portraits.pak slots by creature INTERNAL name: a client art mapping only (who is interactable is
-		// the server's dialogue cache)
-		struct portrait_entry
-		{
-			std::string_view internal_name;
-			int slot = 0;
-		};
-		static constexpr std::array<portrait_entry, 9> portrait_slots = {{
-			{"gail", 0},
-			{"gandalf", 1},
-			{"howard", 2},
-			{"kennedy", 3},
-			{"shopkeeper_weapon", 4}, // Marta
-			{"tom", 5},
-			{"william", 6},
-			{"aresden_knight", 7}, // HB-0520 city hall knights
-			{"elvine_knight", 8},
-		}};
+		// general.hba "data/npc_portraits.json": creature INTERNAL name -> npc_portraits slot, a client art mapping only
+		// (who is interactable is the server's dialogue cache)
+		void load_portrait_slots();
+		// drops manifest slots whose face has no baked art, so no lookup can land on the empty fallback sprite
+		void drop_slots_without_art();
 
 		static constexpr int sprites_per_portrait = 2; // body, face
 		static constexpr int face_sprite_offset = 1;
 		static constexpr std::string_view portraits_group = "sprites/npc_portraits";
+		static constexpr std::string_view portrait_slots_path = "data/npc_portraits.json";
+		static constexpr int no_face_slot = -1; // an NPC the manifest does not list shows no face
+		// far past any npc_portraits pak, small enough that slot * sprites_per_portrait never overflows
+		static constexpr std::int64_t max_portrait_slot = 1023;
 		// must match npc_portraits.json "bake_density", so a frame's footprint is recovered as atlas / density
 		static constexpr float portrait_bake_density = 2.0f;
 		static constexpr int content_pad = 5; // air past the content_box border slice (coding_standards/ui-kit.md)
@@ -195,6 +186,8 @@ namespace hb::client
 		screen_context& m_context;
 		sprite_collection m_portraits{"npc_portraits"};
 		bool m_portraits_loaded = false;
+		bool m_portrait_slots_read = false; // the manifest is read once, even when the art fails to load
+		std::unordered_map<std::string, int> m_portrait_slots; // filled with the art on the first open
 
 		state m_state = state::inactive;
 		std::uint32_t m_npc_guid = 0;

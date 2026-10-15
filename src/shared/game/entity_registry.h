@@ -20,7 +20,7 @@ namespace hb::shared::game
 	// real entity), persisted in stage/client/data/entity_registry.json. Everything else is the pak's own business.
 	struct entity_entry
 	{
-		std::uint16_t display_id = 0; // dense stable id (0-based); the server's wire handle
+		std::uint16_t display_id = 0; // stable id (0-based, gaps allowed); the server's wire handle
 		std::string internal_name;    // -> stage/client/sprites/entities/<internal_name>.pak
 	};
 

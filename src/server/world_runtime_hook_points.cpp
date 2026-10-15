@@ -90,7 +90,16 @@ namespace hb::server
 
 	scripts::gold_from world_runtime::gold_from_of(gold_source source)
 	{
-		return source == gold_source::pickup ? scripts::gold_from::pickup : scripts::gold_from::sale;
+		switch (source)
+		{
+		case gold_source::pickup:
+			return scripts::gold_from::pickup;
+		case gold_source::granted:
+			return scripts::gold_from::granted;
+		case gold_source::sale:
+			break;
+		}
+		return scripts::gold_from::sale;
 	}
 
 	scripts::pool_kind world_runtime::pool_kind_of(hb::shared::game::stat_pool pool)

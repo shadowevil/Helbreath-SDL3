@@ -1,0 +1,20 @@
+{
+  "id": "HB-0544",
+  "summary": "Sheet and animation metadata (timings, frame counts, hair count, equip layer depth) move to sheet data",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-14T15:23:41Z",
+  "updated": "2026-10-15T17:31:39Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0470"
+    ]
+  },
+  "body": "HB-0470 group G (findings 10, 12, 13, 21): shared/game/appearance.h:33 hair style count 8; shared/game/creature.h:30-36 default creature timings (fallback); shared/game/entity_action.h:35-48 player action timings; client/player_renderer.h:96-104 cape/weapon/bow depth by facing. Data home: player/creature sheet JSON in the baked asset, or an equip position layer_order table.\n\n**User triage 2026-10-14:** Correct; higher priority.\n\n**Verified 2026-10-14 (test agent):** Test: Short Bow not drawn at all facing 3 (SE) in bsmith_1 at (46,35)->(47,36); needs a human look (and a HEAD comparison). Cape untested (no cape in kit).\n\n**User hand-test 2026-10-14:** Capes layer correctly in all 8 facings. Bow at SE untested (user has no bow - PM to add one). User: player action timings and hair count SHOULD move to data (server-authoritative, sent to the client via the cache).\n\n**User 2026-10-15:** Bow at SE is drawn, it just overlaps the body - fine. Confirmed. Begin the timings + hair-count move to data now.\n\n**2026-10-15:** Landed: world 0088 (action_timings, hair_styles), cache resource animation = 23 served by world + login (boot-only), client reads table. Opus review: 1 medium (login sweep re-served) fixed, re-review PASS. Full Debug build ok; dev boot applied 0088, world + login up. World self-tests not run on dev boot (unverified). Awaiting user check: animations/hair look unchanged.\n\n## Verified\nUser hand test 2026-10-15: confirmed working.\n"
+}

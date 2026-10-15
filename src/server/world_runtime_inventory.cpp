@@ -5,6 +5,7 @@
 #include "shared/util/log.h"
 
 #include <algorithm>
+#include <limits>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -100,20 +101,26 @@ namespace hb::server
 
 	void world_runtime::send_inventory_snapshot(client_session& session)
 	{
-		// Until the packet carries more (HB-0282), rows past the wire's bound are not sent: say so, once per count.
-		const std::size_t rows = session.inventory.size();
-		const std::size_t dropped =
-			rows > hb::shared::net::max_inventory_items ? rows - hb::shared::net::max_inventory_items : 0;
-		if (dropped != 0 && dropped != session.snapshot_rows_dropped)
-		{
-			log::error("inventory: character {} holds {} item row(s) and the snapshot carries {} - {} row(s) the "
-			           "client cannot see",
-			           session.character_id, rows, hb::shared::net::max_inventory_items, dropped);
-		}
-		session.snapshot_rows_dropped = dropped;
 		hb::shared::net::inventory_update snapshot;
+		constexpr int u16_max = std::numeric_limits<std::uint16_t>::max();
+		snapshot.slot_limit = static_cast<std::uint16_t>(std::clamp(m_ground.inventory_item_max, 0, u16_max));
+		snapshot.slots_used = static_cast<std::uint16_t>(std::clamp(bag_slots_used(session), 0, u16_max));
 		snapshot.items = session.inventory;
+		// Past the wire's bound nothing is sent (HB-0282): the client keeps its last view, logged once per count.
+		if (!snapshot.fits())
+		{
+			const std::size_t rows = session.inventory.size();
+			if (rows != session.snapshot_rows_refused)
+			{
+				log::error("inventory: character {} holds {} item row(s), past the snapshot's bound of {} - not sent",
+				           session.character_id, rows, hb::shared::net::max_inventory_items);
+			}
+			session.snapshot_rows_refused = rows;
+			return;
+		}
+		session.snapshot_rows_refused = 0;
 		session.conn.queue_message(snapshot.serialize());
+		send_shop_sell_offers(session); // HB-0588: the open shop's offers follow every bag change
 	}
 
 	std::vector<hb::shared::net::worn_item> world_runtime::build_worn(const client_session& session) const
@@ -133,7 +140,8 @@ namespace hb::server
 			}
 			hb::shared::net::worn_item piece;
 			piece.display_id = static_cast<std::uint16_t>(def->display_id);
-			piece.color_id = static_cast<std::uint16_t>(def->color_id);
+			// HB-0597: a dyed copy's colour wins; 0 falls back to the item type's own
+			piece.color_id = item.color_id != 0 ? item.color_id : static_cast<std::uint16_t>(def->color_id);
 			piece.equip_position =
 				item.worn_slot != 0 ? item.worn_slot : static_cast<std::uint8_t>(def->equip_position);
 			worn.push_back(piece);
@@ -337,9 +345,11 @@ namespace hb::server
 		const item_definition* def = m_items.definition_of(static_cast<int>(found->item_id));
 		const effect_definition* effect =
 			def != nullptr ? m_items.effect_fired_on(*def, hb::shared::game::effect_trigger::on_item_use) : nullptr;
-		if (effect == nullptr)
+		if (effect == nullptr ||
+		    static_cast<hb::shared::game::item_effect>(effect->kind) == hb::shared::game::item_effect::dye_item)
 		{
-			// not a usable item (no on_item_use effect): the client should not have offered "use". Ignore silently.
+			// not a usable item (no on_item_use effect), or a dye, which needs a target (use_item_on_item_request):
+			// the client should not have offered "use". Ignore silently; nothing is spent.
 			return;
 		}
 		// Broken gate, for a future destructible usable item (consumables are indestructible today).
@@ -389,6 +399,116 @@ namespace hb::server
 		send_inventory_snapshot(session);
 	}
 
+	void world_runtime::handle_use_item_on_item(client_session& session,
+	                                            const hb::shared::net::use_item_on_item_request& request, double now)
+	{
+		namespace game = hb::shared::game;
+		using hb::shared::net::notice_code;
+		static_cast<void>(now); // a dye runs no loop-time effect; its cooldown is wall-clock ms like a plain use
+		if (session.dead)
+		{
+			return; // a dead player cannot use items - only revive
+		}
+		const auto tool = find_inventory_item(session, request.tool_guid);
+		if (tool == session.inventory.end() || tool->location != location_inventory)
+		{
+			log::warning("dye from character {} with unheld tool guid {} (ignored)", session.character_id,
+			             request.tool_guid);
+			return;
+		}
+		const auto target = find_inventory_item(session, request.target_guid);
+		const bool target_held = target != session.inventory.end() && request.target_guid != request.tool_guid &&
+		                         (target->location == location_inventory || target->location == location_equipped);
+		if (!target_held)
+		{
+			send_action_notice(session, notice_code::dye_target_missing);
+			return;
+		}
+		const item_definition* tool_def = m_items.definition_of(static_cast<int>(tool->item_id));
+		const effect_definition* effect =
+			tool_def != nullptr ? m_items.effect_fired_on(*tool_def, game::effect_trigger::on_item_use) : nullptr;
+		const item_definition* target_def = m_items.definition_of(static_cast<int>(target->item_id));
+		const bool is_dye =
+			effect != nullptr && static_cast<game::item_effect>(effect->kind) == game::item_effect::dye_item;
+		if (!is_dye || target_def == nullptr || !target_def->is_dyable)
+		{
+			send_action_notice(session, notice_code::item_not_dyable);
+			return;
+		}
+		// Broken gate, parity with handle_use_item.
+		if (tool->max_durability > 0 && tool->current_durability == 0)
+		{
+			send_action_notice(session, notice_code::item_broken);
+			return;
+		}
+		// A dye that would change nothing is refused free.
+		if (target->color_id == static_cast<std::uint16_t>(effect->value_min))
+		{
+			send_action_notice(session, notice_code::item_already_that_colour);
+			return;
+		}
+
+		// The same per-kind cooldown and item_before_use hook as a plain use (handle_use_item).
+		const unix_time::unix_millis now_ms = unix_time::now_unix_millis();
+		unix_time::unix_millis& ready_at = session.effect_cooldown_until_ms[effect->kind];
+		if (now_ms < ready_at)
+		{
+			send_action_notice(session, notice_code::on_cooldown);
+			return;
+		}
+		bool apply_effect = true;
+		bool use_up = true;
+		int cooldown_ms = effect->cooldown_ms;
+		static_cast<void>(fire_hook<scripts::hook_item_before_use>(
+			held_item{.holder = session, .guid = tool->guid},
+			[&](const scripts::hook_context& context)
+			{
+				return scripts::hook_item_before_use{.context = context,
+				                                     .player_id = session.entity.id(),
+				                                     .item_guid = tool->guid,
+				                                     .item_type_id = static_cast<int>(tool->item_id),
+				                                     .apply_effect = apply_effect,
+				                                     .use_up = use_up,
+				                                     .cooldown_ms = cooldown_ms};
+			}));
+
+		// One unit: the target's colour and the spent dye land together or not at all. The hook may have moved
+		// nothing, but re-find both rows rather than trust iterators across it; a vanished row costs no cooldown.
+		const auto dyed = find_inventory_item(session, request.target_guid);
+		const auto spent = find_inventory_item(session, request.tool_guid);
+		if (dyed == session.inventory.end() || spent == session.inventory.end())
+		{
+			return;
+		}
+		ready_at = now_ms + std::chrono::milliseconds(cooldown_ms);
+		const unix_time::unix_seconds now_s = std::chrono::floor<std::chrono::seconds>(now_ms);
+		const bool target_worn = dyed->location == location_equipped;
+		write_unit unit = atomic_unit(unit_item_dye);
+		if (apply_effect)
+		{
+			dyed->color_id = static_cast<std::uint16_t>(effect->value_min);
+			unit.ops.push_back(item_row_update(dyed->guid, {{"color_id", static_cast<std::int64_t>(dyed->color_id)},
+			                                                {"last_updated", unix_time::to_db(now_s)}}));
+		}
+		if (use_up)
+		{
+			append_item_usage(session, *spent, *tool_def, now_s, unit); // may erase the dye's entry
+		}
+		if (!unit.ops.empty())
+		{
+			enqueue_player_unit(session.character_id, std::move(unit));
+		}
+		send_inventory_snapshot(session);
+		if (apply_effect)
+		{
+			send_action_notice(session, notice_code::item_dyed);
+			if (target_worn)
+			{
+				broadcast_equipment_change(session); // observers redraw the worn piece in its new colour
+			}
+		}
+	}
+
 	bool world_runtime::apply_item_effect(client_session& session, const effect_definition& effect, double now)
 	{
 		namespace game = hb::shared::game;
@@ -411,6 +531,8 @@ namespace hb::server
 		case game::item_effect::cure_poison:
 			apply_cure_poison_item_effect(session);
 			break;
+		case game::item_effect::dye_item:
+			break; // needs a target: handle_use_item_on_item, never a plain use
 		case game::item_effect::magic_damage_bonus:
 		case game::item_effect::mana_save:
 		case game::item_effect::magic_damage_penalty:
@@ -497,6 +619,24 @@ namespace hb::server
 				return false;
 			}
 		}
+		// HB-0597: a dye's colour (value_min) is 0 (Clear) or an item colour the palette holds
+		const auto dye_kind = static_cast<std::uint8_t>(hb::shared::game::item_effect::dye_item);
+		for (const net::item_effect_cache_row& effect : catalog.effects)
+		{
+			if (effect.kind != dye_kind || effect.value_min == 0)
+			{
+				continue;
+			}
+			const auto names_colour = [&effect, item_usage](const net::appearance_color_cache_row& row)
+			{ return row.usage == item_usage && static_cast<std::int32_t>(row.id) == effect.value_min; };
+			const bool held = std::ranges::any_of(palette, names_colour);
+			if (!held || effect.value_max != effect.value_min)
+			{
+				fault = std::format("item_effects: dye effect {} names colour {}..{}, not one appearance_colors item row",
+				                    effect.id, effect.value_min, effect.value_max);
+				return false;
+			}
+		}
 		return true;
 	}
 
@@ -531,10 +671,17 @@ namespace hb::server
 	{
 		// Count this use against max_usage (<= 0 spends the unit each use) from the session, no read on the tick
 		// (db_off_tick 3c); the count does not survive drop/pickup yet, harmless while consumables are max_usage 1.
+		write_unit unit = atomic_unit(unit_item_use);
+		append_item_usage(session, item, def, now, unit);
+		enqueue_player_unit(session.character_id, std::move(unit));
+	}
+
+	void world_runtime::append_item_usage(client_session& session, hb::shared::net::inventory_item& item,
+	                                      const item_definition& def, unix_time::unix_seconds now, write_unit& unit)
+	{
 		const std::uint64_t guid = item.guid; // copied first: the erase below invalidates `item`
 		const int usage_count = session.item_usage_counts[guid] + 1;
 		const bool unit_spent = def.max_usage <= 0 || usage_count >= def.max_usage;
-		write_unit unit = atomic_unit(unit_item_use);
 		if (!unit_spent)
 		{
 			session.item_usage_counts[guid] = usage_count;
@@ -555,7 +702,6 @@ namespace hb::server
 			unit.ops.push_back(item_row_remove(guid));
 			erase_inventory_item(session, guid, item_departure::consumed);
 		}
-		enqueue_player_unit(session.character_id, std::move(unit));
 	}
 
 	int world_runtime::bag_item_count(const client_session& session)
@@ -609,6 +755,25 @@ namespace hb::server
 		return slots;
 	}
 
+	int world_runtime::bag_slot_ceiling() const
+	{
+		constexpr int wire_bound = static_cast<int>(hb::shared::net::max_inventory_items);
+		const int limit = m_ground.inventory_item_max;
+		return std::clamp(limit + limit / bag_ceiling_headroom_divisor, std::min(bag_ceiling_floor, wire_bound),
+		                  wire_bound);
+	}
+
+	int world_runtime::slots_under_ceiling(const client_session& session) const
+	{
+		return std::max(0, std::min(bag_slot_ceiling() - bag_slots_used(session), rows_free(session)));
+	}
+
+	int world_runtime::rows_free(const client_session& session)
+	{
+		constexpr std::size_t bound = hb::shared::net::max_inventory_items;
+		return session.inventory.size() >= bound ? 0 : static_cast<int>(bound - session.inventory.size());
+	}
+
 	bool world_runtime::bag_tops_up_at(int slots_used, int slot_limit)
 	{
 		static_cast<void>(slots_used);
@@ -629,11 +794,14 @@ namespace hb::server
 		const bool is_currency = static_cast<item_type>(def.item_type) == item_type::currency;
 		const std::int64_t cap = stack_cap(def);
 		const int free_slots = std::max(0, m_ground.inventory_item_max - slots_used);
+		// Every new row, a currency stack included, also needs room in the snapshot (HB-0282): the grant stops at the
+		// same bound, so a caller that asked here never charges for what is not granted.
+		const int free_rows = rows_free(session);
 		if (cap <= 1)
 		{
 			// Not stacking: one slot per unit, as many as there are free slots.
 			intake.slots_wanted = quantity;
-			intake.slots = std::min(quantity, free_slots);
+			intake.slots = std::min({quantity, free_slots, free_rows});
 			intake.accepted = intake.slots;
 			return intake;
 		}
@@ -651,11 +819,12 @@ namespace hb::server
 		}
 		if (is_currency)
 		{
-			intake.accepted = static_cast<int>(std::min<std::int64_t>(quantity, cap)); // gold takes no slot
+			// a currency takes no slot, but a new stack is a row
+			intake.accepted = free_rows > 0 ? static_cast<int>(std::min<std::int64_t>(quantity, cap)) : 0;
 			return intake;
 		}
 		intake.slots_wanted = 1;
-		intake.slots = std::min(1, free_slots);
+		intake.slots = std::min({1, free_slots, free_rows});
 		intake.accepted = intake.slots > 0 ? static_cast<int>(std::min<std::int64_t>(quantity, cap)) : 0;
 		return intake;
 	}
@@ -776,15 +945,14 @@ namespace hb::server
 				slot.z = std::max(slot.z, static_cast<int>(owned.pos_z) + 1);
 			}
 		}
-		slot.z = std::min(slot.z, inventory_pos_z_max);
+		slot.z = std::min(slot.z, hb::shared::net::inventory_pos_z_max);
 		return slot;
 	}
 
 	int world_runtime::grant_item(client_session& session, const item_definition& def, int quantity,
 	                              int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
-	                              write_unit& unit, item_origin origin, bool soulbound)
+	                              write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id)
 	{
-		namespace game = hb::shared::game;
 		if (quantity <= 0)
 		{
 			return 0;
@@ -821,11 +989,22 @@ namespace hb::server
 				return add;
 			}
 		}
+		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise.
+		return mint_item_rows(session, def, quantity, cap > 1 ? 1 : quantity, durability, guids, stamp, unit, origin,
+		                      soulbound, color_id);
+	}
 
-		// Mint: one stack of at most max_stack for a stacking item, one row per unit otherwise; fanned.
-		const int rows = cap > 1 ? 1 : quantity;
+	int world_runtime::mint_item_rows(client_session& session, const item_definition& def, int quantity, int rows,
+	                                  int durability, row_id_sequence& guids, unix_time::unix_seconds stamp,
+	                                  write_unit& unit, item_origin origin, bool soulbound, std::uint16_t color_id)
+	{
+		namespace game = hb::shared::game;
+		const std::int64_t now = unix_time::to_db(stamp); // row stamp, whole Unix seconds
+		const int cap = stack_cap(def);
+		// Fanned, never past the rows one snapshot carries (currency included): what does not fit is not granted.
 		int remaining = quantity;
-		for (int row = 0; row < rows && remaining > 0; ++row)
+		for (int row = 0; row < rows && remaining > 0 && session.inventory.size() < hb::shared::net::max_inventory_items;
+		     ++row)
 		{
 			const int mint_quantity = std::min(remaining, cap);
 			// Asked per iteration, not hoisted: each mint advances the bag count, or a batch would share one pixel.
@@ -844,6 +1023,7 @@ namespace hb::server
 				 {"pos_z", static_cast<std::int64_t>(slot.z)},
 				 {"current_durability", static_cast<std::int64_t>(std::clamp(durability, 0, def.max_durability))},
 				 {"is_soulbound", std::int64_t{soulbound ? 1 : 0}},
+				 {"color_id", static_cast<std::int64_t>(color_id)},
 				 {"obtained_when", now},
 				 {"last_updated", now}}));
 			hb::shared::net::inventory_item bag_item;
@@ -853,8 +1033,9 @@ namespace hb::server
 			bag_item.location = location_inventory;
 			bag_item.pos_x = static_cast<std::int16_t>(slot.x);
 			bag_item.pos_y = static_cast<std::int16_t>(slot.y);
-			bag_item.pos_z = static_cast<std::uint8_t>(slot.z);
+			bag_item.pos_z = static_cast<std::uint16_t>(slot.z);
 			bag_item.is_soulbound = soulbound ? 1 : 0;
+			bag_item.color_id = color_id; // HB-0603: a returning dyed copy keeps its dye
 			bag_item.current_durability =
 				static_cast<std::uint16_t>(std::clamp(durability, 0, def.max_durability));
 			bag_item.max_durability = static_cast<std::uint16_t>(def.max_durability);
@@ -911,6 +1092,36 @@ namespace hb::server
 		wear_item(session, *candidates[pick], m_combat.armor_wear_per_hit);
 	}
 
+	void world_runtime::flush_durability_sends()
+	{
+		// Held rows are bounded by the snapshot's own bound, so one update always fits a frame.
+		static_assert(hb::shared::net::max_inventory_items <= hb::shared::net::max_item_durability_entries,
+		              "every owned row must fit one durability update");
+		for (client_session& session : m_clients)
+		{
+			if (session.durability_unsent.empty())
+			{
+				continue;
+			}
+			hb::shared::net::item_durability_update update;
+			for (const std::uint64_t guid : session.durability_unsent)
+			{
+				const auto found = find_inventory_item(session, guid);
+				if (found != session.inventory.end()) // a guid sold or dropped since is gone
+				{
+					update.items.push_back({.guid = guid, .current_durability = found->current_durability});
+				}
+			}
+			session.durability_unsent.clear();
+			if (update.items.empty())
+			{
+				continue;
+			}
+			session.conn.queue_message(update.serialize());
+			send_shop_sell_offers(session); // HB-0588: wear changes a gear offer
+		}
+	}
+
 	void world_runtime::wear_item(client_session& session, hb::shared::net::inventory_item& item, int amount)
 	{
 		if (item.max_durability == 0 || item.current_durability == 0 || amount <= 0)
@@ -940,8 +1151,8 @@ namespace hb::server
 		{
 			// A dirty-item snapshot, not a write per hit (db_off_tick 3a): flushed on its timer, a save or logout.
 			session.worn_item_guids.insert(item.guid);
-			// stream the new durability so the client's tooltip / repair displays stay live
-			send_inventory_snapshot(session);
+			// the client's tooltip / repair displays stay live through the tick's one item_durability_update
+			session.durability_unsent.insert(item.guid);
 			return;
 		}
 		// Broken: auto-unequipped, unusable until repaired (the gates refuse 0 durability); the bag spot stays.
@@ -957,6 +1168,7 @@ namespace hb::server
 			}));
 		unequip_item(session, item, unequip_cause::broken);
 		session.worn_item_guids.erase(item.guid);
+		session.durability_unsent.erase(item.guid); // the full snapshot below carries it
 		const std::int64_t now = unix_time::to_db(unix_time::now_unix_seconds()); // row stamp, whole Unix seconds
 		write_unit unit = atomic_unit(unit_durability);
 		unit.ops.push_back(item_row_update(item.guid, {{"current_durability", std::int64_t{0}},

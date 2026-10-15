@@ -1,0 +1,18 @@
+{
+  "id": "HB-0593",
+  "summary": "GM commands /createitem and /removeitem (inventory dropdown)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T15:07:27Z",
+  "updated": "2026-10-15T17:31:38Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: new GM chat commands. /createitem <item_id> <amount (optional, default 1)> <target player (optional, default self)>. /removeitem <player> <item id> <amount (optional, default 1)>; the item parameter's dropdown lists the items that player has in their inventory. Starts after HB-0591 (stance) lands.\n\n**User answers 2026-10-15:** online only; /createitem respects the bag limit initially, plus a force flag (optional boolean) to override (up to the 1.5x ceiling); /removeitem over-asking removes all held; audit via a direction column on chat_command_log_items (0 created, 1 removed). Design: working notes in the PM session (Plan pass): new value kind held_item_ref = 10, packets chat_value_query 0x0207 / chat_value_options 0x0208, command ids 4 createitem, 5 removeitem.\n\n**2026-10-15 (PM):** Built (exit 0), world self-tests PASS. Opus review (1 medium force-stack, 3 low) fixed; client review (1 high, 1 medium, 2 low) fixed; re-review PASS. Live test (client agent, pool01/pool02): 1, 2, 3a, 4a, 5, 6a, 6c, 7, 8 verified; failed 3b force ceiling (200 not 1.5x), 4b literal {0}, 6b partial text arg order -> fixed, reviewed PASS, rebuilt, self-tests PASS, deployed 11:26. Follow-ups: HB-0600 (kit guid collision), HB-0601 (paste mode), HB-0602 (dead ceiling helpers). Awaiting user hand-test.\n\n## Verified\nUser hand test 2026-10-15: confirmed working.\n"
+}

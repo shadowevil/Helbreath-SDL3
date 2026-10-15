@@ -1,0 +1,18 @@
+{
+  "id": "HB-0584",
+  "summary": "Forge drafts: 1999 item values, pushed and migrated",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T06:08:50Z",
+  "updated": "2026-10-15T06:21:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: for the 42 Item Forge drafts (ids 69, 71-111), set the stats to the original 1999 Helbreath values: buy/sell price, which shops sell or buy it, defense, damage, durability and so on. Push the values onto the Forge items directly (not as proposals, status stays draft) and migrate them into the game.\n"
+}

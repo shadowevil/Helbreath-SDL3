@@ -58,34 +58,17 @@ namespace hb::server
 			return response;
 		}
 
-		// Stored position, falling back to the starting map's initial point when absent.
-		std::int64_t map_id = m_starting_map_id;
-		int x = hb::shared::game::position_use_initial_point;
-		int y = hb::shared::game::position_use_initial_point;
-		int direction = hb::shared::game::default_spawn_direction;
-		if (loaded.position.has_value())
+		// The stored position when usable, else a recall home; refused (with the client told) only when even that fails.
+		const std::optional<entry_placement> placement = place_entry(loaded, request.character_name);
+		if (!placement.has_value())
 		{
-			const stored_position& position = *loaded.position;
-			if (m_maps.name_of(position.map_id) == nullptr)
-			{
-				// the character_position key to maps makes this unreachable; never guess a map if it happens
-				log::warning("preload rejected: character {} stands on map id {}, which hb_world lacks",
-				             request.character_id, position.map_id);
-				response.result = preload_result::position_invalid;
-				return response;
-			}
-			map_id = position.map_id;
-			x = static_cast<int>(position.x);
-			y = static_cast<int>(position.y);
-			direction = static_cast<int>(position.direction);
-		}
-
-		const auto spawn = m_maps.resolve_spawn(map_id, x, y, direction);
-		if (!spawn.has_value())
-		{
+			log::error("preload refused for character {} ('{}'): no home spawn resolves", request.character_id,
+			           request.character_name);
 			response.result = preload_result::position_invalid;
 			return response;
 		}
+		const std::int64_t map_id = placement->map_id;
+		const spawn_point spawn = placement->spawn;
 
 		if (m_pending.size() + population() >= m_max_players)
 		{
@@ -97,7 +80,7 @@ namespace hb::server
 
 		log::info("preload reserved: '{}' (id {}) at ({},{}) on '{}' [ticket {}] - {} item(s), {} spell(s), {} "
 		          "buy-back row(s), read in {:.1f} ms after {:.1f} ms queued",
-		          request.character_name, request.character_id, spawn->x, spawn->y, m_maps.label_of(map_id),
+		          request.character_name, request.character_id, spawn.x, spawn.y, m_maps.label_of(map_id),
 		          request.ticket,
 		          loaded.items.size(), loaded.spells.size(), loaded.buyback.size(), loaded.read_milliseconds,
 		          loaded.queued_milliseconds);
@@ -107,12 +90,62 @@ namespace hb::server
 		entry.character_id = static_cast<std::int64_t>(request.character_id);
 		entry.character_name = request.character_name;
 		entry.map_id = map_id;
-		entry.spawn = *spawn;
+		entry.spawn = spawn;
+		entry.recalled = placement->recalled;
 		entry.deadline_seconds = now + hb::shared::net::preload_claim_timeout_seconds;
 		entry.character = std::move(loaded);
 		m_pending.reserve(std::move(entry));
 		response.result = preload_result::ok;
 		return response;
+	}
+
+	std::optional<world_runtime::entry_placement> world_runtime::place_entry(const stored_character& loaded,
+	                                                                        const std::string& character_name) const
+	{
+		namespace game = hb::shared::game;
+		// An absent position is a fresh character: the starting map's initial point, nothing to recall from.
+		std::int64_t bad_map = m_starting_map_id;
+		int bad_x = game::position_use_initial_point;
+		int bad_y = game::position_use_initial_point;
+		int direction = game::default_spawn_direction;
+		if (loaded.position.has_value())
+		{
+			const stored_position& position = *loaded.position;
+			bad_map = position.map_id;
+			bad_x = static_cast<int>(position.x);
+			bad_y = static_cast<int>(position.y);
+			direction = static_cast<int>(position.direction);
+		}
+		if (const auto stored = m_maps.resolve_spawn(bad_map, bad_x, bad_y, direction))
+		{
+			return entry_placement{bad_map, *stored, false};
+		}
+
+		// Unusable (unknown or inactive map, off the map, blocked): home by faction, then the starting map. An
+		// inactive map is recalled from too and the saved position overwritten: the user's rule, and the next logout
+		// would overwrite it anyway.
+		const auto home_faction = static_cast<game::faction>(loaded.row.faction);
+		const std::int64_t home_map = home_map_for(home_faction);
+		bool attempted_start = false;
+		for (const std::int64_t candidate : {home_map, m_starting_map_id})
+		{
+			if (candidate == m_starting_map_id && attempted_start)
+			{
+				continue; // the home map was the starting map and already failed
+			}
+			attempted_start = candidate == m_starting_map_id;
+			const auto landing = m_maps.resolve_spawn(candidate, game::position_use_initial_point,
+			                                          game::position_use_initial_point, game::default_spawn_direction);
+			if (!landing.has_value())
+			{
+				continue;
+			}
+			log::info("preload recall: '{}' saved at ({},{}) on '{}' is unusable - recalled to ({},{}) on '{}'",
+			          character_name, bad_x, bad_y, m_maps.label_of(bad_map), landing->x, landing->y,
+			          m_maps.label_of(candidate));
+			return entry_placement{candidate, *landing, true};
+		}
+		return std::nullopt;
 	}
 
 	void world_runtime::accept_peers(double now)

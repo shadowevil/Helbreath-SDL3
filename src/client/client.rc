@@ -1,0 +1,4 @@
+// Client resources. The first ICON (id 1) is the exe icon and the SDL window class icon.
+#define IDI_HELBREATH_ICON 1
+
+IDI_HELBREATH_ICON ICON "resources/helbreath.ico"

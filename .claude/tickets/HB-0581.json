@@ -1,0 +1,18 @@
+{
+  "id": "HB-0581",
+  "summary": "Remove all placed mailboxes",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T04:27:51Z",
+  "updated": "2026-10-15T13:17:08Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-14: no mailboxes anywhere right now. Remove every placed mailbox object on every map; the mail feature stays.\n\n**User, 2026-10-15:** Mailboxes gone - confirmed.\n"
+}

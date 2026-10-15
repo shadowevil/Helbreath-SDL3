@@ -27,7 +27,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
                           fixtures.py, selftest.py   the `--self-test` collector
       rules/write/        w3_outside_root.py (W3); s1_schemata_gap.py (S1q, S1n); a1_sharp_scaling.py (A1c,
                           A1b, A1d); p1_popup_buttons.py (P1d, P1k); p2_popup_centre.py (P2h,
-                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d); cpp/ - one module per
+                          P2m, P2p, P2o); f1_vs_filters.py (F1f, F1p, F1s, F1r, F1u, F1e, F1d);
+                          wk1_database_values.py (WK1e, WK1l, WK1c); pt1_player_text.py (PT1); cpp/ - one module per
                           C++ rule section below,
                           cpp/__init__.py the aggregate that runs them over one shared Source
       rules/delete/       w2_literal_delete_paths.py (W2)
@@ -61,6 +62,8 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
 | 30 | P2h, P2m, P2p, P2o | `rules/write/p2_popup_centre.py` |
 | 31 | G1 | `rules/execute/g1_working_untracked.py` |
 | 32 | F1f, F1p, F1s, F1r, F1u, F1e, F1d | `rules/write/f1_vs_filters.py` |
+| 33 | WK1e, WK1l, WK1c | `rules/write/wk1_database_values.py` |
+| 34 | PT1 | `rules/write/pt1_player_text.py` |
 
 - Entry points: each is wired in `.claude/settings.json` as
   `python -I -S "$CLAUDE_PROJECT_DIR/.claude/hooks/<entry>.py"`, so a git worktree runs its own copy,
@@ -104,15 +107,17 @@ messages, rule ids and `ENFORCE`; replay counts, self-test total and deny output
   `A1 shell took too long on 20000 unclosed resize calls`, limit 2.0 s, took 1.3-3.0 s and failed intermittently);
   1536 with round 4 (HB-0371, HB-0372, HB-0373 item 1; +145: W2 198 -> 278, G1 114 -> 179), then 1588 with the
   round-4 review fixes (+52: W2 304, G1 205), then 1696 with nested shell code (+108: W2 405, W3 210), 0 failures
-  in 10 of 10 full runs each time on a quiet machine (2026-10-06; timing-only misses under load: sect. 24). HB-0371 is fixed by making the check cheaper, not by moving the bound: the time was all in
+  in 10 of 10 full runs each time on a quiet machine (2026-10-06; timing-only misses under load: sect. 24); 2002 with
+  round 5 (HB-0373; +306 since 1696, of which +134 this round: W2 405 -> 517, W3 210 -> 232), then 2034 with the round-5 review fixes (W2 538, W3 243), 0 failures (2026-10-14). HB-0371 is fixed by making the check cheaper, not by moving the bound: the time was all in
   `shlex.split`, which builds a word one character at a time (`self.token = self.token + c`, quadratic in the word's
   length), and A1 tokenized the case's one 200 KB word twice. `hooklib.shell.word_spans` reads the same words in one
   linear pass (sect. 24 "round 4"), and the case now takes 0.14-0.20 s (20 runs, median 0.15 s) against the unchanged
   2.0 s bound, where live took 1.42-2.23 s (10 runs, median 1.97 s);
-  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it.
+  the "23 rules" it prints is the C++ ids plus W1, W2 and W3, as the monolith counted it. Sect. 33's WK1 module adds 99
+  cases and sect. 34's PT1 module 147 (2058 -> 2304 on the round-6 stage, 0 failures; 2026-10-14).
 - `replay.py`: runs the same rule modules over past transcripts (`--pre-move` adds the
   `repos4-Helbreath` history; `--show <id> --sample N` prints hits, including `--show W1`,
-  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
+  `--show W2`, `--show W3`, `--show W5`, `--show S1q`, `--show S1n`, `--show A1c`, `--show A1b`, `--show A1d`, `--show P1d`, `--show P1k`, `--show P2h`, `--show P2m`, `--show P2p`, `--show P2o`, `--show WK1e` (also WK1l, WK1c), `--show PT1` and `--show G1`; G1 reads paths against the recorded cwd and takes `--project-root`).
 - **`output.excerpt(s)`** (HB-0353, 2026-10-06) is the text of every logged sample and every deny's command excerpt:
   the first `EXCERPT_MAX` (160) characters of `s` with each whitespace run collapsed to one space. It used to
   normalise the WHOLE string per hit, so a 200 KB one-line command with thousands of hits (every A1 hit on a line
@@ -781,6 +786,8 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   command it is not used and the old reading stands: inside an open backquote (bash ends `` `true #` `` at the
   backquote, so `` echo `true #`; rm -rf $d `` still splits), after a PowerShell backtick-escaped blank (the `#` is
   mid-word), and anywhere in a command holding a PowerShell `<#` block comment (its ` #>` is no line comment).
+  (Round 5: the `<#` guard is PowerShell-only now, and W2 / W3 / nested read a PowerShell `<# ... #>` as a blank; see
+  "round 5" below.)
 - **Unreadable code: the anywhere test.** Nested code is opaque when its command word is itself a variable or
   substitution (`eval "$c"`, `bash -c "$cmd"`, `eval "$(...)"`), when a shell reads a stdin this scanner did not
   see as a literal, or past the reach limits (4 levels, 20,000 characters of nested code, 2,000 pieces). Then, if
@@ -832,7 +839,8 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   Bash quoting; a fed literal is any producer literal in the command (an over-approximation that only adds checks);
   the inside of a command substitution is not read as code (`x=$(rm -rf $d)`, `` x=`rm y` ``; listed since the
   2026-09-29 hotfix) unless it is an eval / `-c` argument (`bash -c "$(...)"` is opaque, so the anywhere test reads
-  it); a `case` arm (`a) rm x ;;`) and a `\`-newline continuation (P4) are read as before.
+  it); a `case` arm (`a) rm x ;;`) and a `\`-newline continuation (P4) are read as before. (Round 5 closes the
+  `-I{}`, the continuation and the `<#` items; see "round 5" below.)
 - **Self-test:** W2 304 -> 405 (+101: `NESTED_CASES` 91 - 58 must-fire: every form above, the reviewer's probe, a
   read/eval loop, printf's decoded `\n` and `\0`, a plain and a quoted assignment before the command word, two
   levels, P6 in Bash and PowerShell, the backquote, `<#` and escaped-blank guards, the reviewer's backtick-before-`#`
@@ -856,6 +864,164 @@ Directories and paths up to the file need to be fully qualified." Recorded in `C
   4, no backquote tracking 1, no `<#` guard 1, no escaped-blank guard 1, the round-4 backtick-before-`#` refusal 1.
   The reach limits fail only on timing (2), which is what they guard. Nested's own assignment skip was dead code
   once `COMMAND_PREFIX` read quoted values (its mutant passed), so it was removed.
+
+### round 5, 2026-10-14 (HB-0373: the W2 / W3 bypasses left open after round 4)
+
+Enforce / log-only status is unchanged: W2 and W3 enforced, W3-unresolved never denies, every other rule as before.
+`split_top_level` gains a `powershell` argument; only W2, W3 and `hooklib.nested` pass it. `None` (the default, used by
+W1, G1, A1 and F1) keeps the old shell-blind reading, apart from the bare-`{}` word and the `#`-after-`<`/`>` comment
+start, which apply in every mode.
+
+- **Item 5, fail-open on a nested-reader fault: fixed.** W2's `find_delete_hits` and W3's `evaluate_shell` judge the
+  typed command first and only then call `nested.scan_cached`, inside `try`. If the scan raises, W3 keeps the typed hits;
+  W2 keeps them and treats the command as opaque, so the anywhere test still runs. Self-test: the scan is swapped for
+  one that raises (W2 3 cases, W3 3 cases).
+- **Item 1, the `<#` guard: fixed.** In Bash, `<#` means nothing, so the P6 comment fix stays on and a `#` right after
+  `<` or `>` starts a comment, as it does in Bash. In PowerShell, a closed `<# ... #>` is read as a blank: it ends the
+  word before it (P3's glued `a<#c#>b` is two arguments), and nothing inside it opens a quote or splits. An unclosed `<#`
+  reads as before.
+- **Item 4 / P4, command-word disguises: fixed.** `hooklib.shell.command_word` removes quotes, the shell's escape
+  character, any directory and `.exe` before the verb is matched, in W2's delete verbs, W2's `git` / `find` exemptions
+  and W3's write verbs. So `/bin/rm`, `\rm`, `r''m`, `r"m"`, `rm""`, `rm.exe` and PowerShell's `` R`emove-Item ``
+  all count as the verb. Continuations: in Bash mode a backslash-newline joins the lines, and in PowerShell mode a
+  backtick-newline does. Any other escaped character is plain text to the splitter, which also closes **P2**
+  (`rm -rf /c/x/\'"'&$d"` is one segment and fires on `$d`). One consequence: a delete with continuation lines now has
+  its real targets judged, where live read the lone `\` as a relative target (W2) or as `C:\` (W3).
+- **Found while replaying, fixed:** inside a PowerShell `"..."` the splitter treated a backslash as the escape, not the
+  backtick. A `` "call `"$vc`" " `` string, or `"$b\bin\server\"`, then threw off the quote reading and glued later
+  statements onto the segment. This was log-only damage on live (junk `W3-unresolved` targets such as
+  `exit=$($p.ExitCode)`), but it could also hide a later `Remove-Item`. PowerShell mode now uses the backtick inside
+  strings.
+- **Item 2 and P1, braces: fixed as far as is reasonable.** In every mode, an unquoted `{}` is a word, so
+  `find -exec sh -c '...' _ {} \;`, `find -exec /bin/rm {} +`, `-execdir` and `xargs -I {} rm ...` are read whole. In
+  Bash mode, only a `{` that stands alone as a word opens a group (`{ ...; }`, `f(){ ...; }`). A `{` glued to a word is
+  brace expansion: it stays in the word with its matching `}`. Each target then expands (`shell.brace_expand`: nested,
+  left to right, `${...}` excluded, at most 64 words per word, and words over 4,096 characters are judged as written).
+  W2 judges each expansion, and so does W3 for delete targets, write-verb targets and redirections. So
+  `rm -rf /c/x/{$d,b}`, `rm -rf /c/x/{a,b}/$d`, `rm -rf /c/x/a {build,out}` and
+  `cp a <root>/{x,../../../../outside}` fire. A brace-expanded command word (`{rm,-rf,$d}`) is expanded too. The
+  expansion finder is one stack pass, so 20,000 unmatched `{` take milliseconds. PowerShell keeps the flat `{` / `}` cut
+  (scriptblocks).
+- **Item 3, opaque eval and pipe-to-shell: fixed for the literal forms.** `base64 -d` / `--decode` / `-D` (also via
+  `openssl`) in a command that feeds a shell's stdin adds the base64 decoding of every fed literal as code, so
+  `echo cm0gLXJmICRk | base64 -d | bash` is read as `rm -rf $d`. `bash|sh|...|source|. <( ... )`: the substitution's
+  output is the program, so its producer literals are read as code (one level deep; a substitution inside one is left
+  to the anywhere test, which keeps it linear). When some code is opaque, the quoted value of every `name='...'` /
+  `name="..."` assignment that holds a delete verb is judged as code (`assigned_code_hits`, 20,000-character budget):
+  `c='rm -rf *'; eval "$c"` and `cmd="rm -rf build"; bash -c "$cmd"` fire. Assignments are not read when nothing is
+  opaque, and other quoted text never is, so `eval "$(ssh-agent)"; git commit -m 'rm the build dir'` stays quiet.
+  **Accepted:** a decoder fed from a file or a network (`base64 -d f | bash`, `curl ... | bash`) and code built by
+  string operations stay opaque, so only the anywhere test reads them. That needs a non-literal target in the raw text,
+  and a fully literal hidden delete is missed, as before.
+- **Item 6, `git rm` next to an opaque eval: fixed.** The anywhere test skips a verb preceded by `git` and its global
+  options (`-C dir`, `-c k=v`, `--flag`) within 200 characters.
+- **Item 7, W3 and `-t`: fixed.** For `cp` / `mv` / `install` / `ln`, `-t DIR`, `-tDIR` and `--target-directory[=]DIR`
+  name the destination, and every positional is then a source (`cp -t <root>/working a /c/outside` reads from outside,
+  which is allowed).
+- **Item 4, the wrapper list: fixed for the local ones.** Wrappers now also cover `doas`, `ionice`, `setsid`, `stdbuf`,
+  `busybox`, `watch` and `wsl` (with their value options, `wsl -e` / `--exec`). `env -S STRING` / `--split-string`
+  reads the string as the command. `su` / `script` / `flock` read their `-c` / `--command` code (`script -qc`), and
+  `flock FILE CMD...` runs CMD. `fish`, `csh` and `tcsh -c` are read like the POSIX shells. `git rebase -x` /
+  `--exec[=]CMD` is read as code. GNU `parallel` reads its template with `{}` as `$PARALLEL_INPUT` (appended when
+  there is no `{}`), or each argument after `:::` as a command when there is no template. **Accepted:** `ssh host ...`
+  deletes on another machine, outside this rule's scope. `git bisect run`, `make` recipes and other tools that take a
+  script stay unread, as script files always have.
+- **P3, PowerShell's argument breaks: fixed.** In PowerShell mode, `prepared_text` turns PowerShell's extra whitespace
+  (VT, FF, NEL, NBSP, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000) into a blank outside quotes. It
+  also puts a blank before an unquoted `(` glued to a word, except after `$ @ ( , : = !` or inside `${...}`
+  (`${env:ProgramFiles(x86)}` stays one word). So `Remove-Item C:\x\a<NBSP>relative` and `C:\x\a('..')` fire on their
+  second argument. Bash keeps NBSP as a word character, which is correct for Bash.
+- **P5, the deny size: fixed.** W2 and W3 spell out at most 20 hits in a deny and append the rule's message once
+  ("... and N more"). W2 writes at most 20 log rows per call, and the last one counts the rest. The 25,000-target
+  shape now gives a 4,650-byte deny, where it used to give 21 MB. **Accepted:** the parse itself is linear but not
+  free. 50,000 relative targets (100 KB) take 2.0 s on live and stage alike, spent judging one target at a time and
+  well under the hook timeout. The deny is still issued, so the cost falls only on a command that is denied anyway.
+- **Still accepted (unchanged):** a `case` arm (`a) rm x ;;`); a script file's contents; `python -c` / interpreter
+  programs; a Bash escaped blank inside a word (`rm /c/x/a\ b` reads `/c/x/a\` and `b`, which fires, the safe
+  direction, and is the same as live).
+- **Replay** (`r5_dump.py`, the project transcripts, 40,223 Bash / PowerShell calls common to both runs, live HEAD
+  vs this stage, per call). W2: 262 -> 257 calls, 1,013 -> 1,024 hits. Live-only: 5 calls, all false positives from
+  backslash-newline continuations (`rm -f "C:\...\a.py" \` + LF + `"C:\...\b.py"`: live denied the lone `\` as a
+  relative target). Stage-only: 0. +11 hits on one call already denied (`rm -f "$D/{bad,badid,...}/world.db{,-shm,-wal}"`
+  is now judged per expansion). W3: 175 -> 169 calls, 383 -> 382 hits. Live-only: 6 calls, the same continuation
+  false positives (`\` resolved to `C:\`; one `cp -r a b \` continuation). Stage-only: 0. One call keeps its deny and
+  swaps the junk `\` for its real out-of-root targets. W3-unresolved (log-only): 801 -> 809 calls, from brace
+  expansion, `xargs -I{}` and `find -exec ... {}` now read whole, and the PowerShell string-escape fix (that fix also
+  removed junk targets: 5 calls lost every row). No new deny in the history, so there is no new false positive to
+  hand-check. The aggregate `replay.py` agrees: W2 262 / 1,013 -> 257 / 1,024, W3 shell 175 / 383 -> 169 / 382,
+  W3-unresolved 801 -> 809. W1, G1 (8 hits), W5, W3 (tool), A1, F1, P1, P2, S1 and every C rule are identical. Run a
+  staged `replay.py` with `--project-root <the project>`: its default is the hooks tree's own repo, which for a stage
+  under `working/` gave G1 5 hits instead of 8. W3's per-call time is median 0.185 -> 0.173 ms and p95
+  1.10 -> 0.72 ms. End to end through `shell_guard.py` (stage): `/bin/rm -rf $d`, the base64 pipe, `find -exec sh -c`,
+  `cp -t /c/outside`, a brace target, the 25k shape and PowerShell `<# it's #>` all deny; the continuation delete and
+  `ls -la` are allowed.
+- **Self-test:** W2 405 -> 517 (`ROUND5_CASES` 96, 64 must-fire and 32 must-not-fire, by item; 6
+  `ROUND5_TOKEN_CASES`; 3 fail-open; 1 deny-size; 6 new timing shapes for brace bombs, 50k escapes, an assignment
+  flood and 5,000 nested `<(`). W3 210 -> 232 (19 shell cases: `-t`, P4, P1 and wrappers; 3 fail-open; 1 deny-size).
+  One W3 case had been glued into the comment of the line above it and never ran (`("echo x > /dev/null", False)`);
+  it is restored. Total 1868 -> 2002, 0 failures. Under machine load, round 4's existing 0.5 s timing shapes miss by
+  0.01-0.09 s in some runs. That happens on live too: in quiet runs, 5 of 5 pass on both live and stage, and the stage
+  is faster than live on every W2 timing shape (best of 3).
+
+### round 5 review fixes, 2026-10-14 (changes requested by the read-only reviewer; stage only)
+
+- **W3 `-t` clusters:** any short-option cluster holding `t` takes DIR, either the rest of the word or the next word
+  (`cp -rt DIR a`, `cp -vt/c/x a`, `ln -st DIR a`). Any prefix of `--target-directory` from `--t` is accepted
+  (`--target-dir=DIR`, `--targ DIR`).
+- **ASCII:** the Edit tool had written `PS_EXTRA_BLANKS` and two test rows as raw Unicode. Every non-ASCII character
+  in the staged files is now a `\u` escape, and all five changed files are checked as pure ASCII with CRLF endings.
+- **Untokenizable delete:** a segment that does not tokenize and whose command word is a delete verb is denied
+  whatever its targets (`rm -rf a" "b`, `Remove-Item a" "b`). Non-shell interpreters stay exempt. The round-4 case
+  `rm -f /c/x/a" "b` flips to must-fire.
+- **PowerShell glued `{`:** a `{` glued to a word lifts its block out as a segment of its own and leaves `{}` in the
+  word, so the arguments after the `}` stay with their command (`Remove-Item C:\x\a{b}c build` fires on `build`), and
+  `ForEach-Object{Remove-Item $_}` / `%{...}` bodies are still read. `ps_split_arguments` splits before a glued `{`
+  as it does before `(`, so `C:\x\a{}..` gives the target `{}..`. Free-standing blocks keep the flat cut, and their
+  pairing is tracked on the same stack.
+- **Length cap:** a command over `MAX_COMMAND_CHARS` (128 KB) is not parsed. W2 denies it if a delete verb appears
+  anywhere in it, and W3 denies it if any write signal does (a `>`, or a write, delete or `git` verb as a word).
+  Measured through the real `shell_guard.py`, the worst shape just under the cap takes 2.5 s (the PowerShell comma
+  array; Bash relative targets 2.4 s), and over the cap 0.12-0.20 s, against the 10 s hook timeout. The 256 KB the
+  review suggested measured about 4.5 s in-process, too thin a margin under load. The bulk of the old time was a
+  pre-existing quadratic: every hit re-stripped its whole segment (`seg.strip()` per target, in W2 and W3, live too).
+  The strip now runs once per segment, which takes W2 on 32k targets from 1.99 s to 0.19 s. No command in the
+  40,421-call history comes near the cap.
+- **Nested scan raises:** W2 denies when a delete verb appears anywhere in the text (a literal `eval 'rm -rf build'`
+  is no longer lost with the reader), and W3 denies on any write signal.
+- **`..` in an absolute target:** a `..` segment in an absolute delete target is denied ("name every directory").
+  This covers `/c/x/../..`, `C:\x\..\..` and the brace form `/c/x/{,../../}` (the expansions are judged). `..`
+  inside a name (`a..b`) is not a segment.
+- **Accepted (reviewer items 8 and 9, documented, not fixed):** W3 sees only redirects, the listed verbs and
+  cmdlets. Writes made through a program's own options stay unjudged: `dd of=`, `curl -o` / `wget -O`, `sed -i`,
+  `tar -C` / `unzip -d`, `rsync`, `7z -o`, a PowerShell abbreviated `-Dest` (only full flag names are matched), and
+  `Invoke-WebRequest -OutFile`. W3 also still reads a `>` inside a `#` comment or an embedded language's string as a
+  redirection (the redirect false positive, sect. 25), which can only over-deny. Each needs its own per-tool table;
+  they are left for a later round.
+- **Re-measured.** Self-test 2002 -> 2034 (W2 517 -> 538, W3 232 -> 243), 0 failures. Per-call replay, 40,421 common
+  calls, live vs stage: W2 264 -> 259 calls, W3 176 -> 170, still 0 stage-only denies, and live-only are still the
+  5 + 6 continuation false positives. Aggregate replay with `--project-root`: only the W2 and W3 lines differ. E2E
+  is unchanged.
+
+### round 5 re-review fixes, 2026-10-14
+
+- **Unreadable delete behind a wrapper:** the deny reads the command past `WRAPPERS`, their options, assignments and
+  timeout's duration (`nested.head_command`), so `sudo` / `nohup` / `env X=1` / `exec` / `command` / `timeout 5` /
+  `sudo -u root /bin/rm` with `rm -rf a" "b` are denied.
+- **W3 fails closed on an unreadable write:** a segment that does not tokenize and whose command (past wrappers) is a
+  write verb, a write cmdlet, `tee` or a delete verb is denied with "(not judged)": `cp a /c/outside/a" "b`, `mkdir` and
+  `touch` the same, and `sudo cp ...`. This corrects the round-4 note: W3 failed open on these on live.
+- **PowerShell here-strings:** the replay showed the W3 fix denying two in-root `Add-Content` / `Set-Content` writes
+  whose `@"..."@` / `@'...'@` body held a stray quote. Before W2 or W3 calls a PowerShell segment unreadable,
+  `shell.collapse_here_strings` replaces each here-string with `''` (at most 64 per segment). If the segment then
+  tokenizes, it is judged normally. An out-of-root here-string write still fires.
+- **W3's nested loop sits inside the `try`**, as W2's does, so a fault while judging nested code also takes the
+  any-write-denies fallback (self-test: a scan whose code makes `judge_writes` raise).
+- **The stage tree carries no `__pycache__`:** each `.pyc` was deleted by literal path, then each empty directory.
+  Run the stage with `PYTHONDONTWRITEBYTECODE=1`, or copy without `__pycache__`, so none is installed.
+- **Re-measured:** self-test 2058, 0 failures. Per-call replay on 40,562 common calls: W2 266 -> 261 and W3
+  177 -> 171, 0 stage-only denies, with the live-only calls still the 5 + 6 continuation false positives. Aggregate
+  replay: only the W2 and W3 lines differ (plus C3 / S1 counts that grew with the corpus between the two runs). The
+  worst guard time under the cap is 2.3 s. E2E is unchanged.
 
 ## 25. writes stay inside the project root - W3 (class b, enforced)
 
@@ -892,7 +1058,8 @@ allowed". Recorded in `CLAUDE.md` and `environment.md` sect. 1.
     reasons appear together).
   - Shell (`shell_guard.py`, `w3_outside_root.evaluate_shell`): output redirects (`>`/`>>`/`n>`, quote-
     aware so a `>` inside a quoted `echo` argument is not mistaken for one, and with `/dev/null`,
-    `NUL`, `$null` and an `n>&m` fd dup excluded); `tee`; `cp`/`mv`/`install`/`ln` (last positional);
+    `NUL`, `$null` and an `n>&m` fd dup excluded); `tee`; `cp`/`mv`/`install`/`ln` (last positional, or the
+    `-t DIR` / `--target-directory[=]DIR` directory when given - round 5, HB-0373 item 7);
     `mkdir`/`touch` (every positional); the PowerShell write cmdlets (`New-Item`, `Set-Content`,
     `Add-Content`, `Out-File`, `Copy-Item`, `Move-Item`, `Rename-Item`, `Expand-Archive` - named
     `-Path`/`-Destination`/`-FilePath`/`-DestinationPath` wins, else the cmdlet's own positional slot,
@@ -1866,6 +2033,229 @@ text, so a write to it can be judged.
   History now covers 9 filters files and 51 commit/file pairs (the migration commit and `path_bench` joined); counts per id are
   unchanged except that the migrated HEAD itself is clean.
   Per call, one 29 KB client file judges in about 3 ms; a hook call adds one interpreter start, as every module does.
+
+## 33. every database magic value goes to the wiki - WK1e, WK1l, WK1c (class c, log-only)
+
+User, 2026-10-06: "Going forward any magic value in the database such as a item type, npc faction npc flag etc... Should
+have that understanding sent to the wiki agent to avoid misunderstanding how things work." Recorded in `CLAUDE.md`
+("Every database magic value goes to the wiki", under "findings, and work that is not ours").
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (no rule mentions the wiki; S1 is the
+  database layer's SQL text, P1/P2 popups, C1-C21 style). The duty is to SEND a meaning to the `hb-wiki-documentation`
+  session, which is another session: no hook sees a message sent there, and the PM sends it, usually after the agent
+  that wrote the value has reported. So compliance is not checkable (class d). What a write DOES show is the moment a
+  coded value is introduced, which is the trigger for the duty; the hook is a reminder at that moment, never a gate.
+  - **Checkable (WK1e, WK1l, WK1c).** The write that adds or changes a coded value, in the two places this project
+    defines one: a shared game enum and a migration (below).
+  - **Not checkable (d).** That the wiki request was sent, what it said, and whether it was complete; a coded value
+    introduced by an INSERT/UPDATE row (the meaning lives in the enum already, and a value in a data row is not told
+    from any other number); one defined in `effects.json` / `spells.json` / `lang.json` (inside `.hba` archives, so
+    not a file a write hook can read); a value defined in `src/schema/**` model code (its column lists are not
+    legends); which of the three a human would call a "magic value" (a sentinel such as `sell_price 0 = not sellable`
+    counts to the rule's words and to WK1l).
+- **A git pre-commit check fits better than a per-edit hook for the follow-up, and a build step does not.** The hook
+  fires per edit, so one migration or one enum fires several times in a wave; the reminder wants to be once per change
+  set. A pre-commit check over the staged diff (`git diff --cached` for the same three shapes) would report once, and
+  could also require a `wiki:` bullet in `dev-changelog.md` for the change set, which is the nearest thing to a
+  receipt for "sent" (`dev-changelog.md` is where agents already report new values to the PM). A build-time check has
+  nothing to read: the wiki is out of tree. Neither is built: a git hook is outside `.claude/hooks/` and is the
+  user's to approve, and the `wiki:` bullet convention does not exist yet.
+- **Scope: a PROJECT hook, not global.** Every pattern it reads is this repo's: the `src/shared/game/` enum headers,
+  the `stage/server/db/{world,player,gamedata}/NNNN_*.sql` migration layout, the `wiki-ok` waiver, the
+  `hb-wiki-documentation` session and the CLAUDE.md rule. Nothing about it generalises across projects.
+- **Where it hangs: a NEW module,** `rules/write/wk1_database_values.py`, registered with the write action in
+  `std_guard.py` and the collector; `settings.json` needs no change. Its own id family (WK1), message, waiver and
+  self-test cases, as every rule has.
+
+**What it checks** (a rule reports only the lines the write CHANGES, like the C++ rules; a new file is all new):
+
+- **WK1e: an enumerator with an explicit value** (`name = 3,`, a trailing comment allowed) added or changed inside an
+  `enum class`/`enum struct` body in a `.h` under `src/shared/game/`. The explicit value is the discriminator, found by
+  census: of the 36 enums in that directory, the 33 that carry stored or wire codes all give every enumerator an
+  explicit value, and the 3 that do not (`direction`, `creature_action`, `entity_action`) are runtime-only. An enum
+  whose comment run directly above its head (up to 8 `//` lines, or the head line) or whose enumerator line says
+  `never stored`, `never persisted`, `never in a file` or `runtime only` is exempt: the headers already use that
+  wording (`relationship`: "recomputed ... and never stored"; `object_blocked`: "RUNTIME ONLY, never in a file").
+  An offline Edit snippet shows no enum head, so there any changed line shaped like an enumerator counts.
+- **WK1l: a code legend in a migration comment.** A changed line of a numbered migration whose `--` comment (outside a
+  string) holds `<integer> = <word or paren>`: `0 = traveler`, `kind 6 = apply_status`, `-1 = not buyable`. Not
+  flagged: `>= 3`, `2.0 = double`, a number inside a string literal, an INSERT value.
+- **WK1c: a coded-name integer column.** A changed line of a migration that declares an `INTEGER` column (a CREATE
+  TABLE line, or `ALTER TABLE t ADD COLUMN`) whose name is `faction`, `engagement`, `kind`, `category`, `behaviour`,
+  `target`, `element`, `action`, `sex`, `pool`, `location`, `status`, `state`, `mode`, `type`, `class`, `flag(s)`,
+  `trigger`, `policy`, `shape`, `reason`, `result` or ends in `_type`, `_kind`, `_category`, `_behaviour`, `_policy`,
+  `_shape`, `_state`, `_mode`, `_flag(s)`, `_class`, `_element`, `_position`, `_location`, `_status`, `_target`,
+  `_stat`, `_pool`, `_trigger`, `_reason`, `_result`, `_code`. Not flagged: a TEXT column, an UPDATE or an index that
+  names one, a column such as `hp_max`.
+- **Migration scope:** only `stage/server/db/{world,player,gamedata}/NNNN_*.sql`. Never `dev/` fixtures,
+  `world/data/`, `authoring/` or a file outside `stage/server/db/`.
+- **Waiver:** `// wiki-ok: <why>` (C++, the shared `hooklib/waiver.py` parser) or `-- wiki-ok: <why>` (SQL; a small
+  local reader, same line or the unbroken comment run up to `WAIVER_COMMENT_LINES` above it) with a non-blank reason,
+  for an enum or column that is not a stored code. A bare `wiki-ok:` does not waive.
+- **The message** names the rule and the CLAUDE.md section, says the PM sends table and column, value -> meaning and
+  the defining file to the `hb-wiki-documentation` session in the same wave, and that an agent reports the new value
+  to the PM with its changelog bullets. The same text serves the PM and an agent; a log row carries `agent`.
+
+**Measured 2026-10-06.**
+
+- **Self-test:** 99 cases for WK1 (79 table cases: WK1e 30, WK1l 24, WK1c 25; the other 20 are the entry, on-disk, log,
+  deny and hostile checks); the collector total is 1795 with WK1 alone (1696 before), 0 failures in 3 of 3 full runs. Every id has must-fire
+  and must-not-fire cases, including the waiver forms, the `wiki-ok:` bare marker, the dev-fixture and `data/` paths,
+  implicit-value enums, the "never stored" comment forms, and a 20,000-line hostile file (inside 2 s).
+- **Replay** (`replay.py --show WK1e|WK1l|WK1c`, this project's transcripts, 5,827 Write/Edit calls): WK1e 4 calls (3
+  Edit, 1 Write), 11 lines, 2 files; WK1l 0; WK1c 0. The window holds no numbered-migration write (the 34 `.sql`
+  writes in it are `dev/` fixtures and scratch under `working/`), so WK1l and WK1c have no replay evidence here. With
+  `--pre-move`: WK1e 5 calls / 14 lines, WK1l 1 call (`0012_engagement_default_combatant.sql`, a legend), WK1c 0.
+  - **WK1e hand-check, all 4 calls:** `gameobject.h` Write of `gameobject_category` (stored): real. `gameobject.h` Edit
+    adding `gameobject_dialog_kind::mailbox` (stored, `gameobject_dialog.dialog_id`): real; the same call's
+    `gameobject_action::dialog` is a cache code, not a database column: a false positive by the rule's own words, but a
+    coded value all the same. `item.h` Edit adding `ammunition` / `bow` / `arrow` (`item_type`, `item_sub_type`): real.
+    `item.h` Edit adding `ammo_type` (`items.ammo_type`): real. 10 of 11 lines are stored codes, 3.5 of 4 calls.
+    (The first run also fired on `map_file.h` `object_blocked = 0x10, // RUNTIME ONLY`; the exemption above removed it.)
+- **Census, every file as it stands, judged as whole-file Writes (the upper bound a fresh Write would show):** 139
+  migrations, 28 shared game headers. WK1e 176 enumerators in 8 of 28 headers; WK1l 91 lines in 35 of 139 migrations;
+  WK1c 26 lines in 13 of 139.
+  - **Hand-checked random samples, 25 each:** WK1c 25 of 25 are real coded columns. WK1l 24 of 25 are real legends of a
+    stored value or sentinel; the one false positive cites the 1999 source (`Type 3 = DEF_MAGICTYPE_DAMAGE_AREA
+    (Game.cpp:17822)`, `0059_second_wave_spells.sql`). WK1e: 21 of 25 are stored codes; the 4 that are not are wire or
+    computed results (`spell_learn_result::learned`, `spell_hit_result::resisted`, `attack_permission::forbidden` and
+    `needs_force`) and by the headers' own comments `attack_permission`, `holiday`, `spell_hit_result`, `spell_learn_result` and
+    `gameobject_action` are wire, computed or cache codes: 23 of the 176 enumerators, 13% (`relationship` is exempt).
+  - **Honest limit of the figure:** a hit says a coded value is MENTIONED or DECLARED on a changed line, not that it is
+    NEW to the wiki. A migration that restates an existing legend (`0117`: `reapply_policy 4 = strongest`) fires, and is
+    still the moment to check the wiki has it. False positives by this rule's own words are the non-stored ones above:
+    0% (WK1c), 4% (WK1l) and 13-16% (WK1e) by line in the census, 1 of 11 lines on the replay.
+- **Cost:** in-process 1.3 ms (a `spell.h` Write against its disk copy) and 1.9 ms (a 472-line migration); a live
+  Edit through `std_guard.py`, JSON on stdin, 280-315 ms wall including interpreter start-up and module load, rule time
+  1-9 ms in the log row (end to end: an Edit of the real `item.h` logs WK1e, a new migration logs WK1l and WK1c, the
+  waived one, a `dev/` fixture and a no-op edit print and log nothing, garbage on stdin allows).
+
+**Is it ready to enforce? No, and it should not be.** It is a reminder for a duty the hook cannot see being met, so a
+deny would block a write for something that is done afterwards, by someone else (the PM), in another session. Keep it
+log-only permanently, as S1 is. Review the hit log before deciding anything: a pre-commit once-per-change-set check
+(above) is the better home for any harder edge. `ENFORCE` is untouched; the self-test asserts no WK1 id is in it.
+
+## 34. player-seen text describes the feature as implemented - PT1 (class c, log-only)
+
+User, 2026-10-06: "Going forward, avoid writing messages like that in player seen area's - assume the feature is
+implemented". Refined the same day: "A short comment in the spell creation is fine - or in the code where it might be
+implemented, but write descriptions as if the feature is already there. Placeholders where values may go eventually is
+fine." Recorded in `CLAUDE.md` ("code (binding)", "Player-seen text describes the feature as implemented"). The trigger
+was the Arrow Protection text "No bow exists in this world yet, so it turns nothing aside".
+
+- **Classification: (c) partly checkable.** Not covered by an existing id (C2 is comment length, S1 SQL text, P1/P2
+  popups, WK1 coded values). By the user's refinement only the player-seen STRING LITERAL is judged: a SQL comment, a code
+  comment and an unbound `{token}` placeholder are never hits.
+  - **Checkable (PT1).** A string literal of a `localization` statement (`INSERT [OR REPLACE] INTO localization`,
+    `REPLACE INTO localization`, `UPDATE localization`) in a SQL file under `stage/server/db/world/` (migrations and
+    `world/data/`), when it says a feature is missing or unbuilt.
+  - **Not checkable by a Write/Edit hook (d).** The client's `lang.json` lives INSIDE `stage/client/data/general.hba`, so
+    no file write shows it; it is written through the Workbench MCP's `set_entry_text(path, text)`, whose `text` is the
+    whole entry, so a `PreToolUse` matcher on that tool could read it but cannot tell which lines are new (it would judge
+    the whole file on every save, a flood of old hits). Not built: it needs a `settings.json` matcher and a new action,
+    outside this module. Player text in a C++ string literal is a standards fault of its own (strings live in lang.json),
+    and text in a table other than `localization`. And the judgement itself: a phrase list is a floor, so wording not on
+    it ("No arrow has ever flown here") passes.
+- **A scan of the data fits better than a hook for the part a hook cannot reach, and a git pre-commit check for the
+  rest.** One script that reads every `localization` row from the built world database (or the migrations) and `lang.json`
+  from the archive, and applies PT1's phrase list, would cover the seed dumps, `lang.json` and every writer (Bash, a
+  script, the Workbench) once per run, and belongs in the verify scripts. A pre-commit check over the staged diff would
+  report once per change set. Neither is built (a git hook is the user's to approve).
+- **Scope: a PROJECT hook, not global.** The table, the paths, the `built-ok` waiver and a phrase list tuned to this
+  project's corpus are all this repo's.
+- **Where it hangs:** a NEW module, `rules/write/pt1_player_text.py`, registered with the write action in `std_guard.py`
+  and the collector; `settings.json` unchanged. It reuses WK1's SQL helpers (`migration_source`, `sql_waived`, which gained
+  a marker parameter) and `hooklib/output.py`.
+
+**What it checks.** A rule reports only the lines the write CHANGES. The SQL is scanned once with a comment/string/`;`
+tokenizer (comments and strings run to the end of the text when unterminated, so a hostile file stays linear); the
+statements whose head is a localization write contribute their string literals; a literal that sits in a WHERE clause (a condition on the old row, such as `WHERE text = 'No bow exists ...'`) is
+not judged, a WHERE ruling the rest of its own parenthesis level; each literal is matched with its
+`{...}` placeholders blanked (to a filler that is neither a space nor a word character, so a token neither joins nor
+splits a phrase) and a multi-word phrase matches across a run of up to 16 whitespace characters (`GAP_MAX`), a line wrap included; a match is reported on the line it starts on (a multi-line literal reports the right line).
+The phrase families, all case-insensitive except the markers:
+
+- said outright: `unimplemented`, `not (yet) implemented`, `not yet supported | in the game | in this world | exist...`,
+  `yet to be implemented | added to the game | added to this world`;
+- markers: `coming soon`, `under construction`, `work in progress`, `placeholder text | description | name`, and the upper-case
+  `WIP`, `TODO`, `TBD` (`lorem ipsum`);
+- promised: `will | would be implemented`, `will | would be added | introduced later | soon | in a future | in the next | with
+  a next ... | to the game | to the world`, `in a future | later update | version | patch | release | build`, `when | once it
+  | the X is implemented`;
+- absent: `no <noun> exists in this world | the game | anywhere in the game` followed by `yet | currently | as of now |
+  right now | at present | for now` (without the marker "No finer blade exists in the world." is in-world praise and
+  passes), `does not | doesn't exist (in this world) yet`, `exist(s) ... yet` (no comma, so "exists, yet few take it" passes);
+- inert: `does | do nothing (at all) yet | for now | at present | currently`, `no effect yet | for now ...`, `nothing uses |
+  consumes | fires it yet`.
+- **Not matched on purpose (the false-positive risk the user named, and the in-world shapes found in the corpus):** a
+  bare `yet` (an NPC "not yet laid out for trade", "Nothing sealed yet", a status "for two seconds yet"), a bare `does
+  nothing` (Berserk: "It does nothing whatever for spellcraft"), `not yet ready | built | available`, `will be built`, `once
+  the wall is built`, `will be added to your party`, `No finer blade exists in the world`, a literal in a WHERE clause, and lower-case `todo` /
+  `wip`. Each is a must-not-fire case.
+- **Waiver:** `-- built-ok: <why>` (non-blank reason) on the line or in the unbroken comment run above it, for a phrase that
+  is in-world speech and not build state. A bare `built-ok:` does not waive.
+- **Scope of files:** `stage/server/db/world/**/*.sql` only. Not `dev/`, `player/`, `gamedata/`, a non-`.sql` file, or a
+  text over 1,000,000 characters (the cap every module uses). The generated seed dumps `world/data/0001-0008` are 1.6-2 MB
+  ("DO NOT HAND-EDIT ... re-extract") and so are over the cap by design.
+- **The message** names the rule and the CLAUDE.md bullet: describe what it does once built, build state belongs in docs and
+  tickets, a `{token}` placeholder or a SQL comment may say what is pending, `built-ok` for in-world speech.
+
+**Measured 2026-10-06.**
+
+- **Self-test:** 147 cases (PT1's own; the collector total is 1942, 1795 before), 0 failures in 3 of 3 full runs. 107 table
+  cases, 55 must-fire and 52 must-not-fire (every statement form, every phrase family, the ordinary-prose shapes, placeholders, comments in three
+  positions, other tables and other statements on the same line, a `;` inside a literal, the waiver forms, the
+  other paths) plus line-number checks, the on-disk path (an edit that touches an unrelated line, one that rewrites the
+  phrase's line, one that removes it), the log and deny path, and hostile inputs (20,000 statements, an endless `/*`, an
+  endless quote, a 100 KB literal, inside 2 s together; and 19 whitespace-run shapes, each inside 1 s: 50,000 spaces,
+  newlines or tabs after `no`, `when the`, `once the`, `not` and `does nothing`, `no ` x20,000, `when the ` x20,000,
+  `when the` plus five spaces x20,000, and 50,000 spaces before a real phrase). Mutation-style finding while building it: the census showed the
+  `world/data` dumps missed because a statement head sat after a long comment block (the head window was capped at 200
+  characters); now uncapped, with two regression cases (an 880-character `--` block and a `/* */` block above a statement).
+- **Corpus: every localization string literal in the world SQL, 12,214 in 63 of 134 files (12,036 once the 178 literals that sit in a
+  WHERE clause are set aside, see the second review fix).** Candidate phrases tried first:
+  bare `yet` hits 21 literals (the Arrow Protection phrase and three in-world uses), `does nothing` hits 10 (Berserk
+  only); neither is in the rule. The rule's phrase list fires on exactly the three Arrow Protection variants and on
+  nothing else: **0 false positives in 12,036 judged literals.**
+- **Migration census, as whole-file Writes:** with the 1 MB cap in force, 2 files / 4 lines (`0109` lines 201, 264;
+  `0110` lines 222, 241), all the Arrow Protection phrase. With the cap lifted, to see the dumps: 9 files / 18 lines, three
+  distinct texts, all the same phrase (`0109`, `0110`, `world/data/0001-0006` and `0008`); `0016_arrow_protection_text_with_bows.sql`,
+  which corrects it, is clean. 18 of 18 real. The slowest file (a 2 MB dump) took under 100 ms.
+- **Replay** (`replay.py --pre-move --show PT1`, 7,667 Write/Edit calls): 0 hits. The history holds 44 Write/Edit calls
+  on `stage/server/db/world/**.sql`, one of which mentions `localization`, and none holds the phrase: the Arrow Protection
+  text was written outside the window or by a script. So the replay proves nothing about recall and one real write about
+  false positives; the census is the evidence.
+- **Honest limit of recall:** only one family of phrase exists in the real data, so the other families (`coming soon`,
+  `TODO`, `not yet implemented`, ...) are measured by self-test cases alone. They are guesses at how the wording will recur.
+- **Cost:** in-process 2.2 ms on a 242-line migration (median of 20); live, JSON on stdin, 310-370 ms wall including
+  interpreter start-up, rule time 2-7 ms. End to end: a new migration holding the phrase logs PT1 on the phrase's line (a
+  `-- ... TODO` comment on line 1 is ignored); an edit of the real `0109` that rewrites the phrase's line logs line 201
+  only; the corrected text, the waived line, a comment-only phrase, a `{not_yet_implemented}` placeholder, an edit that
+  touches another line, a `player/` file and garbage on stdin all print and log nothing.
+
+**Second review, 2026-10-06 (three nits, each fixed with cases, each shown to be caught by reverting it).** (1) WK1's
+`sql_waived` (shared by PT1) scanned down to index -1, so a waiver on the LAST line of a file waived a hit in the
+first three lines (`lines[-1]`); it stops at 0 now (WK1l 2 and WK1c 2 new must-fire cases, PT1 2; reverting fails 4 and 2
+cases). (2) PT1 judged literals in a WHERE clause, so a corrective `UPDATE localization SET text = 'fixed' WHERE ... text =
+'No bow exists ...'` fired; only literals outside every WHERE are judged now (reverting fails 5 cases; the corpus drops
+178 literals, hits unchanged at 18). (3) the "no X exists in this world" family needs a build-state marker (reverting
+fails 2 cases, the keener-blade ones, where words follow the sentence). Also `\s+` in multi-word phrases (4 cases) and a
+neutral placeholder filler. The Arrow Protection text still fires.
+
+**Third review, 2026-10-06 (one regression from the `\s+` nit, fixed).** An unbounded `\s+` between two words, beside the
+overlapping `[\w' -]` / `[\w ]` classes of the "no X exists", "when the X is implemented" and "once the X is implemented"
+alternatives, backtracks quadratically: `when the` plus 4,000 spaces took 8.1 s (`once the` 7.2 s, `no` 2.2 s) against the
+10 s hook timeout, which fails open, so a long run could have switched the rule off for that write. The gap is
+`\s{1,16}` now (`spaced()`, `GAP_MAX`); a longer run is not a phrase (`not` + 17 spaces + `implemented` passes, with 16 it
+fires). Measured after the fix: 50,000 spaces after `no` 0.05 s, after `when the` 0.04 s, after `once the` 0.06 s; the
+worst of 100 hostile whitespace shapes (every phrase opener x spaces, newlines, tabs, `no ` x20,000, `when the` plus five
+spaces x10,000, ...) 0.22 s. Reverting the bound fails the new cases (3.2 s on `when the` at only 3,000 spaces, plus the
+17-space case). The other `[\w ]` classes are bounded and carry no `\s` beside them.
+
+**Is it ready to enforce? No.** The false-positive side is clean on 12,036 literals, but recall is measured on one phrase
+and English wording drifts, so a miss is silent while an over-reach would block a legitimate in-world line. It is a
+reminder at the moment of writing. Keep it log-only; `ENFORCE` is untouched and the self-test asserts it. The user's call
+if hits over time earn more.
 
 ## install, 2026-09-28
 

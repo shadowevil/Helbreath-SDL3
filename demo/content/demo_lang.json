@@ -1,0 +1,6 @@
+{
+  "comment": "The demo's own player-seen text (enUS): the window title, ahead of the client release and Build ID.",
+  "strings": {
+    "demo.window_title": "Helbreath SDL Demo"
+  }
+}

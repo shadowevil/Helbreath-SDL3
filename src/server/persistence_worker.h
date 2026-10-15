@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <variant>
 #include <vector>
 
 namespace hb::server
@@ -120,6 +121,19 @@ namespace hb::server
 #ifdef DEF_CLAUDE_TESTING
 		// Ordering, batching, splitting, replay, refusal and drain, driven through a scripted backend.
 		[[nodiscard]] static bool self_test_queue();
+		// The units enqueued on the tick and not yet handed to the worker, for a world self-test to read (HB-0597).
+		[[nodiscard]] std::vector<write_unit> self_test_outgoing_units() const
+		{
+			std::vector<write_unit> units;
+			for (const queued_item& item : m_outgoing)
+			{
+				if (const write_unit* unit = std::get_if<write_unit>(&item.body))
+				{
+					units.push_back(*unit);
+				}
+			}
+			return units;
+		}
 #endif
 
 	private:
@@ -156,6 +170,8 @@ namespace hb::server
 
 		// A drain gives a connection failure this many attempts before it drops the rest (user Q3/Q4).
 		static constexpr std::size_t drain_connection_attempts = 2;
+		// A COMMIT slower than this is logged in every build, so a repeat of HB-0270's 9.6 s stall leaves evidence.
+		static constexpr std::chrono::milliseconds slow_commit_threshold{1000};
 
 		// When a linger that began now, over a queue whose oldest unit was enqueued at `oldest`, ends.
 		[[nodiscard]] static std::chrono::steady_clock::time_point linger_end(

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0586",
+  "summary": "Add bear, cat, spider, wolf creatures (art + 1999-tier stats)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-15T11:59:18Z",
+  "updated": "2026-10-15T17:20:02Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User 2026-10-15: add 4 creatures from hb-npc-wow-maker sprite_output (bear, cat, spider, wolf) as real creatures with no fixed spawn. Stat tiers: bear = golem/cyclops/hellhound tier; wolf = bear tier; spider = skeleton tier; cat = cat tier (a separate new creature, and the 1999 Cat (3) stays).\n\n**2026-10-15:** Bear and wolf retired (HB-0598); cat and spider stay in game. Closed.\n"
+}

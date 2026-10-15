@@ -239,6 +239,10 @@ namespace hb::server
 		}
 		double elapsed = now_seconds - m_last_update_seconds;
 		m_last_update_seconds = now_seconds;
+		if (m_clock_paused)
+		{
+			elapsed = 0.0; // held in place; the weather below still steps
+		}
 		// advance in (at most a few) segment-bounded steps: within one phase t moves linearly; the
 		// remainder of the elapsed time carries into the next phase at ITS rate
 		int guard = max_phase_steps_per_update; // elapsed spanning many whole phases (huge stall) still terminates
@@ -290,6 +294,41 @@ namespace hb::server
 				sky.dirty = true;
 			}
 		}
+	}
+
+	bool sky_service::force_weather(std::int64_t map_id, weather_kind kind, double intensity, double hold_seconds,
+	                                double now_seconds)
+	{
+		const auto found = m_maps.find(map_id);
+		if (found == m_maps.end())
+		{
+			return false;
+		}
+		const auto weather_index = static_cast<std::size_t>(kind);
+		if (weather_index >= weather_band_count)
+		{
+			return false;
+		}
+		// Rain wants cover: each wetter band takes the next cloud band, the storms sharing the densest.
+		const std::size_t cloud_index = std::min(weather_index, cloud_band_count - 1);
+		const double share = std::clamp(intensity, 0.0, 1.0);
+		const auto in_band = [share](const goal_band& band) { return band[0] + share * (band[1] - band[0]); };
+		const auto hold = [now_seconds, hold_seconds](level_state& level, double value)
+		{
+			level.value = value;
+			level.goal = value;
+			level.dwell_until_seconds = now_seconds + std::max(0.0, hold_seconds);
+		};
+		map_sky& sky = found->second;
+		hold(sky.weather, in_band(weather_bands[weather_index]));
+		hold(sky.clouds, in_band(cloud_bands[cloud_index]));
+		sky.dirty = true;
+		return true;
+	}
+
+	void sky_service::set_time01(double time01)
+	{
+		m_time01 = time01 - std::floor(time01);
 	}
 
 	void sky_service::step_level(level_state& level, std::span<const double> weights, std::span<const goal_band> bands,

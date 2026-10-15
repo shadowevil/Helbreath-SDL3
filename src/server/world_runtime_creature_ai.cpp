@@ -1,5 +1,6 @@
 #include "world_runtime.h"
 
+#include "shared/game/attack_reach.h"
 #include "shared/game/relationship.h"
 #include "shared/util/log.h"
 #include "shared/util/units.h"
@@ -471,19 +472,34 @@ namespace hb::server
 		{
 			return;
 		}
-		for (const std::uint32_t id : m_activity.roster_of(session.map_id))
+		for (const std::uint32_t id : sleepers_near(session))
 		{
 			npc* subject = find_npc(id);
-			if (subject == nullptr || subject->awake || subject->dead)
-			{
-				continue;
-			}
-			if (game::chebyshev_distance(session.entity.tile_x(), session.entity.tile_y(), subject->entity.tile_x(),
-			                             subject->entity.tile_y()) <= m_npc_activation_radius_tiles)
+			if (subject != nullptr && !subject->awake && !subject->dead)
 			{
 				wake_creature(*subject, now, scripts::wake_cause::player_near);
 			}
 		}
+	}
+
+	std::vector<std::uint32_t> world_runtime::sleepers_near(const client_session& session) const
+	{
+		// Roster order (the old scan's) is restored by the sort: each wake draws from the roll, so the draws must
+		// fall to the same creatures.
+		std::vector<std::uint32_t> ids;
+		m_tiles.for_each_within(session.map_id, session.entity.tile_x(), session.entity.tile_y(),
+		                        m_npc_activation_radius_tiles, tile_index::occupant_kind::creature,
+		                        [this, &ids](const tile_index::occupant& listed)
+		                        {
+			                        const npc* subject = find_npc(listed.id);
+			                        if (subject != nullptr && !subject->awake && !subject->dead)
+			                        {
+				                        ids.push_back(listed.id);
+			                        }
+		                        });
+		std::ranges::sort(ids, [this](std::uint32_t left, std::uint32_t right)
+		                  { return find_npc(left)->roster_order < find_npc(right)->roster_order; });
+		return ids;
 	}
 
 	void world_runtime::sleep_settled_creatures(double now)
@@ -735,6 +751,11 @@ namespace hb::server
 		{
 			range = game::chebyshev_distance(here.x, here.y, target_x, target_y);
 			stop_at_tiles = reach_of(subject, subject.closing_in);
+			// Past its swings' square, a spell's reach is the circle: count the gap that way (HB-0415).
+			if (range > reach_of(subject, true))
+			{
+				range = hb::shared::game::reach_gap_tiles(target_x - here.x, target_y - here.y);
+			}
 			stop_at_tiles = scripted_stop_at(subject, range, stop_at_tiles, chase_cancelled, now);
 		}
 		if (subject.state == npc::ai_state::chase && target_valid && !chase_cancelled)
@@ -1185,7 +1206,7 @@ namespace hb::server
 	scripts::reach_band world_runtime::clamped_reach(scripts::reach_band reach)
 	{
 		constexpr int floor = scripts::reach_band::adjacent_tiles;
-		constexpr int ceiling = hb::shared::game::spell_view_range_tiles;
+		constexpr int ceiling = hb::shared::game::attack_reach_tiles;
 		const int max_tiles = std::clamp(reach.max_tiles, floor, ceiling);
 		return {.min_tiles = std::clamp(reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
 	}
@@ -1197,14 +1218,19 @@ namespace hb::server
 			return clamped_reach(attack.reach);
 		}
 		const spell_definition* spell = m_spells.definition_of(attack.spell_id);
+		if (spell == nullptr)
+		{
+			// An unknown spell id (a script naming a missing spell): a band no gap can hold.
+			return {.min_tiles = scripts::reach_band::adjacent_tiles + 1, .max_tiles = scripts::reach_band::adjacent_tiles};
+		}
 		const int floor = scripts::reach_band::adjacent_tiles;
-		const int ceiling = spell != nullptr ? spell->cast_range_tiles : hb::shared::game::spell_view_range_tiles;
+		const int ceiling = spell->cast_range_tiles;
 		const int max_tiles = std::clamp(attack.reach.max_tiles, floor, std::max(floor, ceiling));
 		return {.min_tiles = std::clamp(attack.reach.min_tiles, floor, max_tiles), .max_tiles = max_tiles};
 	}
 
 	world_runtime::attack_pick world_runtime::pick_attack(const npc& subject, const scripts::attack_list& attacks,
-	                                                      int gap)
+	                                                      int gap, int spell_gap)
 	{
 		constexpr int roll_low = 0;
 		constexpr int roll_high = scripts::attack_option::certain_percent - 1;
@@ -1214,7 +1240,8 @@ namespace hb::server
 		std::size_t swing_count = 0;
 		for (const scripts::attack_option& attack : attacks.options())
 		{
-			if (!attack_band(attack).holds(gap) || !attack_usable(subject, attack))
+			const int attack_gap = attack.kind == scripts::attack_kind::spell ? spell_gap : gap;
+			if (!attack_band(attack).holds(attack_gap) || !attack_usable(subject, attack))
 			{
 				continue;
 			}
@@ -1278,8 +1305,9 @@ namespace hb::server
 		const hb::shared::game::tile_coord aim = tile_past(caster, victim_tile, tiles_past);
 		const auto map = m_map_data_by_id.find(subject.map_id);
 		const bool on_map = map == m_map_data_by_id.end() || map->second->in_bounds(aim.x, aim.y);
-		const bool in_range = hb::shared::game::chebyshev_distance(caster.x, caster.y, aim.x, aim.y) <=
-		                      spell.cast_range_tiles;
+		const bool in_range =
+			hb::shared::game::within_attack_reach(aim.x - caster.x, aim.y - caster.y, spell.cast_range_tiles);
+		// The fallback is the victim's own tile; try_creature_cast checks it against the circle before any cast.
 		return on_map && in_range ? aim : victim_tile;
 	}
 
@@ -1309,8 +1337,11 @@ namespace hb::server
 		}
 		const int gap = hb::shared::game::chebyshev_distance(subject.entity.tile_x(), subject.entity.tile_y(),
 		                                                     victim.tile.x, victim.tile.y);
+		// A spell is held to the attack circle, a swing to the melee square (HB-0415).
+		const int spell_gap = hb::shared::game::reach_gap_tiles(victim.tile.x - subject.entity.tile_x(),
+		                                                        victim.tile.y - subject.entity.tile_y());
 		const scripts::attack_list attacks = attacks_of(subject);
-		const attack_pick picked = pick_attack(subject, attacks, gap);
+		const attack_pick picked = pick_attack(subject, attacks, gap, spell_gap);
 		subject.closing_in = picked.cast_missed;
 		if (picked.attack == nullptr)
 		{

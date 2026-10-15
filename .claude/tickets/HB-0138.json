@@ -1,7 +1,7 @@
 {
   "id": "HB-0138",
   "summary": "Login tick hitches (176 ms, 80 ms) and two connect/disconnect pairs per login",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-09-29T00:00:00Z",
-  "updated": "2026-09-30T22:56:51Z",
+  "updated": "2026-10-14T16:38:47Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0100"
     ]
   },
-  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29): login tick hitches of 176 ms (first login) and 80 ms, and\ntwo client connect/disconnect pairs logged for one login. Unmeasured beyond the log lines; the login-socket journal\nticket would make the client side visible.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n\n## 2026-09-30 17:52 sample (wave 4a smoke, Debug)\n\n`loginserver.log` 17:52:17.023 `[WARN] login: tick hitch - 84 ms of work in one pass (clients 84 ms ...)` on a single pool01 login; the password verify runs inline on the login tick. `password.cpp` in wave 4a only swapped `bits_per_byte` for `units::bits_per_byte`, so this is the known hitch, not a regression.\n"
+  "body": "From `cleanup_backlog.md` 5h (MySQL P5 session, 2026-09-29): login tick hitches of 176 ms (first login) and 80 ms, and\ntwo client connect/disconnect pairs logged for one login. Unmeasured beyond the log lines; the login-socket journal\nticket would make the client side visible.\n\nMeasure Debug and Release (`.claude/docs/performance_measurement.md`) before quoting either number.\n\n## 2026-09-30 17:52 sample (wave 4a smoke, Debug)\n\n`loginserver.log` 17:52:17.023 `[WARN] login: tick hitch - 84 ms of work in one pass (clients 84 ms ...)` on a single pool01 login; the password verify runs inline on the login tick. `password.cpp` in wave 4a only swapped `bits_per_byte` for `units::bits_per_byte`, so this is the known hitch, not a regression.\n\nMeasured 2026-10-14 (agent HB-0138 login hitch measurement):\n- Cause: account_service::verify_credentials runs PBKDF2-SHA256 (100k iterations) inline on the login tick, about 67-74 ms of CPU. It hits the first verify per account per boot, every wrong password and every account create. Debug and Release cost the same (password.cpp is built MaxSpeed).\n- Round trip: a cold login p50 79.5 / p95 94.8 / max 108 ms (Debug) and 92.6 / 101.6 / 111.6 ms (Release); warm logins about 15 ms (the tick).\n- The connect/disconnect pairs are by design: login, cache sync, and enter-game, one TCP connection per request.\n- Proposed fix: run the verify on a worker (as cache_reader does) so the tick stays about 15 ms; this also closes the wrong-password stall (a cheap DoS). Optional second step: a faster SHA-256.\n\nUser 2026-10-14: accept the cost ('largely fine'). Note: it is not Debug-only; Release measured the same (about 80-110 ms per cold login), and every wrong password stalls the login tick.\n\nUser 2026-10-14 (after learning it is not Debug-only): 'put it back into play and move it to a worker thread'.\n"
 }

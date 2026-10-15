@@ -167,7 +167,8 @@ namespace hb::server
 		return tables[content_group_index(group)];
 	}
 
-	std::optional<std::uint64_t> content_reload::fingerprint(hb::shared::db::database& world, content_group group)
+	std::optional<std::uint64_t> content_reload::fingerprint(hb::shared::db::database& world, content_group group,
+	                                                         const test_spawns_file& test_spawns)
 	{
 		std::uint64_t running = hb::shared::util::fnv1a_64_standard_offset_basis;
 		for (const table_read& source : tables_of(group))
@@ -188,10 +189,22 @@ namespace hb::server
 				}
 			}
 		}
+#ifdef DEF_CLAUDE_TESTING
+		if (group == content_group::creatures)
+		{
+			// No file (or not DEV) hashes as an empty text: the group still fingerprints alike every check.
+			const std::string text = creature_service::test_spawns_text(test_spawns).value_or(std::string());
+			running = hash_number(static_cast<std::uint64_t>(text.size()), running);
+			running = hb::shared::util::fnv1a_64(std::string_view(text), running);
+		}
+#else
+		static_cast<void>(test_spawns);
+#endif
 		return running;
 	}
 
-	void content_reload::load_group(hb::shared::db::database& world, content_group group, content_build& build)
+	void content_reload::load_group(hb::shared::db::database& world, content_group group, content_build& build,
+	                                const test_spawns_file& test_spawns)
 	{
 		std::string& failure = build.groups[content_group_index(group)].failure;
 		switch (group)
@@ -200,7 +213,7 @@ namespace hb::server
 			load_fresh(world, build.items, failure);
 			break;
 		case content_group::creatures:
-			load_fresh(world, build.creatures, failure);
+			load_fresh(world, build.creatures, failure, test_spawns);
 			break;
 		case content_group::spells:
 			load_fresh(world, build.spells, failure);
@@ -233,7 +246,8 @@ namespace hb::server
 		}
 	}
 
-	content_build content_reload::build(hb::shared::db::database& world, const content_fingerprints& serving)
+	content_build content_reload::build(hb::shared::db::database& world, const content_fingerprints& serving,
+	                                    const test_spawns_file& test_spawns)
 	{
 		content_build built;
 		bool every_read_answered = true;
@@ -241,7 +255,7 @@ namespace hb::server
 		{
 			// Hashed BEFORE the load: an edit landing in between leaves an old fingerprint on a new catalog, and
 			// the next check simply reloads it again.
-			const std::optional<std::uint64_t> current = fingerprint(world, group);
+			const std::optional<std::uint64_t> current = fingerprint(world, group, test_spawns);
 			if (!current.has_value())
 			{
 				every_read_answered = false;
@@ -273,7 +287,7 @@ namespace hb::server
 				state.failure = "the spell catalog it lists from could not be loaded";
 				continue;
 			}
-			load_group(world, group, built);
+			load_group(world, group, built, test_spawns);
 		}
 		built.trusted = true;
 		return built;
@@ -340,6 +354,7 @@ namespace hb::server
 			break;
 		case content_group::creatures:
 			serving.creatures = std::move(*build.creatures);
+			serving.creatures.screen_test_spawns(serving.maps); // HB-0582: the booted maps judge a test spawn's tile
 			break;
 		case content_group::spells:
 			serving.spells = std::move(*build.spells);
@@ -373,7 +388,8 @@ namespace hb::server
 		}
 
 		// 1. THE SERVER FIRST: every changed catalog that may serve is swapped in, and its live copies refreshed.
-		std::vector<hb::shared::net::cache_resource> withheld;
+		// The animation table (HB-0544) is boot-only: never re-served mid-process, so server and clients pace by one table.
+		std::vector<hb::shared::net::cache_resource> withheld = {hb::shared::net::cache_resource::animation};
 		for (const content_group group : all_content_groups)
 		{
 			reload_verdict& verdict = result.verdicts[content_group_index(group)];

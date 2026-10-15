@@ -1,0 +1,21 @@
+{
+  "id": "HB-0571",
+  "summary": "Player draw order back to the 1999 order (all layers, bows included)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-14T19:30:44Z",
+  "updated": "2026-10-14T20:21:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0544",
+      "HB-0385"
+    ]
+  },
+  "body": "User 2026-10-14: 'We should move all player drawing order back to the 1999 version.' Port the 1999 player layer draw order (working/reference/original Client _cDrawingOrder and per-facing layer sequence in DrawObject_On*) into entities.hba data/player_layers.json (HB-0544 layer rules), including bows (retire HB-0385 bow_behind_by_facing). Verify every facing, peace/combat, with and without shield/weapon/bow/cape.\n"
+}

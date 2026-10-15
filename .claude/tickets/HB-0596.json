@@ -1,0 +1,20 @@
+{
+  "id": "HB-0596",
+  "summary": "6 world self-tests fail: shop quantity / after-tax sale value",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "server",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-15T15:14:34Z",
+  "updated": "2026-10-15T15:37:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0588"
+    ]
+  },
+  "body": "Found 2026-10-15: world_self_test_verify.ps1 -NoBuild FAILS 6 checks: shop purse cap, one stack per purchase, after-tax sale value. Likely regression from HB-0588 (shop_sale_unit_offer, world 0086 buy_rate 500) or HB-0564 tests assuming buy_rate 1000.\n\n**2026-10-15 (PM):** Tests fixed to price via live sale_offer; world_self_test_verify.ps1 PASS after full build.\n"
+}
