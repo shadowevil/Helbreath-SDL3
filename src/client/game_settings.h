@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
+#include <string>
 
 namespace hb::client
 {
@@ -77,6 +79,17 @@ namespace hb::client
 		toggle, // each Alt press flips the labels on/off
 	};
 
+	// Where a resizable dialog (dialog.h min_size) was left: its top-left and its panel size, logical px.
+	struct dialog_geometry
+	{
+		int x = 0;
+		int y = 0;
+		int width = 0;
+		int height = 0;
+
+		bool operator==(const dialog_geometry&) const = default;
+	};
+
 	// Gameplay/UI preferences: the "game" section of client.json; a missing section means these defaults.
 	struct game_settings
 	{
@@ -101,6 +114,8 @@ namespace hb::client
 		// the chat log's size in logical px as the grip left it; 0 = never set (chat_overlay.h clamps it)
 		int chat_log_width = 0;
 		int chat_log_height = 0;
+		// every resizable dialog's last position and size, by dialog name ("chat"); absent = never moved or resized
+		std::map<std::string, dialog_geometry> dialog_geometries;
 		// the Home-key latch sparing allies and the caster from your area spells (spells.md 4.58; see
 		// decisions/creatures-and-npcs/combat-ui-and-controls.md)
 		bool safe_attack = false;

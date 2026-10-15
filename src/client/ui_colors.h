@@ -106,6 +106,9 @@ namespace hb::client::ui_colors
 	// original's chat type 41 draw color rather than picked (see decisions/ui-palette.md).
 	inline constexpr color chat_cast{255, 80, 80, 255};          // #ff5050 - a cast announcement
 
+	// ORIGINAL: a whisper line - the 1999 event-list type 20 draw colour (Game.cpp:19099, PutString2 150,150,170).
+	inline constexpr color chat_whisper{150, 150, 170, 255};
+
 	// REMAKE: the 50% black scrim the "connection lost" notice lays over the frozen world (user spec, 2026-09-29).
 	inline constexpr color connection_lost_scrim{0, 0, 0, 128};
 
@@ -136,6 +139,20 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_pill_fill_pressed{12, 9, 6, 240};    // rgba(12,9,6,.94)
 	inline constexpr color chat_pill_border_pressed = gold_title;
 
+	// REMAKE: the prominent return pill (the chat dialog's "Recent Conversations"): fairly opaque, so the log behind
+	// it does not compete with the label, a gold border and bright ink.
+	inline constexpr std::uint8_t return_pill_fill_alpha = 214; // ~84%
+	inline constexpr color return_pill_fill{12, 9, 6, return_pill_fill_alpha};
+	inline constexpr std::uint8_t return_pill_fill_hover_alpha = 230;
+	inline constexpr std::uint8_t return_pill_fill_pressed_alpha = 245;
+	inline constexpr color return_pill_fill_hover{34, 27, 19, return_pill_fill_hover_alpha};
+	inline constexpr color return_pill_fill_pressed{12, 9, 6, return_pill_fill_pressed_alpha};
+	inline constexpr color return_pill_border = gold_title;
+	inline constexpr color return_pill_border_hover{246, 214, 148, 255};
+	inline constexpr color return_pill_border_pressed = gold_title;
+	inline constexpr color return_pill_ink = gold_title;
+	inline constexpr color return_pill_ink_hover{255, 244, 214, 255};
+
 	// REMAKE: the emoji picker's own panel fill/border - a transient panel that must read over the world on
 	// its own, unlike the pill above which must never compete with the log under it.
 	inline constexpr color chat_picker_fill{9, 7, 5, 230};    // rgba(9,7,5,.90)
@@ -145,6 +162,21 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_chip_blocked{132, 124, 114, 255};
 	// The same stone for a server notice in the log - never a channel color, or a refusal would read as chat.
 	inline constexpr color chat_notice = chat_chip_blocked;
+
+	// The ink of one chat line, for the overlay log and the dialog log alike: a notice takes no channel colour (it
+	// would read as something said), a faction line is red (lifted when you spoke it), anything else is say.
+	[[nodiscard]] inline constexpr color chat_line_ink(bool notice, bool own, bool faction)
+	{
+		if (notice)
+		{
+			return chat_notice;
+		}
+		if (faction)
+		{
+			return own ? chat_faction_own : chat_faction;
+		}
+		return chat_say;
+	}
 
 	// REMAKE: the emoji picker's highlighted row - warm and low-contrast so it never competes with the gold
 	// the matched prefix is drawn in.
@@ -227,6 +259,37 @@ namespace hb::client::ui_colors
 	inline constexpr color mastery_bar_highlight{255, 255, 255, 46};    // the fill's faint top line
 	inline constexpr color mastery_bar_sub_progress{226, 236, 206, 200}; // the pale next-point line
 	inline constexpr color mastery_bar_readout = panel_body;           // the "NN%" beside the bar
+
+	// REMAKE (HB-0560): the chat dialog's kit widgets (ui_badges.h, ui_icon_button.h, ui_message_input.h,
+	// ui_conversation.h, ui_resize_grip.h).
+	// The unread count badge: a red disc with a pale number.
+	inline constexpr color unread_badge_fill{190, 38, 34, 255};
+	inline constexpr color unread_badge_ink{255, 244, 240, 255};
+	// The presence dot: a filled green disc online, a hollow stone ring offline.
+	inline constexpr color presence_online{96, 200, 96, 255};
+	inline constexpr color presence_offline = checkbox_ink_disabled;
+	// A toggle chip: lit it takes its channel colour (a faint wash under the outline), off it goes stone.
+	inline constexpr std::uint8_t toggle_chip_wash_alpha = 46;
+	inline constexpr color toggle_chip_off = chat_chip_blocked;
+	// An icon-only square button: the form field's dark well, gold glyph, brighter on hover, grey disabled.
+	inline constexpr color icon_button_ink = gold_label;
+	inline constexpr color icon_button_ink_hover = checkbox_ink_hover;
+	inline constexpr color icon_button_ink_disabled = checkbox_ink_disabled;
+	inline constexpr color icon_button_fill_pressed{34, 27, 19, 235};
+	// A text field's placeholder.
+	inline constexpr color input_placeholder = chat_chip_blocked;
+	// A conversation bubble: the dark field, a stone rim for the other side and a gold one for your own, the sender's
+	// name in the panel ink (gold for you) and its time dim.
+	inline constexpr color bubble_fill = dropdown_field_fill;
+	inline constexpr color bubble_border_other = form_field_border;
+	inline constexpr color bubble_border_own = gold_label;
+	inline constexpr color bubble_name_other = panel_body;
+	inline constexpr color bubble_name_own = gold_title;
+	inline constexpr color bubble_time = chat_chip_blocked;
+	inline constexpr color bubble_text = panel_body;
+	// The resize grip's notches: the chat scrollbar's stone tone, gold while held.
+	inline constexpr color resize_grip_ink = chat_scroll_scrubber;
+	inline constexpr color resize_grip_held = gold_label;
 
 	// REMAKE (HB-0480): the status feed's ink per status_kind, over a shared shadow
 	inline constexpr color status_feed_info = panel_body;              // something the player did or that happened

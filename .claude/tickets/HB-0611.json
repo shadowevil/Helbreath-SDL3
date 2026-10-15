@@ -1,0 +1,22 @@
+{
+  "id": "HB-0611",
+  "summary": "Renderer: whole-pixel UI presentation origin (kit shapes sampled one texel off in x)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "pm",
+  "created": "2026-10-15T20:16:23Z",
+  "updated": "2026-10-15T20:42:53Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0561"
+    ]
+  },
+  "body": "Found in HB-0561 (2026-10-15). Every kit chip and pill ring rendered 3 px on the left, 1 px on the right and 2 px on top and bottom at 1920x1080, with an 853-wide logical UI (2.25 px per logical px). The nearest-sampled shape stand-in lands one texel off in x.\n\nOpus review: the cause is the presentation origin. `ui_rect_to_pixels` snaps to whole output pixels from `SDL_GetRenderLogicalPresentationRect`'s `content.x`, but SDL draws from a different, likely rounded or floored, origin (853 * 2.25 = 1919.25, so x = 0.5). Pixel centres then sit exactly on texel boundaries. The interim 0.25 texel bias (`draw_at_pixels` `texel_bias`, content_box `shape_texel_bias`) only masks this and breaks other offsets.\n\nFix:\n- Own the UI presentation rect, rounded to whole output pixels: a viewport and scale under `SDL_LOGICAL_PRESENTATION_DISABLED`, or pixel-space draws that bypass the presentation.\n- `ui_pixel_transform` returns that same rect.\n- Drop `texel_bias` everywhere.\n- `sprite.cpp`'s 1:1 pixel draws agree with the new origin.\n- Prove it with readbacks at 1920x1080 and 2560x1440 (853 wide), at 1366x768, and at 4:3 inside 1920x1080: ring columns come out 1 and 1 at every size.\n\n## Fix and evidence (2026-10-15, client agent)\n\n**Change:** `ui_pixel_transform` returns `floor(content.x)` and `floor(content.y)` with the same scale. `texel_bias` is removed.\n\n**SDL 3.4.10 source (tag release-3.4.10), as read by the client agent:**\n- LETTERBOX sets `w = floor(logical_w * scale)` and `x = (output_w - w) / 2`. That x can be a half pixel, and `SDL_GetRenderLogicalPresentationRect` reports it unrounded.\n- `UpdatePixelViewport` floors the origin.\n\n**Probe (SDL 3.4.10, gpu renderer, readback):**\n- 1920x1080 at 853 wide reports x = 0.5, but SDL draws from x = 0.\n- An 8-texel ramp drawn 1:1 to pixels 100..107 lands on 99..106 with a 0.5 origin, and on 100..107 with a 0 origin.\n- The same result holds at 2560x1440 (853 wide), 1366x768 (y = 0.5 is drawn from 0) and 1281x721.\n- 4:3 inside 1920x1080 already starts on a whole pixel (x = 240).\n\n**Review (Sonnet): changes requested, pending an in-game readback.**\n- The reviewer did not see this evidence.\n- The float round trip `(px - off) / scale` at 2.25 could still put slice edges onto a texel boundary. The readback answers both points.\n\n## Done (2026-10-15)\n\nThe floored origin is verified in game. Chip rings are 1/1/1/1 and the pill is 2/2/2/2 at 1920x1080 and 1366x768. The probe readback found 0 wrong pixels at 1920x1080, 2560x1440, 1366x768, 4:3 inside 1920x1080, 1281x721 and 1279x719.\n"
+}

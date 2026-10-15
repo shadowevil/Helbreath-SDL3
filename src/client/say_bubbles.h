@@ -1,6 +1,8 @@
 #pragma once
 
-#include "chat_overlay.h" // chat_line_height - the bubble rides the log's row pitch, one chat density
+#include "chat_message_face.h" // chat_line_height - the bubble rides the log's row pitch, one chat message size
+#include "rich_text.h"
+#include "screen.h"
 
 #include "shared/net/protocol.h" // chat_message (the say line off chat_overlay::m_on_say)
 

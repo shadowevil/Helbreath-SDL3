@@ -409,13 +409,14 @@ namespace hb::client
 		// Draws a shape at `pixels`. A flat box draws as nine slices of one small bitmap: its corners 1:1 and its middle
 		// row / column stretched (every pixel there is identical along the stretch), so it matches the full bake pixel
 		// for pixel. Anything else draws its own full-size bitmap.
-		bool blit_shape(renderer& target, const rect& pixels, const shape_key& key, const color& top, const color& bottom)
+		bool blit_shape(renderer& target, const rect& pixels, const shape_key& key, const color& top, const color& bottom,
+		                const color& tint = untinted_color)
 		{
 			if (!nine_slice_eligible(key))
 			{
 				if (const texture* whole = shape_texture(target, key, top, bottom); whole != nullptr)
 				{
-					target.draw_at_pixels(*whole, rect{0, 0, key.width, key.height}, pixels, untinted_color,
+					target.draw_at_pixels(*whole, rect{0, 0, key.width, key.height}, pixels, tint,
 					                      pixel_blend::alpha, 0.0);
 				}
 				return true;
@@ -445,7 +446,7 @@ namespace hb::client
 					target.draw_at_pixels(*slices, rect{source_x[col], source_y[row], source_w[col], source_h[row]},
 					                      rect{pixels.x + target_x[col], pixels.y + target_y[row], target_w[col],
 					                           target_h[row]},
-					                      untinted_color, pixel_blend::alpha, 0.0);
+					                      tint, pixel_blend::alpha, 0.0);
 				}
 			}
 			return true;
@@ -1002,6 +1003,55 @@ namespace hb::client
 		}
 		// no mouth: a degenerate span leaves the bottom edge whole (stroke_rounded_rect_open_bottom)
 		stroke_rounded_rect_open_bottom(target, area, radius, 0, -1, line);
+	}
+
+	void stroke_rounded_rect_crisp(renderer& target, const rect& area, int radius, const color& line, int border_px,
+	                               rounded_corners corners)
+	{
+		rect pixels{};
+		if (area.width <= 0 || area.height <= 0)
+		{
+			return;
+		}
+		const int stroke_px = std::clamp(border_px, kit_border_px, kit_max_border_px);
+		if (!target.ui_rect_to_pixels(static_cast<float>(area.x), static_cast<float>(area.y),
+		                              static_cast<float>(area.width), static_cast<float>(area.height), pixels) ||
+		    pixels.width <= 0 || pixels.height <= 0)
+		{
+			// the pixel path is off: the ordinary outline, nested once per border pixel so the weight survives
+			for (int ring = 0; ring < stroke_px; ++ring)
+			{
+				const rect inset{area.x + ring, area.y + ring, area.width - 2 * ring, area.height - 2 * ring};
+				if (inset.width <= 0 || inset.height <= 0)
+				{
+					break;
+				}
+				stroke_rounded_rect(target, inset, std::max(0, radius - ring), line, corners);
+			}
+			return;
+		}
+		const float per_logical = static_cast<float>(pixels.width) / static_cast<float>(area.width);
+		const float max_radius = static_cast<float>(std::min(pixels.width, pixels.height)) * half;
+		shape_key key;
+		key.width = pixels.width;
+		key.height = pixels.height;
+		key.radius_16 = static_cast<int>(
+			std::lround(std::clamp(static_cast<float>(radius) * per_logical, 0.0f, max_radius) * shape_subpixels));
+		key.stroke_16 = stroke_px * static_cast<int>(shape_subpixels);
+		key.corners = static_cast<std::uint8_t>(corners);
+		// baked white and tinted at draw: a new colour (hover, a channel) costs no bake, a new size only a stand-in
+		key.top = packed(untinted_color);
+		key.bottom = key.top;
+		blit_shape(target, pixels, key, untinted_color, untinted_color, line);
+	}
+
+	void draw_pill_frame(renderer& target, const rect& box, const color& fill, const color& line, int border_px)
+	{
+		if (fill.a > 0)
+		{
+			fill_rounded_rect(target, box, ui_corner_radius_tight, fill);
+		}
+		stroke_rounded_rect_crisp(target, box, ui_corner_radius_tight, line, border_px);
 	}
 
 	void fill_rounded_rect_shaded(renderer& target, const rect& area, int radius, const color& top, const color& bottom)

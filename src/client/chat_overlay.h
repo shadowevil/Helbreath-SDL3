@@ -2,9 +2,15 @@
 
 #include "chat_command_input.h"
 #include "events.h"
+#include "chat_history_file.h" // line_channel + the on-disk store
+#include "chat_message_face.h"  // the one message face size
 #include "gm_tag_art.h"
 #include "screen.h" // screen_context (fonts, the live settings) + the event vocabulary
 #include "text_box.h"
+#include "ui_badges.h"      // chip_height and the channel chip
+#include "ui_chat_log.h"    // the log's row draw, shared with the chat dialog
+#include "ui_resize_grip.h" // the log's grip and its drag
+#include "ui_return_pill.h"  // the "N new messages" pill
 
 #ifdef DEF_CLAUDE_TESTING
 #include "agent_widget.h"
@@ -27,14 +33,86 @@
 namespace hb::client
 {
 	// The log's row pitch in UI logical px; say_bubbles rides it too, so chat has one line density.
-	inline constexpr int chat_line_height = 13;
+	// (chat_line_height lives in chat_message_face.h with the face it is derived from)
 
 	// The top-left FACTION LOG plus the INPUT LINE beneath it (.claude/design/plans/completed/chat_system.md,
-	// phases 3+4). Say never enters the log; it goes straight to `m_on_say`.
+	// phases 3+4). Say lines are STORED (the dialog's Local filter) but never drawn in this log; they also go to `m_on_say`.
 	class chat_overlay
 	{
 	public:
 		explicit chat_overlay(screen_context& context);
+		~chat_overlay(); // saves the history
+
+		using line_channel = chat_history_file::line_channel;
+
+		// One received line, retained exactly as the wire delivered it; name and text are raw server content.
+		struct chat_line
+		{
+			std::uint32_t speaker_id = 0;
+			std::string speaker_name;
+			hb::shared::game::faction speaker_side = hb::shared::game::faction::traveler;
+			std::string text;
+			bool own = false; // spoken by the viewer: the saturation-lifted shade
+			bool speaker_gm = false; // HB-0479: sent in GM mode - the gm_tag leads the first row
+			int gm_tag_width = 0;    // its drawn width at the face measured in rewrap (0 = none); measured ONCE
+			// A SERVER NOTICE (a chat_rejected reason): ages and scrolls like chat, but takes no tag,
+			// speaker or channel colour.
+			bool notice = false;
+			// Which refusal, and how many consecutive same-reason refusals folded into it. Only notices
+			// ever collapse; two people saying "hi" is two lines.
+			hb::shared::net::chat_reject notice_reason = hb::shared::net::chat_reject::rate_limited;
+			int notice_repeats = 1;
+			double age_seconds = 0.0;      // since it arrived - drives the fade out of the overlay
+			// which channel it belongs to (the dialog's filters); a say line is stored but never drawn in the overlay
+			line_channel channel = line_channel::faction;
+			std::int64_t arrived_at = 0; // wall clock, unix seconds, shown HH:MM and the age the saved file cuts on
+			std::string clock;           // that HH:MM, formatted once at arrival or load
+			std::uint64_t serial = 0;    // unique per line and per edit of it: the dialog caches layouts by it
+			// the composed tag + text as rich text, wrapped to the column; measured ONCE (HB-0481)
+			rich_text::block laid;
+		};
+
+		// --- the history seam (HB-0561): the chat dialog reads the ONE store and sends through the ONE path ---
+
+		[[nodiscard]] const std::deque<chat_line>& history() const
+		{
+			return m_lines;
+		}
+		// moves whenever a line is added, changed or the store is replaced; the dialog re-lays out on a change
+		[[nodiscard]] std::uint64_t history_revision() const
+		{
+			return m_history_revision;
+		}
+		// the tag + text of a line as rich text, exactly what the overlay would draw
+		[[nodiscard]] std::vector<rich_text::span> compose(const chat_line& line) const;
+		// which channels the dialog shows; session-lived, so reopening it keeps the viewer's picks
+		using filter_set = std::array<bool, chat_history_file::line_channel_count>;
+		[[nodiscard]] const filter_set& history_filters() const
+		{
+			return m_history_filter;
+		}
+		void set_history_filter(line_channel channel, bool shown)
+		{
+			m_history_filter[static_cast<std::size_t>(channel)] = shown;
+		}
+		// the channel chip for the latched channel and viewer state
+		struct channel_chip
+		{
+			std::string_view word;
+			color ink{};
+		};
+		[[nodiscard]] channel_chip current_chip() const;
+		// the chip of a '/' line (the one owner of its word and colour)
+		[[nodiscard]] channel_chip command_chip() const;
+		// an invoker typed at position zero of the dialog's input: latches its channel; true = consumed
+		bool take_invoker(char typed);
+		// Backspace on an empty input: two discrete presses drop a latched channel back to say
+		void press_empty_backspace(bool repeat);
+		// The dialog's send: the same invokers, latch, cooldown and send path as the input line. true = the typed
+		// line is done with (sent, or put away); false = keep it (cooldown, dead, a refused command).
+		bool send_typed(const std::string& typed);
+		// writes the history to disk when it changed (also on a timer and on destruction)
+		void flush_history();
 
 		// --- wire in ---
 
@@ -97,6 +175,11 @@ namespace hb::client
 		void render(renderer& target);
 		// The player is winding up a spell: the scrim stands down so the casting view stays clear (HB-0494).
 		void set_casting(bool casting) { m_casting = casting; }
+		// The chat dialog is open: the block fades out (and takes no input or hover) and fades back in when it
+		// closes. An open input line is put away, since the dialog has its own. Cheap to call every frame.
+		void set_hidden_by_dialog(bool hidden);
+		// hidden, fading out, or not yet faded back in: no input and no hover
+		[[nodiscard]] bool yielding() const { return m_hidden_by_dialog || m_presence < chat_ready_presence; }
 
 	private:
 		//========================================================================
@@ -107,11 +190,12 @@ namespace hb::client
 		static constexpr int chat_anchor_x = 6;
 		static constexpr int chat_anchor_y = 6;
 		static constexpr int chat_log_default_width = 375;
-		static constexpr int chat_log_default_height = 104;
+		static constexpr int chat_log_default_rows = 8;
+		static constexpr int chat_log_default_height = chat_line_height * chat_log_default_rows;
 		// the resize floor, which also clamps the column on a narrow window
 		static constexpr int chat_log_min_width = 200;
 		// the row count the DEFAULT height gives; a resized log shows height / chat_line_height
-		static constexpr int chat_visible_rows_default = chat_log_default_height / chat_line_height;
+		static constexpr int chat_visible_rows_default = chat_log_default_rows;
 
 		// the height bounds in rows (three to twenty), derived from the pitch so the two cannot disagree
 		static constexpr int chat_log_min_rows = 3;
@@ -128,12 +212,24 @@ namespace hb::client
 		// continuation row cannot be crafted to read as a fresh "[Name]:" line from another player.
 		static constexpr int chat_hanging_indent = 10;
 
-		// retained lines; older ones fall off the front and are gone
-		static constexpr std::size_t chat_history_limit = 200;
+		// Retained lines; older ones fall off the front and are gone. Say lines are stored now too (the dialog's
+		// Local filter) and share the cap.
+		static constexpr std::size_t chat_history_limit = 500;
+		// A full store drops its oldest line of this channel first (a say flood must not push out the faction and
+		// system history), and only falls back to the oldest line when none is left.
+		static constexpr line_channel chat_first_evicted = line_channel::say;
+		// a changed history is written to disk this long after the first change (a throttle, never per frame)
+		static constexpr double chat_history_save_seconds = 30.0;
 
 		// a line fades out of the overlay after this long (over the tail below); it stays scrollable
 		static constexpr double chat_line_life_seconds = 30.0;
 		static constexpr double chat_line_fade_seconds = 1.0;
+		static constexpr double chat_dialog_fade_seconds = 0.2; // the block's fade out / in around the chat dialog
+		// the block takes the pointer and the keyboard again only once it has faded back in this far, so an input
+		// line is never live while invisible; the 2% left is below what the eye separates
+		static constexpr double chat_ready_presence = 0.98;
+		// a restored line is older than the overlay's whole fade, so it never flashes on at login
+		static constexpr double chat_restored_age_seconds = chat_line_life_seconds + chat_line_fade_seconds + 1.0;
 
 		// A 4-wide track, a 2-wide scrubber with 1 px clear each side, floored at 8 tall. The track is
 		// geometry only in the log (gutter + drag hit-test) and is never painted; the picker paints its own.
@@ -151,24 +247,19 @@ namespace hb::client
 
 		// the pill and the input line stack UNDER the log, so typing grows the block downward
 		static constexpr int chat_block_gap = 3;
-		static constexpr int chat_pill_height = 14;
-		static constexpr int chat_pill_pad_x = 6;
 		static constexpr int chat_input_height = 14;
 		// clear space between the chip's right edge and where the typed text and caret start
 		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
 		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
-		// The channel chip: a BOXED uppercase word in the channel's colour, 1px rounded outline, set two px
-		// smaller than the body so it reads as a label; corners are the kit's ui_corner_radius.
-		static constexpr float chat_chip_face_height = 9.0f;
-		static constexpr int chat_chip_pad_x = 3;
-		static constexpr int chat_chip_border = 1;
-		// 1 px clear of the 14px input row top and bottom, which keeps it off the gold hairline
-		static constexpr int chat_chip_height = 12;
+		// The channel chip is the kit's (ui_badges.h): chip_height sits 1 px clear of the 14px input row top and
+		// bottom, which keeps it off the gold hairline.
 
 		// keeps a legitimate client under the server's limit (1 per 2s, burst 3), which refuses silently
 		static constexpr double chat_send_cooldown_seconds = 2.0;
+		// the same refusal is not announced again inside this window (a held key or a quick retry)
+		static constexpr double chat_refusal_quiet_seconds = 1.5;
 		// sent lines kept for Up/Down recall this session (HB-0495); the oldest falls off past this
 		static constexpr std::size_t chat_input_history_limit = 50;
 
@@ -240,10 +331,7 @@ namespace hb::client
 
 		// Hover-only, gold while held, double-click resets. Gated on chat_resizable: off hides it and
 		// LOCKS the current size rather than resetting it.
-		static constexpr int chat_grip_size = 9;
-		static constexpr int chat_grip_notch_gap = 3; // pitch of the diagonal notch lines drawn in it
-		static constexpr int chat_grip_notches = 3;
-		static constexpr int chat_grip_notch_thickness = 1;
+		// The grip and its drag are the kit's (ui_resize_grip.h).
 		static constexpr double chat_grip_double_click_seconds = 0.35;
 		static constexpr double no_grip_click = -1.0; // m_last_grip_click before the first press
 
@@ -351,28 +439,6 @@ namespace hb::client
 		// nested types
 		//========================================================================
 
-		// One received line, retained exactly as the wire delivered it; name and text are raw server content.
-		struct chat_line
-		{
-			std::uint32_t speaker_id = 0;
-			std::string speaker_name;
-			hb::shared::game::faction speaker_side = hb::shared::game::faction::traveler;
-			std::string text;
-			bool own = false; // spoken by the viewer: the saturation-lifted shade
-			bool speaker_gm = false; // HB-0479: sent in GM mode - the gm_tag leads the first row
-			int gm_tag_width = 0;    // its drawn width at the face measured in rewrap (0 = none); measured ONCE
-			// A SERVER NOTICE (a chat_rejected reason): ages and scrolls like chat, but takes no tag,
-			// speaker or channel colour.
-			bool notice = false;
-			// Which refusal, and how many consecutive same-reason refusals folded into it. Only notices
-			// ever collapse; two people saying "hi" is two lines.
-			hb::shared::net::chat_reject notice_reason = hb::shared::net::chat_reject::rate_limited;
-			int notice_repeats = 1;
-			double age_seconds = 0.0;      // since it arrived - drives the fade out of the overlay
-			// the composed tag + text as rich text, wrapped to the column; measured ONCE (HB-0481)
-			rich_text::block laid;
-		};
-
 		// One drawable row: its message and which wrapped row of it. Rebuilt when the store or column moves.
 		struct row_ref
 		{
@@ -404,13 +470,6 @@ namespace hb::client
 			// the scrollbar's parts, floored to whole DEVICE pixels for the live scale (see pixel_floor)
 			int scroll_clear = chat_scroll_clear;
 			int scrubber_width = chat_scroll_scrubber_width;
-		};
-
-		// the chip's word and ink for the current channel and viewer state
-		struct channel_chip
-		{
-			std::string_view word;
-			color ink{};
 		};
 
 		//========================================================================
@@ -485,11 +544,17 @@ namespace hb::client
 		// the retained store
 		//========================================================================
 
-		// "[Elvine] [Corwin]: text" for a traveler, "[Corwin]: text" for a factioned viewer.
-		[[nodiscard]] std::vector<rich_text::span> compose(const chat_line& line) const;
+		// (compose, the "[Elvine] [Corwin]: text" line, is public: the dialog draws the same text)
 		[[nodiscard]] static rich_text::faces rich_faces(const chat_faces& face_set);
 		void rewrap(chat_line& line, const chat_faces& faces);
 		void rebuild_rows();
+		// the stored file of the viewer's character replaces the store; changes mark it for a throttled write
+		void load_history();
+		void mark_history_changed();
+		// drops lines past the cap, say lines first
+		void trim_to_limit();
+		// the previous line the overlay shows: the last one that is not a say line
+		[[nodiscard]] chat_line* last_overlay_line();
 		// The one path every arriving line takes: wrap, push, trim to the cap, and hold a scrolled reader.
 		void append_line(chat_line&& line);
 		// Folds a refusal into the line before it when that is a notice with the same reason.
@@ -562,6 +627,15 @@ namespace hb::client
 		void open_input();
 		void close_input();
 		void submit();
+		// the send tail both input paths share: dead / side / cooldown gates, the wire, the history and the cooldown
+		// `announce` puts a refusal the player can fix (dead, no side) on the status feed; the input line only shows its chip
+		bool transmit(const std::string& payload, bool announce = false);
+		// says a local refusal on the status feed, unless the same reason was said within chat_refusal_quiet_seconds
+		void announce_refusal(hb::shared::net::chat_reject reason);
+		// a '/' line typed in the dialog: the command path, its refusals going to the status feed
+		bool send_command_typed(const std::string& typed);
+		// a refusal or reply error for a dialog-origin command: the status feed, else the log
+		void report_command_error(std::string text);
 		// HB-0495: one sent line, as it was typed - its channel, and whether it was a command (no '/' kept)
 		struct sent_line
 		{
@@ -582,7 +656,6 @@ namespace hb::client
 		bool handle_input_event(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_key(const event& incoming);
 		bool handle_picker_key(key_code key);
-		void press_empty_backspace(bool repeat);
 		bool handle_input_text(const event& incoming);
 		bool handle_input_press(int pointer_x, int pointer_y);
 		bool handle_log_pointer(const event& incoming, int pointer_x, int pointer_y);
@@ -610,7 +683,7 @@ namespace hb::client
 		// Measure and seat the pill and input row BEFORE drawing: the scrim must know where the block ends.
 		void place_pill(const chat_faces& face_set);
 		void place_input(const chat_faces& face_set);
-		void measure_chip(const chat_faces& face_set);
+		void measure_channel_chip(const chat_faces& face_set);
 		// The log box, and while the input is open everything down to its hairline, as ONE rect.
 		[[nodiscard]] rect scrim_area() const;
 
@@ -620,8 +693,7 @@ namespace hb::client
 		void draw_grip(renderer& target);
 		void draw_pill(renderer& target, const chat_faces& face_set);
 		void draw_input(renderer& target, const chat_faces& faces);
-		[[nodiscard]] channel_chip current_chip() const;
-		void draw_chip(renderer& target, font& chip_face, const channel_chip& chip);
+		void draw_channel_chip(renderer& target, font& chip_face, const channel_chip& chip);
 		void draw_picker(renderer& target, const chat_faces& faces);
 		// The dropdown frame the emoji picker and the command panel share: `rows` rows under the input line,
 		// the log's width; fills and outlines it and returns the panel.
@@ -662,6 +734,16 @@ namespace hb::client
 		screen_context& m_context;
 
 		std::deque<chat_line> m_lines;
+		std::uint64_t m_history_revision = 0;
+		std::uint64_t m_next_serial = 1;
+		filter_set m_history_filter{true, true, true};
+		bool m_history_write_failed = false; // a failed write is reported once, not at every retry
+		// whose file the store belongs to (the character name), and whether it changed since it was last written
+		std::string m_history_owner;
+		bool m_history_dirty = false;
+		double m_history_save_countdown = 0.0;
+		// a '/' line from the dialog is in flight or just failed: its errors go to the status feed
+		bool m_command_from_dialog = false;
 		std::vector<row_ref> m_rows;
 
 		std::uint32_t m_viewer_id = 0;
@@ -671,17 +753,12 @@ namespace hb::client
 		// scroll state: rows above the bottom, 0 = live. Unseen counts MESSAGES, which is what the pill says.
 		int m_scroll = 0;
 		int m_unseen = 0;
-		rect m_pill{};
+		return_pill m_pill; // the kit's return pill: its text, size, hover and press live there
 		// The pill's line split at the count so only the COUNT draws gold; split from the lang.json pattern,
 		// so a translation may put the number anywhere (or nowhere: then it is all prefix).
-		std::string m_pill_prefix;
-		std::string m_pill_count;
-		std::string m_pill_suffix;
 		int m_pill_unseen = pill_unmeasured; // the count the three parts were formatted + measured for
 		// The pill's own hover (it sits below the log box, outside m_hovered). ARMED ON PRESS, ACTIVATED
 		// ON RELEASE INSIDE, so the pressed look is on screen before the pill vanishes with the count.
-		bool m_pill_hovered = false;
-		bool m_pill_pressed = false;
 
 		bool m_hovered = false;
 		double m_scrollbar_alpha = 0.0;
@@ -709,6 +786,10 @@ namespace hb::client
 		// one keystroke, visible in the field the whole time, and any other input clears it.
 		bool m_escape_pending = false;
 		double m_cooldown_seconds = 0.0;
+		bool m_hidden_by_dialog = false;
+		double m_presence = 1.0; // 0..1 multiplier on everything the block draws, eased toward the dialog's state
+		double m_refusal_quiet_seconds = 0.0;
+		hb::shared::net::chat_reject m_refusal_quiet_reason = hb::shared::net::chat_reject::empty;
 		text_box m_field;
 		std::string m_chip_word; // the label chip_column was measured for; empty forces a re-measure
 		rect m_field_bounds{}; // what m_field was last seated at - set_bounds resets its horizontal scroll
@@ -717,11 +798,7 @@ namespace hb::client
 		// chat_resizable says; ui_scale multiplies it at draw time.
 		int m_log_width = chat_log_default_width;
 		int m_log_height = chat_log_default_height;
-		bool m_resizing = false;
-		int m_resize_grab_x = 0;      // where the drag started, in chat space
-		int m_resize_grab_y = 0;
-		int m_resize_start_width = 0; // and what the box measured then
-		int m_resize_start_height = 0;
+		resize_drag m_resize; // the grip's drag, in chat space
 		double m_grip_alpha = 0.0;    // the hover fade, on the scrollbar's own timing
 		double m_clock_seconds = 0.0; // monotonic, for the grip's double-click window
 		double m_last_grip_click = no_grip_click;

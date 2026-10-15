@@ -351,8 +351,8 @@ namespace hb::client
 		void log_backend_capabilities();
 #endif
 
-		// Target pixels per UI-logical unit and the presentation offset, for the current render target: the window
-		// under the UI presentation, or 1:1 for a texture target or the output-space overlay.
+		// Target pixels per UI-logical unit and the whole-pixel origin the rasteriser draws from, for the current
+		// render target: the window under the UI presentation, or 1:1 for a texture target or the output-space overlay.
 		void ui_pixel_transform(float& offset_x, float& offset_y, float& scale_x, float& scale_y) const;
 
 		// The composed screen blend (dst + src * (1 - dst)), or 0 when this backend has no custom blends.

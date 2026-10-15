@@ -126,7 +126,8 @@ namespace hb::client
 	font& say_bubbles::face_for(bool cast) const
 	{
 		// a cast takes the combat face, as the 1999 shout did (SPRFONTS2 type 0), pinned at screen density
-		return cast ? m_context.font_combat : m_context.font_label;
+		// speech takes the one chat message face (chat_message_face.h), at screen density
+		return cast ? m_context.font_combat : m_context.fonts.at(font_face::general, chat_message_face_height, 1.0f);
 	}
 
 	font& say_bubbles::draw_face_for(bool cast, float glyph_scale) const

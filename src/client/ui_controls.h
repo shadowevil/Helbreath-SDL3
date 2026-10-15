@@ -55,6 +55,13 @@ namespace hb::client
 		// the EASED (displayed) scroll offset, rounded - render + hit-testing both use this so they agree
 		[[nodiscard]] int scroll_offset() const;
 		[[nodiscard]] bool overflowing() const { return m_content_height > m_viewport.height; }
+		// Jumps the target to the bottom (a log following its newest line); at_end says whether it is already there.
+		void scroll_to_end() { set_target(max_scroll()); }
+		// where the content wants to be (px from the top), and a move of the view by `delta` px at once - target and
+		// displayed offset - for a reader whose content above them changed
+		[[nodiscard]] int scroll_target() const { return m_scroll_target; }
+		void shift_scroll(int delta);
+		[[nodiscard]] bool at_end() const { return m_scroll_target >= max_scroll(); }
 
 		// The area content should lay out into: the viewport minus the scrollbar's width (when overflowing).
 		[[nodiscard]] rect content_rect() const;
@@ -107,6 +114,10 @@ namespace hb::client
 		void set_tabs(std::vector<std::string> labels);
 		[[nodiscard]] int selected() const { return m_selected; }
 		void set_selected(int index);
+		// An unread count shown as a badge after a tab's label ("Messages (3)"); 0 or less shows none. set_tabs clears
+		// them, and the next layout() makes room.
+		void set_badge(std::size_t index, int count);
+		[[nodiscard]] int badge_at(std::size_t index) const { return index < m_badges.size() ? m_badges[index] : 0; }
 		[[nodiscard]] bool empty() const { return m_labels.empty(); }
 		[[nodiscard]] std::size_t count() const { return m_labels.size(); }
 
@@ -137,8 +148,14 @@ namespace hb::client
 	private:
 		static constexpr int tab_label_pad = 12; // padding around each label
 		static constexpr int tab_gap = 2;        // gap between tabs
+		static constexpr int tab_badge_gap = 4;  // between a label and its unread badge
+
+		// the label plus its badge, measured as one centred run
+		[[nodiscard]] int run_width(std::size_t index, font& label_font) const;
 
 		std::vector<std::string> m_labels;
+		std::vector<int> m_badges;              // per-tab unread count, 0 = none
+		std::vector<std::string> m_badge_texts; // what each badge shows, built once by set_badge (empty = none)
 		std::vector<rect> m_rects; // per-tab hit rects, filled by layout()
 		int m_selected = 0;
 		int m_hover = -1;

@@ -121,6 +121,10 @@ namespace hb::client
 				{
 					m_dialogs.toggle(dialog_id::skills);
 				}
+				else if (cell == hud_chat_cell)
+				{
+					m_dialogs.toggle(dialog_id::chat);
+				}
 			}
 		}
 		else if (hud_stance_rect().contains(hud_px, hud_py))

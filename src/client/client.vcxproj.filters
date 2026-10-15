@@ -49,6 +49,9 @@
     <Filter Include="engine\ui">
       <UniqueIdentifier>{ed85fa94-dccc-53d8-a377-e1834e917b88}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\ui\widgets">
+      <UniqueIdentifier>{df524fb5-6af9-5726-a98e-f2ac006ca8f7}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{8076060c-eec7-5d34-9e9e-a650979839a9}</UniqueIdentifier>
     </Filter>
@@ -72,6 +75,9 @@
     </Filter>
     <Filter Include="helbreath\dialogs\drag_drop">
       <UniqueIdentifier>{aff59488-0eb0-50bc-9ab4-b40c3fc99f62}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="helbreath\dialogs\chat">
+      <UniqueIdentifier>{9ff1f06d-3a9f-4c77-ad42-617908696822}</UniqueIdentifier>
     </Filter>
     <Filter Include="helbreath\dialogs\skills">
       <UniqueIdentifier>{ffa5bf64-5507-4b25-8400-b084f56df3c2}</UniqueIdentifier>
@@ -185,6 +191,12 @@
     </ClCompile>
     <ClCompile Include="chat_command_input.cpp">
       <Filter>helbreath\hud</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_dialog.cpp">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_history_file.cpp">
+      <Filter>helbreath\dialogs\chat</Filter>
     </ClCompile>
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
@@ -551,6 +563,27 @@
     <ClCompile Include="tile_sheet_cache.cpp">
       <Filter>engine\tiles</Filter>
     </ClCompile>
+    <ClCompile Include="ui_return_pill.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_chat_log.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_badges.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_conversation.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_icon_button.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_message_input.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_resize_grip.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
     <ClCompile Include="ui_controls.cpp">
       <Filter>engine\ui</Filter>
     </ClCompile>
@@ -630,6 +663,15 @@
     </ClInclude>
     <ClInclude Include="chat_command_input.h">
       <Filter>helbreath\hud</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_message_face.h">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_dialog.h">
+      <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_history_file.h">
+      <Filter>helbreath\dialogs\chat</Filter>
     </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>
@@ -843,6 +885,30 @@
     </ClInclude>
     <ClInclude Include="ui_colors.h">
       <Filter>engine\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_return_pill.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_chat_log.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_press_state.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_badges.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_conversation.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_icon_button.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_message_input.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_resize_grip.h">
+      <Filter>engine\ui\widgets</Filter>
     </ClInclude>
     <ClInclude Include="ui_controls.h">
       <Filter>engine\ui</Filter>

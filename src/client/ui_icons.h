@@ -18,6 +18,11 @@ namespace hb::client::ui_icons
 	inline constexpr int check = 0xE5CA;    // "check" - a worn set piece's tick in the item tooltip
 	inline constexpr int check_box = 0xE834;             // "check_box" - the kit checkbox, ticked
 	inline constexpr int check_box_outline_blank = 0xE835; // "check_box_outline_blank" - the kit checkbox, empty
+	inline constexpr int send = 0xE163;     // "send" - the message input's send button
+	inline constexpr int mail = 0xE158;     // "mail" - a message to someone (the friends list's message button)
+	inline constexpr int group = 0xE7EF;    // "group" - the friends list tab
+	inline constexpr int block = 0xE14B;    // "block" - the ignore list tab
+	inline constexpr int arrow_down = 0xE5DB; // "arrow_downward" - the return pill: back down to the newest line
 
 	// Every codepoint the icon atlas bakes - only glyphs with a draw site, since each bakes at every
 	// density. A glyph left out draws as a gap; add its line with its first draw call.

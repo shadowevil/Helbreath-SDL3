@@ -1,7 +1,7 @@
 {
   "id": "HB-0561",
   "summary": "Chat dialog: shell, resizing, channel chips and history; opens from the action bar",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "client",
   "target_patch": "next",
@@ -11,7 +11,7 @@
   ],
   "author": "user",
   "created": "2026-10-14T17:02:59Z",
-  "updated": "2026-10-15T17:57:40Z",
+  "updated": "2026-10-15T20:42:53Z",
   "links": {
     "commits": [],
     "files": [],
@@ -19,5 +19,5 @@
       "HB-0423"
     ]
   },
-  "body": "Build the chat dialog's shell and its Chat section, following the design ticket:\n- the frame and resizing;\n- the bottom tabs, with Messages and Social present but empty until their tickets land;\n- channel toggle chips that filter a merged, timestamped history;\n- an input line that names the channel you are sending to.\n\nWire the action bar's fifth button (\"Chat History\", HB-0423) to open the dialog.\n\nOnly the say and faction channels exist today. The Party, Guild and Town chips appear once those channels exist. System carries the notices.\n\nThe dialog uses kit widgets only, so it depends on the kit ticket.\n\nPart of the dev-22-socials patch (user 2026-10-15).\n"
+  "body": "Build the chat dialog's shell and its Chat section, following the design ticket:\n- the frame and resizing;\n- the bottom tabs, with Messages and Social present but empty until their tickets land;\n- channel toggle chips that filter a merged, timestamped history;\n- an input line that names the channel you are sending to.\n\nWire the action bar's fifth button (\"Chat History\", HB-0423) to open the dialog.\n\nOnly the say and faction channels exist today. The Party, Guild and Town chips appear once those channels exist. System carries the notices.\n\nThe dialog uses kit widgets only, so it depends on the kit ticket.\n\nPart of the dev-22-socials patch (user 2026-10-15).\n\n## Review (2026-10-15)\n\nReview agent (Sonnet) verdict PASS WITH NITS: 3 medium (say flood evicts faction/system history, per-append full rebuild, wrap width under the scroll rail), 6 low, standards nits. Fixes dispatched to the client agent. Debug client build exit 0 before fixes; bin/client/chat_history/ gitignored by the PM.\n\n- 2026-10-15: the overlay fade (out on open, in on close) was verified by the user by eye in the test client. Bridge captures (about 1.7 s each) cannot sample the 0.2 s fade.\n\n## Done (2026-10-15)\n\nVerified in game on Pool01, Debug at 1920x1080, with chips also checked at 1366x768:\n- The dialog opens from the action bar, and close and reopen (button and Esc) keeps the input usable.\n- Say lines appear with HH:MM and stay out of the overlay log, and the Local filter works.\n- The log auto-follows, and Recent Conversations appears when scrolled up, jumps back and hides.\n- The resize clamp works and the tabs stay above the action bar.\n- The size and position are restored, and the history survives a relog (file `bin/client/chat_history/character_<encoded>.jsonl`).\n- One chat text size: 12 px row pitch at 2.25 px per logical px, and say bubble glyphs match.\n- The `!` refusal shows on the status feed, and dragging off the send button cancels.\n- Chip borders are 1/1/1/1 with smooth corners, and the Recent pill is 2/2/2/2.\n- The chips are centred: 12 px above, 13 px below the first row's cap top.\n- The user saw the overlay fade by eye. The client log is clean, and the Release client builds.\n\nNot verified: faction and system lines and their filter chips, because the pool character has no faction.\n"
 }

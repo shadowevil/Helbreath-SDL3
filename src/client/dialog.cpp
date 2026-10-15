@@ -4,12 +4,14 @@
 #include "sound_manager.h"
 #include "content_box.h"
 #include "font.h"
+#include "game_settings.h"
 #include "graphics_settings.h"
 #include "item_drop_target.h"
 #include "lang.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_resize_grip.h"
 
 #include "shared/util/log.h"
 
@@ -97,6 +99,50 @@ namespace hb::client
 		compute_layout(ctx, content_area, tabs_top); // the bands follow the panel to its new place
 	}
 
+	void dialog::begin_resize(const event& press_raw, screen_context& ctx)
+	{
+		const rect drawn = local_to_screen(window_scale(ctx), m_panel);
+		m_uncorrected_size.reset(); // the user's drag decides the size from here
+		m_resize_left = drawn.x;
+		m_resize_top = drawn.y;
+		m_resize.begin(press_raw.x, press_raw.y, size_px{m_panel.width, m_panel.height});
+	}
+
+	void dialog::apply_resize(int raw_x, int raw_y, screen_context& ctx)
+	{
+		const std::optional<size_px> floor = min_size();
+		if (!floor.has_value())
+		{
+			m_resize.end(); // the window stopped being resizable mid-drag: it stays where it is
+			return;
+		}
+		const float scale = window_scale(ctx);
+		size_px wanted = m_resize.size_at(raw_x, raw_y, scale);
+		// the corner may not leave the view the moves keep to (the UI width, the action bar top): the drawn width is
+		// width x scale from the grabbed left edge
+		const int view_right = ctx.target.ui_width();
+		const int view_bottom = std::min(ctx.target.ui_height(), m_resize_floor_y);
+		// the tab strip hangs below the panel and is part of what must stay above the floor
+		const rect extent = frame_extent();
+		const int below = std::max(0, extent.y + extent.height - (m_panel.y + m_panel.height));
+		const int max_width = static_cast<int>(static_cast<float>(view_right - m_resize_left) / scale);
+		const int max_height = static_cast<int>(static_cast<float>(view_bottom - m_resize_top) / scale) - below;
+		wanted.width = std::clamp(wanted.width, floor->width, std::max(floor->width, max_width));
+		wanted.height = std::clamp(wanted.height, floor->height, std::max(floor->height, max_height));
+		set_size(wanted.width, wanted.height);
+		// when the minimum exceeds the room left, the window shifts back instead of running past the edge
+		const int drawn_width = static_cast<int>(std::lround(static_cast<float>(wanted.width) * scale));
+		const int drawn_height = static_cast<int>(std::lround(static_cast<float>(wanted.height + below) * scale));
+		const int left = std::max(0, std::min(m_resize_left, view_right - drawn_width));
+		const int top = std::max(0, std::min(m_resize_top, view_bottom - drawn_height));
+		// a window scales about its panel centre, so growing it moves its drawn corner: solve the position that keeps
+		// the grabbed top-left still
+		const float shrink = (1.0f - scale) / 2.0f;
+		set_position(left - static_cast<int>(std::lround(static_cast<float>(wanted.width) * shrink)),
+		             top - static_cast<int>(std::lround(static_cast<float>(wanted.height) * shrink)));
+		on_resized(ctx);
+	}
+
 	void dialog::keep_centred(screen_context& ctx)
 	{
 		const centred_for now{ctx.target.ui_width(), ctx.target.ui_height(), m_panel.width, m_panel.height,
@@ -111,7 +157,7 @@ namespace hb::client
 
 	bool dialog::is_capturing() const
 	{
-		return m_dragging || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
+		return m_dragging || m_resize.active() || (m_pages_built && (page_has_open_popup(active_page()) || page_is_capturing()));
 	}
 
 	bool dialog::hit(int x, int y) const
@@ -211,6 +257,7 @@ namespace hb::client
 			content_area = m_panel;
 			m_title_band = m_panel;
 			m_tab_band = rect{};
+			m_grip = resizable() ? resize_grip_rect(m_panel.x + m_panel.width, m_panel.y + m_panel.height) : rect{};
 			tabs_top = m_panel.y + m_panel.height;
 			return;
 		}
@@ -232,6 +279,10 @@ namespace hb::client
 		const int right_x = m_panel.x + m_panel.width - side - content_right_pad;
 		content_area = rect{left_x, content_top, std::max(0, right_x - left_x),
 		                    std::max(0, content_bottom - content_top)};
+
+		// the resize grip sits in the panel's bottom-right corner, inside the border
+		m_grip = resizable() ? resize_grip_rect(m_panel.x + m_panel.width - side, m_panel.y + m_panel.height - bottom)
+		                     : rect{};
 
 		// the title plate hangs above the panel; that header band is part of the draggable title bar
 		m_title_band = rect{m_panel.x, m_panel.y - header_h, m_panel.width, header_h + top_h};
@@ -321,7 +372,8 @@ namespace hb::client
 		const int header_h = page_header_height(page);
 		const int footer_h = page_footer_height(page);
 		const rect& content_area = bands.content_area;
-		bands.header_area = rect{content_area.x, content_area.y, content_area.width, header_h};
+		const int rise = header_h > 0 ? std::min(page_header_rise(page), max_header_rise()) : 0;
+		bands.header_area = rect{content_area.x, content_area.y - rise, content_area.width, header_h + rise};
 		bands.footer_area = rect{content_area.x, content_area.y + content_area.height - footer_h,
 		                         content_area.width, footer_h};
 		bands.scroll_viewport = rect{content_area.x, content_area.y + header_h, content_area.width,
@@ -374,6 +426,12 @@ namespace hb::client
 			m_tabs.render(target, kit, ctx.dialog_font_label);
 		}
 
+		// the resize grip rides over the content's corner, held gold while dragged
+		if (m_grip.width > 0)
+		{
+			draw_resize_grip(target, m_grip, m_resize.active() ? ui_colors::resize_grip_held : ui_colors::resize_grip_ink);
+		}
+
 		// the close button draws after the scroll view + tabs (they pass BEHIND it) but before the popup overlay
 		if (draws_content_box_chrome() && shows_close_button())
 		{
@@ -408,9 +466,26 @@ namespace hb::client
 			{
 				m_dragging = false;
 				on_window_drag_end(); // e.g. the minimap snaps to the nearest corner
+				m_geometry_dirty = true;
 				return true;
 			}
 			return true; // swallow everything else mid-drag
+		}
+
+		if (m_resize.active())
+		{
+			// the grip tracks the cursor in RAW screen px, like the move drag above
+			if (incoming_raw.type == event_type::mouse_move)
+			{
+				apply_resize(incoming_raw.x, incoming_raw.y, ctx);
+			}
+			else if (incoming_raw.type == event_type::mouse_button_up && incoming_raw.button == mouse_button::left)
+			{
+				apply_resize(incoming_raw.x, incoming_raw.y, ctx);
+				m_resize.end();
+				m_geometry_dirty = true;
+			}
+			return true; // swallow everything else mid-resize
 		}
 
 		// map the cursor into this window's unscaled space, so every hit test runs against the layout rects
@@ -546,14 +621,23 @@ namespace hb::client
 			dismiss();
 			return true;
 		}
+		if (m_grip.width > 0 && m_grip.contains(incoming.x, incoming.y)) // the grip overlaps the content's corner
+		{
+			begin_resize(incoming_raw, ctx);
+			return true;
+		}
 		if (m_tabs.handle_event(incoming)) // the tabs hang below the panel
 		{
 			return true;
 		}
 		if (bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y))
 		{
-			handle_page_header_event(incoming, page, bands.header_area, ctx);
-			return true; // the header band is opaque, like the footer
+			const bool taken = handle_page_header_event(incoming, page, bands.header_area, ctx);
+			if (taken || page_header_rise(page) == 0)
+			{
+				return true; // the header band is opaque, like the footer
+			}
+			// a risen band is part of the window's top edge: its empty space still drags the window
 		}
 		if (bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y))
 		{
@@ -613,6 +697,35 @@ namespace hb::client
 		{
 			page_scroll.update(step_seconds);
 		}
+	}
+
+	void dialog::scroll_page_to_end(int page)
+	{
+		if (page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size())
+		{
+			m_page_scroll[static_cast<std::size_t>(page)].scroll_to_end();
+		}
+	}
+
+	int dialog::page_scroll_target(int page) const
+	{
+		return page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size()
+		           ? m_page_scroll[static_cast<std::size_t>(page)].scroll_target()
+		           : 0;
+	}
+
+	void dialog::shift_page_scroll(int page, int delta)
+	{
+		if (page >= 0 && static_cast<std::size_t>(page) < m_page_scroll.size())
+		{
+			m_page_scroll[static_cast<std::size_t>(page)].shift_scroll(delta);
+		}
+	}
+
+	bool dialog::page_at_end(int page) const
+	{
+		return page < 0 || static_cast<std::size_t>(page) >= m_page_scroll.size()
+		       || m_page_scroll[static_cast<std::size_t>(page)].at_end();
 	}
 
 	void dialog::spawn(std::unique_ptr<dialog> child)
@@ -690,7 +803,9 @@ namespace hb::client
 		rect content_area{};
 		int tabs_top = 0;
 		compute_layout(ctx, content_area, tabs_top);
-		return rect{content_area.x, content_area.y, content_area.width, page_header_height(active_page())};
+		const int header_h = page_header_height(active_page());
+		const int rise = header_h > 0 ? std::min(page_header_rise(active_page()), max_header_rise()) : 0;
+		return rect{content_area.x, content_area.y - rise, content_area.width, header_h + rise};
 	}
 
 	rect dialog::agent_scroll_viewport(screen_context& ctx)
@@ -722,6 +837,12 @@ namespace hb::client
 		{
 			add_widget(out, prefix + "close", widget_kind::close, {}, content_box_close_rect(kit, m_panel),
 			           can_close());
+		}
+
+		// a resizable window's corner grip, reported so a drag has something to aim at
+		if (m_grip.width > 0)
+		{
+			add_widget(out, prefix + "resize", widget_kind::grip, {}, m_grip);
 		}
 
 		if (!m_tabs.empty())
@@ -869,12 +990,19 @@ namespace hb::client
 			window.on_open(ctx); // the dialog sizes + places itself (its default position)
 			// restore where the user last left it, clamped so a position saved at a wider resolution stays
 			// on-screen; a popup always opens on the window centre instead
-			const auto it = m_last_placement.find(window.id());
-			if (!window.is_popup() && it != m_last_placement.end() && it->second.valid)
+			const saved_placement saved = recall_placement(window, ctx);
+			if (const std::optional<size_px> floor = window.min_size(); floor.has_value() && saved.width > 0 && saved.height > 0)
+			{
+				// a resizable window restores its size first: the position clamp below counts on it
+				window.set_size(std::clamp(saved.width, floor->width, std::max(floor->width, ctx.target.ui_width())),
+				                std::clamp(saved.height, floor->height, std::max(floor->height, ctx.target.ui_height())));
+				window.on_resized(ctx);
+			}
+			if (!window.is_popup() && saved.valid)
 			{
 				const int max_x = std::max(0, ctx.target.ui_width() - min_restored_visible);
 				const int max_y = std::max(0, dialog_view_height - min_restored_visible);
-				window.set_position(std::clamp(it->second.x, 0, max_x), std::clamp(it->second.y, 0, max_y));
+				window.set_position(std::clamp(saved.x, 0, max_x), std::clamp(saved.y, 0, max_y));
 			}
 		}
 		if (window.is_popup())
@@ -888,7 +1016,49 @@ namespace hb::client
 	{
 		if (window.m_opened)
 		{
-			m_last_placement[window.id()] = {window.panel().x, window.panel().y, true};
+			const bool sized = window.resizable();
+			const size_px chosen = window.remembered_size();
+			m_last_placement[window.id()] = {window.panel().x, window.panel().y, sized ? chosen.width : 0,
+			                                 sized ? chosen.height : 0, true};
+		}
+	}
+
+	dialog_manager::saved_placement dialog_manager::recall_placement(const dialog& window,
+	                                                                  const screen_context& ctx) const
+	{
+		if (const auto it = m_last_placement.find(window.id()); it != m_last_placement.end() && it->second.valid)
+		{
+			return it->second;
+		}
+		if (window.resizable())
+		{
+			// a first open this session: client.json holds where a resizable window was left
+			const auto stored = ctx.game.dialog_geometries.find(std::string(dialog_id_name(window.id())));
+			if (stored != ctx.game.dialog_geometries.end())
+			{
+				return {stored->second.x, stored->second.y, stored->second.width, stored->second.height, true};
+			}
+		}
+		return saved_placement{};
+	}
+
+	void dialog_manager::persist_geometry(const dialog& window, screen_context& ctx)
+	{
+		if (!window.resizable() || !window.m_opened)
+		{
+			return;
+		}
+		const size_px chosen = window.remembered_size();
+		const dialog_geometry now{window.panel().x, window.panel().y, chosen.width, chosen.height};
+		dialog_geometry& stored = ctx.game.dialog_geometries[std::string(dialog_id_name(window.id()))];
+		if (stored == now)
+		{
+			return; // unchanged since the last write: no client.json rewrite
+		}
+		stored = now;
+		if (ctx.persist_game_settings)
+		{
+			ctx.persist_game_settings();
 		}
 	}
 
@@ -946,6 +1116,10 @@ namespace hb::client
 		if (const dialog* window = find(id); window != nullptr)
 		{
 			remember_placement(*window);
+			if (m_ctx != nullptr)
+			{
+				persist_geometry(*window, *m_ctx);
+			}
 #ifdef DEF_CLAUDE_TESTING
 			journal_record(journal_channel::ui_window, "window_closed", [&](journal_fields& fields)
 			{
@@ -1034,6 +1208,45 @@ namespace hb::client
 		if (overshoot > 0)
 		{
 			window.set_position(window.panel().x, window.panel().y - overshoot);
+		}
+	}
+
+	void dialog_manager::keep_frame_above_floor(dialog& window, screen_context& ctx) const
+	{
+		if (!window.resizable() || m_drag_floor == no_drag_floor || window.is_capturing()
+		    || window.title_band().height <= 0)
+		{
+			return; // a fixed window, no floor, mid-drag, or not laid out yet
+		}
+		const float scale = window.window_scale(ctx);
+		const auto drawn_frame = [&]() { return window.local_to_screen(scale, window.frame_extent()); };
+		int overshoot = drawn_frame().y + drawn_frame().height - m_drag_floor;
+		if (overshoot <= 0)
+		{
+			return;
+		}
+		// slide up first, as far as the screen's top edge allows
+		const int slide = std::min(overshoot, std::max(0, drawn_frame().y));
+		if (slide > 0)
+		{
+			window.set_position(window.panel().x, window.panel().y - slide);
+			overshoot -= slide;
+		}
+		const int shrinkable = window.panel().height - window.min_size()->height;
+		if (overshoot > 0 && shrinkable > 0)
+		{
+			// a window scales about its panel centre, so a cut of d moves the drawn bottom by d x (1 + scale) / 2
+			const int cut = std::min(shrinkable, static_cast<int>(std::ceil(static_cast<float>(overshoot) * pivot_halves
+			                                                                 / (unit_scale + scale))));
+			if (!window.m_uncorrected_size.has_value())
+			{
+				window.m_uncorrected_size = size_px{window.panel().width, window.panel().height}; // not what the user chose
+			}
+			window.set_size(window.panel().width, window.panel().height - cut);
+			window.on_resized(ctx);
+			rect content{};
+			int tabs_top = 0;
+			window.compute_layout(ctx, content, tabs_top); // the tab band follows the new panel
 		}
 	}
 
@@ -1295,8 +1508,14 @@ namespace hb::client
 		for (const std::unique_ptr<dialog>& window : m_dialogs)
 		{
 			window->update(step_seconds);
+			if (window->m_geometry_dirty && !window->is_capturing())
+			{
+				window->m_geometry_dirty = false;
+				persist_geometry(*window, ctx); // a drag or a resize just ended: write where it settled
+			}
 			window->set_dock_floor(m_drag_floor == no_drag_floor ? dialog_view_height : m_drag_floor);
 			keep_grip_reachable(*window, ctx); // no window may settle with its grip under the action bar
+			keep_frame_above_floor(*window, ctx); // ...nor a resizable one with its tab strip under it
 		}
 		// open any child dialogs a dialog requested this frame (e.g. a confirm-revert modal). Collect first so
 		// opening does not invalidate the iteration.

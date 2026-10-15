@@ -180,6 +180,23 @@ namespace hb::client
 	void stroke_rounded_rect(renderer& target, const rect& area, int radius, const color& line,
 	                         rounded_corners corners = rounded_corners::all);
 
+	// The kit's border rule, in OUTPUT pixels: a kit outline is 1 px on every side, never thinner, and no outline is
+	// ever thicker than kit_max_border_px (a pill that wants more weight asks for 2).
+	inline constexpr int kit_border_px = 1;
+	inline constexpr int kit_max_border_px = 2;
+
+	// A rounded outline `border_px` WHOLE output pixels thick (clamped to kit_border_px..kit_max_border_px) on a rect
+	// snapped to whole output pixels: every side gets the same thickness, with no anti-aliased partial row on any straight edge, and the
+	// corner arcs keep the kit radius with a smooth coverage ramp (chips, pills). Nine-sliced from a white stand-in
+	// and tinted at draw.
+	void stroke_rounded_rect_crisp(renderer& target, const rect& area, int radius, const color& line,
+	                               int border_px = kit_border_px, rounded_corners corners = rounded_corners::all);
+
+	// The kit's pill frame (chips, return pills): a tight-radius `fill` (skipped when its alpha is 0) under a crisp
+	// outline of `border_px` output pixels.
+	void draw_pill_frame(renderer& target, const rect& box, const color& fill, const color& line,
+	                     int border_px = kit_border_px);
+
 	// A speech callout: the rounded `plate` and a pointer dropping `tail_height` below it at tail_x, `tail_half`
 	// wide each side, filled and outlined as ONE shape with filleted joins. False when the pixel path is off.
 	bool draw_callout(renderer& target, const rect& plate, int radius, int tail_x, int tail_half, int tail_height,

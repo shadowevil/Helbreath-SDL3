@@ -1,0 +1,23 @@
+{
+  "id": "HB-0610",
+  "summary": "Settings: left category list, Interface and Gameplay categories, chat font size (mockup first)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-15T19:40:00Z",
+  "updated": "2026-10-15T19:53:00Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0561"
+    ]
+  },
+  "body": "User 2026-10-15: audit the Settings menu so no tab is bloated with settings a better category would hold, and add a chat font size setting (+/- 4 px around the 9 px chat face).\n\nAudit (2026-10-15): Graphics holds 14 rows, and its Interface section (UI scale, action bar scale, cursor scale, UI anti-aliasing) is not graphics. Game holds 10 rows, 7 of them HUD readouts. \"Interface\" is a section name on both tabs.\n\nUser rulings 2026-10-15:\n- Add an **Interface** category: Scaling (UI scale, action bar scale, cursor scale, UI anti-aliasing), HUD (minimap, stat/exp values and formats, FPS, ground names), Chat (resizable log, chat font size).\n- Rename **Game** to **Gameplay**, and move the tap marker (from Graphics) and the run toggle (from Debug) into it beside the drop/sell confirmations.\n- Six categories do not sit well as bottom tabs, so Settings moves to a **left-hand category list** (kit two-pane). **Mock it up with real assets first; nothing is built until the user approves the mockup.**\n\nOrder: System, Graphics, Interface, Gameplay, Sound, plus Debug in test builds only.\n\nAlso found, for later: `safe_attack`, `spell_study_auto_advance` and `status_feed_seconds` have no row. The names `bar_scale`/`action_bar_scale`, `fps_readout`/`fps` and `dont_warn_drop`/`dont_warn_sell` are inconsistent (one is stored inverted, the other is not).\n\n## Mockup approved (2026-10-15)\n\nThe user approved the mockup design (plates build/screenshots/hb0610_mock_{graphics,interface,debug_build}.jpg), with one change: \"it needs to be a fixed size, avoiding over use of white space where possible.\"\n\n- The dialog is **not resizable**: no grip and no persisted size. The size is fixed, measured once from the content.\n- Tighten the layout. The list width fits its longest label plus the kit inset. The page uses the space it needs rather than a large default box. The dropdowns are narrower, so the label-to-control gap is not a wide empty strip. Keep page sections compact.\n- Build order: after the HB-0561 chat work is committed, because both touch `chat_message_face` and `game_settings`.\n\n- User 2026-10-15: the category list is a FIXED width, \"always at least 25% of the width of inner content area\" of Settings: list width = max(25% of the inner content width, longest category label + kit inset), measured once. Supersedes 'fits its longest label'.\n\n- User 2026-10-15: a long category label WRAPS onto more lines and makes its list row taller; it never widens the list or pushes the main content. So the list width is exactly 25% of the inner content width (the 'longest label' fallback is dropped), and each row's height is measured once from its wrapped label (rich_text / kit wrap), with the kit row padding.\n"
+}

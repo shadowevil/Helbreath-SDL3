@@ -255,6 +255,20 @@ namespace hb::client
 		}
 	}
 
+	void row_list::draw_dividers(renderer& target) const
+	{
+		for (int i = 0; i < m_item_count; ++i)
+		{
+			const rect area = item_rect(i);
+			if (rect_visible(area))
+			{
+				target.fill_rect(rect{area.x, area.y + area.height - section_rule_thickness, area.width,
+				                      section_rule_thickness},
+				                 ui_colors::section_rule);
+			}
+		}
+	}
+
 	void row_list::draw_headers(renderer& target, font& face, section_ink ink, int text_inset) const
 	{
 		for (const entry& row : m_entries)
@@ -302,8 +316,9 @@ namespace hb::client
 	{
 		// each pane takes its share of what the gutter leaves, rounded down, so an even split is exactly even
 		const int shared = std::max(0, area.width - m_style.gutter);
-		const int left_w = shared * m_style.split_percent / percent_whole;
-		const int right_w = shared * (percent_whole - m_style.split_percent) / percent_whole;
+		const bool fixed = m_style.left_width > 0;
+		const int left_w = fixed ? std::min(m_style.left_width, shared) : shared * m_style.split_percent / percent_whole;
+		const int right_w = fixed ? shared - left_w : shared * (percent_whole - m_style.split_percent) / percent_whole;
 		m_panes[index(pane_side::left)].box = rect{area.x, area.y, left_w, area.height};
 		m_panes[index(pane_side::right)].box = rect{area.x + left_w + m_style.gutter, area.y, right_w, area.height};
 		const int inset = m_style.viewport_inset;
@@ -339,6 +354,13 @@ namespace hb::client
 		const rect& area = m_panes[index(side)].box;
 		target.fill_rect(area, ui_colors::pane_fill);
 		draw_outline(target, area, ui_colors::pane_border);
+	}
+
+	void two_pane::draw_divider(renderer& target) const
+	{
+		const rect& left = m_panes[index(pane_side::left)].box;
+		target.fill_rect(rect{left.x + left.width + m_style.gutter / 2, left.y, section_rule_thickness, left.height},
+		                 ui_colors::section_rule);
 	}
 
 	void two_pane::begin(renderer& target, pane_side side) const

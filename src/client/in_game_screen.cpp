@@ -1315,6 +1315,7 @@ namespace hb::client
 		                                    : std::string_view{});
 		m_hud_action_hint.update(step_seconds);
 		m_chat.set_casting(is_charging_spell()); // HB-0494: the scrim stands down during a wind-up
+		m_chat.set_hidden_by_dialog(m_dialogs.is_open(dialog_id::chat)); // the top-left block yields to the chat dialog
 		m_chat.update(step_seconds);    // line ages, the scrollbar's hover fade, the local send cooldown
 		m_say.update(step_seconds);     // the overhead lines: ages the live one, then puts the next queued up
 		// gentle brightness "breathe" for the action-bar Character button while stat points are unspent (mirrors

@@ -135,6 +135,8 @@ namespace hb::client
 
 		// The washes and the heading rows of every visible row; item content is the owner's to draw on top.
 		void draw_washes(renderer& target) const;
+		// A 1px rule along the foot of every visible item (the Messages / Friends rows' separators).
+		void draw_dividers(renderer& target) const;
 		// `text_inset` moves each heading's text and rule in from the left, clearing room for a slot the owner draws.
 		void draw_headers(renderer& target, font& face, section_ink ink, int text_inset = 0) const;
 
@@ -179,6 +181,7 @@ namespace hb::client
 	struct two_pane_style
 	{
 		int split_percent = 50; // the left pane's share of the width left after the gutter
+		int left_width = 0;     // a fixed left pane width in px instead (0 = split_percent); the right takes the rest
 		int gutter = 8;         // between the panes
 		int viewport_inset = 2; // a scrolling pane's viewport, in from its border
 	};
@@ -200,6 +203,8 @@ namespace hb::client
 		void set_content_height(pane_side side, int height);
 
 		void draw_box(renderer& target, pane_side side) const; // the kit pane fill + 1px border
+		// A 1px rule down the middle of the gutter, for a split with no boxes (a list column beside a detail pane).
+		void draw_divider(renderer& target) const;
 		void begin(renderer& target, pane_side side) const;     // clip a scrollable pane (no-op otherwise)
 		void end(renderer& target, pane_side side, sprite& kit) const;
 

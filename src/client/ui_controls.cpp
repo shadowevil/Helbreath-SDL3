@@ -4,6 +4,7 @@
 #include "content_box.h"
 #include "font.h"
 #include "sprite.h"
+#include "ui_badges.h"
 #include "ui_colors.h"
 
 #include <algorithm>
@@ -30,6 +31,12 @@ namespace hb::client
 	int scroll_view::max_scroll() const
 	{
 		return std::max(0, m_content_height - m_viewport.height);
+	}
+
+	void scroll_view::shift_scroll(int delta)
+	{
+		set_target(m_scroll_target + delta);
+		m_scroll_display = std::clamp(m_scroll_display + static_cast<float>(delta), 0.0f, static_cast<float>(max_scroll()));
 	}
 
 	int scroll_view::scroll_offset() const
@@ -397,8 +404,26 @@ namespace hb::client
 	{
 		m_labels = std::move(labels);
 		m_rects.assign(m_labels.size(), rect{});
+		m_badges.assign(m_labels.size(), 0);
+		m_badge_texts.assign(m_labels.size(), std::string{});
 		m_selected = 0;
 		m_hover = -1;
+	}
+
+	void tab_strip::set_badge(std::size_t index, int count)
+	{
+		if (index < m_badges.size())
+		{
+			m_badges[index] = std::max(0, count);
+			m_badge_texts[index] = unread_badge_text(m_badges[index]);
+		}
+	}
+
+	int tab_strip::run_width(std::size_t index, font& label_font) const
+	{
+		const int label_w = label_font.measure_text(m_labels[index]);
+		const int badge_w = measure_unread_badge(label_font, m_badge_texts[index]).width;
+		return badge_w > 0 ? label_w + tab_badge_gap + badge_w : label_w;
 	}
 
 	void tab_strip::set_selected(int index)
@@ -434,7 +459,7 @@ namespace hb::client
 		int x = left;
 		for (std::size_t i = 0; i < m_labels.size(); ++i)
 		{
-			const int tab_w = label_font.measure_text(m_labels[i]) + tab_label_pad * 2 + cap_w;
+			const int tab_w = run_width(i, label_font) + tab_label_pad * 2 + cap_w;
 			m_rects[i] = rect{x, top, tab_w, m_height};
 			x += tab_w + tab_gap;
 		}
@@ -463,9 +488,11 @@ namespace hb::client
 			draw_three_slice_h(target, kit, left_frame, mid_frame, right_frame, m_rects[i]);
 
 			const color ink = (static_cast<int>(i) == m_selected) ? ui_colors::gold_title : ui_colors::button_label;
-			const int text_x = m_rects[i].x + (m_rects[i].width - label_font.measure_text(m_labels[i])) / 2;
+			const int text_x = m_rects[i].x + (m_rects[i].width - run_width(i, label_font)) / 2;
 			const int text_y = m_rects[i].y + (m_rects[i].height - label_font.get_line_height()) / 2;
 			label_font.draw_text_shadowed(target, m_labels[i], text_x, text_y, ink, ui_colors::button_label_shadow);
+			draw_unread_badge(target, label_font, m_badge_texts[i],
+			                  text_x + label_font.measure_text(m_labels[i]) + tab_badge_gap, text_y);
 		}
 	}
 

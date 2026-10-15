@@ -658,6 +658,8 @@ namespace hb::client
 		static constexpr int hud_spellbook_cell = 2;
 		// the (row 1, col 0) action cell opens the Skills and Mastery window - where the 1999 Skill button sat
 		static constexpr int hud_skills_cell = 3;
+		// the (row 1, col 1) action cell toggles the Chat dialog - the "Chat History" button (HB-0423, HB-0561)
+		static constexpr int hud_chat_cell = 4;
 		static constexpr int hud_grid_rows = 2;
 		// The exp strip is the only groove in the background art; its fill is exactly as wide, so zero clearance.
 		static constexpr int hud_exp_x = 19;

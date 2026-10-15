@@ -1,7 +1,7 @@
 {
   "id": "HB-0605",
   "summary": "Socials: mailing system",
-  "status": "in_progress",
+  "status": "open",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -11,11 +11,11 @@
   ],
   "author": "user",
   "created": "2026-10-15T17:56:44Z",
-  "updated": "2026-10-15T17:56:50Z",
+  "updated": "2026-10-15T20:13:11Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User 2026-10-15: part of the dev-22-socials patch. Design questions to settle with the user before work starts.\n"
+  "body": "User 2026-10-15: part of the dev-22-socials patch. Design questions to settle with the user before work starts.\n\n## Design answers (user, 2026-10-15)\n\n- **Access: mailboxes only.** Reading, claiming and sending all happen at a mailbox. The mailbox object and its window (HB-0326) still exist; they are not placed in the world now and will be eventually. A **mail icon** will flash on or near the action bar when mail arrives; its placement comes later.\n- **Contents:** text, items and gold. Gold counts as one of the item slots (\"currency since it's an item technically\").\n- **Limits:**\n  - An inbox holds up to **30** letters.\n  - A letter carries up to **5** attachments, including gold.\n  - The subject is at most **64** characters and the body at most **512**.\n  - **Formatting is allowed** through the existing rich_text system.\n- **Bound items:** soulbound items never travel by player mail. Account-bound items can go only to other characters on the same account.\n- **Expiry:** after **7 days** a letter goes back to its sender. **System mail never expires** (bag overflow from HB-0536, GM grants), so overflow items are never lost.\n- **Postage:** a small gold fee per letter plus a little per attachment, as a gold sink. Delivery is instant.\n\nStill to settle (PM defaults unless the user rules otherwise):\n- The fee amounts.\n- What happens when a returned letter's sender has a full inbox: it waits and never drops.\n- Letters to an unknown or deleted character are refused at send.\n- No cash-on-delivery.\n- One recipient per letter.\n\n- User 2026-10-15 (inbox limits, supersedes '30 letters'): system and GM mail do not count against the player limit. Player mail has a soft limit of 30; the inbox holds up to 100 entries in total, leaving room for up to 70 system/GM entries. (PM default unless ruled: a player letter to an inbox already holding 30 player letters is refused at send; system mail beyond 100 waits and is never dropped.)\n"
 }
