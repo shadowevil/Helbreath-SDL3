@@ -1,8 +1,13 @@
-## Socials: a resizable chat dialog with channel filters and saved history
+## Socials: a resizable chat window with saved history, a regrouped Settings window, and animated trees on trial
 
 ### Client
 
 **Fixed**
+- Reading `chat_font_offset` and the game booleans from client.json is type-checked and clamped, so one bad value no longer throws and resets the rest of the game section.
+- The overlay chat input band, emoji-picker rows and command panel grow with the chat font size (derived on change, floored at the old 14 / 19 px), and the overlay re-clamps its scroll after the new row count is known.
+- The chat dialog's input takes the new chat face on a font change, through the new `dialog::before_page_bands` hook that runs before a page's header and footer heights are read.
+- Switching Settings category snaps the page to its top (`scroll_view::snap_to_top`).
+- The in-world Settings System page's Switch Character button works again: commit 3c0ccfa had emptied its session action (`in_game_screen_dialogs.cpp`).
 - A repeated rejection notice folds into the previous overlay line even when say lines arrived between the two (`last_overlay_line()`).
 - The overlay's unseen-messages pill reappears after its count was cleared (a count of 1 could never reshow it).
 - The top-left chat block fades out over `chat_dialog_fade_seconds` (0.2 s) while the chat dialog is open and back in on close (`chat_overlay::set_hidden_by_dialog`, one presence multiplier, `return_pill::render` alpha); while hidden it takes no input or hover and its input line is closed.
@@ -30,6 +35,16 @@
 - Kit `message_input` (text field with placeholder and send button) and `conversation_view` (clipped message bubbles with name, time and rich-text body).
 - `two_pane` fixed left width and divider, `row_list::draw_dividers`, `scroll_view::scroll_to_end` / `at_end`, and the 1999 whisper colour (150,150,170) as `chat_whisper` in `ui_colors.h`.
 - Lang ids `chat.dialog.title`, `chat.dialog.tab.{chat,messages,social}`, `chat.dialog.filter.{local,faction,system}` and `chat.dialog.placeholder` in `general.hba` `data/lang.json`.
+- Settings window (HB-0610): a left category list on kit `two_pane` + `row_list`, exactly 25% of the inner content width, whose long labels wrap into taller rows; categories System, Graphics, Interface, Gameplay, Sound, with Debug under a "Test build" header in test builds only.
+- Interface category (Scaling, HUD, Chat) and Gameplay category (Movement: run toggle, tap marker; Confirmations).
+- Chat font size setting: a -4..+4 px slider around the 9 px chat face, persisted as `game.chat_font_offset`, applied live to the overlay log, chat dialog log and say bubbles with an integer pitch, re-measured only on change.
+- client.json `game.run_toggle`: the run toggle is saved from the Gameplay checkbox and Ctrl+R.
+- Kit: `row_list::add_item(height)`, `two_pane::set_footer_height` / `footer_rect`, public `two_pane::percent_whole`, `dropdown::natural_width`, slider per-step readouts with `fit_readout` / `natural_width`.
+- Bridge: the Settings list reports as `settings.cat_<name>` list items; new `settings.chat_font_size` slider and `settings.run_toggle` checkbox.
+- Lang ids `settings.tab_interface`, `tab_gameplay`, `section_scaling`, `section_hud`, `section_chat`, `section_movement`, `row_chat_font_size`, `hint_chat_font_size`, `value_chat_font_size`, `list_test_build`, `row_run_toggle`, `hint_run_toggle`.
+- Tree wind trial (HB-0613): `tiles.hba` `sprites/trees/00`, 18 frames of authored 6-frame wind animation for display ids 259, 70 and 212, sliced in the asset with the static frames' pivots.
+- Trees with wind frames cycle them at a per-tree 4 frames/s +-25%, rate and start frame seeded from the tile `tree_phase` on separate multipliers; Tree sway off shows the first wind frame; hover, fireflies and bubble fade apply; every other tree keeps the band sway.
+- The trees group loads once in `loading.step_maps` beside the object art, is reached through `screen_context::tree_sprites`, warns once if missing, and is registered for live pivot reload; a `DEF_CLAUDE_TESTING` load check (`check_animated_trees`) warns when a wind frame's size or pivot differs from its static frame.
 
 **Changed**
 - `chat_overlay` stores say lines (never drawn in the overlay log) with a channel, arrival time, cached clock text and serial per line; the store holds 500 lines and evicts say lines first.
@@ -38,10 +53,23 @@
 - The overlay log's default height is 8 rows (96 px), so saved log heights now show slightly more rows.
 - The dialog's chips are centred in the top band (17 px, equal 4 px gaps), and Recent Conversations uses `prominent_return_pill` (about 84% opaque fill, 2 px gold border, bright ink); the overlay pill keeps `subtle_return_pill`.
 - `client.json` is not rewritten when a dialog's geometry is unchanged.
+- The Settings window is a fixed size measured once from the release pages (Debug never sizes it), capped at the measured Graphics page with its Apply bar; taller pages scroll in their own pane, and the Apply bar and Switch Character / Logout footer sit inside the page pane.
+- UI scale moves to Interface and applies live; only resolution, refresh rate, window mode and aspect stage behind Apply.
+- "Game" is renamed Gameplay; the tap marker moves there from Graphics and the run toggle from Debug, and entering the world no longer turns the run toggle off.
+- client.json keys renamed, each old key read as a fallback when the new one is absent or mistyped: `fps` to `fps_readout`, `warn_before_dropping` to `confirm_drop`, `shop_skip_sell_confirm` to `confirm_sell` (now stored positive); setting id `bar_scale` to `action_bar_scale`, game field `fps` to `fps_readout`.
+- The chat face's size and pitch derive from the chat font offset (`chat_line_height_for` and related, range and clamp in `game_settings.h`); say bubbles keep their source text to re-wrap.
+- `settings_control_bank::rows_of` returns rows cached once after `build()`, so no per-frame vector allocations.
+
+**Removed**
+- The Settings bottom tab strip and the `settings.tabN` bridge ids; lang keys `tab_game`, `section_interface`, `section_numeric`, `row_debug_run`, `hint_debug_run`; `settings_dialog::select_category`, `chat_message_face_in_dialog`, and the dialog's duplicate `percent_whole` and `max_content_height`.
 
 ### Project
 
 **Added**
 - `bin/client/chat_history/` is gitignored.
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560): resizable dialogs with persisted geometry, chips, badges, icon buttons, message input, conversation bubbles, and a per-character on-disk chat history. (2026-10-15)
+**Changed**
+- `hb_driver` flows and self-test use the Settings category ids (`settings.cat_system`) instead of the removed `settings.tab0`.
+- `decisions/settings-window.md` and `decisions/in-game-screen.md` describe the category list, live UI scale, the saved run toggle and the renamed keys.
+
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history; Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); a three-tree authored wind animation trial (HB-0613). (2026-10-15)

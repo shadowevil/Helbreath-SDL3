@@ -369,6 +369,7 @@ namespace hb::client
 		compute_layout(ctx, bands.content_area, bands.tabs_top);
 
 		const int page = active_page();
+		before_page_bands(ctx);
 		const int header_h = page_header_height(page);
 		const int footer_h = page_footer_height(page);
 		const rect& content_area = bands.content_area;
@@ -793,6 +794,7 @@ namespace hb::client
 		rect content_area{};
 		int tabs_top = 0;
 		compute_layout(ctx, content_area, tabs_top);
+		before_page_bands(ctx);
 		const int footer_h = page_footer_height(active_page());
 		return rect{content_area.x, content_area.y + content_area.height - footer_h, content_area.width,
 		            footer_h};
@@ -803,6 +805,7 @@ namespace hb::client
 		rect content_area{};
 		int tabs_top = 0;
 		compute_layout(ctx, content_area, tabs_top);
+		before_page_bands(ctx);
 		const int header_h = page_header_height(active_page());
 		const int rise = header_h > 0 ? std::min(page_header_rise(active_page()), max_header_rise()) : 0;
 		return rect{content_area.x, content_area.y - rise, content_area.width, header_h + rise};

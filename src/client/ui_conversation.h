@@ -29,7 +29,7 @@ namespace hb::client
 	// The faces a conversation draws and measures with, at one density.
 	struct conversation_faces
 	{
-		font& body;   // the message text: chat_message_face_dialog_height (chat_message_face.h), the one chat message size
+		font& body;   // the message text: chat_face_dialog_height_for (chat_message_face.h), the one chat message size
 		font& name;   // the sender's name (the bold face)
 		font& time;   // the time beside it (the small face)
 		font* emoji = nullptr;

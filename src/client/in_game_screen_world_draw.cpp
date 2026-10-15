@@ -14,12 +14,14 @@
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 
 #include "shared/game/tile_geometry.h"
+#include "shared/util/log.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -44,6 +46,75 @@ namespace hb::client
 	{
 		return display_id < object_tree_table_size && object_tree_table[display_id];
 	}
+
+	std::optional<std::uint16_t> in_game_screen::animated_tree_first_frame(std::uint16_t display_id)
+	{
+		for (const animated_tree& tree : animated_trees)
+		{
+			if (tree.display_id == display_id)
+			{
+				return tree.first_frame;
+			}
+		}
+		return std::nullopt;
+	}
+
+	int in_game_screen::animated_tree_frame_offset(double time, double tree_phase)
+	{
+		const double rate_jitter = std::sin(tree_phase * animated_tree_rate_seed);
+		const double rate = animated_tree_frames_per_second * (1.0 + animated_tree_rate_spread * rate_jitter);
+		// the start frame, scrambled on its own multiplier so adjacent trees start well apart
+		const double start = tree_phase * animated_tree_start_frames_per_phase;
+		const double position = std::fmod(time * rate + start, static_cast<double>(animated_tree_frame_count));
+		const double wrapped = position < 0.0 ? position + animated_tree_frame_count : position;
+		const int offset = static_cast<int>(std::floor(wrapped));
+		return std::clamp(offset, 0, animated_tree_frame_count - 1);
+	}
+
+#ifdef DEF_CLAUDE_TESTING
+	void in_game_screen::check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites)
+	{
+		sprite* wind_art = tree_sprites.find(animated_tree_sheet);
+		if (wind_art == nullptr)
+		{
+			return; // the load already warned
+		}
+		for (const animated_tree& tree : animated_trees)
+		{
+			if (!object_is_tree(tree.display_id))
+			{
+				hb::log::warning("animated tree {} is not a tree in the object tree table", tree.display_id);
+			}
+			const game::object_sheet_cell cell = game::object_sheet_cell_of(tree.display_id);
+			sprite* static_art = object_sprites.find(cell.sprite);
+			if (static_art == nullptr || static_art->get_frame_count() <= cell.frame)
+			{
+				hb::log::warning("animated tree {}: no static object frame {}/{}", tree.display_id, cell.sprite,
+				                 cell.frame);
+				continue;
+			}
+			const hb::shared::sprite_sheet::sprite_frame expected = static_art->get_frame(cell.frame);
+			for (int offset = 0; offset < animated_tree_frame_count; ++offset)
+			{
+				const std::size_t index = static_cast<std::size_t>(tree.first_frame) + static_cast<std::size_t>(offset);
+				if (index >= wind_art->get_frame_count())
+				{
+					hb::log::warning("animated tree {}: wind frame {} is past the trees sheet", tree.display_id, index);
+					break;
+				}
+				const hb::shared::sprite_sheet::sprite_frame wind = wind_art->get_frame(index);
+				if (wind.width != expected.width || wind.height != expected.height || wind.pivot_x != expected.pivot_x
+				    || wind.pivot_y != expected.pivot_y)
+				{
+					hb::log::warning("animated tree {}: wind frame {} is {}x{} pivot ({},{}), static is {}x{} "
+					                 "pivot ({},{})",
+					                 tree.display_id, index, wind.width, wind.height, wind.pivot_x, wind.pivot_y,
+					                 expected.width, expected.height, expected.pivot_x, expected.pivot_y);
+				}
+			}
+		}
+	}
+#endif
 
 	double in_game_screen::band_sway_offset(const band_sway& shape, double art_y, double frame_height, double time,
 	                                        double phase)
@@ -574,9 +645,33 @@ namespace hb::client
 						}
 					};
 					draw_bug_pass(false); // the far side of the orbits, behind the branches
+					// HB-0613 trial: a tree with authored wind frames cycles them (sway off: its first frame)
+					const std::optional<std::uint16_t> wind_first = animated_tree_first_frame(item.object->display_id);
+					sprite* wind_art =
+						wind_first.has_value() ? m_context.tree_sprites.find(animated_tree_sheet) : nullptr;
+					const std::size_t wind_needed = wind_first.has_value()
+						? static_cast<std::size_t>(*wind_first) + static_cast<std::size_t>(animated_tree_frame_count)
+						: 0;
+					if (wind_art != nullptr && wind_art->get_frame_count() < wind_needed)
+					{
+						wind_art = nullptr; // a short sheet: this tree keeps the band sway
+					}
 					draw_faded([&]()
 					{
-						if (m_context.graphics.tree_sway)
+						if (wind_art != nullptr)
+						{
+							const int offset =
+								m_context.graphics.tree_sway ? animated_tree_frame_offset(time, tree_phase) : 0;
+							const std::size_t wind_frame =
+								static_cast<std::size_t>(*wind_first) + static_cast<std::size_t>(offset);
+							wind_art->draw(target, wind_frame, anchor_x, anchor_y);
+							if (hovered)
+							{
+								wind_art->draw_tinted_additive(target, wind_frame, anchor_x, anchor_y,
+								                               ui_colors::object_hover_brighten);
+							}
+						}
+						else if (m_context.graphics.tree_sway)
 						{
 							draw_swaying_tree(target, art, cell.frame, frame, art_left, art_top, time, tree_phase,
 							                  untinted_color, tint_blend::alpha);

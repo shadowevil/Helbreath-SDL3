@@ -584,7 +584,7 @@ namespace hb::client
 
 	void in_game_screen::draw_fps_counter(renderer& target)
 	{
-		const fps_display mode = m_context.game.fps;
+		const fps_display mode = m_context.game.fps_readout;
 		if (mode == fps_display::none)
 		{
 			return;

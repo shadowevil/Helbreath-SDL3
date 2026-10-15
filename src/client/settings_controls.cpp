@@ -1,6 +1,8 @@
 #include "settings_controls.h"
 
+#include "chat_message_face.h" // the chat font slider's range and its px read-out
 #include "graphics_settings.h" // the scale sliders' ranges
+#include "lang.h"
 #include "renderer.h"          // the display query behind detect_resolutions / detect_refresh_rates
 #include "screen.h"            // screen_context: the apply/persist callbacks run_applies drives
 
@@ -40,15 +42,34 @@ namespace hb::client
 		using settings_catalog::setting_id;
 		switch (which)
 		{
-		case setting_id::bar_scale:
+		case setting_id::action_bar_scale:
 			control.set_range(min_action_bar_scale, max_action_bar_scale, action_bar_scale_step);
 			break;
 		case setting_id::cursor_scale:
 			control.set_range(min_cursor_scale, max_cursor_scale, cursor_scale_step);
 			break;
+		case setting_id::chat_font_size:
+			apply_chat_font_range(control);
+			break;
 		default:
 			break;
 		}
+	}
+
+	void settings_control_bank::apply_chat_font_range(slider& control)
+	{
+		// whole px steps; each step reads as its offset and the face it lands on, e.g. "+0 (9 px)"
+		constexpr float whole_px_step = 1.0f;
+		control.set_range(static_cast<float>(chat_font_offset_min), static_cast<float>(chat_font_offset_max),
+		                  whole_px_step);
+		std::vector<std::string> readouts;
+		for (int offset = chat_font_offset_min; offset <= chat_font_offset_max; ++offset)
+		{
+			const int face_px = chat_face_px_for(offset);
+			readouts.push_back(std::vformat(lang::get("settings.value_chat_font_size"),
+			                                std::make_format_args(offset, face_px)));
+		}
+		control.set_step_readouts(std::move(readouts));
 	}
 
 	void settings_control_bank::build(const settings_catalog::settings_bundle& values)
@@ -98,6 +119,10 @@ namespace hb::client
 				load_control(find(def.id), values);
 			}
 		}
+		for (const settings_catalog::category which : settings_catalog::active_categories())
+		{
+			m_rows[static_cast<std::size_t>(which)] = gather_rows(which);
+		}
 	}
 
 	bound_setting settings_control_bank::find(settings_catalog::setting_id which) const
@@ -111,7 +136,18 @@ namespace hb::client
 		return bound_setting{found.def, found.tog.get(), found.drop.get(), found.sld.get(), found.seg.get()};
 	}
 
-	std::vector<bound_setting> settings_control_bank::rows_of(settings_catalog::category which) const
+	const std::vector<bound_setting>& settings_control_bank::rows_of(settings_catalog::category which) const
+	{
+		static const std::vector<bound_setting> no_rows;
+		const std::size_t index = static_cast<std::size_t>(which);
+		if (index >= m_rows.size())
+		{
+			return no_rows;
+		}
+		return m_rows[index];
+	}
+
+	std::vector<bound_setting> settings_control_bank::gather_rows(settings_catalog::category which) const
 	{
 		std::vector<bound_setting> rows;
 		for (const settings_catalog::entry& def : settings_catalog::entries_of(which))

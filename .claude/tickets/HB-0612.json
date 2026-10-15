@@ -1,0 +1,24 @@
+{
+  "id": "HB-0612",
+  "summary": "Chat dialog input runs commands but lacks the overlay's command palette and completion",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "ui",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-15T21:06:33Z",
+  "updated": "2026-10-15T21:07:14Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0561"
+    ]
+  },
+  "body": "The chat dialog's message input (kit `message_input`, `chat_dialog.cpp`) sends typed slash commands through the overlay's command path (`chat_overlay::send_typed`), so commands work, but it has none of the overlay input's typing help: no command palette dropdown (HB-0529: invokers grouped by category with descriptions), no value lists for item / creature / parameter choices (HB-0570), and no grey Tab completion after the caret (HB-0529). Reported by the user 2026-10-15 while testing the HB-0561 chat dialog.\n\n| fact | where | status |\n|---|---|---|\n| Commands sent from the dialog run | `chat_dialog.cpp` -> `chat_overlay::send_typed` | user-observed |\n| Overlay palette, value rows, ghost completion live inside `chat_overlay` (`m_command_ghost`, palette rows, `chat_command_input`) | `chat_overlay.h/.cpp`, `chat_command_input.h` (as of 2026-10-15) | read |\n| Dialog input has no palette / completion hookup | `chat_dialog.cpp`, `ui_message_input.cpp` | read, unverified in game |\n| Emoji picker in the dialog input | - | unknown, check while here |\n\nLikely shape: lift the palette + completion out of `chat_overlay` into a kit piece driven by `chat_command_input`, so the overlay and the dialog's `message_input` share one implementation (no copy-paste, per the UI kit rule), with the palette opening above the dialog's input and clamped inside the dialog.\n\n**Done when:** typing `/` in the chat dialog's input shows the same command palette as the overlay, arrow keys / click pick a row, value lists appear for parameters, Tab takes the grey completion, and the overlay's behaviour is unchanged; verified in game with screenshots of both inputs.\n\nSource: user report, 2026-10-15, chat dialog (HB-0561, commit c0bdd55).\n\n**Ruling, 2026-10-15:** in the chat dialog the palette drops UP from the input (user: 'It should drop up instead of drop down, since it can stay within it's dialog'), so it stays inside the dialog; the overlay keeps its drop-down. The shared kit piece takes the open direction from its caller.\n"
+}

@@ -11,12 +11,18 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
 
 ## the window
 
-- **Five rows stage behind Apply; nothing else does.** Resolution, refresh rate, window mode, aspect and UI scale
-  commit TOGETHER: a display mode is one (size, rate, aspect) pick and the UI scale re-bakes the fonts with it, so all
-  five are written first and the union of their declared side effects runs ONCE (`run_applies` fixes the order). Every
-  Sound control instead live-applies and persists on change: a wrong volume is trivially reversible, a wrong display
-  mode can lock the player out, which is what the keep-or-revert confirm is for. Staging is THIS surface's policy (the
-  front-end page applies at once), which is why it is not a flag on the catalog row. (`settings_dialog::commit_resolution`,
+- **A left category list, not bottom tabs** (user, 2026-10-15, HB-0610: the bottom strip had hit its visible limit).
+  System, Graphics, Interface, Gameplay, Sound, then Debug under a "Test build" header in test builds only. The list is
+  exactly 25% of the inner content width and never widens: a long label wraps and makes its row taller. The window is a
+  FIXED size measured once from the widest and tallest release page (Debug never sizes it), capped at the Graphics page
+  with its Apply bar so Graphics never scrolls; a taller page scrolls inside its own pane, and switching category snaps
+  it to its top. (`settings_dialog::measure`.)
+- **Four rows stage behind Apply; nothing else does.** Resolution, refresh rate, window mode and aspect commit TOGETHER
+  (a display mode is one size, rate, aspect pick), so all four are written first and the union of their declared side
+  effects runs ONCE (`run_applies` fixes the order). UI scale moved to Interface and applies live, as on the front-end
+  page (HB-0610); every Sound control live-applies and persists on change too. A wrong volume or scale is trivially
+  reversible, a wrong display mode can lock the player out, which is what the keep-or-revert confirm is for. Staging is
+  THIS surface's policy, which is why it is not a flag on the catalog row. (`settings_dialog::commit_resolution`,
   `settings_dialog::apply_sound_live`.)
 - **Two rows follow the STAGED window-mode pick, not the committed one.** Borderless fullscreen fills the desktop at ITS
   resolution, so the size row does not apply there and is disabled; windowed sizes the window and exclusive fullscreen
@@ -26,7 +32,8 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
 - **The keep-or-revert confirm's callbacks capture `this` and the session-lived `screen_context`, and that is safe only
   because the confirm is modal**: it blocks closing the Settings window beneath it, so the window cannot be destroyed
   while a revert is still pending. The revert restores the previous size, mode, UI scale, rate and aspect and re-runs the
-  SAME applies the commit ran, in the same order, so it undoes exactly what was applied. (`settings_dialog::commit_resolution`.)
+  SAME applies the commit ran, in the same order, so it undoes exactly what was applied. UI scale is no longer part of
+  it (it is not staged). (`settings_dialog::commit_resolution`.)
 - **The revert leaves the Refresh Rate dropdown showing the reverted-away rate: a latent BUG, HB-0187.** The revert path
   (`settings_dialog::reset_display_controls`) re-seeds the staged dropdowns from the live config so what they show is
   what is committed, and then records that as committed so Apply stops pending. It skips the refresh-rate row. The
@@ -35,9 +42,9 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
   window is rebuilt. The skip was carried over unchanged from the hand-written code the catalog binding replaced
   (wave 3 was not allowed to change behaviour), so it is preserved, not designed. Fix: drop the skip, verify over the
   bridge by staging a rate, reverting and reading the dropdown.
-- **Three Game rows and every dev row are flipped from OUTSIDE the window, so they are mirrored in.** Ctrl+M, the
-  drop-confirm modal's "don't ask again" and the sell "Skip" tick all write the same fields the Game page shows, so the
-  tab re-reads them from the live config each frame it is drawn. Every Debug row is mirrored the same way because every
+- **Some Gameplay / Interface rows and every dev row are flipped from OUTSIDE the window, so they are mirrored in.**
+  Ctrl+M, Ctrl+R (the saved run toggle), the drop-confirm modal's "don't ask again" and the sell "Skip" tick all write
+  the same fields the pages show, so the page re-reads them from the live config each frame it is drawn. Every Debug row is mirrored the same way because every
   one has a keyboard shortcut. Every other row is only ever changed here, so it is seeded once and not re-read; the
   mirror takes the list of ids to re-seed for that reason. (`settings_dialog::mirror_live`.)
 - **The hover hint is a three-stage pipeline because only one stage can know the cursor.** `render_rows` resolves WHICH
@@ -95,9 +102,14 @@ bullets share the catalog vocabulary (row, binding, applies, surface) and the wi
   The ripple switch turns the ripple on and off and nothing else: the translucency is the status's, so an unticked box
   still draws an invisible ally faint and steady (`plans/spells.md` 4.80). The chat log's resize grip works the same way,
   and turning it OFF locks the current size rather than resetting it.
-- **A "don't warn me" row is stored inverse of its label.** Both confirmation rows are phrased as "don't warn me", so the
-  CHECKED box means the warning is off; the drop row stores the inverse of the field it binds. That mismatch is exactly
-  the kind that belongs on the row itself rather than in a handler two files away.
+- **A "don't warn me" row is the inverse of what is stored.** Both confirmation rows are phrased as "don't warn me", so
+  the CHECKED box means the warning is off, while `client.json` stores both positively (`game.confirm_drop`,
+  `game.confirm_sell`, true = ask first; HB-0610 renamed them from `warn_before_dropping` and the inverted
+  `shop_skip_sell_confirm`, read once as fallbacks). The inversion lives on the row itself rather than in a handler two
+  files away.
+- **A renamed `client.json` key reads its old name as a fallback** when the new one is absent or the wrong type, and only
+  the new name is written, so a player's saved value carries over (HB-0610: `fps` -> `fps_readout`, and the two
+  confirms). Every key is read type-checked, so one bad value never abandons the rest of its section.
 - **The Debug page is session-only and MUST STAY LAST.** Every Debug row applies nothing and saves nothing, except the
   shadow row, which is the same real graphics setting the Graphics tab carries: it shares that row's binding, applies and
   option list rather than holding a second copy that could drift. Release drops the whole page by shortening the display

@@ -4,6 +4,7 @@
 
 #include "shared/util/claude_testing.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -61,6 +62,17 @@ namespace hb::client
 		       mode == fps_display::average_low || mode == fps_display::low;
 	}
 
+	// HB-0610: the player's chat font size, whole px either side of the chat face (chat_message_face.h), stored as
+	// client.json game.chat_font_offset
+	inline constexpr int chat_font_offset_min = -4;
+	inline constexpr int chat_font_offset_max = 4;
+	inline constexpr int chat_font_offset_default = 0;
+
+	[[nodiscard]] constexpr int clamp_chat_font_offset(int offset)
+	{
+		return std::clamp(offset, chat_font_offset_min, chat_font_offset_max);
+	}
+
 	// minimap_zoom::mid as an int, so this struct does not pull in the minimap's renderer headers
 	constexpr int default_minimap_zoom = 1;
 
@@ -100,17 +112,20 @@ namespace hb::client
 		bool show_exp_value = false;
 		exp_value_format exp_format = exp_value_format::percentage;
 		// FPS read-out: which of the three lines (current / average / 1% low) the on-screen counter shows.
-		fps_display fps = fps_display::none;
+		fps_display fps_readout = fps_display::none;
 		// the corner minimap, shown when on AND the map has minimap data (Game tab, Ctrl+M)
 		bool show_minimap = true;
 		// how the Alt key reveals ground-item name labels (hold while pressed, or toggle on each press).
 		ground_names_mode ground_names = ground_names_mode::hold;
-		// confirm before dropping an item; the Game-tab "Don't warn me" box stores its inverse
+		// confirm before dropping an item (saved as confirm_drop); the Gameplay "No drop warning" row shows its inverse
 		bool warn_before_dropping = true;
-		// "Skip this dialog" ticked on a shop sell confirm
+		// "Skip this dialog" ticked on a shop sell confirm; saved as confirm_sell, its inverse, so both confirm keys
+		// read the same way
 		bool shop_skip_sell_confirm = false;
 		// the chat log's resize grip; off locks the current size (plans/completed/chat_system.md)
 		bool chat_resizable = true;
+		// HB-0610: whole px added to the shared chat face, clamped to the range above on load and on use
+		int chat_font_offset = chat_font_offset_default;
 		// the chat log's size in logical px as the grip left it; 0 = never set (chat_overlay.h clamps it)
 		int chat_log_width = 0;
 		int chat_log_height = 0;
@@ -119,6 +134,8 @@ namespace hb::client
 		// the Home-key latch sparing allies and the caster from your area spells (spells.md 4.58; see
 		// decisions/creatures-and-npcs/combat-ui-and-controls.md)
 		bool safe_attack = false;
+		// the run latch (Ctrl+R and the Gameplay row): walk vs run when no shift is held; saved between sessions
+		bool run_toggle = false;
 
 		// study auto-advances to the next learnable circle when one runs out (plans/completed/magic-shop.md 5c.1)
 		bool spell_study_auto_advance = true;
@@ -155,9 +172,6 @@ namespace hb::client
 		// which search plans click-to-move, an index into path_candidates (HB-0398)
 		int debug_pathfinder = default_debug_pathfinder;
 #endif
-
-		// the run latch (Ctrl+R): walk vs run when no shift is held. Gameplay state, session-only.
-		bool run_toggle = false;
 	};
 
 	// Never throws: a parse failure logs and returns defaults. Graphics owns first-run file creation.

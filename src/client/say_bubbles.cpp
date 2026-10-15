@@ -3,6 +3,7 @@
 #include "content_box.h"        // fill_rounded_rect / stroke_rounded_rect_open_bottom - the kit's chrome
 #include "font.h"
 #include "font_cache.h"        // font_face - the face a world-scaled atlas is resolved from
+#include "game_settings.h"     // chat_font_offset (HB-0610)
 #include "graphics_settings.h" // min_world_text_scale - the world-text rule's own floor
 #include "tooltip_style.h"     // the ONE tooltip look the bubble's plate is drawn in
 #include "ui_colors.h"
@@ -127,7 +128,8 @@ namespace hb::client
 	{
 		// a cast takes the combat face, as the 1999 shout did (SPRFONTS2 type 0), pinned at screen density
 		// speech takes the one chat message face (chat_message_face.h), at screen density
-		return cast ? m_context.font_combat : m_context.fonts.at(font_face::general, chat_message_face_height, 1.0f);
+		return cast ? m_context.font_combat
+		            : m_context.fonts.at(font_face::general, chat_face_height_for(m_face_offset), 1.0f);
 	}
 
 	font& say_bubbles::draw_face_for(bool cast, float glyph_scale) const
@@ -231,7 +233,7 @@ namespace hb::client
 		}
 
 		speaker& who = speaker_for(line.speaker_id);
-		who.queue.push_back(bubble_message{std::move(rows)});
+		who.queue.push_back(bubble_message{std::move(rows), line.text});
 		if (who.queue.size() > say_bubble_queue_limit)
 		{
 			// drop a whole message, the oldest not yet started, so the one being spoken is never cut
@@ -299,8 +301,26 @@ namespace hb::client
 		}
 	}
 
+	void say_bubbles::sync_face()
+	{
+		const int wanted = clamp_chat_font_offset(m_context.game.chat_font_offset);
+		if (wanted == m_face_offset)
+		{
+			return;
+		}
+		m_face_offset = wanted;
+		for (speaker& who : m_speakers)
+		{
+			for (bubble_message& message : who.queue)
+			{
+				message.rows = wrap_message(message.source, false);
+			}
+		}
+	}
+
 	void say_bubbles::update(double step_seconds)
 	{
+		sync_face();
 		for (speaker& who : m_speakers)
 		{
 			// two independent clocks over one head; neither ages the other
@@ -434,7 +454,8 @@ namespace hb::client
 		font& face = draw_face_for(cast, glyph_scale);
 		const color text_color = cast ? ui_colors::chat_cast : ui_colors::chat_say;
 		// the last row is pinned and the block grows upward, so any row count sits at one height
-		const float row_pitch = static_cast<float>(say_bubble_line_height) * glyph_scale;
+		const int line_height = cast ? say_bubble_cast_line_height : chat_line_height_for(m_face_offset);
+		const float row_pitch = static_cast<float>(line_height) * glyph_scale;
 		const float top = last_row_top - static_cast<float>(row_count - 1) * row_pitch;
 		if (!cast)
 		{

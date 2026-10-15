@@ -222,6 +222,10 @@ namespace hb::client
 		}
 #endif
 
+		// Runs before the header and footer heights are read for a layout, so a window whose bands derive from live
+		// settings (the chat dialog's font size) answers them with this frame's values. Default: nothing.
+		virtual void before_page_bands(screen_context& /*ctx*/) {}
+
 		// A fixed, NON-scrolling toolbar band at the top of the content, opaque to clicks (0 = none). Unlike the
 		// footer it also gets keyboard events, and popup events first while page_has_open_popup() is set.
 		[[nodiscard]] virtual int page_header_height(int /*page*/) const { return 0; }

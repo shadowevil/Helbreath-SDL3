@@ -114,7 +114,7 @@ namespace hb::client
 
 	chat_overlay::chat_overlay(screen_context& context)
 		: m_context(context)
-		, m_field(rect{0, 0, chat_log_default_width, chat_input_height}, context.font_label, false,
+		, m_field(rect{0, 0, chat_log_default_width, chat_input_stock_height}, context.font_label, false,
 		          hb::shared::net::chat_wire_text_size)
 	{
 		// the input line is a chromeless field on a transparent overlay: a channel chip and a gold
@@ -178,13 +178,36 @@ namespace hb::client
 	{
 		// Warmed first, then bound, so a later lookup cannot re-bake an earlier reference (font_cache.h);
 		// at scale 1 the body and emoji land on the pinned screen-density entries.
-		const float body_height = chat_message_face_height; // the one chat message size (chat_message_face.h)
+		const float body_height = chat_face_height_for(m_face_offset); // the one chat message size (chat_message_face.h)
 		static_cast<void>(m_context.fonts.at(font_face::general, body_height, m_font_scale));
 		static_cast<void>(m_context.fonts.at(font_face::emoji, emoji_store::emoji_face_height, m_font_scale));
 		static_cast<void>(m_context.fonts.at(font_face::general, chip_face_height, m_font_scale));
 		return chat_faces{m_context.fonts.at(font_face::general, body_height, m_font_scale),
 		                  m_context.fonts.at(font_face::emoji, emoji_store::emoji_face_height, m_font_scale),
 		                  m_context.fonts.at(font_face::general, chip_face_height, m_font_scale)};
+	}
+
+	void chat_overlay::sync_face()
+	{
+		const int wanted = clamp_chat_font_offset(m_context.game.chat_font_offset);
+		if (wanted == m_face_offset)
+		{
+			return;
+		}
+		m_face_offset = wanted;
+		m_line_pitch = chat_line_height_for(wanted);
+		// the typed line and the picker ride the same pitch, floored at their stock size (the chip and emoji are fixed)
+		m_input_height = std::max(chat_input_stock_height, m_line_pitch + chat_input_pitch_extra);
+		m_picker_row_height = std::max(chat_picker_stock_row_height, m_line_pitch + chat_picker_pitch_extra);
+		m_command_key.clear(); // the command rows are measured in the face, so they rebuild at the new size
+		const chat_faces face_set = faces();
+		for (chat_line& line : m_lines)
+		{
+			rewrap(line, face_set);
+		}
+		rebuild_rows();
+		// the visible-row count follows the pitch: ensure_layout recomputes it, then clamps the scroll against it
+		m_layout_dirty = true;
 	}
 
 	int chat_overlay::pixel_floor(int logical) const
@@ -623,7 +646,7 @@ namespace hb::client
 		}
 		m_log_width = clamped_width;
 		m_log_height = clamped_height;
-		// the visible-row count is height / chat_line_height now, so a resize re-measures the whole block
+		// the visible-row count is height / the live pitch, so a resize re-measures the whole block
 		m_layout_dirty = true;
 	}
 
@@ -645,7 +668,7 @@ namespace hb::client
 		{
 			fields.add("width", m_log_width)
 				.add("height", m_log_height)
-				.add("rows", m_log_height / chat_line_height)
+				.add("rows", m_log_height / m_line_pitch)
 				.add("reason", reason);
 		});
 #else
@@ -679,10 +702,10 @@ namespace hb::client
 		m_layout.track = rect{m_layout.log.x + width - track_width, m_layout.log.y, track_width, height};
 		// the grip OVERLAPS the bottom of the track and is tested first, so the corner resizes
 		m_layout.grip = resize_grip_rect(m_layout.log.x + width, m_layout.log.y + height);
-		m_layout.visible_rows = std::max(1, height / chat_line_height);
+		m_layout.visible_rows = std::max(1, height / m_line_pitch);
 
 		const int input_x = m_layout.log.x;
-		m_layout.input = rect{input_x, 0, width, chat_input_height}; // y is placed per frame (below the pill)
+		m_layout.input = rect{input_x, 0, width, m_input_height}; // y is placed per frame (below the pill)
 		// the chip box and the field follow the current word; place_input measures it on a label change
 		m_chip_word.clear();
 
@@ -912,7 +935,7 @@ namespace hb::client
 	{
 		// only the rows band picks: not the panel's scroll track, nor the padding above row zero
 		const int offset = pointer_y - m_picker_track.y;
-		const int row = m_picker_scroll + offset / chat_picker_row_height;
+		const int row = m_picker_scroll + offset / m_picker_row_height;
 		if (offset >= 0 && offset < m_picker_track.height && pointer_x < m_picker_track.x
 		    && row < static_cast<int>(m_picker_matches.size()))
 		{
@@ -1715,7 +1738,7 @@ namespace hb::client
 	int chat_overlay::command_view_height() const
 	{
 		// the emoji list's height is the ceiling; a shorter list shrinks the panel to fit
-		return std::min(m_command_content_height, chat_picker_visible_rows * chat_picker_row_height);
+		return std::min(m_command_content_height, chat_picker_visible_rows * m_picker_row_height);
 	}
 
 	void chat_overlay::reveal_command_row(int index)
@@ -1853,7 +1876,7 @@ namespace hb::client
 	{
 		// the panel SHRINKS to fit its rows: two matches is a two-row panel, not six rows of empty. It hangs from
 		// the input line with no gap - square where it meets the hairline, rounded below (HB-0494)
-		const rect panel{m_layout.log.x, m_layout.input.y + chat_input_height + chat_input_underline_height + top_offset,
+		const rect panel{m_layout.log.x, m_layout.input.y + m_input_height + chat_input_underline_height + top_offset,
 		                 m_layout.log.width, content_height + chat_picker_pad_y * 2};
 		fill_rounded_rect(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_fill, rounded_corners::bottom);
 		stroke_rounded_rect_crisp(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_border, kit_border_px,
@@ -2682,8 +2705,8 @@ namespace hb::client
 	void chat_overlay::draw_log_rows(renderer& target, const chat_faces& face_set) const
 	{
 		font& body = face_set.body;
-		// the glyph box is centred in the tight chat_line_height row; when taller, the clip bleeds by the overhang
-		const int row_text_offset = chat_row_text_offset(body, chat_line_height);
+		// the glyph box is centred in the tight pitch row; when taller, the clip bleeds by the overhang
+		const int row_text_offset = chat_row_text_offset(body, m_line_pitch);
 		const int clip_bleed = std::max(0, -row_text_offset);
 
 		const int total = static_cast<int>(m_rows.size());
@@ -2708,7 +2731,7 @@ namespace hb::client
 			const color shade = with_alpha(ui_colors::text_shadow, ink_alpha);
 			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
 			int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
-			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * chat_line_height;
+			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * m_line_pitch;
 			if (row.row == 0 && line.gm_tag_width > 0 && m_gm_tag != nullptr)
 			{
 				// HB-0479: a share of the text height, centred on it, plain alpha (no blend), before the name
@@ -2717,7 +2740,7 @@ namespace hb::client
 				                    tag_height, ink_alpha);
 				row_x += line.gm_tag_width;
 			}
-			draw_chat_row(target, line.laid, row.row, rich_faces(face_set), body, chat_line_height,
+			draw_chat_row(target, line.laid, row.row, rich_faces(face_set), body, m_line_pitch,
 			              static_cast<float>(row_x), row_y, ink, shade, full_alpha);
 		}
 		target.pop_clip();
@@ -2826,7 +2849,7 @@ namespace hb::client
 	void chat_overlay::draw_channel_chip(renderer& target, font& chip_face, const channel_chip& chip)
 	{
 		// the outline in the channel's colour is what keeps the chip from reading as the message's first word
-		m_layout.chip.y = m_layout.input.y + (chat_input_height - chip_height) / 2;
+		m_layout.chip.y = m_layout.input.y + (m_input_height - chip_height) / 2;
 		draw_chip(target, chip_face, rect{m_layout.chip.x, m_layout.chip.y, m_layout.chip_column, chip_height},
 		          chip.word, chip.ink);
 	}
@@ -2840,7 +2863,7 @@ namespace hb::client
 		font& body = face_set.body;
 		draw_channel_chip(target, face_set.chip, current_chip());
 
-		const int text_y = m_layout.input.y + (chat_input_height - body.get_line_height()) / 2;
+		const int text_y = m_layout.input.y + (m_input_height - body.get_line_height()) / 2;
 
 		// an armed channel clear says so in the empty field, gone the moment anything is typed
 		if (m_channel_clear_presses > 0 && m_field.get_value().empty())
@@ -2865,7 +2888,7 @@ namespace hb::client
 		// the gold hairline under the whole block, dimmed while the local send cooldown runs
 		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? chat_input_cooling_alpha
 		                                                         : ui_colors::gold_label.a;
-		target.fill_rect(rect{m_layout.input.x, m_layout.input.y + chat_input_height, m_layout.input.width,
+		target.fill_rect(rect{m_layout.input.x, m_layout.input.y + m_input_height, m_layout.input.width,
 		                      chat_input_underline_height},
 		                 with_alpha(ui_colors::gold_label, line_alpha));
 	}
@@ -2878,9 +2901,9 @@ namespace hb::client
 			m_picker_panel = rect{};
 			return;
 		}
-		m_picker_panel = draw_dropdown_frame(target, rows * chat_picker_row_height);
+		m_picker_panel = draw_dropdown_frame(target, rows * m_picker_row_height);
 
-		m_picker_track = dropdown_track(m_picker_panel, rows * chat_picker_row_height);
+		m_picker_track = dropdown_track(m_picker_panel, rows * m_picker_row_height);
 
 		target.push_clip(m_picker_panel);
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
@@ -2898,7 +2921,7 @@ namespace hb::client
 			}
 			const emoji_store::shortcode_entry& listed = entries[index];
 			draw_picker_row(target, face_set, listed.shortcode, listed.codepoint,
-			                m_picker_track.y + row * chat_picker_row_height, match == m_picker_selected);
+			                m_picker_track.y + row * m_picker_row_height, match == m_picker_selected);
 		}
 		target.pop_clip();
 		draw_picker_scrollbar(target, rows);
@@ -2909,10 +2932,10 @@ namespace hb::client
 	{
 		if (selected)
 		{
-			draw_dropdown_selection(target, m_picker_panel, row_y, chat_picker_row_height);
+			draw_dropdown_selection(target, m_picker_panel, row_y, m_picker_row_height);
 		}
-		const int emoji_offset = (chat_picker_row_height - face_set.emoji.get_line_height()) / 2;
-		const int label_offset = (chat_picker_row_height - face_set.body.get_line_height()) / 2;
+		const int emoji_offset = (m_picker_row_height - face_set.emoji.get_line_height()) / 2;
+		const int label_offset = (m_picker_row_height - face_set.body.get_line_height()) / 2;
 		// the glyph is centred in a fixed column; emoji are variable-width, so measured x left labels ragged
 		const int column_x = m_picker_panel.x + chat_picker_pad_left;
 		const int glyph_x = column_x + (chat_picker_glyph_column - face_set.emoji.measure_emoji(codepoint)) / 2;
@@ -2972,7 +2995,7 @@ namespace hb::client
 		const int field_left = m_layout.chip_column + chat_chip_text_gap - text_box::text_pad_x;
 		m_layout.chip = rect{m_layout.input.x, m_layout.chip.y, m_layout.chip_column, chip_height};
 		m_layout.field = rect{m_layout.input.x + field_left, m_layout.field.y,
-		                      m_layout.input.width - field_left, chat_input_height};
+		                      m_layout.input.width - field_left, m_input_height};
 	}
 
 	void chat_overlay::place_input(const chat_faces& face_set)
@@ -2991,7 +3014,7 @@ namespace hb::client
 		m_layout.field.y = m_layout.input.y;
 		// set_bounds resets the field's horizontal scroll, so it is re-seated only when the box moves
 		if (m_layout.field.x != m_field_bounds.x || m_layout.field.y != m_field_bounds.y
-		    || m_layout.field.width != m_field_bounds.width)
+		    || m_layout.field.width != m_field_bounds.width || m_layout.field.height != m_field_bounds.height)
 		{
 			m_field_bounds = m_layout.field;
 			m_field.set_bounds(m_field_bounds);
@@ -3005,7 +3028,7 @@ namespace hb::client
 		{
 			// one surface down to the gold hairline, or the field reads as a separate window below the chat
 			const int bottom =
-				m_layout.input.y + chat_input_height + chat_input_underline_height;
+				m_layout.input.y + m_input_height + chat_input_underline_height;
 			area.height = std::max(area.height, bottom - area.y);
 		}
 		return area;
@@ -3018,6 +3041,7 @@ namespace hb::client
 			return; // fully faded out behind the chat dialog
 		}
 		sync_scale();
+		sync_face();
 		const chat_faces face_set = faces();
 		m_field.set_font(face_set.body);
 		m_field.set_emoji_face(&face_set.emoji);

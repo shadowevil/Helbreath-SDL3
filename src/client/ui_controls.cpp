@@ -39,6 +39,13 @@ namespace hb::client
 		m_scroll_display = std::clamp(m_scroll_display + static_cast<float>(delta), 0.0f, static_cast<float>(max_scroll()));
 	}
 
+	void scroll_view::snap_to_top()
+	{
+		m_scroll_target = 0;
+		m_scroll_display = 0.0f;
+		m_dragging = false;
+	}
+
 	int scroll_view::scroll_offset() const
 	{
 		return static_cast<int>(m_scroll_display + 0.5f);
@@ -267,14 +274,34 @@ namespace hb::client
 		m_value = m_min + static_cast<float>(index) * m_step;
 	}
 
+	void slider::fit_readout(font& label_font)
+	{
+		int widest = 0;
+		for (const std::string& readout : m_step_readouts)
+		{
+			widest = std::max(widest, label_font.measure_text(readout));
+		}
+		m_readout_width = widest;
+	}
+
+	int slider::natural_width(int min_track_w) const
+	{
+		const int readout_w = m_readout_width > 0 ? m_readout_width : default_readout_w;
+		return std::max(min_track_w, slider_thumb_w * 2) + readout_gap + readout_w;
+	}
+
+	int slider::step_index() const
+	{
+		const int index = static_cast<int>((m_value - m_min) / m_step + 0.5f);
+		return std::clamp(index, 0, step_count() - 1);
+	}
+
 	rect slider::track_rect() const
 	{
-		// slider (the scale track): a thin 9-slice rail + a draggable knob, with a percentage readout reserved on
-		// the right of the bounds.
-		constexpr int slider_value_w = 42; // right-hand area for the "100%" readout
-		constexpr int slider_value_gap = 6; // gap between the track and the readout
-
-		const int track_w = std::max(slider_thumb_w * 2, m_box.width - slider_value_w - slider_value_gap);
+		// slider (the scale track): a thin 9-slice rail + a draggable knob, with the readout column reserved on the
+		// right of the bounds
+		const int readout_w = m_readout_width > 0 ? m_readout_width : default_readout_w;
+		const int track_w = std::max(slider_thumb_w * 2, m_box.width - readout_w - readout_gap);
 		return rect{m_box.x, m_box.y, track_w, m_box.height};
 	}
 
@@ -293,6 +320,11 @@ namespace hb::client
 
 	std::string slider::readout_text() const
 	{
+		const std::size_t index = static_cast<std::size_t>(step_index());
+		if (index < m_step_readouts.size())
+		{
+			return m_step_readouts[index];
+		}
 		return std::to_string(static_cast<int>(m_value * percent_scale + 0.5f)) + "%";
 	}
 
@@ -540,8 +572,6 @@ namespace hb::client
 	// a small downward caret (filled triangle), right-aligned and vertically centred in `box`
 	void dropdown::draw_caret(renderer& target, const rect& box)
 	{
-		constexpr int caret_w = 7;
-		constexpr int caret_h = 4;
 		const int cx = box.x + box.width - field_text_pad - caret_w;
 		const int cy = box.y + (box.height - caret_h) / 2;
 		for (int row = 0; row < caret_h; ++row)
@@ -553,6 +583,16 @@ namespace hb::client
 			}
 			target.fill_rect(rect{cx + row, cy + row, row_w, 1}, caret_color);
 		}
+	}
+
+	int dropdown::natural_width(font& label_font) const
+	{
+		int widest = 0;
+		for (const std::string& option : m_options)
+		{
+			widest = std::max(widest, label_font.measure_text(option));
+		}
+		return field_text_pad + widest + caret_text_gap + caret_w + field_text_pad;
 	}
 
 	void dropdown::set_options(std::vector<std::string> options)

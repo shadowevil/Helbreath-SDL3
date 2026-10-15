@@ -53,13 +53,6 @@ namespace hb::client
 		// safe to resolve the title here: the registry mints this lazily on open, long after lang::load
 		: closable_dialog(dialog_id::settings, std::string(lang::get("settings.window_title")), dialog_tier::normal)
 	{
-		// the width follows the TABS, so the strip always seats as tabs are added or labels grow
-		const int tab_width = tab_strip::measure_total_width(tab_labels(), ctx.dialog_font_label,
-		                                                     ctx.ui_widgets[ui_widgets::content_box]) +
-		                      tab_side_inset * 2;
-		set_size(std::max(content_min_width, tab_width), panel_height);
-		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window, not the 4:3 sub-view
-
 		// both display lists must exist BEFORE the controls are built: rows resolve options and picks from them
 		m_resolutions = detect_resolutions(ctx.target, ctx.graphics);
 		std::string detected;
@@ -90,6 +83,11 @@ namespace hb::client
 		}
 
 		capture_committed();
+
+		m_panes.set_style(pane_style);
+		m_panes.set_scrollable(pane_side::right, true);
+		measure(ctx); // the fixed size, once
+		center_in(ctx.target.ui_width(), dialog_view_height); // the whole window, not the 4:3 sub-view
 	}
 
 	settings_catalog::settings_bundle settings_dialog::values(screen_context& ctx) const
@@ -133,34 +131,278 @@ namespace hb::client
 		m_on_logout = std::move(on_logout);
 	}
 
-	std::vector<std::string> settings_dialog::tab_labels() const
+	//========================================================================
+	// the category list
+	//========================================================================
+
+	settings_catalog::category settings_dialog::category_of(std::size_t index)
 	{
-		// from the catalog, so the tabs cannot drift from the front-end screen's categories
-		std::vector<std::string> labels;
-		for (const settings_catalog::category which : settings_catalog::active_categories())
-		{
-			labels.emplace_back(lang::get(settings_catalog::label_of(which)));
-		}
-		return labels;
+		const auto categories = settings_catalog::active_categories();
+		return index < categories.size() ? categories[index] : settings_catalog::category::system;
 	}
 
-	int settings_dialog::page_content_height(int page) const
+	settings_catalog::category settings_dialog::active_category() const
 	{
-		// measured from the catalog rows, so a new setting can never land below the scroll extent
-		// the Sound page's catalog rows start under its generated volume rows
-		const int table_top = category_of(page) == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
-		// the SAME walk layout_rows and render_rows run
+		return category_of(m_category);
+	}
+
+	void settings_dialog::select_index(std::size_t index)
+	{
+		if (index >= settings_catalog::active_categories().size())
+		{
+			return;
+		}
+		m_category = index;
+		m_categories.set_selected(static_cast<int>(index));
+		// a category opens at its top, never part-scrolled by the one before it
+		m_panes.scroll(pane_side::right).snap_to_top();
+		m_hover.set_candidate({});
+	}
+
+	void settings_dialog::build_category_list(int list_w, screen_context& ctx)
+	{
+		// a label wraps inside the list's FIXED width and its row grows to fit; it never widens the list
+		const int wrap_w = std::max(1, list_w - 2 * pane_inset - 2 * list_text_pad_x);
+		const rich_text::faces label_faces{ctx.dialog_font_regular};
+		m_category_labels.clear();
+		m_categories.clear();
+		m_categories.set_header_metrics(list_note_metrics);
+		for (const settings_catalog::category which : settings_catalog::active_categories())
+		{
+			if (which == settings_catalog::category::debug)
+			{
+				m_categories.add_header(std::string(lang::get("settings.list_test_build")));
+			}
+			rich_text::block laid = rich_text::make(lang::get(settings_catalog::label_of(which)), {}, label_faces,
+			                                        wrap_w);
+			m_categories.add_item(laid.height + 2 * list_row_pad_y);
+			m_category_labels.push_back(std::move(laid));
+		}
+		m_categories.set_selected(static_cast<int>(m_category));
+	}
+
+	void settings_dialog::render_category_list(renderer& target, screen_context& ctx)
+	{
+		m_panes.draw_box(target, pane_side::left);
+		m_categories.draw_washes(target);
+		m_categories.draw_headers(target, ctx.dialog_font_label, section_ink::plain, list_text_pad_x);
+		const rich_text::faces label_faces{ctx.dialog_font_regular};
+		for (int item = 0; item < m_categories.item_count(); ++item)
+		{
+			const std::size_t index = static_cast<std::size_t>(item);
+			if (index >= m_category_labels.size())
+			{
+				break;
+			}
+			const rect row = m_categories.item_rect(item);
+			const color ink =
+				m_categories.state_of(item) == row_state::selected ? ui_colors::gold_title : ui_colors::panel_body;
+			rich_text::draw(target, m_category_labels[index], label_faces, row.x + list_text_pad_x,
+			                row.width - 2 * list_text_pad_x, static_cast<float>(row.y + list_row_pad_y),
+			                rich_text::align::left, ink, rich_text::no_shadow, 1.0);
+		}
+	}
+
+	//========================================================================
+	// the fixed size, measured once
+	//========================================================================
+
+	int settings_dialog::measure_control_width(screen_context& ctx)
+	{
+		// every dropdown and slider shares one column, as wide as the widest option or read-out needs; the dev Debug
+		// page's controls take that column as it is, so a test build's window is as wide as a release one
+		font& body = ctx.dialog_font_regular;
+		int widest = 0;
+		for (const settings_catalog::category which : settings_catalog::active_categories())
+		{
+			if (which == settings_catalog::category::debug)
+			{
+				continue;
+			}
+			for (const bound_setting& row : m_controls.rows_of(which))
+			{
+				if (row.drop != nullptr)
+				{
+					widest = std::max(widest, row.drop->natural_width(body));
+				}
+				else if (row.sld != nullptr)
+				{
+					row.sld->fit_readout(body);
+					widest = std::max(widest, row.sld->natural_width(slider_min_track_w));
+				}
+			}
+		}
+		return std::max(widest, m_master_volume.natural_width(slider_min_track_w));
+	}
+
+	int settings_dialog::row_need_width(const bound_setting& row, int indent, screen_context& ctx) const
+	{
+		font& body = ctx.dialog_font_regular;
+		int label = body.measure_text(lang::get(row.def->label));
+		if (!row.def->hint.empty())
+		{
+			label += hint_marker_width(ctx.dialog_font_icon);
+		}
+		int control = 0;
+		if (row.tog != nullptr)
+		{
+			control = checkbox_size;
+		}
+		else if (row.drop != nullptr || row.sld != nullptr)
+		{
+			control = m_control_w;
+		}
+		else if (row.seg != nullptr)
+		{
+			// segments are buttons, so they measure in the kit button label face
+			if (!row.seg->measured())
+			{
+				row.seg->measure(ctx.dialog_font_label);
+			}
+			control = std::max(m_control_w, row.seg->natural_width());
+		}
+		return indent + label + label_control_gap + control;
+	}
+
+	std::string settings_dialog::server_time_value(screen_context& ctx)
+	{
+		return ctx.session.has_server_time ? server_time_text(ctx)
+		                                   : std::string(lang::get("settings.value_not_connected"));
+	}
+
+	std::string settings_dialog::ping_value(screen_context& ctx)
+	{
+		if (!ctx.session.has_server_ping)
+		{
+			return std::string(lang::get("settings.value_none"));
+		}
+		return std::vformat(lang::get("settings.value_ping_ms"), std::make_format_args(ctx.session.server_ping_ms));
+	}
+
+	int settings_dialog::page_need_width(settings_catalog::category which, screen_context& ctx) const
+	{
+		font& body = ctx.dialog_font_regular;
+		int need = 0;
+		section_band_walk walk{dialog_sections, 0, row_h};
+		const std::string server_time = server_time_value(ctx);
+		const std::string ping = ping_value(ctx);
+		for (const bound_setting& row : m_controls.rows_of(which))
+		{
+			const section_band_walk::placement at = walk.next(row.def->section);
+			if (at.opens_section)
+			{
+				need = std::max(need, body.measure_text(lang::get(row.def->section)));
+			}
+			if (row.def->control == settings_catalog::kind::info)
+			{
+				// a read-out: its label, then its live value right-aligned; measured as drawn, as render_system_page
+				// right-aligns it (HB-0297)
+				const std::string value = info_value(row.def->id, ctx, server_time, ping);
+				need = std::max(need, body.measure_text_drawn(ctx.target, lang::get(row.def->label)) + label_control_gap +
+				                          body.measure_text_drawn(ctx.target, value));
+				continue;
+			}
+			need = std::max(need, row_need_width(row, at.indent, ctx));
+		}
+		if (which == settings_catalog::category::sound)
+		{
+			// the generated volume rows: label, slider, then the enabled tick's column
+			const int controls = label_control_gap + m_control_w + mute_column_width();
+			need = std::max(need, body.measure_text(lang::get("settings.sound_master")) + controls);
+			for (const std::string_view label_id : channel_label_ids)
+			{
+				need = std::max(need, body.measure_text(lang::get(label_id)) + controls);
+			}
+		}
+		return need;
+	}
+
+	int settings_dialog::footer_need_width(screen_context& ctx) const
+	{
+		const int apply = ctx.dialog_font_regular.measure_text(lang::get("settings.apply_prompt")) + apply_prompt_gap +
+		                  apply_w;
+		const int session = switch_btn_w + session_btn_gap + logout_btn_w;
+		return std::max(apply, session);
+	}
+
+	int settings_dialog::page_height(settings_catalog::category which) const
+	{
+		// the SAME walk layout_rows and render_rows run; the Sound page's catalog rows start under its volume rows
+		const int table_top = which == settings_catalog::category::sound ? sound_volume_rows_height() : 0;
 		section_band_walk walk{dialog_sections, table_top + row_pad, row_h};
-		for (const bound_setting& row : rows_for(page))
+		for (const bound_setting& row : m_controls.rows_of(which))
 		{
 			walk.next(row.def->section);
 		}
-		int height = walk.end_y();
-		if (category_of(page) == settings_catalog::category::graphics)
+		return walk.end_y() + row_pad;
+	}
+
+	int settings_dialog::page_need_height(settings_catalog::category which) const
+	{
+		const bool has_footer =
+			which == settings_catalog::category::graphics || which == settings_catalog::category::system;
+		return page_height(which) + 2 * pane_inset + (has_footer ? footer_band_h : 0);
+	}
+
+	void settings_dialog::measure(screen_context& ctx)
+	{
+		m_control_w = measure_control_width(ctx);
+		// the release categories set the page size, so a test build's Debug page never widens or heightens it (only
+		// the list's own Debug entry counts, below, since the list never scrolls)
+		int page_w = footer_need_width(ctx);
+		int need_h = 0;
+		for (const settings_catalog::category which : settings_catalog::active_categories())
 		{
-			height += row_pad; // Apply lives in the footer; leave it breathing room
+			if (which == settings_catalog::category::debug)
+			{
+				continue;
+			}
+			page_w = std::max(page_w, page_need_width(which, ctx));
+			need_h = std::max(need_h, page_need_height(which));
 		}
-		return height;
+		// the page pane: the rows, their side padding, the scrollbar's column and the pane's own inset
+		const int pane_w = page_w + 2 * page_pad_x + scroll_view::scrollbar_width + 2 * pane_inset;
+		// the list is a quarter of the inner width, so the page's three quarters (less the gutter) must seat the pane
+		const int page_share = two_pane::percent_whole - list_percent;
+		int inner_w = ((pane_w + pane_gutter) * two_pane::percent_whole + page_share - 1) / page_share;
+		inner_w = std::max(inner_w, title_content_width(ctx));
+		two_pane_style style = pane_style;
+		style.left_width = inner_w * list_percent / two_pane::percent_whole;
+		m_panes.set_style(style);
+		m_content_w = inner_w;
+
+		build_category_list(style.left_width, ctx);
+		// the tallest the content gets is what the Graphics page needs with its Apply bar, so it fits whole and a
+		// taller page (Interface, Debug) scrolls in its pane; the list never scrolls, so it always fits
+		const int list_need = m_categories.content_height() + 2 * list_pad_y + 2 * pane_inset;
+		const int page_cap = page_need_height(settings_catalog::category::graphics);
+		m_content_h = std::max(std::min(need_h, page_cap), list_need);
+		set_content_size(m_content_w, m_content_h, ctx);
+	}
+
+	//========================================================================
+	// layout
+	//========================================================================
+
+	int settings_dialog::page_content_height(int /*page*/) const
+	{
+		return 0; // the page pane owns the scroll; the window itself never scrolls
+	}
+
+	int settings_dialog::footer_height() const
+	{
+		const settings_catalog::category which = active_category();
+		// the Graphics footer only takes space (and shows the Apply button) while a change is pending
+		if (which == settings_catalog::category::graphics && resolution_pending())
+		{
+			return footer_band_h;
+		}
+		// the System footer carries the in-game Switch Character / Logout buttons (only when those actions are wired)
+		if (which == settings_catalog::category::system && has_session_actions())
+		{
+			return footer_band_h;
+		}
+		return 0;
 	}
 
 	bool settings_dialog::resolution_pending() const
@@ -177,111 +419,58 @@ namespace hb::client
 
 	rect settings_dialog::apply_button_rect(const rect& footer) const
 	{
-		return rect{footer.x + footer.width - apply_w, footer.y + (footer.height - apply_h) / 2, apply_w, apply_h};
+		return rect{footer.x + footer.width - footer_pad - apply_w, footer.y + (footer.height - apply_h) / 2,
+		            apply_w, apply_h};
 	}
 
 	void settings_dialog::system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const
 	{
 		// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
-		const int sx = footer.x;
+		const int sx = footer.x + footer_pad;
 		switch_rect = rect{sx, footer.y + (footer.height - switch_btn_h) / 2, switch_btn_w, switch_btn_h};
 		logout_rect = rect{sx + switch_btn_w + session_btn_gap, footer.y + (footer.height - logout_btn_h) / 2,
 		                   logout_btn_w, logout_btn_h};
 	}
 
-	int settings_dialog::page_footer_height(int page) const
+	const std::vector<bound_setting>& settings_dialog::active_rows() const
 	{
-		// the Graphics footer only takes space (and shows the Apply button) while a change is pending
-		if (page == page_graphics && resolution_pending())
+		return m_controls.rows_of(active_category());
+	}
+
+	void settings_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	{
+		m_panes.set_footer_height(pane_side::right, footer_height());
+		m_panes.layout(area);
+		const rect list_view = m_panes.content_rect(pane_side::left);
+		m_categories.layout(list_view, list_view.y + list_pad_y);
+
+		const settings_catalog::category which = active_category();
+		m_panes.set_content_height(pane_side::right, page_height(which));
+		scroll_view& page_scroll = m_panes.scroll(pane_side::right);
+		const rect& view = page_scroll.viewport();
+		// the scrollbar's column is always held back, so a page's controls never shift as it starts to overflow
+		m_page_area = rect{view.x + page_pad_x, view.y, view.width - 2 * page_pad_x - scroll_view::scrollbar_width,
+		                   view.height};
+		m_top_y = view.y - page_scroll.scroll_offset();
+		m_rows_top = m_top_y;
+		if (which == settings_catalog::category::sound)
 		{
-			return apply_h + footer_pad * 2;
+			layout_sound(); // per-channel rows, generated rather than declared
+			m_rows_top = m_top_y + sound_volume_rows_height();
 		}
-		// the System footer carries the in-game Switch Character / Logout buttons (only when those actions are wired)
-		if (page == page_system && has_session_actions())
-		{
-			return switch_btn_h + footer_pad * 2;
-		}
-		return 0;
+		layout_rows(active_rows(), ctx); // System's read-outs have no controls, so this no-ops for them
 	}
 
-	void settings_dialog::apply_sound_live(screen_context& ctx)
+	void settings_dialog::layout_rows(const std::vector<bound_setting>& rows, screen_context& ctx)
 	{
-		// live-apply: currently-playing voices adopt the new mix immediately, then persist the choice
-		run_applies(ctx, settings_catalog::apply_flags::reapply_audio | settings_catalog::apply_flags::persist_sound);
-	}
-
-	// (see .claude/design/decisions/settings-window.md)
-	void settings_dialog::reset_display_controls(screen_context& ctx)
-	{
-		// the revert path: re-seed every staged dropdown, refresh rate included (HB-0187), and treat them as committed
-		const settings_catalog::settings_bundle live = values(ctx);
-		for (const settings_catalog::setting_id which : staged_display_ids)
-		{
-			load_control(m_controls.find(which), live);
-		}
-		capture_committed();
-	}
-
-	// (see .claude/design/decisions/settings-window.md)
-	void settings_dialog::commit_resolution(screen_context& ctx)
-	{
-		const graphics_settings previous = ctx.graphics; // for the revert
-		// the staged rows commit TOGETHER: all written first, then their applies run once for the union
-		settings_catalog::settings_bundle live = values(ctx);
-		settings_catalog::apply_flags staged_applies = settings_catalog::apply_flags::none;
-		for (const bound_setting& row : rows_for(page_graphics))
-		{
-			if (!is_staged(row.def->id))
-			{
-				continue;
-			}
-			store_control(row, live);
-			staged_applies = staged_applies | row.def->on_change;
-		}
-		run_applies(ctx, staged_applies);
-		capture_committed();
-
-		// a confirm that auto-reverts on the timeout; `this` outlives it (the modal blocks closing this window)
-		auto on_keep = []() {}; // the applied settings stay (already persisted)
-		auto on_revert = [this, &ctx, previous, staged_applies]() {
-			ctx.graphics.output_width = previous.output_width;
-			ctx.graphics.output_height = previous.output_height;
-			ctx.graphics.mode = previous.mode;
-			ctx.graphics.ui_scale = previous.ui_scale;
-			ctx.graphics.refresh_rate = previous.refresh_rate;
-			ctx.graphics.aspect = previous.aspect;
-			run_applies(ctx, staged_applies); // undo exactly what the commit applied, in the same order
-			reset_display_controls(ctx);
-		};
-		auto confirm = std::make_unique<confirm_dialog>(
-			dialog_id::settings_confirm, std::string(lang::get("settings.confirm_display_title")),
-			std::string(lang::get("settings.confirm_display_body")), resolution_confirm_timeout_seconds,
-			std::move(on_keep), std::move(on_revert));
-		spawn(std::move(confirm));
-	}
-
-	settings_catalog::category settings_dialog::category_of(int page)
-	{
-		const auto categories = settings_catalog::active_categories();
-		const std::size_t index = static_cast<std::size_t>(page);
-		return index < categories.size() ? categories[index] : settings_catalog::category::system;
-	}
-
-	std::vector<bound_setting> settings_dialog::rows_for(int page) const
-	{
-		return m_controls.rows_of(category_of(page));
-	}
-
-	void settings_dialog::layout_rows(const rect& area, int top_y, const std::vector<bound_setting>& rows,
-	                                  screen_context& ctx)
-	{
-		section_band_walk walk{dialog_sections, top_y + row_pad, row_h};
-		const int control_w = std::min(control_max_w, area.width - label_col);
+		const rect& area = m_page_area;
+		section_band_walk walk{dialog_sections, m_rows_top + row_pad, row_h};
 		for (const bound_setting& row : rows)
 		{
 			const section_band_walk::placement at = walk.next(row.def->section);
 			// controls RIGHT-align to one margin while labels stay left, as on the front-end page
-			const int control_x = area.x + area.width - control_w;
+			const int control_x = area.x + area.width - m_control_w;
+			const int control_y = at.row_y + (row_h - control_h) / 2;
 			if (row.tog != nullptr)
 			{
 				// the box in the right-edge column, label left; the whole row stays clickable
@@ -290,11 +479,11 @@ namespace hb::client
 			}
 			else if (row.drop != nullptr)
 			{
-				row.drop->set_bounds(rect{control_x, at.row_y + (row_h - control_h) / 2, control_w, control_h});
+				row.drop->set_bounds(rect{control_x, control_y, m_control_w, control_h});
 			}
 			else if (row.sld != nullptr)
 			{
-				row.sld->set_bounds(rect{control_x, at.row_y + (row_h - control_h) / 2, control_w, control_h});
+				row.sld->set_bounds(rect{control_x, control_y, m_control_w, control_h});
 			}
 			else if (row.seg != nullptr)
 			{
@@ -303,90 +492,20 @@ namespace hb::client
 				                      hint_marker_width(ctx.dialog_font_icon);
 				// segments are buttons, so they measure and draw in the kit button label face
 				row.seg->set_bounds(place_segmented(*row.seg, ctx.dialog_font_label, label_end, area.x + area.width,
-				                                    control_w, at.row_y + (row_h - control_h) / 2, control_h));
+				                                    m_control_w, control_y, control_h));
 			}
 		}
 	}
 
-	void settings_dialog::render_rows(renderer& target, const rect& area,
-	                                  const std::vector<bound_setting>& rows, screen_context& ctx)
-	{
-		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		font& body = ctx.dialog_font_regular;
-		// layout_rows' walk from the same origin, so headings land in its bands (toggles expose no bounds)
-		section_band_walk walk{dialog_sections, m_top_y + row_pad, row_h};
-		// the hover hint resolves here: only the render pass knows the cursor in this window's space
-		int cursor_x = 0;
-		int cursor_y = 0;
-		cursor_local_point(ctx, cursor_x, cursor_y);
-		m_hover.set_candidate({});
-		for (const bound_setting& row : rows)
-		{
-			const section_band_walk::placement at = walk.next(row.def->section);
-			if (at.opens_section)
-			{
-				// set apart as on the front-end page: a different ink, a rule, and the rows indented under it
-				draw_section_header(target, body, lang::get(row.def->section), area.x, at.heading_y, area.width,
-				                    dialog_sections, section_ink::plain);
-			}
-			const int indent = at.indent;
-			const int y = at.row_y;
-			const std::string_view label = lang::get(row.def->label);
-			const int label_y = y + (row_h - body.get_line_height()) / 2;
-			int badge_x = 0; // where this row's info badge goes, once its label has been drawn
-			if (row.tog != nullptr)
-			{
-				row.tog->render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, label, ui_colors::gold_label);
-				badge_x = area.x + indent + body.measure_text(label);
-			}
-			else
-			{
-				body.draw_text(target, label, area.x + indent, label_y, ui_colors::gold_label);
-				badge_x = area.x + indent + body.measure_text(label);
-				if (row.drop != nullptr)
-				{
-					row.drop->render_closed(target, kit, body);
-				}
-				else if (row.seg != nullptr)
-				{
-					row.seg->render(target, ctx.dialog_font_label);
-				}
-				else
-				{
-					row.sld->render(target, kit, body);
-				}
-			}
-			// a label carrying a hint gets a small circled "i", so the hint is discoverable
-			if (!row.def->hint.empty())
-			{
-				draw_hint_marker(target, ctx.dialog_font_icon, badge_x, label_y, ui_colors::panel_hint);
-			}
-			// the LABEL column only (never over a control being adjusted), and only inside the visible area:
-			// a row scrolled out of view keeps its y and would otherwise claim the hover
-			if (!row.def->hint.empty() && area.contains(cursor_x, cursor_y))
-			{
-				const int label_x = area.x + indent;
-				const rect label_area{label_x, y,
-				                      body.measure_text(label) +
-				                          hint_marker_width(ctx.dialog_font_icon),
-				                      row_h};
-				if (label_area.contains(cursor_x, cursor_y))
-				{
-					m_hover.set_candidate(row.def->hint);
-				}
-			}
-		}
-	}
-
-	void settings_dialog::layout_sound(const rect& area, int top_y)
+	void settings_dialog::layout_sound()
 	{
 		// [label] at the left edge, [slider][box] right-aligned; the box is an ENABLED tick (checked = plays)
-		int y = top_y + row_pad;
+		const rect& area = m_page_area;
+		int y = m_top_y + row_pad;
 		const int box_col = mute_column_width();
-		const int control_w = std::min(control_max_w, area.width - label_col) - box_col;
 		const auto place_row = [&](slider& control, toggle& box) {
 			const int control_y = y + (row_h - control_h) / 2;
-			control.set_bounds(rect{area.x + area.width - box_col - control_w, control_y, control_w, control_h});
+			control.set_bounds(rect{area.x + area.width - box_col - m_control_w, control_y, m_control_w, control_h});
 			// the tick owns only the rightmost column, so the slider keeps its own hit area intact
 			box.set_box_on_right(true);
 			box.set_bounds(rect{area.x + area.width - box_col, y, box_col, row_h});
@@ -401,43 +520,111 @@ namespace hb::client
 		}
 	}
 
-	void settings_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
+	int settings_dialog::sound_volume_rows_height()
 	{
-		m_top_y = top_y;
-		if (category_of(page) == settings_catalog::category::sound)
-		{
-			layout_sound(area, top_y); // per-channel rows, generated rather than declared
-			// then the specific-sound toggles, from the catalog like any other page
-			m_top_y = top_y + sound_volume_rows_height();
-			layout_rows(area, m_top_y, rows_for(page), ctx);
-			return;
-		}
-		layout_rows(area, top_y, rows_for(page), ctx); // System's read-outs have no controls, so this no-ops
+		return (master_rows + sound_channel_count) * row_h;
 	}
 
-	void settings_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
+	//========================================================================
+	// rendering
+	//========================================================================
+
+	void settings_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
 	{
-		switch (page)
+		render_category_list(target, ctx);
+		m_panes.draw_box(target, pane_side::right);
+		m_panes.begin(target, pane_side::right);
+		render_page(target, ctx);
+		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
+		render_footer(target, ctx);
+	}
+
+	void settings_dialog::render_page(renderer& target, screen_context& ctx)
+	{
+		mirror_live(ctx, live_game_ids); // so a page never disagrees with the outside changes
+		switch (active_category())
 		{
-		case page_system:
-			render_system_page(target, area, ctx);
+		case settings_catalog::category::system:
+			render_system_page(target, ctx);
 			break;
-		case page_graphics:
-			render_graphics_page(target, area, ctx);
+		case settings_catalog::category::graphics:
+			render_graphics_page(target, ctx);
 			break;
-		case page_game:
-			render_game_page(target, area, ctx);
-			break;
-		case page_sound:
-			render_sound_page(target, area, ctx);
+		case settings_catalog::category::sound:
+			render_sound_page(target, ctx);
 			break;
 #ifdef DEF_CLAUDE_TESTING
-		case page_debug:
-			render_debug_page(target, area, ctx);
+		case settings_catalog::category::debug:
+			render_debug_page(target, ctx);
 			break;
 #endif
 		default:
+			render_rows(target, active_rows(), ctx);
 			break;
+		}
+	}
+
+	void settings_dialog::render_rows(renderer& target, const std::vector<bound_setting>& rows, screen_context& ctx)
+	{
+		const rect& area = m_page_area;
+		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+		font& body = ctx.dialog_font_regular;
+		// layout_rows' walk from the same origin, so headings land in its bands (toggles expose no bounds)
+		section_band_walk walk{dialog_sections, m_rows_top + row_pad, row_h};
+		// the hover hint resolves here: only the render pass knows the cursor in this window's space
+		int cursor_x = 0;
+		int cursor_y = 0;
+		cursor_local_point(ctx, cursor_x, cursor_y);
+		const bool cursor_on_page = m_panes.scroll(pane_side::right).viewport().contains(cursor_x, cursor_y);
+		m_hover.set_candidate({});
+		for (const bound_setting& row : rows)
+		{
+			const section_band_walk::placement at = walk.next(row.def->section);
+			if (at.opens_section)
+			{
+				// set apart as on the front-end page: a different ink, a rule, and the rows indented under it
+				draw_section_header(target, body, lang::get(row.def->section), area.x, at.heading_y, area.width,
+				                    dialog_sections, section_ink::plain);
+			}
+			const int indent = at.indent;
+			const int y = at.row_y;
+			const std::string_view label = lang::get(row.def->label);
+			const int label_y = y + (row_h - body.get_line_height()) / 2;
+			const int badge_x = area.x + indent + body.measure_text(label); // the info badge, after the label
+			if (row.tog != nullptr)
+			{
+				row.tog->render(target, checkbox_font(ctx.fonts, window_scale(ctx)), body, label, ui_colors::gold_label);
+			}
+			else
+			{
+				body.draw_text(target, label, area.x + indent, label_y, ui_colors::gold_label);
+				if (row.drop != nullptr)
+				{
+					row.drop->render_closed(target, kit, body);
+				}
+				else if (row.seg != nullptr)
+				{
+					row.seg->render(target, ctx.dialog_font_label);
+				}
+				else if (row.sld != nullptr)
+				{
+					row.sld->render(target, kit, body);
+				}
+			}
+			if (row.def->hint.empty())
+			{
+				continue;
+			}
+			// a label carrying a hint gets a small circled "i", so the hint is discoverable
+			draw_hint_marker(target, ctx.dialog_font_icon, badge_x, label_y, ui_colors::panel_hint);
+			// the LABEL column only (never over a control being adjusted), and only inside the visible page: a row
+			// scrolled out of view keeps its y and would otherwise claim the hover
+			const int label_x = area.x + indent;
+			const rect label_area{label_x, y, badge_x - label_x + hint_marker_width(ctx.dialog_font_icon), row_h};
+			if (cursor_on_page && label_area.contains(cursor_x, cursor_y))
+			{
+				m_hover.set_candidate(row.def->hint);
+			}
 		}
 	}
 
@@ -478,34 +665,28 @@ namespace hb::client
 		}
 	}
 
-	void settings_dialog::render_system_page(renderer& target, const rect& area, screen_context& ctx)
+	void settings_dialog::render_system_page(renderer& target, screen_context& ctx)
 	{
 		font& body = ctx.dialog_font_regular;
-		std::string server_time{lang::get("settings.value_not_connected")};
-		std::string ping{lang::get("settings.value_none")};
-		if (ctx.session.has_server_time)
-		{
-			server_time = server_time_text(ctx);
-		}
-		if (ctx.session.has_server_ping)
-		{
-			ping = std::vformat(lang::get("settings.value_ping_ms"), std::make_format_args(ctx.session.server_ping_ms));
-		}
+		const rect& area = m_page_area;
+		const std::string server_time = server_time_value(ctx);
+		const std::string ping = ping_value(ctx);
 		// the labels come from the catalog like every other page; only the values are computed here
-		int y = m_top_y + row_pad;
-		for (const bound_setting& row : rows_for(page_system))
+		int y = m_rows_top + row_pad;
+		for (const bound_setting& row : active_rows())
 		{
 			const std::string value = info_value(row.def->id, ctx, server_time, ping);
-			body.draw_text(target, lang::get(row.def->label), area.x, y, ui_colors::gold_label);
-			// values right-align to the controls' margin, so System reads as one column with the other tabs; measured
+			const int text_y = y + (row_h - body.get_line_height()) / 2;
+			body.draw_text(target, lang::get(row.def->label), area.x, text_y, ui_colors::gold_label);
+			// values right-align to the controls' margin, so System reads as one column with the other pages; measured
 			// as drawn, since a UI-scale scope can widen the run past measure_text (HB-0297)
-			body.draw_text(target, value, area.x + area.width - body.measure_text_drawn(target, value), y,
+			body.draw_text(target, value, area.x + area.width - body.measure_text_drawn(target, value), text_y,
 			               ui_colors::panel_body);
 			y += row_h;
 		}
 	}
 
-	void settings_dialog::render_graphics_page(renderer& target, const rect& area, screen_context& ctx)
+	void settings_dialog::render_graphics_page(renderer& target, screen_context& ctx)
 	{
 		// availability follows the STAGED window-mode pick: borderless fills the desktop at ITS resolution
 		const int mode_pick = selection_of(settings_catalog::setting_id::window_mode);
@@ -518,16 +699,10 @@ namespace hb::client
 		{
 			aspect->set_enabled(mode_pick != settings_catalog::window_mode_option_windowed);
 		}
-		render_rows(target, area, rows_for(page_graphics), ctx);
+		render_rows(target, active_rows(), ctx);
 	}
 
-	void settings_dialog::render_game_page(renderer& target, const rect& area, screen_context& ctx)
-	{
-		mirror_live(ctx, live_game_ids); // so the tab never disagrees with the outside changes
-		render_rows(target, area, rows_for(page_game), ctx);
-	}
-
-	void settings_dialog::render_sound_page(renderer& target, const rect& area, screen_context& ctx)
+	void settings_dialog::render_sound_page(renderer& target, screen_context& ctx)
 	{
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& body = ctx.dialog_font_regular;
@@ -535,7 +710,7 @@ namespace hb::client
 		const auto volume_row = [&](slider& control, toggle& box, std::string_view label) {
 			const rect bounds = control.bounds();
 			const int label_y = bounds.y + (control_h - body.get_line_height()) / 2;
-			body.draw_text(target, label, area.x, label_y, ui_colors::gold_label);
+			body.draw_text(target, label, m_page_area.x, label_y, ui_colors::gold_label);
 			control.render(target, kit, body);
 			box.render(target, box_font, body, {}); // the bare tick; the row's own label names it
 		};
@@ -544,32 +719,73 @@ namespace hb::client
 		{
 			volume_row(m_channel_volume[channel], m_channel_enabled[channel], lang::get(channel_label_ids[channel]));
 		}
-		render_rows(target, area, rows_for(page_sound), ctx);
-	}
-
-	int settings_dialog::sound_volume_rows_height()
-	{
-		return (master_rows + sound_channel_count) * row_h;
+		render_rows(target, active_rows(), ctx);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
-	void settings_dialog::render_debug_page(renderer& target, const rect& area, screen_context& ctx)
+	void settings_dialog::render_debug_page(renderer& target, screen_context& ctx)
 	{
 		// every dev row has a keyboard shortcut driving the same field, so mirror them all each frame
 		const settings_catalog::settings_bundle live = values(ctx);
-		for (const bound_setting& row : rows_for(page_debug))
+		const std::vector<bound_setting>& rows = active_rows();
+		for (const bound_setting& row : rows)
 		{
 			load_control(row, live);
 		}
-		render_rows(target, area, rows_for(page_debug), ctx);
+		render_rows(target, rows, ctx);
 	}
 #endif
+
+	void settings_dialog::render_footer(renderer& target, screen_context& ctx)
+	{
+		if (footer_height() <= 0)
+		{
+			return;
+		}
+		const rect footer = m_panes.footer_rect(pane_side::right);
+		// a subtle rule over the fixed footer, then its buttons
+		target.fill_rect(rect{footer.x, footer.y, footer.width, section_rule_thickness}, ui_colors::section_rule);
+		if (active_category() == settings_catalog::category::system)
+		{
+			render_system_footer(target, footer, ctx);
+			return;
+		}
+		render_apply_footer(target, footer, ctx);
+	}
+
+	void settings_dialog::render_system_footer(renderer& target, const rect& footer, screen_context& ctx)
+	{
+		rect switch_rect{};
+		rect logout_rect{};
+		system_footer_buttons(footer, switch_rect, logout_rect);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		draw_kit_button(target, buttons, ctx.dialog_font_label, switch_rect, lang::get("world.switch_character"),
+		                ui_widgets::kit_btn_xl_normal, m_switch_hover, false);
+		draw_kit_button(target, buttons, ctx.dialog_font_label, logout_rect, lang::get("world.logout"),
+		                ui_widgets::kit_btn_l_normal, m_logout_hover, false);
+	}
+
+	void settings_dialog::render_apply_footer(renderer& target, const rect& footer, screen_context& ctx)
+	{
+		font& body = ctx.dialog_font_regular;
+		const int hint_y = footer.y + (footer.height - body.get_line_height()) / 2;
+		body.draw_text(target, lang::get("settings.apply_prompt"), footer.x + footer_pad, hint_y, ui_colors::gold_label);
+		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, apply_button_rect(footer),
+		                lang::get("settings.apply"), ui_widgets::kit_btn_m_normal, m_apply_hover, false);
+	}
 
 	void settings_dialog::update(double step_seconds)
 	{
 		closable_dialog::update(step_seconds);
 		// times how long the same hint has been under the cursor, so it shows only once the cursor rests
 		m_hover.update(step_seconds);
+		m_panes.update(step_seconds);
+	}
+
+	void settings_dialog::clear_hover()
+	{
+		m_categories.clear_hover();
+		m_hover.set_candidate({});
 	}
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
@@ -585,12 +801,12 @@ namespace hb::client
 		                  ctx.mouse_y, ctx.target.ui_width(), dialog_view_height);
 	}
 
-	void settings_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
+	void settings_dialog::render_page_overlay(renderer& target, int /*page*/, screen_context& ctx)
 	{
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
 		font& body = ctx.dialog_font_regular;
 		// render_popup is a no-op while closed, and only one list is ever open
-		for (const bound_setting& row : rows_for(page))
+		for (const bound_setting& row : active_rows())
 		{
 			if (row.drop != nullptr)
 			{
@@ -599,9 +815,9 @@ namespace hb::client
 		}
 	}
 
-	bool settings_dialog::page_has_open_popup(int page) const
+	bool settings_dialog::page_has_open_popup(int /*page*/) const
 	{
-		for (const bound_setting& row : rows_for(page))
+		for (const bound_setting& row : active_rows())
 		{
 			if (row.drop != nullptr && row.drop->is_open())
 			{
@@ -611,10 +827,14 @@ namespace hb::client
 		return false;
 	}
 
+	//========================================================================
+	// events
+	//========================================================================
+
 	// (see .claude/design/decisions/settings-window.md)
 	bool settings_dialog::route_open_dropdown(const event& incoming, screen_context& ctx)
 	{
-		// every catalog row, not just this page's: a list left open across a tab change still owns the events
+		// every catalog row, not just this page's: a list left open across a page change still owns the events
 		for (const settings_catalog::category which : settings_catalog::active_categories())
 		{
 			for (const bound_setting& row : m_controls.rows_of(which))
@@ -637,19 +857,63 @@ namespace hb::client
 		return false;
 	}
 
-	bool settings_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
+	bool settings_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
 		if (route_open_dropdown(incoming, ctx))
 		{
 			return true;
 		}
-		if (page == page_sound && handle_sound_event(incoming, ctx))
+		if (handle_footer_event(incoming, ctx))
+		{
+			return true;
+		}
+		// the page pane's scroll: the wheel over it, its thumb and rail
+		if (is_mouse_event(incoming) && m_panes.handle_event(incoming))
+		{
+			return true;
+		}
+		if (handle_list_event(incoming, ctx))
+		{
+			return true;
+		}
+		return handle_rows_event(incoming, ctx);
+	}
+
+	bool settings_dialog::handle_list_event(const event& incoming, screen_context& ctx)
+	{
+		if (incoming.type == event_type::mouse_move)
+		{
+			m_categories.track_hover(incoming);
+			return false; // a move also reaches the page, so its controls drop their own hover
+		}
+		const int pressed = m_categories.pressed_item(incoming);
+		if (pressed < 0)
+		{
+			return false;
+		}
+		if (pressed != m_categories.selected())
+		{
+			ctx.audio.play_ui_click();
+			select_index(static_cast<std::size_t>(pressed));
+		}
+		return true;
+	}
+
+	bool settings_dialog::handle_rows_event(const event& incoming, screen_context& ctx)
+	{
+		// a press reaches only the rows inside the visible page: one scrolled out of view never fires
+		if (incoming.type == event_type::mouse_button_down &&
+		    !m_panes.scroll(pane_side::right).viewport().contains(incoming.x, incoming.y))
+		{
+			return false;
+		}
+		if (active_category() == settings_catalog::category::sound && handle_sound_event(incoming, ctx))
 		{
 			return true;
 		}
 		// table-driven: the rows do not overlap, so at most one consumes the event; its own write lands it
 		settings_catalog::settings_bundle live = values(ctx);
-		for (const bound_setting& row : rows_for(page))
+		for (const bound_setting& row : active_rows())
 		{
 			bool changed = false;
 			if (!handle_row_event(row, incoming, changed))
@@ -665,6 +929,12 @@ namespace hb::client
 			return true;
 		}
 		return false;
+	}
+
+	void settings_dialog::apply_sound_live(screen_context& ctx)
+	{
+		// live-apply: currently-playing voices adopt the new mix immediately, then persist the choice
+		run_applies(ctx, settings_catalog::apply_flags::reapply_audio | settings_catalog::apply_flags::persist_sound);
 	}
 
 	bool settings_dialog::handle_sound_event(const event& incoming, screen_context& ctx)
@@ -713,38 +983,18 @@ namespace hb::client
 		return false;
 	}
 
-	void settings_dialog::render_system_footer(renderer& target, const rect& footer, screen_context& ctx)
+	bool settings_dialog::handle_footer_event(const event& incoming, screen_context& ctx)
 	{
-		// a subtle separator, then the bottom-left Switch Character / Logout buttons
-		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_separator_thickness}, footer_separator_color);
-		rect switch_rect{};
-		rect logout_rect{};
-		system_footer_buttons(footer, switch_rect, logout_rect);
-		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, switch_rect, lang::get("world.switch_character"),
-		                ui_widgets::kit_btn_xl_normal, m_switch_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, logout_rect, lang::get("world.logout"),
-		                ui_widgets::kit_btn_l_normal, m_logout_hover, false);
-	}
-
-	void settings_dialog::render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx)
-	{
-		if (page == page_system && has_session_actions())
+		if (footer_height() <= 0)
 		{
-			render_system_footer(target, footer, ctx);
-			return;
+			return false;
 		}
-		if (page != page_graphics || !resolution_pending())
+		const rect footer = m_panes.footer_rect(pane_side::right);
+		if (active_category() == settings_catalog::category::system)
 		{
-			return;
+			return handle_system_footer_event(incoming, footer, ctx);
 		}
-		// a subtle separator above the fixed footer, a hint, then the Apply button
-		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_separator_thickness}, footer_separator_color);
-		font& body = ctx.dialog_font_regular;
-		const int hint_y = footer.y + (footer.height - body.get_line_height()) / 2;
-		body.draw_text(target, lang::get("settings.apply_prompt"), footer.x, hint_y, ui_colors::gold_label);
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, apply_button_rect(footer),
-		                lang::get("settings.apply"), ui_widgets::kit_btn_m_normal, m_apply_hover, false);
+		return handle_apply_event(incoming, footer, ctx);
 	}
 
 	bool settings_dialog::handle_system_footer_event(const event& incoming, const rect& footer, screen_context& ctx)
@@ -776,17 +1026,8 @@ namespace hb::client
 		return false;
 	}
 
-	bool settings_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer,
-	                                               screen_context& ctx)
+	bool settings_dialog::handle_apply_event(const event& incoming, const rect& footer, screen_context& ctx)
 	{
-		if (page == page_system && has_session_actions())
-		{
-			return handle_system_footer_event(incoming, footer, ctx);
-		}
-		if (page != page_graphics || !resolution_pending())
-		{
-			return false;
-		}
 		const rect apply = apply_button_rect(footer);
 		if (incoming.type == event_type::mouse_move)
 		{
@@ -802,6 +1043,59 @@ namespace hb::client
 			return true;
 		}
 		return false;
+	}
+
+	//========================================================================
+	// the staged display change
+	//========================================================================
+
+	// (see .claude/design/decisions/settings-window.md)
+	void settings_dialog::reset_display_controls(screen_context& ctx)
+	{
+		// the revert path: re-seed every staged dropdown, refresh rate included (HB-0187), and treat them as committed
+		const settings_catalog::settings_bundle live = values(ctx);
+		for (const settings_catalog::setting_id which : staged_display_ids)
+		{
+			load_control(m_controls.find(which), live);
+		}
+		capture_committed();
+	}
+
+	// (see .claude/design/decisions/settings-window.md)
+	void settings_dialog::commit_resolution(screen_context& ctx)
+	{
+		const graphics_settings previous = ctx.graphics; // for the revert
+		// the staged rows commit TOGETHER: all written first, then their applies run once for the union
+		settings_catalog::settings_bundle live = values(ctx);
+		settings_catalog::apply_flags staged_applies = settings_catalog::apply_flags::none;
+		for (const bound_setting& row : m_controls.rows_of(settings_catalog::category::graphics))
+		{
+			if (!is_staged(row.def->id))
+			{
+				continue;
+			}
+			store_control(row, live);
+			staged_applies = staged_applies | row.def->on_change;
+		}
+		run_applies(ctx, staged_applies);
+		capture_committed();
+
+		// a confirm that auto-reverts on the timeout; `this` outlives it (the modal blocks closing this window)
+		auto on_keep = []() {}; // the applied settings stay (already persisted)
+		auto on_revert = [this, &ctx, previous, staged_applies]() {
+			ctx.graphics.output_width = previous.output_width;
+			ctx.graphics.output_height = previous.output_height;
+			ctx.graphics.mode = previous.mode;
+			ctx.graphics.refresh_rate = previous.refresh_rate;
+			ctx.graphics.aspect = previous.aspect;
+			run_applies(ctx, staged_applies); // undo exactly what the commit applied, in the same order
+			reset_display_controls(ctx);
+		};
+		auto confirm = std::make_unique<confirm_dialog>(
+			dialog_id::settings_confirm, std::string(lang::get("settings.confirm_display_title")),
+			std::string(lang::get("settings.confirm_display_body")), resolution_confirm_timeout_seconds,
+			std::move(on_keep), std::move(on_revert));
+		spawn(std::move(confirm));
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -857,6 +1151,32 @@ namespace hb::client
 		clip_widget_to(widget, viewport);
 	}
 
+	void settings_dialog::report_segmented(std::vector<agent_widget>& out, const std::string& id,
+	                                       const segmented_control& control, const rect& viewport)
+	{
+		// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
+		for (std::size_t i = 0; i < control.options().size(); ++i)
+		{
+			add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, control.options()[i],
+			                 control.segment_rect(i),
+			                 std::string(checkbox_value(static_cast<int>(i) == control.selected())));
+			clip_widget_to(out.back(), viewport);
+		}
+	}
+
+	void settings_dialog::report_categories(std::vector<agent_widget>& out) const
+	{
+		// "cat_<name>", as the front-end page names its list, valued on for the page shown
+		const auto categories = settings_catalog::active_categories();
+		for (std::size_t i = 0; i < categories.size(); ++i)
+		{
+			const std::string_view label_id = settings_catalog::label_of(categories[i]);
+			add_widget_value(out, widget_id_from(label_id, category_label_prefix, category_id_prefix, {}),
+			                 widget_kind::list_item, lang::get(label_id), m_categories.item_rect(static_cast<int>(i)),
+			                 std::string(checkbox_value(i == m_category)));
+		}
+	}
+
 	void settings_dialog::report_row(std::vector<agent_widget>& out, const bound_setting& row,
 	                                 const rect& viewport) const
 	{
@@ -884,19 +1204,6 @@ namespace hb::client
 		}
 	}
 
-	void settings_dialog::report_segmented(std::vector<agent_widget>& out, const std::string& id,
-	                                       const segmented_control& control, const rect& viewport)
-	{
-		// each segment a button of its own, "<row>.<index>", valued on/off by whether it is the pick
-		for (std::size_t i = 0; i < control.options().size(); ++i)
-		{
-			add_widget_value(out, std::format("{}.{}", id, i), widget_kind::button, control.options()[i],
-			                 control.segment_rect(i),
-			                 std::string(checkbox_value(static_cast<int>(i) == control.selected())));
-			clip_widget_to(out.back(), viewport);
-		}
-	}
-
 	void settings_dialog::report_sound_rows(std::vector<agent_widget>& out, const rect& viewport) const
 	{
 		const std::string_view master_label = lang::get("settings.sound_master");
@@ -914,16 +1221,15 @@ namespace hb::client
 		}
 	}
 
-	void settings_dialog::report_footer(std::vector<agent_widget>& out, screen_context& ctx)
+	void settings_dialog::report_footer(std::vector<agent_widget>& out) const
 	{
 		// the FOOTER's actions are unique to this window; its band takes no space unless one is live
-		const rect footer = agent_footer_rect(ctx);
-		if (footer.height <= 0)
+		if (footer_height() <= 0)
 		{
 			return;
 		}
-		const int page = active_page();
-		if (page == page_system && has_session_actions())
+		const rect footer = m_panes.footer_rect(pane_side::right);
+		if (active_category() == settings_catalog::category::system)
 		{
 			rect switch_rect{};
 			rect logout_rect{};
@@ -933,29 +1239,26 @@ namespace hb::client
 			add_widget(out, "logout", widget_kind::button, lang::get("world.logout"), logout_rect);
 			return;
 		}
-		if (page == page_graphics && resolution_pending())
-		{
-			// Apply exists only while a display change is staged, so its presence answers "is my change pending?"
-			add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), apply_button_rect(footer));
-		}
+		// Apply exists only while a display change is staged, so its presence answers "is my change pending?"
+		add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), apply_button_rect(footer));
 	}
 
 	// (see .claude/design/decisions/settings-window.md)
-	void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
+	void settings_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& /*ctx*/)
 	{
-		// every control of the active page, laid out as render lays it (scroll applied); a row whose centre is
-		// outside the scroll viewport is reported not visible rather than dropped
-		const rect viewport = agent_scroll_viewport(ctx);
-		const int page = active_page();
-		if (category_of(page) == settings_catalog::category::sound)
+		// the category list, then every control of the page shown, laid out as render lays it (scroll applied); a
+		// row whose centre is outside the page's viewport is reported not visible rather than dropped
+		report_categories(out);
+		const rect viewport = m_panes.scroll(pane_side::right).viewport();
+		if (active_category() == settings_catalog::category::sound)
 		{
 			report_sound_rows(out, viewport);
 		}
-		for (const bound_setting& row : rows_for(page))
+		for (const bound_setting& row : active_rows())
 		{
 			report_row(out, row, viewport);
 		}
-		report_footer(out, ctx);
+		report_footer(out);
 	}
 #endif
 

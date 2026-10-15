@@ -45,6 +45,11 @@ namespace hb::client
 
 		// every catalog row's control in one call: options from the row, the value through its read()
 		m_controls.build(values());
+		// a slider reading out its own steps (the chat font's "+0 (9 px)") sizes its read-out column once
+		if (slider* chat_font = m_controls.find(settings_catalog::setting_id::chat_font_size).sld)
+		{
+			chat_font->fit_readout(m_context.font_general);
+		}
 
 		// aspect only means something FULLSCREEN (a window is exactly its resolution): disabled windowed
 		if (dropdown* aspect = m_controls.find(settings_catalog::setting_id::aspect_ratio).drop)
@@ -703,7 +708,7 @@ namespace hb::client
 			if (changed)
 			{
 				m_context.graphics.action_bar_scale = m_preview_bar.value();
-				sync_preview_row(settings_catalog::setting_id::bar_scale); // persists (that row's apply)
+				sync_preview_row(settings_catalog::setting_id::action_bar_scale); // persists (that row's apply)
 			}
 			return;
 		}

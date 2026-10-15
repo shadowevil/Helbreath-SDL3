@@ -33,7 +33,7 @@ namespace hb::client
 			                          auto settings = std::make_unique<settings_dialog>(m_context);
 			                          // the System-tab session actions: Switch Character returns to character select
 			                          // (still signed in), Logout returns to the main menu. Both drop the world link.
-			                          settings->set_session_actions([this]() { },
+			                          settings->set_session_actions([this]() { switch_character(); },
 			                                                         [this]() { leave_to_menu(); });
 			                          return settings;
 		                          });

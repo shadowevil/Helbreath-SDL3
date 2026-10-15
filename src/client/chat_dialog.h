@@ -43,6 +43,8 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		// the chat font size is picked up here, before the base reads the footer band it sizes
+		void before_page_bands(screen_context& ctx) override;
 		[[nodiscard]] int page_header_height(int page) const override;
 		[[nodiscard]] int page_header_rise(int page) const override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
@@ -86,7 +88,11 @@ namespace hb::client
 		static constexpr float recent_pill_face_extra = 2.0f; // its face is a control, a little larger than the message text
 
 		static constexpr int footer_pad_y = 3;
-		static constexpr int footer_input_height = 20;
+		// the input row at the stock chat face; it floors here and grows with the live pitch by the room it has past the
+		// stock pitch (m_footer_input_height, HB-0610)
+		static constexpr int footer_input_stock_height = 20;
+		static constexpr int footer_input_pitch_extra =
+			footer_input_stock_height - chat_line_height_in_dialog_for(chat_font_offset_default);
 		static constexpr int input_chip_gap = 4; // between the channel chip and the input
 		static constexpr int log_pad_x = 2;
 		static constexpr int log_pad_y = 2;
@@ -158,6 +164,8 @@ namespace hb::client
 		// True when the cache was rebuilt (history, filters or width moved).
 		bool ensure_built(int viewport_width, screen_context& ctx);
 		void rebuild(int viewport_width, screen_context& ctx);
+		// HB-0610: a changed chat font offset drops the faces and every cached layout, once per change
+		void sync_face(screen_context& ctx);
 		void place_header(const rect& header, screen_context& ctx);
 		void place_footer(const rect& footer, screen_context& ctx);
 		void send();
@@ -173,6 +181,7 @@ namespace hb::client
 		chip_metrics m_filter_metrics = fitted_chip_metrics(filter_chip_height);
 		float m_chips_scale = 0.0f; // the UI scale the chips and the channel chip were measured at
 		mutable std::optional<dialog_faces> m_faces;
+		int m_face_offset = chat_font_offset_default; // the chat font offset m_faces and the cache were built for
 		// where the header chips and the footer were last seated: re-seated only when the band moves or the scale does
 		rect m_placed_header{};
 		rect m_placed_footer{};
@@ -187,7 +196,8 @@ namespace hb::client
 		std::vector<shown_line> m_shown;
 		int m_content_height = 0;
 		int m_time_width = 0;
-		int m_row_pitch = 0;
+		int m_row_pitch = chat_line_height_in_dialog_for(chat_font_offset_default);
+		int m_footer_input_height = footer_input_stock_height; // derived from m_row_pitch in sync_face
 		std::uint64_t m_built_revision = never_built;
 		chat_overlay::filter_set m_built_filter{};
 		int m_built_width = no_width;

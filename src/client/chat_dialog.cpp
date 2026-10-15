@@ -3,6 +3,7 @@
 #include "emoji_store.h"
 #include "font.h"
 #include "font_cache.h"
+#include "game_settings.h" // chat_font_offset (HB-0610)
 #include "graphics_settings.h"
 #include "lang.h"
 #include "screen.h"
@@ -78,8 +79,8 @@ namespace hb::client
 				return cache.pin(face, height, font_density::dialog);
 			};
 			m_faces.emplace(dialog_faces{
-				pinned(font_face::general, chat_message_face_dialog_height), ctx.dialog_font_label,
-				pinned(font_face::general, chat_message_face_dialog_height + recent_pill_face_extra),
+				pinned(font_face::general, chat_face_dialog_height_for(m_face_offset)), ctx.dialog_font_label,
+				pinned(font_face::general, chat_face_dialog_height_for(m_face_offset) + recent_pill_face_extra),
 				pinned(font_face::general, m_chip_metrics.face_height),
 				pinned(font_face::general, m_filter_metrics.face_height),
 				pinned(font_face::emoji, emoji_store::emoji_face_height), pinned(font_face::icons, icon_button_em)});
@@ -162,7 +163,7 @@ namespace hb::client
 		const rich_text::faces rich{face_set.body, nullptr, nullptr, &face_set.emoji};
 		const float scale = effective_ui_scale(ctx.graphics.ui_scale);
 		m_time_width = face_set.body.measure_text(time_sample) + time_gap;
-		m_row_pitch = chat_line_height_in_dialog;
+		m_row_pitch = chat_line_height_in_dialog_for(m_face_offset);
 		// the rail's room is held back from the text whether or not the rail is showing, so a line never wraps
 		// under it and the wrap does not depend on the overflow
 		const int text_width = std::max(1, viewport_width - scrollbar_reserve - 2 * log_pad_x - m_time_width);
@@ -239,6 +240,32 @@ namespace hb::client
 	int chat_dialog::page_content_height(int page) const
 	{
 		return page == chat_page ? m_content_height : 0;
+	}
+
+	void chat_dialog::sync_face(screen_context& ctx)
+	{
+		const int wanted = clamp_chat_font_offset(ctx.game.chat_font_offset);
+		if (wanted == m_face_offset)
+		{
+			return;
+		}
+		// one re-measure per change: new faces, every cached layout, and the header seated off the face's cap height
+		m_face_offset = wanted;
+		m_faces.reset();
+		m_cache.clear();
+		m_built_revision = never_built;
+		m_placed_header = rect{};
+		m_row_pitch = chat_line_height_in_dialog_for(wanted);
+		// the typed line follows the chat size too: its row grows with the pitch, and the footer re-seats so the
+		// input takes the new message face (the overlay's input line does the same)
+		m_footer_input_height = std::max(footer_input_stock_height, m_row_pitch + footer_input_pitch_extra);
+		m_placed_footer = rect{};
+		m_placed_footer_scale = 0.0f;
+	}
+
+	void chat_dialog::before_page_bands(screen_context& ctx)
+	{
+		sync_face(ctx);
 	}
 
 	void chat_dialog::layout_page(int page, const rect& area, int top_y, screen_context& ctx)
@@ -390,7 +417,7 @@ namespace hb::client
 
 	int chat_dialog::page_footer_height(int page) const
 	{
-		return page == chat_page ? footer_input_height + 2 * footer_pad_y : 0;
+		return page == chat_page ? m_footer_input_height + 2 * footer_pad_y : 0;
 	}
 
 	void chat_dialog::place_header(const rect& header, screen_context& ctx)
@@ -417,9 +444,9 @@ namespace hb::client
 		const int dark_top = header.y;
 		const int viewport_top = header.y + header.height;
 		const float baseline = static_cast<float>(viewport_top + log_pad_y +
-		                                          chat_row_text_offset(face_set.body, chat_line_height_in_dialog)) +
+		                                          chat_row_text_offset(face_set.body, m_row_pitch)) +
 		                       face_set.body.get_ascent();
-		const float cap_top = baseline - cap_height_share * chat_message_face_dialog_height;
+		const float cap_top = baseline - cap_height_share * chat_face_dialog_height_for(m_face_offset);
 		const int chip_y = dark_top + static_cast<int>(std::lround(
 			                       (cap_top - static_cast<float>(dark_top) - static_cast<float>(m_filter_metrics.height)) * centre_share));
 		int x = header.x + chip_spacing;
@@ -496,11 +523,11 @@ namespace hb::client
 		m_placed_footer = footer;
 		m_placed_footer_scale = scale;
 		const int row_y = footer.y + footer_pad_y;
-		m_channel_chip = rect{footer.x + footer_pad_x, row_y + (footer_input_height - m_chip_metrics.height) / 2,
+		m_channel_chip = rect{footer.x + footer_pad_x, row_y + (m_footer_input_height - m_chip_metrics.height) / 2,
 		                      m_chip_width, m_chip_metrics.height};
 		const int input_x = m_channel_chip.x + m_chip_width + input_chip_gap;
 		m_input->set_bounds(rect{input_x, row_y, std::max(1, footer.x + footer.width - footer_pad_x - input_x),
-		                         footer_input_height});
+		                         m_footer_input_height});
 		m_input->set_font(face_set.body);
 		m_input->field().set_emoji_face(&face_set.emoji);
 	}

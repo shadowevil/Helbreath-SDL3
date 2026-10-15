@@ -9,6 +9,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace hb::client
@@ -40,6 +41,74 @@ namespace hb::client
 		constexpr client_config::name_table<ground_names_mode, 2> ground_names_mode_names{
 			{{ground_names_mode::hold, "hold"}, {ground_names_mode::toggle, "toggle"}}};
 
+		// HB-0610 plain key names; each old name is read once as a fallback so a saved value carries over, and only
+		// the new name is written (the save replaces the whole section, so the old key drops out)
+		constexpr std::string_view key_fps_readout = "fps_readout";
+		constexpr std::string_view old_key_fps_readout = "fps";
+		constexpr std::string_view key_confirm_drop = "confirm_drop";
+		constexpr std::string_view old_key_confirm_drop = "warn_before_dropping"; // the same sense
+		constexpr std::string_view key_confirm_sell = "confirm_sell";
+		constexpr std::string_view old_key_confirm_sell = "shop_skip_sell_confirm"; // the OPPOSITE sense
+		constexpr std::string_view key_run_toggle = "run_toggle";
+		constexpr std::string_view key_chat_font_offset = "chat_font_offset";
+
+		// a renamed text entry: the new key when it holds text, else the old one (absent or mistyped falls back, as
+		// read_renamed_bool does); empty when neither holds text
+		std::optional<std::string> read_renamed_text(const nlohmann::json& section, std::string_view key,
+		                                             std::string_view old_key)
+		{
+			const auto found = section.find(key);
+			if (found != section.end() && found->is_string())
+			{
+				return found->get<std::string>();
+			}
+			const auto old = section.find(old_key);
+			if (old != section.end() && old->is_string())
+			{
+				return old->get<std::string>();
+			}
+			return std::nullopt;
+		}
+
+		// a toggle read type-checked: absent or not a bool keeps `fallback`, so a bad value never throws
+		bool read_bool(const nlohmann::json& section, std::string_view key, bool fallback)
+		{
+			const auto found = section.find(key);
+			if (found == section.end() || !found->is_boolean())
+			{
+				return fallback;
+			}
+			return found->get<bool>();
+		}
+
+		// a renamed toggle, in the NEW key's sense; `old_inverted` = the old name stored the opposite
+		bool read_renamed_bool(const nlohmann::json& section, std::string_view key, std::string_view old_key,
+		                       bool old_inverted, bool fallback)
+		{
+			const auto found = section.find(key);
+			if (found != section.end() && found->is_boolean())
+			{
+				return found->get<bool>();
+			}
+			const auto old = section.find(old_key);
+			if (old != section.end() && old->is_boolean())
+			{
+				return old->get<bool>() != old_inverted;
+			}
+			return fallback;
+		}
+
+		// the chat font offset read type-checked like the dialog geometry, then clamped to its range
+		int read_chat_font_offset(const nlohmann::json& section, int fallback)
+		{
+			const auto found = section.find(key_chat_font_offset);
+			if (found == section.end() || !found->is_number_integer())
+			{
+				return fallback;
+			}
+			return clamp_chat_font_offset(found->get<int>());
+		}
+
 	} // namespace
 
 	game_settings load_game_settings(const std::filesystem::path& config_path)
@@ -68,17 +137,23 @@ namespace hb::client
 			settings.exp_format = client_config::parse_name(
 				exp_format_names, game.value("exp_format", client_config::name_of(exp_format_names, settings.exp_format)),
 				settings.exp_format, "exp_format");
-			settings.fps = client_config::parse_name(
-				fps_display_names, game.value("fps", client_config::name_of(fps_display_names, settings.fps)), settings.fps,
-				"fps display");
+			if (const std::optional<std::string> fps = read_renamed_text(game, key_fps_readout, old_key_fps_readout))
+			{
+				settings.fps_readout =
+					client_config::parse_name(fps_display_names, *fps, settings.fps_readout, "fps_readout");
+			}
 			settings.show_minimap = game.value("show_minimap", settings.show_minimap);
 			settings.ground_names = client_config::parse_name(
 				ground_names_mode_names,
 				game.value("ground_names", client_config::name_of(ground_names_mode_names, settings.ground_names)),
 				settings.ground_names, "ground_names mode");
-			settings.warn_before_dropping = game.value("warn_before_dropping", settings.warn_before_dropping);
-			settings.shop_skip_sell_confirm = game.value("shop_skip_sell_confirm", settings.shop_skip_sell_confirm);
+			settings.warn_before_dropping = read_renamed_bool(game, key_confirm_drop, old_key_confirm_drop, false,
+			                                                  settings.warn_before_dropping);
+			// confirm_sell is stored positive; the field keeps the shop's "skip" sense
+			settings.shop_skip_sell_confirm = !read_renamed_bool(game, key_confirm_sell, old_key_confirm_sell, true,
+			                                                     !settings.shop_skip_sell_confirm);
 			settings.chat_resizable = game.value("chat_resizable", settings.chat_resizable);
+			settings.chat_font_offset = read_chat_font_offset(game, settings.chat_font_offset);
 			// carried raw; the chat overlay owns the bounds and clamps these on load
 			settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
 			settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
@@ -111,6 +186,7 @@ namespace hb::client
 				}
 			}
 			settings.safe_attack = game.value("safe_attack", settings.safe_attack);
+			settings.run_toggle = read_bool(game, key_run_toggle, settings.run_toggle);
 			settings.spell_study_auto_advance =
 				game.value("spell_study_auto_advance", settings.spell_study_auto_advance);
 			settings.status_feed_seconds = game.value("status_feed_seconds", settings.status_feed_seconds);
@@ -130,12 +206,13 @@ namespace hb::client
 		game["stat_format"] = client_config::name_of(stat_format_names, settings.stat_format);
 		game["show_exp_value"] = settings.show_exp_value;
 		game["exp_format"] = client_config::name_of(exp_format_names, settings.exp_format);
-		game["fps"] = client_config::name_of(fps_display_names, settings.fps);
+		game[key_fps_readout] = client_config::name_of(fps_display_names, settings.fps_readout);
 		game["show_minimap"] = settings.show_minimap;
 		game["ground_names"] = client_config::name_of(ground_names_mode_names, settings.ground_names);
-		game["warn_before_dropping"] = settings.warn_before_dropping;
-		game["shop_skip_sell_confirm"] = settings.shop_skip_sell_confirm;
+		game[key_confirm_drop] = settings.warn_before_dropping;
+		game[key_confirm_sell] = !settings.shop_skip_sell_confirm;
 		game["chat_resizable"] = settings.chat_resizable;
+		game[key_chat_font_offset] = settings.chat_font_offset;
 		game["chat_log_width"] = settings.chat_log_width;
 		game["chat_log_height"] = settings.chat_log_height;
 		nlohmann::json geometry = nlohmann::json::object();
@@ -145,6 +222,7 @@ namespace hb::client
 		}
 		game["dialog_geometry"] = std::move(geometry);
 		game["safe_attack"] = settings.safe_attack;
+		game[key_run_toggle] = settings.run_toggle;
 		game["spell_study_auto_advance"] = settings.spell_study_auto_advance;
 		game["status_feed_seconds"] = settings.status_feed_seconds;
 		return client_config::save_section(config_path, "game", std::move(game));

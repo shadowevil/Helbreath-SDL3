@@ -103,6 +103,9 @@ namespace hb::client
 		// Rebuild the rows. set_items keeps hover and selection, dropping either past the new item count.
 		void clear();
 		void add_item();
+		// an item of its own height (a wrapped label's row); as for every item, item_gap is taken from the top of that
+		// height, not added to it
+		void add_item(int item_height);
 		void add_header(std::string text);
 		void set_items(int count); // clear(), then `count` plain items
 
@@ -191,10 +194,17 @@ namespace hb::client
 	{
 	public:
 		static constexpr std::size_t pane_count = 2;
+		// what split_percent is a percentage OF; public, so an owner sizing a split measures in the same unit
+		static constexpr int percent_whole = 100;
 
 		void set_style(const two_pane_style& style) { m_style = style; }
 		void set_scrollable(pane_side side, bool scrollable);
 		void layout(const rect& area);
+
+		// A fixed band across the bottom of a pane's box, inside its inset, that never scrolls (an Apply bar): the
+		// pane's viewport ends above it. 0 = none; takes effect at the next layout().
+		void set_footer_height(pane_side side, int height);
+		[[nodiscard]] rect footer_rect(pane_side side) const;
 
 		[[nodiscard]] const rect& box(pane_side side) const { return m_panes[index(side)].box; }
 		[[nodiscard]] scroll_view& scroll(pane_side side) { return m_panes[index(side)].scroll; }
@@ -216,12 +226,11 @@ namespace hb::client
 		{
 			rect box{};
 			bool scrollable = false;
+			int footer_height = 0;
 			scroll_view scroll;
 		};
 
 		[[nodiscard]] static std::size_t index(pane_side side) { return static_cast<std::size_t>(side); }
-
-		static constexpr int percent_whole = 100;
 
 		two_pane_style m_style{};
 		std::array<pane, pane_count> m_panes{};

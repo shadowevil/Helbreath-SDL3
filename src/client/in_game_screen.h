@@ -287,6 +287,9 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
+		// HB-0613 trial, once at load: every animated tree is a tree and each wind frame has its static frame's size
+		// and pivot; warns per mismatch, silent when they agree.
+		static void check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites);
 #endif
 
 	private:
@@ -952,6 +955,33 @@ namespace hb::client
 		// trees so their sway - and the fireflies orbiting them - never move in lockstep.
 		static constexpr double tree_phase_per_tile_x = 13.7;
 		static constexpr double tree_phase_per_tile_y = 7.3;
+
+		// HB-0613 trial: trees with authored wind frames on their own sheet, a run of animated_tree_frame_count
+		// frames each, pivots equal to the static art's. Every other tree keeps the band sway.
+		struct animated_tree
+		{
+			std::uint16_t display_id = 0;  // the static art's object display id
+			std::uint16_t first_frame = 0; // its first wind frame on the trees sheet
+		};
+		static constexpr std::size_t animated_tree_sheet = 0;
+		static constexpr int animated_tree_frame_count = 6;
+		static constexpr std::array animated_trees{
+			animated_tree{259, 0},  // sprites/objects/01 frame 2, the start map's most planted tree
+			animated_tree{70, 6},   // sprites/objects/00 frame 69
+			animated_tree{212, 12}, // sprites/objects/00 frame 211
+		};
+		// A breeze: a 6-frame cycle in about 1.5 s, each tree's rate within +-25% of it so neighbours drift apart.
+		static constexpr double animated_tree_frames_per_second = 4.0;
+		static constexpr double animated_tree_rate_spread = 0.25;
+		// Scrambles tree_phase into the rate jitter, so the rate and the start frame vary independently.
+		static constexpr double animated_tree_rate_seed = 2.71;
+		// Wind frames of start offset per unit of tree_phase: searched so every tree within two tiles starts at
+		// least 1.16 frames (of 6) from its neighbour, against ~1 frame for the plain phase-to-cycle mapping.
+		static constexpr double animated_tree_start_frames_per_phase = 1.484;
+		// The trees sheet's first wind frame for this display id, or none (the tree keeps the band sway).
+		[[nodiscard]] static std::optional<std::uint16_t> animated_tree_first_frame(std::uint16_t display_id);
+		// Which of a tree's wind frames shows now: its own rate, its phase seeded from tree_phase.
+		[[nodiscard]] static int animated_tree_frame_offset(double time, double tree_phase);
 
 		// The sway's shape; trees and an invisible body (spells.md 4.80) share one band mechanism.
 		struct band_sway

@@ -33,7 +33,7 @@
 namespace hb::client
 {
 	// The log's row pitch in UI logical px; say_bubbles rides it too, so chat has one line density.
-	// (chat_line_height lives in chat_message_face.h with the face it is derived from)
+	// (chat_line_height_for lives in chat_message_face.h with the face it is derived from)
 
 	// The top-left FACTION LOG plus the INPUT LINE beneath it (.claude/design/plans/completed/chat_system.md,
 	// phases 3+4). Say lines are STORED (the dialog's Local filter) but never drawn in this log; they also go to `m_on_say`.
@@ -194,10 +194,10 @@ namespace hb::client
 		static constexpr int chat_log_default_height = chat_line_height * chat_log_default_rows;
 		// the resize floor, which also clamps the column on a narrow window
 		static constexpr int chat_log_min_width = 200;
-		// the row count the DEFAULT height gives; a resized log shows height / chat_line_height
+		// the row count the DEFAULT height gives; a resized log shows height / the live pitch (m_line_pitch)
 		static constexpr int chat_visible_rows_default = chat_log_default_rows;
 
-		// the height bounds in rows (three to twenty), derived from the pitch so the two cannot disagree
+		// the height bounds in rows (three to twenty) at the stock pitch: px bounds, so a bigger chat font shows fewer rows
 		static constexpr int chat_log_min_rows = 3;
 		static constexpr int chat_log_max_rows = 20;
 		static constexpr int chat_log_min_height = chat_line_height * chat_log_min_rows;
@@ -247,14 +247,17 @@ namespace hb::client
 
 		// the pill and the input line stack UNDER the log, so typing grows the block downward
 		static constexpr int chat_block_gap = 3;
-		static constexpr int chat_input_height = 14;
+		// the input row at the stock chat face; it never shrinks below this (the kit chip needs it), and grows with
+		// the live pitch by the room it has past the stock pitch (m_input_height, HB-0610)
+		static constexpr int chat_input_stock_height = 14;
+		static constexpr int chat_input_pitch_extra = chat_input_stock_height - chat_line_height;
 		// clear space between the chip's right edge and where the typed text and caret start
 		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
 		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
-		// The channel chip is the kit's (ui_badges.h): chip_height sits 1 px clear of the 14px input row top and
-		// bottom, which keeps it off the gold hairline.
+		// The channel chip is the kit's (ui_badges.h): chip_height sits 1 px clear of the stock input row top and
+		// bottom, which keeps it off the gold hairline; a taller row centres it.
 
 		// keeps a legitimate client under the server's limit (1 per 2s, burst 3), which refuses silently
 		static constexpr double chat_send_cooldown_seconds = 2.0;
@@ -340,7 +343,10 @@ namespace hb::client
 		//========================================================================
 
 		// A bare ':' opens it under the input line: six rows at a time, SHRINKING to fit the matches.
-		static constexpr int chat_picker_row_height = 19;
+		// a row at the stock chat face; like the input row it floors here (the emoji face is fixed) and grows with the
+		// live pitch (m_picker_row_height, HB-0610)
+		static constexpr int chat_picker_stock_row_height = 19;
+		static constexpr int chat_picker_pitch_extra = chat_picker_stock_row_height - chat_line_height;
 		static constexpr int chat_picker_visible_rows = 6;
 		static constexpr int chat_picker_pad_y = 3;
 		static constexpr int chat_picker_row_inset = 2; // how far the selected row's wash sits inside the panel
@@ -572,6 +578,8 @@ namespace hb::client
 		void settle_font_scale(double step_seconds);
 		// The body, emoji and chip faces at the SETTLED scale (scale 1 lands on the pinned entries).
 		[[nodiscard]] chat_faces faces();
+		// HB-0610: picks up a changed chat font offset and re-wraps every retained line once (never per frame)
+		void sync_face();
 		// A logical length widened to at least one whole DEVICE pixel, so a 1px border survives 50%.
 		[[nodiscard]] int pixel_floor(int logical) const;
 		// A window-logical coordinate pulled back through the block's scale scope about `anchor`.
@@ -807,6 +815,12 @@ namespace hb::client
 		float m_scale = 1.0f;
 		float m_font_scale = 1.0f;
 		double m_scale_settle_seconds = 0.0;
+		// the chat font offset the lines are wrapped for, and the row pitch derived from it (chat_message_face.h)
+		int m_face_offset = chat_font_offset_default;
+		int m_line_pitch = chat_line_height;
+		// the typed line's band and the picker's rows, derived from m_line_pitch in sync_face (never per frame)
+		int m_input_height = chat_input_stock_height;
+		int m_picker_row_height = chat_picker_stock_row_height;
 
 		// --- the command panel (HB-0479): one row per match, or the resolved command and its parameters ---
 		// one piece of the resolved command's syntax line; the one under the caret is underlined (HB-0529)

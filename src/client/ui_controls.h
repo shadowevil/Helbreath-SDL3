@@ -47,6 +47,8 @@ namespace hb::client
 	class scroll_view
 	{
 	public:
+		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
+
 		void set_viewport(const rect& viewport);
 		[[nodiscard]] const rect& viewport() const { return m_viewport; }
 
@@ -61,6 +63,8 @@ namespace hb::client
 		// displayed offset - for a reader whose content above them changed
 		[[nodiscard]] int scroll_target() const { return m_scroll_target; }
 		void shift_scroll(int delta);
+		// target and displayed offset both to the top at once, no ease and no drag left over (a page switched in)
+		void snap_to_top();
 		[[nodiscard]] bool at_end() const { return m_scroll_target >= max_scroll(); }
 
 		// The area content should lay out into: the viewport minus the scrollbar's width (when overflowing).
@@ -90,7 +94,6 @@ namespace hb::client
 		// Black-to-clear scrims over the content's top / bottom edge while more lies beyond that edge.
 		void draw_edge_scrims(renderer& target) const;
 
-		static constexpr int scrollbar_width = 8; // rail / thumb width, hugging the viewport's right edge
 		// The edge scrim: a gentle cue, so short and well short of opaque; it also eases in over this many px of
 		// scroll, so it grows and shrinks with the scroll position.
 		static constexpr int scrim_height_pixels = 14;
@@ -194,6 +197,9 @@ namespace hb::client
 
 		void set_bounds(const rect& box) { m_box = box; } // the closed value box
 		[[nodiscard]] const rect& bounds() const { return m_box; }
+		// The closed box's width that seats the widest option with its padding and caret, so a surface sizes the
+		// field to its content (measure once; the options are static).
+		[[nodiscard]] int natural_width(font& label_font) const;
 
 		void render_closed(renderer& target, sprite& kit, font& label_font) const;
 		void render_popup(renderer& target, sprite& kit, font& label_font) const; // a no-op while closed
@@ -213,6 +219,9 @@ namespace hb::client
 
 		static constexpr color caret_color{182, 160, 120, 255};
 		static constexpr int field_text_pad = 7;
+		static constexpr int caret_w = 7;
+		static constexpr int caret_h = 4;
+		static constexpr int caret_text_gap = 6; // the widest option keeps clear of the caret by this much
 		static constexpr int option_height = 18;
 		static constexpr int default_max_visible = 14; // a long list's cap before scrolling
 		static constexpr int option_hover_inset = 1;   // the hover fill stays inside the popup's 1 px border
@@ -273,6 +282,13 @@ namespace hb::client
 		void set_range(float min_value, float max_value, float step);
 		void set_value(float value); // snapped to the nearest step
 		[[nodiscard]] float value() const { return m_value; }
+		// One readout per step, in step order, replacing the percentage (the chat font's "+0 (9 px)").
+		void set_step_readouts(std::vector<std::string> readouts) { m_step_readouts = std::move(readouts); }
+		[[nodiscard]] const std::vector<std::string>& step_readouts() const { return m_step_readouts; }
+		// Sizes the readout column to the widest step readout in `label_font` (measure once); no-op without readouts.
+		void fit_readout(font& label_font);
+		// the least width that seats a `min_track_w` rail beside the readout column
+		[[nodiscard]] int natural_width(int min_track_w) const;
 		// the value readout the control draws on its right ("75%"), so a report can quote what a player reads
 		[[nodiscard]] std::string readout_text() const;
 		[[nodiscard]] rect track_rect() const; // the rail span (the box minus the value readout on the right)
@@ -296,6 +312,10 @@ namespace hb::client
 
 		static constexpr float percent_scale = 100.0f; // the readout shows the value as a percentage
 		static constexpr int slider_thumb_w = 14;      // knob width
+		static constexpr int default_readout_w = 42;   // right-hand area for the "100%" readout
+		static constexpr int readout_gap = 6;          // gap between the track and the readout
+
+		[[nodiscard]] int step_index() const; // the current value's step, 0..step_count()-1
 
 		float m_min = 0.0f;
 		float m_max = 1.0f;
@@ -304,6 +324,8 @@ namespace hb::client
 		rect m_box{};
 		bool m_dragging = false;
 		bool m_hot = false;
+		std::vector<std::string> m_step_readouts; // empty = the percentage readout
+		int m_readout_width = 0;                  // 0 = default_readout_w
 	};
 
 	// An on/off toggle drawn as the kit checkbox (box + check) with a label to its right. A click anywhere

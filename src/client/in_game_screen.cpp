@@ -245,7 +245,6 @@ namespace hb::client
 		g.debug_free_cam = false;
 		g.debug_camera_zoom = default_camera_zoom;
 		g.debug_minimap_zoom = default_minimap_zoom;
-		g.run_toggle = false;
 	}
 
 	void in_game_screen::mark_enter_failed(std::string_view reason_id)
@@ -662,6 +661,12 @@ namespace hb::client
 		static_cast<void>(
 			m_context.object_sprites.load_group(m_context.target, m_context.archives, "sprites/objects"));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
+		// HB-0613 trial: the tree wind frames ride the same fallback (a missing group leaves the band sway)
+		if (m_context.tree_sprites.slot_count() == 0
+		    && !m_context.tree_sprites.load_group(m_context.target, m_context.archives, tree_frames_group))
+		{
+			hb::log::warning("tree wind frames '{}' did not load - trees keep the band sway", tree_frames_group);
+		}
 	}
 
 	void in_game_screen::show_notice(hb::shared::net::notice_code code, std::uint32_t subject_item_id)

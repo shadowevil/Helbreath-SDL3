@@ -229,10 +229,14 @@ namespace hb::client
 			return;
 		}
 		// Escape cancels and does nothing else (spells.md 4.50 item 6); its consumers all returned above.
-		// Ctrl+R latches running (the original's toggle), taking effect at the next step.
+		// Ctrl+R latches running (the original's toggle), taking effect at the next step; saved between sessions.
 		if (incoming.type == event_type::key_down && incoming.key == key_code::r && incoming.ctrl)
 		{
 			m_context.game.run_toggle = !m_context.game.run_toggle;
+			if (m_context.persist_game_settings)
+			{
+				m_context.persist_game_settings();
+			}
 			hb::log::info("run toggle {}", m_context.game.run_toggle ? "on" : "off");
 			return;
 		}

@@ -80,9 +80,14 @@ namespace hb::client
 
 	void row_list::add_item()
 	{
+		add_item(m_item_height);
+	}
+
+	void row_list::add_item(int item_height)
+	{
 		m_items.push_back(m_entries.size());
-		m_entries.push_back(entry{false, m_content_height, m_item_height, {}});
-		m_content_height += m_item_height;
+		m_entries.push_back(entry{false, m_content_height, item_height, {}});
+		m_content_height += item_height;
 		m_item_count = static_cast<int>(m_items.size());
 	}
 
@@ -327,9 +332,22 @@ namespace hb::client
 			if (each.scrollable)
 			{
 				each.scroll.set_viewport(rect{each.box.x + inset, each.box.y + inset, each.box.width - 2 * inset,
-				                              each.box.height - 2 * inset});
+				                              each.box.height - 2 * inset - each.footer_height});
 			}
 		}
+	}
+
+	void two_pane::set_footer_height(pane_side side, int height)
+	{
+		m_panes[index(side)].footer_height = std::max(0, height);
+	}
+
+	rect two_pane::footer_rect(pane_side side) const
+	{
+		const pane& which = m_panes[index(side)];
+		const int inset = m_style.viewport_inset;
+		return rect{which.box.x + inset, which.box.y + which.box.height - inset - which.footer_height,
+		            which.box.width - 2 * inset, which.footer_height};
 	}
 
 	rect two_pane::content_rect(pane_side side) const
@@ -341,7 +359,7 @@ namespace hb::client
 		}
 		const int inset = m_style.viewport_inset;
 		return rect{which.box.x + inset, which.box.y + inset, which.box.width - 2 * inset,
-		            which.box.height - 2 * inset};
+		            which.box.height - 2 * inset - which.footer_height};
 	}
 
 	void two_pane::set_content_height(pane_side side, int height)
