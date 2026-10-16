@@ -22,19 +22,22 @@ project to another computer, it should still compile and run." Only `demo/tools/
 `demo/` is its own git repository (https://github.com/shadowevil/Helbreath-SDL3-Demo, branch `main`), gitignored by the
 game repo: commits go there, its frozen libs and trimmed archives are tracked there, and pushes still need the user.
 
-# Branches in the demo repository (user rule, 2026-10-16)
+# Branches in the demo repository (user rules, 2026-10-16)
 
 "Can you setup the git standards to be a version specific point as branches? i.e. the branch name would be
-demo-v3.2.1"
+demo-v3.2.1" and "The default branch would be the most up-to-date we can call that branch "most-recent" and anytime
+we cut a new demo, we just duplicate most-recent and rename it appropriately. Then push directly to most-recent"
 
-- Each cut is a branch named `demo-v<Major.Minor.Patch>`, taken from the game's `client_release` at the frozen
-  commit (the version the demo's title and zip already carry; for example 3c0ccfa is client 0.5.4, so `demo-v0.5.4`).
-  No maturity suffix, so the name matches the published zip.
-- **A version branch is a frozen state.** It is cut from the previous version branch (or empty for the first), gets
-  the freeze for its commit, and is never rewritten: no force-push, rebase or reset. A re-cut at the same release, or
-  a demo-only fix, is a new commit on that branch, with the manifest recording the new source commit.
-- There is no `main` or `dev` in the demo repo. Its default branch is the newest `demo-v` branch, which the user sets
-  on GitHub. A new release gets a new branch, and the old branches stay as they are.
+- **`most-recent`** is the default branch and always holds the current demo. Cut work is committed and pushed
+  directly to it.
+- **Cutting a new demo:**
+  1. Duplicate `most-recent` as `demo-v<Major.Minor.Patch>`, the version it holds now. That is the `client_release`
+     at its frozen commit, named in `manifest.json`, for example `demo-v0.5.4` for 3c0ccfa. No maturity suffix, so
+     the name matches the published zip.
+  2. Push that branch.
+  3. Freeze the new commit onto `most-recent` and push `most-recent`.
+- **A `demo-v` branch is a frozen state:** never rewritten, force-pushed, rebased or reset. A fix that belongs to an
+  old version goes on as a new commit on that branch. No other branches (`main`, `dev`) exist in the demo repo.
 - Commits and pushes follow the game repo's rule: commit locally when a cut is verified, and push only when the user
   asks.
 

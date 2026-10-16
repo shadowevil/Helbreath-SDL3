@@ -102,8 +102,9 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   that demo project to another computer, it should still compile and run."): a cut copies the source and setup it needs into `demo/`, and between cuts
   nothing in `src/` can break or change it. `demo/` is its own repository
   (https://github.com/shadowevil/Helbreath-SDL3-Demo, user 2026-10-16), gitignored here; commit demo work there, never
-  in this repo. Its branches are one per cut, `demo-v<client Major.Minor.Patch>` (user rule, 2026-10-16), frozen once
-  cut; rules in `.claude/agents/demo.md`. Until that is built (HB-0621), a src change that breaks the demo
+  in this repo. Its default branch `most-recent` holds the current demo; a new cut first
+  duplicates it as `demo-v<client Major.Minor.Patch>` (frozen, never rewritten), then pushes the new freeze to
+  `most-recent` (user rules, 2026-10-16; `.claude/agents/demo.md`). Until that is built (HB-0621), a src change that breaks the demo
   build is still not a reason to touch `demo/**`.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
