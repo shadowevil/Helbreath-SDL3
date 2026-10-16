@@ -22,22 +22,18 @@ project to another computer, it should still compile and run." Only `demo/tools/
 `demo/` is its own git repository (https://github.com/shadowevil/Helbreath-SDL3-Demo, branch `main`), gitignored by the
 game repo: commits go there, its frozen libs and trimmed archives are tracked there, and pushes still need the user.
 
-# Branches in the demo repository (user rules, 2026-10-16)
+# Branches and releases in the demo repository (user rule, 2026-10-16)
 
-"Can you setup the git standards to be a version specific point as branches? i.e. the branch name would be
-demo-v3.2.1" and "The default branch would be the most up-to-date we can call that branch "most-recent" and anytime
-we cut a new demo, we just duplicate most-recent and rename it appropriately. Then push directly to most-recent"
+"Actually make most-recent named master, we're going to skip the branch naming - in favor of releases page that
+github offers" (this replaces the earlier `most-recent` / `demo-v<version>` branch scheme).
 
-- **`most-recent`** is the default branch and always holds the current demo. Cut work is committed and pushed
-  directly to it.
-- **Cutting a new demo:**
-  1. Duplicate `most-recent` as `demo-v<Major.Minor.Patch>`, the version it holds now. That is the `client_release`
-     at its frozen commit, named in `manifest.json`, for example `demo-v0.5.4` for 3c0ccfa. No maturity suffix, so
-     the name matches the published zip.
-  2. Push that branch.
-  3. Freeze the new commit onto `most-recent` and push `most-recent`.
-- **A `demo-v` branch is a frozen state:** never rewritten, force-pushed, rebased or reset. A fix that belongs to an
-  old version goes on as a new commit on that branch. No other branches (`main`, `dev`) exist in the demo repo.
+- **One branch, `master`**, holding the current demo. Cut work is committed to it, and nothing else is ever
+  rewritten (no force-push, rebase or reset).
+- **Each cut is a GitHub Release**, not a branch:
+  - its tag is `demo-v<Major.Minor.Patch>`, the client release at the frozen commit, named in `manifest.json` (for
+    example `demo-v0.5.4` for 3c0ccfa), placed on the cut's commit;
+  - the zip from `publish.py --zip` is attached to it.
+  Creating a tag or release publishes it, so it needs the user's go-ahead each time.
 - Commits and pushes follow the game repo's rule: commit locally when a cut is verified, and push only when the user
   asks.
 
