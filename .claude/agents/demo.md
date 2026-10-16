@@ -17,6 +17,8 @@ it's own setup. It should not depend on the main branches anything. It should be
 updated, then frozen in a state until next update." A cut is the update: it copies the client, server and shared
 sources and the setup it needs into `demo/`, and the demo then builds only from that copy until the next cut.
 Nothing in `src/`, `stage/` or `bin/` changes a built demo between cuts (HB-0621 builds this).
+And (2026-10-16): "The demo should never reach anything before it's own folder. If I were to move that demo
+project to another computer, it should still compile and run." Only `demo/tools/freeze.py`, at a cut, reads the repo.
 
 # What the demo is (user rules, 2026-10-14)
 

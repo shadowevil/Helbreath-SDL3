@@ -10,6 +10,9 @@ mid-way, read this file, then `python src/tools/tickets/tickets.py show HB-0621`
 - "we need to pull down those necessary files from the commit where it was last distributed ... then we need to make
   the demo self contained. That was the original idea. The demo should only include the necessary files to make the
   demo work, this included source code."
+- "The demo should never reach anything before it's own folder. If I were to move that demo project to another
+  computer, it should still compile and run." After a freeze, `demo/` alone holds everything to build, package and
+  run; only `freeze.py`, at a cut, may read the repo or git.
 - The 2026-10-15 rule still holds: `demo/**` is touched only for a cut or for this ticket, never to patch a seam
   broken by a src change.
 
@@ -23,6 +26,7 @@ Recorded in `CLAUDE.md` (the team section, the demo bullet) and `.claude/agents/
 | Why not the 10/14 18:59 build | published 0.5.4 was built from ccd842c plus uncommitted work (its log: "dirty working tree"); no commit holds it; 135 of the 526 demo sources differ between ccd842c and 3c0ccfa | measured, 2026-10-16 |
 | Where text goes | in git: `demo/source/` (sources, only the headers they include, props, manifest) and the small data (snapshot, configs, `default.map`, `worldserver.json`) | PM, 2026-10-16 |
 | Where binaries go | gitignored `demo/frozen/`, extracted by `demo/tools/freeze.py` with `git show` from the recorded commit; each checked against a hash in the manifest | PM, 2026-10-16 (the user may ask to track the 31 MB of libs instead) |
+| Archives frozen | the set already trimmed to `default`, not the 793 MB untrimmed inputs | PM, 2026-10-16 |
 | Libraries | Release only: hba.lib 23.3 MB, zstd.lib 4.8 MB, SDL3.lib 0.28 MB, SDL3.dll 2.8 MB (31.2 MB); Debug libs (19.9 MB) not frozen | PM, 2026-10-16 |
 | The freeze step | `demo/tools/freeze.py <commit>` (this exact name: hook D1 exempts it) rebuilds the copy and the project; it is the only step that may read the main tree, and it ends by failing on any demo build input that reaches outside demo/ | PM, 2026-10-16 |
 
@@ -60,6 +64,8 @@ Recorded in `CLAUDE.md` (the team section, the demo bullet) and `.claude/agents/
    - `demo/demo.slnx` builds Release x64 with `/nodeReuse:false`, alone, with today's dev-22-socials src/ underneath;
    - `package.ps1` runs;
    - `demo/published/demo.exe` (muted) enters the world on `default`; stop only that PID.
+   - the portability proof: copy demo/ to `working/.claude-working/demo/portable/demo/` (where `..` holds no src,
+     external, stage or bin), then build, package and run from that copy, and delete it afterwards.
    No new zip or publish unless the user asks.
 7. [ ] `demo/README.md` and `demo/.gitignore` updated for the layout and the cut steps.
 8. [ ] PM: review (Sonnet, read-only), both changelogs (Project section), commit on dev-22-socials, close HB-0621.
