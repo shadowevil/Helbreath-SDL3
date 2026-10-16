@@ -103,8 +103,7 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   nothing in `src/` can break or change it. `demo/` is its own repository
   (https://github.com/shadowevil/Helbreath-SDL3-Demo, user 2026-10-16), gitignored here; commit demo work there, never
   in this repo. It has one branch, `master`; each cut is a GitHub Release tagged
-  `demo-v<client Major.Minor.Patch>` with the zip attached (user rule, 2026-10-16; `.claude/agents/demo.md`). Until that is built (HB-0621), a src change that breaks the demo
-  build is still not a reason to touch `demo/**`.
+  `demo-v<client Major.Minor.Patch>` with the zip attached (user rule, 2026-10-16; `.claude/agents/demo.md`). Built in HB-0621 (2026-10-16).
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent
