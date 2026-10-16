@@ -1,7 +1,11 @@
 """Item Forge drift check: every difference between the Item Forge's item drafts and the live hb_world items.
 
-The Forge keeps its drafts in its artifact database, which only the PM session can read (ArtifactData,
-action list with out_dir). Pull it first, then point this script at the folder of <doc_id>.json files:
+Input is a folder of <doc_id>.json files. Preferred: the local Forge store (src/tools/item_editor/local_forge.py):
+
+	python src/tools/item_editor/forge_drift.py working/forge/data/item/items
+
+Older route: the claude.ai artifact database, readable only by the PM session (ArtifactData, action list with
+out_dir). Pull it first, then point this script at the folder:
 
 	ArtifactData list  collection=items  out_dir=working/.claude-working/pm/forge/live
 	python src/tools/item_editor/forge_drift.py working/.claude-working/pm/forge/live/items
