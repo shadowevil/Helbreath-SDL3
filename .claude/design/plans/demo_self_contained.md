@@ -67,6 +67,9 @@ Recorded in `CLAUDE.md` (the team section, the demo bullet) and `.claude/agents/
    - the portability proof: copy demo/ to `working/.claude-working/demo/portable/demo/` (where `..` holds no src,
      external, stage or bin), then build, package and run from that copy, and delete it afterwards.
    No new zip or publish unless the user asks.
+6b. [ ] `demo/tools/publish.py` (user, 2026-10-16: "It should also build a publish.py file which builds in release, and
+   copies the necessary files to the published folder"): one command builds Release and copies only the necessary
+   files to demo/published, reading demo/ alone; `--zip` is opt-in. It is the one entry point for build plus package.
 7. [ ] `demo/README.md` and `demo/.gitignore` updated for the layout and the cut steps.
 8. [ ] PM: review (Sonnet, read-only), both changelogs (Project section), commit on dev-22-socials, close HB-0621.
 
