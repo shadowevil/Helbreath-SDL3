@@ -1,0 +1,18 @@
+{
+  "id": "HB-0621",
+  "summary": "Demo builds from its own frozen copy of sources and setup, updated only at a cut",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [],
+  "author": "pm",
+  "created": "2026-10-16T18:51:33Z",
+  "updated": "2026-10-16T18:51:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "The demo compiles src/client, src/server and src/loginserver in place (`demo/README.md`, `tools/gen_project.py`), so any branch change to those breaks or changes it: HB-0562 (the chat log seam) stops it building on dev-22-socials.\n\nUser rule, 2026-10-16: \"The demo should build from it's own sources, and have it's own setup. It should not depend on the main branches anything. It should be a state machine. State gets updated, then frozen in a state until next update.\"\n\nShape (to confirm with the user before building):\n- A cut copies the source files the demo uses (client, server, loginserver world_link, shared, external headers/libs it needs) and its setup (props, generated project, snapshot, configs, assets) into `demo/` at a recorded commit.\n- `demo.vcxproj` references only that copy.\n- The next cut replaces the copy and records the new commit.\n\nNot known: the size of the copy, and whether external/ deps are copied or referenced as fixed paths.\n\n**Done when:** the demo builds from `demo/` alone with src/ changed underneath it, and a cut refreshes the copy in one script step.\n\nSource: user, 2026-10-16, this session.\n"
+}

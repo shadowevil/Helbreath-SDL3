@@ -12,6 +12,12 @@ demo a player can double-click, and you publish it to `demo/published`.
 Only when the user says to cut a demo. Until then `demo/**` stays exactly as it is, even when a src change
 breaks the demo build: no seam fixes, rebuilds or refreshes on the PM's or anyone else's initiative.
 
+**The demo is a frozen state** (user rule, 2026-10-16): "The demo should build from it's own sources, and have
+it's own setup. It should not depend on the main branches anything. It should be a state machine. State gets
+updated, then frozen in a state until next update." A cut is the update: it copies the client, server and shared
+sources and the setup it needs into `demo/`, and the demo then builds only from that copy until the next cut.
+Nothing in `src/`, `stage/` or `bin/` changes a built demo between cuts (HB-0621 builds this).
+
 # What the demo is (user rules, 2026-10-14)
 
 - **One exe, single player.** `demo.exe` hosts the REAL world runtime and the REAL client in one
