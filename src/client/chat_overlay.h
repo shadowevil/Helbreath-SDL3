@@ -9,6 +9,9 @@
 #include "text_box.h"
 #include "ui_badges.h"      // chip_height and the channel chip
 #include "ui_chat_log.h"    // the log's row draw, shared with the chat dialog
+#include "ui_command_palette.h" // the '/' palette, hint strip and grey completion (HB-0612)
+#include "ui_dropdown.h"        // the dropdowns' direction and measures
+#include "ui_emoji_picker.h"    // the ':' shortcode list
 #include "ui_resize_grip.h" // the log's grip and its drag
 #include "ui_return_pill.h"  // the "N new messages" pill
 
@@ -20,6 +23,7 @@
 #include "shared/net/protocol.h" // chat_channel / chat_message / chat_text_size
 #include "shared/util/claude_testing.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -104,15 +108,79 @@ namespace hb::client
 		[[nodiscard]] channel_chip current_chip() const;
 		// the chip of a '/' line (the one owner of its word and colour)
 		[[nodiscard]] channel_chip command_chip() const;
-		// an invoker typed at position zero of the dialog's input: latches its channel; true = consumed
-		bool take_invoker(char typed);
-		// Backspace on an empty input: two discrete presses drop a latched channel back to say
-		void press_empty_backspace(bool repeat);
-		// The dialog's send: the same invokers, latch, cooldown and send path as the input line. true = the typed
-		// line is done with (sent, or put away); false = keep it (cooldown, dead, a refused command).
-		bool send_typed(const std::string& typed);
 		// writes the history to disk when it changed (also on a timer and on destruction)
 		void flush_history();
+
+		// --- the attached input (HB-0612): the chat dialog's message input runs this input line's own behaviour ---
+
+		// The pieces an attached input owns: its field and its own picker and palette (drawn by it, in its direction),
+		// and how to re-measure that palette after a pick, before the next frame.
+		struct input_surface
+		{
+			text_box* field = nullptr;
+			emoji_picker* picker = nullptr;
+			command_palette* palette = nullptr;
+			std::function<void()> remeasure;
+			std::function<bool()> showing; // the input is on screen (its page is the one shown); unset = always
+		};
+		// While the dialog hides this block, every input decision (invokers, '/', ':', history, Tab, Enter, Escape, the
+		// cooldown and the command request) runs on the attached field instead of the input line's.
+		void attach_input(input_surface surface);
+		// The dialog owning `field` is going: a live attached line is put away first. A no-op when `field` is not the
+		// attached one (an older dialog never detaches a newer one's input).
+		void detach_input(const text_box* field);
+		[[nodiscard]] bool attached_input_open() const;
+		// an input is attached and on screen (its dialog shows the page it sits on)
+		[[nodiscard]] bool attached_input_showing() const;
+		// Focuses the attached input, as Enter opens the input line; text already in the field is kept.
+		void open_attached_input();
+		// The attached field lost focus: the line is put down with its text kept (the command mode too).
+		void blur_attached_input();
+		// A key, typed text, or a pointer event over the attached picker / palette (in the dialog's own space), through
+		// the input line's behaviour. A closed attached input takes Enter alone, which focuses it. true = consumed.
+		bool handle_attached_event(const event& incoming);
+		// a press landed on the attached field (the dialog placed the caret): an armed clear or escape ends there
+		void attached_field_pressed();
+		// the dialog's send button: the same submit as Enter
+		void submit_attached();
+		// --- what the attached input draws ---
+		[[nodiscard]] bool command_mode() const
+		{
+			return m_command_mode;
+		}
+		[[nodiscard]] bool command_waiting() const
+		{
+			return m_command_pending_id != 0;
+		}
+		// one Backspace on the empty faction line has armed the channel clear (the hint shows in place of a placeholder)
+		[[nodiscard]] bool channel_clear_armed() const
+		{
+			return m_channel_clear_presses > 0;
+		}
+		// the typed text's colour: where the line will land (faction or say)
+		[[nodiscard]] color input_ink() const;
+		// the hairline under an input row: its thickness in chat units
+		[[nodiscard]] static constexpr int input_hairline_height()
+		{
+			return chat_input_underline_height;
+		}
+		// What both inputs draw around their field: the armed-clear hint in the empty field, the grey completion after
+		// the caret, and the gold hairline (dimmed while the send cooldown runs) at `hairline`. `units` is a chat length in
+		// the surface's units (1 on the input line; the dialog draws at another density).
+		void draw_input_marks(renderer& target, font& body, const text_box& field, const rect& hairline,
+		                      float units = 1.0f) const;
+		// the strip over / under the input: sending, the refusal, or the live parse error; empty = nothing to say
+		[[nodiscard]] std::string_view command_strip_text() const;
+		// the grey completion after the caret of the live input (empty when there is none)
+		[[nodiscard]] std::string_view command_ghost() const;
+		// the emoji row pitch in chat units for a chat font offset, so the dialog's picker rows match the input line's
+		[[nodiscard]] static int picker_row_height_for(int face_offset)
+		{
+			return std::max(chat_picker_stock_row_height, chat_line_height_for(face_offset) + chat_picker_pitch_extra);
+		}
+		// Rebuilds `palette` for the live input's typed line when anything it depends on moved; a no-op otherwise.
+		void refresh_palette(command_palette& palette, const command_palette::faces& face_set,
+		                     const dropdown_metrics& metrics, float scale, int width);
 
 		// --- wire in ---
 
@@ -327,6 +395,8 @@ namespace hb::client
 
 		// the armed-clear hint's inset: the field's text inset plus clearance so the caret misses its glyph
 		static constexpr int chat_input_hint_inset = 9;
+		// the clearance part alone, in chat units, so a surface at another density scales it (HB-0612)
+		static constexpr int chat_input_hint_clearance = chat_input_hint_inset - text_box::text_pad_x;
 
 		//========================================================================
 		// the resize grip (.claude/design/plans/completed/chat_system.md, phase 6)
@@ -342,24 +412,11 @@ namespace hb::client
 		// the emoji picker
 		//========================================================================
 
-		// A bare ':' opens it under the input line: six rows at a time, SHRINKING to fit the matches.
+		// A bare ':' opens it under the input line (the kit's emoji_picker, measured by dropdown_metrics).
 		// a row at the stock chat face; like the input row it floors here (the emoji face is fixed) and grows with the
 		// live pitch (m_picker_row_height, HB-0610)
-		static constexpr int chat_picker_stock_row_height = 19;
+		static constexpr int chat_picker_stock_row_height = dropdown_metrics{}.row_height;
 		static constexpr int chat_picker_pitch_extra = chat_picker_stock_row_height - chat_line_height;
-		static constexpr int chat_picker_visible_rows = 6;
-		static constexpr int chat_picker_pad_y = 3;
-		static constexpr int chat_picker_row_inset = 2; // how far the selected row's wash sits inside the panel
-		static constexpr int chat_picker_wheel_rows = 3;
-		static constexpr int chat_picker_pad_left = 8;
-		static constexpr int chat_picker_bar_inset = 3; // the scrollbar's clearance from the panel's edges
-
-		// the glyph is centred in a FIXED column, so every ":shortcode:" label starts at the same x
-		static constexpr int chat_picker_glyph_column = 16;
-		static constexpr int chat_picker_glyph_gap = 10; // between that column and the ":shortcode:" label
-
-		// one delimiter either side of a ":shortcode:"
-		static constexpr std::size_t shortcode_delimiter_count = 2;
 
 		//========================================================================
 		// ui scale
@@ -395,18 +452,9 @@ namespace hb::client
 		static constexpr std::uint16_t command_code_missing = 2;  // chat_command_notice::missing_argument
 		static constexpr std::uint16_t command_code_bad_value = 3; // chat_command_notice::bad_value
 		static constexpr std::size_t command_notice_max_args = 4;
-		// HB-0529 palette: category headers by chat_command_category value (general, admin, movement, items,
-		// social), the section for recently used commands, and the strip's states
-		static constexpr std::array<std::string_view, 5> command_category_keys = {
-			"chat.command.category.general", "chat.command.category.admin", "chat.command.category.movement",
-			"chat.command.category.items", "chat.command.category.social"};
-		static constexpr std::string_view id_command_recent = "chat.command.category.recent";
+		// HB-0529: the strip's "sending" state (the palette's own texts live with it, ui_command_palette.h)
 		static constexpr std::string_view id_command_sending = "chat.command.sending";
-		static constexpr std::string_view id_command_none_match = "chat.command.none_match";
-		static constexpr std::string_view id_command_none_available = "chat.command.none_available";
 		static constexpr std::size_t command_recent_limit = 5;  // recently used commands listed first
-		static constexpr std::uint8_t ghost_alpha = 110;        // the grey completion after the typed text
-		static constexpr int command_underline_px = 1;          // the current argument's underline in the hint
 		// HB-0479: the gap between the gm_tag and the line it leads
 		static constexpr int gm_tag_gap = 2;
 		// the chat gm_tag stands this share of the text height, centred on the row (user, 2026-10-12: 25% smaller,
@@ -416,10 +464,6 @@ namespace hb::client
 		{
 			return static_cast<int>(std::lround(static_cast<float>(line_height) * gm_tag_height_share));
 		}
-		// the command panel: the picker's rows, a column gap before the description, at most this many rows
-		static constexpr int command_wheel_pixels = 24; // one wheel notch on the command panel
-		static constexpr int command_row_pad_y = 2; // above and below a row's text: command rows carry no icon
-		static constexpr int command_description_indent = 10; // the description sits under the syntax, indented
 		static constexpr std::string_view id_chip_faction = "chat.chip.faction";
 		static constexpr std::string_view id_chip_blocked = "chat.chip.faction_blocked";
 		static constexpr std::string_view id_chip_dead = "chat.chip.dead";
@@ -492,17 +536,11 @@ namespace hb::client
 		void submit_command(const std::string& typed);
 		// the localized text of a command notice (the shared formatting of the server's and the local verdicts)
 		[[nodiscard]] std::string format_command_notice(std::uint16_t code, const std::vector<std::string>& args) const;
-		// the strip under the input: sending / the refusal / the live parse error; empty = nothing to say
-		[[nodiscard]] std::string command_strip_text() const;
-		// the grey completion of the word being typed (empty unless the caret is at the end of the line)
-		[[nodiscard]] std::string command_ghost() const;
-		// true when the value begins with the word, ignoring case (HB-0570); callers compare lengths
-		[[nodiscard]] static bool word_prefixes_value(std::string_view word, std::string_view value);
 		void note_recent_command(std::uint16_t command_id);
 #ifdef DEF_CLAUDE_TESTING
 	public:
-		// HB-0529 bridge surface: the input line, the palette rows (the pick marked), the hint / error strip and the
-		// grey ghost, so a test reads what the player would
+		// HB-0529 bridge surface: the input line, the palette rows (the pick marked), the hint / error strip, the
+		// grey ghost and (HB-0612) the emoji rows, so a test reads what the player would
 		void agent_widgets(std::vector<agent_widget>& out) const;
 
 	private:
@@ -515,26 +553,17 @@ namespace hb::client
 		void append_system_line(std::string text);
 		// a command reply's line: an ok to m_on_status when wired, anything else to the log
 		void deliver_command_line(std::uint16_t code, std::string text);
-		// HB-0479 command panel: rebuilt and measured only when the typed line, the list or the scale moves
+		// HB-0479 command panel: the input line's own palette, rebuilt only when the typed line, the list or the scale moves
 		void refresh_command_panel(const chat_faces& face_set);
-		// "/invoker <param> [optional]": the syntax line of one command (brackets mark the optional ones)
-		[[nodiscard]] std::string command_syntax(const hb::shared::game::chat_command_def& entry) const;
-		[[nodiscard]] std::string resolve_key(const std::string& key) const;
-		// Up/Down/Tab/Enter while the panel lists matches; true = consumed
+		// the palette's faces and the picker's, from the block's three
+		[[nodiscard]] static command_palette::faces palette_faces(const chat_faces& face_set);
+		// Up/Down/Tab/Enter while the live palette lists matches; true = consumed
 		bool handle_command_key(key_code key);
-		// puts the row's command word (and a space) in the field; the panel turns to its parameters and stays
-		void insert_command_row(int index);
-		// HB-0570: the typed word under the caret replaced by the value row's value, plus a space
-		void insert_command_value(int index);
-		// whether the row can be picked in the current panel (a header or a plain parameter row cannot)
-		[[nodiscard]] bool command_row_pickable(std::size_t index) const;
-		// the listed match under a pointer in the panel, or -1 (none, or the panel shows one resolved command)
-		[[nodiscard]] int command_row_at(int pointer_x, int pointer_y) const;
-		// keeps the selected row inside the view; the wheel scrolls by pixels
-		void reveal_command_row(int index);
-		void scroll_command_panel(int wheel);
-		[[nodiscard]] int command_view_height() const;
+		// puts a picked row's line in the live field (a command word, or a value in place) and re-measures the palette
+		void apply_command_pick(std::string line);
 		void draw_command_panel(renderer& target, const chat_faces& face_set);
+		// where the input line's dropdowns hang: under its gold hairline, the log's width
+		[[nodiscard]] dropdown_anchor own_dropdown_anchor() const;
 		// the keystroke after a leading backslash, which decides what it meant
 		bool resolve_escape(char typed);
 		bool arm_escape(char typed);
@@ -613,20 +642,30 @@ namespace hb::client
 		// the emoji picker
 		//========================================================================
 
-		// Re-derives the picker from the field's value and caret after every edit.
+		// Re-derives the live picker from the live field's value and caret after every edit.
 		void update_picker();
-		void show_picker(std::size_t anchor, const std::string& query, std::vector<std::size_t>&& matches);
-		void close_picker(std::string_view reason);
-		void move_picker_selection(int delta);
-		void insert_picked();
-		void click_picker(int pointer_x, int pointer_y);
-		void scroll_picker(int wheel);
-		[[nodiscard]] int picker_rows() const;
-		// the ':' that opened the shortcode run ending at the caret, or npos
-		[[nodiscard]] static std::size_t find_picker_anchor(const std::string& value, std::size_t caret);
-		// whether the ':' at `anchor` closes a ":word:" run rather than opening a new one
-		[[nodiscard]] static bool closes_shortcode_run(const std::string& value, std::size_t anchor);
-		[[nodiscard]] static std::vector<std::size_t> match_shortcodes(const std::string& query);
+		// a shortcode went in: the commit clicks like any widget activation
+		void picked_emoji(bool inserted);
+
+		//========================================================================
+		// the live input: the input line's own pieces, or the attached dialog input's (HB-0612)
+		//========================================================================
+
+		// the dialog hides the block and has an input attached: every input decision runs on its pieces
+		[[nodiscard]] bool using_attached() const
+		{
+			return m_hidden_by_dialog && m_attached.field != nullptr;
+		}
+		[[nodiscard]] text_box& live_field() const;
+		[[nodiscard]] emoji_picker& live_picker() const;
+		[[nodiscard]] command_palette& live_palette() const;
+		// the input line itself is open (not the attached input)
+		[[nodiscard]] bool own_input_open() const
+		{
+			return m_input_open && !using_attached();
+		}
+		// a key or typed text through the live input; the shared core of both inputs
+		bool handle_input_keyboard(const event& incoming);
 
 		//========================================================================
 		// input
@@ -640,10 +679,10 @@ namespace hb::client
 		bool transmit(const std::string& payload, bool announce = false);
 		// says a local refusal on the status feed, unless the same reason was said within chat_refusal_quiet_seconds
 		void announce_refusal(hb::shared::net::chat_reject reason);
-		// a '/' line typed in the dialog: the command path, its refusals going to the status feed
-		bool send_command_typed(const std::string& typed);
-		// a refusal or reply error for a dialog-origin command: the status feed, else the log
+		// a local refusal: the status feed, else the log
 		void report_command_error(std::string text);
+		// Backspace on an empty line: leaves command mode, or two discrete presses drop a latched channel to say
+		void press_empty_backspace(bool repeat);
 		// HB-0495: one sent line, as it was typed - its channel, and whether it was a command (no '/' kept)
 		struct sent_line
 		{
@@ -663,8 +702,9 @@ namespace hb::client
 		[[nodiscard]] bool command_dropdown_open() const;
 		bool handle_input_event(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_key(const event& incoming);
-		bool handle_picker_key(key_code key);
 		bool handle_input_text(const event& incoming);
+		// a pointer event over the live palette (hover, click) or the live picker / palette (press, wheel)
+		bool handle_dropdown_pointer(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_press(int pointer_x, int pointer_y);
 		bool handle_log_pointer(const event& incoming, int pointer_x, int pointer_y);
 		bool press_log(int pointer_x, int pointer_y);
@@ -703,21 +743,6 @@ namespace hb::client
 		void draw_input(renderer& target, const chat_faces& faces);
 		void draw_channel_chip(renderer& target, font& chip_face, const channel_chip& chip);
 		void draw_picker(renderer& target, const chat_faces& faces);
-		// The dropdown frame the emoji picker and the command panel share: `rows` rows under the input line,
-		// the log's width; fills and outlines it and returns the panel.
-		rect draw_dropdown_frame(renderer& target, int content_height, int top_offset = 0) const;
-		// HB-0529: the one-line strip under the input (sending / refusal / live parse error); its height, 0 = none
-		int draw_command_strip(renderer& target, const chat_faces& face_set);
-		// the selected row's wash inside a dropdown panel
-		void draw_dropdown_selection(renderer& target, const rect& panel, int row_y, int row_height) const;
-		void draw_picker_row(renderer& target, const chat_faces& face_set, const std::string& shortcode,
-		                     int codepoint, int row_y, bool selected) const;
-		void draw_picker_scrollbar(renderer& target, int rows) const;
-		// The dropdowns' one scrollbar: a faint track and a gold scrubber for `offset` into `total`, `visible` of
-		// it shown. Any unit - the emoji list counts rows, the command list pixels (its rows vary in height).
-		void draw_dropdown_scrollbar(renderer& target, const rect& track, int visible, int total, int offset) const;
-		// the track rect at the right of a dropdown panel, `height` tall
-		[[nodiscard]] rect dropdown_track(const rect& panel, int height) const;
 		[[nodiscard]] static int scrubber_height(int track_height, int visible_rows, int total_rows);
 
 		//========================================================================
@@ -732,8 +757,6 @@ namespace hb::client
 		[[nodiscard]] static std::string format_one(std::string_view id, std::string_view value);
 		[[nodiscard]] static std::uint8_t scaled_alpha(std::uint8_t base, double strength);
 		[[nodiscard]] static color with_alpha(const color& base, std::uint8_t alpha);
-		// ":shortcode:" - what the picker inserts and the wire carries, delimited in one place
-		[[nodiscard]] static std::string wrap_shortcode(std::string_view shortcode);
 
 		//========================================================================
 		// state
@@ -750,8 +773,6 @@ namespace hb::client
 		std::string m_history_owner;
 		bool m_history_dirty = false;
 		double m_history_save_countdown = 0.0;
-		// a '/' line from the dialog is in flight or just failed: its errors go to the status feed
-		bool m_command_from_dialog = false;
 		std::vector<row_ref> m_rows;
 
 		std::uint32_t m_viewer_id = 0;
@@ -822,55 +843,28 @@ namespace hb::client
 		int m_input_height = chat_input_stock_height;
 		int m_picker_row_height = chat_picker_stock_row_height;
 
-		// --- the command panel (HB-0479): one row per match, or the resolved command and its parameters ---
-		// one piece of the resolved command's syntax line; the one under the caret is underlined (HB-0529)
-		struct syntax_piece
-		{
-			std::string text;
-			bool current = false;
-		};
-		struct command_row
-		{
-			std::string syntax;                    // "/gm [on|off]" or a parameter's "<name>" / "[name]"
-			std::vector<syntax_piece> pieces;      // the resolved header row only: the syntax split per argument
-			bool header = false;                   // a category header: drawn, never picked
-			rich_text::block description;          // from the loc cache, laid out to the panel ONCE
-			std::string invoker;                   // a match row's invoker (Tab completes it); empty on a parameter row
-			bool is_value = false;                 // HB-0570: a value candidate; `invoker` holds the value to insert
-			int top = 0;                           // from the content top, in px
-			int height = 0;                        // syntax line + description lines + padding
-		};
-		std::vector<command_row> m_command_rows;
-		bool m_command_resolved = false; // rows are the resolved command's header + parameters
-		int m_command_selected = 0;      // the highlighted match, or value candidate (never a resolved parameter row)
-		bool m_command_optional_fresh = false; // HB-0593: the caret starts a fresh word on an optional parameter
-		bool m_command_values = false;   // HB-0570: the resolved panel lists value candidates under the parameter
-		int m_command_content_height = 0; // every row stacked, measured with the rows
-		int m_command_scroll = 0;        // px from the content top to the view top
-		std::string m_command_ghost;     // the typed line's completion, built with the rows (HB-0570)
-		std::string m_command_key;       // what the rows were built from; a different key rebuilds them
-		std::string m_command_empty_query; // no command matches this query (empty = the list has rows)
-		bool m_command_none_available = false; // the session holds no commands at all: the panel says so
-		rect m_command_strip{};                // the strip under the input, measured in render (empty = none shown)
-		// HB-0529: the request the input waits on (0 = none), the next id to send, and the line under the input
+		// --- the command request (HB-0529): the request the input waits on (0 = none), the next id to send, and the line
+		// under the input ---
 		std::uint16_t m_command_pending_id = 0;
 		std::uint16_t m_next_request_id = 1;
 		std::string m_command_error;         // the localized refusal, shown under the input while the line stays
 		std::string m_command_error_value;   // the field text the refusal was about; editing the line clears it
-		std::string m_command_live_error;    // the shared parser's verdict on the current line, per keystroke
 		std::vector<std::uint16_t> m_command_recent; // command ids, newest first
-		rect m_command_panel{};          // measured in render, hit-tested on the next event
+		// moves when a value list arrives or the recents change: every palette rebuilds on its next refresh
+		std::uint64_t m_palette_revision = 0;
+		// format_command_notice, as the palette's live-error source
+		std::function<std::string(std::uint16_t code, const std::vector<std::string>& args)> m_notice_format;
 		bool m_viewer_gm = false;        // HB-0479: set_viewer_gm
 
-		// --- the emoji picker ---
-		bool m_picker_open = false;
-		std::size_t m_picker_anchor = 0; // byte index of the ':' that opened it
-		std::string m_picker_query;      // what has been typed since, lowercased shortcode characters
-		std::vector<std::size_t> m_picker_matches; // indices into emoji_store::entries(), in file order
-		int m_picker_selected = 0;
-		int m_picker_scroll = 0; // index of the first visible row
-		rect m_picker_panel{};   // measured in render, hit-tested on the next event
-		rect m_picker_track{};
+		// --- the input line's own dropdowns (HB-0612: the kit's), and the attached dialog input ---
+		emoji_picker m_picker;
+		command_palette m_palette;
+		dropdown_metrics m_dropdown{};   // the overlay's measures: scrollbar parts pixel-floored, rows on the live pitch
+		input_surface m_own_surface;     // the input line's own pieces
+		input_surface m_attached;        // the chat dialog's (empty = none attached)
+		// the attached line was only blurred (a click elsewhere), not put away: focusing it again keeps its mode and
+		// channel, where a put-away line starts afresh as open_input does (HB-0508)
+		bool m_attached_blurred = false;
 
 		block_layout m_layout;
 		bool m_layout_dirty = true;

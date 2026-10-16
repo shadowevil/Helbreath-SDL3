@@ -52,6 +52,9 @@
     <Filter Include="engine\ui\widgets">
       <UniqueIdentifier>{df524fb5-6af9-5726-a98e-f2ac006ca8f7}</UniqueIdentifier>
     </Filter>
+    <Filter Include="engine\ui\widgets\popups">
+      <UniqueIdentifier>{5e4440c6-45d9-4a62-827d-01a8eeaa5108}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath">
       <UniqueIdentifier>{8076060c-eec7-5d34-9e9e-a650979839a9}</UniqueIdentifier>
     </Filter>
@@ -566,6 +569,15 @@
     <ClCompile Include="ui_return_pill.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
+    <ClCompile Include="ui_dropdown.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_emoji_picker.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_command_palette.cpp">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClCompile>
     <ClCompile Include="ui_chat_log.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
@@ -888,6 +900,15 @@
     </ClInclude>
     <ClInclude Include="ui_return_pill.h">
       <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_dropdown.h">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_emoji_picker.h">
+      <Filter>engine\ui\widgets\popups</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_command_palette.h">
+      <Filter>engine\ui\widgets\popups</Filter>
     </ClInclude>
     <ClInclude Include="ui_chat_log.h">
       <Filter>engine\ui\widgets</Filter>

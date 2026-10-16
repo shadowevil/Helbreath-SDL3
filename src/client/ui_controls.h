@@ -282,7 +282,7 @@ namespace hb::client
 		void set_range(float min_value, float max_value, float step);
 		void set_value(float value); // snapped to the nearest step
 		[[nodiscard]] float value() const { return m_value; }
-		// One readout per step, in step order, replacing the percentage (the chat font's "+0 (9 px)").
+		// One readout per step, in step order, replacing the percentage (the chat font's "+0 (10 px)").
 		void set_step_readouts(std::vector<std::string> readouts) { m_step_readouts = std::move(readouts); }
 		[[nodiscard]] const std::vector<std::string>& step_readouts() const { return m_step_readouts; }
 		// Sizes the readout column to the widest step readout in `label_font` (measure once); no-op without readouts.

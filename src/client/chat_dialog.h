@@ -5,6 +5,9 @@
 #include "dialog.h"
 #include "rich_text.h"
 #include "ui_badges.h"
+#include "ui_command_palette.h"
+#include "ui_dropdown.h"
+#include "ui_emoji_picker.h"
 #include "ui_message_input.h"
 #include "ui_return_pill.h"
 
@@ -22,12 +25,18 @@ namespace hb::client
 {
 
 	// THE CHAT DIALOG (HB-0561, design HB-0559): one resizable, non-modal window with Chat | Messages | Social bottom
-	// tabs. The Chat section filters the overlay's single history by channel chips and sends through the overlay's
-	// own send path; Messages and Social are empty panes until their tickets land.
+	// tabs. The Chat section filters the overlay's single history by channel chips; its message input is attached to the
+	// overlay (HB-0612), so it behaves exactly as the input line does - invokers, '/' commands with the palette, hint
+	// strip and grey completion, the ':' emoji list, history, Enter and Escape - with its two lists opening UPWARD.
+	// Messages and Social are empty panes until their tickets land.
 	class chat_dialog final : public closable_dialog
 	{
 	public:
 		explicit chat_dialog(chat_overlay& chat);
+		~chat_dialog() override; // detaches the input from the overlay
+		// A left press anywhere outside the input (its field and send button) and its open lists - the world, the HUD,
+		// another window, the log - blurs it, the text kept (PM ruling, HB-0612). The screen calls this for every press.
+		void blur_on_outside_press(const screen_context& ctx, const event& press);
 
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
@@ -48,6 +57,8 @@ namespace hb::client
 		[[nodiscard]] int page_header_height(int page) const override;
 		[[nodiscard]] int page_header_rise(int page) const override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
+		// an open emoji list or command palette takes the pointer before the log and the bands (never the HUD bar's)
+		[[nodiscard]] bool page_has_open_dropdown(int page) const override;
 		void render_page_header(renderer& target, int page, const rect& header, screen_context& ctx) override;
 		bool handle_page_header_event(const event& incoming, int page, const rect& header, screen_context& ctx) override;
 		[[nodiscard]] int page_footer_height(int page) const override;
@@ -68,6 +79,9 @@ namespace hb::client
 
 		// The send-channel chip beside the input is 115% of the kit's (user, 2026-10-15).
 		static constexpr float chip_scale = 1.15f;
+		// a chat-unit length in the dialog's own units: the dialog draws at ui_scale_reference of the screen scale, chat at
+		// 1.0, so the input's lists and the palette's small face grow by the inverse to match the input line's on screen
+		static constexpr float chat_to_dialog_units = 1.0f / ui_scale_reference;
 
 		// THE TOP BAND (user, 2026-10-15): the filter chips fill the height from just under the frame border to the
 		// log's top edge, with generous even gaps. Sizes are proportional to the chip, so they hold at every scale.
@@ -132,6 +146,7 @@ namespace hb::client
 			font& filter_chip; // the filter chips' face
 			font& emoji;
 			font& icons;       // the return pill's arrow
+			font& palette_small; // the command palette's headers and descriptions: the input line's chip face, on screen
 		};
 
 		// A line's layout, kept while the line is in the history (keyed by chat_line::serial): a new line lays out
@@ -168,8 +183,17 @@ namespace hb::client
 		void sync_face(screen_context& ctx);
 		void place_header(const rect& header, screen_context& ctx);
 		void place_footer(const rect& footer, screen_context& ctx);
-		void send();
 		void pin_to_end();
+		// --- the attached input (HB-0612) ---
+		// the field's focus and the overlay's open line agree: a click focuses or blurs the field, the overlay follows
+		void sync_focus();
+		// the dropdowns' measures in the dialog's units, from the live chat face
+		void measure_dropdowns();
+		// rebuilds the palette for the typed line when anything moved (the faces must be fetched already)
+		void refresh_palette();
+		// where both lists hang: over the input row, the footer's width, clamped to the log's top
+		[[nodiscard]] dropdown_anchor dropdown_anchor_now() const;
+		void render_dropdowns(renderer& target, const dialog_faces& face_set);
 		// seats (or hides) the floating "Recent Conversations" button over the log's bottom edge
 		void place_recent_pill(const rect& area, screen_context& ctx);
 		[[nodiscard]] chat_overlay::channel_chip input_chip() const;
@@ -189,6 +213,11 @@ namespace hb::client
 
 		std::array<toggle_chip, chat_history_file::line_channel_count> m_chips;
 		std::unique_ptr<message_input> m_input; // built at open: the field needs a face
+		emoji_picker m_picker;                  // the input's own ':' list, opening upward
+		command_palette m_palette;              // the input's own '/' palette and hint strip, opening upward
+		dropdown_metrics m_dropdown{};          // the overlay's measures in the dialog's units (measure_dropdowns)
+		int m_palette_width = 0;                // the column the palette was last laid out to
+		float m_palette_scale = 0.0f;           // and the UI scale
 		std::string m_chip_word;                // the channel chip's word the width was measured for
 		int m_chip_width = 0;
 		rect m_channel_chip{};

@@ -2,6 +2,7 @@
 
 #include "agent_journal.h" // gated internally by DEF_CLAUDE_TESTING
 #include "angles.h"
+#include "asset_archives.h" // the trees group is decoded once for its masks and sprites
 #include "asset_ids.h"
 #include "character_select_screen.h"
 #include "item_text.h" // display_name: the feed names items as the tooltip does
@@ -55,6 +56,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 // The in-game screen's core: construction, world entry, warps, map load, death marks, the world clock, update and render.
 // Members declared in in_game_screen.h.
@@ -220,6 +222,9 @@ namespace hb::client
 		m_context.audio.clear_listener();
 		// fade the time-of-day ambiance bed out so it does not linger under the menu ambiance
 		m_ambient.stop(m_context.audio);
+		// HB-0612: the chat dialog's input is attached to m_chat, which dies before m_dialogs; close the dialog while
+		// both are alive so its detach never reaches a destroyed overlay
+		m_dialogs.close_by_id(dialog_id::chat);
 	}
 
 	void in_game_screen::apply_camera_zoom(float zoom)
@@ -661,11 +666,18 @@ namespace hb::client
 		static_cast<void>(
 			m_context.object_sprites.load_group(m_context.target, m_context.archives, "sprites/objects"));
 		static_cast<void>(m_context.object_shadows.load(m_context.archives, "sprites/objects"));
-		// HB-0613 trial: the tree wind frames ride the same fallback (a missing group leaves the band sway)
-		if (m_context.tree_sprites.slot_count() == 0
-		    && !m_context.tree_sprites.load_group(m_context.target, m_context.archives, tree_frames_group))
+		// HB-0613: the tree wind frames ride the same fallback, decoded once for masks and sprites (HB-0173); a
+		// missing group leaves the trees static
+		if (m_context.tree_shadows.is_loaded())
 		{
-			hb::log::warning("tree wind frames '{}' did not load - trees keep the band sway", tree_frames_group);
+			return;
+		}
+		std::vector<loaded_sprite> tree_frames = m_context.archives.load_group(tree_frames_group);
+		const bool trees_shadowed = m_context.tree_shadows.load_decoded(tree_frames, tree_frames_group);
+		if (!trees_shadowed
+		    || !m_context.tree_sprites.load_decoded(m_context.target, std::move(tree_frames), tree_frames_group))
+		{
+			hb::log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
 		}
 	}
 
@@ -1337,7 +1349,8 @@ namespace hb::client
 			m_sky_time01 = *m_agent_sky_time_override; // set_time_of_day: the lighting holds this t
 		}
 #endif
-		m_ambient_life_seconds += step_seconds;  // the tree-sway / firefly clock
+		m_ambient_life_seconds += step_seconds;  // the tree wind / firefly clock
+		note_tree_sway_setting();
 		m_set_shadow_trail.prune(m_ambient_life_seconds);
 		advance_bubble(step_seconds);            // HB-0342: the see-through bubble's fade and box
 		m_status_aura_seconds += step_seconds;   // the ONE clock every status aura on screen takes its frame from

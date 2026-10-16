@@ -42,7 +42,7 @@ namespace hb::client
 	{
 		m_send.set_enabled(!empty());
 		m_field.render(target);
-		if (empty() && !m_placeholder.empty())
+		if (empty() && m_placeholder_visible && !m_placeholder.empty())
 		{
 			const rect& box = m_field.bounds();
 			target.push_clip(box);

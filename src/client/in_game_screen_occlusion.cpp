@@ -46,9 +46,8 @@ namespace hb::client
 		{
 			return extent;
 		}
-		const game::object_sheet_cell cell = game::object_sheet_cell_of(display_id);
-		const hb::shared::sprite_sheet::sprite_frame frame =
-			m_context.object_sprites[cell.sprite].get_frame(cell.frame);
+		const object_art_ref art_ref = object_art_of(display_id);
+		const hb::shared::sprite_sheet::sprite_frame frame = art_ref.art->get_frame(art_ref.frame);
 		if (frame.width == 0 || frame.height == 0)
 		{
 			// art not loaded yet, or a blank cell: an empty rect never reaches the view, and is measured again
@@ -408,7 +407,12 @@ namespace hb::client
 			item.bubble_fade = true;
 			if (rects_overlap(art, m_bubble_body))
 			{
-				m_bubble_candidates.push_back(bubble_candidate{&item, art, after});
+				// resolved once per candidate: the masks and the frame it draws now (a wind tree's wind frame)
+				const object_art_ref art_ref = object_art_of(item.object->display_id);
+				const std::size_t frame =
+					object_frame_now(*item.object, art_ref, m_ambient_life_seconds + extra_seconds);
+				m_bubble_candidates.push_back(
+					bubble_candidate{&item, art, after, art_ref.shadows, art_ref.sheet, frame});
 			}
 		}
 		// the body's own solid pixels on a coarse grid, each tested against every art that overlaps the body
@@ -444,10 +448,8 @@ namespace hb::client
 		{
 			return false;
 		}
-		const map_object& object = *candidate.item->object;
-		const game::object_sheet_cell cell = game::object_sheet_cell_of(object.display_id);
-		const std::uint8_t alpha = m_context.object_shadows.alpha_at(cell.sprite, cell.frame,
-		                                                             view_x - candidate.art.x, view_y - candidate.art.y);
+		const std::uint8_t alpha = candidate.shadows->alpha_at(candidate.sheet, candidate.frame,
+		                                                       view_x - candidate.art.x, view_y - candidate.art.y);
 		if (alpha < bubble_cover_alpha)
 		{
 			return false;

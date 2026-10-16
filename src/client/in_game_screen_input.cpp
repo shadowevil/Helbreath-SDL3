@@ -169,6 +169,11 @@ namespace hb::client
 		// A release clears its button's held state FIRST, whoever consumes it below: a world press whose release a
 		// window ate (the big map, HB-0362) used to leave the button held and the player walking after the cursor.
 		release_held_button(incoming);
+		// HB-0612: a left press anywhere outside the chat dialog's input and its open lists blurs it, text kept
+		if (chat_dialog* chat = m_dialogs.find_as<chat_dialog>(dialog_id::chat); chat != nullptr)
+		{
+			chat->blur_on_outside_press(m_context, incoming);
+		}
 		if (m_phase == phase::disconnected)
 		{
 			// The connection-lost notice is modal and owns every event: OK, Enter and Escape leave to the menu.
@@ -200,6 +205,15 @@ namespace hb::client
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
 		    && handle_hud_press(incoming))
+		{
+			return;
+		}
+		// HB-0612: the chat dialog's focused input owns Escape ahead of the window close, as the input line does (the
+		// emoji list first, then the line is put away); a second Escape then closes the window. Only while the chat
+		// dialog is the window Escape would reach, its chat page showing: a window above it keeps its Escape.
+		if (m_phase == phase::entered && incoming.type == event_type::key_down && incoming.key == key_code::escape &&
+		    !m_dialogs.has_modal() && !m_dialogs.broker().active() && m_dialogs.is_front_dismissable(dialog_id::chat) &&
+		    m_chat.attached_input_open() && m_chat.attached_input_showing() && m_chat.handle_attached_event(incoming))
 		{
 			return;
 		}

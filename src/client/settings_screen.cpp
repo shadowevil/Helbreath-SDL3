@@ -45,7 +45,7 @@ namespace hb::client
 
 		// every catalog row's control in one call: options from the row, the value through its read()
 		m_controls.build(values());
-		// a slider reading out its own steps (the chat font's "+0 (9 px)") sizes its read-out column once
+		// a slider reading out its own steps (the chat font's "+0 (10 px)") sizes its read-out column once
 		if (slider* chat_font = m_controls.find(settings_catalog::setting_id::chat_font_size).sld)
 		{
 			chat_font->fit_readout(m_context.font_general);

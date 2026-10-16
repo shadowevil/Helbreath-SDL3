@@ -71,7 +71,7 @@ namespace hb::client
 		std::function<void()> run; // performs this phase's blocking load
 	};
 
-	// HB-0613 trial: the authored tree wind frames' sprite group (screen_context::tree_sprites)
+	// HB-0613: the authored tree wind frames' sprite group (screen_context::tree_sprites / tree_shadows)
 	inline constexpr std::string_view tree_frames_group = "sprites/trees";
 
 	// Everything a screen needs to live: shared assets plus the manager that owns it
@@ -84,8 +84,9 @@ namespace hb::client
 		// the static-map object art and its shadows, preloaded once: objects.pak is map-independent
 		sprite_collection& object_sprites;
 		shadow_caster& object_shadows;
-		// HB-0613 trial: the authored tree wind frames, preloaded with the object art
+		// HB-0613: the authored tree wind frames and their shadow masks, preloaded with the object art
 		sprite_collection& tree_sprites;
+		shadow_caster& tree_shadows;
 		// the effect catalogue and its lightmap bake, loaded under the progress bar (effects.md 10c)
 		effect_player& effects;
 

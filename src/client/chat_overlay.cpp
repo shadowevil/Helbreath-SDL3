@@ -97,16 +97,6 @@ namespace hb::client
 		return color{base.r, base.g, base.b, alpha};
 	}
 
-	[[nodiscard]] std::string chat_overlay::wrap_shortcode(std::string_view shortcode)
-	{
-		std::string token;
-		token.reserve(shortcode.size() + shortcode_delimiter_count);
-		token += rich_text::emoji_delimiter;
-		token += shortcode;
-		token += rich_text::emoji_delimiter;
-		return token;
-	}
-
 	std::string_view chat_overlay::channel_name(chat_channel channel)
 	{
 		return channel == chat_channel::faction ? "faction" : "say";
@@ -124,6 +114,12 @@ namespace hb::client
 		m_field.set_syntax(rich_text::typed_syntax);
 		// the visible cap (markers free) and the wire's byte cap: typing stops at whichever comes first
 		m_field.set_visible_limit(hb::shared::net::chat_text_size);
+		// HB-0612: the input line's own pieces; an attached dialog input brings its own in their place
+		m_own_surface = input_surface{&m_field, &m_picker, &m_palette, [this]() { refresh_command_panel(faces()); }};
+		m_notice_format = [this](std::uint16_t code, const std::vector<std::string>& args)
+		{
+			return format_command_notice(code, args);
+		};
 		load_log_size();
 	}
 
@@ -198,8 +194,8 @@ namespace hb::client
 		m_line_pitch = chat_line_height_for(wanted);
 		// the typed line and the picker ride the same pitch, floored at their stock size (the chip and emoji are fixed)
 		m_input_height = std::max(chat_input_stock_height, m_line_pitch + chat_input_pitch_extra);
-		m_picker_row_height = std::max(chat_picker_stock_row_height, m_line_pitch + chat_picker_pitch_extra);
-		m_command_key.clear(); // the command rows are measured in the face, so they rebuild at the new size
+		m_picker_row_height = picker_row_height_for(wanted);
+		m_dropdown.row_height = m_picker_row_height; // the command rows re-measure too: their stamp holds the face
 		const chat_faces face_set = faces();
 		for (chat_line& line : m_lines)
 		{
@@ -696,6 +692,10 @@ namespace hb::client
 		m_layout.scrubber_width = pixel_floor(chat_scroll_scrubber_width);
 		const int track_width = scroll_track_width();
 		const int gutter = track_width + (chat_scroll_gutter - chat_scroll_track_width);
+		// the dropdowns' scrollbars share the log's whole-pixel parts
+		m_dropdown.scroll_clear = m_layout.scroll_clear;
+		m_dropdown.scrubber_width = m_layout.scrubber_width;
+		m_dropdown.track_width = track_width;
 
 		m_layout.log = rect{chat_anchor_x, chat_anchor_y, width, height};
 		m_layout.text = rect{m_layout.log.x, m_layout.log.y, width - gutter, height};
@@ -725,229 +725,185 @@ namespace hb::client
 	// the emoji picker
 	//============================================================================
 
-	int chat_overlay::picker_rows() const
-	{
-		return std::min(static_cast<int>(m_picker_matches.size()), chat_picker_visible_rows);
-	}
-
-	void chat_overlay::close_picker(std::string_view reason)
-	{
-		if (!m_picker_open)
-		{
-			return;
-		}
-		m_picker_open = false;
-		m_picker_matches.clear();
-		m_picker_query.clear();
-		m_picker_selected = 0;
-		m_picker_scroll = 0;
-		m_picker_panel = rect{};
-#ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::chat_message, "picker_close", [&](journal_fields& fields)
-		{
-			fields.add("reason", reason);
-		});
-#else
-		static_cast<void>(reason);
-#endif
-	}
-
-	std::size_t chat_overlay::find_picker_anchor(const std::string& value, std::size_t caret)
-	{
-		// only shortcode characters may lie between the ':' and the caret, so an earlier colon cannot claim it
-		for (std::size_t back = caret; back > 0; --back)
-		{
-			const char character = value[back - 1];
-			if (character == rich_text::emoji_delimiter)
-			{
-				return back - 1;
-			}
-			if (!rich_text::is_shortcode_char(character))
-			{
-				break;
-			}
-		}
-		return std::string::npos;
-	}
-
-	bool chat_overlay::closes_shortcode_run(const std::string& value, std::size_t anchor)
-	{
-		if (anchor == 0)
-		{
-			return false;
-		}
-		std::size_t scan = anchor;
-		while (scan > 0 && rich_text::is_shortcode_char(value[scan - 1]))
-		{
-			--scan;
-		}
-		return scan < anchor && scan > 0 && value[scan - 1] == rich_text::emoji_delimiter;
-	}
-
-	std::vector<std::size_t> chat_overlay::match_shortcodes(const std::string& query)
-	{
-		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		std::vector<std::size_t> matches;
-		for (std::size_t index = 0; index < entries.size(); ++index)
-		{
-			if (entries[index].shortcode.compare(0, query.size(), query) == 0)
-			{
-				matches.push_back(index);
-			}
-		}
-		return matches;
-	}
-
 	void chat_overlay::update_picker()
 	{
 		if (!m_input_open)
 		{
-			close_picker("input_closed");
+			live_picker().close("input_closed");
 			return;
 		}
-		const std::string& value = m_field.get_value();
-		const std::size_t caret = m_field.get_caret();
-
-		// the closing colon just landed: the token is one glyph now, and its colon opens nothing
-		if (rich_text::emoji_ends_at(value, caret))
-		{
-			close_picker("converted");
-			return;
-		}
-		const std::size_t anchor = find_picker_anchor(value, caret);
-		if (anchor == std::string::npos)
-		{
-			close_picker("no_colon");
-			return;
-		}
-
-		const std::string query = value.substr(anchor + 1, caret - anchor - 1);
-		// the colon closing an UNAUTHORED ":word:" must not leave the list up for Enter to insert from
-		if (query.empty() && closes_shortcode_run(value, anchor))
-		{
-			close_picker("closing_colon");
-			return;
-		}
-		std::vector<std::size_t> matches = match_shortcodes(query);
-		if (matches.empty())
-		{
-			close_picker("no_match"); // nothing matches: the colon is simply ordinary text
-			return;
-		}
-		show_picker(anchor, query, std::move(matches));
+		live_picker().update(live_field());
 	}
 
-	void chat_overlay::show_picker(std::size_t anchor, const std::string& query,
-	                               std::vector<std::size_t>&& matches)
+	void chat_overlay::picked_emoji(bool inserted)
 	{
-		const bool opening = !m_picker_open;
-		const bool query_moved = opening || query != m_picker_query;
-		m_picker_open = true;
-		m_picker_anchor = anchor;
-		m_picker_query = query;
-		m_picker_matches = std::move(matches);
-		if (query_moved)
-		{
-			// every keystroke re-filters, so the top match is what Tab/Enter would take
-			m_picker_selected = 0;
-			m_picker_scroll = 0;
-		}
-		m_picker_selected =
-			std::clamp(m_picker_selected, 0, static_cast<int>(m_picker_matches.size()) - 1);
-		const int rows = picker_rows();
-		m_picker_scroll = std::clamp(m_picker_scroll, 0,
-		                             std::max(0, static_cast<int>(m_picker_matches.size()) - rows));
-
-#ifdef DEF_CLAUDE_TESTING
-		if (query_moved)
-		{
-			journal_record(journal_channel::chat_message, opening ? "picker_open" : "picker_filter",
-			               [&](journal_fields& fields)
-			{
-				fields.add("query", m_picker_query)
-					.add("matches", m_picker_matches.size())
-					.add("rows", rows)
-					.add("selected", m_picker_selected);
-			});
-		}
-#endif
-	}
-
-	void chat_overlay::move_picker_selection(int delta)
-	{
-		if (m_picker_matches.empty())
-		{
-			return;
-		}
-		const int last = static_cast<int>(m_picker_matches.size()) - 1;
-		m_picker_selected = std::clamp(m_picker_selected + delta, 0, last);
-		const int rows = picker_rows();
-		if (m_picker_selected < m_picker_scroll)
-		{
-			m_picker_scroll = m_picker_selected;
-		}
-		else if (m_picker_selected >= m_picker_scroll + rows)
-		{
-			m_picker_scroll = m_picker_selected - rows + 1;
-		}
-	}
-
-	void chat_overlay::insert_picked()
-	{
-		if (!m_picker_open || m_picker_matches.empty())
-		{
-			return;
-		}
-		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		const std::size_t index = m_picker_matches[static_cast<std::size_t>(m_picker_selected)];
-		if (index >= entries.size())
-		{
-			close_picker("stale_set");
-			return;
-		}
-		const emoji_store::shortcode_entry& picked = entries[index];
-		// the SHORTCODE goes in, not the glyph: it is what the field stores, the byte cap counts and the wire
-		// carries. replace_range refuses when that would break the 192-byte budget.
-		const bool accepted =
-			m_field.replace_range(m_picker_anchor, m_field.get_caret(), wrap_shortcode(picked.shortcode));
-#ifdef DEF_CLAUDE_TESTING
-		journal_record(journal_channel::chat_message, "picker_insert", [&](journal_fields& fields)
-		{
-			fields.add("shortcode", picked.shortcode)
-				.add("codepoint", picked.codepoint)
-				.add("accepted", accepted);
-		});
-#endif
-		if (accepted)
+		if (inserted)
 		{
 			// the COMMIT is a widget activation and clicks like one; opening, filtering and moving stay silent
 			m_context.audio.play_ui_click();
 		}
-		else
-		{
-			hb::log::debug("chat: ':{}:' would not fit the {}-character line", picked.shortcode,
-			               hb::shared::net::chat_text_size);
-		}
-		close_picker("inserted");
 	}
 
-	void chat_overlay::click_picker(int pointer_x, int pointer_y)
+	//============================================================================
+	// the live input + the attached dialog input (HB-0612)
+	//============================================================================
+
+	text_box& chat_overlay::live_field() const
 	{
-		// only the rows band picks: not the panel's scroll track, nor the padding above row zero
-		const int offset = pointer_y - m_picker_track.y;
-		const int row = m_picker_scroll + offset / m_picker_row_height;
-		if (offset >= 0 && offset < m_picker_track.height && pointer_x < m_picker_track.x
-		    && row < static_cast<int>(m_picker_matches.size()))
-		{
-			m_picker_selected = row;
-			insert_picked();
-		}
+		return using_attached() ? *m_attached.field : *m_own_surface.field;
 	}
 
-	void chat_overlay::scroll_picker(int wheel)
+	emoji_picker& chat_overlay::live_picker() const
 	{
-		const int last_row = std::max(0, static_cast<int>(m_picker_matches.size()) - picker_rows());
-		m_picker_scroll = std::clamp(m_picker_scroll - wheel * chat_picker_wheel_rows, 0, last_row);
+		return using_attached() ? *m_attached.picker : *m_own_surface.picker;
+	}
+
+	command_palette& chat_overlay::live_palette() const
+	{
+		return using_attached() ? *m_attached.palette : *m_own_surface.palette;
+	}
+
+	void chat_overlay::attach_input(input_surface surface)
+	{
+		detach_input(m_attached.field);
+		if (own_input_open())
+		{
+			close_input(); // one input at a time: the line is put away before the dialog's takes over
+		}
+		m_attached = std::move(surface);
+		m_attached_blurred = false; // a fresh input starts as a put-away line does
+		m_command_mode = false;
+		m_history_cursor = -1;
+	}
+
+	void chat_overlay::detach_input(const text_box* field)
+	{
+		if (m_attached.field == nullptr || m_attached.field != field)
+		{
+			return;
+		}
+		if (using_attached() && m_input_open)
+		{
+			close_input(); // a line left open in the closing dialog is put away while its pieces still exist
+		}
+		m_attached = input_surface{};
+		m_attached_blurred = false;
+	}
+
+	bool chat_overlay::attached_input_open() const
+	{
+		return using_attached() && m_input_open;
+	}
+
+	bool chat_overlay::attached_input_showing() const
+	{
+		return using_attached() && (!m_attached.showing || m_attached.showing());
+	}
+
+	void chat_overlay::open_attached_input()
+	{
+		if (!attached_input_showing() || m_input_open)
+		{
+			return; // nothing attached, its page is not the one shown, or already open
+		}
+		if (!m_attached_blurred)
+		{
+			// the line was put away (sent, Escape, a reply): it starts afresh exactly as open_input's does - no command
+			// mode, no refusal, and a sticky channel carried (HB-0508) else say. Its field is empty already.
+			m_command_mode = false;
+			m_command_pending_id = 0;
+			m_command_error.clear();
+			m_command_error_value.clear();
+			if (channel_is_sticky(m_channel))
+			{
+				set_channel(m_channel, "open_sticky");
+			}
+			else
+			{
+				set_channel(chat_channel::say, "open");
+			}
+		}
+		// a blurred line comes back as it was left: its text, command mode and channel
+		m_attached_blurred = false;
+		m_input_open = true;
+		m_history_cursor = -1;
+		m_escape_pending = false;
+		m_channel_clear_presses = 0;
+		m_attached.field->set_active(true);
+		update_picker();
+	}
+
+	void chat_overlay::blur_attached_input()
+	{
+		if (!attached_input_open())
+		{
+			return;
+		}
+		m_input_open = false;
+		m_attached_blurred = true;
+		m_escape_pending = false;
+		m_channel_clear_presses = 0;
+		m_attached.field->set_active(false);
+		m_attached.picker->close("input_blurred");
+	}
+
+	bool chat_overlay::handle_attached_event(const event& incoming)
+	{
+		if (!attached_input_showing())
+		{
+			return false; // the dialog shows another page: its input takes nothing
+		}
+		if (!m_input_open)
+		{
+			// Enter focuses the dialog's input exactly where it would open the input line
+			if (incoming.type == event_type::key_down && incoming.key == key_code::enter)
+			{
+				open_attached_input();
+				return true;
+			}
+			return false;
+		}
+		if (incoming.type == event_type::key_down || incoming.type == event_type::text_input)
+		{
+			return handle_input_keyboard(incoming);
+		}
+		return handle_dropdown_pointer(incoming, incoming.x, incoming.y);
+	}
+
+	void chat_overlay::attached_field_pressed()
+	{
+		if (!attached_input_open())
+		{
+			return;
+		}
+		m_channel_clear_presses = 0; // reaching for the mouse is not the second backspace
+		m_escape_pending = false;    // ...nor the character a leading backslash was guarding
+		update_picker();
+	}
+
+	void chat_overlay::submit_attached()
+	{
+		if (!attached_input_open() || m_command_pending_id != 0)
+		{
+			return;
+		}
+		submit();
+	}
+
+	void chat_overlay::refresh_palette(command_palette& palette, const command_palette::faces& face_set,
+	                                   const dropdown_metrics& metrics, float scale, int width)
+	{
+		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
+		const command_palette::stamp state{held, held != nullptr ? held->size() : 0, m_palette_revision, scale, width,
+		                                   face_set.body.get_line_height(), m_command_mode};
+		const std::string& typed = live_field().get_value();
+		if (!palette.stale(state, typed))
+		{
+			return;
+		}
+		const command_palette::source from{held, m_command_recent, &m_value_candidates, &m_resolve_text,
+		                                   &m_notice_format};
+		palette.rebuild(state, typed, from, face_set, metrics);
 	}
 
 	//============================================================================
@@ -981,7 +937,7 @@ namespace hb::client
 		{
 			return resolve_escape(typed);
 		}
-		if (m_field.get_caret() != 0)
+		if (live_field().get_caret() != 0)
 		{
 			return false; // an invoker is only an invoker at position zero
 		}
@@ -1007,12 +963,12 @@ namespace hb::client
 
 	bool chat_overlay::resolve_escape(char typed)
 	{
-		const std::string& value = m_field.get_value();
+		const std::string& value = live_field().get_value();
 		// the backslash is still exactly where it was left, and nothing has moved the caret off it
 		const bool armed =
-			m_field.get_caret() == 1 && !value.empty() && value.front() == chat_invoker_escape;
+			live_field().get_caret() == 1 && !value.empty() && value.front() == chat_invoker_escape;
 		m_escape_pending = false;
-		if (armed && is_escapable(typed) && m_field.replace_range(0, 1, std::string_view(&typed, 1)))
+		if (armed && is_escapable(typed) && live_field().replace_range(0, 1, std::string_view(&typed, 1)))
 		{
 			// the backslash was a dead key: consumed, and the character it guarded goes in literally
 			note_channel("escaped");
@@ -1028,7 +984,7 @@ namespace hb::client
 	{
 		// The backslash goes in, visible for its one keystroke, so there is no invisible mode. A refused
 		// insert (the line is full) arms nothing and is left to the field to reject.
-		if (!m_field.replace_range(0, 0, std::string_view(&typed, 1)))
+		if (!live_field().replace_range(0, 0, std::string_view(&typed, 1)))
 		{
 			return false;
 		}
@@ -1064,12 +1020,12 @@ namespace hb::client
 			set_channel(chat_channel::say, "open");
 		}
 		m_escape_pending = false;
-		close_picker("input_opened");
+		m_picker.close("input_opened");
 	}
 
 	void chat_overlay::values_changed()
 	{
-		m_command_key.clear(); // the next refresh rebuilds the rows with the new values
+		++m_palette_revision; // every palette rebuilds its rows with the new values on its next refresh
 	}
 
 	void chat_overlay::close_input()
@@ -1079,22 +1035,23 @@ namespace hb::client
 			m_on_command_closed();
 		}
 		m_input_open = false;
+		m_attached_blurred = false; // put away, not blurred: the next focus starts afresh
 		m_command_mode = false;
-		m_command_from_dialog = false;
 		m_command_pending_id = 0; // a closed input waits for nothing; a late reply is stale
 		m_command_error.clear();
 		m_command_error_value.clear();
-		m_field.set_active(false);
-		m_field.clear();
+		text_box& field = live_field();
+		field.set_active(false);
+		field.clear();
 		m_channel_clear_presses = 0;
 		m_escape_pending = false;
-		close_picker("input_closed");
+		live_picker().close("input_closed");
 	}
 
 	void chat_overlay::submit()
 	{
 		// the channel is the LATCH; the invoker was eaten, so the field holds exactly what goes on the wire
-		const std::string payload = m_field.get_value();
+		const std::string payload = live_field().get_value();
 		if (m_command_mode)
 		{
 			submit_command(payload);
@@ -1175,62 +1132,6 @@ namespace hb::client
 		return true;
 	}
 
-	bool chat_overlay::take_invoker(char typed)
-	{
-		const channel_invoker* row = find_channel_invoker(typed);
-		if (row == nullptr)
-		{
-			return false;
-		}
-		set_channel(row->channel, "invoker");
-		return true;
-	}
-
-	bool chat_overlay::send_typed(const std::string& typed)
-	{
-		if (typed.empty() || m_command_pending_id != 0)
-		{
-			return false;
-		}
-		std::string_view payload = typed;
-		if (payload.size() >= 2 && payload.front() == chat_invoker_escape && is_escapable(payload[1]))
-		{
-			payload.remove_prefix(1); // a leading backslash guards the invoker that follows
-		}
-		else if (payload.front() == hb::shared::game::chat_command_prefix)
-		{
-			return send_command_typed(std::string(payload.substr(1)));
-		}
-		else if (take_invoker(payload.front()))
-		{
-			payload.remove_prefix(1); // a pasted leading invoker acts like a typed one
-			if (payload.empty())
-			{
-				return true;
-			}
-		}
-		return transmit(std::string(payload), true);
-	}
-
-	bool chat_overlay::send_command_typed(const std::string& typed)
-	{
-		m_command_from_dialog = true;
-		m_command_error.clear();
-		submit_command(typed);
-		if (!m_command_error.empty())
-		{
-			report_command_error(std::move(m_command_error));
-			m_command_error.clear();
-			m_command_from_dialog = false;
-			return false; // the line stays so it can be corrected
-		}
-		if (m_command_pending_id == 0)
-		{
-			m_command_from_dialog = false; // nothing waits on a reply
-		}
-		return true;
-	}
-
 	void chat_overlay::report_command_error(std::string text)
 	{
 		if (m_on_status)
@@ -1262,7 +1163,7 @@ namespace hb::client
 			// unknown (or above this session's role: the server never lists those) is answered here, never sent
 			m_command_error = format_command_notice(
 				static_cast<std::uint16_t>(hb::shared::net::chat_command_notice::unknown_command), {word.invoker});
-			m_command_error_value = m_field.get_value();
+			m_command_error_value = live_field().get_value();
 			return;
 		}
 		// the shared parser pre-checks the line; the server re-runs it on what arrives
@@ -1272,7 +1173,7 @@ namespace hb::client
 		if (verdict.code != hb::shared::net::chat_command_notice::ok)
 		{
 			m_command_error = format_command_notice(static_cast<std::uint16_t>(verdict.code), verdict.notice_arguments);
-			m_command_error_value = m_field.get_value();
+			m_command_error_value = live_field().get_value();
 			return; // the typed line is kept so it can be corrected
 		}
 		std::vector<std::string> args;
@@ -1318,6 +1219,7 @@ namespace hb::client
 		{
 			m_command_recent.resize(command_recent_limit);
 		}
+		++m_palette_revision; // the recents lead an empty query's list
 	}
 
 	void chat_overlay::remember_sent(sent_line line)
@@ -1335,15 +1237,15 @@ namespace hb::client
 	bool chat_overlay::command_dropdown_open() const
 	{
 		// a resolved panel still lists value candidates (HB-0570): the arrows move that selection too
-		return m_command_mode && !m_command_rows.empty() && (!m_command_resolved || m_command_values);
+		return m_command_mode && live_palette().dropdown_open();
 	}
 
 	void chat_overlay::apply_line(const sent_line& line)
 	{
-		close_picker("history");
+		live_picker().close("history");
 		set_channel(line.channel, "history");
 		m_command_mode = line.command;
-		m_field.set_value(line.text); // the caret lands at the end
+		live_field().set_value(line.text); // the caret lands at the end
 	}
 
 	void chat_overlay::recall_history(int step)
@@ -1355,7 +1257,7 @@ namespace hb::client
 			{
 				return; // Down with nothing recalled has nowhere to go
 			}
-			m_history_draft = sent_line{m_channel, m_command_mode, m_field.get_value()};
+			m_history_draft = sent_line{m_channel, m_command_mode, live_field().get_value()};
 			m_history_cursor = newest;
 		}
 		m_history_cursor = std::clamp(m_history_cursor + step, 0, newest);
@@ -1391,21 +1293,14 @@ namespace hb::client
 			return;
 		}
 		m_command_pending_id = 0;
-		const bool from_dialog = m_command_from_dialog;
-		m_command_from_dialog = false;
 		if (code == command_code_ok)
 		{
 			deliver_command_line(code, command_ok_text(args));
 			close_input();
 			return;
 		}
-		if (from_dialog)
-		{
-			report_command_error(format_command_notice(code, args)); // no input line here to hold the reason
-			return;
-		}
 		m_command_error = format_command_notice(code, args);
-		m_command_error_value = m_field.get_value(); // the line stays, and so does the reason, until it is edited
+		m_command_error_value = live_field().get_value(); // the line stays, and so does the reason, until it is edited
 	}
 
 	std::string chat_overlay::command_ok_text(const std::vector<std::string>& args) const
@@ -1497,422 +1392,85 @@ namespace hb::client
 		append_line(std::move(line));
 	}
 
-	std::string chat_overlay::resolve_key(const std::string& key) const
+	command_palette::faces chat_overlay::palette_faces(const chat_faces& face_set)
 	{
-		return m_resolve_text ? m_resolve_text(key) : key;
-	}
-
-	std::string chat_overlay::command_syntax(const hb::shared::game::chat_command_def& entry) const
-	{
-		std::string syntax(1, hb::shared::game::chat_command_prefix);
-		syntax += entry.invoker;
-		for (const auto& param : entry.parameters)
-		{
-			syntax += param.is_optional ? " [" : " <";
-			syntax += resolve_key(param.name_key);
-			syntax += param.is_optional ? "]" : ">";
-		}
-		return syntax;
+		return command_palette::faces{face_set.body, face_set.chip, face_set.emoji};
 	}
 
 	void chat_overlay::refresh_command_panel(const chat_faces& face_set)
 	{
-		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
-		const std::size_t held_count = held != nullptr ? held->size() : 0;
-		std::string recent_key;
-		for (const std::uint16_t id : m_command_recent)
-		{
-			recent_key += std::format("{},", id);
-		}
-		const std::string key =
-			m_command_mode ? std::format("{}|{}|{}|{}|{}", held_count, m_font_scale, m_layout.log.width, recent_key,
-			                             m_field.get_value())
-			               : std::string{};
-		if (key == m_command_key)
-		{
-			return;
-		}
-		m_command_key = key;
-		m_command_rows.clear();
-		m_command_resolved = false;
-		m_command_values = false;
-		m_command_optional_fresh = false;
-		m_command_selected = 0;
-		m_command_scroll = 0;
-		m_command_content_height = 0;
-		m_command_empty_query.clear();
-		m_command_live_error.clear();
-		m_command_ghost.clear();
-		m_command_none_available = m_command_mode && (held == nullptr || held->empty());
-		if (!m_command_mode || held == nullptr || held->empty())
-		{
-			return;
-		}
-		const chat_command_word word = chat_command_input::first_word(m_field.get_value());
-		// HB-0570: the completion is worked out once per key change, never per frame
-		m_command_ghost = chat_command_input::ghost_suffix(*held, m_field.get_value(), &m_value_candidates);
-		const hb::shared::game::chat_command_def* entry =
-			word.has_argument_space ? chat_command_input::find(*held, word.invoker) : nullptr;
-		std::vector<std::pair<command_row, std::string>> built; // a row and its unwrapped description
-		if (entry != nullptr)
-		{
-			// resolved: the command itself (its current argument underlined), then one row per parameter
-			m_command_resolved = true;
-			command_row head{command_syntax(*entry)};
-			const std::size_t current = chat_command_input::argument_index(m_field.get_value(), *entry);
-			head.pieces.push_back(
-				syntax_piece{std::string(1, hb::shared::game::chat_command_prefix) + entry->invoker, false});
-			for (std::size_t i = 0; i < entry->parameters.size(); ++i)
-			{
-				const auto& param = entry->parameters[i];
-				head.pieces.push_back(syntax_piece{
-					std::string(param.is_optional ? " [" : " <") + resolve_key(param.name_key) +
-						(param.is_optional ? "]" : ">"),
-					i == current});
-			}
-			built.emplace_back(std::move(head), resolve_key(entry->description_key));
-			// HB-0570: the values the current parameter offers (choices, items, creatures) for the word typed
-			std::vector<chat_value_candidate> values;
-			if (const auto query = chat_command_input::value_query(m_field.get_value(), *entry); query.has_value())
-			{
-				m_command_optional_fresh = query->empty() && entry->parameters[current].is_optional;
-				const std::vector<std::string> earlier = chat_command_input::finished_arguments(m_field.get_value());
-				values = chat_command_input::value_candidates(entry->parameters[current], &m_value_candidates, *query,
-				                                              entry->id, earlier);
-			}
-			m_command_values = !values.empty();
-			for (std::size_t param_index = 0; param_index < entry->parameters.size(); ++param_index)
-			{
-				const auto& param = entry->parameters[param_index];
-				if (m_command_values && param_index != current)
-				{
-					continue; // the value list takes the room the other parameters' rows would
-				}
-				std::string syntax = param.is_optional ? "[" : "<";
-				syntax += resolve_key(param.name_key);
-				syntax += param.is_optional ? "]" : ">";
-				built.emplace_back(command_row{std::move(syntax)}, resolve_key(param.description_key));
-			}
-			for (const chat_value_candidate& value : values)
-			{
-				command_row row{value.label};
-				row.is_value = !value.placeholder; // HB-0593: a status line is shown, never picked
-				row.invoker = value.value;
-				built.emplace_back(std::move(row), std::string{});
-			}
-			// the shared parser, live: a bad value or surplus argument is named before Enter (a missing one is not
-			// an error until the line is sent)
-			std::vector<hb::shared::game::parsed_argument> parsed;
-			const auto verdict = hb::shared::game::parse_chat_command(
-				std::string(1, hb::shared::game::chat_command_prefix) + m_field.get_value(), *entry,
-				hb::shared::game::player_role_level, parsed);
-			// a word still being typed that a completion could finish is not wrong yet: the error waits for the
-			// token to be finished (a space, or Enter)
-			const bool completing = !m_command_ghost.empty();
-			if (!completing && (verdict.code == hb::shared::net::chat_command_notice::bad_value ||
-			                    verdict.code == hb::shared::net::chat_command_notice::too_many_arguments))
-			{
-				m_last_command_invoker = word.invoker;
-				m_command_live_error = format_command_notice(static_cast<std::uint16_t>(verdict.code),
-				                                             verdict.notice_arguments);
-			}
-		}
-		else
-		{
-			// the palette: every command the session can use (fuzzy over the invoker AND its description). An empty
-			// query lists recents first, then the categories; a query ranks by match instead of grouping.
-			struct candidate
-			{
-				const hb::shared::game::chat_command_def* def = nullptr;
-				std::string description;
-				int score = 0;
-			};
-			std::vector<candidate> matches;
-			for (const auto& def : *held)
-			{
-				std::string description = resolve_key(def.description_key);
-				const int score = chat_command_input::match_score(word.invoker, def.invoker, description);
-				if (score >= 0)
-				{
-					matches.push_back(candidate{&def, std::move(description), score});
-				}
-			}
-			const auto add_command = [&](const candidate& match)
-			{
-				command_row row{command_syntax(*match.def)};
-				row.invoker = match.def->invoker;
-				built.emplace_back(std::move(row), match.description);
-			};
-			const auto add_header = [&](std::string_view lang_id)
-			{
-				command_row row{std::string(lang::get(lang_id))};
-				row.header = true;
-				built.emplace_back(std::move(row), std::string{});
-			};
-			if (word.invoker.empty())
-			{
-				std::vector<bool> used(matches.size(), false);
-				bool recent_header = false;
-				for (const std::uint16_t id : m_command_recent)
-				{
-					for (std::size_t i = 0; i < matches.size(); ++i)
-					{
-						if (!used[i] && matches[i].def->id == id)
-						{
-							if (!recent_header)
-							{
-								add_header(id_command_recent);
-								recent_header = true;
-							}
-							add_command(matches[i]);
-							used[i] = true;
-						}
-					}
-				}
-				for (std::size_t category = 0; category < command_category_keys.size(); ++category)
-				{
-					bool header_done = false;
-					for (std::size_t i = 0; i < matches.size(); ++i)
-					{
-						if (!used[i] && static_cast<std::size_t>(matches[i].def->category) == category)
-						{
-							if (!header_done)
-							{
-								add_header(command_category_keys[category]);
-								header_done = true;
-							}
-							add_command(matches[i]);
-							used[i] = true;
-						}
-					}
-				}
-				for (std::size_t i = 0; i < matches.size(); ++i)
-				{
-					if (!used[i])
-					{
-						add_command(matches[i]); // a category this client does not know yet: listed, ungrouped
-					}
-				}
-			}
-			else
-			{
-				std::stable_sort(matches.begin(), matches.end(),
-				                 [](const candidate& a, const candidate& b) { return a.score > b.score; });
-				for (const candidate& match : matches)
-				{
-					add_command(match);
-				}
-				if (matches.empty())
-				{
-					m_command_empty_query = word.invoker;
-				}
-			}
-		}
-		// the description wraps under the syntax in the smaller chip face, clear of the scrollbar
-		const int wrap_width = std::max(1, m_layout.log.width - chat_picker_pad_left - command_description_indent
-		                                       - scroll_track_width() - chat_picker_bar_inset * 2);
-		const int syntax_height = face_set.body.get_line_height();
-		bool first_pickable = true;
-		for (auto& [row, description] : built)
-		{
-			if (!description.empty())
-			{
-				// server content from the commands cache: never parsed, but a ":shortcode:" still draws its glyph
-				row.description =
-					rich_text::layout(rich_text::parse(description, {}, rich_text::emoji_only_syntax),
-					                  rich_text::faces{face_set.chip, nullptr, nullptr, &face_set.emoji}, wrap_width);
-			}
-			row.top = m_command_content_height;
-			row.height = command_row_pad_y * 2 + syntax_height
-			             + row.description.height;
-			if (!row.header && first_pickable && (!m_command_resolved || row.is_value))
-			{
-				m_command_selected = static_cast<int>(m_command_rows.size());
-				first_pickable = false;
-			}
-			m_command_content_height += row.height;
-			m_command_rows.push_back(std::move(row));
-		}
-	}
-
-	int chat_overlay::command_view_height() const
-	{
-		// the emoji list's height is the ceiling; a shorter list shrinks the panel to fit
-		return std::min(m_command_content_height, chat_picker_visible_rows * m_picker_row_height);
-	}
-
-	void chat_overlay::reveal_command_row(int index)
-	{
-		const command_row& row = m_command_rows[static_cast<std::size_t>(index)];
-		const int view = command_view_height();
-		if (row.top < m_command_scroll)
-		{
-			m_command_scroll = row.top;
-		}
-		else if (row.top + row.height > m_command_scroll + view)
-		{
-			m_command_scroll = row.top + row.height - view;
-		}
-		m_command_scroll = std::clamp(m_command_scroll, 0, std::max(0, m_command_content_height - view));
-	}
-
-	void chat_overlay::scroll_command_panel(int wheel)
-	{
-		const int last = std::max(0, m_command_content_height - command_view_height());
-		m_command_scroll = std::clamp(m_command_scroll - wheel * command_wheel_pixels, 0, last);
-	}
-
-	bool chat_overlay::command_row_pickable(std::size_t index) const
-	{
-		const command_row& row = m_command_rows[index];
-		return !row.header && (!m_command_resolved || row.is_value);
+		refresh_palette(m_palette, palette_faces(face_set), m_dropdown, m_font_scale, m_layout.log.width);
 	}
 
 	bool chat_overlay::handle_command_key(key_code key)
 	{
-		if ((m_command_resolved && !m_command_values) || m_command_rows.empty())
+		std::optional<std::string> picked;
+		if (!live_palette().handle_key(key, live_field().get_value(), picked))
 		{
 			return false;
 		}
-		const int last = static_cast<int>(m_command_rows.size()) - 1;
-		// a category header is never the pick: the arrows step over it
-		const auto step = [&](int direction)
+		if (picked.has_value())
 		{
-			int next = m_command_selected + direction;
-			while (next >= 0 && next <= last && !command_row_pickable(static_cast<std::size_t>(next)))
-			{
-				next += direction;
-			}
-			if (next >= 0 && next <= last)
-			{
-				m_command_selected = next;
-			}
-			reveal_command_row(m_command_selected);
-		};
-		switch (key)
-		{
-		case key_code::up:
-			step(-1);
-			return true;
-		case key_code::down:
-			step(1);
-			return true;
-		case key_code::tab:
-		case key_code::enter:
-		{
-			// Enter on a listed match inserts it, never sends (HB-0494); a resolved panel lets Enter send, except
-			// while it lists values for a word that is not yet one of them (HB-0570)
-			if (!command_row_pickable(static_cast<std::size_t>(m_command_selected)))
-			{
-				return false; // HB-0593: only status rows listed - nothing to insert, so Enter sends the line
-			}
-			if (key == key_code::enter && m_command_optional_fresh)
-			{
-				return false; // HB-0593: no word typed for an optional parameter: Enter sends, Tab still inserts
-			}
-			const command_row& pick = m_command_rows[static_cast<std::size_t>(m_command_selected)];
-			if (pick.is_value && key == key_code::enter)
-			{
-				const std::string& text = m_field.get_value();
-				const std::string_view word = std::string_view(text).substr(text.rfind(' ') + 1);
-				if (word.size() == pick.invoker.size() &&
-				    word_prefixes_value(word, pick.invoker))
-				{
-					return false; // the value is already typed in full: Enter sends
-				}
-			}
-			insert_command_row(m_command_selected);
-			return true;
+			apply_command_pick(std::move(*picked));
 		}
-		default:
-			return false;
-		}
+		return true;
 	}
 
-	void chat_overlay::insert_command_row(int index)
+	void chat_overlay::apply_command_pick(std::string line)
 	{
 		if (m_command_pending_id != 0)
 		{
 			return; // the line is frozen while its command waits
 		}
-		if (m_command_rows[static_cast<std::size_t>(index)].is_value)
+		// a command word and a space resolves it, so the panel turns to its parameters and stays up; a value goes in place
+		live_field().set_value(std::move(line));
+		const input_surface& surface = using_attached() ? m_attached : m_own_surface;
+		if (surface.remeasure)
 		{
-			insert_command_value(index);
-			return;
+			surface.remeasure(); // the next key reads the new rows, not the ones built before the pick
 		}
-		// only the command word: the space resolves it, so the panel turns to its parameters and stays up
-		m_field.set_value(m_command_rows[static_cast<std::size_t>(index)].invoker + " ");
-		refresh_command_panel(faces());
 	}
 
-	void chat_overlay::insert_command_value(int index)
+	dropdown_anchor chat_overlay::own_dropdown_anchor() const
 	{
-		const std::string text = m_field.get_value();
-		const std::string head = text.substr(0, text.rfind(' ') + 1);
-		m_field.set_value(head + m_command_rows[static_cast<std::size_t>(index)].invoker + " ");
-		refresh_command_panel(faces());
+		// it hangs from the input line with no gap, under the gold hairline, the log's width
+		return dropdown_anchor{m_layout.log.x, m_layout.log.width,
+		                       m_layout.input.y + m_input_height + chat_input_underline_height,
+		                       dropdown_direction::down, std::nullopt}; // the overlay never cuts its lists short
 	}
 
-	int chat_overlay::command_row_at(int pointer_x, int pointer_y) const
-	{
-		if ((m_command_resolved && !m_command_values) || m_command_panel.width <= 0 ||
-		    !m_command_panel.contains(pointer_x, pointer_y))
-		{
-			return -1;
-		}
-		const int along = pointer_y - (m_command_panel.y + chat_picker_pad_y) + m_command_scroll;
-		for (std::size_t index = 0; index < m_command_rows.size(); ++index)
-		{
-			const command_row& row = m_command_rows[index];
-			if (along >= row.top && along < row.top + row.height)
-			{
-				return command_row_pickable(index) ? static_cast<int>(index) : -1;
-			}
-		}
-		return -1;
-	}
-
-	rect chat_overlay::draw_dropdown_frame(renderer& target, int content_height, int top_offset) const
-	{
-		// the panel SHRINKS to fit its rows: two matches is a two-row panel, not six rows of empty. It hangs from
-		// the input line with no gap - square where it meets the hairline, rounded below (HB-0494)
-		const rect panel{m_layout.log.x, m_layout.input.y + m_input_height + chat_input_underline_height + top_offset,
-		                 m_layout.log.width, content_height + chat_picker_pad_y * 2};
-		fill_rounded_rect(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_fill, rounded_corners::bottom);
-		stroke_rounded_rect_crisp(target, panel, ui_corner_radius_tooltip, ui_colors::chat_picker_border, kit_border_px,
-		                          rounded_corners::bottom);
-		return panel;
-	}
-
-	void chat_overlay::draw_dropdown_selection(renderer& target, const rect& panel, int row_y, int row_height) const
-	{
-		target.fill_rect(rect{panel.x + chat_picker_row_inset, row_y, panel.width - chat_picker_row_inset * 2,
-		                      row_height},
-		                 ui_colors::chat_picker_selection);
-	}
-
-	std::string chat_overlay::command_strip_text() const
+	std::string_view chat_overlay::command_strip_text() const
 	{
 		if (m_command_pending_id != 0)
 		{
-			return std::string(lang::get(id_command_sending));
+			return lang::get(id_command_sending);
 		}
-		if (!m_command_error.empty() && m_command_error_value == m_field.get_value())
+		if (!m_command_error.empty() && m_command_error_value == live_field().get_value())
 		{
 			return m_command_error;
 		}
-		return m_command_live_error;
+		return live_palette().live_error();
+	}
+
+	std::string_view chat_overlay::command_ghost() const
+	{
+		const text_box& field = live_field();
+		if (!m_input_open || !m_command_mode || m_command_pending_id != 0)
+		{
+			return {};
+		}
+		return live_palette().ghost(field.get_value(), field.get_caret() == field.get_value().size());
 	}
 
 #ifdef DEF_CLAUDE_TESTING
 	void chat_overlay::agent_widgets(std::vector<agent_widget>& out) const
 	{
-		if (!m_input_open)
+		if (!own_input_open())
 		{
-			return; // no input line drawn: nothing to report
+			return; // no input line drawn (the chat dialog reports its own): nothing to report
 		}
 		// the chat block draws scaled about its anchor, so its rects go forward to the logical space
-		const auto to_screen = [this](const rect& area)
+		const std::function<rect(const rect&)> to_screen = [this](const rect& area)
 		{
 			const auto forward = [this](int value, int anchor)
 			{ return anchor + static_cast<int>(std::lround(static_cast<double>(value - anchor) * m_scale)); };
@@ -1923,201 +1481,26 @@ namespace hb::client
 		const bool pending = m_command_pending_id != 0;
 		add_widget_value(out, "chat.input", widget_kind::text_field, current_chip().word, to_screen(m_layout.field),
 		                 m_field.get_value(), !pending);
+		m_picker.agent_widgets(out, "chat.emoji.", to_screen);
 		if (!m_command_mode)
 		{
 			return;
 		}
-		add_widget_value(out, "chat.command.hint", widget_kind::button, {}, to_screen(m_command_strip),
-		                 command_strip_text(), false);
-		add_widget_value(out, "chat.command.ghost", widget_kind::button, {}, to_screen(m_layout.field), command_ghost(),
-		                 false);
-		if (m_command_none_available)
-		{
-			add_widget(out, "chat.command.empty", widget_kind::button, lang::get(id_command_none_available),
-			           to_screen(m_command_panel), false);
-		}
-		else if (!m_command_empty_query.empty())
-		{
-			add_widget_value(out, "chat.command.empty", widget_kind::button, lang::get(id_command_none_match),
-			                 to_screen(m_command_panel), m_command_empty_query, false);
-		}
-		const int view = command_view_height();
-		for (std::size_t index = 0; index < m_command_rows.size(); ++index)
-		{
-			const command_row& row = m_command_rows[index];
-			const rect area{m_command_panel.x, m_command_panel.y + chat_picker_pad_y + row.top - m_command_scroll,
-			                m_command_panel.width, row.height};
-			const bool in_view = area.y + area.height > m_command_panel.y + chat_picker_pad_y &&
-			                     area.y < m_command_panel.y + chat_picker_pad_y + view;
-			const std::string id = std::format("chat.command.{}{}", row.header ? "header" : "row", index);
-			add_widget_value(out, id, widget_kind::list_item, row.syntax, to_screen(area),
-			                 (!m_command_resolved || m_command_values) && static_cast<int>(index) == m_command_selected
-			                     ? "selected" : "",
-			                 command_row_pickable(index) && !pending);
-			out.back().visible = in_view;
-		}
+		m_palette.agent_widgets(out, "chat.command.", to_screen, command_strip_text(), command_ghost(), m_layout.field,
+		                        pending);
 	}
 #endif
-
-	int chat_overlay::draw_command_strip(renderer& target, const chat_faces& face_set)
-	{
-		const std::string text = command_strip_text();
-		m_command_strip = rect{};
-		if (text.empty())
-		{
-			return 0;
-		}
-		const int line = face_set.body.get_line_height();
-		const rect strip = draw_dropdown_frame(target, line);
-		m_command_strip = strip;
-		const color ink = m_command_pending_id != 0 ? ui_colors::gold_label : ui_colors::requirement_unmet;
-		face_set.body.draw_text_shadowed(target, text, strip.x + chat_picker_pad_left, strip.y + chat_picker_pad_y, ink,
-		                                 ui_colors::text_shadow);
-		return strip.height;
-	}
-
-	bool chat_overlay::word_prefixes_value(std::string_view word, std::string_view value)
-	{
-		return word.size() <= value.size() &&
-		       std::equal(word.begin(), word.end(), value.begin(), [](char a, char b)
-		                  { return std::tolower(static_cast<unsigned char>(a)) ==
-		                           std::tolower(static_cast<unsigned char>(b)); });
-	}
-
-	std::string chat_overlay::command_ghost() const
-	{
-		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
-		if (!m_command_mode || held == nullptr || m_command_pending_id != 0 ||
-		    m_field.get_caret() != m_field.get_value().size())
-		{
-			return {};
-		}
-		if (m_command_values && m_command_selected >= 0 &&
-		    m_command_selected < static_cast<int>(m_command_rows.size()) &&
-		    m_command_rows[static_cast<std::size_t>(m_command_selected)].is_value)
-		{
-			// the ghost is the highlighted row's remainder, so Tab inserts what is shown; no ghost unless it extends the word
-			const std::string& value = m_command_rows[static_cast<std::size_t>(m_command_selected)].invoker;
-			const std::string& text = m_field.get_value();
-			const std::string_view word = std::string_view(text).substr(text.rfind(' ') + 1);
-			if (value.size() > word.size() &&
-			    word_prefixes_value(word, value))
-			{
-				return value.substr(word.size());
-			}
-			return {};
-		}
-		return m_command_ghost;
-	}
 
 	void chat_overlay::draw_command_panel(renderer& target, const chat_faces& face_set)
 	{
 		// the emoji list owns the dropdown while it is up
-		if (!m_input_open || !m_command_mode || m_picker_open)
+		if (!own_input_open() || !m_command_mode || m_picker.is_open())
 		{
-			m_command_panel = rect{};
+			m_palette.hide();
 			return;
 		}
-		const int strip_height = draw_command_strip(target, face_set);
-		if (m_command_rows.empty())
-		{
-			m_command_panel = rect{};
-			if (m_command_none_available)
-			{
-				// a session with no commands at all: say so rather than show nothing (Backspace / Esc behave as usual)
-				const rect empty = draw_dropdown_frame(target, face_set.body.get_line_height(), strip_height);
-				face_set.body.draw_text_shadowed(target, lang::get(id_command_none_available),
-				                                 empty.x + chat_picker_pad_left, empty.y + chat_picker_pad_y,
-				                                 ui_colors::panel_body, ui_colors::text_shadow);
-				return;
-			}
-			if (!m_command_empty_query.empty())
-			{
-				// "No commands match" and what was searched for
-				const int line = face_set.body.get_line_height();
-				const rect empty = draw_dropdown_frame(target, line, strip_height);
-				const std::string label(lang::get(id_command_none_match));
-				const int text_x = empty.x + chat_picker_pad_left;
-				const int text_y = empty.y + chat_picker_pad_y;
-				face_set.body.draw_text_shadowed(target, label, text_x, text_y, ui_colors::panel_body,
-				                                 ui_colors::text_shadow);
-				face_set.body.draw_text_shadowed(target, m_command_empty_query,
-				                                 text_x + face_set.body.measure_text(label) + chat_picker_pad_left, text_y,
-				                                 ui_colors::gold_title, ui_colors::text_shadow);
-			}
-			return;
-		}
-		const int view = command_view_height();
-		m_command_panel = draw_dropdown_frame(target, view, strip_height);
-		const rect track = dropdown_track(m_command_panel, view);
-		const rect content{m_command_panel.x, m_command_panel.y + chat_picker_pad_y, m_command_panel.width, view};
-		const int syntax_x = m_command_panel.x + chat_picker_pad_left;
-		const int body_line = face_set.body.get_line_height();
-		target.push_clip(content);
-		for (std::size_t index = 0; index < m_command_rows.size(); ++index)
-		{
-			const command_row& row = m_command_rows[index];
-			const int row_y = content.y + row.top - m_command_scroll;
-			if (row_y + row.height <= content.y || row_y >= content.y + content.height)
-			{
-				continue; // scrolled out of the view
-			}
-			const int text_y = row_y + command_row_pad_y;
-			if (row.header)
-			{
-				// a category header: gold, in the smaller face, never highlighted
-				face_set.chip.draw_text_shadowed(target, row.syntax, syntax_x, text_y, ui_colors::gold_label,
-				                                 ui_colors::text_shadow);
-				continue;
-			}
-			// a match list highlights the pick; a resolved list, the command over its parameters
-			const bool highlighted = m_command_values ? static_cast<int>(index) == m_command_selected
-			                         : m_command_resolved ? index == 0
-			                                              : static_cast<int>(index) == m_command_selected;
-			if (highlighted)
-			{
-				draw_dropdown_selection(target, m_command_panel, row_y, row.height);
-			}
-			const color syntax_ink = highlighted ? ui_colors::gold_title : ui_colors::panel_body;
-			if (row.pieces.empty())
-			{
-				face_set.body.draw_text_shadowed(target, row.syntax, syntax_x, text_y, syntax_ink, ui_colors::text_shadow);
-				if (row.is_value && row.invoker != row.syntax)
-				{
-					// the inserted internal name, beside the localized one
-					face_set.chip.draw_text_shadowed(target, row.invoker,
-					                                 syntax_x + face_set.body.measure_text(row.syntax) +
-					                                     command_description_indent,
-					                                 text_y, ui_colors::chat_notice, ui_colors::text_shadow);
-				}
-			}
-			else
-			{
-				// the resolved command's syntax: the argument under the caret is underlined
-				int piece_x = syntax_x;
-				for (const syntax_piece& piece : row.pieces)
-				{
-					face_set.body.draw_text_shadowed(target, piece.text, piece_x, text_y, syntax_ink,
-					                                 ui_colors::text_shadow);
-					const int piece_w = face_set.body.measure_text(piece.text);
-					if (piece.current)
-					{
-						// the leading space of " <name>" is not underlined
-						const int lead = piece.text.starts_with(' ') ? face_set.body.measure_text(" ") : 0;
-						target.fill_rect(rect{piece_x + lead, text_y + body_line - command_underline_px,
-						                      piece_w - lead, command_underline_px},
-						                 ui_colors::gold_title);
-					}
-					piece_x += piece_w;
-				}
-			}
-			rich_text::draw(target, row.description, rich_text::faces{face_set.chip, nullptr, nullptr, &face_set.emoji},
-			                syntax_x + command_description_indent, row.description.wrap_width,
-			                static_cast<float>(text_y + body_line), rich_text::align::left, ui_colors::chat_notice,
-			                ui_colors::text_shadow, 1.0);
-		}
-		target.pop_clip();
-		draw_dropdown_scrollbar(target, track, view, m_command_content_height, m_command_scroll);
+		m_palette.render(target, palette_faces(face_set), own_dropdown_anchor(), m_dropdown, command_strip_text(),
+		                 m_command_pending_id != 0);
 	}
 
 	void chat_overlay::return_to_current()
@@ -2140,14 +1523,15 @@ namespace hb::client
 		{
 			return;
 		}
+		// whichever input is live is put away BEFORE the flip, while it is still the live one
+		if (m_input_open)
+		{
+			close_input();
+		}
 		m_hidden_by_dialog = hidden;
 		if (hidden)
 		{
-			// no input, hover or drag survives the hide: the dialog owns the pointer now
-			if (m_input_open)
-			{
-				close_input();
-			}
+			// no hover or drag survives the hide: the dialog owns the pointer now
 			m_hovered = false;
 			m_dragging_scrubber = false;
 			m_resize.end();
@@ -2157,9 +1541,18 @@ namespace hb::client
 
 	bool chat_overlay::handle_event(const event& incoming)
 	{
-		if (yielding())
+		const bool keyboard = incoming.type == event_type::key_down || incoming.type == event_type::text_input;
+		if (m_hidden_by_dialog)
 		{
-			return false; // hidden, fading out or fading in: clicks go through to the world and the dialog
+			// hidden or fading out: clicks go through to the world and the dialog. HB-0612: the dialog's input takes
+			// the keys the input line would (Enter focuses it) when no window above took them first
+			return keyboard && handle_attached_event(incoming);
+		}
+		if (yielding() && !keyboard)
+		{
+			// fading back in: the pointer waits for the block to settle, but keys reach the input line at once, so an
+			// Enter right after the chat dialog closes still opens it
+			return false;
 		}
 		sync_scale();
 		// the block draws inside its own scale scope, so the pointer comes back through it first
@@ -2188,40 +1581,17 @@ namespace hb::client
 		m_field.set_font(face_set.body);
 		m_field.set_emoji_face(&face_set.emoji);
 
-		if (incoming.type == event_type::key_down)
+		if (incoming.type == event_type::key_down || incoming.type == event_type::text_input)
 		{
-			return handle_input_key(incoming);
+			return handle_input_keyboard(incoming);
 		}
-		if (incoming.type == event_type::text_input)
+		if (handle_dropdown_pointer(incoming, pointer_x, pointer_y))
 		{
-			return handle_input_text(incoming);
-		}
-		// HB-0494: a click on a listed command inserts it, as Tab does; hovering one highlights it
-		const int hovered_row = command_row_at(pointer_x, pointer_y);
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left && hovered_row >= 0)
-		{
-			insert_command_row(hovered_row);
 			return true;
-		}
-		if (incoming.type == event_type::mouse_move && hovered_row >= 0)
-		{
-			m_command_selected = hovered_row;
 		}
 		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left
 		    && handle_input_press(pointer_x, pointer_y))
 		{
-			return true;
-		}
-		if (m_picker_open && incoming.type == event_type::mouse_wheel && m_picker_panel.width > 0
-		    && m_picker_panel.contains(pointer_x, pointer_y))
-		{
-			scroll_picker(incoming.wheel);
-			return true;
-		}
-		if (incoming.type == event_type::mouse_wheel && m_command_panel.width > 0
-		    && m_command_panel.contains(pointer_x, pointer_y))
-		{
-			scroll_command_panel(incoming.wheel);
 			return true;
 		}
 		if (incoming.type == event_type::mouse_move || incoming.type == event_type::mouse_button_up)
@@ -2233,6 +1603,53 @@ namespace hb::client
 			m_field.handle_event(local);
 		}
 		return false;
+	}
+
+	bool chat_overlay::handle_dropdown_pointer(const event& incoming, int pointer_x, int pointer_y)
+	{
+		command_palette& palette = live_palette();
+		emoji_picker& picker = live_picker();
+		// HB-0494: a click on a listed command inserts it, as Tab does; hovering one highlights it
+		const int hovered_row = palette.row_at(pointer_x, pointer_y);
+		const bool left_press = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left;
+		if (left_press && hovered_row >= 0)
+		{
+			apply_command_pick(palette.picked_line(hovered_row, live_field().get_value()));
+			return true;
+		}
+		if (incoming.type == event_type::mouse_move && hovered_row >= 0)
+		{
+			palette.hover(hovered_row);
+		}
+		if (left_press)
+		{
+			bool inserted = false;
+			if (picker.press(pointer_x, pointer_y, live_field(), inserted))
+			{
+				picked_emoji(inserted);
+				return true;
+			}
+			if (palette.contains(pointer_x, pointer_y))
+			{
+				return true; // its padding, scrollbar, a header or the strip: the palette's, never a click through it
+			}
+		}
+		if (incoming.type == event_type::mouse_wheel)
+		{
+			// a notch moves the same number of emoji rows on either input
+			return picker.wheel(incoming.wheel, pointer_x, pointer_y, m_dropdown) ||
+			       palette.wheel(incoming.wheel, pointer_x, pointer_y);
+		}
+		return false;
+	}
+
+	bool chat_overlay::handle_input_keyboard(const event& incoming)
+	{
+		if (incoming.type == event_type::key_down)
+		{
+			return handle_input_key(incoming);
+		}
+		return handle_input_text(incoming);
 	}
 
 	bool chat_overlay::handle_input_key(const event& incoming)
@@ -2248,9 +1665,12 @@ namespace hb::client
 		}
 		// any key ends a pending escape, leaving the backslash in the field as ordinary text
 		m_escape_pending = false;
+		text_box& field = live_field();
 		// the picker takes its keys first: while it is up, Enter inserts and Escape only closes the list
-		if (m_picker_open && handle_picker_key(incoming.key))
+		bool inserted = false;
+		if (live_picker().handle_key(incoming.key, field, inserted))
 		{
+			picked_emoji(inserted);
 			return true;
 		}
 		// HB-0495: Up/Down recall sent lines unless the dropdown is listing matches; once cycling has begun the
@@ -2273,9 +1693,9 @@ namespace hb::client
 		// HB-0529: Tab takes the grey completion of the word under the caret
 		if (m_command_mode && incoming.key == key_code::tab)
 		{
-			if (const std::string ghost = command_ghost(); !ghost.empty())
+			if (const std::string ghost(command_ghost()); !ghost.empty())
 			{
-				m_field.replace_range(m_field.get_value().size(), m_field.get_value().size(), ghost);
+				field.replace_range(field.get_value().size(), field.get_value().size(), ghost);
 				return true;
 			}
 		}
@@ -2289,38 +1709,16 @@ namespace hb::client
 			submit();
 			return true;
 		}
-		if (incoming.key == key_code::backspace && m_field.get_value().empty())
+		if (incoming.key == key_code::backspace && field.get_value().empty())
 		{
 			press_empty_backspace(incoming.repeat);
 			return true;
 		}
 		// anything else ends an armed clear: the two presses have to be CONSECUTIVE
 		m_channel_clear_presses = 0;
-		m_field.handle_event(incoming);
+		field.handle_event(incoming);
 		update_picker();
 		return true; // every other key too, so the world's letter hotkeys cannot fire mid-sentence
-	}
-
-	bool chat_overlay::handle_picker_key(key_code key)
-	{
-		switch (key)
-		{
-		case key_code::escape:
-			close_picker("escape");
-			return true;
-		case key_code::up:
-			move_picker_selection(-1);
-			return true;
-		case key_code::down:
-			move_picker_selection(1);
-			return true;
-		case key_code::tab:
-		case key_code::enter:
-			insert_picked();
-			return true;
-		default:
-			return false;
-		}
 	}
 
 	void chat_overlay::press_empty_backspace(bool repeat)
@@ -2371,18 +1769,13 @@ namespace hb::client
 		// whatever fell through ends a pending escape, and re-fills the line past an armed clear
 		m_escape_pending = false;
 		m_channel_clear_presses = 0;
-		m_field.handle_event(incoming);
+		live_field().handle_event(incoming);
 		update_picker(); // a ':' opens the list, a shortcode character filters it, a closing ':' converts
 		return true;
 	}
 
 	bool chat_overlay::handle_input_press(int pointer_x, int pointer_y)
 	{
-		if (m_picker_open && m_picker_panel.width > 0 && m_picker_panel.contains(pointer_x, pointer_y))
-		{
-			click_picker(pointer_x, pointer_y);
-			return true;
-		}
 		if (m_field.contains(pointer_x, pointer_y))
 		{
 			m_channel_clear_presses = 0; // reaching for the mouse is not the second backspace
@@ -2544,7 +1937,7 @@ namespace hb::client
 		const int scrollable = max_scroll();
 		update_scrubber_drag(pointer_y, scrollable);
 		m_scroll = std::clamp(m_scroll, 0, scrollable);
-		const bool in_use = m_hovered || m_input_open || m_scroll > 0;
+		const bool in_use = m_hovered || own_input_open() || m_scroll > 0;
 		m_since_interaction = in_use ? 0.0 : m_since_interaction + step_seconds;
 		update_fades(step_seconds, scrollable);
 	}
@@ -2610,7 +2003,7 @@ namespace hb::client
 		m_grip_alpha = ease_toward(m_grip_alpha, grip_target, step);
 		// HB-0494: the scrim backs only lines that are showing (or an open line), and stands
 		// down while a spell winds up; it eases in and out on the lines' own fade, never popping
-		const bool backs_text = m_input_open || (has_live_text() && !m_casting);
+		const bool backs_text = own_input_open() || (has_live_text() && !m_casting);
 		m_scrim_alpha = ease_toward(m_scrim_alpha, backs_text ? 1.0 : 0.0, step_seconds / chat_line_fade_seconds);
 	}
 
@@ -2664,10 +2057,7 @@ namespace hb::client
 
 	int chat_overlay::scrubber_height(int track_height, int visible_rows, int total_rows)
 	{
-		return std::max(chat_scroll_min_scrubber,
-		                static_cast<int>(std::lround(static_cast<double>(track_height)
-		                                             * static_cast<double>(visible_rows)
-		                                             / static_cast<double>(std::max(1, total_rows)))));
+		return scrubber_length(track_height, visible_rows, total_rows, chat_scroll_min_scrubber);
 	}
 
 	void chat_overlay::draw_scrim(renderer& target, const rect& area, double strength) const
@@ -2856,130 +2246,59 @@ namespace hb::client
 
 	void chat_overlay::draw_input(renderer& target, const chat_faces& face_set)
 	{
-		if (!m_input_open)
+		if (!own_input_open())
 		{
 			return;
 		}
-		font& body = face_set.body;
 		draw_channel_chip(target, face_set.chip, current_chip());
+		// the field's ink follows the channel, so the line reads as where it will land before it is sent
+		m_field.set_chromeless(true, input_ink());
+		m_field.render(target);
+		// the gold hairline under the whole block
+		draw_input_marks(target, face_set.body, m_field,
+		                 rect{m_layout.input.x, m_layout.input.y + m_input_height, m_layout.input.width,
+		                      chat_input_underline_height});
+	}
 
-		const int text_y = m_layout.input.y + (m_input_height - body.get_line_height()) / 2;
+	color chat_overlay::input_ink() const
+	{
+		return m_channel == chat_channel::faction ? ui_colors::chat_faction_own : ui_colors::chat_say;
+	}
 
-		// an armed channel clear says so in the empty field, gone the moment anything is typed
-		if (m_channel_clear_presses > 0 && m_field.get_value().empty())
+	void chat_overlay::draw_input_marks(renderer& target, font& body, const text_box& field, const rect& hairline,
+	                                    float units) const
+	{
+		const rect& box = field.bounds();
+		const int text_y = box.y + (box.height - body.get_line_height()) / 2;
+		// an armed channel clear says so in the empty field, gone the moment anything is typed; it starts at the field's
+		// text origin plus the caret's clearance, in the surface's units
+		if (m_channel_clear_presses > 0 && field.get_value().empty())
 		{
-			body.draw_text_shadowed(target, lang::get(id_clear_hint),
-			                        m_layout.field.x + chat_input_hint_inset, text_y,
+			const int clearance = static_cast<int>(std::lround(static_cast<float>(chat_input_hint_clearance) * units));
+			body.draw_text_shadowed(target, lang::get(id_clear_hint), box.x + text_box::text_pad_x + clearance, text_y,
 			                        ui_colors::chat_chip_blocked, ui_colors::text_shadow);
 		}
-
-		// the field's ink follows the channel, so the line reads as where it will land before it is sent
-		m_field.set_chromeless(true, m_channel == chat_channel::faction ? ui_colors::chat_faction_own
-		                                                                : ui_colors::chat_say);
-		m_field.render(target);
-		// HB-0529: the completion of the word being typed, grey after the caret (Tab takes it)
-		if (const std::string ghost = command_ghost(); !ghost.empty())
+		// HB-0529: the completion of the word being typed, grey right after the caret (it shows only with the caret at the
+		// end), following the field's horizontal scroll and kept inside the field (Tab takes it)
+		if (const std::string_view ghost = command_ghost(); !ghost.empty())
 		{
-			body.draw_text_shadowed(target, ghost,
-			                        m_layout.field.x + text_box::text_pad_x + body.measure_text(m_field.get_value()),
-			                        text_y, with_alpha(ui_colors::chat_say, ghost_alpha), ui_colors::text_shadow);
+			target.push_clip(box);
+			command_palette::draw_ghost(target, body, ghost, field.caret_x(), text_y);
+			target.pop_clip();
 		}
-
-		// the gold hairline under the whole block, dimmed while the local send cooldown runs
-		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? chat_input_cooling_alpha
-		                                                         : ui_colors::gold_label.a;
-		target.fill_rect(rect{m_layout.input.x, m_layout.input.y + m_input_height, m_layout.input.width,
-		                      chat_input_underline_height},
-		                 with_alpha(ui_colors::gold_label, line_alpha));
+		// the gold hairline, dimmed while the local send cooldown runs
+		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? chat_input_cooling_alpha : ui_colors::gold_label.a;
+		target.fill_rect(hairline, with_alpha(ui_colors::gold_label, line_alpha));
 	}
 
 	void chat_overlay::draw_picker(renderer& target, const chat_faces& face_set)
 	{
-		const int rows = picker_rows();
-		if (!m_picker_open || rows <= 0)
+		if (!own_input_open())
 		{
-			m_picker_panel = rect{};
+			m_picker.close("input_closed");
 			return;
 		}
-		m_picker_panel = draw_dropdown_frame(target, rows * m_picker_row_height);
-
-		m_picker_track = dropdown_track(m_picker_panel, rows * m_picker_row_height);
-
-		target.push_clip(m_picker_panel);
-		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		for (int row = 0; row < rows; ++row)
-		{
-			const int match = m_picker_scroll + row;
-			if (match < 0 || match >= static_cast<int>(m_picker_matches.size()))
-			{
-				continue;
-			}
-			const std::size_t index = m_picker_matches[static_cast<std::size_t>(match)];
-			if (index >= entries.size())
-			{
-				continue;
-			}
-			const emoji_store::shortcode_entry& listed = entries[index];
-			draw_picker_row(target, face_set, listed.shortcode, listed.codepoint,
-			                m_picker_track.y + row * m_picker_row_height, match == m_picker_selected);
-		}
-		target.pop_clip();
-		draw_picker_scrollbar(target, rows);
-	}
-
-	void chat_overlay::draw_picker_row(renderer& target, const chat_faces& face_set, const std::string& shortcode,
-	                                   int codepoint, int row_y, bool selected) const
-	{
-		if (selected)
-		{
-			draw_dropdown_selection(target, m_picker_panel, row_y, m_picker_row_height);
-		}
-		const int emoji_offset = (m_picker_row_height - face_set.emoji.get_line_height()) / 2;
-		const int label_offset = (m_picker_row_height - face_set.body.get_line_height()) / 2;
-		// the glyph is centred in a fixed column; emoji are variable-width, so measured x left labels ragged
-		const int column_x = m_picker_panel.x + chat_picker_pad_left;
-		const int glyph_x = column_x + (chat_picker_glyph_column - face_set.emoji.measure_emoji(codepoint)) / 2;
-		face_set.emoji.draw_emoji(target, codepoint, glyph_x, row_y + emoji_offset);
-		// the matched PREFIX is gold, so the eye tracks how far the typing has narrowed the list
-		const std::string prefix = std::string(1, rich_text::emoji_delimiter)
-		                           + shortcode.substr(0, m_picker_query.size());
-		const std::string rest = shortcode.substr(m_picker_query.size()) + rich_text::emoji_delimiter;
-		const int label_x = column_x + chat_picker_glyph_column + chat_picker_glyph_gap;
-		face_set.body.draw_text_shadowed(target, prefix, label_x, row_y + label_offset, ui_colors::gold_title,
-		                                 ui_colors::text_shadow);
-		face_set.body.draw_text_shadowed(target, rest, label_x + face_set.body.measure_text(prefix),
-		                                 row_y + label_offset, ui_colors::panel_body, ui_colors::text_shadow);
-	}
-
-	void chat_overlay::draw_picker_scrollbar(renderer& target, int rows) const
-	{
-		draw_dropdown_scrollbar(target, m_picker_track, rows, static_cast<int>(m_picker_matches.size()), m_picker_scroll);
-	}
-
-	rect chat_overlay::dropdown_track(const rect& panel, int height) const
-	{
-		const int track_width = scroll_track_width();
-		return rect{panel.x + panel.width - track_width - chat_picker_bar_inset, panel.y + chat_picker_pad_y,
-		            track_width, height};
-	}
-
-	void chat_overlay::draw_dropdown_scrollbar(renderer& target, const rect& track, int visible, int total,
-	                                           int offset) const
-	{
-		// a faint track and a GOLD scrubber, always visible: the panel is transient, so "more below" must
-		// read the moment it opens
-		target.fill_rect(track, ui_colors::chat_picker_scroll_track);
-		const int scrubber_h = scrubber_height(track.height, visible, total);
-		const int travel = std::max(0, track.height - scrubber_h);
-		const int scrollable = std::max(0, total - visible);
-		const int scrubber_y =
-			track.y + (scrollable > 0 ? static_cast<int>(std::lround(static_cast<double>(travel)
-			                                                         * static_cast<double>(offset)
-			                                                         / static_cast<double>(scrollable)))
-			                          : 0);
-		target.fill_rect(rect{track.x + m_layout.scroll_clear, scrubber_y, m_layout.scrubber_width,
-		                      std::min(scrubber_h, track.height)},
-		                 ui_colors::chat_picker_scroll_scrubber);
+		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, own_dropdown_anchor(), m_dropdown);
 	}
 
 	void chat_overlay::measure_channel_chip(const chat_faces& face_set)
@@ -3000,7 +2319,7 @@ namespace hb::client
 
 	void chat_overlay::place_input(const chat_faces& face_set)
 	{
-		if (!m_input_open)
+		if (!own_input_open())
 		{
 			return;
 		}
@@ -3024,7 +2343,7 @@ namespace hb::client
 	rect chat_overlay::scrim_area() const
 	{
 		rect area = m_layout.log;
-		if (m_input_open)
+		if (own_input_open())
 		{
 			// one surface down to the gold hairline, or the field reads as a separate window below the chat
 			const int bottom =

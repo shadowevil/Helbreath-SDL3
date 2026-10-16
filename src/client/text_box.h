@@ -49,6 +49,12 @@ namespace hb::client
 			m_ink = ink;
 		}
 
+		// The boxed look's text colour (the default is the stock field ink); a chromeless field uses set_chromeless's.
+		void set_boxed_ink(const color& ink)
+		{
+			m_boxed_ink = ink;
+		}
+
 		// Re-points the field at another baked size of the same face (a surface inside a live scale scope).
 		void set_font(font& text_font)
 		{
@@ -128,6 +134,12 @@ namespace hb::client
 
 		// places the caret from a mouse click and starts a drag selection
 		void begin_mouse_selection(int x);
+		// HB-0612: where the caret draws, in the box's own space - the text origin, less the horizontal scroll, plus the
+		// caret's offset in the shown text (something drawn after the caret lines up with it)
+		[[nodiscard]] int caret_x() const
+		{
+			return m_bounds.x + text_pad_x - m_scroll + caret_pixel(m_caret);
+		}
 
 	public:
 		static constexpr int text_pad_x = 4; // the text origin's inset inside the bounds
@@ -232,6 +244,7 @@ namespace hb::client
 		bool m_digits_only = false;
 		bool m_chromeless = false;         // no field fill, no border - see set_chromeless
 		color m_ink = text_color;          // the chromeless text colour (ignored in the boxed look)
+		color m_boxed_ink = text_color;    // the boxed look's text colour (HB-0612: the chat dialog's follows the channel)
 		std::size_t m_max_length = default_max_length;
 		std::size_t m_max_visible = 0;
 		mutable std::optional<std::string> m_view_value; // the value m_view was built for (empty = stale)

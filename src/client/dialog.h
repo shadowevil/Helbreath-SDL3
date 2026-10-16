@@ -188,6 +188,9 @@ namespace hb::client
 		// Unclipped overlay drawn after the contents (dropdown popups that escape the scroll viewport).
 		virtual void render_page_overlay(renderer& target, int page, screen_context& ctx);
 		[[nodiscard]] virtual bool page_has_open_popup(int /*page*/) const { return false; }
+		// HB-0612: an open list inside the window (the chat input's palette) gets the window's events first, like a
+		// popup, but never captures the mouse outside the window, so the HUD bar keeps its clicks.
+		[[nodiscard]] virtual bool page_has_open_dropdown(int /*page*/) const { return false; }
 		// Whether the page is mid-interaction (e.g. an item drag) and must keep the event stream even when the
 		// cursor leaves the panel - ORed into is_capturing() so the manager routes move/release here first.
 		[[nodiscard]] virtual bool page_is_capturing() const { return false; }
@@ -274,6 +277,8 @@ namespace hb::client
 		// The cursor in this window's OWN unscaled space (ctx's mouse is raw), for render-time hit tests against
 		// the rects layout produced.
 		void cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const;
+		// the same for any LOGICAL screen point (an event's, when the cursor in ctx may lag it)
+		void screen_point_local(const screen_context& ctx, int screen_x, int screen_y, int& local_x, int& local_y) const;
 
 		dialog_id m_id{};
 		std::string m_title;
@@ -494,6 +499,8 @@ namespace hb::client
 			return static_cast<T*>(find(id));
 		}
 		[[nodiscard]] bool has_modal() const;
+		// HB-0612: `id` is the window Escape would reach first - the front-most dismissable one, with no modal up
+		[[nodiscard]] bool is_front_dismissable(dialog_id id) const;
 		// The window a click at a LOGICAL screen point reaches first: the front-most window under it, any modal when
 		// one is open (a modal swallows every click), or nullptr when no window takes it.
 		[[nodiscard]] const dialog* front_dialog_at(const screen_context& ctx, int x, int y) const;

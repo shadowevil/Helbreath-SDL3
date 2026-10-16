@@ -140,7 +140,7 @@ namespace hb::client
 		m_sound_manager.emplace(*m_assets);
 		m_sound_manager->apply_settings(sound_cfg);
 		m_screen_context.emplace(screen_context{m_ui_screens, m_ui_widgets, m_item_atlases, m_object_sprites,
-		                                        m_object_shadows, m_tree_sprites, m_effect_player,
+		                                        m_object_shadows, m_tree_sprites, m_tree_shadows, m_effect_player,
 		                                        screen_faces->regular,
 		                                        screen_faces->bold, screen_faces->title, *m_font_combat,
 		                                        *m_font_overlay_small, *m_font_general, *m_font_general_bold,
@@ -191,10 +191,13 @@ namespace hb::client
 			// the global static-map object art and its shadows, decoded once so a map change never re-pays it
 			static_cast<void>(m_object_sprites.load_group(target, *m_assets, objects_group));
 			static_cast<void>(m_object_shadows.load(*m_assets, objects_group));
-			// HB-0613 trial: a missing trees group leaves every tree on the band sway
-			if (!m_tree_sprites.load_group(target, *m_assets, tree_frames_group))
+			// HB-0613: one decode feeds the tree shadow masks, then the sprites take it over (HB-0173); a missing
+			// group leaves every wind tree on its static object frame
+			std::vector<loaded_sprite> tree_frames = m_assets->load_group(tree_frames_group);
+			const bool trees_shadowed = m_tree_shadows.load_decoded(tree_frames, tree_frames_group);
+			if (!trees_shadowed || !m_tree_sprites.load_decoded(target, std::move(tree_frames), tree_frames_group))
 			{
-				log::warning("tree wind frames '{}' did not load - trees keep the band sway", tree_frames_group);
+				log::warning("tree wind frames '{}' did not load - trees draw static", tree_frames_group);
 			}
 #ifdef DEF_CLAUDE_TESTING
 			in_game_screen::check_animated_trees(m_object_sprites, m_tree_sprites);
@@ -536,7 +539,7 @@ namespace hb::client
 		// the map object art (with its shadow bakes, in the same anchor space), the two UI groups, the item icons
 		return {
 			pivot_reload_group{std::string(objects_group), &m_object_sprites, &m_object_shadows},
-			pivot_reload_group{std::string(tree_frames_group), &m_tree_sprites, nullptr},
+			pivot_reload_group{std::string(tree_frames_group), &m_tree_sprites, &m_tree_shadows},
 			pivot_reload_group{std::string(ui_widgets_group), &m_ui_widgets, nullptr},
 			pivot_reload_group{std::string(ui_screens_group), &m_ui_screens, nullptr},
 			pivot_reload_group{std::string(item_catalog::item_atlas_group), &m_item_atlases, nullptr,

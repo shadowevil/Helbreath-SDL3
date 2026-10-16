@@ -24,6 +24,8 @@ namespace hb::client
 
 		// the greyed text the empty field shows; the dialog supplies it (lang.json), never the kit
 		void set_placeholder(std::string text) { m_placeholder = std::move(text); }
+		// HB-0612: the owner may hide the placeholder while the empty field means something else (a command line)
+		void set_placeholder_visible(bool visible) { m_placeholder_visible = visible; }
 		// Seats the whole input; the send button takes a square the height of the box at the right end, a gap off
 		// the field.
 		void set_bounds(const rect& whole);
@@ -53,6 +55,7 @@ namespace hb::client
 		static constexpr int send_gap = 4; // between the field and its send button
 
 		std::string m_placeholder;
+		bool m_placeholder_visible = true;
 		rect m_bounds{};
 		text_box m_field;
 		icon_button m_send;

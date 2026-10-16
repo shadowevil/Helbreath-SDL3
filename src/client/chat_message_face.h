@@ -10,10 +10,9 @@
 namespace hb::client
 {
 
-	// Whole px at UI scale 100%, drawn through chat's own scale reference (chat_scale_reference, 1.0). Before the
-	// ruling the overlay set 10 px at that reference and the dialog 10 px inside its 0.75 window scale (7.5 on
-	// screen); 9 is their midpoint, 8.75, rounded to the whole px.
-	inline constexpr int chat_message_face_px = 9;
+	// Whole px at UI scale 100%, drawn through chat's own scale reference (chat_scale_reference, 1.0); the player's
+	// offset moves it +-4 from here (user, 2026-10-15: "bump up the chat font size to 10 default").
+	inline constexpr int chat_message_face_px = 10;
 
 	// The row pitch every chat line rides (the overlay log, the say bubbles): the old 13 px pitch over the old 10 px
 	// face, 4/3, rounded to the nearest whole px with integer maths.

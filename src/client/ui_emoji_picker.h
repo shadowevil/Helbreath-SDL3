@@ -1,0 +1,89 @@
+#pragma once
+
+#include "events.h"
+#include "renderer.h"
+#include "ui_dropdown.h"
+
+#ifdef DEF_CLAUDE_TESTING
+#include "agent_widget.h"
+#endif
+
+#include "shared/util/claude_testing.h"
+
+#include <cstddef>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The UI kit's emoji picker (HB-0612, lifted out of the chat overlay): a bare ':' in a chat input opens a list of
+// shortcodes under (or over) it, filtered as the shortcode is typed, and Tab / Enter / a click puts the ":shortcode:"
+// in. One instance per input; the input owns the field and says which way the list opens.
+namespace hb::client
+{
+
+	class font;
+	class text_box;
+
+	class emoji_picker
+	{
+	public:
+		struct faces
+		{
+			font& body;
+			font& emoji;
+		};
+
+		[[nodiscard]] bool is_open() const { return m_open; }
+		[[nodiscard]] const rect& panel() const { return m_panel; }
+
+		// Re-derives the list from the field's value and caret; called after every edit.
+		void update(const text_box& field);
+		void close(std::string_view reason);
+		// Escape / Up / Down / Tab / Enter while the list is up; `inserted` is set when a shortcode went in.
+		bool handle_key(key_code key, text_box& field, bool& inserted);
+		// A press inside the panel: picks the row under it. true = the press was the panel's.
+		bool press(int pointer_x, int pointer_y, text_box& field, bool& inserted);
+		// a wheel over the panel scrolls it; true = consumed
+		bool wheel(int notches, int pointer_x, int pointer_y, const dropdown_metrics& metrics);
+		// Draws the list `metrics.row_height` per row at `anchor`, or forgets the panel when closed.
+		void render(renderer& target, const faces& face_set, const dropdown_anchor& anchor,
+		            const dropdown_metrics& metrics);
+
+#ifdef DEF_CLAUDE_TESTING
+		// the listed rows (the pick marked) as `<prefix>row<N>`, rects through `to_screen`
+		void agent_widgets(std::vector<agent_widget>& out, std::string_view prefix,
+		                   const std::function<rect(const rect&)>& to_screen) const;
+#endif
+
+	private:
+		[[nodiscard]] int visible_rows() const;
+		void show(std::size_t anchor, const std::string& query, std::vector<std::size_t>&& matches);
+		void move_selection(int delta);
+		bool insert_picked(text_box& field);
+		// the ':' that opened the shortcode run ending at the caret, or npos
+		[[nodiscard]] static std::size_t find_anchor(const std::string& value, std::size_t caret);
+		// whether the ':' at `anchor` closes a ":word:" run rather than opening a new one
+		[[nodiscard]] static bool closes_shortcode_run(const std::string& value, std::size_t anchor);
+		[[nodiscard]] static std::vector<std::size_t> match_shortcodes(const std::string& query);
+		// ":shortcode:" - what the picker inserts and the wire carries
+		[[nodiscard]] static std::string wrap_shortcode(std::string_view shortcode);
+		void draw_row(renderer& target, const faces& face_set, const dropdown_metrics& metrics,
+		              const std::string& shortcode, int codepoint, int row_y, bool selected) const;
+
+		static constexpr std::size_t shortcode_delimiter_count = 2; // one ':' either side
+		static constexpr int max_visible_rows = dropdown_metrics{}.visible_rows; // until the first render hands over the metrics
+
+		bool m_open = false;
+		std::size_t m_anchor = 0;           // byte index of the ':' that opened it
+		std::string m_query;                // typed since, lowercased shortcode characters
+		std::vector<std::size_t> m_matches; // indices into emoji_store::entries(), in file order
+		int m_selected = 0;
+		int m_scroll = 0;                   // index of the first visible row
+		int m_rows_shown = max_visible_rows; // the metrics' row count, from the last render
+		int m_row_height = 0;               // the row pitch the panel was last drawn at
+		rect m_panel{};                     // measured in render, hit-tested on the next event
+		rect m_track{};
+	};
+
+} // namespace hb::client

@@ -287,7 +287,7 @@ namespace hb::client
 		// Agent-bridge world commands: entities, tile_to_screen, walk_to and set_time_of_day.
 		[[nodiscard]] bool agent_world(const agent_world_request& request, std::string& reply_json,
 		                               std::string& error) override;
-		// HB-0613 trial, once at load: every animated tree is a tree and each wind frame has its static frame's size
+		// HB-0613, once at load: every wind tree is a tree and each of its wind frames has its object frame's size
 		// and pivot; warns per mismatch, silent when they agree.
 		static void check_animated_trees(sprite_collection& object_sprites, sprite_collection& tree_sprites);
 #endif
@@ -740,7 +740,7 @@ namespace hb::client
 		static constexpr int base_render_radius_tiles = 14;
 
 		// HB-0340: a map object draws when its ART RECT (anchor + frame pivot, frame size) reaches the world view,
-		// grown by this margin for what reaches past the frame: the canopy sway, the fireflies, the hover brighten.
+		// grown by this margin for what reaches past the frame: the fireflies, the hover brighten.
 		static constexpr int object_cull_margin_pixels = tile_pixels;
 		// Ground items and their labels cull by their tile, grown by this much so a name wider than its tile draws.
 		static constexpr int ground_item_cull_margin_pixels = 4 * tile_pixels;
@@ -938,38 +938,48 @@ namespace hb::client
 		[[nodiscard]] static double local_shadow_claim(const light_emitter& emitter, double caster_x, double caster_y);
 
 		// Whether a map object is a TREE (registry category, baked like the shadow table) - trees get the
-		// ambient life treatments: the canopy sway and the circling fireflies.
+		// ambient life treatments: the wind frames (for the wind trees) and the circling fireflies.
 		[[nodiscard]] static bool object_is_tree(std::uint16_t display_id);
 
-		// Tree canopy sway: full-width bands at whole-pixel offsets, one phase, amplitude height-squared.
-		static constexpr float tree_sway_max_pixels = 2.2f; // at the very top of the crown ("slightly")
-		static constexpr int tree_sway_band_pixels = 10;    // thin bands so the whole-pixel steps stack into a bend
-		static constexpr double tree_sway_speed_a = 0.9;    // rad/s - two non-harmonic rates, never visibly repeats
-		static constexpr double tree_sway_speed_b = 1.47;
-		static constexpr double tree_sway_weight_a = 0.62;
-		static constexpr double tree_sway_weight_b = 0.38;
-		static constexpr double tree_sway_trunk_exponent = 2.0; // amplitude ~ height_fraction^2: trunk pinned
+		// The band wave: two non-harmonic rates (rad/s) so it never visibly repeats, weighted to peak at 1.
+		static constexpr double band_wave_speed_a = 0.9;
+		static constexpr double band_wave_speed_b = 1.47;
+		static constexpr double band_wave_weight_a = 0.62;
+		static constexpr double band_wave_weight_b = 0.38;
 		// the second wave's phase runs this much faster than the first's, so the pair never share a crest for long
-		static constexpr double tree_sway_phase_ratio_b = 1.7;
+		static constexpr double band_wave_phase_ratio_b = 1.7;
 		// One tree's ambient-life phase, seeded from its tile position: two multipliers spread neighbouring
-		// trees so their sway - and the fireflies orbiting them - never move in lockstep.
+		// trees so their wind cycle - and the fireflies orbiting them - never move in lockstep.
 		static constexpr double tree_phase_per_tile_x = 13.7;
 		static constexpr double tree_phase_per_tile_y = 7.3;
 
-		// HB-0613 trial: trees with authored wind frames on their own sheet, a run of animated_tree_frame_count
-		// frames each, pivots equal to the static art's. Every other tree keeps the band sway.
-		struct animated_tree
-		{
-			std::uint16_t display_id = 0;  // the static art's object display id
-			std::uint16_t first_frame = 0; // its first wind frame on the trees sheet
-		};
+		// HB-0613: trees drawn from authored wind frames on the trees sheet, animated_tree_frame_count frames each in
+		// display-id order (tree i's frames start at i * animated_tree_frame_count), pivots equal to the object art's.
+		// Sorted, so the per-tree lookup is a binary search.
 		static constexpr std::size_t animated_tree_sheet = 0;
 		static constexpr int animated_tree_frame_count = 6;
-		static constexpr std::array animated_trees{
-			animated_tree{259, 0},  // sprites/objects/01 frame 2, the start map's most planted tree
-			animated_tree{70, 6},   // sprites/objects/00 frame 69
-			animated_tree{212, 12}, // sprites/objects/00 frame 211
+		static constexpr std::array<std::uint16_t, 19> animated_tree_ids{
+			11,  // sprites/objects/00 frame 10
+			17,  // 00 frame 16
+			20,  // 00 frame 19
+			24,  // 00 frame 23
+			36,  // 00 frame 35
+			41,  // 00 frame 40
+			42,  // 00 frame 41
+			46,  // 00 frame 45
+			54,  // 00 frame 53
+			60,  // 00 frame 59
+			64,  // 00 frame 63
+			70,  // 00 frame 69
+			88,  // 00 frame 87
+			95,  // 00 frame 94
+			130, // 00 frame 129
+			212, // 00 frame 211
+			213, // 00 frame 212
+			241, // 00 frame 240
+			259, // sprites/objects/01 frame 2, the start map's most planted tree
 		};
+		static_assert(std::ranges::is_sorted(animated_tree_ids), "animated_tree_ids must stay sorted for the lookup");
 		// A breeze: a 6-frame cycle in about 1.5 s, each tree's rate within +-25% of it so neighbours drift apart.
 		static constexpr double animated_tree_frames_per_second = 4.0;
 		static constexpr double animated_tree_rate_spread = 0.25;
@@ -978,22 +988,51 @@ namespace hb::client
 		// Wind frames of start offset per unit of tree_phase: searched so every tree within two tiles starts at
 		// least 1.16 frames (of 6) from its neighbour, against ~1 frame for the plain phase-to-cycle mapping.
 		static constexpr double animated_tree_start_frames_per_phase = 1.484;
-		// The trees sheet's first wind frame for this display id, or none (the tree keeps the band sway).
-		[[nodiscard]] static std::optional<std::uint16_t> animated_tree_first_frame(std::uint16_t display_id);
-		// Which of a tree's wind frames shows now: its own rate, its phase seeded from tree_phase.
-		[[nodiscard]] static int animated_tree_frame_offset(double time, double tree_phase);
+		// The slowest tree's whole cycle: every Tree sway stop or start has settled this long after its toggle.
+		static constexpr double animated_tree_settle_seconds =
+			animated_tree_frame_count / (animated_tree_frames_per_second * (1.0 - animated_tree_rate_spread));
+		// Tree sway toggles remembered, so a toggle made while trees are still settling from the last stays smooth;
+		// more than the toggle can be mashed within one settle window.
+		static constexpr std::size_t tree_sway_toggle_memory = 16;
+		// Tree sway toggles alternate on and off, so a toggle's state follows from its parity counted from the newest.
+		static constexpr std::size_t tree_sway_toggle_states = 2;
+		// The trees sheet's first wind frame for this display id, or none (not one of the wind trees).
+		[[nodiscard]] static std::optional<std::size_t> animated_tree_first_frame(std::uint16_t display_id);
+		// A tree's own wind rate in frames per second, jittered from tree_phase.
+		[[nodiscard]] static double animated_tree_rate(double tree_phase);
+		// The wind frame (0 .. count-1) a position falls on.
+		[[nodiscard]] static int animated_tree_frame_at(double position);
+		// Which of a tree's wind frames shows now, honouring the Tree sway toggles (smooth stop and start).
+		[[nodiscard]] int animated_tree_frame_offset(double time, double tree_phase) const;
+		// Records a Tree sway change against the ambient clock; called each update.
+		void note_tree_sway_setting();
 
-		// The sway's shape; trees and an invisible body (spells.md 4.80) share one band mechanism.
+		// The art a map object draws from: a wind tree resolves to its first wind frame (and the wind sheet's shadow
+		// masks), anything else to its object frame. Frame size and pivot match either way.
+		struct object_art_ref
+		{
+			sprite* art = nullptr;
+			shadow_caster* shadows = nullptr;
+			std::size_t sheet = 0;
+			std::size_t frame = 0;
+			bool wind_tree = false; // drawn from the wind sheet: cycles its frames from `frame`
+		};
+		[[nodiscard]] object_art_ref object_art_of(std::uint16_t display_id) const;
+		// The frame an object shows at `time`: a wind tree's current wind frame, anything else ref.frame. The ground
+		// shadow stays on ref.frame; the draw, the silhouette stamp and the bubble cover test follow the canopy.
+		[[nodiscard]] std::size_t object_frame_now(const map_object& object, const object_art_ref& ref,
+		                                           double time) const;
+		// One tree's ambient-life phase, from its tile.
+		[[nodiscard]] static double tree_phase_of(int tile_x, int tile_y);
+
+		// The sway's shape; an invisible body (spells.md 4.80) and a pet's ripple ride this band mechanism.
 		struct band_sway
 		{
 			double max_pixels = 0.0;   // the peak shift, where the profile is 1 and both waves crest together
-			double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins a trunk, 0 moves every band alike
-			double speed = 1.0;        // a multiple of the two wave rates (1 = the trees' own pace)
+			double pin_exponent = 0.0; // reach ~ height_fraction^exponent: 2 pins the base, 0 moves every band alike
+			double speed = 1.0;        // a multiple of the two band wave rates
 			double waves = 0.0;        // wavelengths the phase travels across the art's height (0 = one phase, a bend)
 		};
-		// THE TREES, exactly as they swayed before the shape was lifted out: trunk pinned, one phase, their own pace.
-		// speed 1 and waves 0 reduce band_sway_offset to the old per-tree formula term for term, so no tree pixel moves.
-		static constexpr band_sway tree_sway_shape{tree_sway_max_pixels, tree_sway_trunk_exponent, 1.0, 0.0};
 
 		// An invisible body's ripple (spells.md 4.80): no pin, so every band of the body reaches alike.
 		static constexpr double body_ripple_pin_exponent = 0.0;
@@ -1301,6 +1340,10 @@ namespace hb::client
 			const draw_item* item = nullptr;
 			rect art;           // view pixels
 			bool after = false; // draws after the player, so any opaque pixel of it hides the player
+			// the art's alpha masks and the frame it shows this frame (a wind tree's current wind frame)
+			const shadow_caster* shadows = nullptr;
+			std::size_t sheet = 0;
+			std::size_t frame = 0;
 		};
 
 		// The status aura (spells.md 4.39, spell_rendering.md D.4): stateless, drawn at the entity's current
@@ -2759,17 +2802,16 @@ namespace hb::client
 		// THE GLOBAL AURA CLOCK, and global is the point: every aura on screen takes its frame from this one
 		// number, so two shielded players pulse together. Per-entity clocks would drift into a shimmer.
 		double m_status_aura_seconds = 0.0;
-		// the ambient-life clock: drives the tree canopy sway and the fireflies' orbits/blink
+		// the ambient-life clock: drives the trees' wind frames and the fireflies' orbits/blink
 		double m_ambient_life_seconds = 0.0;
 		// The object light switch (user, 2026-07-29): on or off, held as state for its hysteresis.
 		bool m_object_lights_on = false;
-
-		// Draws a tree with its canopy sway: horizontal bands sheared by a height-scaled wave, the
-		// trunk pinned at the base.
-		// tint + blend let the hover brightening pass reuse the exact band offsets of the base draw.
-		void draw_swaying_tree(renderer& target, sprite& sheet, std::size_t frame_index,
-		                       const hb::shared::sprite_sheet::sprite_frame& frame, float art_left, float art_top,
-		                       double time, double phase, const color& tint, tint_blend blend);
+		// Tree sway as last seen, and the ambient-clock times it changed (oldest first, the newest last), so each
+		// tree finishes its cycle before resting on wind frame 1, and waits on frame 1 for its cycle to rejoin.
+		bool m_tree_sway_seen = false;
+		bool m_tree_sway_seen_valid = false; // false until the first update adopts the setting without a toggle
+		std::array<double, tree_sway_toggle_memory> m_tree_sway_toggles{};
+		std::size_t m_tree_sway_toggle_count = 0;
 		// Draws one firefly: its 1px trail, then the head. The bugs still fly and still draw; the tiny
 		// night glow each one used to add to the light layer went with the other bespoke emitters.
 		void draw_firefly(renderer& target, float art_left, float art_top, double tree_phase, int bug,

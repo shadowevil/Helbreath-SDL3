@@ -58,7 +58,7 @@ namespace hb::client
 
 	void settings_control_bank::apply_chat_font_range(slider& control)
 	{
-		// whole px steps; each step reads as its offset and the face it lands on, e.g. "+0 (9 px)"
+		// whole px steps; each step reads as its offset and the face it lands on, e.g. "+0 (10 px)"
 		constexpr float whole_px_step = 1.0f;
 		control.set_range(static_cast<float>(chat_font_offset_min), static_cast<float>(chat_font_offset_max),
 		                  whole_px_step);

@@ -503,8 +503,9 @@ namespace hb::client
 			layout_tabs(bands.tabs_top, ctx.dialog_font_label, ctx.ui_widgets[ui_widgets::content_box]);
 		}
 
-		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's
-		if (page_has_open_popup(page))
+		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's; an in-window
+		// dropdown list (HB-0612) gets the same first refusal without capturing the mouse
+		if (page_has_open_popup(page) || page_has_open_dropdown(page))
 		{
 			if (bands.header_area.height > 0 && handle_page_header_event(incoming, page, bands.header_area, ctx))
 			{
@@ -771,11 +772,17 @@ namespace hb::client
 
 	void dialog::cursor_local_point(screen_context& ctx, int& local_x, int& local_y) const
 	{
-		local_x = ctx.mouse_x;
-		local_y = ctx.mouse_y;
+		screen_point_local(ctx, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
+	}
+
+	void dialog::screen_point_local(const screen_context& ctx, int screen_x, int screen_y, int& local_x,
+	                                int& local_y) const
+	{
+		local_x = screen_x;
+		local_y = screen_y;
 		if (const float scale = window_scale(ctx); scale != 1.0f)
 		{
-			screen_to_local(scale, ctx.mouse_x, ctx.mouse_y, local_x, local_y);
+			screen_to_local(scale, screen_x, screen_y, local_x, local_y);
 		}
 	}
 
@@ -1182,6 +1189,24 @@ namespace hb::client
 			if (window->tier() == dialog_tier::modal)
 			{
 				return true;
+			}
+		}
+		return false;
+	}
+
+	bool dialog_manager::is_front_dismissable(dialog_id id) const
+	{
+		// the same walk route_escape makes: front to back, a persistent HUD widget skipped, a modal owning Escape
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			const dialog& window = *m_dialogs[k];
+			if (window.tier() == dialog_tier::modal)
+			{
+				return false;
+			}
+			if (window.dismissable())
+			{
+				return window.id() == id;
 			}
 		}
 		return false;

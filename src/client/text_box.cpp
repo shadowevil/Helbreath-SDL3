@@ -693,7 +693,7 @@ namespace hb::client
 		}
 		else
 		{
-			m_font->draw_text(target, shown, text_x, text_y, text_color);
+			m_font->draw_text(target, shown, text_x, text_y, m_boxed_ink);
 		}
 
 		if (m_active && m_caret_visible)
@@ -711,7 +711,7 @@ namespace hb::client
 		// the value as it will read: markers hidden, bold and italic in place (HB-0481)
 		const live_view& shown = view();
 		const rich_text::faces face_set = live_faces();
-		const color ink = m_chromeless ? m_ink : text_color;
+		const color ink = m_chromeless ? m_ink : m_boxed_ink;
 		const color shadow = m_chromeless ? ui_colors::text_shadow : no_shadow;
 		color marker_ink = ink;
 		marker_ink.a = revealed_marker_alpha;

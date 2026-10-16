@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 
 namespace hb::client
@@ -35,8 +36,19 @@ namespace hb::client
 			m_chips[channel].set_metrics(m_filter_metrics);
 		}
 		sync_chips_from_filter();
+		measure_dropdowns();
 		set_size(default_content_width, default_content_height); // on_open fits it to the chrome
 		center_in(dialog_classic_view_width, dialog_view_height);
+	}
+
+	chat_dialog::~chat_dialog()
+	{
+		// the overlay must never hold the field, picker or palette of a dialog that is gone (in_game_screen closes this
+		// dialog before its overlay dies, so m_chat is alive here)
+		if (m_input)
+		{
+			m_chat.detach_input(&m_input->field());
+		}
 	}
 
 	namespace
@@ -83,7 +95,8 @@ namespace hb::client
 				pinned(font_face::general, chat_face_dialog_height_for(m_face_offset) + recent_pill_face_extra),
 				pinned(font_face::general, m_chip_metrics.face_height),
 				pinned(font_face::general, m_filter_metrics.face_height),
-				pinned(font_face::emoji, emoji_store::emoji_face_height), pinned(font_face::icons, icon_button_em)});
+				pinned(font_face::emoji, emoji_store::emoji_face_height), pinned(font_face::icons, icon_button_em),
+				pinned(font_face::general, chip_face_height * chat_to_dialog_units)});
 		}
 		return *m_faces;
 	}
@@ -102,6 +115,10 @@ namespace hb::client
 		m_placed_footer_scale = 0.0f;
 		m_chip_word.clear();
 		m_input->field().set_visible_limit(hb::shared::net::chat_text_size);
+		// HB-0612: the input runs the overlay input line's own behaviour on this field, with this dialog's two lists
+		m_chat.attach_input(chat_overlay::input_surface{&m_input->field(), &m_picker, &m_palette,
+		                                                [this]() { refresh_palette(); },
+		                                                [this]() { return active_page() == chat_page; }});
 		sync_chips_from_filter();
 		m_following = true;
 		m_settle = true;
@@ -114,7 +131,106 @@ namespace hb::client
 		if (m_input)
 		{
 			m_input->update(step_seconds);
+			sync_focus(); // the overlay may have put the line away (a send, Escape, a reply) or the hide just landed
 		}
+	}
+
+	//========================================================================
+	// the attached input (HB-0612)
+	//========================================================================
+
+	void chat_dialog::sync_focus()
+	{
+		if (!m_input)
+		{
+			return;
+		}
+		if (active_page() != chat_page && m_input->is_active())
+		{
+			m_input->set_active(false); // Messages or Social shows: the hidden input lets go of the keyboard
+		}
+		const bool focused = m_input->is_active();
+		if (focused && !m_chat.attached_input_open())
+		{
+			m_chat.open_attached_input();
+		}
+		else if (!focused && m_chat.attached_input_open())
+		{
+			m_chat.blur_attached_input();
+		}
+	}
+
+	void chat_dialog::blur_on_outside_press(const screen_context& ctx, const event& press)
+	{
+		if (!m_input || !m_input->is_active() || press.type != event_type::mouse_button_down ||
+		    press.button != mouse_button::left)
+		{
+			return;
+		}
+		int local_x = 0;
+		int local_y = 0;
+		screen_point_local(ctx, press.x, press.y, local_x, local_y);
+		const bool on_list = m_palette.contains(local_x, local_y) ||
+		                     (m_picker.panel().width > 0 && m_picker.panel().contains(local_x, local_y));
+		if (m_input->bounds().contains(local_x, local_y) || on_list)
+		{
+			return; // the input's own controls, or a list that handles the press itself
+		}
+		m_input->set_active(false);
+		sync_focus();
+	}
+
+	void chat_dialog::measure_dropdowns()
+	{
+		dropdown_metrics base{};
+		base.row_height = chat_overlay::picker_row_height_for(m_face_offset);
+		m_dropdown = scaled_dropdown_metrics(base, chat_to_dialog_units);
+		m_palette.invalidate();
+	}
+
+	void chat_dialog::refresh_palette()
+	{
+		if (!m_faces || m_palette_width <= 0)
+		{
+			return; // not laid out yet: the first render builds it
+		}
+		m_chat.refresh_palette(m_palette, command_palette::faces{m_faces->body, m_faces->palette_small, m_faces->emoji},
+		                       m_dropdown, m_palette_scale, m_palette_width);
+	}
+
+	dropdown_anchor chat_dialog::dropdown_anchor_now() const
+	{
+		// over the input row, the footer's width; never above the log's top, so both lists stay inside the window
+		const int edge_y = m_input ? m_input->bounds().y : m_placed_footer.y;
+		return dropdown_anchor{m_placed_footer.x + footer_pad_x, m_palette_width, edge_y, dropdown_direction::up,
+		                       std::max(0, edge_y - m_log_area.y)};
+	}
+
+	void chat_dialog::render_dropdowns(renderer& target, const dialog_faces& face_set)
+	{
+		if (!m_input || !m_chat.attached_input_open())
+		{
+			m_palette.hide();
+			return; // a put-away line shows neither list (the picker closed with it)
+		}
+		// (the palette was refreshed before the footer drew, this frame)
+		const dropdown_anchor anchor = dropdown_anchor_now();
+		// the emoji list owns the space while it is up, as on the input line
+		if (m_chat.command_mode() && !m_picker.is_open())
+		{
+			m_palette.render(target, command_palette::faces{face_set.body, face_set.palette_small, face_set.emoji}, anchor,
+			                 m_dropdown, m_chat.command_strip_text(), m_chat.command_waiting());
+		}
+		else
+		{
+			m_palette.hide();
+		}
+		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, anchor, m_dropdown);
+	}
+
+	bool chat_dialog::page_has_open_dropdown(int page) const
+	{
+		return page == chat_page && (m_palette.panel().width > 0 || m_picker.panel().width > 0);
 	}
 
 	void chat_dialog::clear_hover()
@@ -261,6 +377,7 @@ namespace hb::client
 		m_footer_input_height = std::max(footer_input_stock_height, m_row_pitch + footer_input_pitch_extra);
 		m_placed_footer = rect{};
 		m_placed_footer_scale = 0.0f;
+		measure_dropdowns(); // the lists' rows ride the chat pitch too
 	}
 
 	void chat_dialog::before_page_bands(screen_context& ctx)
@@ -360,12 +477,17 @@ namespace hb::client
 
 	void chat_dialog::render_page_overlay(renderer& target, int page, screen_context& ctx)
 	{
-		if (page != chat_page || !m_recent_pill.shown())
+		if (page != chat_page)
 		{
+			m_palette.hide();
 			return;
 		}
 		const dialog_faces& face_set = faces(ctx);
-		m_recent_pill.render(target, face_set.pill, &face_set.icons);
+		if (m_recent_pill.shown())
+		{
+			m_recent_pill.render(target, face_set.pill, &face_set.icons);
+		}
+		render_dropdowns(target, face_set); // over the log and the pill, opening up from the input
 	}
 
 	void chat_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -493,12 +615,7 @@ namespace hb::client
 
 	chat_overlay::channel_chip chat_dialog::input_chip() const
 	{
-		// a leading '/' makes the line a command, as in the input line
-		if (m_input && !m_input->empty()
-		    && m_input->field().get_value().front() == hb::shared::game::chat_command_prefix)
-		{
-			return m_chat.command_chip();
-		}
+		// the overlay's latch: a consumed '/' shows the command chip, as on the input line
 		return m_chat.current_chip();
 	}
 
@@ -522,6 +639,9 @@ namespace hb::client
 		}
 		m_placed_footer = footer;
 		m_placed_footer_scale = scale;
+		// the lists span the footer's width; a new column or scale re-lays the palette out (refresh_palette's stamp)
+		m_palette_width = std::max(1, footer.width - 2 * footer_pad_x);
+		m_palette_scale = scale;
 		const int row_y = footer.y + footer_pad_y;
 		m_channel_chip = rect{footer.x + footer_pad_x, row_y + (m_footer_input_height - m_chip_metrics.height) / 2,
 		                      m_chip_width, m_chip_metrics.height};
@@ -540,9 +660,24 @@ namespace hb::client
 		}
 		place_footer(footer, ctx);
 		const dialog_faces& face_set = faces(ctx);
+		refresh_palette(); // before the grey completion is drawn, so it is never a keystroke behind
 		const chat_overlay::channel_chip chip = input_chip();
 		draw_chip(target, face_set.chip, m_channel_chip, chip.word, chip.ink, chip_look::outline, false, m_chip_metrics);
+		// as on the input line: the typed text in the channel's colour, and no placeholder where the empty field means a
+		// command line or the armed-clear hint shows
+		m_input->field().set_boxed_ink(m_chat.input_ink());
+		m_input->set_placeholder_visible(!m_chat.command_mode() && !m_chat.channel_clear_armed());
 		m_input->render(target, face_set.label, face_set.icons);
+		if (m_chat.attached_input_open())
+		{
+			// the armed-clear hint, the grey completion and the gold hairline (dimmed during the send cooldown), drawn by
+			// the input line's own code; the hairline runs under the chip and the field
+			const rect& box = m_input->field_bounds();
+			const int hairline = static_cast<int>(std::ceil(chat_overlay::input_hairline_height() * chat_to_dialog_units));
+			m_chat.draw_input_marks(target, face_set.body, m_input->field(),
+			                        rect{m_channel_chip.x, box.y + box.height, box.x + box.width - m_channel_chip.x, hairline},
+			                        chat_to_dialog_units);
+		}
 	}
 
 	bool chat_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context& ctx)
@@ -554,19 +689,21 @@ namespace hb::client
 		place_footer(footer, ctx);
 		bool submitted = false;
 		const bool consumed = m_input->handle_event(incoming, submitted);
+		const bool field_press = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
+		                         m_input->field_bounds().contains(incoming.x, incoming.y);
+		sync_focus();
+		if (field_press)
+		{
+			m_chat.attached_field_pressed();
+		}
 		if (submitted)
 		{
-			send();
+			// the send button is the input line's Enter
+			m_chat.open_attached_input();
+			m_chat.submit_attached();
+			sync_focus();
 		}
 		return consumed;
-	}
-
-	void chat_dialog::send()
-	{
-		if (m_chat.send_typed(m_input->field().get_value()))
-		{
-			m_input->field().clear();
-		}
 	}
 
 	bool chat_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
@@ -577,6 +714,11 @@ namespace hb::client
 		}
 		if (is_mouse_event(incoming))
 		{
+			// HB-0612: the emoji list and the palette over the input take the pointer first
+			if (m_chat.handle_attached_event(incoming))
+			{
+				return true;
+			}
 			bool activated = false;
 			const bool consumed = m_recent_pill.handle_event(incoming, activated);
 			if (activated)
@@ -592,35 +734,14 @@ namespace hb::client
 				return true;
 			}
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		// (a press on the log unfocuses the input through blur_on_outside_press, like any press outside it)
+		if (incoming.type == event_type::key_down || incoming.type == event_type::text_input)
 		{
-			bool submitted = false;
-			m_input->handle_event(incoming, submitted); // a press on the log unfocuses the input
-			return false;
+			// the input line's own behaviour: Enter focuses a put-away input; a focused one takes every key, so the
+			// world's letter hotkeys cannot fire mid-sentence (Escape reaches it ahead of the window, in_game_screen)
+			return m_chat.handle_attached_event(incoming);
 		}
-		const bool typed = incoming.type == event_type::text_input;
-		const bool key = incoming.type == event_type::key_down && incoming.key != key_code::escape;
-		if (!m_input->is_active() || (!typed && !key))
-		{
-			return false; // Escape belongs to the window; keys are ours only while the input has focus
-		}
-		if (typed && m_input->field().get_caret() == 0 && incoming.text.size() == 1
-		    && m_chat.take_invoker(incoming.text.front()))
-		{
-			return true; // an invoker at position zero latches its channel and never enters the line
-		}
-		if (key && incoming.key == key_code::backspace && m_input->empty())
-		{
-			m_chat.press_empty_backspace(incoming.repeat);
-			return true;
-		}
-		bool submitted = false;
-		m_input->handle_event(incoming, submitted);
-		if (submitted)
-		{
-			send();
-		}
-		return true; // every key, so the world's letter hotkeys cannot fire mid-sentence
+		return false;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -640,8 +761,19 @@ namespace hb::client
 		place_footer(agent_footer_rect(ctx), ctx);
 		add_widget(out, "channel", widget_kind::button, m_chip_word, m_channel_chip, false);
 		add_widget_value(out, "input", widget_kind::text_field, {}, m_input->field_bounds(),
-		                 m_input->field().get_value());
+		                 m_input->field().get_value(), !m_chat.command_waiting());
 		add_widget(out, "send", widget_kind::button, {}, m_input->send_bounds(), !m_input->empty());
+		// HB-0612: the input's lists, as the overlay reports its own (local rects: the base maps them to the screen)
+		if (m_chat.attached_input_open())
+		{
+			const std::function<rect(const rect&)> local = [](const rect& area) { return area; };
+			m_picker.agent_widgets(out, "emoji.", local);
+			if (m_chat.command_mode())
+			{
+				m_palette.agent_widgets(out, "command.", local, m_chat.command_strip_text(), m_chat.command_ghost(),
+				                        m_input->field_bounds(), m_chat.command_waiting());
+			}
+		}
 		if (m_recent_pill.shown())
 		{
 			add_widget(out, "recent", widget_kind::button, lang::get(id_recent), m_recent_pill.bounds());
