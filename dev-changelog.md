@@ -7,6 +7,7 @@
 
 **Changed**
 - The Advanced Magic Wands (97, 112, 113) carry magic damage +5 / +10 / +15% in `effect_id2` beside their mana save, so the equip tooltip lists it and spells get it (0095).
+- The Dark Mage Magic Wand (98) has mana save 20 and +10% spell damage, and the Dark Mage Master Wand (99) mana save 30 and +20% through the new `item_effects` 68 `magic_damage_bonus_20`; rows 49 `mana_save_28` and 50 `mana_save_34` are now unused (world data 0096, HB-0616).
 
 ### Client
 
@@ -102,4 +103,4 @@
 - `src/tools/item_editor/local_forge.py` runs the exported Item Forge and Shop Forge pages locally (127.0.0.1:18520 / 18521) with a `window.claude.use("db")` shim over JSON files in `working/forge/data/`, `--seed-from-game` from hb_world, and Host / Origin / content-type checks, so the Forges work across Claude accounts; `forge_drift.py` documents the local store as its input.
 - `gen_object_tree_table.ps1` and the generated `object_tree_table.h` describe trees as getting fireflies and wind frames instead of canopy sway.
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095). (2026-10-15)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host. (2026-10-15)

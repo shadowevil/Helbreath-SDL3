@@ -1,0 +1,23 @@
+{
+  "id": "HB-0616",
+  "summary": "Dark Mage wands: Magic Wand +10% spell damage and MS20, Master Wand +20% and MS30",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [
+    "database",
+    "game"
+  ],
+  "author": "user",
+  "created": "2026-10-16T02:55:49Z",
+  "updated": "2026-10-16T03:00:05Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0615"
+    ]
+  },
+  "body": "The Dark Mage Master Wand (item 99) was meant to be a 15-25% upgrade over the Dark Mage Magic Wand (98) \"applied to magic damage\" (HB-0585), but 0084 gave it only price +20% and mana save 34 (item_effects row 50). User ruling 2026-10-15: \"Yes it should be 20% spell damage and MS30\".\n\nChange: a new item_effects row `magic_damage_bonus_20` (kind 3 magic_damage_bonus, trigger 2 on_cast, 20..20) beside rows 67 / 9 / 10 (+5 / +10 / +15); item 99 effect_id1 = row 7 (`mana_save_30`) instead of 50, effect_id2 = the new +20 row. Dice and other fields unchanged.\n\nAlso recorded (user, same day): the Advanced wands' 2-9 / 2-10 / 2-11 dice stay - \"that damage value is strictly for melee with the staff\".\n\n**Done when:** item 99's tooltip lists \"Spells cost 30% less mana.\" and \"Spells deal +20% damage.\", spell hits with it scale x1.20, Forge drift clean; verified in game.\n\nSource: user, 2026-10-15 (follow-up to HB-0615 / HB-0585).\n\n**Ruling, 2026-10-15:** Dark Mage Magic Wand (98) gets +10% spell damage (row 9) and MS20 (row 6, replacing 49 mana_save_28) in the same migration (user: 'Dark Mage Magic Wand should have Wizard Damage 10% and MS.20'). Neither Dark Mage wand gets an MS tag in its name (user: 'No, it's implied, because it's an upgrade').\n\n**Landed, 2026-10-15:** 0096 applied on the dev boot; live data (via the Forge seed): 98 = mana_save 20 + magic_damage_bonus 10, 99 = mana_save 30 + magic_damage_bonus 20; Forge drift clean apart from the Dye draft. Unverified in game: neither wand is sold in any shop and obtaining one would need a database write; the tooltip and damage path is the same one verified on the Advanced wands (HB-0615). Wiki text in working/wiki_pending.md.\n"
+}

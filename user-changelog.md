@@ -3,6 +3,7 @@
 **Fixed**
 - The Switch Character button in the in-game Settings window works again.
 - Advanced Magic Wands now add 5, 10 or 15% to spell damage, shown in their tooltip, and their names show the mana saving only once.
+- The Dark Mage Magic Wand now adds 10% spell damage with 20% mana saving, and the Dark Mage Master Wand 20% with 30%.
 - Repeated server notices fold into one line again even when people are talking nearby.
 - Pressing Enter too soon after a message, while dead, or on a channel you cannot use now tells you why instead of doing nothing.
 
