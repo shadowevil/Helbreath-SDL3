@@ -94,8 +94,9 @@ and the build-with-src-changed proof are the real guards.
 - Hook D1: the staged copy was mid-fix for the review findings (trailing bare `..`, absolute paths, lowercase
   `$(hbroot)`, `$HbRoot` / `%HB_ROOT%`, the low items, ratchet docs); its state is unknown. Before install, re-run its
   self-test from `working/.claude-working/hooks/demo-frozen/`, finish the fixes, and have it reviewed again.
-- Open question for the user: whether the binaries (31 MB libs, trimmed archives) go into git, so a clone also
-  builds without running freeze.py.
+- **Answered (user, 2026-10-16):** the binaries go into git ("Yes, but we are going to move it out of this repo, into
+  it's own"). The demo becomes its own repository. Its frozen libs and trimmed archives are tracked there, and
+  `freeze.py` reads this repo only at a cut. The new repo's name, location and the move are still to be decided.
 - The six commits on dev-22-socials since the push are not pushed yet.
 
 ## Resuming
