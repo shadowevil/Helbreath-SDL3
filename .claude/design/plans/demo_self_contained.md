@@ -83,6 +83,21 @@ It is a ratchet: a file that already has reaches is flagged only when their coun
 then a read-only review, then install. It is not to be enforced, since it only sees typed edits; `freeze.py`'s scan
 and the build-with-src-changed proof are the real guards.
 
+## Paused, 2026-10-16 (usage)
+
+- Demo agent stopped by the PM at the user's request, mid-step 6. It had reported:
+  - the freeze at 3c0ccfa done: 673 source files (19 MB) in demo/source, 30 MB of libs in the gitignored demo/frozen;
+  - the Release build of demo.slnx just starting; it was last fixing control characters in a build path it had written.
+- Not done or not verified: the build result, the reach scan, the trimmed-archive freeze, package, run, the
+  portability copy, the README. Its demo/ edits are uncommitted (`git status --short demo`).
+- No msbuild, cl or link process was left running at the pause.
+- Hook D1: the staged copy was mid-fix for the review findings (trailing bare `..`, absolute paths, lowercase
+  `$(hbroot)`, `$HbRoot` / `%HB_ROOT%`, the low items, ratchet docs); its state is unknown. Before install, re-run its
+  self-test from `working/.claude-working/hooks/demo-frozen/`, finish the fixes, and have it reviewed again.
+- Open question for the user: whether the binaries (31 MB libs, trimmed archives) go into git, so a clone also
+  builds without running freeze.py.
+- The six commits on dev-22-socials since the push are not pushed yet.
+
 ## Resuming
 
 - The agent stopped mid-way: check `git status --short demo` and `demo/source/` against the steps above. Re-running
