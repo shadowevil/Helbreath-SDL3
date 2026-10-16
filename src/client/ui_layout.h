@@ -195,6 +195,15 @@ namespace hb::client
 	// the icon and any count inside.
 	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent = false);
 
+	// HB-0560: a bordered pane - a flat `fill` and a 1px `border` (two_pane's boxes, the character sheet's boxes, the
+	// shop's cards, the NPC portrait's frame). The owner draws what sits inside.
+	void draw_pane_box(renderer& target, const rect& area, const color& fill = ui_colors::pane_fill,
+	                   const color& border = ui_colors::pane_border);
+
+	// HB-0560: the 1px rule along the top of a window's footer band, `footer` wide
+	void draw_footer_rule(renderer& target, const rect& footer);
+	inline constexpr int footer_rule_thickness = 1;
+
 	// the chat dialog's panes (Messages, Social): the gutter between their two boxes
 	inline constexpr int compact_pane_gutter = 6;
 

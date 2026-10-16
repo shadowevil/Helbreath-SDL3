@@ -2,7 +2,7 @@
 
 #include "content_box.h" // fill_rounded_rect / stroke_rounded_rect_crisp and the kit radii
 #include "ui_colors.h"
-#include "ui_controls.h" // scroll_thumb_rect
+#include "ui_controls.h" // draw_scrubber
 #include "ui_math.h"
 
 #include <algorithm>
@@ -89,9 +89,8 @@ namespace hb::client
 	{
 		// always visible: the panel is transient, so "more below" must read the moment it opens
 		target.fill_rect(track, ui_colors::list_popup_scroll_track);
-		const rect thumb = scroll_thumb_rect(track, visible, total, offset, metrics.min_scrubber);
-		target.fill_rect(rect{track.x + metrics.scroll_clear, thumb.y, metrics.scrubber_width, thumb.height},
-		                 ui_colors::list_popup_scroll_scrubber);
+		const scrubber_geometry geometry{metrics.scroll_clear, metrics.scrubber_width, metrics.min_scrubber};
+		draw_scrubber(target, track, geometry, visible, total, offset, ui_colors::list_popup_scroll_scrubber);
 	}
 
 	// ------------------------------------------------------------------ list_popup_rows

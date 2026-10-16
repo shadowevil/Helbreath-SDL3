@@ -7,6 +7,7 @@
 #include "ui_badges.h"
 #include "ui_colors.h"
 #include "ui_list_popup.h" // the dropdown's popup chrome
+#include "ui_math.h"       // with_alpha (the fades)
 
 #include <algorithm>
 #include <array>
@@ -86,6 +87,43 @@ namespace hb::client
 		return rect{track.x, track.y + std::clamp(along, 0, travel), track.width, length};
 	}
 
+	void draw_scrubber(renderer& target, const rect& track, const scrubber_geometry& geometry, int visible, int total,
+	                   double offset, const color& ink)
+	{
+		const rect thumb = scroll_thumb_rect(track, visible, total, offset, geometry.min_length);
+		target.fill_rect(rect{track.x + geometry.clear, thumb.y, geometry.width, thumb.height}, ink);
+	}
+
+	void fill_fade(renderer& target, const rect& area, const color& ink, std::uint8_t peak_alpha, double strength,
+	               fade_toward toward, int steps, fade_sample sample)
+	{
+		const bool horizontal = toward == fade_toward::left || toward == fade_toward::right;
+		const int span = horizontal ? area.width : area.height;
+		if (steps <= 0 || span <= 0 || area.width <= 0 || area.height <= 0)
+		{
+			return;
+		}
+		// band 0 sits on the strong edge; toward right/down that is the left/top edge
+		const bool from_start = toward == fade_toward::right || toward == fade_toward::down;
+		constexpr double band_centre_offset = 0.5;
+		const double offset = sample == fade_sample::band_centre ? band_centre_offset : 0.0;
+		for (int step = 0; step < steps; ++step)
+		{
+			const int near_edge = span * step / steps;
+			const int far_edge = span * (step + 1) / steps;
+			if (far_edge <= near_edge)
+			{
+				continue;
+			}
+			const double falloff = 1.0 - (static_cast<double>(step) + offset) / static_cast<double>(steps);
+			const int start = from_start ? near_edge : span - far_edge;
+			const int length = far_edge - near_edge;
+			const rect band = horizontal ? rect{area.x + start, area.y, length, area.height}
+			                             : rect{area.x, area.y + start, area.width, length};
+			target.fill_rect(band, with_alpha_value(ink, scaled_alpha(peak_alpha, falloff * strength)));
+		}
+	}
+
 	rect scroll_view::thumb_rect() const
 	{
 		constexpr int scrollbar_min_thumb = 18;
@@ -145,25 +183,17 @@ namespace hb::client
 		const double below = static_cast<double>(max_scroll()) - above;
 		const double top_strength = std::clamp(above / scrim_height_pixels, 0.0, 1.0);
 		const double bottom_strength = std::clamp(below / scrim_height_pixels, 0.0, 1.0);
-		if (top_strength <= 0.0 && bottom_strength <= 0.0)
+		// strongest on the edge row, clear at the inner end
+		const color ink = ui_colors::scroll_edge_scrim;
+		if (top_strength > 0.0)
 		{
-			return;
+			fill_fade(target, rect{area.x, area.y, area.width, height}, ink, scrim_max_alpha, top_strength,
+			          fade_toward::down, height, fade_sample::band_centre);
 		}
-		for (int row = 0; row < height; ++row)
+		if (bottom_strength > 0.0)
 		{
-			// linear ramp: strongest on the edge row, clear at the inner end
-			const double ramp = 1.0 - (row + 0.5) / height;
-			color ink = ui_colors::scroll_edge_scrim;
-			if (top_strength > 0.0)
-			{
-				ink.a = static_cast<std::uint8_t>(scrim_max_alpha * ramp * top_strength + 0.5);
-				target.fill_rect(rect{area.x, area.y + row, area.width, 1}, ink);
-			}
-			if (bottom_strength > 0.0)
-			{
-				ink.a = static_cast<std::uint8_t>(scrim_max_alpha * ramp * bottom_strength + 0.5);
-				target.fill_rect(rect{area.x, area.y + area.height - 1 - row, area.width, 1}, ink);
-			}
+			fill_fade(target, rect{area.x, area.y + area.height - height, area.width, height}, ink, scrim_max_alpha,
+			          bottom_strength, fade_toward::up, height, fade_sample::band_centre);
 		}
 	}
 

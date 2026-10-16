@@ -61,10 +61,6 @@ namespace hb::client
 		static constexpr int item_box = 34;             // the square the item sprite is fitted into
 		static constexpr int placeholder_content_h = 150; // the height minted with, before on_open fits it
 
-		static constexpr color price_box_fill{24, 22, 20, 235};
-		static constexpr color price_box_border{116, 106, 88, 255};
-		static constexpr color name_color{224, 214, 190, 255};
-
 		shop_confirm_spec m_spec;
 		rich_text::paragraph m_prompt_text;
 		std::function<void(bool, bool)> m_on_result;

@@ -358,6 +358,46 @@ namespace hb::client::ui_colors
 	// the HUD mail icon's arrival flash (HB-0605)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
 
+	// HB-0560: the rule above a window's footer band (draw_footer_rule: shop, character sheet, spell book, settings)
+	inline constexpr color footer_rule{90, 78, 60, 180};
+	// a faint see-through pane (draw_pane_box): the character sheet's equipment and stats boxes
+	inline constexpr color pane_fill_faint{18, 17, 15, 90};
+	// a card on a list (the shop's goods, repair and buy-back cards): its fill, rim and the rim under the pointer
+	inline constexpr color card_fill{38, 35, 30, 215};
+	inline constexpr color card_border{92, 82, 66, 255};
+	inline constexpr color card_border_hover{210, 180, 120, 255};
+	// the shop's text inks: a card's name, its subtitle, a section heading, a hint line, the search placeholder,
+	// the quantity box, the "Sell Item" drop banner and a durability read-out that is not broken
+	inline constexpr color shop_name{238, 228, 205, 255};
+	inline constexpr color shop_subtitle{152, 144, 128, 255};
+	inline constexpr color shop_heading{206, 190, 150, 255};
+	inline constexpr color shop_hint{150, 142, 124, 255};
+	inline constexpr color shop_search_hint{120, 114, 100, 255};
+	inline constexpr color shop_qty_fill{22, 20, 18, 235};
+	inline constexpr color shop_qty_border{110, 100, 84, 255};
+	inline constexpr color shop_qty_text{232, 224, 206, 255};
+	inline constexpr color shop_drop_banner{212, 200, 180, 205};
+	inline constexpr color shop_durability_ok{176, 198, 150, 255};
+	// the shop confirm popup's item name
+	inline constexpr color shop_confirm_name{224, 214, 190, 255};
+	// the character sheet: the banner's three lines, the stat columns, the slot washes, the Level-Up glow (additive;
+	// its alpha rides the pulse; the HUD's Character button shares it) and the shadow under its status text
+	inline constexpr color sheet_banner_name{238, 224, 188, 255};
+	inline constexpr color sheet_banner_subtitle{176, 166, 146, 255};
+	inline constexpr color sheet_banner_location{158, 168, 150, 255};
+	inline constexpr color sheet_stat_label{188, 180, 160, 255};
+	inline constexpr color sheet_stat_value{238, 234, 224, 255};
+	inline constexpr color sheet_slot_hover{255, 240, 210, 55};
+	inline constexpr color sheet_slot_blocked{0, 0, 0, 150};
+	inline constexpr color sheet_status_shadow{16, 16, 18, 255};
+	inline constexpr color level_up_glow{255, 232, 168, 255};
+	// the HUD bar's level number (a warm near-white under ADD blend) and its map name (parchment over the wood)
+	inline constexpr color hud_level_number{235, 225, 200, 255};
+	inline constexpr color hud_map_name{224, 214, 188, 255};
+	// the NPC dialogue bar's portrait well and its bronze frame
+	inline constexpr color npc_portrait_well{34, 24, 14, 255};
+	inline constexpr color npc_portrait_frame{125, 92, 52, 255};
+
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)
 	{

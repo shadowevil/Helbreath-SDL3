@@ -62,6 +62,11 @@ namespace hb::client::tooltip_style
 		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_border);
 	}
 
+	void draw_divider(renderer& target, int x, int y, int width)
+	{
+		target.fill_rect(rect{x, y, width, divider_thickness}, ui_colors::tooltip_divider);
+	}
+
 	int scaled_width(font& face, std::string_view text, float scale)
 	{
 		return static_cast<int>(std::lround(static_cast<float>(face.measure_text(text)) * scale));

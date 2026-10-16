@@ -129,15 +129,19 @@ gotchas.
 | Panels, titles, plates, slice compositing | `draw_content_box`, `draw_content_box_title`, `draw_standalone_title_plate`, `draw_three_slice_h`, `draw_nine_slice`, `draw_eight_slice` | `content_box.h` | [panels-and-titles](ui-kit/panels-and-titles.md) |
 | Rounded shapes, pills, callouts, pie sweeps, the radii, borders | `fill_rounded_rect`, `stroke_rounded_rect_crisp`, `draw_pill_frame`, `draw_callout`, `fill_pie_sweep`, `ui_corner_radius_*`, `kit_border_px` | `content_box.h` | [shapes-and-borders](ui-kit/shapes-and-borders.md) |
 | Hover hint tooltip and its marker | `draw_hint_tooltip`, `draw_hint_marker`, `hover_dwell` | `content_box.h` (`draw_hint_tooltip`), `settings_controls.h` (`hover_dwell`) | [tooltips](ui-kit/tooltips.md) |
-| Tooltip chrome and inks | `tooltip_style::draw_box` (backing, optional header band, border); inks `ui_colors::tooltip_*` | `tooltip_style.h`, `ui_colors.h` | [tooltips](ui-kit/tooltips.md) |
+| Tooltip chrome and inks | `tooltip_style::draw_box` (backing, optional header band, border), `tooltip_style::draw_divider` (the section rule); inks `ui_colors::tooltip_*` | `tooltip_style.h`, `ui_colors.h` | [tooltips](ui-kit/tooltips.md) |
 | Toggle, slider, segmented control, settings dropdown, tab strip (with badges), checkbox, field box | `toggle`, `slider`, `segmented_control`, `dropdown`, `tab_strip`, `draw_checkbox`, `draw_field_box` | `ui_controls.h` (`draw_checkbox` in `content_box.h`) | [toggles-sliders-and-choices](ui-kit/toggles-sliders-and-choices.md) |
 | Scrolling viewport (baked rail and thumb) | `scroll_view` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | A scrollbar thumb's rect (every scrollbar: scroll_view, list popup, chat overlay) | `scroll_thumb_rect` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| Thin flat scrubber (list popup, chat overlay) | `draw_scrubber`, `scrubber_geometry` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
+| Linear fade to clear (scrims, edge shades) | `fill_fade`, `fade_toward` | `ui_controls.h` | [scrolling](ui-kit/scrolling.md) |
 | List popup (palette, emoji, completions, the settings dropdown's open list): chrome, selection, scrollbar, rows | `list_popup_rows`, `draw_list_popup_panel` / `_selection` / `_scrollbar`, `list_popup_metrics`, `list_popup_anchor` | `ui_list_popup.h` | [list-popups](ui-kit/list-popups.md) |
 | Section headings, row stacks | `draw_section_header`, `section_band_walk` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Two bordered panes with scrolling | `two_pane` (`column_width`), `compact_pane_gutter` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Item well (empty, filled, hot, locked; accent rim) | `draw_item_slot` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| Flat filled box with a 1px rim (pane, card, art frame) | `draw_pane_box` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
+| The rule above a window's footer band | `draw_footer_rule`, `footer_rule_thickness` | `ui_layout.h` | [layout-pieces](ui-kit/layout-pieces.md) |
 | Progress bar | `measure_progress_bar`, `draw_progress_bar` | `ui_layout.h` | [progress-bar](ui-kit/progress-bar.md) |
 | Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, `toggle_chip`, `draw_presence_dot` | `ui_badges.h` | [badges-and-chips](ui-kit/badges-and-chips.md) |
 | Single-line text field, and a tab-ordered group of them | `text_box`, `text_box_group` | `text_box.h` | [text-fields](ui-kit/text-fields.md) |

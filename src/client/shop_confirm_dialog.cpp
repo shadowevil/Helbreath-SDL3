@@ -4,12 +4,12 @@
 #include "sound_manager.h"
 #include "content_box.h" // draw_kit_button
 #include "lang.h"
-#include "panel.h" // draw_outline (the price-box border)
 #include "screen.h" // screen_context
 #include "item_text.h"   // display_name
 #include "shop_dialog.h" // draw_shop_item_icon / gold_price
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_layout.h" // draw_item_slot (the price well)
 
 #include <string>
 #include <utility>
@@ -97,13 +97,14 @@ namespace hb::client
 		const int name_y = boxed ? m_item_box.y + m_item_box.height + gap : m_item_box.y;
 		if (!boxed)
 		{
-			label.draw_text_centered(target, m_spec.subject_name, area.x, area.width, name_y, name_color);
+			label.draw_text_centered(target, m_spec.subject_name, area.x, area.width, name_y,
+			                         ui_colors::shop_confirm_name);
 		}
 		else if (!m_spec.item.name.empty())
 		{
 			label.draw_text_centered(target,
 			                         item_text::display_name(ctx.content, m_spec.item.name),
-			                         area.x, area.width, name_y, name_color);
+			                         area.x, area.width, name_y, ui_colors::shop_confirm_name);
 		}
 
 		// the price wrapped in a box (the gold coin + the amount), centred below the name
@@ -111,8 +112,7 @@ namespace hb::client
 		const int box_w = gold_price::width(ctx, m_spec.price) + 2 * price_pad;
 		const int box_h = label.get_line_height() + 2 * price_pad;
 		const rect price_box{area.x + (area.width - box_w) / 2, price_y, box_w, box_h};
-		target.fill_rect(price_box, price_box_fill);
-		draw_outline(target, price_box, price_box_border);
+		draw_item_slot(target, price_box, item_slot_state::filled); // the price sits in the kit well
 		gold_price::draw(target, ctx, price_box.x + price_pad, price_box.y + price_pad, m_spec.price);
 
 		if (m_spec.show_skip)

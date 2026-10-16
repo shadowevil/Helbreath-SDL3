@@ -4,7 +4,7 @@
 #include "rich_text.h"
 #include "screen.h"       // screen_context (fonts, ui kit, content cache) + events
 #include "sprite_collection.h"
-#include "ui_colors.h" // role_color, frame_bronze, frame_dark
+#include "ui_colors.h" // role_color
 #include "ui_typewriter.h"
 
 #include "shared/game/dialogue.h" // offering_kind
@@ -156,7 +156,6 @@ namespace hb::client
 		static constexpr float portrait_bake_density = 2.0f;
 		static constexpr int content_pad = 5; // air past the content_box border slice (coding_standards/ui-kit.md)
 		static constexpr int portrait_frame_px = 2; // the bronze portrait frame's thickness
-		static constexpr int frame_line_px = 1;     // the frame's bronze edge lines
 
 		// bar geometry (the test screen's polished values, unchanged)
 		static constexpr int bar_edge_margin = 14;         // gap from the window's left/right edges
@@ -182,8 +181,6 @@ namespace hb::client
 		static constexpr std::string_view leave_label_id = "npc.action.leave";
 
 		static constexpr color role_color = ui_colors::gold_label;
-		static constexpr color frame_bronze{125, 92, 52, 255};
-		static constexpr color frame_dark{34, 24, 14, 255};
 
 		screen_context& m_context;
 		sprite_collection m_portraits{"npc_portraits"};

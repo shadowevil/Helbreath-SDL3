@@ -1,4 +1,4 @@
-# layout pieces: section headings, row_list, two_pane, item well
+# layout pieces: section headings, row_list, two_pane, item well, pane box, footer rule
 
 _Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before building a list of rows, a split view, a headed settings-style stack, or an item slot (HB-0459, HB-0618)._
 
@@ -21,7 +21,13 @@ columns.
 - **Two panes**: `two_pane`, one rect split by `two_pane_style` (`split_percent`, `gutter`, `viewport_inset`) into
   two bordered boxes (`ui_colors::pane_fill` / `pane_border`), each optionally owning a `scroll_view`
   (`set_scrollable`, `begin` / `end`, `handle_event`, `update`). The character sheet's two stat columns use it.
-- **Item well**: `draw_item_slot` for any slot an item icon sits in (character sheet, mail attachments).
+- **Item well**: `draw_item_slot` for any slot an item icon sits in (character sheet, mail attachments), and for a
+  small flat well holding a value (the shop confirm's price box).
+- **Pane box** (HB-0560): `draw_pane_box` for any flat filled box with a 1px rim - a pane, a card, a frame around
+  art (two_pane's boxes, the character sheet's equipment and stats boxes, the shop's cards and quantity box, the NPC
+  portrait frame). Don't write `fill_rect` + `draw_outline` in a screen.
+- **Footer rule** (HB-0560): `draw_footer_rule` for the 1px rule along the top of a window's footer band (shop,
+  character sheet, spell book, settings). Don't draw the rule with your own colour.
 - Don't copy a pane into its sibling (the audit found one) and don't write a list's row hit-test by hand.
 
 ## API (`ui_layout.h`)
@@ -40,6 +46,10 @@ columns.
   `compact_pane_gutter` (the chat dialog's panes).
 - `draw_item_slot(target, box, item_slot_state{empty, filled, hot, locked}, accent)`; the owner draws the icon and
   any count inside.
+- `draw_pane_box(target, area, fill = ui_colors::pane_fill, border = ui_colors::pane_border)`; a look is a pair of
+  `ui_colors` entries (`card_*`, `pane_fill_faint`, `npc_portrait_*`), never a local `color`.
+- `draw_footer_rule(target, footer)` in `ui_colors::footer_rule`, `footer_rule_thickness` (1) tall; a band laid
+  out under it adds `footer_rule_thickness` to its top.
 
 ## Example
 

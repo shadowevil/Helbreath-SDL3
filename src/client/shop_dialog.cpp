@@ -10,7 +10,6 @@
 #include "item_catalog.h"
 #include "item_text.h" // grouped_number / type_name / sub_type_name
 #include "lang.h"
-#include "panel.h" // draw_outline (card / box borders)
 #include "screen.h" // screen_context
 #include "shop_confirm_dialog.h"
 #include "sprite.h"
@@ -404,7 +403,7 @@ namespace hb::client
 			// Sell tab: a fixed "drag to sell" instruction
 			font& f = ctx.dialog_font_label;
 			f.draw_text_centered(target, lang::get("shop.sell_hint"), header.x, header.width,
-			                     header.y + (header.height - f.get_line_height()) / 2, hint_color);
+			                     header.y + (header.height - f.get_line_height()) / 2, ui_colors::shop_hint);
 			return;
 		}
 		if (page != page_buy)
@@ -418,7 +417,8 @@ namespace hb::client
 		{
 			font& f = ctx.dialog_font_label;
 			f.draw_text_shadowed(target, lang::get("shop.search_hint"), header.x + header_pad + search_hint_inset,
-			                     header.y + header_pad + (header_ctrl_h - f.get_line_height()) / 2, search_hint_color,
+			                     header.y + header_pad + (header_ctrl_h - f.get_line_height()) / 2,
+			                     ui_colors::shop_search_hint,
 			                     ui_colors::text_shadow);
 		}
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
@@ -652,8 +652,8 @@ namespace hb::client
 	                              std::string_view button_label, bool card_hovered, bool button_enabled,
 	                              const std::vector<shop_cost_entry>* costs)
 	{
-		target.fill_rect(card, card_fill);
-		draw_outline(target, card, card_hovered ? card_border_hover : card_border);
+		draw_pane_box(target, card, ui_colors::card_fill,
+		              card_hovered ? ui_colors::card_border_hover : ui_colors::card_border);
 
 		const rect icon_area{card.x + card_pad, card.y + (card.height - icon_dim) / 2, icon_dim, icon_dim};
 		draw_shop_item_icon(target, ctx, icon_area, item, m_wearer_sex);
@@ -703,14 +703,15 @@ namespace hb::client
 		                           : card.x + card.width - card_pad;
 		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name),
 		                                           std::max(0, name_right - text_x));
-		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
+		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, ui_colors::shop_name,
+		                             ui_colors::text_shadow);
 		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
 		{
 			const std::string sub =
 				truncate_ellipsis(small_font, subtitle, std::max(0, (card.x + card.width - card_pad) - text_x));
 			small_font.draw_text_shadowed(target, sub, text_x,
 			                              card.y + card_text_top + name_font.get_line_height() + subtitle_gap,
-			                              subtitle_color, ui_colors::text_shadow);
+			                              ui_colors::shop_subtitle, ui_colors::text_shadow);
 		}
 
 		if (with_stepper)
@@ -718,10 +719,10 @@ namespace hb::client
 			sprite& kit = ctx.ui_widgets[ui_widgets::content_box]; // the +/- stepper frames live in the ui-kit sheet
 			kit.draw_scaled(target, ui_widgets::step_minus_n, c.minus);
 			kit.draw_scaled(target, ui_widgets::step_plus_n, c.plus);
-			target.fill_rect(c.qty, qty_box_fill);
-			draw_outline(target, c.qty, qty_box_border);
+			draw_pane_box(target, c.qty, ui_colors::shop_qty_fill, ui_colors::shop_qty_border);
 			small_font.draw_text_centered(target, std::to_string(quantity), c.qty.x, c.qty.width,
-			                              c.qty.y + (c.qty.height - small_font.get_line_height()) / 2, qty_text_color);
+			                              c.qty.y + (c.qty.height - small_font.get_line_height()) / 2,
+			                              ui_colors::shop_qty_text);
 		}
 
 		if (!button_enabled)
@@ -739,7 +740,7 @@ namespace hb::client
 	{
 		if (page == page_repair)
 		{
-			target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, separator_color);
+			draw_footer_rule(target, footer);
 			const repair_buttons b = layout_repair_buttons(footer);
 			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 			font& f = ctx.dialog_font_label;
@@ -759,13 +760,13 @@ namespace hb::client
 		{
 			return;
 		}
-		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, separator_color);
+		draw_footer_rule(target, footer);
 		m_buyback_slot = buyback_slot_rect(footer);
 		font& heading = ctx.dialog_font_bold;
 		const std::string_view label = lang::get("shop.buyback");
 		heading.draw_text_shadowed(target, label, m_buyback_slot.x - buyback_label_gap - heading.measure_text(label),
 		                           m_buyback_slot.y + (m_buyback_slot.height - heading.get_line_height()) / 2,
-		                           heading_color, ui_colors::text_shadow);
+		                           ui_colors::shop_heading, ui_colors::text_shadow);
 		if (!m_sold.empty())
 		{
 			const shop_sold_entry& front = m_sold.front();
@@ -774,11 +775,11 @@ namespace hb::client
 			            lang::get("shop.buyback"), m_buyback_hover);
 			return;
 		}
-		target.fill_rect(m_buyback_slot, card_fill);
-		draw_outline(target, m_buyback_slot, card_border);
+		draw_pane_box(target, m_buyback_slot, ui_colors::card_fill, ui_colors::card_border);
 		font& f = ctx.dialog_font_label;
 		f.draw_text_centered(target, lang::get("shop.no_item"), m_buyback_slot.x, m_buyback_slot.width,
-		                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2, hint_color);
+		                     m_buyback_slot.y + (m_buyback_slot.height - f.get_line_height()) / 2,
+		                     ui_colors::shop_hint);
 	}
 
 	bool shop_dialog::handle_page_footer_event(const event& incoming, int page, const rect& footer, screen_context& ctx)
@@ -852,13 +853,13 @@ namespace hb::client
 		if (page == page_repair)
 		{
 			const rect& box = m_repair_box;
-			target.fill_rect(box, card_fill);
-			draw_outline(target, box, m_repair_hover ? card_border_hover : card_border);
+			draw_pane_box(target, box, ui_colors::card_fill,
+			              m_repair_hover ? ui_colors::card_border_hover : ui_colors::card_border);
 			font& small_font = ctx.dialog_font_label;
 			if (m_repair_item.guid == 0)
 			{
 				small_font.draw_text_centered(target, lang::get("shop.repair_hint"), area.x, area.width,
-				                              box.y + box.height + repair_hint_gap, hint_color);
+				                              box.y + box.height + repair_hint_gap, ui_colors::shop_hint);
 				return;
 			}
 			draw_shop_item_icon(target, ctx,
@@ -868,12 +869,13 @@ namespace hb::client
 			int y = box.y + box.height + repair_name_gap;
 			ctx.dialog_font_bold.draw_text_centered(
 				target, item_text::display_name(ctx.content, m_repair_item.name), area.x,
-				area.width, y, name_color);
+				area.width, y, ui_colors::shop_name);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
 			const std::string dur = std::to_string(m_repair_cur) + " / " + std::to_string(m_repair_max);
 			small_font.draw_text_centered(target, dur, area.x, area.width, y,
-			                              m_repair_cur == 0 ? ui_colors::requirement_unmet : durability_ok_color);
+			                              m_repair_cur == 0 ? ui_colors::requirement_unmet
+			                                                : ui_colors::shop_durability_ok);
 			y += small_font.get_line_height() + repair_line_gap;
 			// the repair cost, red when the player can't afford it
 			const int cost = repair_cost();
@@ -886,7 +888,8 @@ namespace hb::client
 			if (m_filtered_stock.empty())
 			{
 				ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.wares"), area.x, area.width,
-				                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
+				                                         area.y + area.height / 2 - empty_hint_lift,
+				                                         ui_colors::shop_hint);
 				return;
 			}
 			m_hover_cost_valid = false;
@@ -907,7 +910,7 @@ namespace hb::client
 		if (m_sold.empty())
 		{
 			ctx.dialog_font_label.draw_text_centered(target, lang::get("shop.empty_sold"), area.x, area.width,
-			                                         area.y + area.height / 2 - empty_hint_lift, hint_color);
+			                                         area.y + area.height / 2 - empty_hint_lift, ui_colors::shop_hint);
 		}
 		for (std::size_t i = 0; i < m_sold.size() && static_cast<int>(i) < m_sold_rows.item_count(); ++i)
 		{
@@ -931,7 +934,7 @@ namespace hb::client
 			const int th = static_cast<int>(static_cast<float>(big.get_line_height()) * sell_overlay_text_scale);
 			big.draw_text_scaled(target, text, static_cast<float>(area.x + (area.width - tw) / 2),
 			                     static_cast<float>(area.y + (area.height - th) / 2), sell_overlay_text_scale,
-			                     drag_text_color);
+			                     ui_colors::shop_drop_banner);
 		}
 	}
 

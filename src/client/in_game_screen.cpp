@@ -26,6 +26,7 @@
 #include "tile_sheet_set.h"
 #include "ui_colors.h"  // element_color - the palette a spell's damage number is tinted from
 #include "ui_effects.h" // make_glow (the shared radial falloff every soft light draws with)
+#include "ui_math.h"    // with_alpha_value (the Character button pulse)
 #include "world_assets.h"
 
 #include "shared/game/creature.h"
@@ -1351,8 +1352,7 @@ namespace hb::client
 		// HB-0423: the hovered action-bar cell's hint, shown once the cursor has rested on it
 		// none under a modal, a window or item drag, or a held cell press: the empty candidate restarts the dwell, so
 		// a window opened by the press never inherits a timed-out hint
-		const bool hint_blocked = m_dialogs.has_modal() || m_dialogs.any_capturing() ||
-		                          m_dialogs.broker().active() || m_hud_pressed_action >= 0;
+		const bool hint_blocked = hud_hints_blocked();
 		m_hud_action_hint.set_candidate(m_hud_action_hover >= 0 && !hint_blocked
 		                                    ? hud_action_hint_ids[static_cast<std::size_t>(m_hud_action_hover)]
 		                                    : std::string_view{});
@@ -2877,6 +2877,7 @@ namespace hb::client
 			// The status hover is cleared before the bar's guard, so a frame without a bar has none.
 			m_status_icon_hover = -1;
 			m_hud_action_hover = -1; // the action-bar hint's cell likewise (HB-0423)
+			m_hud_vital_hint.clear(); // and the stamina / hunger read-out (HB-0560)
 			if (m_vitals.max_hp > 0)
 			{
 				sprite& hud = m_context.ui_widgets[ui_widgets::hud];
@@ -3033,14 +3034,13 @@ namespace hb::client
 				{
 					const rect cchar = hud_scale_rect(t, hud_action_cell_rect(hud_character_cell));
 					constexpr double pulse_peak_alpha = 130.0;
-					constexpr color pulse_tint{255, 232, 168, 255};
 					const std::size_t char_frame =
 						ui_widgets::hud_action_first + static_cast<std::size_t>(hud_character_cell);
 					const auto glow = static_cast<std::uint8_t>(std::lround(pulse_peak_alpha * m_hud_pulse));
 					// re-draw the button's OWN icon additively (not a flat rect) so the glow is exactly the button
 					// shape + size at any HUD scale, matching the sheet's Level-Up pulse.
 					hud.draw_tinted_scaled_additive(target, char_frame, fit_action_cell_art(cchar, hud.get_frame(char_frame)),
-					                                color{pulse_tint.r, pulse_tint.g, pulse_tint.b, glow});
+					                                with_alpha_value(ui_colors::level_up_glow, glow));
 				}
 
 				// Exp bar: only the fill clips to experience / experience_next; next == 0 is the cap, drawn full.
@@ -3075,20 +3075,18 @@ namespace hb::client
 				{
 					blit(ui_widgets::hud_level_holder, hud_x + hud_level_x, hud_y + hud_level_y);
 					const auto badge = hud.get_frame(ui_widgets::hud_level_holder);
-					constexpr color level_number_color{235, 225, 200, 255}; // warm near-white glow under ADD blend
 					const std::string text = std::format("{}", m_vitals.level);
 					const rect anchor{hud_x + hud_level_x, hud_y + hud_level_y, badge.logical_width(),
 					                  badge.logical_height()};
 					draw_hud_number(target, t, anchor, hud_number_align::badge_centred, text, font_face::general_bold,
-					                hud_level_number_px, level_number_color, true);
+					                hud_level_number_px, ui_colors::hud_level_number, true);
 				}
 
 				// The map name, centred in the info panel (the coordinates hang under the minimap, minimap_dialog).
 				{
-					constexpr color map_text_color{224, 214, 188, 255}; // warm parchment label over the wooden bar
 					// non-additive: draw_hud_number lays its own 1px drop shadow under the flat label
 					draw_hud_number(target, t, info_panel, hud_number_align::centred, localized_map_name(),
-					                font_face::overlay_small, hud_map_line_px, map_text_color, false);
+					                font_face::overlay_small, hud_map_line_px, ui_colors::hud_map_name, false);
 				}
 
 				// The status icon row above the bar: positive left, negative right, laid out in HUD-local space.
@@ -3111,50 +3109,8 @@ namespace hb::client
 				// HB-0605: the mail icon over the bar's centre while letters wait unread
 				draw_mail_icon(target);
 
-				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space.
-				{
-					int lx = 0;
-					int ly = 0;
-					hud_local_point(m_context.mouse_x, m_context.mouse_y, lx, ly);
-					const rect stamina_bar{hud_x + hud_stamina_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
-					const rect hunger_bar{hud_x + hud_hunger_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
-					std::string tip;
-					if (stamina_bar.contains(lx, ly))
-					{
-						tip = std::vformat(std::string(lang::get("world.tooltip.stamina")),
-						                   std::make_format_args(m_vitals.sp, m_vitals.max_sp));
-					}
-					else if (hunger_bar.contains(lx, ly))
-					{
-						const int pct =
-							m_vitals.max_hunger > 0 ? m_vitals.hunger * percent_full / m_vitals.max_hunger : 0;
-						tip = std::vformat(std::string(lang::get("world.tooltip.hunger")), std::make_format_args(pct));
-					}
-					if (!tip.empty())
-					{
-						font& f = m_context.font_regular;
-						constexpr int pad = 4;
-						constexpr int cursor_offset_x = 14; // right of the pointer's tip, clear of the sprite
-						constexpr int cursor_gap_y = 4;
-						constexpr color fill_color{18, 16, 14, 235};
-						constexpr color text_color{235, 228, 210, 255};
-						constexpr color text_shadow_color{0, 0, 0, 255};
-						const int bw = f.measure_text(tip) + 2 * pad;
-						const int bh = f.get_line_height() + 2 * pad;
-						const int bx = std::clamp(m_context.mouse_x + cursor_offset_x, 0,
-						                          std::max(0, m_context.target.ui_width() - bw));
-						const int by = std::max(0, m_context.mouse_y - bh - cursor_gap_y);
-						const rect box{bx, by, bw, bh};
-						constexpr color border{120, 108, 86, 255};
-						target.fill_rect(box, fill_color);
-						target.fill_rect(rect{box.x, box.y, box.width, 1}, border);
-						target.fill_rect(rect{box.x, box.y + box.height - 1, box.width, 1}, border);
-						target.fill_rect(rect{box.x, box.y, 1, box.height}, border);
-						target.fill_rect(rect{box.x + box.width - 1, box.y, 1, box.height}, border);
-						f.draw_text_shadowed(target, tip, box.x + pad, box.y + pad, text_color, text_shadow_color);
-					}
-				}
-
+				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space; drawn after the modals, below
+				m_hud_vital_hint = hud_vital_hint();
 			}
 
 			// the NPC conversation bar rides just ABOVE the HUD action bar (non-modal: the world stays
@@ -3188,6 +3144,9 @@ namespace hb::client
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
 			draw_mail_icon_tooltip(target); // HB-0605: how many letters wait, for the same reason
+			// the stamina / hunger read-out (HB-0560: it drew beneath the modals), last for the same reason
+			draw_hint_tooltip(target, m_context.font_general, m_hud_vital_hint, m_context.mouse_x, m_context.mouse_y,
+			                  m_context.target.ui_width(), native_height);
 			// the action-bar cell's name (HB-0423), last for the same reason
 			if (m_hud_action_hint.ready())
 			{
@@ -3224,6 +3183,36 @@ namespace hb::client
 		// Connecting / failed: the entering popup over the dusk backdrop.
 		m_dialogs.render_under_hud(target, m_context);
 	}
+	bool in_game_screen::hud_hints_blocked()
+	{
+		return m_dialogs.has_modal() || m_dialogs.any_capturing() || m_dialogs.broker().active() ||
+		       m_hud_pressed_action >= 0;
+	}
+
+	std::string in_game_screen::hud_vital_hint()
+	{
+		if (hud_hints_blocked())
+		{
+			return {};
+		}
+		int lx = 0;
+		int ly = 0;
+		hud_local_point(m_context.mouse_x, m_context.mouse_y, lx, ly);
+		const rect stamina_bar{hud_x + hud_stamina_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+		const rect hunger_bar{hud_x + hud_hunger_x, hud_y + hud_bar_v_y, hud_bar_v_w, hud_bar_v_h};
+		if (stamina_bar.contains(lx, ly))
+		{
+			return lang::format("world.tooltip.stamina",
+			                    {std::to_string(m_vitals.sp), std::to_string(m_vitals.max_sp)});
+		}
+		if (hunger_bar.contains(lx, ly))
+		{
+			const int pct = m_vitals.max_hunger > 0 ? m_vitals.hunger * percent_full / m_vitals.max_hunger : 0;
+			return lang::format("world.tooltip.hunger", {std::to_string(pct)});
+		}
+		return {};
+	}
+
 	void in_game_screen::draw_critical_count(renderer& target, const rect& frame, int count)
 	{
 		font& body = m_context.font_combat;

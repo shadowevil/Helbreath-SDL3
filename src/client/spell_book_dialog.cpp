@@ -77,7 +77,7 @@ namespace hb::client
 
 	int spell_book_dialog::strip_height() const
 	{
-		return strip_separator_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
+		return footer_rule_thickness + strip_pad_top + m_circle_line + strip_pad_bottom;
 	}
 
 	// (see .claude/design/decisions/spell-book-and-shop-windows.md)
@@ -595,7 +595,7 @@ namespace hb::client
 	void spell_book_dialog::layout_circle_cells(const rect& footer)
 	{
 		const int span = std::max(circle_count, footer.width - 2 * strip_pad_x);
-		const int top = footer.y + strip_separator_thickness + strip_pad_top;
+		const int top = footer.y + footer_rule_thickness + strip_pad_top;
 		for (int i = 0; i < circle_count; ++i)
 		{
 			// exact cell edges from the span, so rounding cannot leave a one-pixel gap between two cells or
@@ -641,7 +641,7 @@ namespace hb::client
 	void spell_book_dialog::render_page_footer(renderer& target, int page, const rect& footer,
 	                                           screen_context& ctx)
 	{
-		target.fill_rect(rect{footer.x, footer.y, footer.width, strip_separator_thickness}, strip_separator);
+		draw_footer_rule(target, footer);
 #ifdef DEF_CLAUDE_TESTING
 		if (page != book_page)
 		{
@@ -899,7 +899,7 @@ namespace hb::client
 		// the footer separates from whatever is above it with the same gap-rule-gap the description uses to
 		// separate from the stats; with nothing above (a bare footer) it needs no leading rule of its own
 		const bool footer_needs_rule = has_name || has_stats || has_desc;
-		const int divided_gap = 2 * ts::section_gap + tooltip_divider_thickness; // gap + divider + gap
+		const int divided_gap = 2 * ts::section_gap + ts::divider_thickness; // gap + divider + gap
 
 		const int name_h = ts::scaled_height(name_font, ts::spell_name_scale);
 		const int stat_h = ts::scaled_height(stat_font, ts::spell_stat_scale);
@@ -985,8 +985,8 @@ namespace hb::client
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ui_colors::tooltip_divider);
-			y += tooltip_divider_thickness + ts::section_gap;
+			ts::draw_divider(target, text_x, y, divider_w);
+			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
 			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
 			y += desc.height;
@@ -996,8 +996,8 @@ namespace hb::client
 			if (footer_needs_rule)
 			{
 				y += ts::section_gap;
-				target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ui_colors::tooltip_divider);
-				y += tooltip_divider_thickness + ts::section_gap;
+				ts::draw_divider(target, text_x, y, divider_w);
+				y += ts::divider_thickness + ts::section_gap;
 			}
 			if (footer_priced)
 			{

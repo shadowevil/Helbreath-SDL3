@@ -16,13 +16,25 @@ namespace hb::client
 
 	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent)
 	{
-		target.fill_rect(box, state == item_slot_state::locked ? ui_colors::item_slot_locked_fill
-		                                                       : ui_colors::item_slot_fill);
+		const color fill = state == item_slot_state::locked ? ui_colors::item_slot_locked_fill
+		                                                    : ui_colors::item_slot_fill;
 		const color rim = state == item_slot_state::hot ? ui_colors::item_slot_border_hot
 		                  : accent                     ? ui_colors::item_slot_border_accent
 		                                               : ui_colors::item_slot_border;
-		draw_outline(target, box, rim);
+		draw_pane_box(target, box, fill, rim);
 	}
+
+	void draw_pane_box(renderer& target, const rect& area, const color& fill, const color& border)
+	{
+		target.fill_rect(area, fill);
+		draw_outline(target, area, border);
+	}
+
+	void draw_footer_rule(renderer& target, const rect& footer)
+	{
+		target.fill_rect(rect{footer.x, footer.y, footer.width, footer_rule_thickness}, ui_colors::footer_rule);
+	}
+
 	// ---------------------------------------------------------------- section headings
 
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,
@@ -379,9 +391,7 @@ namespace hb::client
 
 	void two_pane::draw_box(renderer& target, pane_side side) const
 	{
-		const rect& area = m_panes[index(side)].box;
-		target.fill_rect(area, ui_colors::pane_fill);
-		draw_outline(target, area, ui_colors::pane_border);
+		draw_pane_box(target, m_panes[index(side)].box);
 	}
 
 	void two_pane::draw_divider(renderer& target) const

@@ -10,6 +10,7 @@
 #include "lang.h"
 #include "sprite.h"
 #include "ui_colors.h"
+#include "ui_layout.h" // draw_pane_box (the portrait frame)
 
 #include "shared/game/dialogue.h"
 #include "shared/game/localization.h"
@@ -576,13 +577,7 @@ namespace hb::client
 		// a simple two-line bronze frame just outside the portrait rect (ported from the test screen)
 		const rect outer{inner.x - portrait_frame_px, inner.y - portrait_frame_px,
 		                 inner.width + 2 * portrait_frame_px, inner.height + 2 * portrait_frame_px};
-		target.fill_rect(outer, frame_dark);
-		target.fill_rect(rect{outer.x, outer.y, outer.width, frame_line_px}, frame_bronze);
-		target.fill_rect(rect{outer.x, outer.y + outer.height - frame_line_px, outer.width, frame_line_px},
-		                 frame_bronze);
-		target.fill_rect(rect{outer.x, outer.y, frame_line_px, outer.height}, frame_bronze);
-		target.fill_rect(rect{outer.x + outer.width - frame_line_px, outer.y, frame_line_px, outer.height},
-		                 frame_bronze);
+		draw_pane_box(target, outer, ui_colors::npc_portrait_well, ui_colors::npc_portrait_frame);
 	}
 
 	void npc_dialogue_bar::draw_portrait_contained(renderer& target, std::size_t sprite_index,

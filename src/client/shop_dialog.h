@@ -233,22 +233,8 @@ namespace hb::client
 		static constexpr std::size_t search_max_chars = 24;
 		static constexpr std::string_view ellipsis = "..."; // truncate_ellipsis's trailing mark
 
-		static constexpr color card_fill{38, 35, 30, 215};
-		static constexpr color card_border{92, 82, 66, 255};
-		static constexpr color card_border_hover{210, 180, 120, 255};
-		static constexpr color name_color{238, 228, 205, 255};
-		static constexpr color subtitle_color{152, 144, 128, 255};
-		static constexpr color heading_color{206, 190, 150, 255};
-		static constexpr color hint_color{150, 142, 124, 255};
-		static constexpr color separator_color{90, 78, 60, 180};
-		static constexpr color qty_box_fill{22, 20, 18, 235};
-		static constexpr color qty_box_border{110, 100, 84, 255};
-		static constexpr color qty_text_color{232, 224, 206, 255};
-		static constexpr color drag_text_color{212, 200, 180, 205}; // dim "Sell Item" overlay
 		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
 		static constexpr float sell_overlay_text_scale = 2.0f;
-		static constexpr color search_hint_color{120, 114, 100, 255};
-		static constexpr color durability_ok_color{176, 198, 150, 255}; // the durability read-out when not broken (broken = red)
 
 		// One entry card's action controls: the +/- quantity stepper (Buy wares only) + the action button.
 		struct card_controls

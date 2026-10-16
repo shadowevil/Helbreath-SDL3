@@ -89,6 +89,9 @@ namespace hb::client
 		// corners with a rule under it, then the thin rounded border - at the tooltip radius
 		void draw_box(renderer& target, const rect& box, int band_height = 0);
 
+		// HB-0560: the rule between two sections of a tooltip, `width` wide at (x, y), divider_thickness tall
+		void draw_divider(renderer& target, int x, int y, int width);
+
 		// a row's display size at its post-scale, shared so the measure and the draw cannot round differently
 		[[nodiscard]] int scaled_width(font& face, std::string_view text, float scale);
 		[[nodiscard]] int scaled_height(font& face, float scale);

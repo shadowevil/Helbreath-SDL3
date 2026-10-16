@@ -318,7 +318,7 @@ namespace hb::client
 				// a rule sits in a gap above and below; the footer's text follows its own rule
 				y += tooltip_style::section_gap;
 				row.top = y;
-				y += divider_thickness + tooltip_style::section_gap;
+				y += tooltip_style::divider_thickness + tooltip_style::section_gap;
 				if (kind == row_kind::footer)
 				{
 					y += std::max(row.left.height, row.right.height);
@@ -360,12 +360,12 @@ namespace hb::client
 			int text_top = box_y + row.top;
 			if (spec.kind == row_kind::rule || spec.kind == row_kind::footer)
 			{
-				target.fill_rect(rect{left, text_top, content_w, divider_thickness}, ui_colors::tooltip_divider);
+				tooltip_style::draw_divider(target, left, text_top, content_w);
 				if (spec.kind == row_kind::rule)
 				{
 					continue;
 				}
-				text_top += divider_thickness + tooltip_style::section_gap;
+				text_top += tooltip_style::divider_thickness + tooltip_style::section_gap;
 			}
 			const rich_text::faces face_set = faces_of(spec.kind, faces);
 			const int text_x = spec.kind == row_kind::piece ? left + tooltip_style::piece_indent : left;

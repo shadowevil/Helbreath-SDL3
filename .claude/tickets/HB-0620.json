@@ -1,7 +1,7 @@
 {
   "id": "HB-0620",
   "summary": "UI kit consolidation: the items HB-0618 deferred (rest of kit_button, steppers, edit core, measure-once)",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "client",
   "target_patch": "next",
@@ -10,7 +10,7 @@
   ],
   "author": "client",
   "created": "2026-10-16T17:06:32Z",
-  "updated": "2026-10-16T18:37:31Z",
+  "updated": "2026-10-16T20:43:19Z",
   "links": {
     "commits": [],
     "files": [],

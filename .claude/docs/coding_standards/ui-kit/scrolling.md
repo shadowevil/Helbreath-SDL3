@@ -10,8 +10,11 @@ every scrollbar uses.
 
 - Any scrolling content (a dialog page, a pane, a text area): own a `scroll_view`; the dialog base already has one
   per page, `two_pane` has one per pane.
-- A scrollbar that is NOT a scroll_view (a list popup's gold scrubber, the chat overlay's): still compute the
-  thumb with `scroll_thumb_rect`, picking only your colours.
+- A thin flat scrubber that is NOT a scroll_view (a list popup's gold one, the chat overlay's): `draw_scrubber`
+  with a `scrubber_geometry`, picking only your ink (HB-0560). Any other scrollbar still computes its thumb with
+  `scroll_thumb_rect`.
+- A soft edge that fades to clear (a scrim, an edge shade): `fill_fade` (HB-0560). The scroll view's edge scrims
+  and the chat overlay's scrim both use it.
 - Don't write a fifth scrollbar (the audit found four) and don't re-derive thumb length maths.
 
 ## API (`ui_controls.h`)
@@ -23,6 +26,14 @@ every scrollbar uses.
 - `scroll_view::scrollbar_width` (8) is the gutter to subtract when you size content yourself.
 - `scroll_thumb_rect(track, visible, total, offset, min_length)`: length is the visible share of the track, floored
   at `min_length`, never past the track; any one unit (rows or px).
+- `scrubber_geometry{clear, width, min_length}` (1, 2, 8 by default) and `draw_scrubber(target, track, geometry,
+  visible, total, offset, ink)`: the flat bar `clear` px in from the track's left; the track itself is not painted
+  (a surface that wants a track fills it first, as the list popup does).
+- `fill_fade(target, area, ink, peak_alpha, strength, toward, steps, sample)`: strongest on one edge, clear at the
+  `fade_toward` edge, in `steps` flat bands (fill_rect has no gradient). Each band's alpha is `peak_alpha` x its
+  falloff x `strength`, rounded once; `fade_sample::band_start` (the chat scrim) or `band_centre` (the edge
+  scrims) picks where a band samples its falloff.
+- `scrubber_clear`, `scrubber_width`, `scrubber_min_length` (1, 2, 8): the `scrubber_geometry` defaults.
 
 ## Example
 

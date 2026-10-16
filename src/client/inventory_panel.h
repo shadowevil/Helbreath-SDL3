@@ -174,7 +174,6 @@ namespace hb::client
 		[[nodiscard]] static int block_width(const rich_text::block& block);
 		[[nodiscard]] static int tick_width(const tooltip_style::item_fonts& faces);
 
-		static constexpr int divider_thickness = 1; // the thin rule between sections
 	};
 
 } // namespace hb::client

@@ -747,7 +747,7 @@ namespace hb::client
 		}
 		const rect footer = m_panes.footer_rect(pane_side::right);
 		// a subtle rule over the fixed footer, then its buttons
-		target.fill_rect(rect{footer.x, footer.y, footer.width, section_rule_thickness}, ui_colors::section_rule);
+		draw_footer_rule(target, footer);
 		place_footer_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
 		if (active_category() == settings_catalog::category::system)
 		{

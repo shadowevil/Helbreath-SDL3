@@ -716,6 +716,10 @@ namespace hb::client
 		static constexpr float hud_number_atlas_scale_quantum = 0.25f;
 
 		[[nodiscard]] static rect hud_bar_rect();
+		// the stamina or hunger read-out for the bar under the cursor, empty when it is over neither
+		[[nodiscard]] std::string hud_vital_hint();
+		// no HUD hover hint under a modal, a window or item drag, or a held action-bar press (HB-0423, HB-0560)
+		[[nodiscard]] bool hud_hints_blocked(); // non-const: dialog_manager::broker() has no const overload
 
 		[[nodiscard]] static rect hud_stance_rect();
 
@@ -3405,6 +3409,8 @@ namespace hb::client
 		// HB-0423: the action-bar cell under the cursor this frame (-1 none), and the dwell its hint waits on
 		int m_hud_action_hover = -1;
 		hover_dwell m_hud_action_hint;
+		// HB-0560: the stamina / hunger read-out under the cursor this frame (empty for none), drawn after the modals
+		std::string m_hud_vital_hint;
 		// the lang.json hint naming what each action-bar cell opens, indexed like the cells
 		static constexpr std::array<std::string_view, hud_grid_cols * hud_grid_rows> hud_action_hint_ids{
 			"world.tooltip.character_sheet", "world.tooltip.inventory", "world.tooltip.spell_book",

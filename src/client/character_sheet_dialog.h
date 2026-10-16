@@ -216,11 +216,8 @@ namespace hb::client
 		static constexpr int box_inset = 5;  // inner padding inside a bordered box
 		static constexpr int box_margin = 2; // the equipment + stats boxes, in from the content edges
 		static constexpr int box_gap = 4;    // between the equipment box and the stats box
-		static constexpr color box_fill{18, 17, 15, 90};
-		static constexpr color status_shadow{16, 16, 18, 255};
 		static constexpr int stat_row_h = 15;
 		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (kit_btn_l, its frame's size)
-		static constexpr color footer_separator{90, 78, 60, 180};
 
 		// --- the equip slots: left / right columns, then the two weapon slots below ---
 		static constexpr int equip_left_col_count = 5;
@@ -229,8 +226,6 @@ namespace hb::client
 		static constexpr int equip_slot_count = equip_left_col_count + equip_right_col_count + weapon_slot_count;
 		static constexpr int weapon_row_gap = 3;  // between the doll's feet (or the accessory column) and the weapons
 		static constexpr int weapon_slot_gap = 8; // between the two weapon slots
-		static constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
-		static constexpr color slot_blocked_overlay{0, 0, 0, 150};    // a slot a worn body suit replaces
 		// an oversized icon is scaled toward a touch over the slot size (only a thin margin trimmed), never below half
 		static constexpr double slot_fit_factor = 1.15;
 		static constexpr double slot_min_icon_scale = 0.5;
@@ -241,9 +236,6 @@ namespace hb::client
 		static constexpr int banner_pad_x = 8;
 		static constexpr int banner_top = 4;
 		static constexpr int banner_to_equip_gap = 6; // below the banner's second line, to the equipment box
-		static constexpr color banner_name_color{238, 224, 188, 255};
-		static constexpr color banner_subtitle_color{176, 166, 146, 255};
-		static constexpr color banner_location_color{158, 168, 150, 255};
 
 		// --- the two stat columns ---
 		static constexpr int stats_pad = 6;
@@ -255,22 +247,10 @@ namespace hb::client
 		static constexpr int stat_column_pad_x = 6;
 		static constexpr int stat_column_top_pad = 3;
 		static constexpr int stat_column_bottom_pad = 8; // extra scroll height below the last row
-		static constexpr color stat_label_color{188, 180, 160, 255};
-		static constexpr color stat_value_color{238, 234, 224, 255};
-
-		// --- the empty-slot label tooltip ---
-		static constexpr int label_tooltip_pad = 5;       // inner padding around the single text line
-		static constexpr int label_tooltip_offset_x = 14; // offset from the cursor so the pointer never covers the text
-		static constexpr int label_tooltip_offset_y = 18;
-		static constexpr int label_tooltip_flip_gap = 6;  // the gap kept when the box flips to the other side of the cursor
-		static constexpr color tooltip_fill{18, 16, 15, 235};
-		static constexpr color tooltip_border{120, 108, 88, 255};
-		static constexpr color tooltip_text{206, 198, 180, 255};
 
 		// --- the Level-Up button's breathe while points are unspent (~1.7s period) ---
 		static constexpr double pulse_speed = 3.6; // rad/s
 		static constexpr double level_up_glow_peak_alpha = 130.0;
-		static constexpr color level_up_glow{255, 232, 168, 0}; // the additive tint; its alpha rides the pulse
 
 		// --- doll draw order + combat math (compute_combat / all_categories / draw_doll) ---
 		// back-to-front layer of an equipped overlay on the doll (the layer_* constants above)
@@ -287,9 +267,6 @@ namespace hb::client
 		                           std::string_view value);
 		// the lang id naming an EMPTY equip slot (Head, Body, Cape, ...), keyed by equip_position
 		[[nodiscard]] static std::string_view slot_lang_id(int equip_position);
-		// a small one-line tooltip at the cursor (an empty slot's label), flipped to the cursor's other side near
-		// the right/bottom edges
-		static void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text);
 		// seats the Level-Up button bottom-right of the footer band
 		void place_level_up(const rect& footer, sprite& buttons);
 

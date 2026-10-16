@@ -10,7 +10,7 @@
 #include "lang.h"
 #include "sound_manager.h" // play_ui_click - the interface-feedback id every widget activation plays
 #include "ui_colors.h"
-#include "ui_controls.h" // scroll_thumb_rect - the log scrubber
+#include "ui_controls.h" // draw_scrubber, fill_fade - the log scrubber and the scrim
 #include "ui_math.h"     // scaled_alpha, with_alpha
 
 #include "shared/util/log.h"
@@ -2352,27 +2352,10 @@ namespace hb::client
 		// solid across the left of the column, then ramped to nothing at the right edge
 		const int hold = static_cast<int>(
 			std::lround(static_cast<double>(area.width) * static_cast<double>(chat_scrim_hold_fraction)));
-		target.fill_rect(rect{area.x, area.y, hold, area.height},
-		                 with_alpha(ui_colors::chat_scrim, strength));
-
-		const int ramp = area.width - hold;
-		if (ramp <= 0)
-		{
-			return;
-		}
-		for (int step = 0; step < chat_scrim_steps; ++step)
-		{
-			const int left = area.x + hold + ramp * step / chat_scrim_steps;
-			const int right = area.x + hold + ramp * (step + 1) / chat_scrim_steps;
-			if (right <= left)
-			{
-				continue;
-			}
-			const double falloff = 1.0 - static_cast<double>(step) / static_cast<double>(chat_scrim_steps);
-			target.fill_rect(rect{left, area.y, right - left, area.height},
-			                 with_alpha(ui_colors::chat_scrim,
-			                            strength * falloff));
-		}
+		const color ink = with_alpha(ui_colors::chat_scrim, strength);
+		target.fill_rect(rect{area.x, area.y, hold, area.height}, ink);
+		fill_fade(target, rect{area.x + hold, area.y, area.width - hold, area.height}, ui_colors::chat_scrim,
+		          ui_colors::chat_scrim.a, strength, fade_toward::right, chat_scrim_steps, fade_sample::band_start);
 	}
 
 	void chat_overlay::draw_log_rows(renderer& target, const chat_faces& face_set) const
@@ -2433,11 +2416,9 @@ namespace hb::client
 		// is being transparent until you look for it.
 		const int total = static_cast<int>(m_rows.size());
 		const int from_top = scrollable - m_scroll; // 0 = the oldest row is at the top of the view
-		const rect thumb =
-			scroll_thumb_rect(m_layout.track, m_layout.visible_rows, total, from_top, chat_scroll_min_scrubber);
-		target.fill_rect(rect{m_layout.track.x + m_layout.scroll_clear, thumb.y, m_layout.scrubber_width, thumb.height},
-		                 with_alpha(ui_colors::chat_scroll_scrubber,
-		                            bar_alpha));
+		const scrubber_geometry geometry{m_layout.scroll_clear, m_layout.scrubber_width, chat_scroll_min_scrubber};
+		draw_scrubber(target, m_layout.track, geometry, m_layout.visible_rows, total, from_top,
+		              with_alpha(ui_colors::chat_scroll_scrubber, bar_alpha));
 	}
 
 	void chat_overlay::draw_grip(renderer& target)

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -48,6 +49,45 @@ namespace hb::client
 	// rows or px). Its length is the visible share of `track`, floored at `min_length` and never past the track; it
 	// spans the track's width, and a surface picks only its colours (and any inset across the track).
 	[[nodiscard]] rect scroll_thumb_rect(const rect& track, int visible, int total, double offset, int min_length);
+
+	// HB-0560: the thin flat scrubber (chat overlay, list popups): a bar `width` wide, `clear` px in from the track's
+	// left, never shorter than `min_length`
+	inline constexpr int scrubber_clear = 1;      // a clear px either side, so the bar never touches what it scrolls
+	inline constexpr int scrubber_width = 2;      // a 4-wide track less its two clear px
+	inline constexpr int scrubber_min_length = 8; // still grabbable and visible over a very long list
+	struct scrubber_geometry
+	{
+		int clear = scrubber_clear;
+		int width = scrubber_width;
+		int min_length = scrubber_min_length;
+	};
+
+	// One flat scrubber for `offset` into `total`, `visible` of it shown, in `ink`; the track itself is not painted.
+	void draw_scrubber(renderer& target, const rect& track, const scrubber_geometry& geometry, int visible, int total,
+	                   double offset, const color& ink);
+
+	// The edge a fade runs toward: `ink` at full strength on the opposite edge, clear at this one.
+	enum class fade_toward
+	{
+		left,
+		right,
+		up,
+		down
+	};
+
+	// Where in its band a fade step samples its strength: the leading edge (1 - step/steps, the chat scrim) or the
+	// band's centre (1 - (step + 0.5)/steps, the scroll view's edge scrims).
+	enum class fade_sample
+	{
+		band_start,
+		band_centre
+	};
+
+	// HB-0560: a linear fade over `area` in `steps` flat bands (fill_rect has no gradient). Each band's alpha is
+	// `peak_alpha` times its strength times `strength`, rounded once. The chat overlay's scrim and the scroll view's
+	// edge scrims.
+	void fill_fade(renderer& target, const rect& area, const color& ink, std::uint8_t peak_alpha, double strength,
+	               fade_toward toward, int steps, fade_sample sample);
 
 	// A vertically scrolling viewport with the baked 9-patch scrollbar in a right-hand gutter. The owner
 	// draws content between begin()/end(), shifted up by scroll_offset(), and forwards events.
@@ -106,7 +146,7 @@ namespace hb::client
 		// The edge scrim: a gentle cue, so short and well short of opaque; it also eases in over this many px of
 		// scroll, so it grows and shrinks with the scroll position.
 		static constexpr int scrim_height_pixels = 14;
-		static constexpr double scrim_max_alpha = 96.0; // at the very edge row (~38%)
+		static constexpr std::uint8_t scrim_max_alpha = 96; // at the very edge row (~38%)
 
 		rect m_viewport{};
 		int m_content_height = 0;

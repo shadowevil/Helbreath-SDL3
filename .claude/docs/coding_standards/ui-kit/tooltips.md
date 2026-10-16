@@ -11,7 +11,8 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   flags a label that has a hint.
 - A rich tooltip (item, spell row, status icon): build the content yourself, but its box is
   `tooltip_style::draw_box` and its inks are `ui_colors::tooltip_*`.
-- Don't draw your own dark box with a border (the audit found four tooltip boxes). Don't show a hint on first
+- Don't draw your own dark box with a border (the audit found four tooltip boxes; HB-0560 moved the last two, the
+  HUD stamina / hunger read-out and the character sheet's empty-slot label, onto `draw_hint_tooltip`). Don't show a hint on first
   hover: the dwell exists so hints do not strobe as the mouse crosses a page.
 
 ## API
@@ -25,7 +26,8 @@ and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anc
   rounded border at the tooltip radius); `readability_scale`, paddings and caps (`pad_x`, `pad_y`, `section_gap`,
   `max_content_width`, ...); `bind_fonts(ctx, ui_scale, face, name_scale, stat_scale, desc_scale)` and
   `bind_item_fonts`; `scaled_width` / `scaled_height` (shared so measure and draw round alike);
-  `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it).
+  `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it);
+  `draw_divider(target, x, y, width)`, the rule between two sections (HB-0560: the item, spell and status tooltips).
 
 ## Example
 
@@ -46,6 +48,17 @@ if (m_hover.ready())
 A rich strip: measure the rows once when the shown thing changes, then per frame
 `tooltip_style::draw_box(target, rect{box_x, box_y, layout.width, layout.height}, layout.band_height);` and draw
 the rows (`inventory_panel.cpp`, `spell_book_dialog.cpp`).
+
+Between two sections of a rich strip (HB-0560), the one divider: leave `section_gap` above, then
+
+```cpp
+tooltip_style::draw_divider(target, text_x, y, box_w - 2 * tooltip_style::pad_x);
+y += tooltip_style::divider_thickness + tooltip_style::section_gap;
+```
+
+Its height is `divider_thickness` (count it in the box height when measuring) and its ink is
+`ui_colors::tooltip_divider`; never draw the rule with `fill_rect` in a tooltip (`status_icon_bar.cpp`,
+`spell_book_dialog.cpp`, `inventory_panel.cpp` use it).
 
 ## Properties and variants
 

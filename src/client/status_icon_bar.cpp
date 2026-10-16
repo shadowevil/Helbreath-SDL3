@@ -435,7 +435,7 @@ namespace hb::client
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, ts::divider_thickness}, ui_colors::tooltip_divider);
+			ts::draw_divider(target, text_x, y, box_w - 2 * ts::pad_x);
 			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
 			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);

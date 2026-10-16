@@ -183,16 +183,13 @@ namespace hb::client
 		static constexpr float mana_face_height = 14.0f;
 
 		// --- the circle strip (footer band): ten numerals equally spaced across the full panel width ---
-		static constexpr int strip_separator_thickness = 1; // the rule above the band
 		static constexpr int strip_pad_x = 10;
 		static constexpr int strip_pad_top = 6;
 		static constexpr int strip_pad_bottom = 8;
 		static constexpr int strip_min_cell = 18; // the narrowest a numeral cell may get before the panel has to grow
-		static constexpr color strip_separator{90, 78, 60, 180}; // the thin rule above the band
 
 		// the tooltip waits for the cursor to REST on a row (longer than the settings hint's 0.45s; spells.md 4.28)
 		static constexpr double tooltip_dwell_seconds = 1.0;
-		static constexpr int tooltip_divider_thickness = 1; // the rule between tooltip sections
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
