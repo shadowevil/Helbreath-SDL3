@@ -34,6 +34,17 @@ and what the change is meant to do. If the base is unclear, ask the PM; never re
    strings owned once.
 5. **Slop**: dead code, duplicated logic, pass-through functions, comments that narrate, leftovers from an
    abandoned approach, tests that assert nothing.
+6. **The UI kit**, on every change that draws or handles input in `src/client`
+   (`.claude/docs/coding_standards/ui-kit.md`, sect. 14). Check:
+   - a control or draw that the kit catalogue already covers, or that another screen already has (grep for the
+     same draw);
+   - a new kit piece with no catalogue row;
+   - colours, sizes or radii as literals instead of `ui_colors.h` and kit constants;
+   - measuring, string building or layout per frame;
+   - hand-formatted text that `rich_text` can express.
+
+   A second copy of an existing UI routine is at least medium. Correctness reviews passed the dev-22 branch with
+   four copies of several widgets because no one checked this.
 
 Spend your effort where the risk is: money and items, persistence, protocol, permissions, concurrency.
 

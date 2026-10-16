@@ -143,10 +143,67 @@ screen's lifetime - is computed in the constructor and cached. `render()` only d
 not re-measure every frame. (`exit_screen` is the reference: it measures its farewell block
 and panel once in the constructor.)
 
-### When a helper is missing
+### Before writing UI, and when a helper is missing (revised 2026-10-16)
 
-The signal is the fourth screen that needs the same draw. At that point add a shared helper
-next to the content-box / UI-kit helpers rather than copying the third one again.
+- **Find it first.** Before drawing or handling a control, look it up in the kit catalogue below, then grep
+  `src/client` for the same draw or behaviour (a `fill_rect` + `draw_outline` well, a scrubber's position maths, a
+  list's row hit-test, a lang template with one argument). Use what you find.
+- **The second copy is the trigger.** If the draw or behaviour already exists anywhere in `src/client`, whether in
+  the kit or in another screen, reuse it. If it lives in a screen, lift it into the kit in the same change. Never
+  paste it from a sibling screen or pane. (This replaces the old "fourth screen" threshold.)
+- **A new kit piece gets its catalogue row in the same change.** That covers a new `ui_*` file, or any helper a
+  second screen can call. A kit piece missing from the catalogue is a review finding.
+- **One convention per control kind.** A new kit control follows the kit's existing conventions: activation (press
+  or release), field look, scrollbar and popup chrome. If it must differ, change the convention in the kit, once,
+  for every control.
+
+Why (the dev-22 audit, 2026-10-16): eight kit widgets added on that branch (HB-0560: `ui_dropdown`, `press_state`,
+`ui_badges`, `icon_button`, `message_input`, `return_pill`, `ui_conversation`, plus `tooltip_style`) never reached
+this file. Later work (the Social tab, mail) could not find them and wrote its own. The audit found:
+- four scrollbars, three list popups, four tooltip boxes and four item wells;
+- five plain-text wrap caches and four lang one-argument formatters;
+- a text area that re-implements half of `text_box`;
+- two click rules in one window;
+- one pane copied into its sibling.
+
+All of these passed twelve correctness reviews that had no kit check.
+
+### Kit catalogue
+
+What exists, by job. Reach for these before writing a draw. Keep the table current: a new piece adds its row.
+
+| Job | Piece | Where |
+|---|---|---|
+| Buttons (kit art, roles, bold primary) | `draw_kit_button` | `content_box.h` |
+| Icon-only button | `icon_button` | `ui_icon_button.h` |
+| Hover / armed / fire state for any pressable | `press_state` | `ui_press_state.h` |
+| Panels, titles, plates | `draw_content_box`, `draw_content_box_title`, `draw_standalone_title_plate` | `content_box.h` |
+| Rounded shapes, the three radii, borders | `fill_rounded_rect`, `stroke_rounded_rect_crisp`, `ui_corner_radius_*`, `kit_border_px` | `content_box.h` |
+| Hover hint tooltip | `draw_hint_tooltip`, `hover_dwell` | `content_box.h` |
+| Tooltip chrome and inks | `tooltip_style` | `tooltip_style.h` |
+| Toggle, slider, segmented control, settings dropdown, tab strip (with badges), checkbox, field box | `toggle`, `slider`, `segmented_control`, `dropdown`, `tab_strip`, `draw_checkbox`, `draw_field_box` | `ui_controls.h` |
+| Scrolling viewport (baked rail and thumb) | `scroll_view` | `ui_controls.h` |
+| List popup from an input (palette, emoji, completions) | `draw_dropdown_panel`, `dropdown_metrics`, `dropdown_anchor` | `ui_dropdown.h` |
+| Section headings, row stacks | `draw_section_header`, `section_band_walk` | `ui_layout.h` |
+| Selectable rows (hover, selection, keys, washes) | `row_list`, `draw_row_wash` | `ui_layout.h` |
+| Two bordered panes with scrolling | `two_pane` | `ui_layout.h` |
+| Progress bar | `measure_progress_bar`, `draw_progress_bar` | `ui_layout.h` |
+| Unread badge, chips, presence dot | `draw_unread_badge`, `draw_chip`, presence dot | `ui_badges.h` |
+| Single-line text field | `text_box` | `text_box.h` |
+| Multi-line text field | `text_area` | `ui_text_area.h` |
+| Text field with a send button and placeholder | `message_input` | `ui_message_input.h` |
+| Shared editing interface (emoji picker target) | `editable_text` | `ui_editable_text.h` |
+| Emoji picker, command palette | `emoji_picker`, `command_palette` | `ui_emoji_picker.h`, `ui_command_palette.h` |
+| Chat bubbles | `ui_conversation` | `ui_conversation.h` |
+| "Back to newest" pill | `return_pill` | `ui_return_pill.h` |
+| Resize grip | `draw_resize_grip`, `resize_drag` | `ui_resize_grip.h` |
+| Yes / No popup | `yes_no_dialog` | `yes_no_dialog.h` |
+| Formatted text, wrap, measure | `rich_text::make` / `layout` / `draw` / `paragraph` | `rich_text.h` |
+| Status notices | `status_feed::push` | the status feed (HB-0480) |
+| Glyph icons (baked set) | `ui_icons::*` | `ui_icons.h` |
+| Colours | `ui_colors::*` | `ui_colors.h` |
+
+The file column was taken from the audit and should be checked when a row is next touched.
 
 ### Resizing art is done ON THE ASSET, not in code
 

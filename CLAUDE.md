@@ -212,9 +212,12 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   never say a feature is missing, unbuilt or "not yet" in this world (the old Arrow Protection text read "No bow exists
   in this world yet, so it turns nothing aside"). Write what it does once built: "A short comment in the spell creation
   is fine - or in the code where it might be implemented ... Placeholders where values may go eventually is fine."
-- **Reuse the UI kit, never copy-paste it** - buttons and titles come from the shared `content_box`
-  helpers, colors from `ui_colors.h`, fonts from `screen_context`, and static layout is measured once,
-  not per frame.
+- **Reuse the UI kit, never copy-paste it**:
+  - buttons and titles come from the shared `content_box` helpers, colors from `ui_colors.h`, fonts from
+    `screen_context`, and static layout is measured once, not per frame;
+  - check the kit catalogue in `coding_standards/ui-kit.md` before writing a draw;
+  - a second copy of any UI routine is lifted into the kit, and every new kit piece gets a catalogue row;
+  - reviews check this (2026-10-16 audit).
 - **Resize art ON THE ASSET, not in code** - never add render-time draw-scaling to resize a
   sprite/panel/widget unless explicitly asked (binding user rule). There is currently **no supported
   way to re-bake art at a new size** (the baker is retired and the Workbench cannot resize), so if a

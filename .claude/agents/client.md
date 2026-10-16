@@ -50,6 +50,11 @@ Messages are a working channel, never a record: anything that must survive the t
 - **Reuse the UI kit; never copy-paste it.** Draw through the shared `content_box` helpers, take
   colors from `ui_colors.h` and fonts from `screen_context`, and measure static layout once
   (`.claude/docs/coding_standards/ui-kit.md`, section 14).
+  - Before drawing any control, look it up in that file's **kit catalogue**, then grep `src/client` for the same
+    draw.
+  - If it exists anywhere, use it. If it exists only in a screen, lift it into the kit in this change. Never copy it
+    from a sibling screen or pane.
+  - Every new kit piece gets its catalogue row in the same change, and your report names any piece you added.
 - **Resize art on the ASSET, never with render-time scaling.** There is currently no supported
   re-bake path, so if a task needs art at a new size, ask the user rather than scaling in code.
 - **Position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640**

@@ -61,7 +61,21 @@ namespace hb::client
 		{
 			m_field.height = std::max(0, whole.height - m_counter_face->get_line_height() - counter_gap);
 		}
+		const int height = text_viewport().height;
+		if (height <= 0)
+		{
+			return; // no size yet (set_counter before placement): nothing is laid out at a placeholder width
+		}
 		sync_scroll();
+		m_scroll.shift_scroll(0); // the shown offset settles inside the new range at once, never easing in from above
+		// a resize (or an edit made before the field had a size) keeps the caret in view, on a whole row
+		const int width = wrap_width();
+		if (m_follow_owed || height != m_laid_viewport_height || width != m_laid_wrap_width)
+		{
+			m_laid_viewport_height = height;
+			m_laid_wrap_width = width;
+			ensure_caret_visible(caret_cause::keyboard);
+		}
 	}
 
 	bool text_area::is_typeable(char character)
@@ -356,10 +370,12 @@ namespace hb::client
 			span_of_row.end = index + 1;
 		}
 
-		// consecutive characters of one style on a row draw as one run up to and including a space, measured by prefix
-		// so the fractional advances inside it round once; a run is at most a word (or a row of one), so the
-		// measuring stays linear in the text
+		// Consecutive characters of one style on a row draw as one run up to and including a space, measured by prefix
+		// (a run is at most a word, so the measuring stays linear). A run starts where the one before it on its row
+		// ended, never at the wrap's per-character sum, which rounds every character up and would open a gap.
 		std::size_t first = 0;
+		std::optional<int> pen_row; // the row the last run was on (none yet)
+		int pen_right = 0;
 		while (first < items.size())
 		{
 			unit& lead = m_view.units[first];
@@ -369,7 +385,7 @@ namespace hb::client
 			run.style.sources.clear();
 			run.style.text.clear();
 			run.row = lead.row;
-			run.x = lead.left;
+			run.x = lead.row == pen_row ? pen_right : 0;
 			const bool glyph = !run.marker && run.style.emoji_codepoint != 0;
 			std::size_t next = first;
 			int left = 0;
@@ -390,6 +406,8 @@ namespace hb::client
 			         !m_view.units[next - 1].line_break && !is_space(items[next - 1]) &&
 			         items[next].style == items[next - 1].style &&
 			         (items[next].style == nullptr || items[next].style->emoji_codepoint == 0));
+			pen_row = run.row;
+			pen_right = run.x + left;
 			if (!run.style.text.empty())
 			{
 				m_view.pieces.push_back(std::move(run));
@@ -561,7 +579,7 @@ namespace hb::client
 	// caret moves and the scroll
 	//========================================================================
 
-	void text_area::move_caret(std::size_t index, bool keep_selection)
+	void text_area::move_caret(std::size_t index, bool keep_selection, caret_cause cause)
 	{
 		m_caret = std::min(index, m_value.size());
 		if (!keep_selection)
@@ -569,7 +587,7 @@ namespace hb::client
 			m_anchor = m_caret;
 		}
 		m_goal_x.reset();
-		edited();
+		edited(cause);
 	}
 
 	void text_area::move_vertically(int rows, bool keep_selection)
@@ -603,24 +621,56 @@ namespace hb::client
 	{
 		const rect viewport = text_viewport();
 		m_scroll.set_viewport(viewport);
-		m_scroll.set_content_height(static_cast<int>(view().rows.size()) * line_height() + 2 * text_pad_y);
+		// the range is whole rows: none while every row fits, else exactly the rows past the field
+		const int rows = static_cast<int>(view().rows.size());
+		const int rows_shown = rows_fitting(viewport.height);
+		m_scroll.set_content_height(rows > rows_shown ? (rows - rows_shown) * line_height() + viewport.height
+		                                              : viewport.height);
 	}
 
-	void text_area::ensure_caret_visible()
+	int text_area::rows_fitting(int viewport_height) const
 	{
-		sync_scroll();
-		const int height = m_scroll.viewport().height;
-		const caret_spot here = spot_of(m_caret);
-		const int top = text_pad_y + here.row * line_height();
-		const int bottom = top + line_height() + text_pad_y;
-		const int scrolled = m_scroll.scroll_target();
-		if (top - text_pad_y < scrolled)
+		return std::max(1, (viewport_height - 2 * text_pad_y) / line_height());
+	}
+
+	bool text_area::row_in_view(int row_top) const
+	{
+		const rect viewport = text_viewport();
+		return row_top + line_height() > viewport.y + text_pad_y &&
+		       row_top < viewport.y + viewport.height - text_pad_y;
+	}
+
+	void text_area::ensure_caret_visible(caret_cause cause)
+	{
+		const int height = text_viewport().height;
+		m_follow_owed = height <= 0;
+		if (m_follow_owed)
 		{
-			m_scroll.shift_scroll(top - text_pad_y - scrolled);
+			return; // not placed yet (no wrap is built at a placeholder width): set_bounds follows the caret
 		}
-		else if (bottom > scrolled + height)
+		sync_scroll();
+		// the scroll stops on whole rows, so the top row always sits fully inside the padding, never under the border
+		const int lh = line_height();
+		const caret_spot here = spot_of(m_caret);
+		const int scrolled = m_scroll.scroll_target();
+		const int first_whole_row = (scrolled + lh - 1) / lh;
+		const int rows_shown = rows_fitting(height);
+		int wanted = scrolled;
+		if (here.row < first_whole_row)
 		{
-			m_scroll.shift_scroll(bottom - scrolled - height);
+			wanted = here.row * lh;
+		}
+		else if (here.row >= first_whole_row + rows_shown)
+		{
+			wanted = (here.row - rows_shown + 1) * lh;
+		}
+		else if (cause == caret_cause::keyboard && scrolled % lh != 0)
+		{
+			wanted = first_whole_row * lh; // a wheel stop between rows settles on the next whole one while typing
+		}
+		if (wanted != scrolled)
+		{
+			m_scroll.shift_scroll(wanted - scrolled);
 		}
 	}
 
@@ -630,9 +680,9 @@ namespace hb::client
 		m_caret_visible = true;
 	}
 
-	void text_area::edited()
+	void text_area::edited(caret_cause cause)
 	{
-		ensure_caret_visible();
+		ensure_caret_visible(cause);
 		reset_blink();
 		if (m_emoji_face != nullptr && m_active)
 		{
@@ -796,7 +846,7 @@ namespace hb::client
 			set_active(true);
 		}
 		const std::size_t index = index_from_point(incoming.x, incoming.y);
-		move_caret(index, incoming.shift);
+		move_caret(index, incoming.shift, caret_cause::pointer);
 		m_dragging = true;
 		return true;
 	}
@@ -920,7 +970,7 @@ namespace hb::client
 			}
 			if (m_dragging)
 			{
-				move_caret(index_from_point(incoming.x, incoming.y), true);
+				move_caret(index_from_point(incoming.x, incoming.y), true, caret_cause::pointer);
 				return true;
 			}
 			return false;
@@ -981,7 +1031,7 @@ namespace hb::client
 		const int lh = line_height();
 		for (const unit& each : shown.units)
 		{
-			if (each.begin < first || each.begin >= last)
+			if (each.begin < first || each.begin >= last || !row_in_view(text_y + each.row * lh))
 			{
 				continue;
 			}
@@ -1001,9 +1051,9 @@ namespace hb::client
 		for (const piece& run : shown.pieces)
 		{
 			const int y = text_y + run.row * lh;
-			if (y + lh < viewport.y || y > viewport.y + viewport.height)
+			if (!row_in_view(y))
 			{
-				continue; // scrolled out of view
+				continue;
 			}
 			rich_text::draw_span(target, run.style, run.style.text, face_set, static_cast<float>(text_x + run.x),
 			                     static_cast<float>(y), run.marker ? marker_ink : ui_colors::text_field_ink,

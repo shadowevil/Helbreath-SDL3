@@ -167,12 +167,24 @@ namespace hb::client
 		[[nodiscard]] bool has_selection() const { return m_caret != m_anchor; }
 		void selection_range(std::size_t& first, std::size_t& last) const;
 
-		void move_caret(std::size_t index, bool keep_selection);
+		// What moved the caret. A pointer (press or drag) never re-snaps a wheel stop, so the text holds still under it.
+		enum class caret_cause : std::uint8_t
+		{
+			keyboard, // a key or an edit: the scroll settles on whole rows
+			pointer,
+		};
+		void move_caret(std::size_t index, bool keep_selection, caret_cause cause = caret_cause::keyboard);
 		void move_vertically(int rows, bool keep_selection);
-		void ensure_caret_visible();
+		void ensure_caret_visible(caret_cause cause);
 		void sync_scroll();
+		// whole rows that fit the viewport inside its padding (at least one)
+		[[nodiscard]] int rows_fitting(int viewport_height) const;
+		// A row whose drawn top is `row_top` reaches inside the padding bands: one wholly in a band (the row above the
+		// top one at a whole-row stop) or beyond is not drawn, so nothing relies on the clip alone to stay in the field.
+		[[nodiscard]] bool row_in_view(int row_top) const;
 		void reset_blink();
-		void edited(); // after any change of value or caret: the picker re-reads, the scroll follows
+		// after any change of value or caret: the picker re-reads, the scroll follows
+		void edited(caret_cause cause = caret_cause::keyboard);
 
 		void erase_selection();
 		void insert_text(std::string_view text);
@@ -211,6 +223,9 @@ namespace hb::client
 		bool m_dragging = false;
 		double m_blink_elapsed = 0.0;
 		bool m_caret_visible = true;
+		bool m_follow_owed = false; // the caret moved before the field had a size: set_bounds scrolls to it
+		int m_laid_viewport_height = 0; // the size set_bounds last saw: a change keeps the caret in view
+		int m_laid_wrap_width = 0;
 		emoji_picker m_picker;
 
 		mutable std::optional<std::string> m_parse_value; // the value m_spans was parsed from (empty = stale)

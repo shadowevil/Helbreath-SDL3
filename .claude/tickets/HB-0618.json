@@ -1,0 +1,22 @@
+{
+  "id": "HB-0618",
+  "summary": "UI kit audit: consolidate duplicated widgets on dev-22 before push",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "ui"
+  ],
+  "author": "pm",
+  "created": "2026-10-16T16:04:02Z",
+  "updated": "2026-10-16T16:04:02Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0605"
+    ]
+  },
+  "body": "Three read-only UI audits of every client file changed on dev-22-socials since 7cb4fbd (2026-10-16) found no hand-drawn buttons, tabs or text fields, but much duplication beside the kit:\n- copies: four scrollbars, three list popups, four tooltip boxes, four item wells, five plain-text wrap caches, four lang one-argument formatters;\n- a text area that re-implements half of `text_box`, two click-activation rules, and a pane copied into its sibling;\n- per-frame measuring;\n- two bugs: the set-piece tick glyph is never baked, and the mailbox sender icons load only from the HUD icon; plus a press dragged out of a dialog and released over the world issues a walk.\n\nRoot cause: the eight kit widgets added on this branch (HB-0560) never entered the kit doc, and the doc's \"fourth screen\" threshold tolerated three copies. No review checked kit reuse.\n\nRules added: ui-kit.md sect. 14 now has \"Before writing UI\" (find it, the second copy is the trigger, catalogue rows, one convention per control kind) and a kit catalogue. Review check 6 (UI kit) is in `.claude/agents/review.md`, and the client brief and CLAUDE.md now point to the catalogue.\n\nFix list: `working/.claude-working/pm/ui_audit_fixes.md` (A bugs, B shared pieces, C colours and per-frame).\n\n**Done when:** every item is fixed or explicitly deferred with a reason, a review with the new check 6 passes, and an in-game visual retest of the chat, social, mail, settings and tooltip surfaces shows no regression.\n"
+}
