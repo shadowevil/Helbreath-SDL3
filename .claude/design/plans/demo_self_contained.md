@@ -96,7 +96,9 @@ and the build-with-src-changed proof are the real guards.
   self-test from `working/.claude-working/hooks/demo-frozen/`, finish the fixes, and have it reviewed again.
 - **Answered (user, 2026-10-16):** the binaries go into git ("Yes, but we are going to move it out of this repo, into
   it's own"). The demo becomes its own repository. Its frozen libs and trimmed archives are tracked there, and
-  `freeze.py` reads this repo only at a cut. The new repo's name, location and the move are still to be decided.
+  `freeze.py` reads this repo only at a cut. The repo is https://github.com/shadowevil/Helbreath-SDL3-Demo (user, 2026-10-16); `demo/` is now gitignored in the
+  game repo, untracked from it, and a local `git init` with that remote (branch `main`, nothing committed or pushed yet).
+  The first demo commit comes after the build, run and portability proof pass.
 - The six commits on dev-22-socials since the push are not pushed yet.
 
 ## Resuming

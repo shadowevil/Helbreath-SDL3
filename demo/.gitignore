@@ -1,7 +1,0 @@
-# build output and the assembled package are regenerable (demo/tools/package.ps1)
-build/
-published/
-# the vault key (demo/vault/gen_key.ps1): local only, never committed or shipped
-vault/demo.key
-# the baked cache copy follows the dev client; re-bake rather than pin it
-content/cache/

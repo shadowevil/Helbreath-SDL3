@@ -19,6 +19,8 @@ sources and the setup it needs into `demo/`, and the demo then builds only from 
 Nothing in `src/`, `stage/` or `bin/` changes a built demo between cuts (HB-0621 builds this).
 And (2026-10-16): "The demo should never reach anything before it's own folder. If I were to move that demo
 project to another computer, it should still compile and run." Only `demo/tools/freeze.py`, at a cut, reads the repo.
+`demo/` is its own git repository (https://github.com/shadowevil/Helbreath-SDL3-Demo, branch `main`), gitignored by the
+game repo: commits go there, its frozen libs and trimmed archives are tracked there, and pushes still need the user.
 
 # What the demo is (user rules, 2026-10-14)
 
