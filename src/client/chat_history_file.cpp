@@ -4,7 +4,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <format>
 #include <fstream>
@@ -24,12 +23,10 @@ namespace hb::client::chat_history_file
 		constexpr int minutes_per_hour = 60;
 		constexpr int minutes_per_day = 24 * minutes_per_hour;
 		constexpr std::int64_t seconds_per_day = static_cast<std::int64_t>(minutes_per_day) * seconds_per_minute;
-		// a stored side must be one a player can speak for; anything else reads back as the unaffiliated traveler
-		constexpr int side_traveler = 0;
-		constexpr int side_aresden = 3;
-		constexpr int side_elvine = 4;
 		constexpr std::string_view file_extension = ".jsonl";
-		constexpr std::string_view temp_extension = ".tmp";
+		constexpr std::string_view legacy_temp_extension = ".jsonl.tmp";
+		// a stamp collision is resolved with _2.._N; past this the last name is reused
+		constexpr int max_session_suffix = 99;
 
 		constexpr std::string_view key_time = "time";
 		constexpr std::string_view key_channel = "channel";
@@ -53,59 +50,18 @@ namespace hb::client::chat_history_file
 			return "faction";
 		}
 
-		[[nodiscard]] bool parse_channel(std::string_view name, line_channel& out)
+		// the local wall clock for a unix time; UTC when the machine has no time-zone database
+		[[nodiscard]] std::chrono::local_seconds local_time(std::int64_t unix_seconds)
 		{
-			for (const line_channel candidate : {line_channel::say, line_channel::faction, line_channel::system})
+			const std::chrono::sys_seconds when{std::chrono::seconds{unix_seconds}};
+			try
 			{
-				if (channel_name(candidate) == name)
-				{
-					out = candidate;
-					return true;
-				}
+				return std::chrono::current_zone()->to_local(when);
 			}
-			return false;
-		}
-
-		// one line of the file -> an entry; false = malformed, skipped
-		[[nodiscard]] bool parse_entry(const std::string& line, entry& out)
-		{
-			const nlohmann::json document = nlohmann::json::parse(line, nullptr, false); // no exceptions
-			if (!document.is_object())
+			catch (const std::exception&)
 			{
-				return false;
+				return std::chrono::local_seconds{when.time_since_epoch()};
 			}
-			const auto time = document.find(key_time);
-			const auto channel = document.find(key_channel);
-			const auto text = document.find(key_text);
-			if (time == document.end() || !time->is_number_integer() || channel == document.end()
-			    || !channel->is_string() || text == document.end() || !text->is_string())
-			{
-				return false;
-			}
-			entry parsed;
-			parsed.arrived_at = time->get<std::int64_t>();
-			if (!parse_channel(channel->get<std::string>(), parsed.channel))
-			{
-				return false;
-			}
-			parsed.text = text->get<std::string>();
-			const auto speaker = document.find(key_speaker);
-			if (speaker != document.end() && speaker->is_string())
-			{
-				parsed.speaker_name = speaker->get<std::string>();
-			}
-			const auto side = document.find(key_side);
-			if (side != document.end() && side->is_number_integer())
-			{
-				const int stored = side->get<int>();
-				parsed.side = static_cast<std::uint8_t>(stored == side_aresden || stored == side_elvine ? stored : side_traveler);
-			}
-			const auto own = document.find(key_own);
-			parsed.own = own != document.end() && own->is_boolean() && own->get<bool>();
-			const auto gm = document.find(key_gm);
-			parsed.gm = gm != document.end() && gm->is_boolean() && gm->get<bool>();
-			out = std::move(parsed);
-			return true;
 		}
 
 		[[nodiscard]] std::string entry_line(const entry& line)
@@ -131,22 +87,14 @@ namespace hb::client::chat_history_file
 
 	std::string clock_text(std::int64_t unix_seconds)
 	{
-		std::int64_t clock_seconds = unix_seconds; // UTC unless the zone database answers
-		try
-		{
-			const std::chrono::sys_seconds when{std::chrono::seconds{unix_seconds}};
-			clock_seconds = std::chrono::current_zone()->to_local(when).time_since_epoch().count();
-		}
-		catch (const std::exception&)
-		{
-			// no time-zone database on this machine: the clock reads as UTC rather than not at all
-		}
+		const std::int64_t clock_seconds = local_time(unix_seconds).time_since_epoch().count();
 		const std::int64_t into_day = ((clock_seconds % seconds_per_day) + seconds_per_day) % seconds_per_day;
 		const int minute_of_day = static_cast<int>(into_day / seconds_per_minute);
 		return std::format("{:02}:{:02}", minute_of_day / minutes_per_hour, minute_of_day % minutes_per_hour);
 	}
 
-	std::filesystem::path path_for(const std::filesystem::path& root, std::string_view character)
+	std::filesystem::path session_path(const std::filesystem::path& root, std::string_view character,
+	                                   std::int64_t session_start)
 	{
 		std::string name(file_prefix);
 		for (const char letter : character)
@@ -162,96 +110,106 @@ namespace hb::client::chat_history_file
 			name += hex_digits[(byte >> nibble_bits) & nibble_mask];
 			name += hex_digits[byte & nibble_mask];
 		}
-		name += file_extension;
-		return root / directory_name / name;
+		const std::chrono::sys_seconds start{std::chrono::seconds{session_start}};
+		const std::chrono::sys_days day = std::chrono::floor<std::chrono::days>(start);
+		const std::chrono::year_month_day date{day};
+		const std::chrono::hh_mm_ss<std::chrono::seconds> time_of_day{start - day};
+		name += std::format("_{:04}{:02}{:02}-{:02}{:02}{:02}", static_cast<int>(date.year()),
+		                    static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+		                    static_cast<int>(time_of_day.hours().count()), static_cast<int>(time_of_day.minutes().count()),
+		                    static_cast<int>(time_of_day.seconds().count()));
+		std::filesystem::path path = root / directory_name / (name + std::string(file_extension));
+		std::error_code failure;
+		for (int suffix = 2; suffix <= max_session_suffix && std::filesystem::exists(path, failure); ++suffix)
+		{
+			path = root / directory_name / (name + std::format("_{}", suffix) + std::string(file_extension));
+		}
+		return path;
 	}
 
-	std::vector<entry> load(const std::filesystem::path& file, std::int64_t now)
+	bool append(const std::filesystem::path& file, const std::vector<entry>& entries)
 	{
-		std::vector<entry> loaded;
 		try
 		{
 			std::error_code failure;
-			const std::uintmax_t size = std::filesystem::file_size(file, failure);
-			std::ifstream input(file, std::ios::binary);
-			if (failure || !input.is_open())
-			{
-				return loaded;
-			}
-			std::string line;
-			if (size > max_file_bytes)
-			{
-				// only the tail is read; the first line after the cut is partial and dropped
-				input.seekg(static_cast<std::streamoff>(size - max_file_bytes));
-				std::getline(input, line);
-			}
-			while (std::getline(input, line))
-			{
-				entry parsed;
-				if (line.size() <= max_line_bytes && parse_entry(line, parsed) && now - parsed.arrived_at < retention_seconds)
-				{
-					loaded.push_back(std::move(parsed));
-				}
-			}
-			if (loaded.size() > max_loaded_entries)
-			{
-				loaded.erase(loaded.begin(), loaded.end() - static_cast<std::ptrdiff_t>(max_loaded_entries));
-			}
-		}
-		catch (const std::exception& failure)
-		{
-			hb::log::warning("chat history: {} is unreadable ({})", file.string(), failure.what());
-		}
-		return loaded;
-	}
-
-	bool save(const std::filesystem::path& file, const std::vector<entry>& entries, std::int64_t now)
-	{
-		std::error_code failure;
-		std::filesystem::path temp = file;
-		temp += std::string(temp_extension);
-		try
-		{
 			std::filesystem::create_directories(file.parent_path(), failure);
 			if (failure)
 			{
 				return false;
 			}
-			std::filesystem::remove(temp, failure); // a stale temp from a crashed save
+			std::string block; // one write, so a crash can only cut the last line
+			for (const entry& line : entries)
 			{
-				std::ofstream output(temp, std::ios::trunc | std::ios::binary);
+				block += entry_line(line);
+				block += '\n';
+			}
+			std::error_code size_failure;
+			const std::uintmax_t size_before = std::filesystem::exists(file, size_failure)
+			    ? std::filesystem::file_size(file, size_failure)
+			    : 0;
+			bool written = false;
+			{
+				std::ofstream output(file, std::ios::app | std::ios::binary);
 				if (!output.is_open())
 				{
 					return false;
 				}
-				for (const entry& line : entries)
-				{
-					if (now - line.arrived_at < retention_seconds)
-					{
-						output << entry_line(line) << '\n';
-					}
-				}
+				output.write(block.data(), static_cast<std::streamsize>(block.size()));
 				output.flush();
-				output.close();
-				if (output.fail())
-				{
-					std::filesystem::remove(temp, failure);
-					return false;
-				}
+				written = !output.fail();
 			}
-			std::filesystem::rename(temp, file, failure); // replaces the old file
-			if (failure)
+			if (!written && !size_failure)
 			{
-				std::filesystem::remove(temp, failure);
-				return false;
+				std::filesystem::resize_file(file, size_before, failure); // cut a torn write back, so a retry is clean
 			}
-			return true;
+			return written;
 		}
 		catch (const std::exception&)
 		{
-			std::filesystem::remove(temp, failure);
 			return false;
 		}
+	}
+
+	std::size_t sweep_expired(const std::filesystem::path& root, std::int64_t now)
+	{
+		std::size_t removed = 0;
+		try
+		{
+			std::error_code failure;
+			std::filesystem::directory_iterator walk(root / directory_name, failure);
+			if (failure)
+			{
+				return 0;
+			}
+			for (const std::filesystem::directory_entry& item : walk)
+			{
+				const std::filesystem::path& file = item.path();
+				const std::string name = file.filename().string();
+				const bool ours = name.starts_with(file_prefix)
+				    && (file.extension() == file_extension || name.ends_with(legacy_temp_extension));
+				if (!item.is_regular_file(failure) || !ours)
+				{
+					continue; // only our own files; anything else in the folder is left alone
+				}
+				const auto written = std::filesystem::last_write_time(file, failure);
+				if (failure)
+				{
+					continue;
+				}
+				const auto written_system = std::chrono::clock_cast<std::chrono::system_clock>(written);
+				const std::int64_t written_seconds =
+				    std::chrono::duration_cast<std::chrono::seconds>(written_system.time_since_epoch()).count();
+				if (now - written_seconds >= retention_seconds && std::filesystem::remove(file, failure))
+				{
+					++removed;
+				}
+			}
+		}
+		catch (const std::exception& failure)
+		{
+			hb::log::warning("chat history: sweep stopped ({})", failure.what());
+		}
+		return removed;
 	}
 
 } // namespace hb::client::chat_history_file

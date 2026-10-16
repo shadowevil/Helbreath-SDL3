@@ -701,7 +701,7 @@ namespace hb::client
 		const int name_right = (price_w > 0 || (costs != nullptr && !costs->empty()))
 		                           ? chips_left + cost_chip_gap - name_price_gap
 		                           : card.x + card.width - card_pad;
-		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name, item.item_id),
+		const std::string name = truncate_ellipsis(name_font, item_text::display_name(ctx.content, item.name),
 		                                           std::max(0, name_right - text_x));
 		name_font.draw_text_shadowed(target, name, text_x, card.y + card_text_top, name_color, ui_colors::text_shadow);
 		if (const std::string subtitle = entry_subtitle(item); !subtitle.empty())
@@ -867,7 +867,7 @@ namespace hb::client
 			                    m_repair_item, m_wearer_sex);
 			int y = box.y + box.height + repair_name_gap;
 			ctx.dialog_font_bold.draw_text_centered(
-				target, item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id), area.x,
+				target, item_text::display_name(ctx.content, m_repair_item.name), area.x,
 				area.width, y, name_color);
 			y += ctx.dialog_font_bold.get_line_height() + repair_line_gap;
 			// durability, red when broken (0)
@@ -1189,7 +1189,7 @@ namespace hb::client
 			const bool filled = m_repair_item.guid != 0;
 			// the slot acts only when filled (a click returns the item); empty it is a drag target, reported disabled
 			add_widget(out, "repair_slot", widget_kind::slot,
-			           filled ? item_text::display_name(ctx.content, m_repair_item.name, m_repair_item.item_id)
+			           filled ? item_text::display_name(ctx.content, m_repair_item.name)
 			                  : std::string{},
 			           m_repair_box, filled);
 			const rect footer = agent_footer_rect(ctx);

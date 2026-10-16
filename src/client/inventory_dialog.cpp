@@ -665,7 +665,7 @@ namespace hb::client
 				bounds = rect{origin_x + left, origin_y + top, right - left, bottom - top};
 			}
 			add_widget(out, "slot" + std::to_string(i), widget_kind::slot,
-			           item_text::display_name(ctx.content, item.name, item.item_id), bounds);
+			           item_text::display_name(ctx.content, item.name), bounds);
 			agent_widget& widget = out.back();
 			widget.slot = static_cast<int>(i);
 			widget.item_id = item.item_id;

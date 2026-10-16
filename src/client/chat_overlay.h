@@ -32,6 +32,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <optional>
 #include <vector>
 
 namespace hb::client
@@ -108,7 +109,7 @@ namespace hb::client
 		[[nodiscard]] channel_chip current_chip() const;
 		// the chip of a '/' line (the one owner of its word and colour)
 		[[nodiscard]] channel_chip command_chip() const;
-		// writes the history to disk when it changed (also on a timer and on destruction)
+		// appends the queued lines to the session file (also on a timer and on destruction)
 		void flush_history();
 
 		// --- the attached input (HB-0612): the chat dialog's message input runs this input line's own behaviour ---
@@ -286,8 +287,10 @@ namespace hb::client
 		// A full store drops its oldest line of this channel first (a say flood must not push out the faction and
 		// system history), and only falls back to the oldest line when none is left.
 		static constexpr line_channel chat_first_evicted = line_channel::say;
-		// a changed history is written to disk this long after the first change (a throttle, never per frame)
+		// queued history lines are appended to disk this long after the first change (a throttle, never per frame)
 		static constexpr double chat_history_save_seconds = 30.0;
+		// the most unwritten lines kept (a long outage drops the oldest rather than growing without bound)
+		static constexpr std::size_t max_pending_history = 3000;
 
 		// a line fades out of the overlay after this long (over the tail below); it stays scrollable
 		static constexpr double chat_line_life_seconds = 30.0;
@@ -296,8 +299,6 @@ namespace hb::client
 		// the block takes the pointer and the keyboard again only once it has faded back in this far, so an input
 		// line is never live while invisible; the 2% left is below what the eye separates
 		static constexpr double chat_ready_presence = 0.98;
-		// a restored line is older than the overlay's whole fade, so it never flashes on at login
-		static constexpr double chat_restored_age_seconds = chat_line_life_seconds + chat_line_fade_seconds + 1.0;
 
 		// A 4-wide track, a 2-wide scrubber with 1 px clear each side, floored at 8 tall. The track is
 		// geometry only in the log (gutter + drag hit-test) and is never painted; the picker paints its own.
@@ -583,9 +584,19 @@ namespace hb::client
 		[[nodiscard]] static rich_text::faces rich_faces(const chat_faces& face_set);
 		void rewrap(chat_line& line, const chat_faces& faces);
 		void rebuild_rows();
-		// the stored file of the viewer's character replaces the store; changes mark it for a throttled write
-		void load_history();
-		void mark_history_changed();
+		// a character entering the world starts a session: its own new file, and a sweep of expired ones
+		void begin_session();
+		// queues a new line for the session file
+		void queue_for_disk(const chat_line& line);
+		// the dialog redraws when this changes
+		void bump_history_revision();
+		[[nodiscard]] static chat_history_file::entry disk_entry(const chat_line& line);
+		// a folded repeat notice: the disk record carries the new count
+		void requeue_folded_notice(const chat_line& line);
+		[[nodiscard]] bool history_has_unwritten() const
+		{
+			return !m_history_pending.empty() || m_held_notice.has_value();
+		}
 		// drops lines past the cap, say lines first
 		void trim_to_limit();
 		// the previous line the overlay shows: the last one that is not a say line
@@ -769,9 +780,13 @@ namespace hb::client
 		std::uint64_t m_next_serial = 1;
 		filter_set m_history_filter{true, true, true};
 		bool m_history_write_failed = false; // a failed write is reported once, not at every retry
-		// whose file the store belongs to (the character name), and whether it changed since it was last written
+		// the session's character, its file, and the lines not yet appended to it (the game never reads the file back)
 		std::string m_history_owner;
-		bool m_history_dirty = false;
+		std::filesystem::path m_history_file;
+		std::vector<chat_history_file::entry> m_history_pending;
+		// the newest notice line, held back until its repeat run ends or the next flush so its "(xN)" count is final
+		std::optional<chat_history_file::entry> m_held_notice;
+		bool m_history_overflow_logged = false;
 		double m_history_save_countdown = 0.0;
 		std::vector<row_ref> m_rows;
 

@@ -104,7 +104,7 @@ namespace hb::client
 		else if (!m_spec.item.name.empty())
 		{
 			label.draw_text_centered(target,
-			                         item_text::display_name(ctx.content, m_spec.item.name, m_spec.item.item_id),
+			                         item_text::display_name(ctx.content, m_spec.item.name),
 			                         area.x, area.width, name_y, name_color);
 		}
 

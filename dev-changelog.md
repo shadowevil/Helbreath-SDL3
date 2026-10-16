@@ -1,8 +1,18 @@
 ## Socials: a resizable chat window with saved history, a regrouped Settings window, and trees that sway in the wind
 
+### SQL
+
+**Added**
+- `item_effects` 67 `magic_damage_bonus_5` (kind 3, on_cast, +5%) beside rows 9 (+10) and 10 (+15) (world data 0095, HB-0615).
+
+**Changed**
+- The Advanced Magic Wands (97, 112, 113) carry magic damage +5 / +10 / +15% in `effect_id2` beside their mana save, so the equip tooltip lists it and spells get it (0095).
+
 ### Client
 
 **Fixed**
+- Advanced Magic Wands no longer show their mana save twice: `item_text::display_name` returns the authored name alone, without the derived " MS.<n>" suffix, and takes `(content, internal_name)` only; `in_game_screen::item_display_name` is removed (HB-0615).
+- A failed chat history append is cut back to the earlier file size, the unwritten queue is capped at 3000 lines, and a character switch discards the previous character's unwritten lines instead of writing them into the new file (HB-0614).
 - Reading `chat_font_offset` and the game booleans from client.json is type-checked and clamped, so one bad value no longer throws and resets the rest of the game section.
 - The overlay chat input band, emoji-picker rows and command panel grow with the chat font size (derived on change, floored at the old 14 / 19 px), and the overlay re-clamps its scroll after the new row count is known.
 - The chat dialog's input takes the new chat face on a font change, through the new `dialog::before_page_bands` hook that runs before a page's header and footer heights are read.
@@ -28,7 +38,7 @@
 - Kit `press_state` (hot, armed, release-inside) shared by `icon_button`, `return_pill` and `toggle_chip`, and `draw_pill_frame` shared by chips and return pills; every kit outline goes through `stroke_rounded_rect_crisp`.
 - Kit chips take `chip_metrics` (`scaled_chip_metrics`, `fitted_chip_metrics`); the overlay chip keeps the defaults.
 - `dialog_manager::keep_frame_above_floor` keeps a resizable dialog and its tab strip above the action bar after a restore or window-size change.
-- Chat history saved per character as JSON lines in `<asset_root>/chat_history/character_<encoded name>.jsonl` (`chat_history_file`): lines older than 3 days are dropped on load and save, the file is written via temp + rename, and a load reads only a bounded tail (4 MiB, 8 KiB lines, 5000 entries).
+- Chat history written per session (HB-0614): the chat window and overlay show only this session's lines and the files are never read back; each session appends to its own `<asset_root>/chat_history/character_<encoded name>_<UTC YYYYMMDD-HHMMSS>[_N].jsonl` every 30 s and on exit, the final "(xN)" count of a repeated notice included, and session start deletes `character_*.jsonl` (and old `.jsonl.tmp`) files last written over 3 days ago (`chat_history_file`).
 - Resizable dialog frame in the kit: a dialog opts in with `min_size()`, gets the corner grip, clamps to its minimum and the dialog view above the action bar, re-lays out through `on_resized`, and persists its geometry in client.json (`game.dialog_geometry`), skipping malformed entries.
 - Kit `resize_grip` (`draw_resize_grip`, `resize_drag`), now shared by the chat log and resizable dialogs.
 - Kit `draw_chip` / `toggle_chip` with outline, on and off looks; the chat input's channel chip draws through it.
@@ -79,6 +89,7 @@
 - The Settings bottom tab strip and the `settings.tabN` bridge ids; lang keys `tab_game`, `section_interface`, `section_numeric`, `row_debug_run`, `hint_debug_run`; `settings_dialog::select_category`, `chat_message_face_in_dialog`, and the dialog's duplicate `percent_whole` and `max_content_height`.
 - The band tree sway (`draw_swaying_tree`, `tree_sway_max_pixels`, `tree_sway_band_pixels`, `tree_sway_trunk_exponent`, `tree_sway_shape`).
 - `chat_overlay::take_invoker`, `send_typed`, `send_command_typed` and the dialog-origin command flag.
+- Lang key `item.name.with_mana_save` (HB-0615); the chat history load path (bounded tail reader, parser, merge-on-login) and the whole-file rewrite save (HB-0614).
 
 ### Project
 
@@ -90,4 +101,4 @@
 - `decisions/settings-window.md` and `decisions/in-game-screen.md` describe the category list, live UI scale, the saved run toggle and the renamed keys.
 - `gen_object_tree_table.ps1` and the generated `object_tree_table.h` describe trees as getting fireflies and wind frames instead of canopy sway.
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613). (2026-10-15)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095). (2026-10-15)

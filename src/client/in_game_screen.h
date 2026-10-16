@@ -2235,7 +2235,6 @@ namespace hb::client
 		void report_hunger();
 		void report_health();
 		bool m_health_danger_armed = true;
-		[[nodiscard]] std::string item_display_name(int item_id, std::string_view internal_name) const;
 		std::uint32_t m_pending_pickup_item_id = 0;   // the item a sent pickup should add (0 = none pending)
 		std::string m_pending_pickup_name;            // its internal name, for the cache's fallback
 		double m_pending_pickup_seconds = 0.0;        // left in its report window

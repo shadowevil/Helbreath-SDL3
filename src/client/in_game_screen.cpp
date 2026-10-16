@@ -706,7 +706,7 @@ namespace hb::client
 			if (const panel_item* used = m_last_use_seconds > 0.0 ? find_owned_item_by_guid(m_last_use_guid) : nullptr;
 			    used != nullptr)
 			{
-				const std::string name = item_display_name(used->item_id, used->name);
+				const std::string name = item_text::display_name(m_context.content, used->name);
 				m_status_feed.push(status_kind::warning, "feed.item_not_ready", {name});
 				m_last_use_seconds = 0.0;
 				return;
@@ -838,8 +838,8 @@ namespace hb::client
 					? m_context.content.item_of(static_cast<std::uint16_t>(subject_item_id))
 					: nullptr;
 			m_status_feed.push(status_kind::warning, "world.notice.not_enough_currency",
-			                   {item_display_name(static_cast<int>(subject_item_id),
-			                                      currency != nullptr ? currency->item_name : std::string_view{})});
+			                   {item_text::display_name(m_context.content,
+			                                           currency != nullptr ? currency->item_name : std::string_view{})});
 		}
 			return;
 		// HB-0597 dyes: 43 confirms, 44 / 45 / 46 refuse
@@ -910,11 +910,6 @@ namespace hb::client
 		ease_bar_fill(m_exp_fill, real, step_seconds);
 	}
 
-	std::string in_game_screen::item_display_name(int item_id, std::string_view internal_name) const
-	{
-		return item_text::display_name(m_context.content, internal_name, item_id);
-	}
-
 	std::int64_t in_game_screen::bag_count_of(const std::vector<panel_item>& bag, std::uint32_t item_id)
 	{
 		std::int64_t total = 0;
@@ -954,7 +949,7 @@ namespace hb::client
 			const std::int64_t gained = unclaimed(m_pending_pickup_item_id);
 			if (gained > 0)
 			{
-				const std::string name = item_display_name(static_cast<int>(m_pending_pickup_item_id), m_pending_pickup_name);
+				const std::string name = item_text::display_name(m_context.content, m_pending_pickup_name);
 				m_status_feed.push(status_kind::loot, "feed.pickup", {name, std::to_string(gained)});
 				m_pending_pickup_item_id = 0;
 				m_pending_pickup_seconds = 0.0;
@@ -3233,7 +3228,7 @@ namespace hb::client
 		{
 			if (!row.item_name.empty())
 			{
-				out.push_back(chat_value_candidate{item_text::display_name(content, row.item_name, id),
+				out.push_back(chat_value_candidate{item_text::display_name(content, row.item_name),
 				                                   name_uses[row.item_name] > 1 ? std::to_string(id) : row.item_name});
 			}
 		}
@@ -3341,7 +3336,7 @@ namespace hb::client
 			if (const auto row = content.items().find(static_cast<std::uint16_t>(item.item_id));
 			    row != content.items().end())
 			{
-				name = item_text::display_name(content, row->second.item_name, static_cast<int>(item.item_id));
+				name = item_text::display_name(content, row->second.item_name);
 			}
 			const bool worn = (item.flags & hb::shared::net::chat_value_flag_worn) != 0;
 			out.push_back(chat_value_candidate{

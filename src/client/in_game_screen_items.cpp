@@ -258,7 +258,7 @@ namespace hb::client
 		{
 			// the name is an argument: server content, inserted as data and never parsed
 			return rich_text::template_text{std::string(lang::get("world.drop_confirm")),
-			                                {item_text::display_name(m_context.content, item->name, item->item_id)}};
+			                                {item_text::display_name(m_context.content, item->name)}};
 		}
 		return rich_text::template_text{std::string(lang::get("world.drop_confirm_generic")), {}};
 	}
@@ -398,7 +398,7 @@ namespace hb::client
 	void in_game_screen::begin_dye_target(const panel_item& dye)
 	{
 		m_dye_tool_guid = dye.guid;
-		m_status_feed.push(status_kind::info, "feed.dye_pick_target", {item_display_name(dye.item_id, dye.name)});
+		m_status_feed.push(status_kind::info, "feed.dye_pick_target", {item_text::display_name(m_context.content, dye.name)});
 	}
 
 	bool in_game_screen::handle_dye_target_event(const event& incoming)

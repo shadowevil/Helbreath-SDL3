@@ -231,7 +231,7 @@ namespace hb::client
 		if (!m_viewer_name.empty() && m_viewer_name != m_history_owner)
 		{
 			flush_history(); // the previous character's lines go to its own file first
-			load_history();
+			begin_session();
 		}
 		if (side_changed)
 		{
@@ -316,10 +316,11 @@ namespace hb::client
 		line.serial = m_next_serial++;
 
 		const auto added_rows = static_cast<int>(line.laid.rows.size());
+		queue_for_disk(line);
 		m_lines.push_back(std::move(line));
 		trim_to_limit();
 		rebuild_rows();
-		mark_history_changed();
+		bump_history_revision();
 
 		if (m_scroll > 0 && added_rows > 0) // a say line adds no overlay row, so nothing is unseen
 		{
@@ -379,7 +380,8 @@ namespace hb::client
 		last.text = notice_text(reason, last.notice_repeats);
 		last.age_seconds = 0.0; // the refusal just happened again, so the line is current again
 		rewrap(last, faces());
-		mark_history_changed();
+		requeue_folded_notice(last);
+		bump_history_revision();
 		const int row_delta = static_cast<int>(last.laid.rows.size()) - before_rows;
 		rebuild_rows();
 		if (m_scroll > 0 && row_delta != 0)
@@ -491,103 +493,126 @@ namespace hb::client
 		return nullptr;
 	}
 
-	void chat_overlay::mark_history_changed()
+	void chat_overlay::bump_history_revision()
 	{
 		++m_history_revision;
-		if (!m_history_dirty)
+	}
+
+	chat_history_file::entry chat_overlay::disk_entry(const chat_line& line)
+	{
+		chat_history_file::entry saved;
+		saved.arrived_at = line.arrived_at;
+		saved.channel = line.channel;
+		saved.speaker_name = line.speaker_name;
+		saved.side = static_cast<std::uint8_t>(line.speaker_side);
+		saved.text = line.text;
+		saved.own = line.own;
+		saved.gm = line.speaker_gm;
+		return saved;
+	}
+
+	void chat_overlay::queue_for_disk(const chat_line& line)
+	{
+		if (!history_has_unwritten())
 		{
-			m_history_dirty = true;
 			m_history_save_countdown = chat_history_save_seconds;
+		}
+		if (m_held_notice.has_value())
+		{
+			m_history_pending.push_back(std::move(*m_held_notice)); // a later line ends the notice's run
+			m_held_notice.reset();
+		}
+		if (line.notice)
+		{
+			m_held_notice = disk_entry(line); // held until its run ends, so the file carries the final count
+		}
+		else
+		{
+			m_history_pending.push_back(disk_entry(line));
+		}
+		if (m_history_pending.size() > max_pending_history)
+		{
+			m_history_pending.erase(m_history_pending.begin());
+			if (!m_history_overflow_logged)
+			{
+				m_history_overflow_logged = true;
+				hb::log::warning("chat history: the unwritten queue is full, dropping the oldest lines");
+			}
 		}
 	}
 
-	void chat_overlay::load_history()
+	void chat_overlay::requeue_folded_notice(const chat_line& line)
 	{
-		// Lines that arrived before the character was known belong to it: they are merged in, not dropped. After a
-		// character switch the store holds the previous character's lines (already flushed), which are discarded.
-		std::deque<chat_line> early = m_history_owner.empty() ? std::move(m_lines) : std::deque<chat_line>{};
+		if (!history_has_unwritten())
+		{
+			m_history_save_countdown = chat_history_save_seconds;
+		}
+		if (m_held_notice.has_value())
+		{
+			m_held_notice = disk_entry(line); // still held: the count updates in place
+			return;
+		}
+		m_history_pending.push_back(disk_entry(line)); // already written once: the file gets the updated record
+	}
+
+	void chat_overlay::begin_session()
+	{
+		// The memory store is this session's lines only. Lines that arrived before the character was known belong to
+		// it and stay; a different character replaces the store (its predecessor's lines are flushed already).
+		const bool first_character = m_history_owner.empty();
 		m_history_owner = m_viewer_name;
-		m_lines.clear();
-		m_rows.clear();
-		m_scroll = 0;
-		m_unseen = 0;
+		if (!first_character)
+		{
+			if (history_has_unwritten())
+			{
+				// the old character's flush failed: its lines must never land in the new character's file
+				hb::log::warning("chat history: {} unwritten lines of the previous character were lost",
+				                 m_history_pending.size() + (m_held_notice.has_value() ? 1 : 0));
+			}
+			m_history_pending.clear();
+			m_held_notice.reset();
+			m_lines.clear();
+			m_rows.clear();
+			m_scroll = 0;
+			m_unseen = 0;
+			m_layout_dirty = true;
+			++m_history_revision;
+		}
 		const std::int64_t now = chat_history_file::now_seconds();
-		const std::vector<chat_history_file::entry> stored =
-			chat_history_file::load(chat_history_file::path_for(m_context.asset_root, m_history_owner), now);
-		const chat_faces face_set = faces();
-		for (const chat_history_file::entry& saved : stored)
-		{
-			chat_line line;
-			line.channel = saved.channel;
-			line.arrived_at = saved.arrived_at;
-			line.clock = chat_history_file::clock_text(saved.arrived_at);
-			line.speaker_name = saved.speaker_name;
-			line.speaker_side = static_cast<faction>(saved.side);
-			line.text = saved.text;
-			line.own = saved.own;
-			line.speaker_gm = saved.gm;
-			line.notice = saved.channel == line_channel::system;
-			line.notice_repeats = 0; // a restored notice never folds into a new one
-			line.age_seconds = chat_restored_age_seconds;
-			rewrap(line, face_set);
-			line.serial = m_next_serial++;
-			m_lines.push_back(std::move(line));
-		}
-		const bool merged = !early.empty();
-		for (chat_line& line : early)
-		{
-			m_lines.push_back(std::move(line));
-		}
-		if (merged)
-		{
-			std::stable_sort(m_lines.begin(), m_lines.end(),
-			                 [](const chat_line& a, const chat_line& b) { return a.arrived_at < b.arrived_at; });
-		}
-		trim_to_limit();
-		rebuild_rows();
-		m_layout_dirty = true;
-		++m_history_revision;
-		m_history_dirty = false;
-		if (merged)
-		{
-			mark_history_changed(); // the merged lines are not on disk yet
-		}
+		m_history_file = chat_history_file::session_path(m_context.asset_root, m_history_owner, now);
+		m_history_write_failed = false;
+		m_history_overflow_logged = false;
+		chat_history_file::sweep_expired(m_context.asset_root, now);
 	}
 
 	void chat_overlay::flush_history()
 	{
-		if (!m_history_dirty || m_history_owner.empty())
+		if (m_history_owner.empty())
+		{
+			m_history_save_countdown = chat_history_save_seconds; // no file yet: wait, never retry per frame
+			return;
+		}
+		if (m_held_notice.has_value())
+		{
+			m_history_pending.push_back(std::move(*m_held_notice));
+			m_held_notice.reset();
+		}
+		if (m_history_pending.empty())
 		{
 			return;
 		}
-		m_history_dirty = false;
-		std::vector<chat_history_file::entry> entries;
-		entries.reserve(m_lines.size());
-		for (const chat_line& line : m_lines)
+		if (chat_history_file::append(m_history_file, m_history_pending))
 		{
-			chat_history_file::entry saved;
-			saved.arrived_at = line.arrived_at;
-			saved.channel = line.channel;
-			saved.speaker_name = line.speaker_name;
-			saved.side = static_cast<std::uint8_t>(line.speaker_side);
-			saved.text = line.text;
-			saved.own = line.own;
-			saved.gm = line.speaker_gm;
-			entries.push_back(std::move(saved));
-		}
-		const std::filesystem::path file = chat_history_file::path_for(m_context.asset_root, m_history_owner);
-		if (chat_history_file::save(file, entries, chat_history_file::now_seconds()))
-		{
+			m_history_pending.clear();
 			m_history_write_failed = false;
 			return;
 		}
 		if (!m_history_write_failed)
 		{
 			m_history_write_failed = true; // one warning per outage; the retries stay quiet
-			hb::log::warning("chat history: could not write {}", file.string());
+			hb::log::warning("chat history: could not write {}", m_history_file.string());
 		}
-		m_history_dirty = true; // try again at the next throttle
-		m_history_save_countdown = chat_history_save_seconds;
+		m_history_save_countdown = chat_history_save_seconds; // the lines stay queued for the next throttle
 	}
 
 	int chat_overlay::max_scroll() const
@@ -1912,7 +1937,7 @@ namespace hb::client
 		}
 		m_cooldown_seconds = std::max(0.0, m_cooldown_seconds - step_seconds);
 		m_refusal_quiet_seconds = std::max(0.0, m_refusal_quiet_seconds - step_seconds);
-		if (m_history_dirty)
+		if (history_has_unwritten())
 		{
 			m_history_save_countdown -= step_seconds;
 			if (m_history_save_countdown <= 0.0)

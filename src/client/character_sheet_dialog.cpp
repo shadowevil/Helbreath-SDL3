@@ -1036,7 +1036,7 @@ namespace hb::client
 			const slot_rect& cell = m_slot_rects[i];
 			const panel_item* worn = equipped_in(cell.equip_position);
 			add_widget_value(out, "slot" + std::to_string(i), widget_kind::slot,
-			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name, worn->item_id)
+			                 worn != nullptr ? item_text::display_name(ctx.content, worn->name)
 			                                 : std::string{},
 			                 cell.area,
 			                 std::string(lang::get(slot_lang_id(cell.equip_position))),

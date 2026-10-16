@@ -202,7 +202,7 @@ namespace hb::client
 	{
 		std::vector<row_spec> rows;
 		// server content (the name, the description) goes in escaped, so it is shown whole and never read as markup
-		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name, item.item_id));
+		const std::string name = rich_text::escape(item_text::display_name(ctx.content, item.name));
 		if (item.item_type == static_cast<std::uint16_t>(hb::shared::game::item_type::currency))
 		{
 			// currency is one line: the name, and the amount growing leftward from the right edge

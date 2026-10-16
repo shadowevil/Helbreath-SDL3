@@ -2,6 +2,7 @@
 
 **Fixed**
 - The Switch Character button in the in-game Settings window works again.
+- Advanced Magic Wands now add 5, 10 or 15% to spell damage, shown in their tooltip, and their names show the mana saving only once.
 - Repeated server notices fold into one line again even when people are talking nearby.
 - Pressing Enter too soon after a message, while dead, or on a channel you cannot use now tells you why instead of doing nothing.
 
@@ -10,7 +11,7 @@
 - The Chat tab shows local, faction and system messages in one timestamped list, with a button per channel to show or hide it, and a line to type and send from.
 - The chat window's typing line works exactly like the one in the top-left corner, with the command list, completions and emoji picker opening upward inside the window.
 - Pressing Enter while the chat window is open starts typing in it.
-- Your chat history is kept for three days per character, so it is still there after you log back in.
+- Each play session's chat is saved to its own file on your computer for three days, so you can look back at it; the game itself shows only the current session.
 - The chat window can be resized from its corner and remembers its size and position.
 - The chat in the top-left corner fades away while the chat window is open and fades back when it closes.
 - The chat list follows new messages until you scroll back, and a Recent Conversations button takes you back to the newest.

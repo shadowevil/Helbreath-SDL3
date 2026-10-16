@@ -1,0 +1,23 @@
+{
+  "id": "HB-0614",
+  "summary": "Chat history: show only the current session in game; write a new file per session, kept 3 days",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [
+    "client",
+    "feature"
+  ],
+  "author": "user",
+  "created": "2026-10-16T02:24:16Z",
+  "updated": "2026-10-16T02:47:17Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "HB-0561"
+    ]
+  },
+  "body": "The chat window currently reloads the character's saved history on login, so chat survives a client restart. User ruling 2026-10-15: \"I don't want it to read from disk, read from memory, disk is for chat history if they want to look back up to 3 days. Game only shows what has been said for the session. New session = new disk file\".\n\nChange: the game never reads the history files; the chat window and overlay show only this session's lines (memory). Each session writes its own new file under bin/client/chat_history/ (per character, named with the session start time); files older than 3 days are deleted. The file is the player's record to look back on.\n\n**Done when:** after a relog / client restart the chat window starts empty; a new file per session appears with that session's lines; files older than 3 days are removed; verified in game.\n\nSource: user, 2026-10-15 (HB-0561 follow-up, commit 1e58033).\n\n**In-game test, 2026-10-15:** verified - chat window empty on entry and again after a relog; new files character__50ool01_20261016-023836.jsonl (session one lines) and _023922.jsonl (session two line); old single files untouched; no history warnings. Evidence: build/screenshots/hb0614_hb0615/s*.jpg.\n"
+}

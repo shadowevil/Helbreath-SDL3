@@ -178,9 +178,9 @@ namespace hb::client
 				continue;
 			}
 			// the item name the tooltip shows (item_text::display_name): localized through the content cache, raw
-			// until delivered (.claude/design/plans/partial/cache-system.md), with a wand's mana save
+			// until delivered (.claude/design/plans/partial/cache-system.md)
 			std::string text =
-				item_text::display_name(m_context.content, slot.top->item_name, static_cast<int>(slot.top->item_id));
+				item_text::display_name(m_context.content, slot.top->item_name);
 			if (text.empty())
 			{
 				continue;
