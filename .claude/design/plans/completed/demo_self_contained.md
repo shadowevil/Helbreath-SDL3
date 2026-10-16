@@ -1,6 +1,7 @@
 # demo: self-contained, frozen state (HB-0621)
 
-_Status: IN FLIGHT, started 2026-10-16. The resume point for the demo agent and the PM: if a session stops
+_Status: COMPLETED 2026-10-16 (release demo-v0.5.4); the demo then moved out of this project to its own repo
+(https://github.com/shadowevil/Helbreath-SDL3-Demo, user: "Demo repo moved, no longer part of your project"). Kept as history. The resume point for the demo agent and the PM: if a session stops
 mid-way, read this file, then `python src/tools/tickets/tickets.py show HB-0621`, then `git status --short demo`._
 
 ## The rules (user, 2026-10-16)

@@ -92,18 +92,9 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   the `.hba` assets and the client side of the wire protocol. **`test`** owns no source at all: it
   drives the debug client, runs the verify scripts, reads logs and databases, and reports evidence,
   writing only `build/screenshots/` and `working/.claude-working/`. Anything owned by none of them -
-  docs, build, versioning, tooling - is **project** work and stays with the PM. **`demo`** (user,
-  2026-10-14) owns `demo/**` and builds and publishes the offline single-player demo of the current
-  version; use it whenever the user asks to publish a demo. Its src seams go through the PM. **The demo
-  stays as is unless the user says to cut one** (user rule, 2026-10-15), and **it builds from its own frozen
-  sources** (user rule, 2026-10-16: "The demo should build from it's own sources, and have it's own setup. It
-  should not depend on the main branches anything. It should be a state machine. State gets updated, then frozen
-  in a state until next update."; "The demo should never reach anything before it's own folder. If I were to move
-  that demo project to another computer, it should still compile and run."): a cut copies the source and setup it needs into `demo/`, and between cuts
-  nothing in `src/` can break or change it. `demo/` is its own repository
-  (https://github.com/shadowevil/Helbreath-SDL3-Demo, user 2026-10-16), gitignored here; commit demo work there, never
-  in this repo. It has one branch, `master`; each cut is a GitHub Release tagged
-  `demo-v<client Major.Minor.Patch>` with the zip attached (user rule, 2026-10-16; `.claude/agents/demo.md`). Built in HB-0621 (2026-10-16).
+  docs, build, versioning, tooling - is **project** work and stays with the PM. **The offline demo is no longer part of
+  this project** (user, 2026-10-16: "Demo repo moved, no longer part of your project"): it lives in its own repository,
+  https://github.com/shadowevil/Helbreath-SDL3-Demo, and a request about it belongs to that project, not this one.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent
