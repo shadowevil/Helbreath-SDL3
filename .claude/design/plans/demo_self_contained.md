@@ -99,7 +99,8 @@ and the build-with-src-changed proof are the real guards.
   `freeze.py` reads this repo only at a cut. The repo is https://github.com/shadowevil/Helbreath-SDL3-Demo (user, 2026-10-16); `demo/` is now gitignored in the
   game repo, untracked from it, and a local `git init` with that remote (branch `most-recent`, holding client 0.5.4 from 3c0ccfa; it becomes `demo-v0.5.4` at the next cut, per the demo branch rule in `.claude/agents/demo.md`; nothing committed or pushed yet).
   The first demo commit comes after the build, run and portability proof pass.
-- The six commits on dev-22-socials since the push are not pushed yet.
+- dev-22-socials is pushed (02a5740). The user said "Push when ready" (2026-10-16): push the demo repo's
+  `most-recent` once steps 6-7 pass and the first demo commit is made.
 
 ## Resuming
 
