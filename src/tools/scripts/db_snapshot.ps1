@@ -303,11 +303,11 @@ function Invoke-SnapshotSelfTest([hashtable]$connection) {
 			$script:snapshot_test_failures++
 		}
 	}
-	$names = New-VerifySchemaNames -Script snaptest
+	$names = New-VerifySchemaNames -Script snaptst
 	$source = $names.world
 	$copy = $names.player
 	$stamped = $names.gamedata
-	$orphan_names = New-VerifySchemaNames -Script snaporph
+	$orphan_names = New-VerifySchemaNames -Script snaporp
 	$scratch = @($source, $copy, $stamped, $orphan_names.world, $orphan_names.player)
 	$setName = $null
 	$extraSets = @()

@@ -61,7 +61,6 @@ namespace hb::server
 		constexpr double stat_cap_per_high = static_cast<double>(std::numeric_limits<std::uint16_t>::max());
 		constexpr double shop_rate_high = 10.0;
 		constexpr double experience_base_high = 1.0e9;
-		constexpr double retention_days_high = 36500.0;
 		constexpr double chat_period_low_seconds = 0.1;
 		constexpr double state_save_low_seconds = 5.0; // below it every script state file is rewritten near constantly
 		constexpr double ground_lifetime_low_ms = 1000.0;
@@ -456,16 +455,6 @@ namespace hb::server
 
 		void add_remaining_keys(std::vector<key_spec>& keys)
 		{
-			const chat_log_config log_seeded;
-			keys.push_back(switch_key("chat_log.enabled", log_seeded.enabled, reload_class::restart,
-			                          "Whether the chat moderation log is written."));
-			keys.push_back(text_key("chat_log.directory", log_seeded.directory, reload_class::restart,
-			                        "Where the daily chat log files go."));
-			keys.push_back(integer_key("chat_log.retention_days", log_seeded.retention_days, 0.0, retention_days_high,
-			                           reload_class::live, "Days a chat log file is kept; 0 keeps every file.", "days"));
-			keys.push_back(switch_key("chat_log.compress_rotated", log_seeded.compress_rotated, reload_class::live,
-			                          "Whether a finished day file is gzipped."));
-
 			const creature_tuning creatures;
 			keys.push_back(number_key("creatures.attack_min_seconds", creatures.attack_min_seconds,
 			                          creature_rest_low_seconds, one_hour_seconds, reload_class::live,
@@ -624,7 +613,6 @@ namespace hb::server
 				{"experience", "Levelling: the curve, the cap and what a kill pays."},
 				{"ground_items", "Items lying on the ground, and the bag cap."},
 				{"sky", "The day-night clock and the per-map weather."},
-				{"chat_log", "The chat moderation log: one JSONL file per UTC day."},
 				{"creatures", "Dials across every creature; per-creature numbers live in hb_world. The three factors "
 				              "multiply the authored values (1.0 = as authored)."},
 				{"players", "Player rules that are not combat."},
@@ -742,7 +730,6 @@ namespace hb::server
 		built.combat = parse_combat_config(block("combat"));
 		built.leveling = parse_leveling_config(block("experience"));
 		built.sky = parse_sky_config(block("sky"));
-		built.chat_log = parse_chat_log_config(block("chat_log"));
 
 		const nlohmann::json& ground = block("ground_items");
 		built.ground.per_tile_max = ground.value("per_tile_max", built.ground.per_tile_max);
@@ -986,7 +973,7 @@ namespace hb::server
 		[[nodiscard]] bool same_config(const world_config& left, const world_config& right)
 		{
 			return left.combat == right.combat && left.leveling == right.leveling && left.ground == right.ground &&
-			       left.sky == right.sky && left.chat_log == right.chat_log && left.creatures == right.creatures &&
+			       left.sky == right.sky && left.creatures == right.creatures &&
 			       left.players == right.players && left.chat == right.chat && left.scripts == right.scripts && left.summons == right.summons &&
 			       left.shop == right.shop && left.city_tax_percent == right.city_tax_percent &&
 			       left.buyback_pool_max == right.buyback_pool_max &&

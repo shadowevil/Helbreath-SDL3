@@ -165,7 +165,8 @@ namespace hb::shared::schema
 			return true;
 		}
 		return wait_for(shared, schema_kind::player, options.assets_dir, login_server_owner) &&
-		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns);
+		       ensure_owned(shared, schema_kind::gamedata, options.assets_dir, options.policy, options.reorder_columns) &&
+		       ensure_owned(shared, schema_kind::logistics, options.assets_dir, options.policy, options.reorder_columns);
 	}
 
 	bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options)
@@ -176,7 +177,8 @@ namespace hb::shared::schema
 		}
 		return wait_for(shared, schema_kind::world, options.assets_dir, world_server_owner) &&
 		       ensure_owned(shared, schema_kind::player, options.assets_dir, options.policy, options.reorder_columns) &&
-		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner);
+		       wait_for(shared, schema_kind::gamedata, options.assets_dir, world_server_owner) &&
+		       wait_for(shared, schema_kind::logistics, options.assets_dir, world_server_owner);
 	}
 
 	bool attach_ensured(hb::shared::db::connection& secondary)
@@ -185,9 +187,9 @@ namespace hb::shared::schema
 		{
 			return false;
 		}
-		// The keys' order, as the ensure: world, then player, then gamedata.
+		// The keys' order, as the ensure: world, then player, then gamedata, then logistics (which points at none).
 		return attach_checked(secondary, schema_kind::world) && attach_checked(secondary, schema_kind::player) &&
-		       attach_checked(secondary, schema_kind::gamedata);
+		       attach_checked(secondary, schema_kind::gamedata) && attach_checked(secondary, schema_kind::logistics);
 	}
 
 	readiness probe(hb::shared::db::connection& shared, schema_kind kind, const std::filesystem::path& assets_dir)
@@ -205,6 +207,8 @@ namespace hb::shared::schema
 			return models::gamedata_model();
 		case schema_kind::player:
 			return models::player_model();
+		case schema_kind::logistics:
+			return models::logistics_model();
 		}
 		return models::world_model();
 	}
@@ -213,7 +217,7 @@ namespace hb::shared::schema
 	std::vector<std::string> mysql_model_problems()
 	{
 		std::vector<std::string> problems;
-		for (const schema_kind kind : {schema_kind::world, schema_kind::player, schema_kind::gamedata})
+		for (const schema_kind kind : {schema_kind::world, schema_kind::player, schema_kind::gamedata, schema_kind::logistics})
 		{
 			for (const std::string& problem : model_for(kind).validate(schemata::Dialect::mysql, models::model_rules))
 			{

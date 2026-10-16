@@ -1,6 +1,7 @@
 #pragma once
 
 #include "chat_message_face.h"
+#include "chat_messages_pane.h"
 #include "chat_overlay.h"
 #include "dialog.h"
 #include "rich_text.h"
@@ -28,7 +29,7 @@ namespace hb::client
 	// tabs. The Chat section filters the overlay's single history by channel chips; its message input is attached to the
 	// overlay (HB-0612), so it behaves exactly as the input line does - invokers, '/' commands with the palette, hint
 	// strip and grey completion, the ':' emoji list, history, Enter and Escape - with its two lists opening UPWARD.
-	// Messages and Social are empty panes until their tickets land.
+	// Messages is the whisper pane (HB-0562, chat_messages_pane); Social is an empty pane until its ticket lands.
 	class chat_dialog final : public closable_dialog
 	{
 	public:
@@ -41,6 +42,8 @@ namespace hb::client
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
 		void clear_hover() override;
+		// Escape, the X or a whitespace right-click: a focused Messages input is put down first, as the chat line is
+		void dismiss() override;
 		[[nodiscard]] std::optional<size_px> min_size() const override
 		{
 			return size_px{min_panel_width, min_panel_height};
@@ -70,6 +73,7 @@ namespace hb::client
 
 	private:
 		static constexpr int chat_page = 0;
+		static constexpr int messages_page = 1;
 
 		// sizes in logical px; the panel may be resized down to the minimum
 		static constexpr int default_content_width = 380;
@@ -128,10 +132,11 @@ namespace hb::client
 		static constexpr std::string_view id_placeholder = "chat.dialog.placeholder";
 		static constexpr std::string_view id_recent = "chat.dialog.recent";
 		static constexpr std::array<std::string_view, chat_history_file::line_channel_count> filter_label_ids{
-			"chat.dialog.filter.local", "chat.dialog.filter.faction", "chat.dialog.filter.system"};
+			"chat.dialog.filter.local", "chat.dialog.filter.faction", "chat.dialog.filter.system",
+			"chat.dialog.filter.whisper"};
 #ifdef DEF_CLAUDE_TESTING
 		static constexpr std::array<std::string_view, chat_history_file::line_channel_count> filter_widget_ids{
-			"filter.local", "filter.faction", "filter.system"};
+			"filter.local", "filter.faction", "filter.system", "filter.whisper"};
 #endif
 		// Party, Guild and Town chips plug in here (one label id, one widget id and one colour in filter_ink) when
 		// those channels exist; line_channel and the overlay's filter set grow with them.
@@ -200,6 +205,8 @@ namespace hb::client
 		void sync_chips_from_filter();
 
 		chat_overlay& m_chat;
+		chat_messages_pane m_messages; // the Messages tab (HB-0562)
+		int m_messages_badge = 0;      // the unread count the Messages tab's badge shows
 		// 115% of the kit chip's SCREEN size: the dialog draws at ui_scale_reference, so the metrics grow by its inverse
 		chip_metrics m_chip_metrics = scaled_chip_metrics(chip_scale / ui_scale_reference);
 		chip_metrics m_filter_metrics = fitted_chip_metrics(filter_chip_height);

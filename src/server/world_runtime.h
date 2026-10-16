@@ -1,6 +1,5 @@
 #pragma once
 
-#include "chat_log.h"
 #include "combat_config.h"
 #include "content_reload.h"
 #include "creature_activity.h"
@@ -114,7 +113,7 @@ namespace hb::server
 		// `world` is read here, for the world-enter cache; the runtime keeps no database handle (db_off_tick P4).
 		world_runtime(hb::shared::db::database& world, map_service& maps, creature_service& creatures,
 		              item_service& items, dialogue_service& dialogue, shop_service& shops,
-		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky, chat_log& chat,
+		              spell_service& spells, spell_shop_service& spell_shops, sky_service& sky,
 		              persistence_worker& persistence, persistence_worker& cache_reader, const world_config& config,
 		              std::uint16_t interserver_port, std::uint16_t game_port, std::string bind_address,
 		              chat_command_extension extension = {},
@@ -772,11 +771,17 @@ namespace hb::server
 			bool value_query_started = false;
 			double value_query_tokens = 0.0;
 			double value_query_tokens_seconds = 0.0;
+			// HB-0562: the whisper_presence_query bucket, apart from chat's (same rules as the value-query bucket).
+			bool presence_query_started = false;
+			double presence_query_tokens = 0.0;
+			double presence_query_tokens_seconds = 0.0;
 			// HB-0478: the role as the world enter read it (hb_player character_roles, validated against hb_world
 			// roles) and the account's gate (accounts.is_gm_available). Never re-read on the tick: a database change
 			// applies at the next world enter. Read only through effective_role.
 			std::uint16_t role_level = 0;
 			bool gm_available = false;
+			// HB-0562: accounts.name, from the same preload read; the chat log names accounts.
+			std::string account_name;
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
@@ -3406,6 +3411,9 @@ namespace hb::server
 		// HB-0597: dyes - the use_item_on_item_request wire, a dyed bag and worn item (unit + broadcast), the refusals
 		// spending nothing, a plain use ignored, Clear back to 0 and the colour read back by the character load.
 		[[nodiscard]] static bool self_test_dyes(hb::shared::db::database& world, map_service& maps);
+		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
+		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
+		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -3707,7 +3715,6 @@ namespace hb::server
 			spell_shop_service spell_shops;
 			bool loaded = false; // every catalog loaded
 			sky_service sky;
-			chat_log chat;
 			persistence_worker writer;
 			persistence_worker reader;
 			std::unique_ptr<world_runtime> sim;
@@ -4285,23 +4292,70 @@ namespace hb::server
 		// --- chat (.claude/design/plans/completed/chat_system.md) ---
 		// One line: validated, a token spent, broadcast to all entitled (speaker too); a failure sends chat_rejected.
 		void handle_chat(client_session& session, const hb::shared::net::chat_send_request& request, double now);
-		// Refuses one line: the moderation log AND the speaker's notice in one call, so no path can do only one.
-		// `raw_text` is the untrimmed line; the notice carries no text.
-		void reject_chat(client_session& session, std::uint8_t channel, std::string_view raw_text,
-		                 chat_reject_reason reason);
+		// The text gates every chat and whisper line passes (caps, empty, a '/' line, printable ASCII): nullopt and
+		// `trimmed` set when the line may go, else the refusal. Pure, so say, faction and whisper share one rule.
+		[[nodiscard]] static std::optional<hb::shared::net::chat_reject> check_chat_text(std::string_view raw_text,
+		                                                                               std::string_view& trimmed);
+		// Refuses one line: the speaker alone is told why (chat_rejected, no text). Refusals are not logged.
+		static void reject_chat(client_session& session, hb::shared::net::chat_reject reason);
 		// Routes a validated line: say to every observer of the speaker, faction to the speaker's side plus every
-		// traveler. Returns the recipient count for the moderation log.
-		[[nodiscard]] int broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
+		// traveler.
+		void broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line);
 		// Scrambles one line (Confuse Language #42; legacy world 0101): pure and seeded, so one broadcast jumbles once.
 		// Length and spaces survive (as in 1999, Game.cpp:9730), every other byte a lowercase letter.
 		[[nodiscard]] static std::string jumble_chat_text(std::string_view text, std::uint32_t seed);
 		// Refill this player's chat bucket for the elapsed time and take one token. False when the bucket is
 		// empty, which is the rate-limit breach - the caller drops the line.
 		[[nodiscard]] bool take_chat_token(client_session& session, double now);
-		// Records every line, accepted or refused, in the moderation log (chat_system.md phase 8): the raw channel
-		// byte and raw text, 0 recipients for a rejection. Buffered; a failure never affects delivery.
-		void log_chat_line(const client_session& session, std::uint8_t channel, std::string_view text,
-		                   chat_reject_reason reason, int recipients);
+
+		// --- whispers (HB-0562) ---
+		// One whisper: the chat text gates and the chat token (the dead may whisper), then delivered to the named
+		// online character with an echo to the sender, or answered whisper_undelivered.
+		void handle_whisper(client_session& session, const hb::shared::net::whisper_send_request& request, double now);
+		// The ignore hook: true when `recipient` ignores `sender`, who then reads as offline. Always false until HB-0563
+		// adds the list.
+		[[nodiscard]] static bool is_ignoring(const client_session& recipient, const client_session& sender);
+		// Sends the two whisper_message copies: received to the recipient, the sent echo to the sender. Confuse
+		// Language scrambles them as it does chat, the real text being what is logged.
+		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text);
+		// A name nobody online answers to: one indexed hb_player characters read on the writer, off the tick, decides
+		// no_such_character or not_online; the completion answers the sender if it is still in the world.
+		void answer_offline_whisper(client_session& sender, const std::string& target_name);
+		// The lookup's verdict from the characters count: 0 is no_such_character, anything else (a failed read
+		// included) not_online.
+		[[nodiscard]] static hb::shared::net::whisper_undelivered_reason whisper_lookup_reason(std::int64_t found);
+		static void send_whisper_undelivered(client_session& sender, std::string_view target_name,
+		                                     hb::shared::net::whisper_undelivered_reason reason);
+		// One presence query: its own bucket (excess dropped silently), the online flag per asked name, an ignoring
+		// character reading 0.
+		void handle_whisper_presence_query(client_session& session,
+		                                   const hb::shared::net::whisper_presence_query& query, double now);
+		[[nodiscard]] bool take_presence_query_token(client_session& session, double now);
+		static constexpr int presence_query_burst = 4;               // queries a burst may carry
+		static constexpr double presence_query_refill_seconds = 5.0; // one back per 5 s (the client asks every 15 s)
+
+		// --- the chat log (HB-0562: hb_logistics.chat_messages, every DELIVERED line, kept 7 days) ---
+		// Queues one delivered line; the queue goes to the writer as one multi-row insert at the next flush.
+		// `recipient` is set for a whisper only.
+		void log_chat_line(const client_session& speaker, hb::shared::net::chat_channel channel, std::string_view text,
+		                   const client_session* recipient);
+		// chat_messages as the queue's rows carry it (the table's id is its own AUTO_INCREMENT).
+		[[nodiscard]] static const row_shape& chat_messages_shape();
+		// Hands the queued lines to the writer when the flush interval has passed (or `force`).
+		void flush_chat_log(double now, bool force);
+		// Deletes lines older than the retention, in batches: at boot and hourly.
+		void purge_old_chat_messages(double now);
+		// The flush and purge clocks (monotonic seconds).
+		static constexpr double chat_log_flush_seconds = 5.0;
+		static constexpr double chat_log_purge_seconds = 60.0 * 60.0;
+		static constexpr int chat_log_retention_days = 7;
+		static constexpr std::int64_t seconds_per_day = 24 * 60 * 60;
+		static constexpr std::int64_t chat_log_retention_seconds = chat_log_retention_days * seconds_per_day;
+		// A burst never grows the queue past this before the timer: it flushes at once instead.
+		static constexpr std::size_t chat_log_flush_rows = 256;
+		static constexpr std::string_view chat_messages_table = "chat_messages";
+		static constexpr std::string_view job_chat_log = "chat log";
+		static constexpr std::string_view job_whisper_lookup = "whisper lookup";
 
 		// --- chat commands (HB-0478) ---
 		// One command: rate limited with the chat bucket, resolved against the live rows at the caller's role, run,
@@ -4442,7 +4496,6 @@ namespace hb::server
 		spell_service& m_spells;       // static spell catalog + outcome sets + the shared status catalog
 		spell_shop_service& m_spell_shops; // static spell shop definitions + their spell listings
 		sky_service& m_sky;            // the server-owned day-night clock + per-map weather simulation
-		chat_log& m_chat_log;          // the JSONL moderation record; never read by the game, never sent to a player
 		persistence_worker& m_persistence; // the write-behind worker: every runtime write, and the barriers
 		persistence_worker& m_cache_reader; // the cache recheck's own reader thread (the writer itself in a TESTING run)
 		// The maps content constants name, resolved once at construction; 0 when hb_world lacks one.
@@ -4558,6 +4611,12 @@ namespace hb::server
 		// --- tick clock + the hitch report's per-phase timing ---
 		// Stamped once per tick for paths with no clock parameter (accept_clients, stream_to, stream_ground_fields).
 		double m_now_seconds = 0.0;
+		// HB-0562: delivered chat lines waiting for the next flush (chat_messages rows, in its shape's column order),
+		// and the flush and purge clocks (monotonic seconds; 0 = not yet).
+		std::vector<hb::shared::db::value_row> m_chat_log_rows;
+		double m_chat_log_flushed_seconds = 0.0;
+		double m_chat_log_purged_seconds = 0.0;
+		bool m_chat_log_purge_started = false; // the boot purge has run
 		double m_last_summon_abandon_seconds = 0.0; // monotonic time of the last summon abandonment sweep
 		double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save

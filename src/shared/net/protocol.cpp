@@ -1376,6 +1376,147 @@ namespace hb::shared::net
 	}
 
 	//----------------------------------------------------------------------------
+	// whispers (HB-0562)
+	//----------------------------------------------------------------------------
+
+	message whisper_send_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_fixed_string(target_name, character_name_size);
+		writer.write_string(text);
+		return writer.take();
+	}
+
+	std::optional<whisper_send_request> whisper_send_request::deserialize(const message& received)
+	{
+		return read_message<whisper_send_request>(received, [](payload_reader& reader, auto& request)
+		{
+			request.target_name = reader.read_fixed_string(character_name_size);
+			request.text = reader.read_string();
+		});
+	}
+
+	message whisper_message::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(direction));
+		writer.write_fixed_string(correspondent_name, character_name_size);
+		writer.write_u8(correspondent_side);
+		writer.write_u8(correspondent_gm);
+		writer.write_string(text);
+		return writer.take();
+	}
+
+	std::optional<whisper_message> whisper_message::deserialize(const message& received)
+	{
+		return read_message<whisper_message>(received, [](payload_reader& reader, auto& line)
+		{
+			line.direction = static_cast<whisper_direction>(reader.read_u8());
+			line.correspondent_name = reader.read_fixed_string(character_name_size);
+			line.correspondent_side = reader.read_u8();
+			line.correspondent_gm = reader.read_u8();
+			line.text = reader.read_string();
+		});
+	}
+
+	message whisper_undelivered::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_fixed_string(target_name, character_name_size);
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		return writer.take();
+	}
+
+	std::optional<whisper_undelivered> whisper_undelivered::deserialize(const message& received)
+	{
+		return read_message<whisper_undelivered>(received, [](payload_reader& reader, auto& notice)
+		{
+			notice.target_name = reader.read_fixed_string(character_name_size);
+			notice.reason = static_cast<whisper_undelivered_reason>(reader.read_u8());
+		});
+	}
+
+	message whisper_presence_query::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(names.size(), max_whisper_presence_names);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			writer.write_fixed_string(names[index], character_name_size);
+		}
+		return writer.take();
+	}
+
+	std::optional<whisper_presence_query> whisper_presence_query::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<whisper_presence_query> query =
+			read_message<whisper_presence_query>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count > max_whisper_presence_names)
+			{
+				well_formed = false;
+				return;
+			}
+			value.names.reserve(count);
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				value.names.push_back(reader.read_fixed_string(character_name_size));
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return query;
+	}
+
+	message whisper_presence::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_whisper_presence_names);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			writer.write_fixed_string(entries[index].name, character_name_size);
+			writer.write_u8(entries[index].online);
+		}
+		return writer.take();
+	}
+
+	std::optional<whisper_presence> whisper_presence::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<whisper_presence> presence =
+			read_message<whisper_presence>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count > max_whisper_presence_names)
+			{
+				well_formed = false;
+				return;
+			}
+			value.entries.reserve(count);
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				whisper_presence_entry entry;
+				entry.name = reader.read_fixed_string(character_name_size);
+				entry.online = reader.read_u8();
+				value.entries.push_back(std::move(entry));
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return presence;
+	}
+
+	//----------------------------------------------------------------------------
 	// chat commands (HB-0478)
 	//----------------------------------------------------------------------------
 

@@ -164,12 +164,17 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_notice = chat_chip_blocked;
 
 	// The ink of one chat line, for the overlay log and the dialog log alike: a notice takes no channel colour (it
-	// would read as something said), a faction line is red (lifted when you spoke it), anything else is say.
-	[[nodiscard]] inline constexpr color chat_line_ink(bool notice, bool own, bool faction)
+	// would read as something said), a faction line is red (lifted when you spoke it), a whisper is the 1999 grey either
+	// way (its tag says which way it went), anything else is say.
+	[[nodiscard]] inline constexpr color chat_line_ink(bool notice, bool own, bool faction, bool whisper = false)
 	{
 		if (notice)
 		{
 			return chat_notice;
+		}
+		if (whisper)
+		{
+			return chat_whisper;
 		}
 		if (faction)
 		{

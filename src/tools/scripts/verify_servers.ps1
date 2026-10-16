@@ -9,7 +9,7 @@
 #   ...
 #   Stop-VerifyServers; Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world
 #
-# WHY A PAIR. Under MySQL the two servers each own schemas (login: player; world: world + gamedata) and
+# WHY A PAIR. Under MySQL the two servers each own schemas (login: player; world: world + gamedata + logistics) and
 # each waits, bounded, for the other's: the login server waits for world, the world server waits for
 # player. So a serving world needs a login server beside it, and "world first, then login once it
 # listens" DEADLOCKS - the world never listens before player exists. Both start together; the order
@@ -61,6 +61,7 @@ function New-VerifyDatabaseBlock {
 			world    = $Names.world
 			player   = $Names.player
 			gamedata = $Names.gamedata
+			logistics = $Names.logistics
 		}
 	}
 }

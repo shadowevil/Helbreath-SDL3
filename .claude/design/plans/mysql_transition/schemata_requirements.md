@@ -575,3 +575,16 @@ write is gated on it, so it cannot call `migrate_and_ensure()`, which offers no 
 and our loader refuses `-- phase: after_columns` until then. Ask: a hook (e.g. `MigrateAndEnsureOptions::before_seed`)
 run once after the schema and after_columns passes and before after_schema, or a stepwise startup object. Acceptance:
 ensure.cpp becomes one `migrate_and_ensure()` call with the stamp in the hook, and after_columns files run.
+
+## Added 2026-10-15, from HB-0562 (logistics.chat_messages retention)
+
+**R47 - a delete with a row limit (low, blocks the chat table's 7-day purge). Not yet sent: Schemata unreachable.**
+`hb_logistics.chat_messages` keeps delivered chat for 7 days, and the world server should delete expired rows in
+batches (`sent_at < cutoff`, a few thousand rows per statement, repeated) so one purge never holds a long lock on a busy
+table. `schemata::where::lt` expresses the range, but `delete_rows` / `delete_rows_sql(dialect, schema, table, filter)`
+takes no limit or order and `Query::remove()` refuses `take()` (vendored 0.1.0-rc.20, `a57b643`, read by the sql agent,
+not run). Ask: a limited delete, e.g. `delete_rows(..., filter, limit)` (MySQL `DELETE ... ORDER BY ... LIMIT n`), that
+returns the rows removed. Acceptance: deleting 10,000 expired rows with limit 1,000 takes 10 calls and returns
+1,000 each time, then 0. Our side: the server's `purge_old_chat_messages` is a single call site that logs one warning
+at boot until this ships; rows accumulate past 7 days meanwhile (user accepted the trade, 2026-10-15). Our facade's
+`where` is equality-only too, so adopting needs a facade range form once R47 ships.

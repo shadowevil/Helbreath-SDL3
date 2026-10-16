@@ -1397,6 +1397,28 @@ namespace hb::client
 						m_chat.receive(*line);
 					}
 				}
+				else if (id == hb::shared::net::message_id::whisper_message)
+				{
+					// HB-0562: a whisper to us, or the server's echo of one we sent (never echoed locally)
+					if (const auto line = hb::shared::net::whisper_message::deserialize(incoming))
+					{
+						m_chat.receive_whisper(*line);
+					}
+				}
+				else if (id == hb::shared::net::message_id::whisper_undelivered)
+				{
+					if (const auto notice = hb::shared::net::whisper_undelivered::deserialize(incoming))
+					{
+						m_chat.receive_undelivered(*notice);
+					}
+				}
+				else if (id == hb::shared::net::message_id::whisper_presence)
+				{
+					if (const auto answer = hb::shared::net::whisper_presence::deserialize(incoming))
+					{
+						m_chat.receive_presence(*answer);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_command_result)
 				{
 					// the answer to our command, to us only: a local system line, never chat

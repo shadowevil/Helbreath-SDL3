@@ -13,6 +13,8 @@ namespace hb::shared::db
 			return "gamedata";
 		case schema_kind::player:
 			return "player";
+		case schema_kind::logistics:
+			return "logistics";
 		}
 		return "world";
 	}

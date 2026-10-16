@@ -46,6 +46,8 @@ namespace hb::client::chat_history_file
 				return "faction";
 			case line_channel::system:
 				return "system";
+			case line_channel::whisper:
+				return "whisper";
 			}
 			return "faction";
 		}

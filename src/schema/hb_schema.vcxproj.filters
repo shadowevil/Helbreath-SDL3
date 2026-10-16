@@ -27,6 +27,9 @@
     <ClCompile Include="models\gamedata_model.cpp">
       <Filter>helbreath\models</Filter>
     </ClCompile>
+    <ClCompile Include="models\logistics_model.cpp">
+      <Filter>helbreath\models</Filter>
+    </ClCompile>
     <ClCompile Include="models\player_model.cpp">
       <Filter>helbreath\models</Filter>
     </ClCompile>

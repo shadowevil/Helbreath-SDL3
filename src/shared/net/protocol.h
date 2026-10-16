@@ -210,6 +210,12 @@ namespace hb::shared::net
 		chat_value_options = 0x0208, // server -> the CALLER ONLY: those values
 		// HB-0597 dyes (layout at the struct). Id MEASURED free on 2026-10-15.
 		use_item_on_item_request = 0x0209, // client: use this owned tool item on that owned target item
+		// HB-0562 whispers (layouts at the structs). Ids MEASURED free on 2026-10-15.
+		whisper_send_request = 0x020A,   // client: say this privately to the named character
+		whisper_message = 0x020B,        // server: a whisper to you, or the echo of one you sent
+		whisper_undelivered = 0x020C,    // server -> the SENDER ONLY: your whisper reached nobody, and why
+		whisper_presence_query = 0x020D, // client: which of these names are online
+		whisper_presence = 0x020E,       // server -> the CALLER ONLY: the online flag per asked name
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1202,6 +1208,7 @@ namespace hb::shared::net
 	{
 		say = 0,     // everyone who can SEE the speaker, whatever their faction
 		faction = 1, // the speaker's faction, plus travelers (who read both and may not send)
+		whisper = 2, // HB-0562: one named character; travels only as whisper_* messages, never chat_send_request
 	};
 
 	// Client -> server: I said this. The client waits for the broadcast rather than drawing its own line; the
@@ -1226,7 +1233,7 @@ namespace hb::shared::net
 		too_long = 3,       // over chat_text_size
 		empty = 4,          // nothing but whitespace
 		not_printable = 5,  // a byte outside 0x20-0x7E
-		bad_channel = 6,    // a channel value that is neither say nor faction
+		bad_channel = 6,    // a channel value that is neither say nor faction (whisper has its own message)
 		command_as_chat = 7, // a line starting with '/': commands travel as chat_command_request, never as chat
 	};
 
@@ -1352,6 +1359,100 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<chat_rejected> deserialize(const message& received);
+	};
+
+	// --- whispers (HB-0562) ---
+
+	// Client -> server: say this to one named character. Layout: fixed character_name_size target, then the text as a
+	// u16-length string under the chat caps (chat_text_size visible, chat_wire_text_size bytes), checked by the server.
+	struct whisper_send_request
+	{
+		static constexpr message_id id = message_id::whisper_send_request;
+
+		std::string target_name; // <= character_name_size
+		std::string text;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_send_request> deserialize(const message& received);
+	};
+
+	// whisper_message.direction
+	enum class whisper_direction : std::uint8_t
+	{
+		received = 0, // someone whispered you; the correspondent is the sender
+		sent = 1,     // the echo of your own whisper; the correspondent is the recipient
+	};
+
+	// Server -> client: delivered to the recipient (received) and echoed to the sender (sent). Layout: u8 direction,
+	// fixed character_name_size correspondent, u8 correspondent side, u8 correspondent gm, u16-length text.
+	struct whisper_message
+	{
+		static constexpr message_id id = message_id::whisper_message;
+
+		whisper_direction direction = whisper_direction::received;
+		std::string correspondent_name;      // RAW, never localized
+		std::uint8_t correspondent_side = 0; // hb::shared::game::faction as a plain value
+		std::uint8_t correspondent_gm = 0;   // 1 = in GM mode when the line was sent
+		std::string text;                    // shortcodes unresolved
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_message> deserialize(const message& received);
+	};
+
+	// Why a whisper reached nobody. An ignoring recipient reads as not_online, so ignoring is never revealed.
+	// Never renumber a value.
+	enum class whisper_undelivered_reason : std::uint8_t
+	{
+		not_online = 0,
+		no_such_character = 1,
+		to_self = 2,
+	};
+
+	// Server -> the SENDER ONLY. Layout: fixed character_name_size target (as the sender wrote it), u8 reason.
+	struct whisper_undelivered
+	{
+		static constexpr message_id id = message_id::whisper_undelivered;
+
+		std::string target_name;
+		whisper_undelivered_reason reason = whisper_undelivered_reason::not_online;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_undelivered> deserialize(const message& received);
+	};
+
+	// The most names one presence query may ask about (a u8 count on the wire).
+	inline constexpr std::size_t max_whisper_presence_names = 32;
+
+	// Client -> server: are these characters online? Layout: u8 count (<= max_whisper_presence_names), then count
+	// fixed character_name_size names. Deserialize refuses a larger count or trailing bytes.
+	struct whisper_presence_query
+	{
+		static constexpr message_id id = message_id::whisper_presence_query;
+
+		std::vector<std::string> names;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_presence_query> deserialize(const message& received);
+	};
+
+	struct whisper_presence_entry
+	{
+		std::string name;
+		std::uint8_t online = 0; // 0 or 1; an ignoring character reads 0
+
+		[[nodiscard]] bool operator==(const whisper_presence_entry&) const = default;
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 count (<= max_whisper_presence_names), then per entry the fixed
+	// character_name_size name and a u8 online flag. Deserialize refuses a larger count or trailing bytes.
+	struct whisper_presence
+	{
+		static constexpr message_id id = message_id::whisper_presence;
+
+		std::vector<whisper_presence_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<whisper_presence> deserialize(const message& received);
 	};
 
 	// DEBUG aid: kill the character I am playing (DEF_CLAUDE_TESTING on both sides; the id stays unconditional).

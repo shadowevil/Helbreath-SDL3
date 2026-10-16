@@ -47,6 +47,15 @@ namespace hb::client
 		return m_tabs.empty() ? 0 : m_tabs.selected();
 	}
 
+	void dialog::set_tab_badge(int page, int count)
+	{
+		ensure_pages();
+		if (page >= 0)
+		{
+			m_tabs.set_badge(static_cast<std::size_t>(page), count);
+		}
+	}
+
 	void dialog::select_tab(int index)
 	{
 		ensure_pages();

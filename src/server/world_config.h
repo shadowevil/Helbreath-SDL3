@@ -1,6 +1,5 @@
 #pragma once
 
-#include "chat_log.h"
 #include "combat_config.h"
 #include "leveling.h"
 #include "sky_service.h"
@@ -123,7 +122,6 @@ namespace hb::server
 		leveling_config leveling;
 		ground_item_config ground;
 		sky_config sky;
-		chat_log_config chat_log;
 		creature_tuning creatures;
 		player_tuning players;
 		chat_tuning chat;

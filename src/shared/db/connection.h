@@ -36,13 +36,14 @@ namespace hb::shared::db
 		std::string password;
 	};
 
-	// The physical schema name of each kind: the live hb_world / hb_player / hb_gamedata, or a DEV verify
-	// run's hb_verify_<tag>_<stamp>_world / _player / _gamedata.
+	// The physical schema name of each kind: the live hb_world / hb_player / hb_gamedata / hb_logistics, or a DEV verify
+	// run's hb_verify_<tag>_<stamp>_world / _player / _gamedata / _logistics.
 	struct schema_names
 	{
 		std::string world;
 		std::string player;
 		std::string gamedata;
+		std::string logistics;
 	};
 
 	// MySQL's identifier limit, in bytes for the [a-z0-9_] schema names admitted here.

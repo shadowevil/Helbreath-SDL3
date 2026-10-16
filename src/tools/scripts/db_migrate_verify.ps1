@@ -309,6 +309,8 @@ try {
 	Write-Output '[1/10] static lints - the frozen legacy chain and the live data migrations, all three schemas'
 
 	$kinds = @('player', 'world', 'gamedata')
+	# logistics is newer than the frozen legacy chain: it has data migrations and a model, no chain to lint.
+	$builtKinds = $kinds + @('logistics')
 	$legacyCountFor = @{}
 	$dataIdsFor = @{}       # data migration ids that a FRESH schema runs (newest baseline onward)
 	$chainHashes = @{}      # '<kind>/<file>' -> committed-form sha256, for the chain manifest check
@@ -370,6 +372,8 @@ try {
 
 		Write-Output ("      {0,-9} legacy chain 0001..{1:d4} ({2} files, frozen), {3} data migration(s), {4} run on a fresh schema" -f $kind, $sorted[-1], $files.Count, $data.Count, $dataIdsFor[$kind].Count)
 	}
+
+	$dataIdsFor['logistics'] = Get-VerifyDataMigrationIds (Join-Path $repoRoot 'stage\server\db\logistics\data')
 
 	# The frozen chain's bytes: every file must match the manifest, and the manifest must list every file.
 	$chainPaths = @($chainHashes.Keys | Sort-Object)
@@ -483,7 +487,7 @@ try {
 	Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.world_exit; log = $pair.world_log }) $worldListening 'world server, cold boot'
 	Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, cold boot'
 	if (($pair.world_log + $pair.login_log) -match 'declares no') { Fail 'a migration was applied without a release declaration' }
-	foreach ($kind in $kinds) {
+	foreach ($kind in $builtKinds) {
 		$problem = Get-VerifySchemaProblem -Schema $names.$kind -DataIds $dataIdsFor[$kind] -Connection $connection
 		if ($null -ne $problem) { Fail $problem }
 		Write-Output ("      {0,-9} built from the model, stamped {1}, {2} data migration(s) recorded" -f $kind, $script:verify_expected_channel, $dataIdsFor[$kind].Count)
@@ -493,12 +497,12 @@ try {
 	Write-Output '[4/10] an unchanged reboot of the pair is a no-op'
 
 	$before = @{}
-	foreach ($kind in $kinds) { $before[$kind] = Get-SchemaState $names.$kind }
+	foreach ($kind in $builtKinds) { $before[$kind] = Get-SchemaState $names.$kind }
 	$pair = Invoke-VerifyServerPair -Directory $testDir -WorldExe $worldExe -LoginExe $loginExe -RunSeconds 1
 	if ($pair.timed_out) { Fail 'the warm pair did not exit within the timeout (stopped)' }
 	Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.world_exit; log = $pair.world_log }) $worldListening 'world server, warm boot'
 	Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, warm boot'
-	foreach ($kind in $kinds) {
+	foreach ($kind in $builtKinds) {
 		if ((Get-SchemaState $names.$kind) -ne $before[$kind]) {
 			Fail "$($names.$kind) changed on an unchanged reboot (DDL, history or fingerprint) - the ensure pass is not idempotent"
 		}
@@ -508,7 +512,7 @@ try {
 	# -----------------------------------------------------------------------------------------------
 	Write-Output '[5/10] cross-schema keys: X1-X11, X13-X15, one refused orphan per schema pair, two cascades'
 
-	$kindOf = @{ $names.world = 'world'; $names.player = 'player'; $names.gamedata = 'gamedata' }
+	$kindOf = @{ $names.world = 'world'; $names.player = 'player'; $names.gamedata = 'gamedata'; $names.logistics = 'logistics' }
 	$found = @{}
 	$keyRows = @(Invoke-HbMysql -Connection $connection -Query (
 			"SELECT k.TABLE_SCHEMA, k.TABLE_NAME, k.CONSTRAINT_NAME, GROUP_CONCAT(k.COLUMN_NAME ORDER BY k.ORDINAL_POSITION), " +
@@ -663,13 +667,13 @@ try {
 	# -----------------------------------------------------------------------------------------------
 	Write-Output '[9/10] the name guard - a schema name outside the admitted set is refused before connecting'
 
-	$guard = [pscustomobject]@{ world = "${guardPrefix}_world"; player = "${guardPrefix}_player"; gamedata = "${guardPrefix}_gamedata" }
+	$guard = [pscustomobject]@{ world = "${guardPrefix}_world"; player = "${guardPrefix}_player"; gamedata = "${guardPrefix}_gamedata"; logistics = "${guardPrefix}_logistics" }
 	$script:jsonConnection = @{ host = $connection.host; port = $deadPort; user = $connection.user; password = $connection.password }
 	Write-WorldJson $guard
 	$run = Invoke-VerifyServerAlone -Directory $testDir -Exe $worldExe -LogName 'worldserver.log' -Arguments @('--run-seconds', '2')
 	$line = Assert-Refused $run $worldListening $guard.world 'schema name outside the admitted set'
 	if ($run.log -match "Can't connect|\b2003\b") { Fail 'the guard let the name reach a connect attempt - it must refuse BEFORE connecting' }
-	foreach ($name in @($guard.world, $guard.player, $guard.gamedata)) {
+	foreach ($name in @($guard.world, $guard.player, $guard.gamedata, $guard.logistics)) {
 		if (Test-VerifySchemaExists $name $connection) { Fail "$name exists on the server" }
 	}
 	Write-Output "      refused before connecting: $($line.Substring(0, [math]::Min(120, $line.Length)))"
@@ -726,7 +730,7 @@ try {
 		Assert-Served ([pscustomobject]@{ timed_out = $false; exit = $pair.login_exit; log = $pair.login_log }) $loginListening 'login server, live upgrade, DEV opt-in'
 		Write-Output '      the DEV opt-in upgrades them: the live boot needs --allow-destructive-schema'
 	}
-	foreach ($kind in $kinds) {
+	foreach ($kind in $builtKinds) {
 		$recorded = @(Get-VerifyAppliedDataMigrations -Schema $upgrade.$kind -Connection $connection)
 		$missing = @($dataIdsFor[$kind] | Where-Object { $recorded -notcontains $_ })
 		if ($missing.Count -gt 0) { Fail "$($upgrade.$kind) did not apply $($missing -join ', ')" }
@@ -737,7 +741,7 @@ try {
 	# -----------------------------------------------------------------------------------------------
 	$total = $legacyCountFor['player'] + $legacyCountFor['world'] + $legacyCountFor['gamedata']
 	Write-Output ''
-	Write-Output ("PASS: all three schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, deleted migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting, the live schemas' copies upgraded by this build" -f $total, $crossSchemaKeys.Count)
+	Write-Output ("PASS: all four schemas built from the model ({0} frozen chain files linted), stamped, data migrations applied, reboot a no-op, {1} cross-schema keys enforced (orphans refused, cascade works), destructive drift refused then copied and applied under the DEV opt-in, edited migration refused, deleted migration refused, duplicate prefixes refused, names outside the admitted set refused before connecting, the live schemas' copies upgraded by this build" -f $total, $crossSchemaKeys.Count)
 	$exitCode = 0
 }
 catch {
@@ -754,11 +758,11 @@ finally {
 		try {
 			# the __pd_ copies too: anything under this run's player prefix that the steps left behind
 			$left = @(Invoke-HbMysql -Connection $connection -Query "SHOW DATABASES LIKE '$($names.player -replace '_', '\_')\_\_pd\_%'")
-			Remove-VerifySchemas -Names (@($names.gamedata, $names.player, $names.world) + $left) -Connection $connection | ForEach-Object { Write-Output "      $_" }
+			Remove-VerifySchemas -Names (@($names.logistics, $names.gamedata, $names.player, $names.world) + $left) -Connection $connection | ForEach-Object { Write-Output "      $_" }
 			if ($null -ne $upgrade) {
 				# step 10's copies and any __pd_ copy a DEV opt-in boot made of them
 				$upgradeLeft = @()
-				foreach ($kind in @('gamedata', 'player', 'world')) {
+				foreach ($kind in @('logistics', 'gamedata', 'player', 'world')) {
 					$upgradeLeft += @(Invoke-HbMysql -Connection $connection -Query "SHOW DATABASES LIKE '$($upgrade.$kind -replace '_', '\_')\_\_pd\_%'")
 					if (Test-VerifySchemaExists $upgrade.$kind $connection) {
 						$upgradeLeft += $upgrade.$kind

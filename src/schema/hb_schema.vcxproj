@@ -65,6 +65,7 @@
     <ClCompile Include="ensure.cpp" />
     <ClCompile Include="facade_self_test.cpp" />
     <ClCompile Include="models\gamedata_model.cpp" />
+    <ClCompile Include="models\logistics_model.cpp" />
     <ClCompile Include="models\player_model.cpp" />
     <ClCompile Include="models\world_model.cpp" />
     <ClCompile Include="schema.cpp" />

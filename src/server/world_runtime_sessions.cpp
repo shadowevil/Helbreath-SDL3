@@ -337,6 +337,7 @@ namespace hb::server
 		load_character_masteries(session, preloaded.masteries);
 		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
 		session.gm_available = preloaded.gm_available;
+		session.account_name = preloaded.account_name; // HB-0562: the chat log names accounts
 		session.role_level = hb::shared::game::player_role_level;
 		if (m_chat_commands.is_known_role(preloaded.role_level))
 		{
@@ -421,7 +422,9 @@ namespace hb::server
 	bool world_runtime::input_ends_arrival_grace(hb::shared::net::message_id id)
 	{
 		using hb::shared::net::message_id;
-		return id != message_id::server_time_request && id != message_id::move_request;
+		// HB-0562: the presence query is the Messages pane's own timer, not the player acting
+		return id != message_id::server_time_request && id != message_id::move_request &&
+		       id != message_id::whisper_presence_query;
 	}
 
 	bool world_runtime::arrival_protected(const client_session& session, double now)
@@ -709,6 +712,13 @@ namespace hb::server
 			break;
 		case message_id::chat_value_query:
 			route_timed_request<chat_value_query, &world_runtime::handle_chat_value_query>(session, incoming, now);
+			break;
+		case message_id::whisper_send_request:
+			route_timed_request<whisper_send_request, &world_runtime::handle_whisper>(session, incoming, now);
+			break;
+		case message_id::whisper_presence_query:
+			route_timed_request<whisper_presence_query, &world_runtime::handle_whisper_presence_query>(session, incoming,
+			                                                                                         now);
 			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:

@@ -258,6 +258,8 @@ namespace hb::client
 		[[nodiscard]] int title_content_width(screen_context& ctx) const;
 
 		[[nodiscard]] int active_page() const;
+		// an unread count shown as a badge after a tab's label (HB-0562); 0 or less shows none. Call it on a change only.
+		void set_tab_badge(int page, int count);
 		void request_close() { m_wants_close = true; }
 		void spawn(std::unique_ptr<dialog> child); // queue a child dialog for the manager to open
 

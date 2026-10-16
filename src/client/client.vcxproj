@@ -132,6 +132,8 @@
     <ClCompile Include="spell_book_dialog.cpp" />
     <ClCompile Include="chat_dialog.cpp" />
     <ClCompile Include="chat_history_file.cpp" />
+    <ClCompile Include="chat_messages_pane.cpp" />
+    <ClCompile Include="whisper_book.cpp" />
     <ClCompile Include="skills_dialog.cpp" />
     <ClCompile Include="spell_text.cpp" />
     <ClCompile Include="tooltip_style.cpp" />
@@ -313,6 +315,8 @@
     <ClInclude Include="chat_dialog.h" />
     <ClInclude Include="chat_message_face.h" />
     <ClInclude Include="chat_history_file.h" />
+    <ClInclude Include="chat_messages_pane.h" />
+    <ClInclude Include="whisper_book.h" />
     <ClInclude Include="skills_dialog.h" />
     <ClInclude Include="mastery_display.h" />
     <ClInclude Include="skills_placeholder.h" />

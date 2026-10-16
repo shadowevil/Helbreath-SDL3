@@ -14,6 +14,7 @@
 #include "ui_emoji_picker.h"    // the ':' shortcode list
 #include "ui_resize_grip.h" // the log's grip and its drag
 #include "ui_return_pill.h"  // the "N new messages" pill
+#include "whisper_book.h"    // the session's whispers, for the Messages pane (HB-0562)
 
 #ifdef DEF_CLAUDE_TESTING
 #include "agent_widget.h"
@@ -183,6 +184,29 @@ namespace hb::client
 		void refresh_palette(command_palette& palette, const command_palette::faces& face_set,
 		                     const dropdown_metrics& metrics, float scale, int width);
 
+		// --- whispers (HB-0562) ---
+
+		// the session's conversations; the Messages pane reads them and marks them read
+		[[nodiscard]] whisper_book& whispers()
+		{
+			return m_whispers;
+		}
+		[[nodiscard]] const whisper_book& whispers() const
+		{
+			return m_whispers;
+		}
+		// the viewer's own character name (the sender shown on their own bubbles)
+		[[nodiscard]] const std::string& viewer_name() const
+		{
+			return m_viewer_name;
+		}
+		// The Messages pane's send: the same gates as the input line (the cooldown, said on the status feed), then the
+		// wire. true = it went out.
+		bool send_whisper(const std::string& target, const std::string& text);
+		// Asks the server which correspondents are online; a no-op inside min_presence_query_seconds of the last ask
+		// (the server's bucket) or with no correspondents.
+		void request_presence();
+
 		// --- wire in ---
 
 		// One broadcast line, the speaker's own copy included (the client never echoes locally). Faction
@@ -191,6 +215,12 @@ namespace hb::client
 		// The server refused the line we just sent (speaker only). EVERY reason renders as a muted notice,
 		// even one the client already prevents: that arrival is client/server drift made visible.
 		void reject(hb::shared::net::chat_reject reason);
+		// HB-0562: a whisper to us, or the echo of one we sent: a whisper line in the log and a line in its conversation
+		void receive_whisper(const hb::shared::net::whisper_message& incoming);
+		// our whisper reached nobody: a system notice naming why
+		void receive_undelivered(const hb::shared::net::whisper_undelivered& notice);
+		// the online flag per asked correspondent
+		void receive_presence(const hb::shared::net::whisper_presence& answer);
 		// Who is reading: id and name mark the viewer's OWN lines; a factioned side hides the traveler's tag.
 		void set_viewer(std::uint32_t entity_id, std::string name, hb::shared::game::faction side);
 		// HB-0479: the viewer is in GM mode - the faction channel opens whatever the side (the server's rule too)
@@ -200,6 +230,9 @@ namespace hb::client
 
 		// The input line's send. The invoker is already consumed - `text` is what goes on the wire.
 		std::function<void(hb::shared::net::chat_channel channel, const std::string& text)> m_on_send;
+		// HB-0562: a whisper line out (the whisper channel and the Messages pane), and a presence query out
+		std::function<void(const std::string& target, const std::string& text)> m_on_whisper;
+		std::function<void(const std::vector<std::string>& names)> m_on_presence_query;
 		// HB-0478 command mode. The cached command list for this session (nullptr = none held), the localized
 		// text for a cache key, and the request out. A '/' line never reaches m_on_send.
 		std::function<const chat_command_defs*()> m_commands;
@@ -346,12 +379,16 @@ namespace hb::client
 			char character = '\0';
 			hb::shared::net::chat_channel channel = hb::shared::net::chat_channel::say;
 			// HB-0508: the channel stays selected for later lines until another is invoked or the empty-line
-			// clear drops it; sticky unless a row opts out (a future whisper keeps its target the same way)
+			// clear drops it; sticky unless a row opts out (the whisper keeps its target the same way)
 			bool sticky = true;
 		};
 
-		static constexpr std::array<channel_invoker, 1> chat_channel_invokers{{
+		// a row with no character is entered another way (the whisper, by the /to command), never by typing
+		static constexpr char no_invoker = '\0';
+
+		static constexpr std::array<channel_invoker, 2> chat_channel_invokers{{
 			{'!', hb::shared::net::chat_channel::faction},
+			{no_invoker, hb::shared::net::chat_channel::whisper},
 		}};
 
 		// whether the invoked channel survives into the next line (HB-0508); the default channel has no row
@@ -372,7 +409,7 @@ namespace hb::client
 		{
 			for (const channel_invoker& row : chat_channel_invokers)
 			{
-				if (row.character == character)
+				if (row.character != no_invoker && row.character == character)
 				{
 					return &row;
 				}
@@ -468,6 +505,22 @@ namespace hb::client
 		static constexpr std::string_view id_chip_faction = "chat.chip.faction";
 		static constexpr std::string_view id_chip_blocked = "chat.chip.faction_blocked";
 		static constexpr std::string_view id_chip_dead = "chat.chip.dead";
+		// HB-0562: the whisper channel's chip ("To {}"), the log tags each way, and the undelivered notices
+		static constexpr std::string_view id_chip_whisper = "chat.chip.whisper";
+		static constexpr std::string_view id_tag_whisper_from = "chat.tag.whisper_from";
+		static constexpr std::string_view id_tag_whisper_to = "chat.tag.whisper_to";
+		static constexpr std::string_view id_whisper_not_online = "chat.whisper.not_online";
+		static constexpr std::string_view id_whisper_no_such_character = "chat.whisper.no_such_character";
+		static constexpr std::string_view id_whisper_to_self = "chat.whisper.to_self";
+		static constexpr std::string_view id_whisper_undelivered = "chat.whisper.undelivered";
+		// "/to" takes the name alone: the invoker and one word; more is refused with this hint (user, 2026-10-16)
+		static constexpr std::string_view id_whisper_to_name_only = "chat.whisper.to_name_only";
+		static constexpr std::size_t to_command_words = 2;
+		// the /to command's id: the server's chat_command_id::to (hb_world chat_commands.id 6). The client runs it
+		// itself - it only enters the whisper channel - so it never goes on the wire.
+		static constexpr std::uint16_t command_id_whisper_to = 6;
+		// the server's presence bucket refills one ask per 5 s; the client never asks faster
+		static constexpr double min_presence_query_seconds = 5.0;
 		static constexpr std::string_view id_clear_hint = "chat.input.clear_channel";
 		static constexpr std::string_view id_return_pill = "chat.log.return";
 		// one line per chat_reject reason; an unrecognised byte falls to id_reject_unknown
@@ -478,6 +531,7 @@ namespace hb::client
 		static constexpr std::string_view id_reject_empty = "chat.rejected.empty";
 		static constexpr std::string_view id_reject_not_printable = "chat.rejected.not_printable";
 		static constexpr std::string_view id_reject_bad_channel = "chat.rejected.bad_channel";
+		static constexpr std::string_view id_reject_command_as_chat = "chat.rejected.command_as_chat";
 		static constexpr std::string_view id_reject_unknown = "chat.rejected.unknown";
 		// appended once a SECOND refusal with the same reason folds into one notice, at this repeat count
 		static constexpr std::string_view id_reject_repeat = "chat.rejected.repeat";
@@ -535,6 +589,22 @@ namespace hb::client
 		bool handle_invoker_text(char typed);
 		// a typed line in command mode: resolve the invoker, answer an unknown one locally, send the rest
 		void submit_command(const std::string& typed);
+		// HB-0562: /to <name> - the whisper channel latches on that name, and the line stays open on it
+		void enter_whisper(const std::string& target);
+		// the whisper target and its chip text, formatted once per target
+		void set_whisper_target(std::string target);
+		// the shared send gate: the local cooldown (said on the status feed when `announce`)
+		[[nodiscard]] bool cooldown_allows(bool announce);
+		// the space-separated words in a typed line
+		[[nodiscard]] static std::size_t word_count(std::string_view typed);
+		// the text checks both inputs share (the server's empty / '/' / printable rules): nullopt = it may go out
+		[[nodiscard]] static std::optional<hb::shared::net::chat_reject> local_text_refusal(std::string_view text);
+		// a fresh line carries the latched channel: a sticky one, and a whisper only while it has a target
+		[[nodiscard]] bool carries_channel() const;
+		// the whisper target a remembered line keeps: the channel's name on the whisper channel, none elsewhere
+		[[nodiscard]] std::string recorded_target() const;
+		// the notice text for an undelivered whisper
+		[[nodiscard]] static std::string undelivered_text(const hb::shared::net::whisper_undelivered& notice);
 		// the localized text of a command notice (the shared formatting of the server's and the local verdicts)
 		[[nodiscard]] std::string format_command_notice(std::uint16_t code, const std::vector<std::string>& args) const;
 		void note_recent_command(std::uint16_t command_id);
@@ -700,6 +770,7 @@ namespace hb::client
 			hb::shared::net::chat_channel channel = hb::shared::net::chat_channel::say;
 			bool command = false;
 			std::string text;
+			std::string whisper_target; // the whisper channel's name (empty on every other channel)
 
 			[[nodiscard]] bool operator==(const sent_line&) const = default;
 		};
@@ -778,7 +849,7 @@ namespace hb::client
 		std::deque<chat_line> m_lines;
 		std::uint64_t m_history_revision = 0;
 		std::uint64_t m_next_serial = 1;
-		filter_set m_history_filter{true, true, true};
+		filter_set m_history_filter{true, true, true, true};
 		bool m_history_write_failed = false; // a failed write is reported once, not at every retry
 		// the session's character, its file, and the lines not yet appended to it (the game never reads the file back)
 		std::string m_history_owner;
@@ -824,6 +895,11 @@ namespace hb::client
 		sent_line m_history_draft;        // what was being typed when cycling began
 		// LATCHED, not derived from the text: the invoker never reaches the field. Reset to say on open.
 		hb::shared::net::chat_channel m_channel = hb::shared::net::chat_channel::say;
+		// HB-0562: who the whisper channel sends to, and its chip text ("To <name>"), formatted when it changes
+		std::string m_whisper_target;
+		std::string m_whisper_chip;
+		whisper_book m_whispers;
+		double m_last_presence_query = -min_presence_query_seconds; // m_clock_seconds of the last ask
 		// consecutive discrete backspaces on the empty faction line; any other input resets it
 		int m_channel_clear_presses = 0;
 		// A backslash just landed at position zero and the NEXT character decides what it meant. It lives

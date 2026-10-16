@@ -161,6 +161,29 @@ namespace hb::client
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
 		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
 		{ send_chat_request(channel, text); };
+		// HB-0562: whispers (the whisper channel and the Messages pane) and the Messages pane's presence ask; the line
+		// renders when the server's echo arrives, never locally
+		m_chat.m_on_whisper = [this](const std::string& target, const std::string& text)
+		{
+			if (!m_networked)
+			{
+				return; // whispers are server-routed; a local test has nobody to deliver to
+			}
+			hb::shared::net::whisper_send_request request;
+			request.target_name = target;
+			request.text = text;
+			m_connection.queue(request.serialize());
+		};
+		m_chat.m_on_presence_query = [this](const std::vector<std::string>& names)
+		{
+			if (!m_networked)
+			{
+				return;
+			}
+			hb::shared::net::whisper_presence_query query;
+			query.names = names;
+			m_connection.queue(query.serialize());
+		};
 		// HB-0478: "/" lines resolve against the cached command list and go out as commands, never as chat
 		m_chat.m_commands = [this]() { return &m_context.content.chat_commands(); };
 		m_chat.m_resolve_text = [this](const std::string& key)

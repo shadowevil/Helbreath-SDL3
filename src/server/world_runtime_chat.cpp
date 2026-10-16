@@ -1,17 +1,23 @@
 #include "world_runtime.h"
 
+#include "persistence_player.h"
+
+#include "shared/game/character_creation.h"
 #include "shared/game/chat_command_parse.h"
 #include "shared/game/rich_text_parse.h"
 #include "shared/util/ascii.h"
 #include "shared/util/log.h"
+#include "shared/util/unix_time.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
-// The world runtime's chat: speaking gates, jumbling, broadcast and the chat log.
+// The world runtime's chat: speaking gates, jumbling, broadcast, whispers and the chat log.
 // Members declared in world_runtime.h.
 
 namespace hb::server
@@ -24,58 +30,29 @@ namespace hb::server
 	{
 		namespace net = hb::shared::net;
 		namespace game = hb::shared::game;
-		// Every rejection is logged, recorded raw in the moderation log, and noticed to the speaker. The client
-		// mirrors these rules, so a notice that arrives proves a client gate is missing.
-		const auto channel_byte = static_cast<std::uint8_t>(request.channel);
+		// Every rejection is logged and noticed to the speaker. The client mirrors these rules, so a notice that
+		// arrives proves a client gate is missing.
 		if (request.channel != net::chat_channel::say && request.channel != net::chat_channel::faction)
 		{
-			// a raw wire byte, so an unknown value must never reach the routing
+			// a raw wire byte, so an unknown value must never reach the routing; whisper has its own message
 			log::debug("chat dropped from '{}': unknown channel {}", session.name,
 			           static_cast<std::uint8_t>(request.channel));
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::bad_channel);
+			reject_chat(session, net::chat_reject::bad_channel);
 			return;
 		}
-		// HB-0481: the wire allows markers on top of the visible cap; the cap itself counts visible characters
-		const std::size_t visible_chars =
-			hb::shared::game::rich_text::visible_length(request.text, hb::shared::game::rich_text::typed_syntax);
-		if (request.text.size() > net::chat_wire_text_size || visible_chars > net::chat_text_size)
+		std::string_view trimmed;
+		if (const std::optional<net::chat_reject> refused = check_chat_text(request.text, trimmed))
 		{
-			log::debug("chat dropped from '{}': {} bytes / {} visible over the {} / {} caps", session.name,
-			           request.text.size(), visible_chars, net::chat_wire_text_size, net::chat_text_size);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::too_long);
+			log::debug("chat dropped from '{}': text gate {}", session.name, static_cast<int>(*refused));
+			reject_chat(session, *refused);
 			return;
-		}
-		const std::string_view trimmed = trim_chat_text(request.text);
-		if (trimmed.empty())
-		{
-			log::debug("chat dropped from '{}': nothing left after trimming", session.name);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::empty);
-			return;
-		}
-		if (trimmed.front() == hb::shared::game::chat_command_prefix)
-		{
-			// A command line is never broadcast, whatever follows the '/' (HB-0478).
-			log::debug("chat dropped from '{}': a '/' line is a command, not chat", session.name);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::command_as_chat);
-			return;
-		}
-		for (const char raw : trimmed)
-		{
-			const auto byte = static_cast<std::uint8_t>(raw);
-			if (byte < hb::shared::ascii::printable_first || byte > hb::shared::ascii::printable_last)
-			{
-				log::debug("chat dropped from '{}': byte 0x{:02x} is outside printable ASCII", session.name,
-				           static_cast<std::uint8_t>(byte));
-				reject_chat(session, channel_byte, request.text, chat_reject_reason::not_printable);
-				return;
-			}
 		}
 		// --- who may speak (strongest gate first) ---
 		if (session.dead)
 		{
 			// A dead player says nothing on any channel (user, 2026-09-04); the client mirrors it with a DEAD chip.
 			log::debug("chat dropped from '{}': a dead player may not speak on any channel", session.name);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::dead);
+			reject_chat(session, net::chat_reject::dead);
 			return;
 		}
 		const game::faction side = session.entity.get_faction();
@@ -84,14 +61,14 @@ namespace hb::server
 		{
 			// a traveler reads both faction channels and speaks on neither; the client already says so
 			log::debug("chat dropped from '{}': a traveler may not speak on the faction channel", session.name);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::traveler_faction);
+			reject_chat(session, net::chat_reject::no_faction);
 			return;
 		}
 		if (!take_chat_token(session, now))
 		{
 			log::debug("chat dropped from '{}': rate limited (1 line per {}s, burst {})", session.name,
 			           m_chat_tuning.rate_period_seconds, m_chat_tuning.rate_burst);
-			reject_chat(session, channel_byte, request.text, chat_reject_reason::rate_limited);
+			reject_chat(session, net::chat_reject::rate_limited);
 			return;
 		}
 		net::chat_message line;
@@ -102,54 +79,46 @@ namespace hb::server
 		line.speaker_side = static_cast<std::uint8_t>(side);
 		line.speaker_gm = session.gm_mode ? 1 : 0;
 		line.text = std::string(trimmed); // shortcodes stay unresolved - substitution is a client render step
-		const int recipients = broadcast_chat(session, line);
-		// Logged after the broadcast for the real reach; the text is the trimmed line that went out.
-		log_chat_line(session, channel_byte, line.text, chat_reject_reason::accepted, recipients);
+		broadcast_chat(session, line);
+		log_chat_line(session, request.channel, line.text, nullptr);
 	}
 
-	void world_runtime::reject_chat(client_session& session, std::uint8_t channel, std::string_view raw_text,
-	                                chat_reject_reason reason)
+	std::optional<hb::shared::net::chat_reject> world_runtime::check_chat_text(std::string_view raw_text,
+	                                                                          std::string_view& trimmed)
 	{
 		namespace net = hb::shared::net;
-		if (reason == chat_reject_reason::accepted)
+		// HB-0481: the wire allows markers on top of the visible cap; the cap itself counts visible characters
+		const std::size_t visible_chars =
+			hb::shared::game::rich_text::visible_length(raw_text, hb::shared::game::rich_text::typed_syntax);
+		if (raw_text.size() > net::chat_wire_text_size || visible_chars > net::chat_text_size)
 		{
-			return; // not a refusal - an accepted line is logged by handle_chat with its real reach
+			return net::chat_reject::too_long;
 		}
-		log_chat_line(session, channel, raw_text, reason, 0);
-		// Log and wire reasons are separate vocabularies (a human later, the client now); this switch is the only
-		// bridge, written out in full so a new reason shows up in review.
-		net::chat_rejected notice;
-		switch (reason)
+		trimmed = trim_chat_text(raw_text);
+		if (trimmed.empty())
 		{
-		case chat_reject_reason::rate_limited:
-			notice.reason = net::chat_reject::rate_limited;
-			break;
-		case chat_reject_reason::too_long:
-			notice.reason = net::chat_reject::too_long;
-			break;
-		case chat_reject_reason::not_printable:
-			notice.reason = net::chat_reject::not_printable;
-			break;
-		case chat_reject_reason::empty:
-			notice.reason = net::chat_reject::empty;
-			break;
-		case chat_reject_reason::traveler_faction:
-			// the log names the rule, the wire names what the speaker lacks
-			notice.reason = net::chat_reject::no_faction;
-			break;
-		case chat_reject_reason::bad_channel:
-			notice.reason = net::chat_reject::bad_channel;
-			break;
-		case chat_reject_reason::dead:
-			notice.reason = net::chat_reject::dead;
-			break;
-		case chat_reject_reason::command_as_chat:
-			notice.reason = net::chat_reject::command_as_chat;
-			break;
-		case chat_reject_reason::accepted:
-		default:
-			return; // unreachable (guarded above), and an unmapped reason tells the speaker nothing false
+			return net::chat_reject::empty;
 		}
+		if (trimmed.front() == hb::shared::game::chat_command_prefix)
+		{
+			// A command line is never delivered, whatever follows the '/' (HB-0478).
+			return net::chat_reject::command_as_chat;
+		}
+		for (const char raw : trimmed)
+		{
+			const auto byte = static_cast<std::uint8_t>(raw);
+			if (byte < hb::shared::ascii::printable_first || byte > hb::shared::ascii::printable_last)
+			{
+				return net::chat_reject::not_printable;
+			}
+		}
+		return std::nullopt;
+	}
+
+	void world_runtime::reject_chat(client_session& session, hb::shared::net::chat_reject reason)
+	{
+		hb::shared::net::chat_rejected notice;
+		notice.reason = reason;
 		// The speaker only: broadcasting a refusal would amplify a spammer. No text; the client has it.
 		session.conn.queue_message(notice.serialize());
 	}
@@ -174,7 +143,7 @@ namespace hb::server
 		return out;
 	}
 
-	int world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line)
+	void world_runtime::broadcast_chat(const client_session& speaker, const hb::shared::net::chat_message& line)
 	{
 		const hb::shared::net::message serialized = line.serialize();
 		const std::uint32_t speaker_id = speaker.entity.id();
@@ -195,7 +164,6 @@ namespace hb::server
 			}
 			return *scrambled;
 		};
-		int recipients = 0;
 		for (client_session& observer : m_clients)
 		{
 			if (!observer.entered)
@@ -221,29 +189,8 @@ namespace hb::server
 				// Either end: outgoing when the speaker carries it, incoming when this listener does.
 				const bool jumbled = speaker_jumbles || status_jumbles_chat(observer.statuses);
 				observer.conn.queue_message(jumbled ? scrambled_message() : serialized);
-				++recipients;
 			}
 		}
-		return recipients;
-	}
-
-	void world_runtime::log_chat_line(const client_session& session, std::uint8_t channel,
-	                                  std::string_view text, chat_reject_reason reason, int recipients)
-	{
-		chat_log_entry entry;
-		// The account id matters most: bans are per account, and a name is the first thing changed.
-		entry.account_id = session.account_id;
-		entry.character_id = session.character_id;
-		entry.character = session.name;
-		entry.side = session.entity.get_faction();
-		entry.channel = channel;
-		entry.map = std::string(m_maps.label_of(session.map_id));
-		entry.x = session.entity.tile_x();
-		entry.y = session.entity.tile_y();
-		entry.text = std::string(text);
-		entry.reason = reason;
-		entry.recipients = recipients;
-		m_chat_log.write(entry);
 	}
 
 	bool world_runtime::take_chat_token(client_session& session, double now)
@@ -264,4 +211,245 @@ namespace hb::server
 		session.chat_tokens -= 1.0;
 		return true;
 	}
+
+	// --- whispers (HB-0562) ---
+
+	void world_runtime::handle_whisper(client_session& session, const hb::shared::net::whisper_send_request& request,
+	                                   double now)
+	{
+		namespace net = hb::shared::net;
+		std::string_view trimmed;
+		if (const std::optional<net::chat_reject> refused = check_chat_text(request.text, trimmed))
+		{
+			log::debug("whisper dropped from '{}': text gate {}", session.name, static_cast<int>(*refused));
+			reject_chat(session, *refused);
+			return;
+		}
+		// The dead may whisper: a whisper touches nothing in the world (HB-0562).
+		if (!take_chat_token(session, now))
+		{
+			reject_chat(session, net::chat_reject::rate_limited);
+			return;
+		}
+		if (hb::shared::ascii::iequals(request.target_name, session.name))
+		{
+			send_whisper_undelivered(session, request.target_name, net::whisper_undelivered_reason::to_self);
+			return;
+		}
+		client_session* recipient = find_session_by_name(request.target_name);
+		if (recipient == nullptr)
+		{
+			answer_offline_whisper(session, request.target_name);
+			return;
+		}
+		if (is_ignoring(*recipient, session))
+		{
+			// ignored reads as offline by the same read and timing as a truly offline name, so it never shows
+			answer_offline_whisper(session, request.target_name);
+			return;
+		}
+		deliver_whisper(session, *recipient, std::string(trimmed));
+	}
+
+	bool world_runtime::is_ignoring(const client_session& /*recipient*/, const client_session& /*sender*/)
+	{
+		// HB-0563 adds the ignore list; until then nobody ignores anybody.
+		return false;
+	}
+
+	void world_runtime::deliver_whisper(client_session& sender, client_session& recipient, const std::string& text)
+	{
+		namespace net = hb::shared::net;
+		// Confuse Language as on chat: the sender's status scrambles both copies, the recipient's only its own.
+		const bool sender_jumbles = status_jumbles_chat(sender.statuses);
+		const bool recipient_jumbles = sender_jumbles || status_jumbles_chat(recipient.statuses);
+		std::string scrambled;
+		if (recipient_jumbles)
+		{
+			scrambled = jumble_chat_text(text, static_cast<std::uint32_t>(m_roll.range(0, chat_jumble_seed_max)));
+		}
+
+		net::whisper_message received;
+		received.direction = net::whisper_direction::received;
+		received.correspondent_name = sender.name;
+		received.correspondent_side = static_cast<std::uint8_t>(sender.entity.get_faction());
+		received.correspondent_gm = sender.gm_mode ? 1 : 0;
+		received.text = recipient_jumbles ? scrambled : text;
+		recipient.conn.queue_message(received.serialize());
+
+		net::whisper_message echo;
+		echo.direction = net::whisper_direction::sent;
+		echo.correspondent_name = recipient.name; // the recipient's own spelling, whatever case the sender typed
+		echo.correspondent_side = static_cast<std::uint8_t>(recipient.entity.get_faction());
+		echo.correspondent_gm = recipient.gm_mode ? 1 : 0;
+		echo.text = sender_jumbles ? scrambled : text;
+		sender.conn.queue_message(echo.serialize());
+
+		log_chat_line(sender, net::chat_channel::whisper, text, &recipient);
+	}
+
+	void world_runtime::answer_offline_whisper(client_session& sender, const std::string& target_name)
+	{
+		namespace net = hb::shared::net;
+		if (!hb::shared::game::is_valid_name(target_name))
+		{
+			// no character can carry a name outside the name rule, so no read is needed
+			send_whisper_undelivered(sender, target_name, net::whisper_undelivered_reason::no_such_character);
+			return;
+		}
+		// One indexed read (characters.name is unique) on the writer, off the tick; the chat token above bounds how
+		// often a player can ask. The read captures values only; the runtime pointer rides through untouched to the
+		// completion, which runs on the tick and answers only a sender still in the world (R5).
+		const std::int64_t sender_id = sender.character_id;
+		world_runtime* const runtime = this;
+		m_persistence.enqueue(read_job{
+			std::string(job_whisper_lookup),
+			[runtime, sender_id, target_name](hb::shared::db::connection& connection) -> persistence_completion
+			{
+				hb::shared::db::database& player = connection.view(hb::shared::db::schema_kind::player);
+				const net::whisper_undelivered_reason reason =
+					whisper_lookup_reason(player.count(std::string(characters_table), {{"name", target_name}}));
+				return [runtime, sender_id, target_name, reason]()
+				{
+					client_session* waiting = runtime->find_session_by_character(sender_id);
+					if (waiting != nullptr)
+					{
+						send_whisper_undelivered(*waiting, target_name, reason);
+					}
+				};
+			}});
+	}
+
+	hb::shared::net::whisper_undelivered_reason world_runtime::whisper_lookup_reason(std::int64_t found)
+	{
+		// A failed read (-1) answers not_online: a name that may exist is never called unknown.
+		return found == 0 ? hb::shared::net::whisper_undelivered_reason::no_such_character
+		                  : hb::shared::net::whisper_undelivered_reason::not_online;
+	}
+
+	void world_runtime::send_whisper_undelivered(client_session& sender, std::string_view target_name,
+	                                             hb::shared::net::whisper_undelivered_reason reason)
+	{
+		hb::shared::net::whisper_undelivered notice;
+		notice.target_name = std::string(target_name);
+		notice.reason = reason;
+		sender.conn.queue_message(notice.serialize());
+	}
+
+	void world_runtime::handle_whisper_presence_query(client_session& session,
+	                                                  const hb::shared::net::whisper_presence_query& query, double now)
+	{
+		namespace net = hb::shared::net;
+		if (!take_presence_query_token(session, now))
+		{
+			return; // the pane asks again on its timer; excess is dropped without a word
+		}
+		net::whisper_presence reply;
+		reply.entries.reserve(query.names.size());
+		for (const std::string& name : query.names)
+		{
+			const client_session* found = find_session_by_name(name);
+			const bool online = found != nullptr && !is_ignoring(*found, session);
+			reply.entries.push_back(net::whisper_presence_entry{name, static_cast<std::uint8_t>(online ? 1 : 0)});
+		}
+		session.conn.queue_message(reply.serialize());
+	}
+
+	bool world_runtime::take_presence_query_token(client_session& session, double now)
+	{
+		if (!session.presence_query_started)
+		{
+			session.presence_query_started = true;
+			session.presence_query_tokens_seconds = now; // the first query of the session: the bucket starts full
+			session.presence_query_tokens = static_cast<double>(presence_query_burst);
+		}
+		const double elapsed = std::max(0.0, now - session.presence_query_tokens_seconds);
+		session.presence_query_tokens_seconds = now;
+		session.presence_query_tokens = std::min(static_cast<double>(presence_query_burst),
+		                                         session.presence_query_tokens + elapsed / presence_query_refill_seconds);
+		if (session.presence_query_tokens < 1.0)
+		{
+			return false;
+		}
+		session.presence_query_tokens -= 1.0;
+		return true;
+	}
+
+	// --- the chat log (HB-0562) ---
+
+	void world_runtime::log_chat_line(const client_session& speaker, hb::shared::net::chat_channel channel,
+	                                  std::string_view text, const client_session* recipient)
+	{
+		using hb::shared::db::value;
+		hb::shared::db::value_row row;
+		row.reserve(chat_messages_shape().columns.size());
+		row.push_back(value{hb::shared::util::to_db(hb::shared::util::now_unix_seconds())}); // sent_at, Unix seconds
+		row.push_back(value{speaker.account_name});
+		row.push_back(value{speaker.name});
+		row.push_back(recipient != nullptr ? value{recipient->account_name} : value{nullptr});
+		row.push_back(recipient != nullptr ? value{recipient->name} : value{nullptr});
+		row.push_back(value{static_cast<std::int64_t>(channel)});
+		row.push_back(value{std::string(text)});
+		m_chat_log_rows.push_back(std::move(row));
+		if (m_chat_log_rows.size() >= chat_log_flush_rows)
+		{
+			flush_chat_log(m_now_seconds, true);
+		}
+	}
+
+	const row_shape& world_runtime::chat_messages_shape()
+	{
+		// id is the table's own AUTO_INCREMENT, so a replayed batch (a COMMIT that went unanswered) may log a line twice
+		static const row_shape shape{hb::shared::db::schema_kind::logistics,
+		                             std::string(chat_messages_table),
+		                             {"sent_at", "from_account", "from_character", "to_account", "to_character", "channel",
+		                              "message"},
+		                             {}};
+		return shape;
+	}
+
+	void world_runtime::flush_chat_log(double now, bool force)
+	{
+		if (!force && now - m_chat_log_flushed_seconds < chat_log_flush_seconds)
+		{
+			return;
+		}
+		m_chat_log_flushed_seconds = now;
+		if (m_chat_log_rows.empty())
+		{
+			return;
+		}
+		write_unit unit;
+		unit.label = std::string(job_chat_log);
+		unit.ops.reserve(m_chat_log_rows.size());
+		for (hb::shared::db::value_row& row : m_chat_log_rows)
+		{
+			// one shape side by side: the writer lands the whole queue as one multi-row insert
+			unit.ops.push_back(shaped_row(write_kind::insert, chat_messages_shape(), std::move(row)));
+		}
+		m_chat_log_rows.clear();
+		m_persistence.enqueue(std::move(unit));
+	}
+
+	void world_runtime::purge_old_chat_messages(double now)
+	{
+		const bool at_boot = !m_chat_log_purge_started;
+		if (!at_boot && now - m_chat_log_purged_seconds < chat_log_purge_seconds)
+		{
+			return;
+		}
+		m_chat_log_purge_started = true;
+		m_chat_log_purged_seconds = now;
+		// The cutoff is sent_at < now - the retention. The facade's delete matches equality only; a ranged, limited delete
+		// is pending (sql agent / Schemata), so nothing is removed yet. Said once, at boot.
+		if (at_boot)
+		{
+			const std::int64_t cutoff =
+				hb::shared::util::to_db(hb::shared::util::now_unix_seconds()) - chat_log_retention_seconds;
+			log::warning("chat log: rows older than {} days (sent_at < {}) cannot be purged yet - the database layer has "
+			             "no ranged delete (HB-0562)",
+			             chat_log_retention_days, cutoff);
+		}
+	}
+
 } // namespace hb::server

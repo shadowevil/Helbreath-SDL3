@@ -53,6 +53,8 @@ namespace hb::client
 			return lang::get(id_reject_not_printable);
 		case chat_reject::bad_channel:
 			return lang::get(id_reject_bad_channel);
+		case chat_reject::command_as_chat:
+			return lang::get(id_reject_command_as_chat);
 		}
 		return lang::get(id_reject_unknown);
 	}
@@ -99,7 +101,16 @@ namespace hb::client
 
 	std::string_view chat_overlay::channel_name(chat_channel channel)
 	{
-		return channel == chat_channel::faction ? "faction" : "say";
+		switch (channel)
+		{
+		case chat_channel::say:
+			return "say";
+		case chat_channel::faction:
+			return "faction";
+		case chat_channel::whisper:
+			return "whisper";
+		}
+		return "unknown";
 	}
 
 	chat_overlay::chat_overlay(screen_context& context)
@@ -305,6 +316,209 @@ namespace hb::client
 		append_line(std::move(line));
 	}
 
+	//============================================================================
+	// whispers (HB-0562)
+	//============================================================================
+
+	void chat_overlay::receive_whisper(const hb::shared::net::whisper_message& incoming)
+	{
+		const bool own = incoming.direction == hb::shared::net::whisper_direction::sent;
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::chat_message, "whisper_line", [&](journal_fields& fields)
+		{
+			fields.add("direction", own ? "sent" : "received")
+				.add("correspondent", incoming.correspondent_name)
+				.add("gm", incoming.correspondent_gm)
+				.add("text", incoming.text);
+		});
+#endif
+		chat_line line;
+		line.channel = line_channel::whisper;
+		line.speaker_name = incoming.correspondent_name;
+		line.speaker_side = static_cast<faction>(incoming.correspondent_side);
+		line.text = incoming.text;
+		line.own = own;
+		// the gm_tag leads a line FROM a GM; on our own echo the flag describes the recipient, so it is not drawn
+		line.speaker_gm = !own && incoming.correspondent_gm != 0;
+		line.arrived_at = chat_history_file::now_seconds();
+		std::string clock = chat_history_file::clock_text(line.arrived_at);
+		append_line(std::move(line));
+
+		m_whispers.record(incoming.correspondent_name, incoming.text, own, std::move(clock));
+		m_whispers.set_online(incoming.correspondent_name, true); // a whisper either way means they are on
+		if (own && m_channel == chat_channel::whisper
+		    && hb::shared::ascii::iequals(m_whisper_target, incoming.correspondent_name))
+		{
+			set_whisper_target(incoming.correspondent_name); // the chip takes the server's spelling of the name
+		}
+	}
+
+	std::string chat_overlay::undelivered_text(const hb::shared::net::whisper_undelivered& notice)
+	{
+		using hb::shared::net::whisper_undelivered_reason;
+		switch (notice.reason)
+		{
+		case whisper_undelivered_reason::not_online:
+			return format_one(id_whisper_not_online, notice.target_name);
+		case whisper_undelivered_reason::no_such_character:
+			return format_one(id_whisper_no_such_character, notice.target_name);
+		case whisper_undelivered_reason::to_self:
+			return std::string(lang::get(id_whisper_to_self));
+		}
+		return format_one(id_whisper_undelivered, notice.target_name);
+	}
+
+	void chat_overlay::receive_undelivered(const hb::shared::net::whisper_undelivered& notice)
+	{
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::chat_message, "whisper_undelivered", [&](journal_fields& fields)
+		{
+			fields.add("target", notice.target_name).add("reason", static_cast<int>(notice.reason));
+		});
+#endif
+		if (notice.reason != hb::shared::net::whisper_undelivered_reason::to_self)
+		{
+			m_whispers.set_online(notice.target_name, false);
+		}
+		append_system_line(undelivered_text(notice));
+	}
+
+	void chat_overlay::receive_presence(const hb::shared::net::whisper_presence& answer)
+	{
+		for (const hb::shared::net::whisper_presence_entry& entry : answer.entries)
+		{
+			m_whispers.set_online(entry.name, entry.online != 0);
+		}
+	}
+
+	void chat_overlay::request_presence()
+	{
+		if (m_clock_seconds - m_last_presence_query < min_presence_query_seconds || !m_on_presence_query)
+		{
+			return;
+		}
+		const std::vector<std::string> names = m_whispers.take_presence_query_names();
+		if (names.empty())
+		{
+			return;
+		}
+		m_last_presence_query = m_clock_seconds;
+		m_on_presence_query(names);
+	}
+
+	std::size_t chat_overlay::word_count(std::string_view typed)
+	{
+		std::size_t words = 0;
+		bool in_word = false;
+		for (const char letter : typed)
+		{
+			const bool space = letter == ' ';
+			if (!space && !in_word)
+			{
+				++words;
+			}
+			in_word = !space;
+		}
+		return words;
+	}
+
+	bool chat_overlay::carries_channel() const
+	{
+		// a whisper with no target has nobody to go to, so a fresh line opens on say instead
+		return channel_is_sticky(m_channel) && !(m_channel == chat_channel::whisper && m_whisper_target.empty());
+	}
+
+	std::string chat_overlay::recorded_target() const
+	{
+		return m_channel == chat_channel::whisper ? m_whisper_target : std::string{};
+	}
+
+	std::optional<hb::shared::net::chat_reject> chat_overlay::local_text_refusal(std::string_view text)
+	{
+		using hb::shared::net::chat_reject;
+		if (text.find_first_not_of(' ') == std::string_view::npos)
+		{
+			return chat_reject::empty; // nothing, or nothing but spaces
+		}
+		if (text.front() == hb::shared::game::chat_command_prefix)
+		{
+			return chat_reject::command_as_chat; // a '/' line is a command, never chat
+		}
+		const bool printable = std::ranges::all_of(text, [](char letter)
+		{
+			const auto byte = static_cast<std::uint8_t>(letter);
+			return byte >= hb::shared::ascii::printable_first && byte <= hb::shared::ascii::printable_last;
+		});
+		if (!printable)
+		{
+			return chat_reject::not_printable;
+		}
+		return std::nullopt;
+	}
+
+	bool chat_overlay::cooldown_allows(bool announce)
+	{
+		if (m_cooldown_seconds <= 0.0)
+		{
+			return true;
+		}
+		if (announce)
+		{
+			// the typed text is kept; the refusal is said once per attempt, never a silent drop
+			announce_refusal(hb::shared::net::chat_reject::rate_limited);
+		}
+		return false; // the local rate limit
+	}
+
+	bool chat_overlay::send_whisper(const std::string& target, const std::string& text)
+	{
+		// the dead may whisper (it touches nothing in the world): the gates are the input line's text checks and the
+		// shared cooldown, each said on the status feed, the typed text kept
+		if (target.empty())
+		{
+			return false;
+		}
+		if (const std::optional<hb::shared::net::chat_reject> refusal = local_text_refusal(text); refusal.has_value())
+		{
+			announce_refusal(*refusal);
+			return false;
+		}
+		if (!cooldown_allows(true))
+		{
+			return false;
+		}
+#ifdef DEF_CLAUDE_TESTING
+		journal_record(journal_channel::chat_message, "whisper_send", [&](journal_fields& fields)
+		{
+			fields.add("target", target).add("text", text).add("from", "messages");
+		});
+#endif
+		if (m_on_whisper)
+		{
+			m_on_whisper(target, text);
+		}
+		m_cooldown_seconds = chat_send_cooldown_seconds;
+		return true;
+	}
+
+	void chat_overlay::set_whisper_target(std::string target)
+	{
+		m_whisper_target = std::move(target);
+		m_whisper_chip = format_one(id_chip_whisper, m_whisper_target);
+	}
+
+	void chat_overlay::enter_whisper(const std::string& target)
+	{
+		set_whisper_target(target);
+		set_channel(chat_channel::whisper, "to_command");
+		// the command line becomes an empty whisper line, still open, so the first message can be typed at once
+		m_command_mode = false;
+		m_command_error.clear();
+		m_command_error_value.clear();
+		live_field().clear();
+		live_picker().close("whisper_entered");
+	}
+
 	void chat_overlay::append_line(chat_line&& line)
 	{
 		rewrap(line, faces());
@@ -408,6 +622,14 @@ namespace hb::client
 		{
 			composed.insert(composed.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
 		};
+		if (line.channel == line_channel::whisper)
+		{
+			// HB-0562: "[From Name]: " or "[To Name]: " says which way it went; the name is data, as for a speaker
+			const std::array<std::string, 1> correspondent{line.speaker_name};
+			append(rich_text::parse(lang::get(line.own ? id_tag_whisper_to : id_tag_whisper_from), correspondent));
+			append(rich_text::parse(line.text, {}, rich_text::typed_syntax));
+			return composed;
+		}
 		if (!viewer_has_side())
 		{
 			// a traveler receives BOTH faction channels and needs the side to tell them apart
@@ -573,6 +795,16 @@ namespace hb::client
 			m_held_notice.reset();
 			m_lines.clear();
 			m_rows.clear();
+			// the conversations, the target and the recalled whispers are this character's session too
+			m_whispers.clear();
+			m_whisper_target.clear();
+			m_whisper_chip.clear();
+			std::erase_if(m_history, [](const sent_line& line) { return line.channel == chat_channel::whisper; });
+			m_history_cursor = -1;
+			if (m_channel == chat_channel::whisper)
+			{
+				set_channel(chat_channel::say, "new_character");
+			}
 			m_scroll = 0;
 			m_unseen = 0;
 			m_layout_dirty = true;
@@ -839,7 +1071,7 @@ namespace hb::client
 			m_command_pending_id = 0;
 			m_command_error.clear();
 			m_command_error_value.clear();
-			if (channel_is_sticky(m_channel))
+			if (carries_channel())
 			{
 				set_channel(m_channel, "open_sticky");
 			}
@@ -1036,7 +1268,7 @@ namespace hb::client
 		m_field.set_active(true);
 		// HB-0508: a sticky channel carries into the new line; otherwise the line starts on say. Command mode is
 		// never carried (reset above): a '/' line is one-shot
-		if (channel_is_sticky(m_channel))
+		if (carries_channel())
 		{
 			set_channel(m_channel, "open_sticky");
 		}
@@ -1112,8 +1344,16 @@ namespace hb::client
 
 	bool chat_overlay::transmit(const std::string& payload, bool announce)
 	{
+		if (m_channel == chat_channel::whisper && m_whisper_target.empty())
+		{
+			// a whisper never goes out to nobody: the line drops back to say and the typed text is kept
+			set_channel(chat_channel::say, "whisper_no_target");
+			return false;
+		}
 		const chat_channel channel = m_channel;
-		if (viewer_is_dead())
+		const bool whisper = channel == chat_channel::whisper;
+		// the dead may whisper (HB-0562: it touches nothing in the world), never say or faction
+		if (!whisper && viewer_is_dead())
 		{
 			// the server refuses the dead on both channels; the typed text is kept and the chip says why
 			note_channel("dead");
@@ -1132,27 +1372,41 @@ namespace hb::client
 			}
 			return false;
 		}
-		if (m_cooldown_seconds > 0.0)
+		if (const std::optional<hb::shared::net::chat_reject> refusal = local_text_refusal(payload); refusal.has_value())
 		{
 			if (announce)
 			{
-				// the typed text is kept; the refusal is said once per attempt, never a silent drop
-				announce_refusal(hb::shared::net::chat_reject::rate_limited);
+				announce_refusal(*refusal);
 			}
-			return false; // the local rate limit
+			return false;
+		}
+		if (!cooldown_allows(announce))
+		{
+			return false;
 		}
 
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_send", [&](journal_fields& fields)
 		{
 			fields.add("channel", channel_name(channel)).add("text", payload);
+			if (whisper)
+			{
+				fields.add("target", m_whisper_target);
+			}
 		});
 #endif
-		if (m_on_send)
+		if (whisper)
+		{
+			if (m_on_whisper)
+			{
+				m_on_whisper(m_whisper_target, payload);
+			}
+		}
+		else if (m_on_send)
 		{
 			m_on_send(channel, payload);
 		}
-		remember_sent(sent_line{channel, false, payload});
+		remember_sent(sent_line{channel, false, payload, recorded_target()});
 		m_cooldown_seconds = chat_send_cooldown_seconds;
 		return true;
 	}
@@ -1183,6 +1437,14 @@ namespace hb::client
 		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
 		const chat_command_def* entry = held != nullptr ? chat_command_input::find(*held, word.invoker) : nullptr;
 		m_last_command_invoker = word.invoker;
+		if (entry != nullptr && entry->id == command_id_whisper_to && word_count(typed) > to_command_words)
+		{
+			// HB-0562 (user, 2026-10-16): "/to name text" is refused with a hint - nothing is sent, the channel is not
+			// entered, and the line stays to be corrected
+			m_command_error = std::string(lang::get(id_whisper_to_name_only));
+			m_command_error_value = live_field().get_value();
+			return;
+		}
 		if (entry == nullptr)
 		{
 			// unknown (or above this session's role: the server never lists those) is answered here, never sent
@@ -1206,6 +1468,14 @@ namespace hb::client
 		{
 			args.push_back(argument.text);
 		}
+		if (entry->id == command_id_whisper_to && !args.empty())
+		{
+			// HB-0562: the whisper channel is client state, so /to runs here and never goes on the wire
+			note_recent_command(entry->id);
+			remember_sent(sent_line{m_channel, true, typed, recorded_target()});
+			enter_whisper(args.front());
+			return;
+		}
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "chat_command", [&](journal_fields& fields)
 		{
@@ -1220,7 +1490,7 @@ namespace hb::client
 			m_next_request_id = 1;
 		}
 		note_recent_command(entry->id);
-		remember_sent(sent_line{m_channel, true, typed});
+		remember_sent(sent_line{m_channel, true, typed, recorded_target()});
 		if (m_on_command && m_on_command(entry->id, request_id, args))
 		{
 			m_command_pending_id = request_id; // the input stays, showing "sending", until the reply arrives
@@ -1268,7 +1538,18 @@ namespace hb::client
 	void chat_overlay::apply_line(const sent_line& line)
 	{
 		live_picker().close("history");
-		set_channel(line.channel, "history");
+		if (line.channel == chat_channel::whisper && line.whisper_target.empty())
+		{
+			set_channel(chat_channel::say, "history_no_target"); // a whisper with nobody to go to is never restored
+		}
+		else
+		{
+			if (line.channel == chat_channel::whisper)
+			{
+				set_whisper_target(line.whisper_target); // a recalled whisper goes back to whoever it went to
+			}
+			set_channel(line.channel, "history");
+		}
 		m_command_mode = line.command;
 		live_field().set_value(line.text); // the caret lands at the end
 	}
@@ -1282,7 +1563,7 @@ namespace hb::client
 			{
 				return; // Down with nothing recalled has nowhere to go
 			}
-			m_history_draft = sent_line{m_channel, m_command_mode, live_field().get_value()};
+			m_history_draft = sent_line{m_channel, m_command_mode, live_field().get_value(), recorded_target()};
 			m_history_cursor = newest;
 		}
 		m_history_cursor = std::clamp(m_history_cursor + step, 0, newest);
@@ -1757,8 +2038,8 @@ namespace hb::client
 			}
 			return;
 		}
-		// with no text left, what backspace clears is the CHANNEL, and only on discrete presses
-		if (m_channel != chat_channel::faction)
+		// with no text left, what backspace clears is a STICKY channel (faction, a whisper), and only on discrete presses
+		if (!channel_is_sticky(m_channel))
 		{
 			return;
 		}
@@ -2142,7 +2423,9 @@ namespace hb::client
 			}
 			const auto ink_alpha = scaled_alpha(untinted_color.a, alpha);
 			const color ink = with_alpha(
-				ui_colors::chat_line_ink(line.notice, line.own, line.channel == line_channel::faction), ink_alpha);
+				ui_colors::chat_line_ink(line.notice, line.own, line.channel == line_channel::faction,
+			                         line.channel == line_channel::whisper),
+				ink_alpha);
 			const color shade = with_alpha(ui_colors::text_shadow, ink_alpha);
 			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
 			int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
@@ -2241,6 +2524,10 @@ namespace hb::client
 		{
 			return command_chip();
 		}
+		if (m_channel == chat_channel::whisper)
+		{
+			return channel_chip{m_whisper_chip, ui_colors::chat_whisper}; // the dead may whisper, so it is never blocked
+		}
 		if (viewer_is_dead())
 		{
 			return channel_chip{lang::get(id_chip_dead), ui_colors::chat_chip_blocked};
@@ -2287,7 +2574,16 @@ namespace hb::client
 
 	color chat_overlay::input_ink() const
 	{
-		return m_channel == chat_channel::faction ? ui_colors::chat_faction_own : ui_colors::chat_say;
+		switch (m_channel)
+		{
+		case chat_channel::faction:
+			return ui_colors::chat_faction_own;
+		case chat_channel::whisper:
+			return ui_colors::chat_whisper;
+		case chat_channel::say:
+			return ui_colors::chat_say;
+		}
+		return ui_colors::chat_say;
 	}
 
 	void chat_overlay::draw_input_marks(renderer& target, font& body, const text_box& field, const rect& hairline,

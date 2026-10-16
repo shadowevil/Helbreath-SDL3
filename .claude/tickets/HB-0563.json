@@ -10,11 +10,11 @@
   ],
   "author": "user",
   "created": "2026-10-14T17:03:00Z",
-  "updated": "2026-10-15T17:57:40Z",
+  "updated": "2026-10-16T04:12:06Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "Social management: friends and ignores. This touches the client, the server and SQL.\n\n- **SQL:** add per-character friend and ignore tables, each with a cap.\n- **Server:**\n  - add, remove and list friends and ignores;\n  - push friends' online and offline presence, plus level and location if those may be shown;\n  - make the ignore list filter private messages and say chat.\n- **Client:** the Social section of the chat dialog. Friends and Ignored sit on the left. On the right is the list, showing level, location and online state, with message and remove buttons, and an add-by-name field.\n\nAgree the schema and packet contracts first. Any new enum or flag values go to the wiki.\n\nDepends on the chat dialog ticket and the kit widgets.\n\nPart of the dev-22-socials patch (user 2026-10-15).\n"
+  "body": "Social management: friends and ignores. This touches the client, the server and SQL.\n\n- **SQL:** add per-character friend and ignore tables, each with a cap.\n- **Server:**\n  - add, remove and list friends and ignores;\n  - push friends' online and offline presence, plus level and location if those may be shown;\n  - make the ignore list filter private messages and say chat.\n- **Client:** the Social section of the chat dialog. Friends and Ignored sit on the left. On the right is the list, showing level, location and online state, with message and remove buttons, and an add-by-name field.\n\nAgree the schema and packet contracts first. Any new enum or flag values go to the wiki.\n\nDepends on the chat dialog ticket and the kit widgets.\n\nPart of the dev-22-socials patch (user 2026-10-15).\n\n**User design, 2026-10-15 (queued after HB-0562):**\n\n- Starts once the HB-0562 whispers and chat logging land.\n- **Status is simple:** a green circle means online, a darker grey circle means offline. No other states.\n- **A friend who is also ignored** shows their name in red in the friends list.\n- HB-0562 already leaves the ignore hook in whisper delivery and presence (an ignored sender sees the recipient as offline); this ticket fills it.\n"
 }

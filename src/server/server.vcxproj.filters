@@ -205,6 +205,9 @@
     <ClCompile Include="world_runtime_self_test_dyes.cpp">
       <Filter>helbreath\self_test</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_whispers.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -217,6 +220,9 @@
     <ClCompile Include="chat_commands\cmd_spawn.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
+    <ClCompile Include="chat_commands\cmd_to.cpp">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClCompile>
     <ClCompile Include="chat_commands\cmd_create_item.cpp">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClCompile>
@@ -227,9 +233,6 @@
       <Filter>helbreath\chat\commands</Filter>
     </ClCompile>
     <ClCompile Include="app.cpp" />
-    <ClCompile Include="chat_log.cpp">
-      <Filter>helbreath\chat</Filter>
-    </ClCompile>
     <ClCompile Include="combat_config.cpp">
       <Filter>helbreath\config</Filter>
     </ClCompile>
@@ -482,6 +485,9 @@
     <ClInclude Include="chat_commands\cmd_spawn.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
+    <ClInclude Include="chat_commands\cmd_to.h">
+      <Filter>helbreath\chat\commands\cmd</Filter>
+    </ClInclude>
     <ClInclude Include="chat_commands\cmd_create_item.h">
       <Filter>helbreath\chat\commands\cmd</Filter>
     </ClInclude>
@@ -495,9 +501,6 @@
       <Filter>helbreath\spells</Filter>
     </ClInclude>
     <ClInclude Include="app.h" />
-    <ClInclude Include="chat_log.h">
-      <Filter>helbreath\chat</Filter>
-    </ClInclude>
     <ClInclude Include="combat_config.h">
       <Filter>helbreath\config</Filter>
     </ClInclude>

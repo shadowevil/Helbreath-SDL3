@@ -183,15 +183,17 @@ namespace hb::server
 			}
 
 			// HB-0478: the role, read last so it never gates the character's own reads. No row = player.
-			const auto account = source.select(schema_kind::player, std::string(accounts_table), {"is_gm_available"},
-			                                   {{"id", account_id}});
+			const auto account = source.select(schema_kind::player, std::string(accounts_table),
+			                                   {"is_gm_available", "name"}, {{"id", account_id}});
 			if (!account.has_value())
 			{
 				return stored_character_status::read_failed;
 			}
 			if (!account->empty())
 			{
-				loaded.gm_available = strict_row(*account, (*account)[0]).integer("is_gm_available") != 0;
+				const strict_row account_row(*account, (*account)[0]);
+				loaded.gm_available = account_row.integer("is_gm_available") != 0;
+				loaded.account_name = account_row.text("name"); // HB-0562: the chat log names accounts
 			}
 			const auto role = source.select(schema_kind::player, std::string(character_roles_table), {"role_level"},
 			                                by_character);

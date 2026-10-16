@@ -85,11 +85,11 @@ try {
 		Fail "self-test did not report PASSED (exit $($run.exit)); first ERROR: $firstError"
 	}
 	if (-not (Test-VerifySchemaExists $names.world $connection)) { Fail "the self-test boot did not create $($names.world)" }
-	foreach ($other in @($names.player, $names.gamedata)) {
+	foreach ($other in @($names.player, $names.gamedata, $names.logistics)) {
 		if (Test-VerifySchemaExists $other $connection) { Fail "a world-only --self-test boot created $other - it must ensure world alone" }
 	}
 
-	Write-Output 'PASS: world spawn-validation and reservation self-test passed (world-only boot: world ensured, player and gamedata untouched)'
+	Write-Output 'PASS: world spawn-validation and reservation self-test passed (world-only boot: world ensured, player, gamedata and logistics untouched)'
 	$exitCode = 0
 }
 catch {
@@ -99,7 +99,7 @@ finally {
 	Stop-VerifyServers
 	if ($null -ne $names) {
 		try {
-			Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "      $_" }
+			Remove-VerifySchemas -Names $names.logistics, $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "      $_" }
 		}
 		catch {
 			Write-Output "FAIL: could not drop this run's schemas: $($_.Exception.Message)"

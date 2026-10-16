@@ -28,6 +28,7 @@ namespace hb::client
 	chat_dialog::chat_dialog(chat_overlay& chat)
 		: closable_dialog(dialog_id::chat, std::string(lang::get(id_title)), dialog_tier::normal)
 		, m_chat(chat)
+		, m_messages(chat)
 	{
 		for (std::size_t channel = 0; channel < m_chips.size(); ++channel)
 		{
@@ -77,6 +78,8 @@ namespace hb::client
 			return ui_colors::chat_faction;
 		case line_channel::system:
 			return ui_colors::chat_notice;
+		case line_channel::whisper:
+			return ui_colors::chat_whisper;
 		}
 		return ui_colors::chat_say;
 	}
@@ -123,6 +126,8 @@ namespace hb::client
 		m_following = true;
 		m_settle = true;
 		m_built_revision = never_built; // build against the live history on the first layout
+		m_messages.open(ctx);
+		m_messages_badge = 0;
 	}
 
 	void chat_dialog::update(double step_seconds)
@@ -133,6 +138,23 @@ namespace hb::client
 			m_input->update(step_seconds);
 			sync_focus(); // the overlay may have put the line away (a send, Escape, a reply) or the hide just landed
 		}
+		m_messages.update(step_seconds, active_page() == messages_page);
+		// the Messages tab carries the unread count, so a whisper is seen from the Chat tab too
+		if (const int unread = m_chat.whispers().total_unread(); unread != m_messages_badge)
+		{
+			m_messages_badge = unread;
+			set_tab_badge(messages_page, unread);
+		}
+	}
+
+	void chat_dialog::dismiss()
+	{
+		if (m_messages.input_active())
+		{
+			m_messages.blur_input();
+			return;
+		}
+		closable_dialog::dismiss();
 	}
 
 	//========================================================================
@@ -162,14 +184,18 @@ namespace hb::client
 
 	void chat_dialog::blur_on_outside_press(const screen_context& ctx, const event& press)
 	{
-		if (!m_input || !m_input->is_active() || press.type != event_type::mouse_button_down ||
-		    press.button != mouse_button::left)
+		if (press.type != event_type::mouse_button_down || press.button != mouse_button::left)
 		{
 			return;
 		}
 		int local_x = 0;
 		int local_y = 0;
 		screen_point_local(ctx, press.x, press.y, local_x, local_y);
+		m_messages.blur_unless_on_input(local_x, local_y);
+		if (!m_input || !m_input->is_active())
+		{
+			return;
+		}
 		const bool on_list = m_palette.contains(local_x, local_y) ||
 		                     (m_picker.panel().width > 0 && m_picker.panel().contains(local_x, local_y));
 		if (m_input->bounds().contains(local_x, local_y) || on_list)
@@ -245,6 +271,7 @@ namespace hb::client
 			chip.handle_event(away, unchanged);
 		}
 		m_recent_pill.clear_pointer();
+		m_messages.clear_hover();
 	}
 
 	std::vector<std::string> chat_dialog::tab_labels() const
@@ -389,6 +416,11 @@ namespace hb::client
 	{
 		m_log_area = area;
 		m_log_top = top_y;
+		if (page == messages_page)
+		{
+			m_messages.layout(area, ctx);
+			return;
+		}
 		if (page != chat_page)
 		{
 			return;
@@ -492,9 +524,14 @@ namespace hb::client
 
 	void chat_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
 	{
+		if (page == messages_page)
+		{
+			m_messages.render(target, ctx);
+			return;
+		}
 		if (page != chat_page)
 		{
-			return; // Messages and Social show an empty pane
+			return; // Social shows an empty pane
 		}
 		const dialog_faces& face_set = faces(ctx);
 		const rich_text::faces rich{face_set.body, nullptr, nullptr, &face_set.emoji};
@@ -510,7 +547,8 @@ namespace hb::client
 			{
 				break;
 			}
-			const color ink = ui_colors::chat_line_ink(line.notice, line.own, line.channel == line_channel::faction);
+			const color ink = ui_colors::chat_line_ink(line.notice, line.own, line.channel == line_channel::faction,
+			                                           line.channel == line_channel::whisper);
 			// the stamp leads the first row only: a continuation row can never pass for a fresh line
 			draw_chat_stamp(target, face_set.body, m_row_pitch, line.time, area.x + log_pad_x, line_top,
 			                ui_colors::bubble_time, ui_colors::text_shadow);
@@ -708,6 +746,10 @@ namespace hb::client
 
 	bool chat_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)
 	{
+		if (page == messages_page)
+		{
+			return m_messages.handle_event(incoming, ctx);
+		}
 		if (page != chat_page || !m_input)
 		{
 			return false;
@@ -747,6 +789,11 @@ namespace hb::client
 #ifdef DEF_CLAUDE_TESTING
 	void chat_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
+		if (active_page() == messages_page)
+		{
+			m_messages.agent_widgets(out);
+			return;
+		}
 		if (active_page() != chat_page || !m_input)
 		{
 			return;

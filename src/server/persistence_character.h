@@ -176,6 +176,8 @@ namespace hb::server
 		// hb_world roles and derives the effective role. A missing character_roles row is level 0.
 		std::int64_t role_level = 0;
 		bool gm_available = false;
+		// HB-0562: accounts.name, read with the gate (no extra query); the chat log names accounts.
+		std::string account_name;
 		// The job's own timing, for the reservation's log line.
 		double queued_milliseconds = 0.0;
 		double read_milliseconds = 0.0;

@@ -30,7 +30,9 @@
       // The schema holding the player database. [needs a restart]
       "player": "hb_player",
       // The schema holding the gamedata database. [needs a restart]
-      "gamedata": "hb_gamedata"
+      "gamedata": "hb_gamedata",
+      // The schema holding the logistics database. [needs a restart]
+      "logistics": "hb_logistics"
     }
   },
   // Where db/ is read from; . is the server's own folder. [needs a restart]

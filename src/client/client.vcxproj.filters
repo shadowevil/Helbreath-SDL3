@@ -82,6 +82,9 @@
     <Filter Include="helbreath\dialogs\chat">
       <UniqueIdentifier>{9ff1f06d-3a9f-4c77-ad42-617908696822}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\chat\whispers">
+      <UniqueIdentifier>{d31e2b9f-fdc9-49e6-a49b-346313311da5}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\skills">
       <UniqueIdentifier>{ffa5bf64-5507-4b25-8400-b084f56df3c2}</UniqueIdentifier>
     </Filter>
@@ -200,6 +203,12 @@
     </ClCompile>
     <ClCompile Include="chat_history_file.cpp">
       <Filter>helbreath\dialogs\chat</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_messages_pane.cpp">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClCompile>
+    <ClCompile Include="whisper_book.cpp">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
     </ClCompile>
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
@@ -684,6 +693,12 @@
     </ClInclude>
     <ClInclude Include="chat_history_file.h">
       <Filter>helbreath\dialogs\chat</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_messages_pane.h">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClInclude>
+    <ClInclude Include="whisper_book.h">
+      <Filter>helbreath\dialogs\chat\whispers</Filter>
     </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>

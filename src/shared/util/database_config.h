@@ -33,7 +33,8 @@ namespace hb::shared::config
 	// Every schema a server names, in the order the block lists them.
 	inline constexpr std::array database_schema_kinds = {hb::shared::db::schema_kind::world,
 	                                                     hb::shared::db::schema_kind::player,
-	                                                     hb::shared::db::schema_kind::gamedata};
+	                                                     hb::shared::db::schema_kind::gamedata,
+	                                                     hb::shared::db::schema_kind::logistics};
 
 	// TEST and PROD take their credentials from these alone; the file may not carry any.
 	inline constexpr std::string_view database_user_variable = "HB_DB_USER";

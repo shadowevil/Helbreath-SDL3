@@ -1,4 +1,4 @@
-## Socials: a resizable chat window with saved history, a regrouped Settings window, and trees that sway in the wind
+## Socials: a resizable chat window with saved history, private messages, a regrouped Settings window, and trees that sway in the wind
 
 **Fixed**
 - The Switch Character button in the in-game Settings window works again.
@@ -14,6 +14,9 @@
 - Pressing Enter while the chat window is open starts typing in it.
 - Each play session's chat is saved to its own file on your computer for three days, so you can look back at it; the game itself shows only the current session.
 - The chat window can be resized from its corner and remembers its size and position.
+- Type /to and a player's name to whisper to them privately; your next lines go to them until you press Backspace twice on an empty line.
+- Whispers show in grey at the top left, and you are told when someone is not online, does not exist, or is you.
+- The chat window's Messages tab lists the people you have whispered with, each with an online dot, unread count and last time, beside a conversation you can reply from.
 - The chat in the top-left corner fades away while the chat window is open and fades back when it closes.
 - The chat list follows new messages until you scroll back, and a Recent Conversations button takes you back to the newest.
 - A Chat font size setting makes all chat text, speech bubbles and the typing line up to 4 pixels larger or smaller.
@@ -25,4 +28,4 @@
 - The new Interface page gathers scaling, HUD and chat options, and UI scale now applies as soon as you pick it.
 - The Game page is now Gameplay and holds the run toggle and tap marker, and the run toggle is remembered between sessions.
 
-Summary: A new chat window gathers your conversations in one place with a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-15)
+Summary: A new chat window gathers your conversations in one place, adds private whispers between players, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)

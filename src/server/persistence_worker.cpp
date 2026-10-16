@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -758,7 +759,10 @@ namespace hb::server
 	std::string persistence_worker::describe(const write_op& statement)
 	{
 		const write_op op = unshaped(statement);
-		const auto render = [](const hb::shared::db::value& cell) -> std::string
+		// HB-0562: logistics rows are what players said and to whom; the log outlives the table, so no text goes in
+		const bool redact_text = op.schema == hb::shared::db::schema_kind::logistics;
+		constexpr std::string_view redacted_text = "<redacted>";
+		const auto render = [redact_text, redacted_text](const hb::shared::db::value& cell) -> std::string
 		{
 			if (const auto* number = std::get_if<std::int64_t>(&cell))
 			{
@@ -770,7 +774,7 @@ namespace hb::server
 			}
 			if (const auto* text = std::get_if<std::string>(&cell))
 			{
-				return std::format("'{}'", *text);
+				return redact_text ? std::string(redacted_text) : std::format("'{}'", *text);
 			}
 			if (std::holds_alternative<std::nullptr_t>(cell))
 			{

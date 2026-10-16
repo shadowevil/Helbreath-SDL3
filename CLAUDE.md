@@ -94,7 +94,9 @@ Agent definitions live in `.claude/agents/{sql,server,client,test}.md`.
   writing only `build/screenshots/` and `working/.claude-working/`. Anything owned by none of them -
   docs, build, versioning, tooling - is **project** work and stays with the PM. **`demo`** (user,
   2026-10-14) owns `demo/**` and builds and publishes the offline single-player demo of the current
-  version; use it whenever the user asks to publish a demo. Its src seams go through the PM.
+  version; use it whenever the user asks to publish a demo. Its src seams go through the PM. **The demo
+  stays as is unless the user says to cut one** (user rule, 2026-10-15): a src change that breaks the demo
+  build is not a reason to touch `demo/**` - no seam fixes, rebuilds or refreshes until the user asks.
 - **Every agent may READ the whole repo; an agent may only WRITE inside its own area.** A change that
   crosses a boundary is coordinated, never reached across.
 - **Scratch lives in `working/.claude-working/<role>/` (gitignored) and is deleted before the agent

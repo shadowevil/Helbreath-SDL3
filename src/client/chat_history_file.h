@@ -23,18 +23,19 @@ namespace hb::client::chat_history_file
 		say,
 		faction,
 		system,
+		whisper, // HB-0562: a private line to or from one character
 	};
-	inline constexpr std::size_t line_channel_count = 3;
+	inline constexpr std::size_t line_channel_count = 4;
 
 	// One stored line: the fields needed to write it, never its layout.
 	struct entry
 	{
 		std::int64_t arrived_at = 0; // wall clock, unix seconds
 		line_channel channel = line_channel::faction;
-		std::string speaker_name;
+		std::string speaker_name; // a whisper's correspondent
 		std::uint8_t side = 0; // game::faction as sent
 		std::string text;
-		bool own = false;
+		bool own = false; // a whisper: the echo of one we sent
 		bool gm = false;
 	};
 

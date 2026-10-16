@@ -156,12 +156,12 @@ try {
 	}
 	elseif ($log -notmatch 'map service: (\d+) of \1 map\(s\) loaded') { Fail 'not every active map loaded from registry' }
 
-	Write-Output '[4/5] checking world + gamedata + player: stamp, collation, no retired table, data migrations'
+	Write-Output '[4/5] checking world + gamedata + player + logistics: stamp, collation, no retired table, data migrations'
 	# Schema is code-first (Schemata): a fresh schema is built from the C++ model with its environment
 	# stamp and no retired schema_migrations table (HB-0227), then runs its data migrations from the
 	# newest `-- baseline` file onward. Expected values are derived from
 	# the files, never hardcoded.
-	foreach ($kind in @('world', 'gamedata', 'player')) {
+	foreach ($kind in @('world', 'gamedata', 'player', 'logistics')) {
 		$chain = Join-Path $repoRoot "stage\server\db\$kind"
 		$dataDir = Join-Path $chain 'data'
 		foreach ($step in @(Get-ChildItem $chain -Filter '*.sql') + @(Get-ChildItem $dataDir -Filter '*.sql' -ErrorAction SilentlyContinue)) {
@@ -199,7 +199,7 @@ try {
 	Write-Output "      $($seed.id): $measured ($counts)"
 
 	$mapClaim = if ($Configuration -eq 'Debug') { "'default' active and loaded, initial spawn (134,37) valid" } else { 'every active map loaded (spawn check is Debug-only)' }
-	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, $mapClaim, world/gamedata/player built from the model, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
+	Write-Output "PASS: world + login REACHED A SERVING STATE with no errors, registry seeded, $mapClaim, world/gamedata/player/logistics built from the model, stamped and with their data migrations recorded, world content hash equals $($seed.id)'s header"
 	$exitCode = 0
 }
 catch {
@@ -209,7 +209,7 @@ finally {
 	Stop-VerifyServers
 	if ($null -ne $names) {
 		try {
-			Remove-VerifySchemas -Names $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "      $_" }
+			Remove-VerifySchemas -Names $names.logistics, $names.gamedata, $names.player, $names.world -Connection $connection | ForEach-Object { Write-Output "      $_" }
 		}
 		catch {
 			Write-Output "FAIL: could not drop this run's schemas: $($_.Exception.Message)"

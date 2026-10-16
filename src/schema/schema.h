@@ -17,7 +17,7 @@ namespace schemata
 }
 
 // hb_schema: the schema-change library both servers embed (models, bindings, build order, data migrations, drift checks).
-// The world server ensures world and gamedata, the login server player; each waits for the other.
+// The world server ensures world, gamedata and logistics, the login server player; each waits for the other.
 namespace hb::shared::schema
 {
 
@@ -90,11 +90,11 @@ namespace hb::shared::schema
 		bool reorder_columns = false; // --reorder-columns: rebuild tables to move live columns into model order (HB-0414)
 	};
 
-	// World server: ensure world -> wait player (owner "the login server") -> ensure gamedata. Attaches the
+	// World server: ensure world -> wait player (owner "the login server") -> ensure gamedata -> ensure logistics. Attaches the
 	// views. False after logging on any failure; nothing throws out of it.
 	[[nodiscard]] bool ensure_world_side(hb::shared::db::connection& shared, const side_options& options);
 
-	// Login server: wait world (owner "the world server") -> ensure player -> wait gamedata. Attaches the
+	// Login server: wait world (owner "the world server") -> ensure player -> wait gamedata -> wait logistics. Attaches the
 	// views. False after logging on any failure; nothing throws out of it.
 	[[nodiscard]] bool ensure_login_side(hb::shared::db::connection& shared, const side_options& options);
 
@@ -106,7 +106,7 @@ namespace hb::shared::schema
 	                                                 const std::filesystem::path& assets_root, std::string& report,
 	                                                 std::size_t* applied_count = nullptr);
 
-	// A SECOND connection of a process whose first already ensured (db_off_tick C1): attaches all three WITHOUT ensuring,
+	// A SECOND connection of a process whose first already ensured (db_off_tick C1): attaches all four WITHOUT ensuring,
 	// after read-only stamp and fingerprint checks; call it on the thread that owns `secondary`.
 	[[nodiscard]] bool attach_ensured(hb::shared::db::connection& secondary);
 
@@ -118,7 +118,7 @@ namespace hb::shared::schema
 	[[nodiscard]] const schemata::Model& model_for(hb::shared::db::schema_kind kind);
 
 #ifdef DEF_CLAUDE_TESTING
-	// Every validate(Dialect::mysql) problem in the three models, prefixed "world: " etc.; empty is clean.
+	// Every validate(Dialect::mysql) problem in the four models, prefixed "world: " etc.; empty is clean.
 	[[nodiscard]] std::vector<std::string> mysql_model_problems();
 
 	// The facade's transaction guard against a live server: a failed begin must refuse its statements until the guard
