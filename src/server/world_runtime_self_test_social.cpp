@@ -420,6 +420,13 @@ namespace hb::server
 		          received(alice, alice_echo_mark, net::message_id::whisper_message).empty() && !presence_online() &&
 		          sim.presence_seen_by(alice, &bob, "Bob") == net::friend_presence_entry{"Bob"},
 		      "social ignore: say, faction and whisper never reach the ignorer, and presence reads offline");
+		alice.gm_mode = true;
+		check(hears(net::chat_channel::say) && hears(net::chat_channel::faction) && whispered() && !presence_online() &&
+		          sim.presence_seen_by(alice, &bob, "Bob").online == 0,
+		      "social ignore: a sender in GM mode reaches the ignorer on say, faction and whisper; presence stays offline");
+		alice.gm_mode = false;
+		check(!hears(net::chat_channel::say) && !hears(net::chat_channel::faction) && !whispered(),
+		      "social ignore: with GM mode off the same sender is filtered again");
 
 		// --- an online ignorer answers like an offline name (the lookup, never the same tick) ---
 		ask_remove(alice, net::social_kind::friends, "Bob");

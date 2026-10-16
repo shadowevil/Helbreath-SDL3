@@ -429,6 +429,11 @@ namespace hb::server
 		                           { return entry.character_id == sender_id; });
 	}
 
+	bool world_runtime::ignore_blocks_chat(const client_session& recipient, const client_session& sender)
+	{
+		return !sender.gm_mode && is_ignoring(recipient, sender);
+	}
+
 	bool world_runtime::presence_field_visible(const client_session& subject, const client_session& viewer,
 	                                           hb::shared::net::social_visibility_field field)
 	{

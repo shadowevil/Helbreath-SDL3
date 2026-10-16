@@ -34,7 +34,7 @@
 **Changed**
 - Every delivered say, faction and whisper line is logged to `hb_logistics.chat_messages`, queued and sent to the writer as one multi-row insert every 5 s, at 256 rows, or at shutdown; refused lines are not logged and `reject_chat` only sends `chat_rejected`.
 - A refused write to the logistics schema logs its text values as `<redacted>`, so chat content never reaches the world log.
-- Ignoring filters chat on the server: say, faction (bubbles included) and whispers from an ignored sender never reach the ignorer, and `whisper_presence` / `friend_presence` show the ignorer as offline.
+- Ignoring filters chat on the server: say, faction (bubbles included) and whispers from an ignored sender never reach the ignorer unless the sender is in GM mode as they speak (`ignore_blocks_chat`), and `whisper_presence` / `friend_presence` always show the ignorer as offline.
 - The world preload reads the friend and ignore lists (names resolved by one primary-key read per row until Schemata requirement R48 offers a join or IN list) and the two visibility columns with the character.
 - The social messages refuse trailing bytes and an unknown kind or operation, and `friend_presence` refuses an empty push; `social_result` passes its reason unchecked so a client can fall back on a newer one.
 - `world_runtime_self_test.cpp` builds with `/bigobj` after passing the COFF section limit.

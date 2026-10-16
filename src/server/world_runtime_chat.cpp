@@ -166,7 +166,7 @@ namespace hb::server
 		};
 		for (client_session& observer : m_clients)
 		{
-			if (!observer.entered || is_ignoring(observer, speaker))
+			if (!observer.entered || ignore_blocks_chat(observer, speaker))
 			{
 				continue; // HB-0563: an ignored speaker reaches the ignorer on no channel, bubbles included
 			}
@@ -242,7 +242,7 @@ namespace hb::server
 			answer_offline_whisper(session, request.target_name);
 			return;
 		}
-		if (is_ignoring(*recipient, session))
+		if (ignore_blocks_chat(*recipient, session))
 		{
 			// ignored reads as offline by the same read and timing as a truly offline name, so it never shows
 			answer_offline_whisper(session, request.target_name);

@@ -4358,6 +4358,9 @@ namespace hb::server
 		// The ignore hook: true when `recipient` ignores `sender` (HB-0563), who then reads as offline and none of whose
 		// chat reaches the recipient.
 		[[nodiscard]] static bool is_ignoring(const client_session& recipient, const client_session& sender);
+		// Whether a line from `sender` is kept from `recipient`: ignored, unless the sender is in GM mode as it speaks
+		// (user, 2026-10-16). Presence keeps is_ignoring alone.
+		[[nodiscard]] static bool ignore_blocks_chat(const client_session& recipient, const client_session& sender);
 		// Sends the two whisper_message copies: received to the recipient, the sent echo to the sender. Confuse
 		// Language scrambles them as it does chat, the real text being what is logged.
 		void deliver_whisper(client_session& sender, client_session& recipient, const std::string& text);
