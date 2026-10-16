@@ -220,6 +220,15 @@
     <ClCompile Include="persistence_social.cpp">
       <Filter>engine\persistence</Filter>
     </ClCompile>
+    <ClCompile Include="world_runtime_self_test_mail.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_mail.cpp">
+      <Filter>helbreath\social</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_mail.cpp">
+      <Filter>engine\persistence</Filter>
+    </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
     </ClCompile>
@@ -562,6 +571,9 @@
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_social.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_mail.h">
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_player.h">

@@ -209,6 +209,8 @@ namespace hb::server
 		// Applies one committed statement: an insert adds its values (a replayed key changes nothing), an update
 		// merges into the matching rows, an overwrite does that or adds the row, a remove erases them.
 		void apply(const write_op& op);
+		// The stored rows an update or remove's condition meets.
+		[[nodiscard]] std::size_t matching(const write_op& op) const;
 
 		// A column the stored row lacks reads as NULL, so a NOT NULL reader of it throws as a missing column did.
 		[[nodiscard]] std::optional<hb::shared::db::row_set> select(

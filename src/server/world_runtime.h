@@ -242,6 +242,25 @@ namespace hb::server
 		std::int64_t give_gold(std::int64_t character_id, std::int64_t amount);
 		// Up to `quantity` of an item into the bag (gold goes through give_gold); returns the count granted.
 		int give_item(std::int64_t character_id, int item_id, int quantity);
+		// --- system mail (HB-0605): the server's own letters, for bag overflow (HB-0536) and later grants ---
+		// One item a system letter carries, minted straight into the letter (never through a bag).
+		struct mail_grant
+		{
+			int item_id = 0;
+			int quantity = 1;
+			std::optional<int> durability; // nullopt = the definition's maximum
+			bool soulbound = false;
+			std::uint16_t color_id = 0;
+		};
+		// Told once, on the tick, whether every letter of one send_system_mail call landed (false: one was refused, or
+		// the recipient's account could not be read; each logged as an error).
+		using mail_delivered_callback = std::function<void(bool)>;
+		// A letter from the server to a character, online or not: never refused for capacity, never expires, never
+		// counts against the player letters. More than max_mail_attachments attachments, or more gold than one stack
+		// holds, go as several letters. Server-authored text is checked like a player's; a fault is logged and the text
+		// cut to the byte caps. False (and `delivered` never called) only for a character id of 0.
+		bool send_system_mail(std::int64_t recipient_character_id, std::string subject, std::string body,
+		                      std::int64_t gold, std::vector<mail_grant> items, mail_delivered_callback delivered = {});
 		// --- GM item commands (HB-0593) ---
 		// An entered character by name, any case; nullopt when nobody of that name is in the world.
 		[[nodiscard]] std::optional<std::int64_t> character_by_name(std::string_view name) const;
@@ -606,6 +625,62 @@ namespace hb::server
 			std::uint8_t target_side = 0;          // game::faction value
 		};
 
+		// HB-0605: the recipient of a player or GM letter as the send rules judge it, from its session or a lookup.
+		struct mail_recipient
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			std::string name;
+			std::uint8_t side = 0; // game::faction value
+			bool ignores_sender = false;
+			std::size_t player_letters = 0; // the letters counted against max_mail_player_letters
+		};
+
+		// HB-0605: what a refused send must put back on the sender (its unit was dropped whole).
+		struct mail_send_undo
+		{
+			std::int64_t sender_id = 0;
+			std::int64_t sender_account_id = 0;
+			std::int64_t recipient_id = 0;
+			std::int64_t letter_id = 0;
+			std::string recipient_name;
+			std::vector<mail_attachment> items; // the bag rows as they left, with their use counts
+			std::int64_t refund_gold = 0;       // the postage and the attached gold
+			std::vector<std::uint64_t> spent_gold_guids; // gold stacks the debit removed (their rows still stand)
+			std::optional<hb::shared::game::faction> town; // the treasury the postage's tax went to
+			std::int64_t town_gold = 0;                     // the whole gold that tax added
+			bool as_gm = false;                             // a GM letter: never counted against the 30
+		};
+
+		// HB-0605: what a take moved into the bag, kept until its unit lands; a refusal takes it back out exactly.
+		enum class mail_take_kind : std::uint8_t
+		{
+			gold,  // the letter's gold into the purse
+			stack, // a stacking attachment joined (or became) the bag stack; the letter's row was removed
+			row,   // a non-stacking attachment's own row moved into the bag
+		};
+		struct mail_take_undo
+		{
+			std::int64_t character_id = 0;
+			std::int64_t account_id = 0;
+			std::int64_t letter_id = 0;
+			mail_take_kind kind = mail_take_kind::gold;
+			int item_id = 0;
+			std::int64_t added = 0;          // gold and stack: the units the bag stack gained
+			std::uint64_t unlanded_guid = 0; // a stack the take minted: its row exists only once the unit lands
+			std::int64_t letter_gold = 0;    // gold: the letter's gold before the take
+			mail_attachment attachment;      // stack and row: the attachment as the letter held it
+		};
+
+		// HB-0605: the letters of one send_system_mail call, so its caller hears once whether all of them landed.
+		struct mail_system_batch
+		{
+			std::int64_t recipient_id = 0;
+			std::size_t letters_left = 0;
+			bool refused = false;
+			mail_delivered_callback delivered;
+		};
+
 		// One login server link. Nothing but interserver_hello is handled until its hb_schema hash agreed (P4).
 		struct peer_session
 		{
@@ -822,6 +897,20 @@ namespace hb::server
 			// A visibility change the bucket dropped: the owner's list is re-sent once at the next sim tick, however
 			// many were dropped, so the client snaps back to the stored value.
 			bool social_list_owed = false;
+			// --- mail (HB-0605): read after the enter (begin_mail_load), changed by the mail requests and arrivals ---
+			bool mail_loaded = false;
+			bool mail_inbox_owed = false; // an inbox request arrived before the load answered
+			int mail_load_attempts = 0;
+			std::vector<mail_letter_record> mail;          // every letter held, oldest first (sent_at, then id)
+			std::vector<mail_letter_record> mail_arrivals; // landed while the load was in flight; merged by id
+			std::optional<std::uint16_t> mail_unread_sent; // the last mail_unread sent; nullopt = none yet
+			// The send bucket and the other-requests bucket, same rules as the social bucket.
+			bool mail_send_started = false;
+			double mail_send_tokens = 0.0;
+			double mail_send_tokens_seconds = 0.0;
+			bool mail_request_started = false;
+			double mail_request_tokens = 0.0;
+			double mail_request_tokens_seconds = 0.0;
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
@@ -935,6 +1024,7 @@ namespace hb::server
 			picked_up,     // off the ground: a hand pickup or Possession
 			granted,       // made by the game: a spell's create_item
 			sale_proceeds, // the gold a sale paid, minted as a new stack
+			mailed,        // taken out of a letter (HB-0605), or put back after a refused send
 		};
 		// How one left it.
 		enum class item_departure : std::uint8_t
@@ -945,6 +1035,7 @@ namespace hb::server
 			sold,
 			unloaded, // the character left the world holding it
 			removed,  // taken by a GM command (HB-0593 /removeitem)
+			mailed,   // attached to a letter (HB-0605)
 		};
 		// Why a worn item went back to the bag.
 		enum class unequip_cause : std::uint8_t
@@ -3457,6 +3548,10 @@ namespace hb::server
 		// HB-0563: the six social messages, the add refusals (self, caps, faction, traveler), remove, the visibility
 		// settings per field, the presence push, and ignore filtering of say, faction, whisper and presence.
 		[[nodiscard]] static bool self_test_social(hb::shared::db::database& world, map_service& maps);
+		// HB-0605: the nine mail messages, the gate, every send refusal, the atomic send (letter, postage, items, tax),
+		// a refused send put back, open, take (gold and item, bag full), delete and its return, expiry and keep, GM and
+		// system mail, the 30 and the 100, the inbox load and its arrivals, and the buckets.
+		[[nodiscard]] static bool self_test_mail(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -4463,6 +4558,162 @@ namespace hb::server
 		static constexpr std::string_view unit_social_remove = "social remove";
 		static constexpr std::string_view unit_social_visibility = "social visibility";
 
+		// --- mail (HB-0605; world_runtime_mail.cpp) ---
+		// An open mailbox dialog the player stands in range of: every mail request but the unread notice needs one.
+		[[nodiscard]] bool mailbox_in_reach(const client_session& session) const;
+		// The five requests: a bucket (send: burst 3, one per 10 s; the rest: burst 10, two per second; a dropped send
+		// answers try_again, the rest drop silently), the mailbox gate, then the bodies below.
+		void handle_mail_inbox_request(client_session& session, const hb::shared::net::mail_inbox_request& request,
+		                               double now);
+		void handle_mail_open(client_session& session, const hb::shared::net::mail_open_request& request, double now);
+		void handle_mail_take(client_session& session, const hb::shared::net::mail_take_request& request, double now);
+		void handle_mail_delete(client_session& session, const hb::shared::net::mail_delete_request& request,
+		                        double now);
+		void handle_mail_send(client_session& session, const hb::shared::net::mail_send_request& request, double now);
+		[[nodiscard]] static bool take_mail_send_token(client_session& session, double now);
+		[[nodiscard]] static bool take_mail_request_token(client_session& session, double now);
+		// The bodies past the gate. Open marks the letter read and sends it; take moves one attachment (or the gold)
+		// into the bag; delete removes a bare letter, returns a returnable one with attachments, refuses the rest.
+		void open_mail_letter(client_session& session, std::uint64_t letter_id);
+		void take_mail_attachment(client_session& session, const hb::shared::net::mail_take_request& request);
+		void delete_mail_letter(client_session& session, std::uint64_t letter_id);
+		// A send: the sender's own rules, then the recipient from its session when its mail is loaded, else one
+		// lookup off the tick whose completion finishes it.
+		void begin_mail_send(client_session& sender, const hb::shared::net::mail_send_request& request);
+		// The text gates: printable ASCII (a body may hold up to mail_body_max_line_breaks line breaks), the byte caps
+		// and the visible caps under rich_text typed_syntax. nullopt when the text may go.
+		[[nodiscard]] static std::optional<hb::shared::net::mail_reason> mail_text_refusal(std::string_view subject,
+		                                                                                   std::string_view body);
+		// Everything a send asks of the sender alone, in the order a player meets it.
+		[[nodiscard]] std::optional<hb::shared::net::mail_reason> mail_sender_refusal(
+			const client_session& sender, const hb::shared::net::mail_send_request& request) const;
+		// Everything a send asks of the resolved recipient: self, faction, ignore, the 30 and account-bound items.
+		[[nodiscard]] std::optional<hb::shared::net::mail_reason> mail_recipient_refusal(
+			const client_session& sender, const hb::shared::net::mail_send_request& request,
+			const mail_recipient& recipient) const;
+		[[nodiscard]] static mail_recipient mail_recipient_of(const client_session& recipient,
+		                                                      const client_session& sender);
+		// May this instance travel by mail? item_may_leave, or account-bound (never bound to its character) to a
+		// character on the same account.
+		[[nodiscard]] static bool mail_item_may_travel(const item_definition& def,
+		                                               const hb::shared::net::inventory_item& instance, bool same_account);
+		void lookup_mail_recipient_for(client_session& sender, const hb::shared::net::mail_send_request& request);
+		// The lookup's completion on the tick: nothing when the sender left; re-checks the gate, and prefers the
+		// recipient's live session (it may have entered meanwhile) over what the read saw.
+		void finish_mail_lookup(std::int64_t sender_id, const hb::shared::net::mail_send_request& request,
+		                        const mail_lookup_result& found);
+		// Both rule sets again (the bag may have changed meanwhile), then the delivery.
+		void finish_mail_send(client_session& sender, const hb::shared::net::mail_send_request& request,
+		                      const mail_recipient& recipient);
+		// The send itself, ONE atomic unit: the letter, the postage and gold debit, every item moved, the town's tax.
+		void deliver_player_mail(client_session& sender, const hb::shared::net::mail_send_request& request,
+		                         const mail_recipient& recipient);
+		// The database refused a send: the letter leaves the recipient, the sender gets its items (into free places)
+		// and gold back - into its session, or onto what its bag held when it left - and is answered try_again.
+		void revert_mail_send(std::int64_t letter_id);
+		// A send's unit landed: the sender is answered ok only now.
+		void settle_mail_send(std::int64_t letter_id);
+		// Player letters to `recipient_id` whose unit is still in flight (a read cannot count them yet).
+		[[nodiscard]] std::size_t in_flight_player_letters(std::int64_t recipient_id) const;
+		// The server's letters, past the account lookup: as many letters as the attachments and the gold need.
+		void deliver_system_mail(std::int64_t recipient_id, std::int64_t account_id, const std::string& subject,
+		                         const std::string& body, std::int64_t gold, const std::vector<mail_grant>& items,
+		                         mail_delivered_callback delivered);
+		// One system letter landed or was refused; its batch's caller is told once the last one is settled.
+		void settle_system_letter(std::int64_t letter_id, bool refused);
+		// A take's unit landed (its undo is dropped) or was refused (the bag gives back what it gained, the letter keeps
+		// it, the inbox is read again).
+		void settle_mail_take(std::uint64_t serial);
+		void revert_mail_take(std::uint64_t serial);
+		// A take from this letter is still in flight: it cannot be returned or deleted until that lands (a refusal
+		// would put the take back into a letter that left).
+		[[nodiscard]] bool mail_take_in_flight(std::int64_t letter_id) const;
+		// Up to `amount` units of `def` out of the character's bag stack - its session, or what was parked when it
+		// left - into `fix`; `unlanded_guid` names a stack whose row never landed (re-minted with what stays). Returns
+		// the units it could not find.
+		std::int64_t withdraw_bag_units(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
+		                                std::int64_t amount, std::uint64_t unlanded_guid, write_unit& fix);
+		// Up to `amount` units of `def` back onto the character's bag stack, the same way; returns what did not fit.
+		std::int64_t deposit_bag_units(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
+		                               std::int64_t amount, write_unit& fix);
+		// A parked stack row holding `quantity`, inserted afresh (its earlier row never landed or was spent).
+		void mint_parked_stack(std::int64_t character_id, std::int64_t account_id, const item_definition& def,
+		                       std::optional<hb::shared::net::inventory_item>& parked, std::int64_t quantity,
+		                       write_unit& fix);
+		// At the leave, with a send or take of this character in flight: the stacks they touch are parked and
+		// rewritten as they stand, so the table holds a known value whatever a refusal later finds.
+		void park_mail_bag(const client_session& session);
+		// The parked stacks of a character with no mail undo left are dropped.
+		void release_mail_parking(std::int64_t character_id);
+		// Moves a letter (with its attachments) to its sender: is_returned set, expires_at cleared, unread. `holder` is
+		// the session it leaves (already taken out of it), or null when offline.
+		void return_mail_letter(client_session* holder, mail_letter_record letter);
+		// A return the database refused: the letter leaves the sender and goes back to its holder, never offered again.
+		void revert_mail_return(std::int64_t holder_id, std::int64_t sender_id, const mail_letter_record& original);
+		// A letter past its expiry whose sender is gone: it stays with its holder and stops expiring.
+		void keep_expired_letter(std::int64_t holder_id, std::int64_t letter_id);
+		// A letter now held by its holder_character_id: into that session's inbox (or its arrivals while the load is in
+		// flight), with the unread and, at an open mailbox, the inbox pushed. Nothing for a holder not in the world.
+		void place_arrived_letter(mail_letter_record letter);
+		// The letter taken out of the session's inbox (or arrivals), or nullopt.
+		[[nodiscard]] static std::optional<mail_letter_record> take_held_letter(client_session& session,
+		                                                                        std::int64_t letter_id);
+		[[nodiscard]] static mail_letter_record* find_held_letter(client_session& session, std::int64_t letter_id);
+		// Returnable on delete: a player letter not yet returned whose sender is on record.
+		[[nodiscard]] static bool mail_letter_returnable(const mail_letter_record& letter);
+		// A unit touching these characters' rows: each character's write serial moves (so a delete barrier waits, and
+		// the expiry sweep knows the letters it read may be stale), and when `settle_letter` is non-zero a read queued
+		// behind it clears that letter's pending flag in `holders` and answers a send. Returns the unit's serial.
+		std::uint64_t enqueue_mail_unit(write_unit unit, const std::vector<std::int64_t>& characters,
+		                                const std::vector<std::int64_t>& holders, std::int64_t settle_letter);
+		void settle_mail_letter(const std::vector<std::int64_t>& holders, std::int64_t letter_id);
+		// A take or a delete the database refused: logged, and the inbox read again (the read is the truth).
+		void reload_mail_after_refusal(std::int64_t character_id, std::string_view what);
+		// At world enter: the inbox read off the tick; the completion fills the session and sends the unread count.
+		void begin_mail_load(client_session& session);
+		void finish_mail_load(std::int64_t character_id, const stored_mail_inbox& loaded);
+		// Stored rows into letters, each attachment resolved against the item catalog (an unknown item is kept, logged).
+		[[nodiscard]] std::vector<mail_letter_record> attach_stored_mail(
+			std::vector<mail_letter_record> letters, const std::vector<stored_mail_attachment>& attachments) const;
+		// Every mail_expiry_interval_seconds: one ranged read of the letters past expires_at, off the tick. The
+		// completion skips an offline holder with a mail unit queued after `sweep_serial` (the read may predate it).
+		void step_mail_expiry(double now);
+		void finish_mail_expiry(const stored_mail_expiry& found, std::int64_t cutoff, std::uint64_t sweep_serial);
+		[[nodiscard]] bool mail_written_since(std::int64_t character_id, std::uint64_t serial) const;
+		void send_mail_inbox(client_session& session);
+		void send_mail_letter(client_session& session, const mail_letter_record& letter);
+		// mail_unread when the count differs from the last one sent (or none was sent yet).
+		static void send_mail_unread(client_session& session);
+		static void send_mail_result(client_session& session, hb::shared::net::mail_operation operation,
+		                             hb::shared::net::mail_reason reason, std::uint64_t letter_id,
+		                             std::string_view recipient_name);
+		[[nodiscard]] static std::size_t counted_player_letters(const client_session& session);
+		static constexpr int mail_send_burst = 3;
+		static constexpr double mail_send_refill_seconds = 10.0;
+		static constexpr int mail_request_burst = 10;
+		static constexpr double mail_request_refill_seconds = 0.5;
+		static constexpr double mail_expiry_interval_seconds = 60.0;
+		// The letters one sweep reads; a full batch sweeps again at the next pass instead of waiting the interval.
+		static constexpr int mail_expiry_batch = 200;
+		// Inbox reads a failed load retries before it gives up for the session (logged).
+		static constexpr int mail_load_attempt_limit = 3;
+		static constexpr std::string_view job_mail_lookup = "mail lookup";
+		static constexpr std::string_view job_mail_load = "mail load";
+		static constexpr std::string_view job_mail_settle = "mail settle";
+		static constexpr std::string_view job_mail_expiry = "mail expiry";
+		static constexpr std::string_view job_mail_account = "mail account";
+		static constexpr std::string_view unit_mail_send = "mail send";
+		static constexpr std::string_view unit_mail_send_revert = "mail send revert";
+		static constexpr std::string_view unit_mail_system = "mail system";
+		static constexpr std::string_view unit_mail_take = "mail take";
+		static constexpr std::string_view unit_mail_take_revert = "mail take revert";
+		static constexpr std::string_view unit_mail_park = "mail park";
+		static constexpr std::string_view job_mail_take_settle = "mail take settle";
+		static constexpr std::string_view unit_mail_delete = "mail delete";
+		static constexpr std::string_view unit_mail_open = "mail open";
+		static constexpr std::string_view unit_mail_return = "mail return";
+		static constexpr std::string_view unit_mail_keep = "mail keep";
+
 		// --- chat commands (HB-0478) ---
 		// One command: rate limited with the chat bucket, resolved against the live rows at the caller's role, run,
 		// answered to the caller alone, and audited when the caller's role is above player.
@@ -4684,6 +4935,28 @@ namespace hb::server
 		row_id_sequence m_command_log_ids; // chat_command_log.id, MAX + 1 at boot (HB-0479)
 		row_id_sequence m_item_guids;     // player_items.guid, MAX + 1 at boot (db_off_tick P3, user Q5)
 		row_id_sequence m_buyback_ids;    // buyback_history.id, the same way
+		row_id_sequence m_mail_letter_ids; // mail_letters.id, the same way (HB-0605)
+		// HB-0605: the expiry sweep's clock, whether its read is in flight, and whether the last batch was full.
+		double m_last_mail_expiry_seconds = 0.0;
+		bool m_mail_expiry_in_flight = false;
+		bool m_mail_expiry_more = false;
+		// HB-0605: every mail unit in flight that a refusal must undo, kept until it lands or is refused.
+		std::unordered_map<std::int64_t, mail_send_undo> m_mail_sends;  // by letter id
+		std::unordered_map<std::uint64_t, mail_take_undo> m_mail_takes; // by m_mail_undo_ids
+		std::unordered_map<std::int64_t, std::uint64_t> m_mail_system_letters; // letter id -> its batch
+		std::unordered_map<std::uint64_t, mail_system_batch> m_mail_system_batches;
+		std::uint64_t m_mail_undo_ids = 0; // the take and system-batch keys
+		// The bag stacks (by item id) a character held when it left with a send or take in flight, rewritten as they
+		// stood at the leave, so a refusal after it corrects them from a known value.
+		std::unordered_map<std::int64_t, std::unordered_map<int, std::optional<hb::shared::net::inventory_item>>>
+			m_mail_parked;
+		std::unordered_map<std::int64_t, bag_slot> m_mail_parked_slots; // the free place a re-made stack takes
+		// The serial of each character's last mail unit (never erased by a delete barrier); pruned by the sweep.
+		std::unordered_map<std::int64_t, std::uint64_t> m_mail_written;
+#ifdef DEF_CLAUDE_TESTING
+		// Test seam (HB-0605): no mailbox is placed in the world (HB-0581), so the mail tests stand every session at one.
+		bool m_self_test_mailbox_in_reach = false;
+#endif
 		std::uint64_t m_next_link_id = 1; // login link ids (peer_session::link_id); 0 = none
 
 		// --- write-behind bookkeeping (db_off_tick P3) ---

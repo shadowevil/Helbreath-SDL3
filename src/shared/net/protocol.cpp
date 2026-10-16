@@ -1773,6 +1773,278 @@ namespace hb::shared::net
 	}
 
 	//----------------------------------------------------------------------------
+	// mail (HB-0605)
+	//----------------------------------------------------------------------------
+
+	namespace
+	{
+		// read_message, then nullopt when the fields called the payload bad or bytes trail them.
+		template <typename message_type, typename read_fields_type>
+		[[nodiscard]] std::optional<message_type> read_exact_message(const message& received,
+		                                                            read_fields_type&& read_fields)
+		{
+			bool well_formed = true;
+			std::optional<message_type> value = read_message<message_type>(
+				received, [&well_formed, &read_fields](payload_reader& reader, auto& fields)
+			{
+				well_formed = read_fields(reader, fields) && reader.remaining() == 0;
+			});
+			if (!well_formed)
+			{
+				return std::nullopt;
+			}
+			return value;
+		}
+
+		[[nodiscard]] std::int64_t read_i64(payload_reader& reader)
+		{
+			return static_cast<std::int64_t>(reader.read_u64());
+		}
+
+		void write_i64(payload_writer& writer, std::int64_t value)
+		{
+			writer.write_u64(static_cast<std::uint64_t>(value));
+		}
+	} // namespace
+
+	message mail_inbox_request::serialize() const
+	{
+		payload_writer writer(id);
+		return writer.take();
+	}
+
+	std::optional<mail_inbox_request> mail_inbox_request::deserialize(const message& received)
+	{
+		return read_exact_message<mail_inbox_request>(received, [](payload_reader&, auto&) { return true; });
+	}
+
+	message mail_inbox::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(total_count);
+		const std::size_t count = std::min(letters.size(), max_mail_shown);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			const mail_inbox_entry& entry = letters[index];
+			writer.write_u64(entry.letter_id);
+			writer.write_u8(static_cast<std::uint8_t>(entry.sender_kind));
+			writer.write_fixed_string(entry.sender_name, character_name_size);
+			writer.write_string(std::string_view(entry.subject).substr(0, mail_subject_wire_size));
+			write_i64(writer, entry.sent_at);
+			write_i64(writer, entry.expires_at);
+			writer.write_u8(entry.flags);
+			writer.write_u8(entry.attachment_count);
+			write_i64(writer, entry.gold);
+		}
+		return writer.take();
+	}
+
+	std::optional<mail_inbox> mail_inbox::deserialize(const message& received)
+	{
+		return read_exact_message<mail_inbox>(received, [](payload_reader& reader, auto& value)
+		{
+			value.total_count = reader.read_u16();
+			const std::size_t count = reader.read_u8();
+			if (count > max_mail_shown)
+			{
+				return false;
+			}
+			value.letters.reserve(count);
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				mail_inbox_entry entry;
+				entry.letter_id = reader.read_u64();
+				const std::uint8_t kind = reader.read_u8();
+				if (kind > static_cast<std::uint8_t>(mail_sender_kind::system))
+				{
+					return false;
+				}
+				entry.sender_kind = static_cast<mail_sender_kind>(kind);
+				entry.sender_name = reader.read_fixed_string(character_name_size);
+				entry.subject = reader.read_string();
+				if (entry.subject.size() > mail_subject_wire_size)
+				{
+					return false;
+				}
+				entry.sent_at = read_i64(reader);
+				entry.expires_at = read_i64(reader);
+				entry.flags = reader.read_u8();
+				entry.attachment_count = reader.read_u8();
+				entry.gold = read_i64(reader);
+				value.letters.push_back(std::move(entry));
+			}
+			return true;
+		});
+	}
+
+	message mail_open_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(letter_id);
+		return writer.take();
+	}
+
+	std::optional<mail_open_request> mail_open_request::deserialize(const message& received)
+	{
+		return read_exact_message<mail_open_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.letter_id = reader.read_u64();
+			return true;
+		});
+	}
+
+	message mail_letter::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(letter_id);
+		writer.write_string(std::string_view(body).substr(0, mail_body_wire_size));
+		write_i64(writer, gold);
+		const std::size_t count = std::min(items.size(), max_mail_attachments);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			write_inventory_item(writer, items[index]);
+		}
+		return writer.take();
+	}
+
+	std::optional<mail_letter> mail_letter::deserialize(const message& received)
+	{
+		return read_exact_message<mail_letter>(received, [](payload_reader& reader, auto& value)
+		{
+			value.letter_id = reader.read_u64();
+			value.body = reader.read_string();
+			value.gold = read_i64(reader);
+			const std::size_t count = reader.read_u8();
+			if (value.body.size() > mail_body_wire_size || count > max_mail_attachments)
+			{
+				return false;
+			}
+			value.items.resize(count);
+			for (inventory_item& item : value.items)
+			{
+				read_inventory_item(reader, item);
+			}
+			return true;
+		});
+	}
+
+	message mail_take_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(letter_id);
+		writer.write_u64(item_guid);
+		return writer.take();
+	}
+
+	std::optional<mail_take_request> mail_take_request::deserialize(const message& received)
+	{
+		return read_exact_message<mail_take_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.letter_id = reader.read_u64();
+			value.item_guid = reader.read_u64();
+			return true;
+		});
+	}
+
+	message mail_delete_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u64(letter_id);
+		return writer.take();
+	}
+
+	std::optional<mail_delete_request> mail_delete_request::deserialize(const message& received)
+	{
+		return read_exact_message<mail_delete_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.letter_id = reader.read_u64();
+			return true;
+		});
+	}
+
+	message mail_send_request::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_fixed_string(recipient_name, character_name_size);
+		writer.write_string(subject);
+		writer.write_string(body);
+		write_i64(writer, gold);
+		const std::size_t count = std::min(item_guids.size(), max_mail_attachments);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			writer.write_u64(item_guids[index]);
+		}
+		writer.write_u8(as_gm);
+		return writer.take();
+	}
+
+	std::optional<mail_send_request> mail_send_request::deserialize(const message& received)
+	{
+		return read_exact_message<mail_send_request>(received, [](payload_reader& reader, auto& value)
+		{
+			value.recipient_name = reader.read_fixed_string(character_name_size);
+			value.subject = reader.read_string();
+			value.body = reader.read_string();
+			value.gold = read_i64(reader);
+			const std::size_t count = reader.read_u8();
+			if (count > max_mail_attachments)
+			{
+				return false;
+			}
+			value.item_guids.reserve(count);
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				value.item_guids.push_back(reader.read_u64());
+			}
+			value.as_gm = reader.read_u8();
+			return value.as_gm <= 1;
+		});
+	}
+
+	message mail_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(operation));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_u64(letter_id);
+		writer.write_fixed_string(recipient_name, character_name_size);
+		return writer.take();
+	}
+
+	std::optional<mail_result> mail_result::deserialize(const message& received)
+	{
+		return read_exact_message<mail_result>(received, [](payload_reader& reader, auto& value)
+		{
+			const std::uint8_t operation = reader.read_u8();
+			// the reason passes unchecked: a client older than a new reason falls back on it rather than hearing nothing
+			value.reason = static_cast<mail_reason>(reader.read_u8());
+			value.letter_id = reader.read_u64();
+			value.recipient_name = reader.read_fixed_string(character_name_size);
+			value.operation = static_cast<mail_operation>(operation);
+			return operation <= static_cast<std::uint8_t>(mail_operation::open);
+		});
+	}
+
+	message mail_unread::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u16(unread_count);
+		return writer.take();
+	}
+
+	std::optional<mail_unread> mail_unread::deserialize(const message& received)
+	{
+		return read_exact_message<mail_unread>(received, [](payload_reader& reader, auto& value)
+		{
+			value.unread_count = reader.read_u16();
+			return true;
+		});
+	}
+
+	//----------------------------------------------------------------------------
 	// chat commands (HB-0478)
 	//----------------------------------------------------------------------------
 

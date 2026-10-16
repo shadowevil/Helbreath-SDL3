@@ -398,7 +398,7 @@ namespace hb::client
 
 	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()
 	{
-		return std::make_unique<mailbox_dialog>([this]() { send_object_dialog_close_request(); });
+		return std::make_unique<mailbox_dialog>(m_mail, m_mail_icons, [this]() { send_object_dialog_close_request(); });
 	}
 
 #ifdef DEF_CLAUDE_TESTING

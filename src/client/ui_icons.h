@@ -25,6 +25,10 @@ namespace hb::client::ui_icons
 	inline constexpr int person_add = 0xE7FE; // "person_add" - the friends list's add button (HB-0563)
 	inline constexpr int visibility = 0xE8F4; // "visibility" - the Social tab's privacy section (HB-0563)
 	inline constexpr int arrow_down = 0xE5DB; // "arrow_downward" - the return pill: back down to the newest line
+	inline constexpr int attach_file = 0xE226; // "attach_file" - a letter carries attachments (HB-0605)
+	inline constexpr int reply = 0xE15E;       // "reply" - answer a letter (HB-0605)
+	inline constexpr int delete_letter = 0xE872; // "delete" - delete a letter (HB-0605; delete is a keyword)
+	inline constexpr int refresh = 0xE5D5;     // "refresh" - ask for the inbox again (HB-0605)
 
 	// Every codepoint the icon atlas bakes - only glyphs with a draw site, since each bakes at every
 	// density. A glyph left out draws as a gap; add its line with its first draw call.

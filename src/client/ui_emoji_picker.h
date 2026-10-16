@@ -23,7 +23,7 @@ namespace hb::client
 {
 
 	class font;
-	class text_box;
+	class editable_text;
 
 	class emoji_picker
 	{
@@ -38,12 +38,12 @@ namespace hb::client
 		[[nodiscard]] const rect& panel() const { return m_panel; }
 
 		// Re-derives the list from the field's value and caret; called after every edit.
-		void update(const text_box& field);
+		void update(const editable_text& field);
 		void close(std::string_view reason);
 		// Escape / Up / Down / Tab / Enter while the list is up; `inserted` is set when a shortcode went in.
-		bool handle_key(key_code key, text_box& field, bool& inserted);
+		bool handle_key(key_code key, editable_text& field, bool& inserted);
 		// A press inside the panel: picks the row under it. true = the press was the panel's.
-		bool press(int pointer_x, int pointer_y, text_box& field, bool& inserted);
+		bool press(int pointer_x, int pointer_y, editable_text& field, bool& inserted);
 		// a wheel over the panel scrolls it; true = consumed
 		bool wheel(int notches, int pointer_x, int pointer_y, const dropdown_metrics& metrics);
 		// Draws the list `metrics.row_height` per row at `anchor`, or forgets the panel when closed.
@@ -60,7 +60,7 @@ namespace hb::client
 		[[nodiscard]] int visible_rows() const;
 		void show(std::size_t anchor, const std::string& query, std::vector<std::size_t>&& matches);
 		void move_selection(int delta);
-		bool insert_picked(text_box& field);
+		bool insert_picked(editable_text& field);
 		// the ':' that opened the shortcode run ending at the caret, or npos
 		[[nodiscard]] static std::size_t find_anchor(const std::string& value, std::size_t caret);
 		// whether the ':' at `anchor` closes a ":word:" run rather than opening a new one

@@ -361,6 +361,17 @@ namespace hb::server
 		std::erase_if(rows, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); });
 	}
 
+	std::size_t memory_row_store::matching(const write_op& op) const
+	{
+		const auto held = m_tables.find(table_key{op.schema, op.table});
+		if (held == m_tables.end())
+		{
+			return 0;
+		}
+		return static_cast<std::size_t>(std::ranges::count_if(
+			held->second, [&op](const hb::shared::db::row& existing) { return matches(existing, op.condition); }));
+	}
+
 	std::optional<hb::shared::db::row_set> memory_row_store::select(
 		hb::shared::db::schema_kind schema, const std::string& table, const std::vector<std::string>& columns,
 		const hb::shared::db::where& condition)

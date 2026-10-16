@@ -3,7 +3,7 @@
 #include "emoji_store.h"
 #include "font.h"
 #include "rich_text.h"
-#include "text_box.h"
+#include "ui_editable_text.h"
 #include "ui_colors.h"
 
 #include "shared/util/log.h"
@@ -103,7 +103,7 @@ namespace hb::client
 		return token;
 	}
 
-	void emoji_picker::update(const text_box& field)
+	void emoji_picker::update(const editable_text& field)
 	{
 		const std::string& value = field.get_value();
 		const std::size_t caret = field.get_caret();
@@ -189,7 +189,7 @@ namespace hb::client
 		}
 	}
 
-	bool emoji_picker::insert_picked(text_box& field)
+	bool emoji_picker::insert_picked(editable_text& field)
 	{
 		if (!m_open || m_matches.empty())
 		{
@@ -220,7 +220,7 @@ namespace hb::client
 		return accepted;
 	}
 
-	bool emoji_picker::handle_key(key_code key, text_box& field, bool& inserted)
+	bool emoji_picker::handle_key(key_code key, editable_text& field, bool& inserted)
 	{
 		inserted = false;
 		if (!m_open)
@@ -247,7 +247,7 @@ namespace hb::client
 		}
 	}
 
-	bool emoji_picker::press(int pointer_x, int pointer_y, text_box& field, bool& inserted)
+	bool emoji_picker::press(int pointer_x, int pointer_y, editable_text& field, bool& inserted)
 	{
 		inserted = false;
 		if (!m_open || m_panel.width <= 0 || !m_panel.contains(pointer_x, pointer_y))

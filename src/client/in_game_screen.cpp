@@ -207,6 +207,7 @@ namespace hb::client
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
 		wire_social(); // HB-0563: the Social tab's requests out
+		wire_mail();   // HB-0605: the mailbox's requests out
 #ifdef DEF_CLAUDE_TESTING
 		chat_command_input::self_test();
 		if (rich_text::self_test()) // HB-0481: the markup rules and the argument-injection guard
@@ -360,6 +361,7 @@ namespace hb::client
 		m_map_name = spawn.map_name;
 		apply_pending_weather_for_current_map(); // the entry weather rides the same flush as this response
 		m_phase = phase::entered;
+		m_mail.forget_takes(); // HB-0605: a take from before this entry is never answered now
 #ifdef DEF_CLAUDE_TESTING
 		journal_map_changed(previous_map, spawn.x, spawn.y, "entry");
 #endif
@@ -1341,6 +1343,7 @@ namespace hb::client
 		m_npc_bar.update(step_seconds); // typewriter reveal + caret clock + live localization refresh
 		// The status row's hover dwell and countdowns, aged here every frame rather than in the draw.
 		m_status_icons.update(step_seconds, m_status_icon_hover);
+		update_mail_icon(step_seconds); // HB-0605: the HUD mail icon's arrival flash and hover
 		// HB-0423: the hovered action-bar cell's hint, shown once the cursor has rested on it
 		// none under a modal, a window or item drag, or a held cell press: the empty candidate restarts the dwell, so
 		// a window opened by the press never inherits a timed-out hint
@@ -3101,6 +3104,9 @@ namespace hb::client
 					m_status_icon_hover = m_status_icons.slot_at(sx, sy);
 				}
 
+				// HB-0605: the mail icon over the bar's centre while letters wait unread
+				draw_mail_icon(target);
+
 				// Stamina / hunger hover tooltips, hit-tested in unscaled HUD space.
 				{
 					int lx = 0;
@@ -3177,6 +3183,7 @@ namespace hb::client
 			// the status icon row's own tooltip, for the same reason and after the same modals: the row sits
 			// against the bottom of the view, which is precisely where the bar would paint over it.
 			m_status_icons.render_tooltip(target, m_status_icon_hover);
+			draw_mail_icon_tooltip(target); // HB-0605: how many letters wait, for the same reason
 			// the action-bar cell's name (HB-0423), last for the same reason
 			if (m_hud_action_hint.ready())
 			{

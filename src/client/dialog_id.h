@@ -33,6 +33,7 @@ namespace hb::client
 		mailbox,        // the Mailbox window a mailbox object opens (server-owned: object_dialog_open / _end)
 		skills,         // the Skills and Mastery window (HB-0487): Mastery and Skills tabs, opened from HUD action cell 3
 		chat,           // the Chat dialog (HB-0561): Chat / Messages / Social, opened from HUD action cell 4
+		mail_delete_confirm, // the mailbox's "delete this letter? its attachments go back" Yes/No (HB-0605), spawned
 	};
 
 	// A short stable name for logs / diagnostics only - NOT user-facing text (that lives in lang.json).
@@ -86,6 +87,8 @@ namespace hb::client
 			return "skills";
 		case dialog_id::chat:
 			return "chat";
+		case dialog_id::mail_delete_confirm:
+			return "mail_delete_confirm";
 		default:
 			return "unknown";
 		}

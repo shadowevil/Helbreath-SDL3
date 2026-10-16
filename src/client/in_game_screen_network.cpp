@@ -1441,6 +1441,35 @@ namespace hb::client
 						handle_social_result(*result);
 					}
 				}
+				else if (id == hb::shared::net::message_id::mail_inbox)
+				{
+					// HB-0605: the inbox list, after a request and after every ok send, take or delete
+					if (const auto inbox = hb::shared::net::mail_inbox::deserialize(incoming))
+					{
+						handle_mail_inbox(*inbox);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_letter)
+				{
+					if (const auto letter = hb::shared::net::mail_letter::deserialize(incoming))
+					{
+						handle_mail_letter(*letter);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_result)
+				{
+					if (const auto result = hb::shared::net::mail_result::deserialize(incoming))
+					{
+						handle_mail_result(*result);
+					}
+				}
+				else if (id == hb::shared::net::message_id::mail_unread)
+				{
+					if (const auto unread = hb::shared::net::mail_unread::deserialize(incoming))
+					{
+						handle_mail_unread(*unread);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_command_result)
 				{
 					// the answer to our command, to us only: a local system line, never chat

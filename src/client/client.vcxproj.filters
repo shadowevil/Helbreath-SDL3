@@ -97,6 +97,9 @@
     <Filter Include="helbreath\dialogs\revival">
       <UniqueIdentifier>{1af7d393-de7b-56a2-bc71-9988cfef3a46}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\mail">
+      <UniqueIdentifier>{57548c9d-60aa-45a8-b6d6-b19a7366a546}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\shop">
       <UniqueIdentifier>{f41d0cc4-1b66-55b1-a4fe-72cdefaa4102}</UniqueIdentifier>
     </Filter>
@@ -246,8 +249,20 @@
     <ClCompile Include="connection_lost_dialog.cpp">
       <Filter>helbreath\dialogs</Filter>
     </ClCompile>
+    <ClCompile Include="mail_book.cpp">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClCompile>
+    <ClCompile Include="mail_icons.cpp">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClCompile>
+    <ClCompile Include="ui_text_area.cpp">
+      <Filter>engine\ui\widgets</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_mail.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
     <ClCompile Include="mailbox_dialog.cpp">
-      <Filter>helbreath\dialogs</Filter>
+      <Filter>helbreath\dialogs\mail</Filter>
     </ClCompile>
     <ClCompile Include="yes_no_dialog.cpp">
       <Filter>helbreath\dialogs\drag_drop</Filter>
@@ -742,8 +757,20 @@
     <ClInclude Include="connection_lost_dialog.h">
       <Filter>helbreath\dialogs</Filter>
     </ClInclude>
+    <ClInclude Include="mail_book.h">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClInclude>
+    <ClInclude Include="mail_icons.h">
+      <Filter>helbreath\dialogs\mail</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_text_area.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
+    <ClInclude Include="ui_editable_text.h">
+      <Filter>engine\ui\widgets</Filter>
+    </ClInclude>
     <ClInclude Include="mailbox_dialog.h">
-      <Filter>helbreath\dialogs</Filter>
+      <Filter>helbreath\dialogs\mail</Filter>
     </ClInclude>
     <ClInclude Include="yes_no_dialog.h">
       <Filter>helbreath\dialogs\drag_drop</Filter>

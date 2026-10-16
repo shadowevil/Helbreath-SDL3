@@ -4,6 +4,8 @@
 #include "camera.h"
 #include "chat_overlay.h"
 #include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
+#include "mail_book.h"   // the inbox, the letter being read and the one being written (HB-0605)
+#include "mail_icons.h"  // the mail sender icons and the HUD mail icon's envelope (HB-0605)
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "set_shadow_trail.h" // the Dark Knights set's smoke trail and shimmer
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
@@ -2515,6 +2517,32 @@ namespace hb::client
 		void handle_social_result(const hb::shared::net::social_result& result);
 		// the lang.json line for an answer: what was done on an ok, else why it was refused
 		[[nodiscard]] static std::string_view social_result_id(const hb::shared::net::social_result& result);
+		// --- mail (HB-0605, in_game_screen_mail.cpp) ---
+		// The inbox, the open letter, the unread count and the letter being written; the mailbox dialog reads it.
+		mail_book m_mail;
+		mail_icons m_mail_icons;
+		bool m_mail_unread_received = false; // the first count (world entry) never announces an arrival
+		std::uint64_t m_mail_answer_fed = 0;  // the last mail answer (serial) the status feed has seen
+		double m_mail_flash_seconds = 0.0;   // left of the HUD icon's arrival flash
+		bool m_mail_icon_hover = false;
+		rect m_mail_icon_rect{};             // where the HUD icon drew this frame (screen logical px; empty = hidden)
+		void wire_mail(); // the book's requests out, and the viewer's gold, bag and GM mode, read live
+		void handle_mail_inbox(const hb::shared::net::mail_inbox& inbox);
+		void handle_mail_letter(const hb::shared::net::mail_letter& letter);
+		void handle_mail_result(const hb::shared::net::mail_result& result);
+		void feed_mail_answer(); // a newly published answer to the status feed while the mailbox is shut
+		void handle_mail_unread(const hb::shared::net::mail_unread& unread);
+		[[nodiscard]] panel_item mail_item_from_wire(const hb::shared::net::inventory_item& owned) const;
+		[[nodiscard]] std::int64_t bag_gold() const;
+		// the HUD mail icon above the action bar's centre, while letters are unread; it flashes when one arrives
+		void draw_mail_icon(renderer& target);
+		void draw_mail_icon_tooltip(renderer& target);
+		void update_mail_icon(double step_seconds);
+		static constexpr int hud_mail_icon_size = 18;  // HUD px: the envelope's square above the bar
+		static constexpr int hud_mail_icon_gap = 3;    // HUD px between it and the bar's top edge
+		static constexpr double mail_flash_seconds = 3.0;
+		static constexpr double mail_flash_hz = 2.0;   // pulses per second while it flashes
+		static constexpr double mail_flash_peak_alpha = 170.0;
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};

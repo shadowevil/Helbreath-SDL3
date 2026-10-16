@@ -234,6 +234,40 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0605: a letter in a character's mailbox. Its attachments are player_items rows at location 3 (mail),
+				// pointing here by mail_letter_id; the 30-letter, 5-attachment and 7-day rules are the server's.
+				table_builder t("mail_letters");
+				// Identity. Server-minted (no AUTO_INCREMENT), like chat_command_log, so the letter and its items go in one unit.
+				t.integer("id").key();
+				// Who holds it: the recipient, or the sender once returned. Their deletion takes the letter (and, by
+				// player_items' own key, its attachments).
+				t.integer("recipient_character_id");
+				// Who sent it: sender_kind 0 player, 1 gm, 2 system. The sender's row may go; the letter stays with a NULL
+				// sender_character_id (always NULL for system mail). sender_name is the name as sent ('' for system).
+				t.integer("sender_kind").check("sender_kind BETWEEN 0 AND 2");
+				t.integer("sender_character_id").null();
+				t.text("sender_name").max_length(character_name_max_length);
+				// What it says, rich_text source within the wire byte caps.
+				t.text("subject").max_length(mail_subject_max_length);
+				t.text("body").max_length(mail_body_max_length);
+				t.integer("gold").defaults("0").check("gold >= 0");
+				// Unix seconds. expires_at NULL = never (system, GM and returned mail).
+				t.integer("sent_at");
+				t.integer("expires_at").null();
+				// Standing.
+				t.integer("is_read").defaults("0").flag();
+				t.integer("is_returned").defaults("0").flag();
+				t.references("recipient_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("sender_character_id", "characters", "id", schemata::ReferentialAction::set_null);
+				// The inbox read, oldest first; it also backs the recipient key.
+				t.index("idx_mail_letters_recipient_sent_at", {"recipient_character_id", "sent_at"});
+				t.index("idx_mail_letters_sender_character_id", {"sender_character_id"});
+				// The expiry sweep's range read (expires_at < now).
+				t.index("idx_mail_letters_expires_at", {"expires_at"});
+				model.add_table(t.take());
+			}
+
+			{
 				table_builder t("player_items");
 				t.integer("guid").key().rowid();
 				t.integer("account_id");
@@ -251,9 +285,13 @@ namespace hb::shared::schema::models
 				t.integer("current_durability").null();
 				// 1 once a soulbound_on_equip item is first worn: bound to its character from then on (HB-0502).
 				t.integer("is_soulbound").defaults("0").flag();
-				t.integer("location").defaults("0");
+				// hb::shared::game::item_location: 0 inventory, 1 equipped, 2 storage, 3 mail (HB-0605).
+				t.integer("location").defaults("0").check("location BETWEEN 0 AND 3");
 				// The equip_position a worn piece occupies; 0 = not worn (HB-0466).
 				t.integer("worn_slot").defaults("0").check("worn_slot BETWEEN 0 AND 15");
+				// The letter carrying it, set exactly when location is 3, mail (HB-0605). Meanwhile character_id and
+				// account_id are the letter's holder. The letter's deletion takes it.
+				t.integer("mail_letter_id").null();
 				t.integer("pos_x").defaults("0");
 				t.integer("pos_y").defaults("0");
 				t.integer("pos_z").defaults("1");
@@ -264,10 +302,14 @@ namespace hb::shared::schema::models
 				                       schemata::ReferentialAction::cascade);
 				t.references("account_id", "accounts", "id", schemata::ReferentialAction::cascade);
 				t.references_in("item_id", "world", "items", "id", schemata::ReferentialAction::no_action);
+				t.references("mail_letter_id", "mail_letters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_player_items_mail_letter_on_mail", "(location = 3) = (mail_letter_id IS NOT NULL)");
 				// Both columns, in order: it backs the composite key above, and serves every read by character_id.
 				t.index("idx_player_items_character", {"character_id", "account_id"});
 				t.index("idx_player_items_account_id", {"account_id"});
 				t.index("idx_player_items_item_id", {"item_id"});
+				// A letter's attachments, and its key.
+				t.index("idx_player_items_mail_letter_id", {"mail_letter_id"});
 				model.add_table(t.take());
 			}
 

@@ -1,7 +1,7 @@
 {
   "id": "HB-0563",
   "summary": "Social: friends and ignores with presence",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,10 +10,11 @@
   ],
   "author": "user",
   "created": "2026-10-14T17:03:00Z",
-  "updated": "2026-10-16T12:09:36Z",
+  "updated": "2026-10-16T12:09:37Z",
   "links": {
     "commits": [
-      "fd2cb79"
+      "fd2cb79",
+      "82ea9d5"
     ],
     "files": [],
     "tickets": []

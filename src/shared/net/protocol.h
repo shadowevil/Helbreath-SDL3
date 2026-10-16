@@ -223,6 +223,16 @@ namespace hb::shared::net
 		social_result = 0x0212,         // server -> the CALLER ONLY: how an add, remove or visibility change went
 		friend_presence = 0x0213,       // server -> one viewer: listed friends whose shown presence changed, bundled
 		social_visibility_set = 0x0214, // client: who may see this field (level, map) of mine
+		// HB-0605 mail (layouts at the structs). Ids MEASURED free on 2026-10-16.
+		mail_inbox_request = 0x0215,  // client: send me my inbox (the mailbox dialog opened, or a refresh)
+		mail_inbox = 0x0216,          // server -> the OWNER ONLY: the inbox list, oldest first, at most 100 letters
+		mail_open_request = 0x0217,   // client: open this letter (marks it read)
+		mail_letter = 0x0218,         // server -> the OWNER ONLY: one letter's body and attachments
+		mail_take_request = 0x0219,   // client: take this attachment (or the gold) into my bag
+		mail_delete_request = 0x021A, // client: delete this letter (with attachments: it is returned to its sender)
+		mail_send_request = 0x021B,   // client: send this letter
+		mail_result = 0x021C,         // server -> the CALLER ONLY: how a send, take, delete or open went
+		mail_unread = 0x021D,         // server -> the OWNER ONLY: the unread count, at entry and on every change
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -2776,6 +2786,220 @@ namespace hb::shared::net
 		}
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<inventory_update> deserialize(const message& received);
+	};
+
+	// --- mail (HB-0605) ---
+
+	// A letter's text caps: VISIBLE characters under rich_text typed_syntax (a body '\n' counts as one), and the hard
+	// byte caps on the wire and in hb_player mail_letters.
+	inline constexpr std::size_t mail_subject_visible_size = 64;
+	inline constexpr std::size_t mail_subject_wire_size = 256;
+	inline constexpr std::size_t mail_body_visible_size = 512;
+	inline constexpr std::size_t mail_body_wire_size = 2048;
+	// The most line breaks a body may hold; the subject holds none.
+	inline constexpr std::size_t mail_body_max_line_breaks = 32;
+	// The attachments one letter carries, non-zero gold counting as one of them.
+	inline constexpr std::size_t max_mail_attachments = 5;
+	// The letters one mail_inbox shows (the oldest first); the rest wait in the table and appear as room frees.
+	inline constexpr std::size_t max_mail_shown = 100;
+	// The player letters an inbox may hold before a player send to it is refused (inbox_full). System, GM and returned
+	// letters do not count.
+	inline constexpr std::size_t max_mail_player_letters = 30;
+	// What one player letter costs to send, in gold (the attachments cost nothing more).
+	inline constexpr std::int64_t mail_postage_gold = 100;
+	// A player letter goes back to its sender this long after it was sent: seven days.
+	inline constexpr std::int64_t mail_expiry_seconds = 7 * 24 * 60 * 60;
+
+	// Who sent a letter. Stored in hb_player mail_letters.sender_kind with the same values. Never renumber a value.
+	enum class mail_sender_kind : std::uint8_t
+	{
+		player = 0,
+		gm = 1,     // a GM in GM mode who ticked "send as GM": the GM icon and the sender's name
+		system = 2, // the server itself (bag overflow, grants); no sender name
+	};
+
+	// What a mail_result answers. Never renumber a value.
+	enum class mail_operation : std::uint8_t
+	{
+		send = 0,
+		take = 1,
+		delete_letter = 2,
+		open = 3,
+	};
+
+	// Why a mail request went the way it did. Never renumber a value.
+	enum class mail_reason : std::uint8_t
+	{
+		ok = 0,
+		not_at_mailbox = 1,         // no open mailbox dialog in range
+		no_such_character = 2,
+		self = 3,                   // a letter to yourself
+		other_faction = 4,          // player mail reaches the sender's own faction only (a traveler receives none)
+		traveler = 5,               // a traveler sends no player mail
+		cannot_receive = 6,         // the recipient ignores the sender
+		inbox_full = 7,             // the recipient already holds max_mail_player_letters player letters
+		too_many_attachments = 8,   // past max_mail_attachments, gold counting as one
+		item_bound = 9,             // an attachment may not leave the character
+		item_missing = 10,          // an attachment is not a bag item of the sender (or the letter lacks that item)
+		not_enough_gold = 11,       // the postage plus the attached gold is more than the sender carries
+		text_too_long = 12,         // past a visible or byte cap
+		text_invalid = 13,          // a character outside the allowed set, or too many line breaks
+		letter_gone = 14,           // no such letter in this inbox (taken, deleted or returned meanwhile)
+		bag_full = 15,              // the attachment does not fit the bag (or the purse)
+		take_attachments_first = 16, // a letter that cannot be returned keeps its attachments until they are taken
+		not_gm = 17,                // as_gm asked by a session not in GM mode
+		try_again = 18,             // the server could not check just now; nothing changed
+		stack_full = 19,            // take: the player already carries a full stack of this item
+	};
+
+	// mail_inbox_entry.flags
+	inline constexpr std::uint8_t mail_flag_read = 0x01;
+	inline constexpr std::uint8_t mail_flag_returned = 0x02;
+
+	// Client -> server. No payload. Deserialize refuses trailing bytes.
+	struct mail_inbox_request
+	{
+		static constexpr message_id id = message_id::mail_inbox_request;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_inbox_request> deserialize(const message& received);
+	};
+
+	// One letter as the inbox list shows it.
+	struct mail_inbox_entry
+	{
+		std::uint64_t letter_id = 0;
+		mail_sender_kind sender_kind = mail_sender_kind::player;
+		std::string sender_name;          // <= character_name_size, RAW; empty for system mail
+		std::string subject;              // <= mail_subject_wire_size bytes, rich_text source (typed_syntax)
+		std::int64_t sent_at = 0;         // unix seconds
+		std::int64_t expires_at = 0;      // unix seconds; 0 = never (system, GM and returned letters)
+		std::uint8_t flags = 0;           // mail_flag_read | mail_flag_returned
+		std::uint8_t attachment_count = 0; // items plus one for non-zero gold
+		std::int64_t gold = 0;
+
+		[[nodiscard]] bool operator==(const mail_inbox_entry&) const = default;
+	};
+
+	// Server -> the OWNER ONLY, after an inbox request and after every ok send, take or delete (and an arrival or a return
+	// while the mailbox is open). Layout: u16 total_count (every letter held, may exceed the shown ones), u8 shown_count
+	// (<= max_mail_shown), then per letter: u64 letter_id, u8 sender_kind, fixed character_name_size sender_name,
+	// u16-length subject, i64 sent_at, i64 expires_at, u8 flags, u8 attachment_count, i64 gold. Oldest first.
+	// Deserialize refuses a count over the cap, an unknown sender kind, a subject over its byte cap or trailing bytes.
+	struct mail_inbox
+	{
+		static constexpr message_id id = message_id::mail_inbox;
+
+		std::uint16_t total_count = 0;
+		std::vector<mail_inbox_entry> letters;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_inbox> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u64 letter_id. Deserialize refuses trailing bytes.
+	struct mail_open_request
+	{
+		static constexpr message_id id = message_id::mail_open_request;
+
+		std::uint64_t letter_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_open_request> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY, after an ok open and after every ok take. Layout: u64 letter_id, u16-length body (<=
+	// mail_body_wire_size bytes), i64 gold, u8 item_count (<= max_mail_attachments), then per item the inventory_item
+	// row exactly as inventory_update carries it (inventory_item_wire_size bytes; location 3 = mail, the guid is the
+	// take handle). Deserialize refuses a count over the cap, a body over its byte cap or trailing bytes.
+	struct mail_letter
+	{
+		static constexpr message_id id = message_id::mail_letter;
+
+		std::uint64_t letter_id = 0;
+		std::string body;
+		std::int64_t gold = 0;
+		std::vector<inventory_item> items;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_letter> deserialize(const message& received);
+	};
+
+	// The item_guid that takes a letter's gold.
+	inline constexpr std::uint64_t mail_take_gold = 0;
+
+	// Client -> server. Layout: u64 letter_id, u64 item_guid (mail_take_gold = the gold). Deserialize refuses trailing
+	// bytes.
+	struct mail_take_request
+	{
+		static constexpr message_id id = message_id::mail_take_request;
+
+		std::uint64_t letter_id = 0;
+		std::uint64_t item_guid = mail_take_gold;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_take_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u64 letter_id. The client confirms first when attachments remain (they go back to the
+	// sender). Deserialize refuses trailing bytes.
+	struct mail_delete_request
+	{
+		static constexpr message_id id = message_id::mail_delete_request;
+
+		std::uint64_t letter_id = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_delete_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: fixed character_name_size recipient, u16-length subject, u16-length body, i64 gold,
+	// u8 item_count (<= max_mail_attachments), u64 guid each, u8 as_gm (0 or 1). The text and gold are RAW: the server
+	// checks them (text_too_long, text_invalid, too_many_attachments with gold). Deserialize refuses a count over the
+	// cap, an as_gm other than 0 or 1, or trailing bytes.
+	struct mail_send_request
+	{
+		static constexpr message_id id = message_id::mail_send_request;
+
+		std::string recipient_name; // <= character_name_size
+		std::string subject;
+		std::string body;
+		std::int64_t gold = 0;
+		std::vector<std::uint64_t> item_guids;
+		std::uint8_t as_gm = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_send_request> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 mail_operation, u8 mail_reason, u64 letter_id (0 for a send), fixed
+	// character_name_size recipient (a send only: as resolved, or as typed when refused before resolving). An ok send,
+	// take or delete is followed by a fresh mail_inbox (and a take by its mail_letter). Deserialize refuses an unknown
+	// operation or trailing bytes; the reason passes unchecked so a client can fall back on one newer than it knows.
+	struct mail_result
+	{
+		static constexpr message_id id = message_id::mail_result;
+
+		mail_operation operation = mail_operation::send;
+		mail_reason reason = mail_reason::ok;
+		std::uint64_t letter_id = 0;
+		std::string recipient_name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_result> deserialize(const message& received);
+	};
+
+	// Server -> the OWNER ONLY, once the inbox has loaded at world entry and whenever the count changes (an arrival, an
+	// open, a return), mailbox open or not. Layout: u16 unread_count (every unread letter held). Deserialize refuses
+	// trailing bytes.
+	struct mail_unread
+	{
+		static constexpr message_id id = message_id::mail_unread;
+
+		std::uint16_t unread_count = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<mail_unread> deserialize(const message& received);
 	};
 
 	// One owned item's new durability (HB-0335).

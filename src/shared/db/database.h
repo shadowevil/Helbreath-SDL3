@@ -19,6 +19,7 @@
 namespace schemata
 {
 	class Model;
+	class RowFilter;
 	class RowView;
 }
 
@@ -43,6 +44,14 @@ namespace hb::shared::db
 	// A simple AND-combined equality condition set: where{{"name", name}, {"realm", 1}}. A NULL value matches no row
 	// (SQL's `= NULL`). (Richer comparisons arrive when a system needs them.)
 	using where = std::map<std::string, value>;
+
+	// One integer column strictly below a bound, AND-combined with a read's where: less_than{"expires_at", now}. A NULL
+	// cell never matches (SQL's `NULL < n`). Bound into the statement, so an index on the column serves it (HB-0605).
+	struct less_than
+	{
+		std::string column;
+		std::int64_t bound = 0;
+	};
 
 	// One row of a multi-row write: its values in the call's column order.
 	using value_row = std::vector<value>;
@@ -393,6 +402,13 @@ namespace hb::shared::db
 		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
 		                          const where& condition, const row_visitor& visit, int limit = 0);
 
+		// The two reads with a range besides the equalities: `condition` AND `range.column < range.bound`.
+		[[nodiscard]] row_set select_rows(const std::string& table, const std::vector<std::string>& columns,
+		                                  const where& condition, const less_than& range, int limit = 0);
+		std::int64_t for_each_row(const std::string& table, const std::vector<std::string>& columns,
+		                          const where& condition, const less_than& range, const row_visitor& visit,
+		                          int limit = 0);
+
 		[[nodiscard]] std::int64_t count(const std::string& table, const where& condition);
 
 		// SELECT MAX over an integer column, for a server numbering new rows from MAX + 1 at boot (db_off_tick C6, Q5): 0
@@ -446,11 +462,19 @@ namespace hb::shared::db
 		[[nodiscard]] result attempt(std::string_view action, std::string_view subject, bool writing, result failed,
 		                             const work& call);
 
-		// The two reads' one statement: `condition`'s rows of `columns`, key-ordered, each handed to `visit`. Rows read.
+		// The reads' one statement: `filter`'s rows of `columns`, key-ordered, each handed to `visit`. Rows read.
 		template <class visitor>
 		std::int64_t read(schemata::driver::Connection& live, const std::string& table,
-		                  const std::vector<std::string>& columns, const where& condition, int limit,
+		                  const std::vector<std::string>& columns, const schemata::RowFilter& filter, int limit,
 		                  const visitor& visit);
+
+		// select_rows' body over a built filter, shared by its two forms.
+		[[nodiscard]] row_set select_filtered(const std::string& table, const std::vector<std::string>& columns,
+		                                      const schemata::RowFilter& filter, int limit);
+
+		// for_each_row's body over a built filter, shared by its two forms.
+		std::int64_t for_each_filtered(const std::string& table, const std::vector<std::string>& columns,
+		                               const schemata::RowFilter& filter, const row_visitor& visit, int limit);
 
 		connection& m_owner;
 		schema_kind m_kind = schema_kind::world;

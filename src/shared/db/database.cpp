@@ -180,6 +180,12 @@ namespace hb::shared::db
 			return filter;
 		}
 
+		// The equalities and the range, as one filter: Schemata binds `column < bound` into the statement.
+		schemata::RowFilter matching(const where& condition, const less_than& range)
+		{
+			return matching(condition) && schemata::where::lt(range.column, range.bound);
+		}
+
 		// The one ASCII case rule for column names, as the live RowView lookup applies it.
 		bool equal_ignoring_ascii_case(std::string_view left, std::string_view right)
 		{
@@ -439,7 +445,7 @@ namespace hb::shared::db
 
 	template <class visitor>
 	std::int64_t database::read(schemata::driver::Connection& live, const std::string& table,
-	                            const std::vector<std::string>& columns, const where& condition, int limit,
+	                            const std::vector<std::string>& columns, const schemata::RowFilter& filter, int limit,
 	                            const visitor& visit)
 	{
 		schemata::ReadOptions options = aimed_at<schemata::ReadOptions>(schema_name());
@@ -448,11 +454,11 @@ namespace hb::shared::db
 			options.limit = static_cast<std::size_t>(limit);
 		}
 		// No order named: Schemata reads a table the model holds by its primary key.
-		return schemata::for_each_row(live, m_model, table, columns, matching(condition), options, visit);
+		return schemata::for_each_row(live, m_model, table, columns, filter, options, visit);
 	}
 
-	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
-	                              const where& condition, int limit)
+	row_set database::select_filtered(const std::string& table, const std::vector<std::string>& columns,
+	                                  const schemata::RowFilter& filter, int limit)
 	{
 		return attempt("select from", table, false, row_set{}, [&](schemata::driver::Connection& live)
 		{
@@ -464,7 +470,7 @@ namespace hb::shared::db
 			}
 			row_set results(read_columns(modelled, columns));
 			const std::vector<const schemata::Column*> declared = declared_columns(modelled, results.columns());
-			read(live, table, columns, condition, limit, [&](const schemata::RowView& row)
+			read(live, table, columns, filter, limit, [&](const schemata::RowView& row)
 			{
 				for (std::size_t column = 0; column < declared.size(); ++column)
 				{
@@ -476,16 +482,41 @@ namespace hb::shared::db
 		});
 	}
 
-	std::int64_t database::for_each_row(const std::string& table, const std::vector<std::string>& columns,
-	                                    const where& condition, const row_visitor& visit, int limit)
+	std::int64_t database::for_each_filtered(const std::string& table, const std::vector<std::string>& columns,
+	                                         const schemata::RowFilter& filter, const row_visitor& visit, int limit)
 	{
 		return attempt("select from", table, false, failed_call, [&](schemata::driver::Connection& live)
 		{
-			return read(live, table, columns, condition, limit, [&](const schemata::RowView& row)
+			return read(live, table, columns, filter, limit, [&](const schemata::RowView& row)
 			{
 				return visit(live_row(row));
 			});
 		});
+	}
+
+	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
+	                              const where& condition, int limit)
+	{
+		return select_filtered(table, columns, matching(condition), limit);
+	}
+
+	row_set database::select_rows(const std::string& table, const std::vector<std::string>& columns,
+	                              const where& condition, const less_than& range, int limit)
+	{
+		return select_filtered(table, columns, matching(condition, range), limit);
+	}
+
+	std::int64_t database::for_each_row(const std::string& table, const std::vector<std::string>& columns,
+	                                    const where& condition, const row_visitor& visit, int limit)
+	{
+		return for_each_filtered(table, columns, matching(condition), visit, limit);
+	}
+
+	std::int64_t database::for_each_row(const std::string& table, const std::vector<std::string>& columns,
+	                                    const where& condition, const less_than& range, const row_visitor& visit,
+	                                    int limit)
+	{
+		return for_each_filtered(table, columns, matching(condition, range), visit, limit);
 	}
 
 	std::int64_t database::count(const std::string& table, const where& condition)

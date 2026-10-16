@@ -599,3 +599,7 @@ primary-key read per row: up to 50 + 50 extra statements per world entry on the 
 joined select (`character_friends JOIN characters ON other_character_id = characters.id`, filtered on `character_id`)
 or a filter with an IN list (`characters.id IN (...)`). Acceptance: a full 50-friend list resolves its names in one
 statement. Our side: the facade needs the matching form once it ships; until then the per-row reads stay (no raw SQL).
+**Correction, 2026-10-16 (sql agent, HB-0605):** the vendored rc.20 already has the IN list,
+`schemata::where::in(column, values)` (`external/schemata/include/schemata/query/rows.h`; read in the header, not yet
+run). So the IN-list half of R48 needs only a facade form on our side, not a Schemata release, and R48 should not be
+sent for it. The joined-select half stays open and is optional once the IN list is used.

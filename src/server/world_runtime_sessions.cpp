@@ -241,6 +241,10 @@ namespace hb::server
 		const std::int64_t fixup_stamp = unix_time::to_db(unix_time::now_unix_seconds());
 		for (const stored_item& item_row : preloaded.items)
 		{
+			if (item_row.location == static_cast<std::int64_t>(hb::shared::game::item_location::mail))
+			{
+				continue; // a letter's attachment (HB-0605): the inbox load holds it, never the bag
+			}
 			const int item_id = static_cast<int>(item_row.item_id);
 			const item_definition* def = m_items.definition_of(item_id);
 			if (def == nullptr)
@@ -555,6 +559,7 @@ namespace hb::server
 					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
 					announce_social_leave(*client); // HB-0563: its listeners see it offline at the next push
 					save_player(*client);    // persist the final position before the session is gone
+					park_mail_bag(*client);  // HB-0605: a send or take still in flight can be put back exactly
 					announce_leave(*client, hb::shared::game::entity_vanish_reason::removed); // tell nearby clients this entity is gone
 					if (client->pet.object_id != 0)
 					{
@@ -732,6 +737,21 @@ namespace hb::server
 			route_timed_request<social_visibility_set, &world_runtime::handle_social_visibility_set>(session, incoming,
 			                                                                                       now);
 			break;
+		case message_id::mail_inbox_request:
+			route_timed_request<mail_inbox_request, &world_runtime::handle_mail_inbox_request>(session, incoming, now);
+			break;
+		case message_id::mail_open_request:
+			route_timed_request<mail_open_request, &world_runtime::handle_mail_open>(session, incoming, now);
+			break;
+		case message_id::mail_take_request:
+			route_timed_request<mail_take_request, &world_runtime::handle_mail_take>(session, incoming, now);
+			break;
+		case message_id::mail_delete_request:
+			route_timed_request<mail_delete_request, &world_runtime::handle_mail_delete>(session, incoming, now);
+			break;
+		case message_id::mail_send_request:
+			route_timed_request<mail_send_request, &world_runtime::handle_mail_send>(session, incoming, now);
+			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
@@ -838,6 +858,7 @@ namespace hb::server
 		send_chat_commands(session); // HB-0478: the commands at this character's role
 		send_own_gm_mode(session);
 		announce_social_enter(session); // HB-0563: the lists to the player, the player to its listeners
+		begin_mail_load(session);       // HB-0605: the inbox, off the tick; its completion sends mail_unread
 		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;

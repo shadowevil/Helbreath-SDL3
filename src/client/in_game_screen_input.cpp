@@ -64,6 +64,11 @@ namespace hb::client
 		{
 			return false;
 		}
+		// HB-0605: the mail icon over the bar is a HUD control too; its press is taken (it only informs), never a walk
+		if (m_mail_icon_rect.width > 0 && m_mail_icon_rect.contains(incoming.x, incoming.y))
+		{
+			return true;
+		}
 		// map the cursor into the HUD's UNSCALED space (the bar scales about its bottom-centre) before
 		// hit-testing, so clicks land on the bar wherever the user sized it.
 		int hud_px = 0;

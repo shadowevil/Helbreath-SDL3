@@ -1,4 +1,4 @@
-## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, a regrouped Settings window, and trees that sway in the wind
+## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, mail, a regrouped Settings window, and trees that sway in the wind
 
 ### SQL
 
@@ -8,6 +8,9 @@
 - `hb_world.chat_commands` id 6 `/to` (social, role 0, parameter `player_name`) with its lang keys (world data 0097, HB-0562).
 - `hb_player.character_friends` and `character_ignores` (`character_id`, `other_character_id`, `added_at` written by the server; PK on the pair, FKs to `characters` ON DELETE CASCADE, a not-self check, an index on `other_character_id`), placed before `character_masteries` (HB-0563).
 - `characters.level_visibility` and `map_visibility` (NOT NULL DEFAULT 1, check 0..2: hidden / people I have added / anyone) after `engagement_changed_at`; model diff only, no migration (HB-0563).
+- `hb_player.mail_letters` (HB-0605): one row per letter with recipient, sender kind (0 player, 1 GM, 2 system) / character / name snapshot, subject (256 B), body (2048 B), gold, `sent_at`, nullable `expires_at` (NULL = never) and read / returned flags, indexed on (recipient_character_id, sent_at), (expires_at) and sender_character_id.
+- `player_items.mail_letter_id`, nullable and indexed, keyed to `mail_letters(id)` ON DELETE CASCADE, with a check that it is set exactly when `location = 3` (mail), and `location` now checked to 0-3; model diff only, no migration.
+- The facade's `less_than` range filter on `select_rows` / `for_each_row`, built on Schemata's `where::lt`, with facade self-test coverage (HB-0605).
 
 **Changed**
 - The Advanced Magic Wands (97, 112, 113) carry magic damage +5 / +10 / +15% in `effect_id2` beside their mana save, so the equip tooltip lists it and spells get it (0095).
@@ -29,6 +32,17 @@
 - Per-field presence visibility (level, map: hidden / added / anyone, default added) loaded from `characters.level_visibility` / `map_visibility` and enforced per viewer; a withheld field is never sent.
 - `friend_presence` pushes a per-viewer bundle once per sim tick holding only changed friends (enter, leave, map, level, list, ignore or visibility change).
 - Adds, removes and visibility changes share a rate bucket (burst 5, one per second); visibility changes it drops earn the owner one `social_list` at the next sim tick, however many were dropped, so the client snaps back to the stored value.
+- Mail (HB-0605): `mail_inbox_request` / `mail_inbox` / `mail_open_request` / `mail_letter` / `mail_take_request` / `mail_delete_request` / `mail_send_request` / `mail_result` / `mail_unread` (0x0215-0x021D), `mail_reason` 0-18 and `item_location::mail = 3`, with strict readers; every request needs an open mailbox in range, rate-limited (sends 3 per 10 s, others 10 per 0.5 s).
+- The inbox loads at world entry and `mail_unread` is pushed at entry and on every change; online recipients get a letter in memory and the database at once, offline ones in the database only.
+- A send charges 100 gold postage taxed to the sender's own town and moves the attached gold and items in one atomic unit, answered ok only once it lands; a refused send answers try_again and returns items to free bag cells, refunding exactly even when the sender has logged out.
+- Sends obey own-faction reach, travelers, ignore (`cannot_receive`), the 30 player-letter cap (in-flight letters counted), bound items through `item_may_leave` with the same-account exception, and the 64 / 512 visible-character, 32 line-break text caps.
+- Taking an attachment beside a held stack tops it up to `max_stack` and leaves the remainder in the letter (one bag stack per item id, HB-0376), answers `stack_full` (19) when that stack is already full, and answers try_again to a second take of a row already in flight.
+- Taking an attachment checks bag capacity and merges or moves the item row through guarded writes (guid, letter and location 3, `must_match`) that refuse their whole unit when they match nothing; a refused take gives back exactly what it gained, in memory and in the database, including for a holder who logged out.
+- Deleting a letter that still holds attachments returns it to its sender; system, GM and returned letters need their attachments taken first.
+- An expiry sweep every 60 s, off the tick, reads due letters through the range filter, returns them to their sender (or lets the holder keep them when the sender is gone) and skips letters with a newer write or a take in flight until the next interval.
+- GM mail from a session in GM mode reaches anyone, costs no postage and never expires; `send_system_mail` lets the server mail a character itself (for HB-0536), splitting gold at one purse's cap per letter and reporting once whether every letter landed.
+- `write_op::must_match`: a guarded update or remove that matches no row refuses its atomic unit (replays after an unknown commit exempt), in the MySQL and test backends.
+- World self-test `self_test_mail` and a persistence worker check for `must_match`.
 - World self-test `self_test_social` (41 checks): wire, add refusals, caps, remove, lookup completion (`try_again`, `no_such_character`, `other_faction`, duplicate and full-list completions), visibility per field, presence push, ignore filtering.
 
 **Changed**
@@ -113,6 +127,15 @@
 - Both whisper inputs share the local empty / leading '/' / printable checks, so a bad line is refused with its reason and kept; a '/' line says "Commands cannot be sent as a message." (`chat.rejected.command_as_chat`).
 - `/to` with anything after the name is refused with a hint under the input (`chat.whisper.to_name_only`); nothing is sent, the channel is not entered and the text is kept (user ruling, 2026-10-16).
 - Bridge: the Messages tab reports correspondents, input, send button and conversation; whisper sends, receives and undelivered replies are journalled.
+- The mailbox dialog (`mailbox_dialog`) replaces the HB-0326 placeholder with Inbox and Write tabs: newest-first letters with sender icons, time left and attachment marks; a letter view with the rich text body, gold and item slots, Take All, Reply and Delete; and a kit yes/no popup before deleting a letter whose attachments go back to the sender (HB-0605).
+- The Write tab has To, Subject, a body editor, a gold field capped at the gold held, five slots filled by dragging from the bag (soulbound, duplicate and over-limit items refused with a note), postage and total, and "Send as GM" only in GM mode; the letter locks and shows Sending until the server answers, and only an ok clears the draft, which survives closing the mailbox.
+- Kit multi-line text area (`ui_text_area`): wrap and live formatting, caret, selection, column-keeping Up/Down, word moves, clipboard with CR and tab cleaned, Enter for a new line, byte / visible-character / line-break caps, a counter, its own emoji picker and a caret-following scroll; the layout is keyed on text and width only and measured linearly.
+- `editable_text` is shared by `text_box` and `text_area`, so the emoji picker serves both.
+- `mail_book` holds the inbox, the open letter, the answer and the draft, with one lang line per `mail_reason` plus a fallback; take answers pair with their request by letter id and an ok take's line waits for the re-sent letter, so a partial take reads "the rest stays in the letter".
+- Letter time left rounds up (a fresh letter reads 7 days) and refreshes each minute; Reply is hidden on system mail, and Reply and Send are disabled with a hint for a traveler not in GM mode; a press on the HUD mail icon is consumed by the HUD.
+- A HUD mail icon over the action bar while mail is unread, with a count badge, a tooltip and a flash on arrival, plus a status-feed notice; mail answers that arrive while the mailbox is shut go to the status feed.
+- `sprites/mail_icons/00` in `general.hba`: system (splash icon), GM (gm_tag) and player unread / read envelopes, Lanczos-downscaled from their sources (168 ms total), plus glyphs `attach_file`, `reply`, `delete_letter` and `refresh`.
+- 83 `mail.*` lang keys and bridge widgets for every mailbox control plus `hud.mail`.
 - The chat dialog's Social tab (`chat_social_pane`) shows Friends, Ignored and Privacy sections, each list with an add-by-name field whose `social_result` answers appear inline for 6 s, wrapped to the pane width with the band growing to fit (HB-0563).
 - Friend rows show an online dot, the name (red when also ignored, with a hover hint), the level and the localized map in columns, with a dash for withheld fields, sorted online first and then by name.
 - A friend's message button opens or creates that conversation in the Messages tab with the input focused (`whisper_book::ensure`, `chat_messages_pane::open_conversation`).
@@ -142,9 +165,11 @@
 - A left press anywhere outside the chat dialog's input and its open lists (world, HUD, other windows, the log) unfocuses it, keeping the text.
 - The palette rebuild check compares a stamp instead of formatting a key string every frame, and the grey completion follows the field's horizontal scroll and is clipped to the field on both inputs.
 - `chat_dialog` takes the `social_book`, routes the Social page (layout, events, privacy dropdown popup, hover hints) and lists its widgets on the bridge under `DEF_CLAUDE_TESTING` (HB-0563).
+- Text-field colours moved into `ui_colors::text_field_*`, and `emoji_picker` takes an `editable_text&` instead of a `text_box&` (HB-0605).
 - `chat_line_ink` takes a whisper flag, and the chat channel table gains a whisper row no typed character opens, so backspace-clear, chip, ink and journal names treat whisper as a sticky channel.
 
 **Removed**
+- The `world.mailbox.placeholder` and `world.mailbox.close` lang keys (HB-0605).
 - The Settings bottom tab strip and the `settings.tabN` bridge ids; lang keys `tab_game`, `section_interface`, `section_numeric`, `row_debug_run`, `hint_debug_run`; `settings_dialog::select_category`, `chat_message_face_in_dialog`, and the dialog's duplicate `percent_whole` and `max_content_height`.
 - The band tree sway (`draw_swaying_tree`, `tree_sway_max_pixels`, `tree_sway_band_pixels`, `tree_sway_trunk_exponent`, `tree_sway_shape`).
 - `chat_overlay::take_invoker`, `send_typed`, `send_command_typed` and the dialog-origin command flag.
@@ -161,7 +186,7 @@
 - `src/tools/item_editor/local_forge.py` runs the exported Item Forge and Shop Forge pages locally (127.0.0.1:18520 / 18521) with a `window.claude.use("db")` shim over JSON files in `working/forge/data/`, `--seed-from-game` from hb_world, and Host / Origin / content-type checks, so the Forges work across Claude accounts; `forge_drift.py` documents the local store as its input.
 - `gen_object_tree_table.ps1` and the generated `object_tree_table.h` describe trees as getting fireflies and wind frames instead of canopy sway.
 - `bin/server/worldserver.json` and `loginserver.json` name the `logistics` schema, and the world config drops the retired `chat_log` block (HB-0562).
-- Schemata requirement R48 (a joined select or IN-list filter) recorded in `schemata_requirements.md` for the social preload (HB-0563).
+- Schemata requirement R48 (a joined select or IN-list filter) recorded in `schemata_requirements.md` for the social preload (HB-0563); the IN-list half was later found already in rc.20 (`where::in`) and needs only a facade form.
 - CLAUDE.md and `.claude/agents/demo.md`: the demo stays as is until the user says to cut one, so the demo does not build until the next cut picks up the `chat_log` seam (HB-0562).
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563). (2026-10-16)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605). (2026-10-16)

@@ -778,6 +778,7 @@ namespace hb::server
 			// HB-0562: the chat log's queued lines go to the writer every few seconds; the 7-day purge runs hourly.
 			flush_chat_log(now, false);
 			purge_old_chat_messages(now);
+			step_mail_expiry(now); // HB-0605: letters past their 7 days go home, read off the tick
 
 			// Teleports fire on the 2 ms poll, not the 50 ms sim tick, so a ready warp does not wait a tick.
 			resolve_pending_teleports(now);

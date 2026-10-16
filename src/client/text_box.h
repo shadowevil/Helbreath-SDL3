@@ -4,6 +4,8 @@
 #include "font.h"
 #include "renderer.h"
 #include "rich_text.h"
+#include "ui_colors.h"
+#include "ui_editable_text.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +19,7 @@ namespace hb::client
 
 	// A single-line text box: editing, caret, selection, clipboard and optional password masking, clipped
 	// and scrolled to keep the caret visible. text_box_group keeps at most ONE box active per screen.
-	class text_box
+	class text_box : public editable_text
 	{
 	public:
 		text_box(rect bounds, font& text_font, bool masked = false, std::size_t max_length = default_max_length);
@@ -96,20 +98,20 @@ namespace hb::client
 			return m_active;
 		}
 
-		[[nodiscard]] const std::string& get_value() const
+		[[nodiscard]] const std::string& get_value() const override
 		{
 			return m_value;
 		}
 
 		// The caret as a BYTE index into the value (the emoji picker scans back from it).
-		[[nodiscard]] std::size_t get_caret() const
+		[[nodiscard]] std::size_t get_caret() const override
 		{
 			return m_caret;
 		}
 
 		// Replaces [begin, end) with `text`, caret after it. Refused (false) past max_length, so a picker
 		// insert keeps the typing byte budget.
-		bool replace_range(std::size_t begin, std::size_t end, std::string_view text);
+		bool replace_range(std::size_t begin, std::size_t end, std::string_view text) override;
 
 		void set_value(std::string value);
 		void clear();
@@ -156,12 +158,12 @@ namespace hb::client
 		static constexpr char last_printable_ascii = '~';
 
 		// Box colors: faded black field, gold border when active, stone gray otherwise.
-		static constexpr color field_color{0, 0, 0, 170};
-		static constexpr color border_active{208, 168, 92, 255};
-		static constexpr color border_inactive{110, 104, 96, 255};
-		static constexpr color text_color{230, 230, 230, 255};
-		static constexpr color selection_color{84, 112, 168, 170};
-		static constexpr color caret_color{230, 196, 120, 255};
+		static constexpr color field_color = ui_colors::text_field_fill;
+		static constexpr color border_active = ui_colors::text_field_border_active;
+		static constexpr color border_inactive = ui_colors::text_field_border;
+		static constexpr color text_color = ui_colors::text_field_ink;
+		static constexpr color selection_color = ui_colors::text_field_selection;
+		static constexpr color caret_color = ui_colors::text_field_caret;
 		static constexpr color no_shadow{0, 0, 0, 0}; // the boxed look draws its text unshadowed
 		static constexpr std::uint8_t revealed_marker_alpha = 120; // a shown marker is dimmed, so it reads as markup
 

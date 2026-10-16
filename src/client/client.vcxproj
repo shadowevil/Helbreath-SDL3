@@ -97,6 +97,10 @@
     <ClCompile Include="drag_broker.cpp" />
     <ClCompile Include="connection_lost_dialog.cpp" />
     <ClCompile Include="mailbox_dialog.cpp" />
+    <ClCompile Include="mail_book.cpp" />
+    <ClCompile Include="mail_icons.cpp" />
+    <ClCompile Include="ui_text_area.cpp" />
+    <ClCompile Include="in_game_screen_mail.cpp" />
     <ClCompile Include="yes_no_dialog.cpp" />
     <ClCompile Include="quantity_dialog.cpp" />
     <ClCompile Include="npc_dialogue_bar.cpp" />
@@ -277,6 +281,10 @@
     <ClInclude Include="dialog.h" />
     <ClInclude Include="connection_lost_dialog.h" />
     <ClInclude Include="mailbox_dialog.h" />
+    <ClInclude Include="mail_book.h" />
+    <ClInclude Include="mail_icons.h" />
+    <ClInclude Include="ui_text_area.h" />
+    <ClInclude Include="ui_editable_text.h" />
     <ClInclude Include="yes_no_dialog.h" />
     <ClInclude Include="quantity_dialog.h" />
     <ClInclude Include="dialog_id.h" />

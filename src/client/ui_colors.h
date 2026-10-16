@@ -305,6 +305,21 @@ namespace hb::client::ui_colors
 	inline constexpr color status_feed_world = element_lightning;      // a line from the world, not about the player
 	inline constexpr color status_feed_shadow{0, 0, 0, 200};
 
+	// REMAKE (HB-0605): the kit's text fields - the one-line text_box and the multi-line text_area share them. A faded
+	// black well, gold border while focused, stone otherwise.
+	inline constexpr color text_field_fill{0, 0, 0, 170};
+	inline constexpr color text_field_border_active{208, 168, 92, 255};
+	inline constexpr color text_field_border{110, 104, 96, 255};
+	inline constexpr color text_field_ink{230, 230, 230, 255};
+	inline constexpr color text_field_selection{84, 112, 168, 170};
+	inline constexpr color text_field_caret{230, 196, 120, 255};
+	// The mailbox (HB-0605): an attachment slot's well and rim, gold while a dragged item would land in it; the HUD
+	// mail icon's arrival flash.
+	inline constexpr color mail_slot_fill = dropdown_field_fill;
+	inline constexpr color mail_slot_border = form_field_border;
+	inline constexpr color mail_slot_border_hot = gold_title;
+	inline constexpr color mail_flash_glow{255, 232, 168, 255};
+
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.
 	[[nodiscard]] constexpr color mix_color(const color& from, const color& to, double amount)
 	{

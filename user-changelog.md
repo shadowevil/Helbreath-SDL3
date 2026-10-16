@@ -1,4 +1,4 @@
-## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, a regrouped Settings window, and trees that sway in the wind
+## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, mail, a regrouped Settings window, and trees that sway in the wind
 
 **Fixed**
 - The Switch Character button in the in-game Settings window works again.
@@ -25,6 +25,10 @@
 - You choose who can see your level and your location: no one, only the people you have added, or anyone.
 - You are told when a friend comes online, and a new Interface setting turns that off.
 - A message button on each friend opens a private conversation with them.
+- Mailboxes let you send letters to players of your own side, with formatting, up to five attachments of items or gold, for 100 gold postage.
+- Letters wait in your mailbox until you take what is attached; unclaimed letters go back to their sender after seven days, and deleting one that still holds items sends it back too.
+- A mail icon by the action bar flashes when a letter arrives and shows how many are unread.
+- Game Masters can send mail as a GM to anyone, and the game can mail you items directly.
 
 **Changed**
 - All chat text, including speech bubbles, now uses one consistent size.
@@ -33,4 +37,4 @@
 - The new Interface page gathers scaling, HUD and chat options, and UI scale now applies as soon as you pick it.
 - The Game page is now Gameplay and holds the run toggle and tap marker, and the run toggle is remembered between sessions.
 
-Summary: A new chat window gathers your conversations in one place, adds private whispers between players, friends and ignore lists, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)
+Summary: A new chat window gathers your conversations in one place, adds private whispers between players, friends and ignore lists, mail, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)
