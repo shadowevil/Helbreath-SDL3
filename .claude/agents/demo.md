@@ -22,6 +22,22 @@ project to another computer, it should still compile and run." Only `demo/tools/
 `demo/` is its own git repository (https://github.com/shadowevil/Helbreath-SDL3-Demo, branch `main`), gitignored by the
 game repo: commits go there, its frozen libs and trimmed archives are tracked there, and pushes still need the user.
 
+# Branches in the demo repository (user rule, 2026-10-16)
+
+"Can you setup the git standards to be a version specific point as branches? i.e. the branch name would be
+demo-v3.2.1"
+
+- Each cut is a branch named `demo-v<Major.Minor.Patch>`, taken from the game's `client_release` at the frozen
+  commit (the version the demo's title and zip already carry; for example 3c0ccfa is client 0.5.4, so `demo-v0.5.4`).
+  No maturity suffix, so the name matches the published zip.
+- **A version branch is a frozen state.** It is cut from the previous version branch (or empty for the first), gets
+  the freeze for its commit, and is never rewritten: no force-push, rebase or reset. A re-cut at the same release, or
+  a demo-only fix, is a new commit on that branch, with the manifest recording the new source commit.
+- There is no `main` or `dev` in the demo repo. Its default branch is the newest `demo-v` branch, which the user sets
+  on GitHub. A new release gets a new branch, and the old branches stay as they are.
+- Commits and pushes follow the game repo's rule: commit locally when a cut is verified, and push only when the user
+  asks.
+
 # What the demo is (user rules, 2026-10-14)
 
 - **One exe, single player.** `demo.exe` hosts the REAL world runtime and the REAL client in one
