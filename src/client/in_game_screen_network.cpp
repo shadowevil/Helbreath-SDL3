@@ -1419,6 +1419,28 @@ namespace hb::client
 						m_chat.receive_presence(*answer);
 					}
 				}
+				else if (id == hb::shared::net::message_id::social_list)
+				{
+					// HB-0563: both lists and our visibility, whole, at world entry and after every change
+					if (const auto list = hb::shared::net::social_list::deserialize(incoming))
+					{
+						handle_social_list(*list);
+					}
+				}
+				else if (id == hb::shared::net::message_id::friend_presence)
+				{
+					if (const auto pushed = hb::shared::net::friend_presence::deserialize(incoming))
+					{
+						handle_friend_presence(*pushed);
+					}
+				}
+				else if (id == hb::shared::net::message_id::social_result)
+				{
+					if (const auto result = hb::shared::net::social_result::deserialize(incoming))
+					{
+						handle_social_result(*result);
+					}
+				}
 				else if (id == hb::shared::net::message_id::chat_command_result)
 				{
 					// the answer to our command, to us only: a local system line, never chat

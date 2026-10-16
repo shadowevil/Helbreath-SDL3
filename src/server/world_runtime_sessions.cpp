@@ -338,6 +338,7 @@ namespace hb::server
 		// HB-0478: the role, validated against hb_world roles; an unknown level acts as a player.
 		session.gm_available = preloaded.gm_available;
 		session.account_name = preloaded.account_name; // HB-0562: the chat log names accounts
+		load_social(session, preloaded);               // HB-0563: after the faction, which gates friends
 		session.role_level = hb::shared::game::player_role_level;
 		if (m_chat_commands.is_known_role(preloaded.role_level))
 		{
@@ -552,6 +553,7 @@ namespace hb::server
 				if (client->entered)
 				{
 					on_map_left(*client, map_change_reason::logout); // before the save, so what it changes is kept
+					announce_social_leave(*client); // HB-0563: its listeners see it offline at the next push
 					save_player(*client);    // persist the final position before the session is gone
 					announce_leave(*client, hb::shared::game::entity_vanish_reason::removed); // tell nearby clients this entity is gone
 					if (client->pet.object_id != 0)
@@ -720,6 +722,16 @@ namespace hb::server
 			route_timed_request<whisper_presence_query, &world_runtime::handle_whisper_presence_query>(session, incoming,
 			                                                                                         now);
 			break;
+		case message_id::social_add_request:
+			route_timed_request<social_add_request, &world_runtime::handle_social_add>(session, incoming, now);
+			break;
+		case message_id::social_remove_request:
+			route_timed_request<social_remove_request, &world_runtime::handle_social_remove>(session, incoming, now);
+			break;
+		case message_id::social_visibility_set:
+			route_timed_request<social_visibility_set, &world_runtime::handle_social_visibility_set>(session, incoming,
+			                                                                                       now);
+			break;
 #ifdef DEF_CLAUDE_TESTING
 		case message_id::debug_kill_request:
 			route_timed_request<debug_kill_request, &world_runtime::handle_debug_kill>(session, incoming, now);
@@ -825,6 +837,7 @@ namespace hb::server
 		send_entry_snapshot(session);
 		send_chat_commands(session); // HB-0478: the commands at this character's role
 		send_own_gm_mode(session);
+		announce_social_enter(session); // HB-0563: the lists to the player, the player to its listeners
 		session.pet_stale = true; // a pendant already worn brings its pet out with the arrival
 		on_map_entered(session, map_change_reason::login); // whole on both sides: the client has the world
 		return true;

@@ -352,6 +352,16 @@ namespace hb::client
 		}
 	}
 
+	void chat_messages_pane::open_conversation(const std::string& name)
+	{
+		select(m_chat.whispers().ensure(name)); // the row, the placeholder and the selection by name
+		m_view_follow = true;
+		if (m_input)
+		{
+			m_input->set_active(true); // the first line can be typed at once
+		}
+	}
+
 	bool chat_messages_pane::input_active() const
 	{
 		return m_input && m_input->is_active();

@@ -26,7 +26,7 @@
 // The UI kit's command palette (HB-0612, lifted out of the chat overlay; HB-0479 / HB-0529 / HB-0570 / HB-0593): what a
 // chat input shows while a '/' line is typed. Unresolved, every command the session holds, grouped by category with its
 // description (recents first) or ranked against the typed word; resolved, the command's syntax with the current
-// argument underlined, its parameters, and the value list for the parameter under the caret. Above that sits the one-line
+// argument underlined, its parameters, and the value list for the parameter under the caret. Above that sits the wrapped
 // hint strip (sending / refusal / live parse error), and after the caret the grey completion Tab takes. The rows are
 // built from chat_command_input, measured once per change of the typed line, and drawn in the caller's direction.
 namespace hb::client
@@ -137,6 +137,10 @@ namespace hb::client
 	private:
 		static constexpr std::uint8_t ghost_alpha = 110; // the grey completion after the typed text
 		static constexpr int underline_px = 1;          // the current argument's underline in the syntax line
+		static constexpr int strip_never_wrapped = -1;  // m_strip_width before the first wrap: no width equals it
+
+		// wraps the hint strip's line to `width` when the text, the width or the face moved
+		void wrap_strip(const faces& face_set, std::string_view text, int width);
 
 		// one piece of the resolved command's syntax line; the one under the caret is underlined (HB-0529)
 		struct syntax_piece
@@ -194,6 +198,12 @@ namespace hb::client
 		std::string m_live_error;
 		rect m_panel{};                     // measured in render, hit-tested on the next event
 		rect m_strip{};
+		// the hint strip's line, wrapped to the strip's width once per text, width and face
+		rich_text::block m_strip_laid;
+		std::string m_strip_text;
+		int m_strip_width = strip_never_wrapped;
+		const font* m_strip_face = nullptr;
+		int m_strip_line = 0;
 	};
 
 } // namespace hb::client

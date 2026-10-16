@@ -52,6 +52,9 @@
     <ClCompile Include="world_runtime_self_test_item_commands.cpp" />
     <ClCompile Include="world_runtime_self_test_dyes.cpp" />
     <ClCompile Include="world_runtime_self_test_whispers.cpp" />
+    <ClCompile Include="world_runtime_self_test_social.cpp" />
+    <ClCompile Include="world_runtime_social.cpp" />
+    <ClCompile Include="persistence_social.cpp" />
     <ClCompile Include="world_runtime_chat_commands.cpp" />
     <ClCompile Include="chat_commands\chat_command_manager.cpp" />
     <ClCompile Include="chat_commands\cmd_gm.cpp" />
@@ -108,7 +111,10 @@
     <ClCompile Include="world_runtime_streaming.cpp" />
     <ClCompile Include="world_runtime_summons.cpp" />
     <ClCompile Include="world_runtime_content.cpp" />
-    <ClCompile Include="world_runtime_self_test.cpp" />
+    <ClCompile Include="world_runtime_self_test.cpp">
+      <!-- HB-0563: the file passed the 65,279 COFF section limit; /bigobj lifts it to 2^32 -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="world_runtime_hook_points.cpp" />
     <ClCompile Include="world_runtime_self_test_groundwork_b.cpp" />
     <ClCompile Include="world_runtime_scripts.cpp" />
@@ -170,6 +176,7 @@
     <ClInclude Include="persistence_backend.h" />
     <ClInclude Include="persistence_character.h" />
     <ClInclude Include="persistence_player.h" />
+    <ClInclude Include="persistence_social.h" />
     <ClInclude Include="persistence_unit.h" />
     <ClInclude Include="persistence_worker.h" />
     <ClInclude Include="schema_identity.h" />

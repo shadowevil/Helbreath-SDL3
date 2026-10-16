@@ -1,4 +1,4 @@
-## Socials: a resizable chat window with saved history, private messages, a regrouped Settings window, and trees that sway in the wind
+## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, a regrouped Settings window, and trees that sway in the wind
 
 ### SQL
 
@@ -6,6 +6,8 @@
 - `item_effects` 67 `magic_damage_bonus_5` (kind 3, on_cast, +5%) beside rows 9 (+10) and 10 (+15) (world data 0095, HB-0615).
 - New schema kind `logistics` (schema `hb_logistics`, `schema_kind_count` 4, `src/schema/models/logistics_model.cpp`) with table `chat_messages`: `id`, `sent_at` (integer Unix seconds), `from_account`, `from_character`, nullable `to_account` / `to_character`, `channel` 0-2 and `message` up to 384 bytes, with checks tying `to_*` to channel 2 and indexes on `sent_at` and `(from_character, sent_at)` (HB-0562).
 - `hb_world.chat_commands` id 6 `/to` (social, role 0, parameter `player_name`) with its lang keys (world data 0097, HB-0562).
+- `hb_player.character_friends` and `character_ignores` (`character_id`, `other_character_id`, `added_at` written by the server; PK on the pair, FKs to `characters` ON DELETE CASCADE, a not-self check, an index on `other_character_id`), placed before `character_masteries` (HB-0563).
+- `characters.level_visibility` and `map_visibility` (NOT NULL DEFAULT 1, check 0..2: hidden / people I have added / anyone) after `engagement_changed_at`; model diff only, no migration (HB-0563).
 
 **Changed**
 - The Advanced Magic Wands (97, 112, 113) carry magic damage +5 / +10 / +15% in `effect_id2` beside their mana save, so the equip tooltip lists it and spells get it (0095).
@@ -18,14 +20,24 @@
 **Added**
 - Private messages: `whisper_send_request`, `whisper_message`, `whisper_undelivered`, `whisper_presence_query` and `whisper_presence` (0x020A-0x020E), plus `chat_channel::whisper = 2` (HB-0562).
 - `handle_whisper` uses chat's text gates and token bucket, lets dead players whisper, answers to_self and not_online, and decides no_such_character with one indexed `hb_player.characters` read done off the tick.
-- An `is_ignoring` hook (always false until HB-0563): an ignored sender is answered through the same offline read as a truly offline name, so the answer and its timing match, and presence shows them offline.
+- An ignored whisper sender is answered through the same offline read as a truly offline name, so the answer and its timing match, and presence shows them offline (HB-0563 replaced the `is_ignoring` stub).
 - A presence query with its own rate bucket (burst 4, one per 5 s), up to 32 names, which does not end arrival grace.
 - The `/to` command (id 6, `cmd_to`) is registered as a server-side no-op because the client enters the whisper channel itself.
 - The session carries `accounts.name`, read by the existing preload accounts select.
+- Friend and ignore lists (HB-0563): `social_list` / `social_add_request` / `social_remove_request` / `social_result` / `friend_presence` / `social_visibility_set` (0x020F-0x0214), 50 each, friends one-sided and same-faction only, travelers without a friends list.
+- Adding by name is one indexed `characters` lookup on the persistence worker for an offline target or one who ignores the adder (so ignoring never shows in the timing); adds persist as atomic write units to `hb_player.character_friends` / `character_ignores` that remove the entry again if the database refuses the insert, removes as single-statement units.
+- Per-field presence visibility (level, map: hidden / added / anyone, default added) loaded from `characters.level_visibility` / `map_visibility` and enforced per viewer; a withheld field is never sent.
+- `friend_presence` pushes a per-viewer bundle once per sim tick holding only changed friends (enter, leave, map, level, list, ignore or visibility change).
+- Adds, removes and visibility changes share a rate bucket (burst 5, one per second); visibility changes it drops earn the owner one `social_list` at the next sim tick, however many were dropped, so the client snaps back to the stored value.
+- World self-test `self_test_social` (41 checks): wire, add refusals, caps, remove, lookup completion (`try_again`, `no_such_character`, `other_faction`, duplicate and full-list completions), visibility per field, presence push, ignore filtering.
 
 **Changed**
 - Every delivered say, faction and whisper line is logged to `hb_logistics.chat_messages`, queued and sent to the writer as one multi-row insert every 5 s, at 256 rows, or at shutdown; refused lines are not logged and `reject_chat` only sends `chat_rejected`.
 - A refused write to the logistics schema logs its text values as `<redacted>`, so chat content never reaches the world log.
+- Ignoring filters chat on the server: say, faction (bubbles included) and whispers from an ignored sender never reach the ignorer, and `whisper_presence` / `friend_presence` show the ignorer as offline.
+- The world preload reads the friend and ignore lists (names resolved by one primary-key read per row until Schemata requirement R48 offers a join or IN list) and the two visibility columns with the character.
+- The social messages refuse trailing bytes and an unknown kind or operation, and `friend_presence` refuses an empty push; `social_result` passes its reason unchecked so a client can fall back on a newer one.
+- `world_runtime_self_test.cpp` builds with `/bigobj` after passing the COFF section limit.
 - Known gap: the 7-day `chat_messages` purge logs one warning at boot and deletes nothing until the database layer offers a ranged, limited delete (Schemata requirement R47).
 
 **Removed**
@@ -34,6 +46,8 @@
 ### Client
 
 **Fixed**
+- A `/` line entered in one piece (paste or the bridge's `hb_set_text`) enters command mode on submit, so refusals such as `/to` with only a name allowed show their hint under the overlay and chat dialog inputs instead of being dropped silently (`chat_overlay.cpp`, HB-0563 retest).
+- The command hint strip under the overlay input and the chat dialog input wraps to its width and grows to fit instead of clipping a long hint (`ui_command_palette`); when it does not fit it is clipped to the room, always keeping its first line, and the overlay's palette and emoji list stop at the window bottom.
 - Advanced Magic Wands no longer show their mana save twice: `item_text::display_name` returns the authored name alone, without the derived " MS.<n>" suffix, and takes `(content, internal_name)` only; `in_game_screen::item_display_name` is removed (HB-0615).
 - A failed chat history append is cut back to the earlier file size, the unwritten queue is capped at 3000 lines, and a character switch discards the previous character's unwritten lines instead of writing them into the new file (HB-0614).
 - Reading `chat_font_offset` and the game booleans from client.json is type-checked and clamped, so one bad value no longer throws and resets the rest of the game section.
@@ -99,6 +113,15 @@
 - Both whisper inputs share the local empty / leading '/' / printable checks, so a bad line is refused with its reason and kept; a '/' line says "Commands cannot be sent as a message." (`chat.rejected.command_as_chat`).
 - `/to` with anything after the name is refused with a hint under the input (`chat.whisper.to_name_only`); nothing is sent, the channel is not entered and the text is kept (user ruling, 2026-10-16).
 - Bridge: the Messages tab reports correspondents, input, send button and conversation; whisper sends, receives and undelivered replies are journalled.
+- The chat dialog's Social tab (`chat_social_pane`) shows Friends, Ignored and Privacy sections, each list with an add-by-name field whose `social_result` answers appear inline for 6 s, wrapped to the pane width with the band growing to fit (HB-0563).
+- Friend rows show an online dot, the name (red when also ignored, with a hover hint), the level and the localized map in columns, with a dash for withheld fields, sorted online first and then by name.
+- A friend's message button opens or creates that conversation in the Messages tab with the input focused (`whisper_book::ensure`, `chat_messages_pane::open_conversation`).
+- The Privacy section sets "Show my level to" and "Show my map to" (No one / People I've added / Anyone) through kit dropdowns with a plain explanation per choice, sending `social_visibility_set`.
+- `social_book` holds the friends and ignore lists, the visibility choices and the last answer, filled from `social_list`, `friend_presence` and `social_result` (`in_game_screen_social.cpp`).
+- When a friend comes online, a "<name> is online." line goes to the status feed, gated by the new Settings Interface toggle `game.friend_online_notice` (default on).
+- Travelers see a one-line explanation in place of the friends list and no Privacy section; ignoring stays open to everyone.
+- A `social_result` of `try_again` shows its own 'could not be changed just now' line for each list, and a reason newer than the client reads as the refused-value line.
+- Kit additions: `person_add` and `visibility` glyphs, mail/close/group/block now baked, and `message_input::set_send_icon`.
 
 **Changed**
 - `chat_overlay` stores say lines (never drawn in the overlay log) with a channel, arrival time, cached clock text and serial per line; the store holds 500 lines and evicts say lines first.
@@ -118,6 +141,7 @@
 - Command errors from the chat dialog show in its hint strip with the line kept instead of on the status feed, and a `/` typed there is consumed into command mode, as on the overlay input line.
 - A left press anywhere outside the chat dialog's input and its open lists (world, HUD, other windows, the log) unfocuses it, keeping the text.
 - The palette rebuild check compares a stamp instead of formatting a key string every frame, and the grey completion follows the field's horizontal scroll and is clipped to the field on both inputs.
+- `chat_dialog` takes the `social_book`, routes the Social page (layout, events, privacy dropdown popup, hover hints) and lists its widgets on the bridge under `DEF_CLAUDE_TESTING` (HB-0563).
 - `chat_line_ink` takes a whisper flag, and the chat channel table gains a whisper row no typed character opens, so backspace-clear, chip, ink and journal names treat whisper as a sticky channel.
 
 **Removed**
@@ -137,6 +161,7 @@
 - `src/tools/item_editor/local_forge.py` runs the exported Item Forge and Shop Forge pages locally (127.0.0.1:18520 / 18521) with a `window.claude.use("db")` shim over JSON files in `working/forge/data/`, `--seed-from-game` from hb_world, and Host / Origin / content-type checks, so the Forges work across Claude accounts; `forge_drift.py` documents the local store as its input.
 - `gen_object_tree_table.ps1` and the generated `object_tree_table.h` describe trees as getting fireflies and wind frames instead of canopy sway.
 - `bin/server/worldserver.json` and `loginserver.json` name the `logistics` schema, and the world config drops the retired `chat_log` block (HB-0562).
+- Schemata requirement R48 (a joined select or IN-list filter) recorded in `schemata_requirements.md` for the social preload (HB-0563).
 - CLAUDE.md and `.claude/agents/demo.md`: the demo stays as is until the user says to cut one, so the demo does not build until the next cut picks up the `chat_log` seam (HB-0562).
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097). (2026-10-16)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563). (2026-10-16)

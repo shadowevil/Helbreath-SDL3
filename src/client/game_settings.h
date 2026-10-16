@@ -129,6 +129,8 @@ namespace hb::client
 		// the chat log's size in logical px as the grip left it; 0 = never set (chat_overlay.h clamps it)
 		int chat_log_width = 0;
 		int chat_log_height = 0;
+		// HB-0563: a status feed line when a friend comes online (saved as friend_online_notice)
+		bool friend_online_notice = true;
 		// every resizable dialog's last position and size, by dialog name ("chat"); absent = never moved or resized
 		std::map<std::string, dialog_geometry> dialog_geometries;
 		// the Home-key latch sparing allies and the caster from your area spells (spells.md 4.58; see

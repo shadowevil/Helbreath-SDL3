@@ -588,3 +588,14 @@ returns the rows removed. Acceptance: deleting 10,000 expired rows with limit 1,
 1,000 each time, then 0. Our side: the server's `purge_old_chat_messages` is a single call site that logs one warning
 at boot until this ships; rows accumulate past 7 days meanwhile (user accepted the trade, 2026-10-15). Our facade's
 `where` is equality-only too, so adopting needs a facade range form once R47 ships.
+
+## Added 2026-10-16, from HB-0563 (friend and ignore lists)
+
+**R48 - a joined select or an IN-list filter (low, costs up to 100 reads per world entry). Not yet sent.**
+The world preload reads a character's `hb_player.character_friends` and `character_ignores` rows, then needs each
+listed character's name. Our facade (`hb::shared::db::database`: `select_rows` / `for_each_row` / `count`) takes an
+equality-only `where` on one table, so `read_social_list` (`src/server/persistence_character.cpp`) does one
+primary-key read per row: up to 50 + 50 extra statements per world entry on the persistence writer thread. Ask: either a
+joined select (`character_friends JOIN characters ON other_character_id = characters.id`, filtered on `character_id`)
+or a filter with an IN list (`characters.id IN (...)`). Acceptance: a full 50-friend list resolves its names in one
+statement. Our side: the facade needs the matching form once it ships; until then the per-row reads stay (no raw SQL).

@@ -1,6 +1,7 @@
 #include "persistence_character.h"
 
 #include "persistence_player.h"
+#include "persistence_social.h"
 
 #include "shared/util/log.h"
 
@@ -42,6 +43,8 @@ namespace hb::server
 			parsed.faction = stored.integer("faction");
 			parsed.engagement = stored.integer("engagement");
 			parsed.engagement_changed_at = stored.nullable_integer("engagement_changed_at");
+			parsed.level_visibility = stored.integer(level_visibility_column);
+			parsed.map_visibility = stored.integer(map_visibility_column);
 			parsed.criminal_count = stored.integer("criminal_count");
 			parsed.cur_hp = stored.nullable_integer("cur_hp");
 			parsed.cur_mp = stored.nullable_integer("cur_mp");
@@ -87,6 +90,35 @@ namespace hb::server
 			return parsed;
 		}
 
+		// HB-0563: one list's rows, each resolved to the listed character's name by its primary key. A listed
+		// character with no row (deleted between the two reads) is skipped; the cascade removes its list rows.
+		[[nodiscard]] bool read_social_list(row_source& source, std::string_view table, std::int64_t character_id,
+		                                    std::vector<stored_social_entry>& into)
+		{
+			const auto listed = source.select(schema_kind::player, std::string(table), {"other_character_id"},
+			                                  {{"character_id", character_id}});
+			if (!listed.has_value())
+			{
+				return false;
+			}
+			into.reserve(listed->size());
+			for (const row_set::row_view stored : *listed)
+			{
+				const std::int64_t other_id = strict_row(*listed, stored).integer("other_character_id");
+				const auto other = source.select(schema_kind::player, std::string(characters_table), {"name"},
+				                                 {{"id", other_id}});
+				if (!other.has_value())
+				{
+					return false;
+				}
+				if (!other->empty())
+				{
+					into.push_back(stored_social_entry{other_id, strict_row(*other, (*other)[0]).text("name")});
+				}
+			}
+			return true;
+		}
+
 		// The reads, in the order the enter uses them. Fills `loaded` and says how it ended; a failure leaves
 		// whatever was filled for the caller to discard.
 		[[nodiscard]] stored_character_status read_character(row_source& source, std::int64_t character_id,
@@ -96,7 +128,8 @@ namespace hb::server
 				schema_kind::player, std::string(characters_table),
 				{"account_id", "name", "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength",
 				 "vitality", "dexterity", "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "level",
-				 "hunger", "faction", "engagement", "engagement_changed_at", "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
+				 "hunger", "faction", "engagement", "engagement_changed_at", std::string(level_visibility_column),
+				 std::string(map_visibility_column), "criminal_count", "cur_hp", "cur_mp", "cur_sp", "critical_strikes",
 				 "experience"},
 				{{"id", character_id}});
 			if (!character.has_value())
@@ -204,6 +237,12 @@ namespace hb::server
 			if (!role->empty())
 			{
 				loaded.role_level = strict_row(*role, (*role)[0]).integer("role_level");
+			}
+			// HB-0563: the friend and ignore lists, read last like the role
+			if (!read_social_list(source, character_friends_table, character_id, loaded.friends) ||
+			    !read_social_list(source, character_ignores_table, character_id, loaded.ignores))
+			{
+				return stored_character_status::read_failed;
 			}
 			return stored_character_status::loaded;
 		}

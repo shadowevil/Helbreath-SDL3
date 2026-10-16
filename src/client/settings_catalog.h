@@ -71,6 +71,7 @@ namespace hb::client::settings_catalog
 		ground_names,
 		chat_resizable,
 		chat_font_size,
+		friend_online_notice,
 
 		// --- gameplay ---
 		run_toggle,

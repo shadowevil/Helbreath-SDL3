@@ -42,6 +42,8 @@ namespace hb::client
 
 		// Adds a line to `name`'s conversation (made if new) and moves it to the front. A received line counts unread.
 		void record(std::string_view name, std::string text, bool own, std::string clock);
+		// HB-0563: `name`'s conversation, made empty at the front when there is none (a friend's message button); its index
+		std::size_t ensure(std::string_view name);
 		// the correspondent's online flag (a whisper arriving, an echo, a presence answer, an undelivered reply)
 		void set_online(std::string_view name, bool online);
 		// the conversation is being read: its unread count goes to zero

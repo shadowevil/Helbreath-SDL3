@@ -398,6 +398,65 @@ namespace hb::shared::net
 			return band;
 		}
 
+		// HB-0563: the social messages' shared pieces.
+		void write_friend_presence_entry(payload_writer& writer, const friend_presence_entry& entry)
+		{
+			writer.write_fixed_string(entry.name, character_name_size);
+			writer.write_u8(entry.online);
+			writer.write_u16(entry.level);
+			writer.write_fixed_string(entry.map_name, map_name_size);
+		}
+
+		[[nodiscard]] friend_presence_entry read_friend_presence_entry(payload_reader& reader)
+		{
+			friend_presence_entry entry;
+			entry.name = reader.read_fixed_string(character_name_size);
+			entry.online = reader.read_u8();
+			entry.level = reader.read_u16();
+			entry.map_name = reader.read_fixed_string(map_name_size);
+			return entry;
+		}
+
+		[[nodiscard]] bool is_social_kind(std::uint8_t raw)
+		{
+			return raw == static_cast<std::uint8_t>(social_kind::friends) ||
+			       raw == static_cast<std::uint8_t>(social_kind::ignores);
+		}
+
+		[[nodiscard]] bool is_social_visibility(std::uint8_t raw)
+		{
+			return raw <= static_cast<std::uint8_t>(social_visibility::anyone);
+		}
+
+		// The add and remove requests share one layout: a kind, then a name.
+		template <typename request_type>
+		[[nodiscard]] message write_social_name_request(const request_type& request)
+		{
+			payload_writer writer(request_type::id);
+			writer.write_u8(static_cast<std::uint8_t>(request.kind));
+			writer.write_fixed_string(request.name, character_name_size);
+			return writer.take();
+		}
+
+		template <typename request_type>
+		[[nodiscard]] std::optional<request_type> read_social_name_request(const message& received)
+		{
+			bool well_formed = true;
+			std::optional<request_type> request =
+				read_message<request_type>(received, [&well_formed](payload_reader& reader, auto& value)
+			{
+				const std::uint8_t kind = reader.read_u8();
+				well_formed = is_social_kind(kind);
+				value.kind = static_cast<social_kind>(kind);
+				value.name = reader.read_fixed_string(character_name_size);
+				well_formed = well_formed && reader.remaining() == 0;
+			});
+			if (!well_formed)
+			{
+				return std::nullopt;
+			}
+			return request;
+		}
 	} // namespace
 
 	//============================================================================
@@ -1514,6 +1573,203 @@ namespace hb::shared::net
 			return std::nullopt;
 		}
 		return presence;
+	}
+
+	//----------------------------------------------------------------------------
+	// friends and ignores (HB-0563)
+	//----------------------------------------------------------------------------
+
+	message social_list::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(visibility.size()));
+		for (const social_visibility value : visibility)
+		{
+			writer.write_u8(static_cast<std::uint8_t>(value));
+		}
+		const std::size_t friend_count = std::min(friends.size(), max_social_friends);
+		writer.write_u8(static_cast<std::uint8_t>(friend_count));
+		for (std::size_t index = 0; index < friend_count; ++index)
+		{
+			write_friend_presence_entry(writer, friends[index]);
+		}
+		const std::size_t ignore_count = std::min(ignores.size(), max_social_ignores);
+		writer.write_u8(static_cast<std::uint8_t>(ignore_count));
+		for (std::size_t index = 0; index < ignore_count; ++index)
+		{
+			writer.write_fixed_string(ignores[index], character_name_size);
+		}
+		return writer.take();
+	}
+
+	std::optional<social_list> social_list::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<social_list> list =
+			read_message<social_list>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			if (reader.read_u8() != social_visibility_field_count)
+			{
+				well_formed = false;
+				return;
+			}
+			for (social_visibility& field : value.visibility)
+			{
+				const std::uint8_t raw = reader.read_u8();
+				if (!is_social_visibility(raw))
+				{
+					well_formed = false;
+					return;
+				}
+				field = static_cast<social_visibility>(raw);
+			}
+			const std::size_t friend_count = reader.read_u8();
+			if (friend_count > max_social_friends)
+			{
+				well_formed = false;
+				return;
+			}
+			value.friends.reserve(friend_count);
+			for (std::size_t index = 0; index < friend_count; ++index)
+			{
+				value.friends.push_back(read_friend_presence_entry(reader));
+			}
+			const std::size_t ignore_count = reader.read_u8();
+			if (ignore_count > max_social_ignores)
+			{
+				well_formed = false;
+				return;
+			}
+			value.ignores.reserve(ignore_count);
+			for (std::size_t index = 0; index < ignore_count; ++index)
+			{
+				value.ignores.push_back(reader.read_fixed_string(character_name_size));
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return list;
+	}
+
+	message social_add_request::serialize() const
+	{
+		return write_social_name_request(*this);
+	}
+
+	std::optional<social_add_request> social_add_request::deserialize(const message& received)
+	{
+		return read_social_name_request<social_add_request>(received);
+	}
+
+	message social_remove_request::serialize() const
+	{
+		return write_social_name_request(*this);
+	}
+
+	std::optional<social_remove_request> social_remove_request::deserialize(const message& received)
+	{
+		return read_social_name_request<social_remove_request>(received);
+	}
+
+	message social_result::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(static_cast<std::uint8_t>(kind));
+		writer.write_u8(static_cast<std::uint8_t>(operation));
+		writer.write_u8(static_cast<std::uint8_t>(reason));
+		writer.write_fixed_string(name, character_name_size);
+		return writer.take();
+	}
+
+	std::optional<social_result> social_result::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<social_result> result =
+			read_message<social_result>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			const std::uint8_t kind = reader.read_u8();
+			const std::uint8_t operation = reader.read_u8();
+			const std::uint8_t reason = reader.read_u8();
+			value.name = reader.read_fixed_string(character_name_size);
+			// the reason passes unchecked: a client older than a new reason falls back on it rather than hearing nothing
+			well_formed = is_social_kind(kind) &&
+			              operation <= static_cast<std::uint8_t>(social_operation::set_visibility) &&
+			              reader.remaining() == 0;
+			value.kind = static_cast<social_kind>(kind);
+			value.operation = static_cast<social_operation>(operation);
+			value.reason = static_cast<social_reason>(reason);
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return result;
+	}
+
+	message friend_presence::serialize() const
+	{
+		payload_writer writer(id);
+		const std::size_t count = std::min(entries.size(), max_social_friends);
+		writer.write_u8(static_cast<std::uint8_t>(count));
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			write_friend_presence_entry(writer, entries[index]);
+		}
+		return writer.take();
+	}
+
+	std::optional<friend_presence> friend_presence::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<friend_presence> presence =
+			read_message<friend_presence>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			const std::size_t count = reader.read_u8();
+			if (count == 0 || count > max_social_friends)
+			{
+				well_formed = false; // a push always carries at least one changed friend
+				return;
+			}
+			value.entries.reserve(count);
+			for (std::size_t index = 0; index < count; ++index)
+			{
+				value.entries.push_back(read_friend_presence_entry(reader));
+			}
+			well_formed = reader.remaining() == 0;
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return presence;
+	}
+
+	message social_visibility_set::serialize() const
+	{
+		payload_writer writer(id);
+		writer.write_u8(field);
+		writer.write_u8(value);
+		return writer.take();
+	}
+
+	std::optional<social_visibility_set> social_visibility_set::deserialize(const message& received)
+	{
+		bool well_formed = true;
+		std::optional<social_visibility_set> request =
+			read_message<social_visibility_set>(received, [&well_formed](payload_reader& reader, auto& value)
+		{
+			value.field = reader.read_u8();
+			value.value = reader.read_u8();
+			well_formed = reader.remaining() == 0; // the values stay raw: the server answers them with bad_value
+		});
+		if (!well_formed)
+		{
+			return std::nullopt;
+		}
+		return request;
 	}
 
 	//----------------------------------------------------------------------------

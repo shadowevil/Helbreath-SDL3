@@ -216,6 +216,13 @@ namespace hb::shared::net
 		whisper_undelivered = 0x020C,    // server -> the SENDER ONLY: your whisper reached nobody, and why
 		whisper_presence_query = 0x020D, // client: which of these names are online
 		whisper_presence = 0x020E,       // server -> the CALLER ONLY: the online flag per asked name
+		// HB-0563 friends and ignores (layouts at the structs). Ids MEASURED free on 2026-10-16.
+		social_list = 0x020F,           // server -> the OWNER ONLY: both lists and the owner's visibility, complete
+		social_add_request = 0x0210,    // client: add this name to my friends or ignores
+		social_remove_request = 0x0211, // client: remove this name from my friends or ignores
+		social_result = 0x0212,         // server -> the CALLER ONLY: how an add, remove or visibility change went
+		friend_presence = 0x0213,       // server -> one viewer: listed friends whose shown presence changed, bundled
+		social_visibility_set = 0x0214, // client: who may see this field (level, map) of mine
 	};
 
 	// The inter-server block: [0x0100, 0x0200). Every id in it travels ONLY on the login <-> world link.
@@ -1453,6 +1460,164 @@ namespace hb::shared::net
 
 		[[nodiscard]] message serialize() const;
 		[[nodiscard]] static std::optional<whisper_presence> deserialize(const message& received);
+	};
+
+	// --- friends and ignores (HB-0563) ---
+
+	// The most entries each list may hold; the server refuses an add past it (list_full).
+	inline constexpr std::size_t max_social_friends = 50;
+	inline constexpr std::size_t max_social_ignores = 50;
+	// A withheld level travels as 0 (no character is level 0) and a withheld or offline map as an empty name.
+	inline constexpr std::uint16_t social_hidden_level = 0;
+
+	// Which list a request or result is about. Never renumber a value.
+	enum class social_kind : std::uint8_t
+	{
+		friends = 0,
+		ignores = 1,
+	};
+
+	// What a social_result answers. Never renumber a value.
+	enum class social_operation : std::uint8_t
+	{
+		add = 0,
+		remove = 1,
+		set_visibility = 2,
+	};
+
+	// Why a social request went the way it did. Never renumber a value.
+	enum class social_reason : std::uint8_t
+	{
+		ok = 0,
+		no_such_character = 1,
+		already_listed = 2,
+		not_listed = 3,
+		list_full = 4,
+		self = 5,          // a character cannot list itself
+		other_faction = 6, // friends are same-faction only
+		traveler = 7,      // a traveler has no friends list
+		bad_value = 8,     // a visibility field or value outside its enum
+		try_again = 9,     // the server could not check the name just now; nothing changed
+	};
+
+	// Who may see one field of a character's presence. Stored in hb_player.characters (level_visibility,
+	// map_visibility) with the same values. Never renumber a value.
+	enum class social_visibility : std::uint8_t
+	{
+		hidden = 0,       // nobody
+		added = 1,        // only characters on MY friends list (the default)
+		anyone = 2,       // every same-faction character who lists me
+	};
+	inline constexpr social_visibility social_visibility_default = social_visibility::added;
+
+	// The presence fields a character can withhold, each with its own social_visibility. Never renumber a value.
+	enum class social_visibility_field : std::uint8_t
+	{
+		level = 0,
+		map = 1,
+	};
+	inline constexpr std::size_t social_visibility_field_count = 2;
+
+	// One friend as a viewer may see them: offline or ignoring reads online 0, hidden level, empty map.
+	struct friend_presence_entry
+	{
+		std::string name;      // <= character_name_size, the friend's own spelling
+		std::uint8_t online = 0;
+		std::uint16_t level = social_hidden_level;
+		std::string map_name;  // <= map_name_size, the RAW internal map name; empty = withheld or offline
+
+		[[nodiscard]] bool operator==(const friend_presence_entry&) const = default;
+	};
+	// name + online + level + map
+	inline constexpr std::size_t friend_presence_entry_wire_size =
+		character_name_size + sizeof(std::uint8_t) + sizeof(std::uint16_t) + map_name_size;
+
+	// Server -> the OWNER ONLY, at world entry and after every change to either list or the visibility. Layout:
+	// u8 field count (== social_visibility_field_count), that many u8 social_visibility (indexed by
+	// social_visibility_field); u8 friend count (<= max_social_friends), per friend a friend_presence_entry (fixed
+	// name, u8 online, u16 level, fixed map_name_size map); u8 ignore count (<= max_social_ignores), per ignore a
+	// fixed character_name_size name. A traveler's friend count is always 0. Deserialize refuses a wrong field count,
+	// a count over its cap, an out-of-range visibility or trailing bytes.
+	struct social_list
+	{
+		static constexpr message_id id = message_id::social_list;
+
+		std::array<social_visibility, social_visibility_field_count> visibility{social_visibility_default,
+		                                                                         social_visibility_default};
+		std::vector<friend_presence_entry> friends;
+		std::vector<std::string> ignores;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_list> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout: u8 social_kind, fixed character_name_size name. Deserialize refuses an unknown kind or
+	// trailing bytes.
+	struct social_add_request
+	{
+		static constexpr message_id id = message_id::social_add_request;
+
+		social_kind kind = social_kind::friends;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_add_request> deserialize(const message& received);
+	};
+
+	// Client -> server. Layout as social_add_request.
+	struct social_remove_request
+	{
+		static constexpr message_id id = message_id::social_remove_request;
+
+		social_kind kind = social_kind::friends;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_remove_request> deserialize(const message& received);
+	};
+
+	// Server -> the CALLER ONLY. Layout: u8 social_kind, u8 social_operation, u8 social_reason, fixed
+	// character_name_size name (as the caller wrote it; empty for set_visibility, whose kind is friends and ignored).
+	// An ok add or remove is followed by a fresh social_list. Deserialize refuses an unknown kind or operation or trailing
+	// bytes; the reason passes unchecked so a client can fall back on one newer than it knows.
+	struct social_result
+	{
+		static constexpr message_id id = message_id::social_result;
+
+		social_kind kind = social_kind::friends;
+		social_operation operation = social_operation::add;
+		social_reason reason = social_reason::ok;
+		std::string name;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_result> deserialize(const message& received);
+	};
+
+	// Server -> one viewer, at most once per sim tick: every listed friend whose shown presence changed (entered,
+	// left, changed map, levelled, or changed what the viewer may see). Layout: u8 count (1..max_social_friends),
+	// then count friend_presence_entry. Deserialize refuses a larger count or trailing bytes.
+	struct friend_presence
+	{
+		static constexpr message_id id = message_id::friend_presence;
+
+		std::vector<friend_presence_entry> entries;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<friend_presence> deserialize(const message& received);
+	};
+
+	// Client -> server: who may see one field of my presence. Layout: u8 field, u8 value, both RAW (the server
+	// validates them against social_visibility_field and social_visibility and answers bad_value). Deserialize refuses
+	// trailing bytes. Any the server's bucket drops earn one social_list at the next sim tick, so the client snaps back.
+	struct social_visibility_set
+	{
+		static constexpr message_id id = message_id::social_visibility_set;
+
+		std::uint8_t field = 0;
+		std::uint8_t value = 0;
+
+		[[nodiscard]] message serialize() const;
+		[[nodiscard]] static std::optional<social_visibility_set> deserialize(const message& received);
 	};
 
 	// DEBUG aid: kill the character I am playing (DEF_CLAUDE_TESTING on both sides; the id stays unconditional).

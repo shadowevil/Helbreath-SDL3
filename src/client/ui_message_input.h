@@ -26,6 +26,8 @@ namespace hb::client
 		void set_placeholder(std::string text) { m_placeholder = std::move(text); }
 		// HB-0612: the owner may hide the placeholder while the empty field means something else (a command line)
 		void set_placeholder_visible(bool visible) { m_placeholder_visible = visible; }
+		// the button's glyph (ui_icons.h); send by default, an add glyph where the field adds a name (HB-0563)
+		void set_send_icon(int codepoint) { m_send.set_icon(codepoint); }
 		// Seats the whole input; the send button takes a square the height of the box at the right end, a gap off
 		// the field.
 		void set_bounds(const rect& whole);

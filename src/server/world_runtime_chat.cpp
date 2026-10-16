@@ -166,9 +166,9 @@ namespace hb::server
 		};
 		for (client_session& observer : m_clients)
 		{
-			if (!observer.entered)
+			if (!observer.entered || is_ignoring(observer, speaker))
 			{
-				continue;
+				continue; // HB-0563: an ignored speaker reaches the ignorer on no channel, bubbles included
 			}
 			bool hears = false;
 			if (line.channel == hb::shared::net::chat_channel::say)
@@ -249,12 +249,6 @@ namespace hb::server
 			return;
 		}
 		deliver_whisper(session, *recipient, std::string(trimmed));
-	}
-
-	bool world_runtime::is_ignoring(const client_session& /*recipient*/, const client_session& /*sender*/)
-	{
-		// HB-0563 adds the ignore list; until then nobody ignores anybody.
-		return false;
 	}
 
 	void world_runtime::deliver_whisper(client_session& sender, client_session& recipient, const std::string& text)

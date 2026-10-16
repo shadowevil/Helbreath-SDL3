@@ -51,6 +51,24 @@ namespace hb::client
 		++m_revision;
 	}
 
+	std::size_t whisper_book::ensure(std::string_view name)
+	{
+		const std::size_t index = index_of(name);
+		if (index != not_found)
+		{
+			return index;
+		}
+		conversation fresh;
+		fresh.name = std::string(name);
+		m_conversations.insert(m_conversations.begin(), std::move(fresh));
+		if (m_conversations.size() > max_conversations)
+		{
+			m_conversations.pop_back();
+		}
+		++m_revision;
+		return 0;
+	}
+
 	void whisper_book::set_online(std::string_view name, bool online)
 	{
 		const std::size_t index = index_of(name);

@@ -85,6 +85,9 @@
     <Filter Include="helbreath\dialogs\chat\whispers">
       <UniqueIdentifier>{d31e2b9f-fdc9-49e6-a49b-346313311da5}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\dialogs\chat\social">
+      <UniqueIdentifier>{b7672fbb-2db3-43e2-baf9-b1ec96f76bd6}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\dialogs\skills">
       <UniqueIdentifier>{ffa5bf64-5507-4b25-8400-b084f56df3c2}</UniqueIdentifier>
     </Filter>
@@ -209,6 +212,12 @@
     </ClCompile>
     <ClCompile Include="whisper_book.cpp">
       <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClCompile>
+    <ClCompile Include="chat_social_pane.cpp">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClCompile>
+    <ClCompile Include="social_book.cpp">
+      <Filter>helbreath\dialogs\chat\social</Filter>
     </ClCompile>
     <ClCompile Include="chat_overlay.cpp">
       <Filter>helbreath\hud</Filter>
@@ -425,6 +434,9 @@
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="in_game_screen_pets.cpp">
+      <Filter>helbreath\screens\in_game</Filter>
+    </ClCompile>
+    <ClCompile Include="in_game_screen_social.cpp">
       <Filter>helbreath\screens\in_game</Filter>
     </ClCompile>
     <ClCompile Include="particle_emitter.cpp">
@@ -699,6 +711,12 @@
     </ClInclude>
     <ClInclude Include="whisper_book.h">
       <Filter>helbreath\dialogs\chat\whispers</Filter>
+    </ClInclude>
+    <ClInclude Include="chat_social_pane.h">
+      <Filter>helbreath\dialogs\chat\social</Filter>
+    </ClInclude>
+    <ClInclude Include="social_book.h">
+      <Filter>helbreath\dialogs\chat\social</Filter>
     </ClInclude>
     <ClInclude Include="chat_overlay.h">
       <Filter>helbreath\hud</Filter>

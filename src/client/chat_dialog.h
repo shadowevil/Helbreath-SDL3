@@ -3,6 +3,7 @@
 #include "chat_message_face.h"
 #include "chat_messages_pane.h"
 #include "chat_overlay.h"
+#include "chat_social_pane.h"
 #include "dialog.h"
 #include "rich_text.h"
 #include "ui_badges.h"
@@ -29,11 +30,12 @@ namespace hb::client
 	// tabs. The Chat section filters the overlay's single history by channel chips; its message input is attached to the
 	// overlay (HB-0612), so it behaves exactly as the input line does - invokers, '/' commands with the palette, hint
 	// strip and grey completion, the ':' emoji list, history, Enter and Escape - with its two lists opening UPWARD.
-	// Messages is the whisper pane (HB-0562, chat_messages_pane); Social is an empty pane until its ticket lands.
+	// Messages is the whisper pane (HB-0562, chat_messages_pane); Social is the friends and ignore lists (HB-0563,
+	// chat_social_pane).
 	class chat_dialog final : public closable_dialog
 	{
 	public:
-		explicit chat_dialog(chat_overlay& chat);
+		chat_dialog(chat_overlay& chat, social_book& social);
 		~chat_dialog() override; // detaches the input from the overlay
 		// A left press anywhere outside the input (its field and send button) and its open lists - the world, the HUD,
 		// another window, the log - blurs it, the text kept (PM ruling, HB-0612). The screen calls this for every press.
@@ -42,6 +44,8 @@ namespace hb::client
 		void on_open(screen_context& ctx) override;
 		void update(double step_seconds) override;
 		void clear_hover() override;
+		// the Social tab's hover hints (a friend's buttons, a red name)
+		void render_cursor_overlay(renderer& target, screen_context& ctx) override;
 		// Escape, the X or a whitespace right-click: a focused Messages input is put down first, as the chat line is
 		void dismiss() override;
 		[[nodiscard]] std::optional<size_px> min_size() const override
@@ -62,6 +66,8 @@ namespace hb::client
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		// an open emoji list or command palette takes the pointer before the log and the bands (never the HUD bar's)
 		[[nodiscard]] bool page_has_open_dropdown(int page) const override;
+		// the Social tab's privacy choice list, while open
+		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		void render_page_header(renderer& target, int page, const rect& header, screen_context& ctx) override;
 		bool handle_page_header_event(const event& incoming, int page, const rect& header, screen_context& ctx) override;
 		[[nodiscard]] int page_footer_height(int page) const override;
@@ -74,6 +80,7 @@ namespace hb::client
 	private:
 		static constexpr int chat_page = 0;
 		static constexpr int messages_page = 1;
+		static constexpr int social_page = 2;
 
 		// sizes in logical px; the panel may be resized down to the minimum
 		static constexpr int default_content_width = 380;
@@ -207,6 +214,7 @@ namespace hb::client
 		chat_overlay& m_chat;
 		chat_messages_pane m_messages; // the Messages tab (HB-0562)
 		int m_messages_badge = 0;      // the unread count the Messages tab's badge shows
+		chat_social_pane m_social;     // the Social tab (HB-0563)
 		// 115% of the kit chip's SCREEN size: the dialog draws at ui_scale_reference, so the metrics grow by its inverse
 		chip_metrics m_chip_metrics = scaled_chip_metrics(chip_scale / ui_scale_reference);
 		chip_metrics m_filter_metrics = fitted_chip_metrics(filter_chip_height);

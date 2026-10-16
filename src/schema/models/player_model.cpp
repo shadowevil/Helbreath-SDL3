@@ -90,6 +90,40 @@ namespace hb::shared::schema::models
 			}
 
 			{
+				// HB-0563: the characters a character lists as friends. One-sided: the other character is never asked or
+				// told. The 50-row cap and the same-faction rule are the server's.
+				table_builder t("character_friends");
+				// Who lists whom; integer ids, never names. Either character's deletion takes the row with it.
+				t.integer("character_id").key();
+				t.integer("other_character_id").key();
+				// Unix seconds.
+				t.integer("added_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("other_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_character_friends_not_self", "character_id <> other_character_id");
+				// "Who lists me": presence pushes. other_character_id is second in the key, so it needs its own index.
+				t.index("idx_character_friends_other_character_id", {"other_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
+				// HB-0563: the characters a character ignores; their chat never reaches it and they see it offline. The
+				// 50-row cap is the server's.
+				table_builder t("character_ignores");
+				// Who ignores whom; integer ids, never names. Either character's deletion takes the row with it.
+				t.integer("character_id").key();
+				t.integer("other_character_id").key();
+				// Unix seconds.
+				t.integer("added_at");
+				t.references("character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.references("other_character_id", "characters", "id", schemata::ReferentialAction::cascade);
+				t.table_check("ck_character_ignores_not_self", "character_id <> other_character_id");
+				// "Who ignores me": chat filtering and presence. other_character_id is second in the key.
+				t.index("idx_character_ignores_other_character_id", {"other_character_id"});
+				model.add_table(t.take());
+			}
+
+			{
 				// HB-0489: a character's mastery in each art, 0..100. No row = 0; the server writes a row per mastery whose
 				// world start_mastery is above 0 when it creates the character.
 				table_builder t("character_masteries");
@@ -182,6 +216,10 @@ namespace hb::shared::schema::models
 				t.integer("engagement").defaults("0").flag();
 				// Unix seconds of the last switch at the city hall (HB-0519); NULL = never switched.
 				t.integer("engagement_changed_at").null();
+				// HB-0563: who sees each social field of this character, one column per field, kept together: 0 nobody, 1
+				// characters on its own friends list, 2 anyone who lists it. Online state and name always show.
+				t.integer("level_visibility").defaults("1").check("level_visibility BETWEEN 0 AND 2");
+				t.integer("map_visibility").defaults("1").check("map_visibility BETWEEN 0 AND 2");
 				// How many times the character has been branded criminal. Replaces the old is_criminal, which
 				// was a count in all but name - a flag cannot say "twice".
 				t.integer("criminal_count").defaults("0").check("criminal_count >= 0");

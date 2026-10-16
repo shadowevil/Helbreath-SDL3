@@ -3,6 +3,7 @@
 #include "ambient_director.h"
 #include "camera.h"
 #include "chat_overlay.h"
+#include "social_book.h" // the friends and ignore lists the chat dialog's Social tab reads (HB-0563)
 #include "critical_static.h" // the static along a critical strike's path (HB-0365)
 #include "set_shadow_trail.h" // the Dark Knights set's smoke trail and shimmer
 #include "destination_aim.h" // the aim patch of a destination spell (HB-0411)
@@ -2505,6 +2506,15 @@ namespace hb::client
 		[[nodiscard]] std::vector<chat_value_candidate> item_ref_candidates() const;
 		[[nodiscard]] std::vector<chat_value_candidate> creature_ref_candidates() const;
 		void receive_chat_value_options(const hb::shared::net::chat_value_options& options);
+		// --- friends and ignores (HB-0563, in_game_screen_social.cpp) ---
+		// The lists as the server last sent them; the chat dialog's Social tab reads and asks through it.
+		social_book m_social;
+		void wire_social(); // the book's requests out, and the viewer's side, read live
+		void handle_social_list(const hb::shared::net::social_list& list);
+		void handle_friend_presence(const hb::shared::net::friend_presence& pushed);
+		void handle_social_result(const hb::shared::net::social_result& result);
+		// the lang.json line for an answer: what was done on an ok, else why it was refused
+		[[nodiscard]] static std::string_view social_result_id(const hb::shared::net::social_result& result);
 		// --- say bubbles (chat_system.md, phase 5) ---
 		// Overhead say lines, one queue per speaker, drawn in the world overlay pass.
 		say_bubbles m_say{m_context};

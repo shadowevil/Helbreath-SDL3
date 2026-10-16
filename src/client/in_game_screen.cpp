@@ -206,6 +206,7 @@ namespace hb::client
 		{ return send_chat_command_request(command_id, request_id, args); };
 		// HB-0480: a command's ok reply is a status line; its errors stay in the chat log
 		m_chat.m_on_status = [this](std::string text) { m_status_feed.push_plain(status_kind::info, std::move(text)); };
+		wire_social(); // HB-0563: the Social tab's requests out
 #ifdef DEF_CLAUDE_TESTING
 		chat_command_input::self_test();
 		if (rich_text::self_test()) // HB-0481: the markup rules and the argument-injection guard

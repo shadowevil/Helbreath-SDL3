@@ -51,6 +51,7 @@ namespace hb::client
 		constexpr std::string_view old_key_confirm_sell = "shop_skip_sell_confirm"; // the OPPOSITE sense
 		constexpr std::string_view key_run_toggle = "run_toggle";
 		constexpr std::string_view key_chat_font_offset = "chat_font_offset";
+		constexpr std::string_view key_friend_online_notice = "friend_online_notice"; // HB-0563
 
 		// a renamed text entry: the new key when it holds text, else the old one (absent or mistyped falls back, as
 		// read_renamed_bool does); empty when neither holds text
@@ -157,6 +158,7 @@ namespace hb::client
 			// carried raw; the chat overlay owns the bounds and clamps these on load
 			settings.chat_log_width = game.value("chat_log_width", settings.chat_log_width);
 			settings.chat_log_height = game.value("chat_log_height", settings.chat_log_height);
+			settings.friend_online_notice = read_bool(game, key_friend_online_notice, settings.friend_online_notice);
 			if (game.contains("dialog_geometry") && game.at("dialog_geometry").is_object())
 			{
 				for (const auto& [name, saved] : game.at("dialog_geometry").items())
@@ -215,6 +217,7 @@ namespace hb::client
 		game[key_chat_font_offset] = settings.chat_font_offset;
 		game["chat_log_width"] = settings.chat_log_width;
 		game["chat_log_height"] = settings.chat_log_height;
+		game[key_friend_online_notice] = settings.friend_online_notice;
 		nlohmann::json geometry = nlohmann::json::object();
 		for (const auto& [name, placed] : settings.dialog_geometries)
 		{

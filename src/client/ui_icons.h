@@ -22,6 +22,8 @@ namespace hb::client::ui_icons
 	inline constexpr int mail = 0xE158;     // "mail" - a message to someone (the friends list's message button)
 	inline constexpr int group = 0xE7EF;    // "group" - the friends list tab
 	inline constexpr int block = 0xE14B;    // "block" - the ignore list tab
+	inline constexpr int person_add = 0xE7FE; // "person_add" - the friends list's add button (HB-0563)
+	inline constexpr int visibility = 0xE8F4; // "visibility" - the Social tab's privacy section (HB-0563)
 	inline constexpr int arrow_down = 0xE5DB; // "arrow_downward" - the return pill: back down to the newest line
 
 	// Every codepoint the icon atlas bakes - only glyphs with a draw site, since each bakes at every

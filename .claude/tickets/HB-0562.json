@@ -1,7 +1,7 @@
 {
   "id": "HB-0562",
   "summary": "Private messages: whispers, Messages pane and grey top-left overlay",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "server",
   "target_patch": "next",
@@ -10,9 +10,11 @@
   ],
   "author": "user",
   "created": "2026-10-14T17:02:59Z",
-  "updated": "2026-10-16T05:12:23Z",
+  "updated": "2026-10-16T05:12:34Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "be3f3fb"
+    ],
     "files": [],
     "tickets": []
   },

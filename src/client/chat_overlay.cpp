@@ -932,6 +932,7 @@ namespace hb::client
 	void chat_overlay::ensure_layout(renderer& target, const chat_faces& face_set)
 	{
 		const int ui_w = target.ui_width();
+		m_layout_ui_height = target.ui_height();
 		if (!m_layout_dirty && ui_w == m_layout_ui_width)
 		{
 			return;
@@ -1321,8 +1322,13 @@ namespace hb::client
 		}
 		if (payload.front() == hb::shared::game::chat_command_prefix)
 		{
-			// a pasted leading '/' is still a command: no '/' line ever reaches chat_send
-			submit_command(payload.substr(1));
+			// a pasted leading '/' is still a command: no '/' line ever reaches chat_send. The line becomes the command
+			// line it would have been typed as, so a refusal shows under it as it does for a typed one.
+			const std::string typed = payload.substr(1);
+			live_field().set_value(typed);
+			m_command_mode = true;
+			note_channel("command");
+			submit_command(typed);
 			return;
 		}
 		if (transmit(payload, true))
@@ -1740,9 +1746,16 @@ namespace hb::client
 	dropdown_anchor chat_overlay::own_dropdown_anchor() const
 	{
 		// it hangs from the input line with no gap, under the gold hairline, the log's width
-		return dropdown_anchor{m_layout.log.x, m_layout.log.width,
-		                       m_layout.input.y + m_input_height + chat_input_underline_height,
-		                       dropdown_direction::down, std::nullopt}; // the overlay never cuts its lists short
+		const int edge_y = m_layout.input.y + m_input_height + chat_input_underline_height;
+		if (m_layout_ui_height <= 0)
+		{
+			return dropdown_anchor{m_layout.log.x, m_layout.log.width, edge_y, dropdown_direction::down, std::nullopt};
+		}
+		// the room runs to the window bottom, in the block's own units (it draws scaled about its anchor)
+		const float scale = std::max(m_scale, chat_min_scale);
+		const int bottom = chat_anchor_y + static_cast<int>(static_cast<float>(m_layout_ui_height - chat_anchor_y) / scale);
+		return dropdown_anchor{m_layout.log.x, m_layout.log.width, edge_y, dropdown_direction::down,
+		                       std::max(0, bottom - edge_y)};
 	}
 
 	std::string_view chat_overlay::command_strip_text() const

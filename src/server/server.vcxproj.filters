@@ -188,6 +188,9 @@
     <Filter Include="helbreath\shops">
       <UniqueIdentifier>{351841bf-cf12-5bc2-8ad5-cd2a29bada25}</UniqueIdentifier>
     </Filter>
+    <Filter Include="helbreath\social">
+      <UniqueIdentifier>{456c671d-978f-58f5-9522-aa6d3ccbbd7f}</UniqueIdentifier>
+    </Filter>
     <Filter Include="helbreath\spells">
       <UniqueIdentifier>{7675b214-47ff-5106-abbf-b03e2faf0d8d}</UniqueIdentifier>
     </Filter>
@@ -207,6 +210,15 @@
     </ClCompile>
     <ClCompile Include="world_runtime_self_test_whispers.cpp">
       <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_self_test_social.cpp">
+      <Filter>helbreath\self_test</Filter>
+    </ClCompile>
+    <ClCompile Include="world_runtime_social.cpp">
+      <Filter>helbreath\social</Filter>
+    </ClCompile>
+    <ClCompile Include="persistence_social.cpp">
+      <Filter>engine\persistence</Filter>
     </ClCompile>
     <ClCompile Include="world_runtime_chat_commands.cpp">
       <Filter>helbreath\chat</Filter>
@@ -547,6 +559,9 @@
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_character.h">
+      <Filter>engine\persistence</Filter>
+    </ClInclude>
+    <ClInclude Include="persistence_social.h">
       <Filter>engine\persistence</Filter>
     </ClInclude>
     <ClInclude Include="persistence_player.h">

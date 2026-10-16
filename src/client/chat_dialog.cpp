@@ -25,11 +25,18 @@ namespace hb::client
 {
 	using chat_history_file::line_channel;
 
-	chat_dialog::chat_dialog(chat_overlay& chat)
+	chat_dialog::chat_dialog(chat_overlay& chat, social_book& social)
 		: closable_dialog(dialog_id::chat, std::string(lang::get(id_title)), dialog_tier::normal)
 		, m_chat(chat)
 		, m_messages(chat)
+		, m_social(social)
 	{
+		// a friend's message button opens that conversation in the Messages tab
+		m_social.m_on_message = [this](const std::string& name)
+		{
+			select_tab(messages_page);
+			m_messages.open_conversation(name);
+		};
 		for (std::size_t channel = 0; channel < m_chips.size(); ++channel)
 		{
 			m_chips[channel].set_label(std::string(lang::get(filter_label_ids[channel])));
@@ -128,6 +135,7 @@ namespace hb::client
 		m_built_revision = never_built; // build against the live history on the first layout
 		m_messages.open(ctx);
 		m_messages_badge = 0;
+		m_social.open(ctx);
 	}
 
 	void chat_dialog::update(double step_seconds)
@@ -139,6 +147,7 @@ namespace hb::client
 			sync_focus(); // the overlay may have put the line away (a send, Escape, a reply) or the hide just landed
 		}
 		m_messages.update(step_seconds, active_page() == messages_page);
+		m_social.update(step_seconds, active_page() == social_page);
 		// the Messages tab carries the unread count, so a whisper is seen from the Chat tab too
 		if (const int unread = m_chat.whispers().total_unread(); unread != m_messages_badge)
 		{
@@ -152,6 +161,11 @@ namespace hb::client
 		if (m_messages.input_active())
 		{
 			m_messages.blur_input();
+			return;
+		}
+		if (m_social.input_active())
+		{
+			m_social.blur_input();
 			return;
 		}
 		closable_dialog::dismiss();
@@ -192,6 +206,7 @@ namespace hb::client
 		int local_y = 0;
 		screen_point_local(ctx, press.x, press.y, local_x, local_y);
 		m_messages.blur_unless_on_input(local_x, local_y);
+		m_social.blur_unless_on_input(local_x, local_y);
 		if (!m_input || !m_input->is_active())
 		{
 			return;
@@ -259,6 +274,11 @@ namespace hb::client
 		return page == chat_page && (m_palette.panel().width > 0 || m_picker.panel().width > 0);
 	}
 
+	bool chat_dialog::page_has_open_popup(int page) const
+	{
+		return page == social_page && m_social.has_open_popup();
+	}
+
 	void chat_dialog::clear_hover()
 	{
 		event away{};
@@ -272,6 +292,19 @@ namespace hb::client
 		}
 		m_recent_pill.clear_pointer();
 		m_messages.clear_hover();
+		m_social.clear_hover();
+	}
+
+	void chat_dialog::render_cursor_overlay(renderer& target, screen_context& ctx)
+	{
+		if (active_page() != social_page)
+		{
+			return;
+		}
+		int local_x = 0;
+		int local_y = 0;
+		cursor_local_point(ctx, local_x, local_y);
+		m_social.render_tip(target, ctx, local_x, local_y);
 	}
 
 	std::vector<std::string> chat_dialog::tab_labels() const
@@ -421,6 +454,11 @@ namespace hb::client
 			m_messages.layout(area, ctx);
 			return;
 		}
+		if (page == social_page)
+		{
+			m_social.layout(area, ctx);
+			return;
+		}
 		if (page != chat_page)
 		{
 			return;
@@ -512,6 +550,10 @@ namespace hb::client
 		if (page != chat_page)
 		{
 			m_palette.hide();
+			if (page == social_page)
+			{
+				m_social.render_overlay(target, ctx);
+			}
 			return;
 		}
 		const dialog_faces& face_set = faces(ctx);
@@ -529,9 +571,10 @@ namespace hb::client
 			m_messages.render(target, ctx);
 			return;
 		}
-		if (page != chat_page)
+		if (page == social_page)
 		{
-			return; // Social shows an empty pane
+			m_social.render(target, ctx);
+			return;
 		}
 		const dialog_faces& face_set = faces(ctx);
 		const rich_text::faces rich{face_set.body, nullptr, nullptr, &face_set.emoji};
@@ -750,6 +793,10 @@ namespace hb::client
 		{
 			return m_messages.handle_event(incoming, ctx);
 		}
+		if (page == social_page)
+		{
+			return m_social.handle_event(incoming, ctx);
+		}
 		if (page != chat_page || !m_input)
 		{
 			return false;
@@ -792,6 +839,11 @@ namespace hb::client
 		if (active_page() == messages_page)
 		{
 			m_messages.agent_widgets(out);
+			return;
+		}
+		if (active_page() == social_page)
+		{
+			m_social.agent_widgets(out);
 			return;
 		}
 		if (active_page() != chat_page || !m_input)

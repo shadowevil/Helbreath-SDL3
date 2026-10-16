@@ -1,4 +1,4 @@
-## Socials: a resizable chat window with saved history, private messages, a regrouped Settings window, and trees that sway in the wind
+## Socials: a resizable chat window with saved history, private messages, friends and ignore lists, a regrouped Settings window, and trees that sway in the wind
 
 **Fixed**
 - The Switch Character button in the in-game Settings window works again.
@@ -20,6 +20,11 @@
 - The chat in the top-left corner fades away while the chat window is open and fades back when it closes.
 - The chat list follows new messages until you scroll back, and a Recent Conversations button takes you back to the newest.
 - A Chat font size setting makes all chat text, speech bubbles and the typing line up to 4 pixels larger or smaller.
+- The chat window's Social tab keeps a friends list of up to 50 players of your own side, each with a green or grey online dot, their level and where they are.
+- You can ignore up to 50 players: you no longer see anything they say or whisper, and they see you as offline. A friend you also ignore shows in red.
+- You choose who can see your level and your location: no one, only the people you have added, or anyone.
+- You are told when a friend comes online, and a new Interface setting turns that off.
+- A message button on each friend opens a private conversation with them.
 
 **Changed**
 - All chat text, including speech bubbles, now uses one consistent size.
@@ -28,4 +33,4 @@
 - The new Interface page gathers scaling, HUD and chat options, and UI scale now applies as soon as you pick it.
 - The Game page is now Gameplay and holds the run toggle and tap marker, and the run toggle is remembered between sessions.
 
-Summary: A new chat window gathers your conversations in one place, adds private whispers between players, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)
+Summary: A new chat window gathers your conversations in one place, adds private whispers between players, friends and ignore lists, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)

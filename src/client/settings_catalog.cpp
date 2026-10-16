@@ -309,7 +309,7 @@ namespace hb::client::settings_catalog
 			 save_sound},
 		}};
 
-		constexpr std::array<entry, 13> interface_entries{{
+		constexpr std::array<entry, 14> interface_entries{{
 			{setting_id::ui_scale, kind::dropdown, "settings.row_ui_scale", "settings.hint_ui_scale",
 			 section_scaling,
 			 [](const settings_bundle& values) {
@@ -408,6 +408,13 @@ namespace hb::client::settings_catalog
 				 const int offset = static_cast<int>(std::lround(chosen.as_number()));
 				 values.game.chat_font_offset = clamp_chat_font_offset(offset);
 			 },
+			 save_game},
+
+			// HB-0563: a status feed line when a friend comes online
+			{setting_id::friend_online_notice, kind::toggle, "settings.row_friend_online_notice",
+			 "settings.hint_friend_online_notice", section_chat,
+			 [](const settings_bundle& values) { return setting_value::from_bool(values.game.friend_online_notice); },
+			 [](settings_bundle& values, setting_value chosen) { values.game.friend_online_notice = chosen.as_bool(); },
 			 save_game},
 		}};
 

@@ -517,6 +517,8 @@ namespace hb::server
 			      "dyes: use_item_on_item wire, bag and worn dye persisted and broadcast, refusals free, Clear, relog");
 			check(world_runtime::self_test_whispers(world, maps),
 			      "whispers: wire, delivery and echo, to_self, unknown name, text gates, presence, chat log queue");
+			check(world_runtime::self_test_social(world, maps),
+			      "social: wire, add refusals, caps, remove, visibility per field, presence push, ignore filtering");
 			check(world_runtime::self_test_citizenship(world, maps),
 			      "citizenship: traveler cap banking, hall town, a notice per refusal, the grant");
 			check(world_runtime::self_test_recall_scroll(world, maps),

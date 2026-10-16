@@ -582,6 +582,30 @@ namespace hb::server
 			double expires_at_seconds = 0.0;
 		};
 
+		// HB-0563: one friend a player lists, with the presence last sent to that player for them (the per-tick push
+		// sends only a change). The name is the friend's own spelling, resolved when listed.
+		struct social_friend
+		{
+			std::int64_t character_id = 0;
+			hb::shared::net::friend_presence_entry shown;
+		};
+
+		// HB-0563: one character a player ignores.
+		struct social_ignore
+		{
+			std::int64_t character_id = 0;
+			std::string name;
+		};
+
+		// HB-0563: what a social name lookup found, carried from the writer to the tick as values.
+		struct social_lookup_result
+		{
+			bool read_failed = false;
+			std::optional<std::int64_t> target_id; // nullopt = no character has that name
+			std::string target_name;               // the character's own spelling
+			std::uint8_t target_side = 0;          // game::faction value
+		};
+
 		// One login server link. Nothing but interserver_hello is handled until its hb_schema hash agreed (P4).
 		struct peer_session
 		{
@@ -782,6 +806,22 @@ namespace hb::server
 			bool gm_available = false;
 			// HB-0562: accounts.name, from the same preload read; the chat log names accounts.
 			std::string account_name;
+			// --- friends and ignores (HB-0563): loaded by the preload, changed by the social requests ---
+			std::vector<social_friend> friends; // a traveler's stays empty
+			std::vector<social_ignore> ignores;
+			// Who may see this player's level and map, indexed by net::social_visibility_field.
+			std::array<hb::shared::net::social_visibility, hb::shared::net::social_visibility_field_count>
+				social_visibility{hb::shared::net::social_visibility_default, hb::shared::net::social_visibility_default};
+			// The level and map the friend push last saw, so a change marks this player for its listeners.
+			int social_seen_level = 0;
+			std::int64_t social_seen_map_id = 0;
+			// The social request bucket (adds, removes, visibility), same rules as the presence bucket.
+			bool social_request_started = false;
+			double social_request_tokens = 0.0;
+			double social_request_tokens_seconds = 0.0;
+			// A visibility change the bucket dropped: the owner's list is re-sent once at the next sim tick, however
+			// many were dropped, so the client snaps back to the stored value.
+			bool social_list_owed = false;
 			// HB-0479: GM mode (the gm_tag, world chat to everyone). On at every world enter when the effective role
 			// is >= gm_role_level, off until /gm on or the next enter; never persisted.
 			bool gm_mode = false;
@@ -3414,6 +3454,9 @@ namespace hb::server
 		// HB-0562: the five whisper messages, delivery with its echo (the dead may whisper), to_self, an invalid
 		// name, the text gates, channel 2 refused on chat, presence and its bucket, and the chat log queue.
 		[[nodiscard]] static bool self_test_whispers(hb::shared::db::database& world, map_service& maps);
+		// HB-0563: the six social messages, the add refusals (self, caps, faction, traveler), remove, the visibility
+		// settings per field, the presence push, and ignore filtering of say, faction, whisper and presence.
+		[[nodiscard]] static bool self_test_social(hb::shared::db::database& world, map_service& maps);
 		// HB-0603: a dyed copy keeps its colour through drop + pickup and sell + buy-back (self_test_dyes calls it).
 		[[nodiscard]] static bool self_test_dye_round_trips(world_runtime& sim, client_session& dyer,
 		                                                    hb::shared::db::database& world, std::uint64_t dyed_guid,
@@ -4312,8 +4355,8 @@ namespace hb::server
 		// One whisper: the chat text gates and the chat token (the dead may whisper), then delivered to the named
 		// online character with an echo to the sender, or answered whisper_undelivered.
 		void handle_whisper(client_session& session, const hb::shared::net::whisper_send_request& request, double now);
-		// The ignore hook: true when `recipient` ignores `sender`, who then reads as offline. Always false until HB-0563
-		// adds the list.
+		// The ignore hook: true when `recipient` ignores `sender` (HB-0563), who then reads as offline and none of whose
+		// chat reaches the recipient.
 		[[nodiscard]] static bool is_ignoring(const client_session& recipient, const client_session& sender);
 		// Sends the two whisper_message copies: received to the recipient, the sent echo to the sender. Confuse
 		// Language scrambles them as it does chat, the real text being what is logged.
@@ -4356,6 +4399,66 @@ namespace hb::server
 		static constexpr std::string_view chat_messages_table = "chat_messages";
 		static constexpr std::string_view job_chat_log = "chat log";
 		static constexpr std::string_view job_whisper_lookup = "whisper lookup";
+
+		// --- friends and ignores (HB-0563; world_runtime_social.cpp) ---
+		// The preloaded lists and visibility onto the session at world enter. A traveler holds no friends (its rows
+		// stay stored, unused); a stored visibility outside the enum acts as the default.
+		void load_social(client_session& session, const stored_character& preloaded);
+		// After the enter's own messages: the full social_list to the player, and the player marked for its listeners.
+		void announce_social_enter(client_session& session);
+		// The session is leaving: its listeners see it go offline at the next push.
+		void announce_social_leave(const client_session& session);
+		// Both lists and the visibility, complete, each friend's presence as the owner may see it now.
+		void send_social_list(client_session& session);
+		// One add, remove or visibility change: its own bucket (excess dropped silently), validated, answered.
+		void handle_social_add(client_session& session, const hb::shared::net::social_add_request& request, double now);
+		void handle_social_remove(client_session& session, const hb::shared::net::social_remove_request& request,
+		                          double now);
+		void handle_social_visibility_set(client_session& session,
+		                                  const hb::shared::net::social_visibility_set& request, double now);
+		[[nodiscard]] bool take_social_request_token(client_session& session, double now);
+		// The refusal an add of the resolved character earns, or nullopt when it may go. `target_side` is a
+		// game::faction value.
+		[[nodiscard]] static std::optional<hb::shared::net::social_reason> social_add_refusal(
+			const client_session& adder, hb::shared::net::social_kind kind, std::int64_t target_id,
+			std::uint8_t target_side);
+		// A name nobody online answers to: one indexed hb_player characters read on the writer, off the tick; the
+		// completion finishes the add if the adder is still in the world.
+		void lookup_social_target(client_session& adder, hb::shared::net::social_kind kind, const std::string& name);
+		// The lookup's completion on the tick: answers try_again, no_such_character or a refusal, or adds. Nothing
+		// when the adder has left.
+		void finish_social_lookup(std::int64_t adder_id, hb::shared::net::social_kind kind, const std::string& name,
+		                          const social_lookup_result& found);
+		// The database refused an add's insert (the listed character was deleted meanwhile): the entry leaves the
+		// adder's lists again and the list is re-sent.
+		void revert_social_entry(std::int64_t adder_id, hb::shared::net::social_kind kind, std::int64_t target_id);
+		// The add itself: listed in the session, written through a unit, the list re-sent, the listeners marked.
+		void add_social_entry(client_session& adder, hb::shared::net::social_kind kind, std::int64_t target_id,
+		                      const std::string& target_name);
+		static void send_social_result(client_session& session, hb::shared::net::social_kind kind,
+		                               hb::shared::net::social_operation operation, hb::shared::net::social_reason reason,
+		                               std::string_view name);
+		[[nodiscard]] static bool lists_friend(const client_session& owner, std::int64_t character_id);
+		// Whether `viewer` (who lists `subject`) may see that field: hidden never, added only when the subject lists
+		// the viewer back, anyone when both share a faction.
+		[[nodiscard]] static bool presence_field_visible(const client_session& subject, const client_session& viewer,
+		                                                 hb::shared::net::social_visibility_field field);
+		// One friend as `viewer` may see them; `subject` null is offline. Offline and ignoring read alike.
+		[[nodiscard]] hb::shared::net::friend_presence_entry presence_seen_by(const client_session& viewer,
+		                                                                     const client_session* subject,
+		                                                                     const std::string& name) const;
+		// Players whose presence may have changed since the last push.
+		void mark_social_dirty(std::int64_t character_id);
+		// Once per sim tick: owed lists first, then marks players whose level or map moved, then one friend_presence
+		// per viewer holding every marked friend whose shown presence changed.
+		void update_friend_presence();
+		// The social request bucket: a burst of adds and removes, then one back per second.
+		static constexpr int social_request_burst = 5;
+		static constexpr double social_request_refill_seconds = 1.0;
+		static constexpr std::string_view job_social_lookup = "social lookup";
+		static constexpr std::string_view unit_social_add = "social add";
+		static constexpr std::string_view unit_social_remove = "social remove";
+		static constexpr std::string_view unit_social_visibility = "social visibility";
 
 		// --- chat commands (HB-0478) ---
 		// One command: rate limited with the chat bucket, resolved against the live rows at the caller's role, run,
@@ -4617,6 +4720,8 @@ namespace hb::server
 		double m_chat_log_flushed_seconds = 0.0;
 		double m_chat_log_purged_seconds = 0.0;
 		bool m_chat_log_purge_started = false; // the boot purge has run
+		// HB-0563: characters whose friend presence may have changed since the last push (duplicates allowed).
+		std::vector<std::int64_t> m_social_dirty;
 		double m_last_summon_abandon_seconds = 0.0; // monotonic time of the last summon abandonment sweep
 		double m_last_despawn_seconds = 0.0; // monotonic time of the last ground-item despawn sweep
 		double m_last_world_save_seconds = 0.0; // monotonic time of the last periodic world save

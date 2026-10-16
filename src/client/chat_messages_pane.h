@@ -47,6 +47,9 @@ namespace hb::client
 		void update(double step_seconds, bool shown);
 		void clear_hover();
 
+		// HB-0563: opens the conversation with `name` (made empty when there is none) and focuses its input
+		void open_conversation(const std::string& name);
+
 		[[nodiscard]] bool input_active() const;
 		void blur_input();
 		// a left press at a point in the dialog's space that is not on the input lets go of the keyboard

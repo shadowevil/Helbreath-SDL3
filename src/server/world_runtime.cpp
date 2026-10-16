@@ -725,6 +725,7 @@ namespace hb::server
 				}
 				// Script text set this tick: the strings pushed once, then the lines and notices that name them.
 				flush_script_text();
+				update_friend_presence(); // HB-0563: one friend_presence per viewer per tick, only what changed
 #ifdef DEF_CLAUDE_TESTING
 				sample_traffic(now);
 #endif

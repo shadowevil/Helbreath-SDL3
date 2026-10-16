@@ -7483,7 +7483,7 @@ namespace hb::server
 		for (const std::string_view column : std::initializer_list<std::string_view>{
 		         "sex", "skin", "hair_style", "hair_color", "underwear_color", "strength", "vitality", "dexterity",
 		         "intelligence", "magic", "spirit", "agility", "unspent_stat_points", "hunger", "faction", "engagement",
-		         "criminal_count", "critical_strikes", "experience"})
+		         "criminal_count", "critical_strikes", "experience", "level_visibility", "map_visibility"})
 		{
 			character_values.emplace(std::string(column), one);
 		}
@@ -14548,7 +14548,8 @@ namespace hb::server
 				values.emplace(std::string(column), static_cast<std::int64_t>(net::character_stat_base));
 			}
 			for (const std::string_view column : std::initializer_list<std::string_view>{
-			         "unspent_stat_points", "engagement", "criminal_count", "critical_strikes", "experience"})
+			         "unspent_stat_points", "engagement", "criminal_count", "critical_strikes", "experience",
+			         "level_visibility", "map_visibility"})
 			{
 				values.emplace(std::string(column), zero);
 			}

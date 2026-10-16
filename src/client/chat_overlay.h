@@ -960,6 +960,7 @@ namespace hb::client
 		block_layout m_layout;
 		bool m_layout_dirty = true;
 		int m_layout_ui_width = 0;
+		int m_layout_ui_height = 0; // the UI view's height, so the lists hanging down stop at the window bottom
 	};
 
 } // namespace hb::client

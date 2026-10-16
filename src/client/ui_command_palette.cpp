@@ -461,21 +461,43 @@ namespace hb::client
 		body.draw_text_shadowed(target, ghost_text, x, y, ink, ui_colors::text_shadow);
 	}
 
+	void command_palette::wrap_strip(const faces& face_set, std::string_view text, int width)
+	{
+		const int line = face_set.body.get_line_height();
+		if (text == m_strip_text && width == m_strip_width && &face_set.body == m_strip_face && line == m_strip_line)
+		{
+			return; // wrapped already: a new line, width or face wraps it again
+		}
+		m_strip_text = std::string(text);
+		m_strip_width = width;
+		m_strip_face = &face_set.body;
+		m_strip_line = line;
+		// the strip quotes what was typed, so it is plain text, never markup
+		m_strip_laid = rich_text::layout(rich_text::parse(m_strip_text, {}, rich_text::no_syntax),
+		                                 rich_text::faces{face_set.body}, width);
+	}
+
 	void command_palette::render(renderer& target, const faces& face_set, const dropdown_anchor& anchor,
 	                             const dropdown_metrics& metrics, std::string_view strip_text, bool strip_pending)
 	{
 		// the strip sits against the input; the list hangs past it
 		m_strip = rect{};
 		int strip_height = 0;
-		const int line = face_set.body.get_line_height();
-		// shown whole or not at all: a window too short for it never spills it out of the frame
-		if (!strip_text.empty() && dropdown_fits(anchor, metrics, line, 0))
+		if (!strip_text.empty())
 		{
-			m_strip = dropdown_panel_rect(anchor, metrics, line, 0);
+			const int text_width = std::max(1, anchor.width - 2 * metrics.pad_left);
+			wrap_strip(face_set, strip_text, text_width);
+			// cut to the room past the input and clipped there, but never below its first line: a refusal always shows
+			const int first_line = std::min(m_strip_laid.height, face_set.body.get_line_height());
+			const int shown = std::max(dropdown_fit(anchor, metrics, m_strip_laid.height, 0), first_line);
+			m_strip = dropdown_panel_rect(anchor, metrics, shown, 0);
 			draw_dropdown_panel(target, m_strip, anchor.direction);
 			const color ink = strip_pending ? ui_colors::gold_label : ui_colors::requirement_unmet;
-			face_set.body.draw_text_shadowed(target, strip_text, m_strip.x + metrics.pad_left, m_strip.y + metrics.pad_y,
-			                                 ink, ui_colors::text_shadow);
+			target.push_clip(rect{m_strip.x, m_strip.y + metrics.pad_y, m_strip.width, shown});
+			rich_text::draw(target, m_strip_laid, rich_text::faces{face_set.body}, m_strip.x + metrics.pad_left,
+			                text_width, static_cast<float>(m_strip.y + metrics.pad_y), rich_text::align::left, ink,
+			                ui_colors::text_shadow, 1.0);
+			target.pop_clip();
 			strip_height = m_strip.height;
 		}
 		m_panel = rect{};

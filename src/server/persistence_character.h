@@ -5,6 +5,7 @@
 #include "shared/db/connection.h"
 #include "shared/db/database.h"
 #include "shared/db/schemas.h"
+#include "shared/net/protocol.h"
 #include "shared/util/claude_testing.h"
 
 #include <cstddef>
@@ -98,6 +99,9 @@ namespace hb::server
 		std::int64_t faction = 0;
 		std::int64_t engagement = 0;
 		std::optional<std::int64_t> engagement_changed_at; // HB-0519: unix seconds; NULL = never switched
+		// HB-0563: who may see this character's level and map (net::social_visibility values)
+		std::int64_t level_visibility = static_cast<std::int64_t>(hb::shared::net::social_visibility_default);
+		std::int64_t map_visibility = static_cast<std::int64_t>(hb::shared::net::social_visibility_default);
 		std::int64_t criminal_count = 0;
 		// NULL = never saved (a fresh character), which starts full.
 		std::optional<std::int64_t> cur_hp;
@@ -163,6 +167,13 @@ namespace hb::server
 		std::uint16_t color_id = 0; // HB-0603: the sold copy's dye, kept by the buy-back copy; 0 = the type's own
 	};
 
+	// One hb_player character_friends or character_ignores row, with the listed character's name (HB-0563).
+	struct stored_social_entry
+	{
+		std::int64_t character_id = 0;
+		std::string name;
+	};
+
 	struct stored_character
 	{
 		stored_character_status status = stored_character_status::read_failed;
@@ -178,6 +189,9 @@ namespace hb::server
 		bool gm_available = false;
 		// HB-0562: accounts.name, read with the gate (no extra query); the chat log names accounts.
 		std::string account_name;
+		// HB-0563: the friend and ignore lists, each row resolved to the listed character's name.
+		std::vector<stored_social_entry> friends;
+		std::vector<stored_social_entry> ignores;
 		// The job's own timing, for the reservation's log line.
 		double queued_milliseconds = 0.0;
 		double read_milliseconds = 0.0;
