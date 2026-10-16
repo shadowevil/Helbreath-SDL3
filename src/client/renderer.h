@@ -75,6 +75,8 @@ namespace hb::client
 		{
 			return point_x >= x && point_x <= x + width && point_y >= y && point_y <= y + height;
 		}
+
+		[[nodiscard]] constexpr bool operator==(const rect&) const = default;
 	};
 
 	// The walk-behind column shader's row array (HB-0341): one row per 32-px tile column. The widest object art

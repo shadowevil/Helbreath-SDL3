@@ -130,7 +130,7 @@ namespace hb::client
 		return 0; // fixed-size window, never scrolls (everything fits the content rect)
 	}
 
-	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	void stat_allocate_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
 		const int rows_top = area.y + content_pad + points_line_h + header_gap;
 		const int minus_x = area.x + area.width - content_pad - stepper_size;
@@ -143,11 +143,9 @@ namespace hb::client
 			m_minus_rects[static_cast<std::size_t>(i)] = rect{minus_x, stud_y, stepper_size, stepper_size};
 		}
 		// Apply / Reset, centred as a pair along the bottom
-		const int pair_w = 2 * btn_w + btn_gap;
-		const int by = area.y + area.height - btn_h - btn_bottom_pad;
-		const int bx = area.x + (area.width - pair_w) / 2;
-		m_apply_rect = rect{bx, by, btn_w, btn_h};
-		m_reset_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const int by = area.y + area.height - m_apply.frame_size(buttons).height - btn_bottom_pad;
+		kit_button::place_centred_pair(buttons, m_apply, m_reset, area, by, btn_gap);
 	}
 
 	void stat_allocate_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -192,10 +190,8 @@ namespace hb::client
 		}
 
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_apply_rect, lang::get("levelup.apply"),
-		                ui_widgets::kit_btn_l_normal, m_apply_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, m_reset_rect, lang::get("levelup.reset"),
-		                ui_widgets::kit_btn_l_normal, m_reset_hover, false);
+		m_apply.render(target, buttons, ctx.dialog_font_label, lang::get("levelup.apply"));
+		m_reset.render(target, buttons, ctx.dialog_font_label, lang::get("levelup.reset"));
 	}
 
 	bool stat_allocate_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
@@ -212,8 +208,31 @@ namespace hb::client
 				if (m_minus_rects[idx].contains(incoming.x, incoming.y))
 					m_hover_minus = i;
 			}
-			m_apply_hover = m_apply_rect.contains(incoming.x, incoming.y);
-			m_reset_hover = m_reset_rect.contains(incoming.x, incoming.y);
+			// fall through: the buttons track the move too
+		}
+		bool activated = false;
+		if (m_apply.handle_event(incoming, ctx.audio, activated))
+		{
+			if (activated)
+			{
+				if (staged_total() > 0 && m_on_apply)
+				{
+					m_on_apply(m_staged);
+				}
+				m_staged.fill(0); // the server's authoritative reply re-syncs; a rejected batch simply reverts
+			}
+			return true;
+		}
+		if (m_reset.handle_event(incoming, ctx.audio, activated))
+		{
+			if (activated)
+			{
+				m_staged.fill(0);
+			}
+			return true;
+		}
+		if (incoming.type == event_type::mouse_move)
+		{
 			return false;
 		}
 		// releasing the middle button ends an auto-repeat (it may release anywhere, hence page_is_capturing)
@@ -269,22 +288,6 @@ namespace hb::client
 				return true;
 			}
 		}
-		if (left && m_apply_rect.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			if (staged_total() > 0 && m_on_apply)
-			{
-				m_on_apply(m_staged);
-			}
-			m_staged.fill(0); // the server's authoritative reply re-syncs; a rejected batch simply reverts
-			return true;
-		}
-		if (left && m_reset_rect.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			m_staged.fill(0);
-			return true;
-		}
 		return false;
 	}
 
@@ -306,11 +309,19 @@ namespace hb::client
 			                 lang::get(attribute_lang_ids[idx]), m_minus_rects[idx], value, m_staged[idx] > 0);
 		}
 		// Apply with nothing staged is a silent no-op (it clicks, and sends nothing) - reported disabled
-		add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply_rect,
+		add_widget(out, "apply", widget_kind::button, lang::get("levelup.apply"), m_apply.bounds(),
 		           staged_total() > 0);
-		add_widget(out, "reset", widget_kind::button, lang::get("levelup.reset"), m_reset_rect,
+		add_widget(out, "reset", widget_kind::button, lang::get("levelup.reset"), m_reset.bounds(),
 		           staged_total() > 0);
 	}
 #endif
+
+	void stat_allocate_dialog::cancel_page_press()
+	{
+		m_apply.cancel_press();
+		m_reset.cancel_press();
+		m_middle_plus = -1; // the middle-button hold stops repeating
+		m_middle_minus = -1;
+	}
 
 } // namespace hb::client

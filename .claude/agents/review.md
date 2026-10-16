@@ -38,12 +38,19 @@ and what the change is meant to do. If the base is unclear, ask the PM; never re
    (`.claude/docs/coding_standards/ui-kit.md`, sect. 14). Check:
    - a control or draw that the kit catalogue already covers, or that another screen already has (grep for the
      same draw);
-   - a new kit piece with no catalogue row;
+   - a new kit piece with no catalogue row or no entry file under `ui-kit/`
+     (`ui-kit/adding-an-entry.md`), or a changed kit API whose entry still shows the old signature or example;
    - colours, sizes or radii as literals instead of `ui_colors.h` and kit constants;
    - measuring, string building or layout per frame;
    - hand-formatted text that `rich_text` can express.
 
-   A second copy of an existing UI routine is at least medium. Correctness reviews passed the dev-22 branch with
+   A one-off surface that will never appear elsewhere may be drawn by hand (user, 2026-10-16: e.g. the action
+   bar's map/status box), so a bespoke draw used in one place is not a finding by itself. A GENERIC piece (a button, a field, a list, a dialog
+   design or layout) goes into the kit from its first use, so a generic piece built inside a screen is a finding even
+   when it has one user. A variant built beside an existing kit control (a `button_round` next to `button`, a second
+   list popup) is a finding: the existing control gains a property, with its own render path where needed and the
+   rest shared (user, 2026-10-16). A second copy of an
+   existing UI routine is at least medium. Correctness reviews passed the dev-22 branch with
    four copies of several widgets because no one checked this.
 
 Spend your effort where the risk is: money and items, persistence, protocol, permissions, concurrency.

@@ -1,6 +1,7 @@
 #include "chat_history_file.h"
 
 #include "shared/util/log.h"
+#include "shared/util/unix_time.h" // now_unix_seconds
 
 #include <nlohmann/json.hpp>
 
@@ -83,8 +84,7 @@ namespace hb::client::chat_history_file
 
 	std::int64_t now_seconds()
 	{
-		return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
-		    .count();
+		return hb::shared::util::to_db(hb::shared::util::now_unix_seconds());
 	}
 
 	std::string clock_text(std::int64_t unix_seconds)

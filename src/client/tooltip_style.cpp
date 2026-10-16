@@ -1,5 +1,6 @@
 #include "tooltip_style.h"
 
+#include "content_box.h" // the rounded backing and border at the tooltip radius
 #include "font.h"
 #include "rich_text.h"
 #include "screen.h" // screen_context
@@ -44,6 +45,23 @@ namespace hb::client::tooltip_style
 		                  ctx.fonts.at(font_face::icons, body_height, stat_density)};
 	}
 
+	void draw_box(renderer& target, const rect& box, int band_height)
+	{
+		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_fill);
+		if (band_height > 0)
+		{
+			target.push_clip(rect{box.x, box.y, box.width, band_height});
+			fill_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_band);
+			target.pop_clip();
+			if (band_height < box.height)
+			{
+				target.fill_rect(rect{box.x, box.y + band_height - band_rule_thickness, box.width, band_rule_thickness},
+				                 ui_colors::tooltip_border);
+			}
+		}
+		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ui_colors::tooltip_border);
+	}
+
 	int scaled_width(font& face, std::string_view text, float scale)
 	{
 		return static_cast<int>(std::lround(static_cast<float>(face.measure_text(text)) * scale));
@@ -51,14 +69,13 @@ namespace hb::client::tooltip_style
 
 	namespace
 	{
-		constexpr int unwrapped = 1 << 20;          // a tooltip row is one line: never wrapped
-		constexpr color no_shadow{0, 0, 0, 0};      // tooltip rows draw unshadowed
 		constexpr double opaque_alpha = 1.0;
 
 		[[nodiscard]] rich_text::block template_row(font& face, std::string_view text, float scale)
 		{
 			const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
-			return rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), face_set, unwrapped);
+			return rich_text::layout(rich_text::parse(text, {}, rich_text::all_syntax), face_set,
+			                         rich_text::unwrapped_width);
 		}
 	}
 
@@ -72,8 +89,8 @@ namespace hb::client::tooltip_style
 	                   const color& ink)
 	{
 		const rich_text::faces face_set{face, nullptr, nullptr, nullptr, scale};
-		rich_text::draw(target, template_row(face, text, scale), face_set, x, unwrapped, static_cast<float>(y),
-		                rich_text::align::left, ink, no_shadow, opaque_alpha);
+		rich_text::draw(target, template_row(face, text, scale), face_set, x, rich_text::unwrapped_width,
+		                static_cast<float>(y), rich_text::align::left, ink, rich_text::no_shadow, opaque_alpha);
 	}
 
 	int scaled_height(font& face, float scale)

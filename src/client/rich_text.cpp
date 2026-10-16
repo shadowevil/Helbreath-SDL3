@@ -2,6 +2,7 @@
 
 #include "asset_archives.h"
 #include "client_config.h"
+#include "ui_math.h" // with_alpha, scaled_alpha - the faded run inks
 #include "emoji_store.h"
 
 #include "shared/util/log.h"
@@ -283,11 +284,14 @@ namespace hb::client::rich_text
 		                         m_allowed.raw_colour == allowed.raw_colour && m_allowed.emoji == allowed.emoji;
 		const bool same_arguments = std::equal(m_arguments.begin(), m_arguments.end(), arguments.begin(),
 		                                       arguments.end());
-		if (m_width == width && m_face == &face_set.regular && m_scale == face_set.scale &&
-		    m_line_gap == face_set.line_gap && same_syntax && same_arguments && m_text == text)
+		const int line_height = face_set.regular.get_line_height();
+		if (m_width == width && m_face == &face_set.regular && m_line_height == line_height &&
+		    m_scale == face_set.scale && m_line_gap == face_set.line_gap && same_syntax && same_arguments &&
+		    m_text == text)
 		{
 			return m_block;
 		}
+		m_line_height = line_height;
 		m_text = std::string(text);
 		m_arguments.assign(arguments.begin(), arguments.end());
 		m_allowed = allowed;
@@ -307,6 +311,16 @@ namespace hb::client::rich_text
 		const block& laid = cache.layout(text, arguments, allowed, face_set, width);
 		draw(target, laid, face_set, left, width, static_cast<float>(top), align::centre, ink, shadow, 1.0);
 		return laid.height;
+	}
+
+	void draw_centred_in(renderer& target, paragraph& cache, std::string_view text, allowed_syntax allowed, font& face,
+	                     const rect& box, int inset, const color& ink, const color& shadow)
+	{
+		const faces face_set{face};
+		const int width = std::max(1, box.width - 2 * inset);
+		const block& laid = cache.layout(text, {}, allowed, face_set, width);
+		const int top = box.y + (box.height - laid.height) / 2;
+		draw(target, laid, face_set, box.x + inset, width, static_cast<float>(top), align::centre, ink, shadow, 1.0);
 	}
 
 	std::size_t visible_units(const std::vector<span>& spans)
@@ -434,8 +448,7 @@ namespace hb::client::rich_text
 	               const color& shadow, double alpha, float position_scale)
 	{
 		const double fade = std::clamp(alpha, 0.0, 1.0);
-		color faded_shadow = shadow;
-		faded_shadow.a = static_cast<std::uint8_t>(std::lround(shadow.a * fade));
+		const color faded_shadow = with_alpha(shadow, fade);
 		const run* previous = nullptr; // a rule runs on across the space between two ruled words of one row
 		for (const run& part : line.runs)
 		{
@@ -446,12 +459,11 @@ namespace hb::client::rich_text
 				if (face_set.emoji != nullptr)
 				{
 					face_set.emoji->draw_emoji_scaled(target, part.emoji_codepoint, run_x, y, face_set.scale,
-					                                  static_cast<std::uint8_t>(std::lround(opaque * fade)));
+					                                  scaled_alpha(opaque, fade));
 				}
 				continue;
 			}
-			color text_ink = part.ink.value_or(ink);
-			text_ink.a = static_cast<std::uint8_t>(std::lround(text_ink.a * fade));
+			const color text_ink = with_alpha(part.ink.value_or(ink), fade);
 			const styled_face picked = resolve(face_set, part.face, part.italic);
 			picked.face.draw_text_styled(target, part.text, run_x, y, face_set.scale, text_ink, faded_shadow,
 			                             picked.style);

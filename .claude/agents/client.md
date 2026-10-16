@@ -54,7 +54,8 @@ Messages are a working channel, never a record: anything that must survive the t
     draw.
   - If it exists anywhere, use it. If it exists only in a screen, lift it into the kit in this change. Never copy it
     from a sibling screen or pane.
-  - Every new kit piece gets its catalogue row in the same change, and your report names any piece you added.
+  - Every new kit piece gets its catalogue row and its entry file in the same change (`ui-kit/adding-an-entry.md`),
+    a changed kit API updates its entry, and your report names any piece you added.
 - **Resize art on the ASSET, never with render-time scaling.** There is currently no supported
   re-bake path, so if a task needs art at a new size, ask the user rather than scaling in code.
 - **Position screen-anchored UI against `renderer::ui_width()`, never a hardcoded 640**

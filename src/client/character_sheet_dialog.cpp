@@ -609,8 +609,8 @@ namespace hb::client
 	void character_sheet_dialog::draw_slot(renderer& target, screen_context& ctx, const rect& cell,
 	                                       int equip_position, bool weapon)
 	{
-		target.fill_rect(cell, slot_fill);
-		draw_outline(target, cell, weapon ? weapon_slot_border : slot_border);
+		draw_item_slot(target, cell, equipped_in(equip_position) != nullptr ? item_slot_state::filled
+		                                                                    : item_slot_state::empty, weapon);
 		if (cell_blocked_by_suit(equip_position))
 		{
 			target.fill_rect(cell, slot_blocked_overlay); // a worn body suit replaces this slot
@@ -692,15 +692,21 @@ namespace hb::client
 		return 0; // the page never scrolls; only the two stat columns (nested scroll regions) do
 	}
 
-	rect character_sheet_dialog::level_up_button_rect(const rect& footer)
+	void character_sheet_dialog::on_open(screen_context& ctx)
 	{
-		return rect{footer.x + footer.width - level_up_btn_w - footer_pad,
-		            footer.y + (footer.height - level_up_btn_h) / 2, level_up_btn_w, level_up_btn_h};
+		m_level_up_h = m_level_up.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+	}
+
+	void character_sheet_dialog::place_level_up(const rect& footer, sprite& buttons)
+	{
+		const rect size = m_level_up.frame_size(buttons);
+		m_level_up.place(buttons, footer.x + footer.width - size.width - footer_pad,
+		                 footer.y + (footer.height - size.height) / 2);
 	}
 
 	int character_sheet_dialog::page_footer_height(int /*page*/) const
 	{
-		return level_up_btn_h + 2 * footer_pad; // a fixed band for the Level-Up button
+		return m_level_up_h + 2 * footer_pad; // a fixed band for the Level-Up button
 	}
 
 	void character_sheet_dialog::render_page_footer(renderer& target, int /*page*/, const rect& footer,
@@ -708,9 +714,10 @@ namespace hb::client
 	{
 		// a separator, then the Level-Up button; its pulsing glow is the only "you have points" signal
 		target.fill_rect(rect{footer.x, footer.y, footer.width, 1}, footer_separator);
-		const rect button = level_up_button_rect(footer);
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, button,
-		                lang::get("charsheet.level_up"), ui_widgets::kit_btn_l_normal, m_level_up_hover, false);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		place_level_up(footer, buttons);
+		m_level_up.render(target, buttons, ctx.dialog_font_label, lang::get("charsheet.level_up"));
+		const rect& button = m_level_up.bounds();
 		// pulse the button's OWN art additively (not a flat rect) so the glow matches its exact shape + size;
 		// m_points_pulse is a 0..1 triangle driven in update().
 		if (m_stats.unspent_points > 0)
@@ -725,20 +732,17 @@ namespace hb::client
 	bool character_sheet_dialog::handle_page_footer_event(const event& incoming, int /*page*/, const rect& footer,
 	                                                      screen_context& ctx)
 	{
-		const rect button = level_up_button_rect(footer);
-		if (incoming.type == event_type::mouse_move)
+		place_level_up(footer, ctx.ui_widgets[ui_widgets::buttons]);
+		bool activated = false;
+		if (!m_level_up.handle_event(incoming, ctx.audio, activated))
 		{
-			m_level_up_hover = button.contains(incoming.x, incoming.y);
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    button.contains(incoming.x, incoming.y) && m_on_level_up)
+		if (activated && m_on_level_up)
 		{
-			ctx.audio.play_ui_click();
 			m_on_level_up();
-			return true;
 		}
-		return false;
+		return true;
 	}
 
 	void character_sheet_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
@@ -1051,5 +1055,12 @@ namespace hb::client
 		}
 	}
 #endif
+
+	void character_sheet_dialog::cancel_page_press()
+	{
+		m_level_up.cancel_press();
+		m_armed_guid = 0; // no equip drag may begin from a press the modal took
+		m_stat_panes.cancel_press();
+	}
 
 } // namespace hb::client

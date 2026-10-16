@@ -82,6 +82,11 @@
 - The filter chips are centred between the panel top and the log top.
 - The whisper target is recorded with every remembered line (commands included), so recalling a command no longer leaves an empty "To" chip, and a whisper with no target falls back to say instead of going out to nobody (HB-0562).
 - Entering the world as a different character clears the whisper target, its chip and the whisper entries in the input history, so Up cannot restore the previous character's correspondent.
+- A mouse release returns to the layer that took its press (world, HUD, dialogs, chat, NPC bar), and a press on any blank part of a window's frame (the empty tab strip included) belongs to that window and moves it, so a press on a window released over the world no longer walks the character (HB-0618).
+- Every release reaches every window and all of a dialog's header, footer and body controls; only the press owner fires, and a release over a band reaches the body as outside its controls, so nothing stays armed or fires through a band (HB-0618).
+- A modal opening cancels what is held beneath it without firing (`cancel_press` on every held control, `cancel_page_press` per dialog, `set_on_modal_opened` for the chat block and NPC bar): a live item drag snaps home, a move or resize stops where it is, and `drag_broker::end_drag` never delivers a payload twice (HB-0618).
+- The set-piece tick in item tooltips draws (`ui_icons::check` is baked), and the mail icons load before the mailbox first opens (HB-0618).
+- Kit button rects come from the button art (73x19), not stale literal sizes (74x17) (HB-0618).
 
 **Added**
 - Chat dialog (`dialog_id::chat`, `chat_dialog.h/.cpp`): non-modal and resizable (minimum 300x220), with Chat / Messages / Social kit tabs, opened and closed by the action bar's fifth button (`hud_chat_cell`).
@@ -116,7 +121,7 @@
 - The chat dialog's input runs the overlay input line's behaviour through an attached `input_surface` (HB-0612): commands, palette, value lists, hint strip, grey Tab completion, the emoji picker, history, Enter and Escape, with the same look (channel-coloured text, armed-clear hint, gold hairline dimmed during the send cooldown, no placeholder in command mode).
 - The chat dialog's command palette and emoji picker open upward from its input and stay inside the window; a list with no room closes rather than taking keys unseen.
 - Enter focuses the chat dialog's input while its Chat page shows; Escape on that input closes the emoji list, then the line, before the window, only while the chat dialog is the front window.
-- Kit `ui_dropdown` (direction-aware dropdown panel, selection, scrollbar, room-clamped placement), `emoji_picker` and `command_palette`, lifted out of `chat_overlay`.
+- Kit `ui_list_popup` (direction-aware list popup: chrome, selection, scrollbar, rows, keys, room-clamped placement), shared by `emoji_picker`, `command_palette` (both lifted out of `chat_overlay`) and the settings dropdown's open list (HB-0618).
 - `dialog_manager::is_front_dismissable`, `dialog::page_has_open_dropdown` (first refusal without capturing the mouse), `dialog::screen_point_local`, `text_box::set_boxed_ink` and `text_box::caret_x`.
 - Bridge: the chat dialog reports `command.*` and `emoji.row<N>`; the overlay adds `chat.emoji.row<N>`.
 - `/to <name>` enters a sticky whisper channel with a localized "To <name>" chip; it runs on the client and is never sent, and two Backspaces on an empty line leave it (HB-0562).
@@ -146,6 +151,8 @@
 - Travelers see a one-line explanation in place of the friends list and no Privacy section; ignoring stays open to everyone.
 - A `social_result` of `try_again` shows its own 'could not be changed just now' line for each list, and a reason newer than the client reads as the refused-value line.
 - Kit additions: `person_add` and `visibility` glyphs, mail/close/group/block now baked, and `message_input::set_send_icon`.
+- Kit `kit_button` (`content_box.h`): one text button with role, size from its frame, disabled, pressed look, release activation and its own click, used by every dialog footer and popup (shop, front-end screens and steppers follow in HB-0620) (HB-0618).
+- Kit `scroll_thumb_rect`, `draw_item_slot`, `tooltip_style::draw_box`, `pane_input`, `lang::format` / `lang::fill`, `rich_text::draw_centred_in`, `ui_math.h` (`scaled_length`, `with_alpha`), `ui_corner_radius_round`, `rect::operator==` and `scoped_flag.h` (HB-0618).
 
 **Changed**
 - `chat_overlay` stores say lines (never drawn in the overlay log) with a channel, arrival time, cached clock text and serial per line; the store holds 500 lines and evicts say lines first.
@@ -168,6 +175,9 @@
 - `chat_dialog` takes the `social_book`, routes the Social page (layout, events, privacy dropdown popup, hover hints) and lists its widgets on the bridge under `DEF_CLAUDE_TESTING` (HB-0563).
 - Text-field colours moved into `ui_colors::text_field_*`, and `emoji_picker` takes an `editable_text&` instead of a `text_box&` (HB-0605).
 - `chat_line_ink` takes a whisper flag, and the chat channel table gains a whisper row no typed character opens, so backspace-clear, chip, ink and journal names treat whisper as a sticky channel.
+- Every kit pressable that runs an action fires on release inside and shows its pressed look (buttons, `toggle`, `toggle_chip`, the dialog close X); `icon_button` shares `kit_button`'s pointer core (`press_state::handle`) and plays its own click (HB-0618).
+- The emoji picker, command palette and settings dropdown list, three scrollbars, the mailbox and character sheet item wells, four tooltip boxes, the Messages and Social input bands and the one-argument lang formatters each go through one kit piece; the yes/no and shop-confirm checkboxes are the kit `toggle` and the skills PLACEHOLDER stamp is `draw_chip(outline)` (HB-0618).
+- Tooltip, item-slot, drop-veil, dropdown-caret, disabled-field, chat-cooldown and ground-label colours moved into `ui_colors.h`; the mailbox hint lines are laid out once; the Keep/Revert modal's height fits its message, countdown and buttons (HB-0618).
 
 **Removed**
 - The `world.mailbox.placeholder` and `world.mailbox.close` lang keys (HB-0605).
@@ -175,6 +185,7 @@
 - The band tree sway (`draw_swaying_tree`, `tree_sway_max_pixels`, `tree_sway_band_pixels`, `tree_sway_trunk_exponent`, `tree_sway_shape`).
 - `chat_overlay::take_invoker`, `send_typed`, `send_command_typed` and the dialog-origin command flag.
 - Lang key `item.name.with_mana_save` (HB-0615); the chat history load path (bounded tail reader, parser, merge-on-login) and the whole-file rewrite save (HB-0614).
+- `ui_dropdown.h/.cpp`, the per-dialog hover booleans and literal button sizes, duplicate `trimmed()` / `same_rect` / `now_seconds` / alpha helpers, unused `text_area` functions and unused glyph constants (HB-0618).
 
 ### Project
 
@@ -191,6 +202,9 @@
 - UI kit rules after the dev-22 audit (HB-0618):
   - `coding_standards/ui-kit.md` sect. 14 gains "Before writing UI": find it first, the second copy is the trigger, every new kit piece gets a catalogue row, and one convention per control kind. It also gains a kit catalogue.
   - The review brief gains check 6 (UI kit), and the client brief and CLAUDE.md point at the catalogue.
+  - The rules add: a one-off surface may be bespoke, generic pieces go into the kit from their first use, and a control is extended with a property, never forked; release-inside is the one activation rule and every held control has a `cancel_press()`.
+  - `ui-kit.md` is now an index (the binding rules and the catalogue stay in it) with 19 entry files in `coding_standards/ui-kit/`, each with use and avoid cases, the real API, an example and gotchas, plus `adding-an-entry.md`; check 6 also covers a missing or stale entry.
+  - Deferred consolidation (shop buttons, front-end screens, steppers, the shared text edit core, colour merges) is HB-0620; the shared Settings row painter is HB-0619.
 - CLAUDE.md and `.claude/agents/demo.md`: the demo stays as is until the user says to cut one, so the demo does not build until the next cut picks up the `chat_log` seam (HB-0562).
 
-Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605). (2026-10-16)
+Summary: Client chat dialog shell and Chat section (HB-0561) on new UI kit widgets (HB-0560) with per-character chat history, its input sharing the overlay's command palette and emoji picker (HB-0612); Settings redesigned as a fixed-size window with a left category list, a chat font size setting, a saved run toggle and plainer client.json keys (HB-0610); authored wind animation for all 19 wind trees replacing the band sway (HB-0613); session-only chat history files (HB-0614); Advanced Magic Wand spell damage +5/10/15% and single MS tag (HB-0615, world data 0095); Dark Mage wands' spell damage and mana save (HB-0616, world data 0096); a local Item/Shop Forge host; private messages with `/to`, a Messages tab and presence, and an `hb_logistics.chat_messages` chat log replacing the JSONL files (HB-0562, world data 0097); friend and ignore lists with per-field presence privacy, server-side ignore filtering and a Social tab (HB-0563); mail at mailboxes with attachments, postage, expiry and returns, GM and system mail (HB-0605); the UI kit audit consolidating duplicated widgets into one release-inside button, list popup, scrollbar, item slot and tooltip box, with a split, example-led kit doc (HB-0618). (2026-10-16)

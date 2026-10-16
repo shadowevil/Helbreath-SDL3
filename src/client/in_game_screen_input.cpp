@@ -10,6 +10,7 @@
 #include "shared/util/log.h"
 
 #include <cstdint>
+#include <utility> // std::exchange
 
 // The in-game screen's input: the event handler, HUD presses and held-button release.
 // Members declared in in_game_screen.h.
@@ -169,6 +170,55 @@ namespace hb::client
 		}
 	}
 
+	void in_game_screen::take_press(const event& incoming, press_owner owner)
+	{
+		const auto index = static_cast<std::size_t>(incoming.button);
+		if (incoming.type == event_type::mouse_button_down && index < m_press_owner.size())
+		{
+			m_press_owner[index] = owner;
+		}
+	}
+
+	bool in_game_screen::route_owned_release(const event& incoming)
+	{
+		const auto index = static_cast<std::size_t>(incoming.button);
+		if (incoming.type != event_type::mouse_button_up || index >= m_press_owner.size())
+		{
+			return false;
+		}
+		const press_owner owner = std::exchange(m_press_owner[index], press_owner::world);
+		switch (owner)
+		{
+		case press_owner::dialogs:
+			m_dialogs.handle_event(incoming, m_context);
+			return true;
+		case press_owner::chat:
+			m_chat.handle_event(incoming);
+			return true;
+		case press_owner::npc_bar:
+			m_npc_bar.handle_event(incoming);
+			return true;
+		case press_owner::hud:
+			return true; // the bar acts on the press; its pressed art was cleared with the held state
+		case press_owner::world:
+		default:
+			return false;
+		}
+	}
+
+	void in_game_screen::cancel_layer_presses()
+	{
+		for (press_owner& owner : m_press_owner)
+		{
+			if (owner == press_owner::chat || owner == press_owner::npc_bar)
+			{
+				owner = press_owner::world;
+			}
+		}
+		m_chat.cancel_press();
+		m_npc_bar.cancel_press();
+	}
+
 	void in_game_screen::handle_event(const event& incoming)
 	{
 		// A release clears its button's held state FIRST, whoever consumes it below: a world press whose release a
@@ -197,6 +247,12 @@ namespace hb::client
 		{
 			m_alt_click_since_press = true;
 		}
+		// HB-0618: a press a window took and dragged out over the world is released to that window, never the world
+		take_press(incoming, press_owner::world);
+		if (m_phase == phase::entered && route_owned_release(incoming))
+		{
+			return;
+		}
 		// Hit-test order follows draw order: the bar's press outranks normal windows, but not a modal,
 		// a capturing window or a live item drag (measured 2026-09-06: a window over the bar ate its clicks),
 		// nor a window drawn over the bar because it is too tall to fit above it (HB-0286).
@@ -205,12 +261,14 @@ namespace hb::client
 		if (m_dye_tool_guid != 0 && !m_dialogs.has_modal() && !m_dialogs.any_capturing() &&
 		    !m_dialogs.broker().active() && handle_dye_target_event(incoming))
 		{
+			take_press(incoming, press_owner::dialogs);
 			return;
 		}
 		if (m_phase == phase::entered && !m_dialogs.has_modal() && !m_dialogs.any_capturing()
 		    && !m_dialogs.broker().active() && !m_dialogs.covers_bar_at_cursor(m_context)
 		    && handle_hud_press(incoming))
 		{
+			take_press(incoming, press_owner::hud);
 			return;
 		}
 		// HB-0612: the chat dialog's focused input owns Escape ahead of the window close, as the input line does (the
@@ -226,6 +284,7 @@ namespace hb::client
 		// dismissable window first.
 		if (m_dialogs.handle_event(incoming, m_context))
 		{
+			take_press(incoming, press_owner::dialogs);
 			return;
 		}
 		// an armed dye's left-click on no item neither walks nor attacks; the pick stays armed
@@ -237,6 +296,7 @@ namespace hb::client
 		// Chat next, before every world hotkey: an open input line owns the keyboard (spells.md 4.50 item 6).
 		if (m_phase == phase::entered && m_chat.handle_event(incoming))
 		{
+			take_press(incoming, press_owner::chat);
 			return;
 		}
 		if (incoming.type == event_type::key_down && incoming.key == key_code::escape && m_npc_bar.active())
@@ -384,6 +444,7 @@ namespace hb::client
 		// (the world stays visible but not clickable), while the HUD - handled above - keeps working.
 		if (m_npc_bar.active() && m_npc_bar.handle_event(incoming))
 		{
+			take_press(incoming, press_owner::npc_bar);
 			return;
 		}
 

@@ -223,9 +223,9 @@ namespace hb::client
 			const rect plate{static_cast<int>(std::lround(label.left)), static_cast<int>(std::lround(label.top)),
 			                 static_cast<int>(std::lround(label.width)), static_cast<int>(std::lround(label.height))};
 			fill_rounded_rect(target, plate, ui_corner_radius_tight,
-			                  &label == hovered ? ground_label_plate_hover_color : ground_label_plate_color);
+			                  &label == hovered ? ui_colors::ground_label_plate_hover : ui_colors::ground_label_plate);
 			draw_font.draw_text_scaled(target, label.text, label.left + pad_x, label.top + pad_y, world_scale,
-			                           ground_label_color);
+			                           ui_colors::ground_label_ink);
 		}
 	}
 

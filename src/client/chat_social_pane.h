@@ -50,15 +50,15 @@ namespace hb::client
 		void render_tip(renderer& target, screen_context& ctx, int local_x, int local_y);
 		// a pointer event in the dialog's own space, or a key; true = consumed
 		bool handle_event(const event& incoming, screen_context& ctx);
+		// lets every press-and-release control go of an armed press (a modal took the pointer)
+		void cancel_press();
 		// `shown`: the Social tab is the page on screen
 		void update(double step_seconds, bool shown);
 		void clear_hover();
 		[[nodiscard]] bool has_open_popup() const;
 
-		[[nodiscard]] bool input_active() const;
-		void blur_input();
-		// a left press at a point in the dialog's space that is not on the input lets go of the keyboard
-		void blur_unless_on_input(int local_x, int local_y);
+		// the add band's input (focus, blur), for the dialog's outside-press and Escape rules
+		[[nodiscard]] pane_input& input() { return m_input; }
 
 		// the message button: the dialog opens the conversation with this friend in the Messages tab
 		std::function<void(const std::string& name)> m_on_message;
@@ -95,7 +95,6 @@ namespace hb::client
 		static constexpr int list_percent = 34;
 		static constexpr int list_min_width = 92;
 		static constexpr int list_max_width = 130;
-		static constexpr int pane_gutter = 6;
 		static constexpr int row_pad_x = 4;
 		static constexpr int row_pad_y = 3;
 		static constexpr int icon_gap = 5;     // between a section's glyph and its name
@@ -104,8 +103,6 @@ namespace hb::client
 		static constexpr int column_gap = 8;   // between the level column and the map
 		static constexpr int button_gap = 3;   // between two row buttons, and the name before them
 		static constexpr int view_pad = 5;     // the right pane's air inside its box
-		static constexpr int input_pad = 3;    // the add band's air above and below
-		static constexpr int input_height = 20;
 		static constexpr int strip_gap = 2;    // between the answer line and the field under it
 		static constexpr int privacy_row_gap = 9;   // between two privacy rows
 		static constexpr int privacy_line_gap = 3;  // between a row's choice and its explanation
@@ -209,8 +206,6 @@ namespace hb::client
 		void track_tip(int local_x, int local_y);
 		[[nodiscard]] std::string tip_text() const;
 		[[nodiscard]] rect tip_area() const;
-		[[nodiscard]] static std::string format_one(std::string_view id, std::string_view value);
-		[[nodiscard]] static std::string format_two(std::string_view id, std::string_view first, std::string_view second);
 		// the map's localized name, the raw name when it has none, or the dash when it is withheld
 		[[nodiscard]] static std::string map_text(screen_context& ctx, const std::string& raw);
 
@@ -229,17 +224,14 @@ namespace hb::client
 		int m_privacy_width = no_width;
 		int m_privacy_height = 0;
 		int m_level_column = 0; // the level column's width, measured once per build
-		std::unique_ptr<message_input> m_input;
+		pane_input m_input;
 		std::uint64_t m_built_revision = never_built;
 		bool m_built_traveler = false;
 		section m_built_section = section::friends;
 
-		rich_text::block m_hint_laid; // the centred hint, wrapped once per width and text
-		std::string_view m_hint_id;
-		int m_hint_width = no_width;
+		rich_text::paragraph m_hint; // the centred hint, wrapped once per width and text
 
-		rich_text::block m_strip_laid; // the add band's line, wrapped once per text and width
-		std::string m_strip_text;
+		rich_text::paragraph m_strip; // the add band's line, wrapped once per text and width
 		int m_strip_width = no_width;
 		color m_strip_ink = ui_colors::input_placeholder;
 

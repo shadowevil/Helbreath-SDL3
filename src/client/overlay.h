@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "events.h"
 #include "renderer.h"
 #include "rich_text.h"
@@ -83,8 +84,11 @@ namespace hb::client
 		[[nodiscard]] rect panel_area() const;
 		// the button: the kit frame's own size, bottom-centred in the panel
 		[[nodiscard]] rect button_rect() const;
+		// seats the button where button_rect() says, or takes it away while it is not shown
+		void place_button();
 
 		screen_context& m_context;
+		kit_button m_button{ui_widgets::kit_btn_l_normal}; // a message's bold OK, or a wait's regular Cancel
 		int m_button_width = 0;  // the kit frame's own size, measured once
 		int m_button_height = 0;
 		int m_border_height = 0; // the panel's bottom border slice, which the button clears

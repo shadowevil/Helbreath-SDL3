@@ -464,7 +464,8 @@ namespace hb::client
 		// laid out once per spell row (the cache re-lays only when the figures change); right-aligned at `right`
 		const rich_text::faces face_set{label};
 		const rich_text::block& laid =
-			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set, unwrapped_width);
+			m_requirement_text[entry.spell_id].layout(figures, {}, rich_text::all_syntax, face_set,
+			                                          rich_text::unwrapped_width);
 		const int width = laid.rows.empty() ? 0 : laid.rows.front().width;
 		rich_text::draw(target, laid, face_set, right - width, width, static_cast<float>(sub_y), rich_text::align::left,
 		                dimmed ? ui_colors::spell_disabled : ui_colors::panel_body, rich_text::no_shadow, 1.0);
@@ -948,9 +949,7 @@ namespace hb::client
 		const int box_x = std::clamp(ctx.mouse_x + ts::cursor_offset, x_range.low, x_range.high);
 		const int box_y = std::clamp(ctx.mouse_y + ts::cursor_offset, y_range.low, y_range.high);
 
-		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ts::fill_color);
-		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ts::border_color);
+		tooltip_style::draw_box(target, rect{box_x, box_y, box_w, box_h});
 
 		const int text_x = box_x + ts::pad_x;
 		const int divider_w = box_w - 2 * ts::pad_x;
@@ -958,7 +957,7 @@ namespace hb::client
 		if (has_name)
 		{
 			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           ts::spell_name_scale, ts::name_color);
+			                           ts::spell_name_scale, ui_colors::tooltip_name);
 			y += name_h;
 		}
 		if (has_stats)
@@ -973,23 +972,23 @@ namespace hb::client
 				ts::draw_template(target, stat_font, text, text_x, y, ts::spell_stat_scale, ink);
 				y += stat_h;
 			};
-			stat_row(mana_str, ts::stat_color);
+			stat_row(mana_str, ui_colors::tooltip_stat);
 			// the element row carries the element's own colour: it is the same palette the row line and the
 			// floating damage number draw from, so the tooltip cannot say a different element than the row
 			stat_row(element_str, ui_colors::element_color(entry.element));
 			// only the gates the row itself reddens redden here (int_unmet / spirit_unmet above)
-			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ts::stat_color);
-			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ts::stat_color);
+			stat_row(int_str, int_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(spirit_str, spirit_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(item_str, item_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
+			stat_row(hands_str, entry.hands_unmet ? ui_colors::requirement_unmet : ui_colors::tooltip_stat);
 		}
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
+			target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ui_colors::tooltip_divider);
 			y += tooltip_divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
 			y += desc.height;
 		}
 		if (has_footer)
@@ -997,7 +996,7 @@ namespace hb::client
 			if (footer_needs_rule)
 			{
 				y += ts::section_gap;
-				target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ts::divider_color);
+				target.fill_rect(rect{text_x, y, divider_w, tooltip_divider_thickness}, ui_colors::tooltip_divider);
 				y += tooltip_divider_thickness + ts::section_gap;
 			}
 			if (footer_priced)
@@ -1215,5 +1214,11 @@ namespace hb::client
 	}
 
 #endif // DEF_CLAUDE_TESTING
+
+	void spell_book_dialog::cancel_page_press()
+	{
+		m_study_toggle.cancel_press();
+		m_pressed_circle = -1; // the circle strip commits nothing
+	}
 
 } // namespace hb::client

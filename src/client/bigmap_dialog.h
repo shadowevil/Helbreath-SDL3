@@ -43,6 +43,7 @@ namespace hb::client
 		void render_background(renderer& target, screen_context& ctx) override;
 		void render_contents(renderer& /*t*/, int /*p*/, const rect& /*a*/, screen_context& /*c*/) override {}
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override; // a modal took the pointer: no pan and no armed X left behind
 
 	private:
 		// re-fits the panel to the view (keeping its centre once placed) and remembers the art scale; per frame

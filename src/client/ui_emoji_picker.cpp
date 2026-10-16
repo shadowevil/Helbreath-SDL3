@@ -34,9 +34,8 @@ namespace hb::client
 		m_open = false;
 		m_matches.clear();
 		m_query.clear();
-		m_selected = 0;
-		m_scroll = 0;
-		m_panel = rect{};
+		m_list.clear();
+		m_labels.clear();
 #ifdef DEF_CLAUDE_TESTING
 		journal_record(journal_channel::chat_message, "picker_close", [&](journal_fields& fields)
 		{
@@ -148,12 +147,13 @@ namespace hb::client
 		if (query_moved)
 		{
 			// every keystroke re-filters, so the top match is what Tab/Enter would take
-			m_selected = 0;
-			m_scroll = 0;
+			m_list.select(0);
+			m_list.scroll_to_top();
+			m_labels.clear(); // the gold prefix is the query's length
 		}
-		m_selected = std::clamp(m_selected, 0, static_cast<int>(m_matches.size()) - 1);
 		const int rows = visible_rows();
-		m_scroll = std::clamp(m_scroll, 0, std::max(0, static_cast<int>(m_matches.size()) - rows));
+		m_list.set_uniform(static_cast<int>(m_matches.size()), m_row_height);
+		m_list.set_view_height(rows * m_row_height);
 
 #ifdef DEF_CLAUDE_TESTING
 		if (query_moved)
@@ -164,29 +164,10 @@ namespace hb::client
 				fields.add("query", m_query)
 					.add("matches", m_matches.size())
 					.add("rows", rows)
-					.add("selected", m_selected);
+					.add("selected", m_list.selected());
 			});
 		}
 #endif
-	}
-
-	void emoji_picker::move_selection(int delta)
-	{
-		if (m_matches.empty())
-		{
-			return;
-		}
-		const int last = static_cast<int>(m_matches.size()) - 1;
-		m_selected = std::clamp(m_selected + delta, 0, last);
-		const int rows = visible_rows();
-		if (m_selected < m_scroll)
-		{
-			m_scroll = m_selected;
-		}
-		else if (m_selected >= m_scroll + rows)
-		{
-			m_scroll = m_selected - rows + 1;
-		}
 	}
 
 	bool emoji_picker::insert_picked(editable_text& field)
@@ -196,7 +177,7 @@ namespace hb::client
 			return false;
 		}
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
-		const std::size_t index = m_matches[static_cast<std::size_t>(m_selected)];
+		const std::size_t index = m_matches[static_cast<std::size_t>(m_list.selected())];
 		if (index >= entries.size())
 		{
 			close("stale_set");
@@ -233,11 +214,8 @@ namespace hb::client
 			close("escape");
 			return true;
 		case key_code::up:
-			move_selection(-1);
-			return true;
 		case key_code::down:
-			move_selection(1);
-			return true;
+			return m_list.handle_key(key);
 		case key_code::tab:
 		case key_code::enter:
 			inserted = insert_picked(field);
@@ -250,42 +228,60 @@ namespace hb::client
 	bool emoji_picker::press(int pointer_x, int pointer_y, editable_text& field, bool& inserted)
 	{
 		inserted = false;
-		if (!m_open || m_panel.width <= 0 || !m_panel.contains(pointer_x, pointer_y))
+		if (!m_open || !m_list.contains(pointer_x, pointer_y))
 		{
 			return false;
 		}
 		// only the rows band picks: not the panel's scroll track, nor the padding above row zero
-		const int offset = pointer_y - m_track.y;
-		const int row = m_row_height > 0 ? m_scroll + offset / m_row_height : -1;
-		if (offset >= 0 && offset < m_track.height && pointer_x < m_track.x && row >= 0 &&
-		    row < static_cast<int>(m_matches.size()))
+		if (const int row = m_list.row_at(pointer_x, pointer_y); row >= 0)
 		{
-			m_selected = row;
+			m_list.select(row);
 			inserted = insert_picked(field);
 		}
 		return true;
 	}
 
-	bool emoji_picker::wheel(int notches, int pointer_x, int pointer_y, const dropdown_metrics& metrics)
+	bool emoji_picker::wheel(int notches, int pointer_x, int pointer_y, const list_popup_metrics& metrics)
 	{
-		if (!m_open || m_panel.width <= 0 || !m_panel.contains(pointer_x, pointer_y))
-		{
-			return false;
-		}
-		const int last_row = std::max(0, static_cast<int>(m_matches.size()) - visible_rows());
-		m_scroll = std::clamp(m_scroll - notches * metrics.wheel_rows, 0, last_row);
-		return true;
+		// a notch moves whole rows, so the list always rests on a row boundary
+		return m_open && m_list.wheel(notches, metrics.wheel_rows * m_row_height, pointer_x, pointer_y);
 	}
 
-	void emoji_picker::render(renderer& target, const faces& face_set, const dropdown_anchor& anchor,
-	                          const dropdown_metrics& metrics)
+	const emoji_picker::row_label& emoji_picker::label_for(std::size_t entry_index, const faces& face_set)
+	{
+		if (&face_set.body != m_label_face || face_set.body.get_line_height() != m_label_line)
+		{
+			m_labels.clear(); // a chat font change re-measures
+			m_label_face = &face_set.body;
+			m_label_line = face_set.body.get_line_height();
+		}
+		if (const auto found = m_labels.find(entry_index); found != m_labels.end())
+		{
+			return found->second;
+		}
+		const emoji_store::shortcode_entry& listed = emoji_store::entries()[entry_index];
+		// the matched PREFIX is gold, so the eye tracks how far the typing has narrowed the list; built as spans, so
+		// no shortcode character can read as markup
+		rich_text::span prefix;
+		prefix.text = std::string(1, rich_text::emoji_delimiter) + listed.shortcode.substr(0, m_query.size());
+		prefix.ink = rich_text::markup_colour{ui_colors::gold_title.r, ui_colors::gold_title.g, ui_colors::gold_title.b};
+		rich_text::span rest;
+		rest.text = listed.shortcode.substr(std::min(m_query.size(), listed.shortcode.size())) + rich_text::emoji_delimiter;
+		row_label label;
+		label.laid = rich_text::layout({prefix, rest}, rich_text::faces{face_set.body}, rich_text::unwrapped_width);
+		label.glyph_width = face_set.emoji.measure_emoji(listed.codepoint);
+		return m_labels.emplace(entry_index, std::move(label)).first->second;
+	}
+
+	void emoji_picker::render(renderer& target, const faces& face_set, const list_popup_anchor& anchor,
+	                          const list_popup_metrics& metrics)
 	{
 		m_rows_shown = metrics.visible_rows;
 		m_row_height = metrics.row_height;
 		const int wanted = visible_rows();
 		// an upward list clamped by its window shows fewer rows rather than spilling out of it
 		const int rows = m_row_height > 0
-		                     ? std::min(wanted, dropdown_fit(anchor, metrics, wanted * m_row_height, 0) / m_row_height)
+		                     ? std::min(wanted, list_popup_fit(anchor, metrics, wanted * m_row_height, 0) / m_row_height)
 		                     : 0;
 		if (m_open && rows <= 0)
 		{
@@ -293,21 +289,24 @@ namespace hb::client
 		}
 		if (!m_open)
 		{
-			m_panel = rect{};
+			m_list.unplace();
 			return;
 		}
 		m_rows_shown = rows;
-		// clamped every frame: a window that grew or shrank changes how many rows show
-		m_scroll = std::clamp(m_scroll, 0, std::max(0, static_cast<int>(m_matches.size()) - rows));
-		m_panel = dropdown_panel_rect(anchor, metrics, rows * m_row_height, 0);
-		draw_dropdown_panel(target, m_panel, anchor.direction);
-		m_track = dropdown_track(metrics, m_panel, rows * m_row_height);
+		// re-placed every frame: a window that grew or shrank changes how many rows show, and the pitch follows chat
+		m_list.set_uniform(static_cast<int>(m_matches.size()), m_row_height);
+		m_list.set_view_height(rows * m_row_height);
+		const rect panel = list_popup_panel_rect(anchor, metrics, rows * m_row_height, 0);
+		draw_list_popup_panel(target, panel, anchor.direction);
+		m_track = list_popup_track(metrics, panel, rows * m_row_height);
+		m_list.place(panel, rect{panel.x, m_track.y, m_track.x - panel.x, m_track.height});
 
-		target.push_clip(m_panel);
+		target.push_clip(panel);
 		const std::span<const emoji_store::shortcode_entry> entries = emoji_store::entries();
+		const int first = m_row_height > 0 ? m_list.scroll() / m_row_height : 0;
 		for (int row = 0; row < rows; ++row)
 		{
-			const int match = m_scroll + row;
+			const int match = first + row;
 			if (match < 0 || match >= static_cast<int>(m_matches.size()))
 			{
 				continue;
@@ -317,42 +316,39 @@ namespace hb::client
 			{
 				continue;
 			}
-			const emoji_store::shortcode_entry& listed = entries[index];
-			draw_row(target, face_set, metrics, listed.shortcode, listed.codepoint, m_track.y + row * m_row_height,
-			         match == m_selected);
+			draw_row(target, face_set, metrics, label_for(index, face_set), entries[index].codepoint, m_list.row_y(match),
+			         match == m_list.selected());
 		}
 		target.pop_clip();
-		draw_dropdown_scrollbar(target, metrics, m_track, rows, static_cast<int>(m_matches.size()), m_scroll);
+		draw_list_popup_scrollbar(target, metrics, m_track, rows, static_cast<int>(m_matches.size()), first);
 	}
 
-	void emoji_picker::draw_row(renderer& target, const faces& face_set, const dropdown_metrics& metrics,
-	                            const std::string& shortcode, int codepoint, int row_y, bool selected) const
+	void emoji_picker::draw_row(renderer& target, const faces& face_set, const list_popup_metrics& metrics,
+	                            const row_label& label, int codepoint, int row_y, bool selected) const
 	{
+		const rect& panel = m_list.panel();
 		if (selected)
 		{
-			draw_dropdown_selection(target, metrics, m_panel, row_y, m_row_height);
+			draw_list_popup_selection(target, metrics, panel, row_y, m_row_height);
 		}
 		const int emoji_offset = (m_row_height - face_set.emoji.get_line_height()) / 2;
 		const int label_offset = (m_row_height - face_set.body.get_line_height()) / 2;
 		// the glyph is centred in a fixed column; emoji are variable-width, so measured x left labels ragged
-		const int column_x = m_panel.x + metrics.pad_left;
-		const int glyph_x = column_x + (metrics.glyph_column - face_set.emoji.measure_emoji(codepoint)) / 2;
+		const int column_x = panel.x + metrics.pad_left;
+		const int glyph_x = column_x + (metrics.glyph_column - label.glyph_width) / 2;
 		face_set.emoji.draw_emoji(target, codepoint, glyph_x, row_y + emoji_offset);
-		// the matched PREFIX is gold, so the eye tracks how far the typing has narrowed the list
-		const std::string prefix = std::string(1, rich_text::emoji_delimiter) + shortcode.substr(0, m_query.size());
-		const std::string rest = shortcode.substr(m_query.size()) + rich_text::emoji_delimiter;
 		const int label_x = column_x + metrics.glyph_column + metrics.glyph_gap;
-		face_set.body.draw_text_shadowed(target, prefix, label_x, row_y + label_offset, ui_colors::gold_title,
-		                                 ui_colors::text_shadow);
-		face_set.body.draw_text_shadowed(target, rest, label_x + face_set.body.measure_text(prefix), row_y + label_offset,
-		                                 ui_colors::panel_body, ui_colors::text_shadow);
+		rich_text::draw(target, label.laid, rich_text::faces{face_set.body}, label_x, label.laid.wrap_width,
+		                static_cast<float>(row_y + label_offset), rich_text::align::left, ui_colors::panel_body,
+		                ui_colors::text_shadow, 1.0);
 	}
 
 #ifdef DEF_CLAUDE_TESTING
 	void emoji_picker::agent_widgets(std::vector<agent_widget>& out, std::string_view prefix,
 	                                 const std::function<rect(const rect&)>& to_screen) const
 	{
-		if (!m_open || m_panel.width <= 0)
+		const rect& panel = m_list.panel();
+		if (!m_open || panel.width <= 0)
 		{
 			return;
 		}
@@ -364,12 +360,12 @@ namespace hb::client
 			{
 				continue;
 			}
-			const int row = static_cast<int>(match) - m_scroll;
-			const rect area{m_panel.x, m_track.y + row * m_row_height, m_track.x - m_panel.x, m_row_height};
+			const int row = static_cast<int>(match);
+			const rect area{panel.x, m_list.row_y(row), m_track.x - panel.x, m_row_height};
 			add_widget_value(out, std::format("{}row{}", prefix, match), widget_kind::list_item,
 			                 wrap_shortcode(entries[index].shortcode), to_screen(area),
-			                 static_cast<int>(match) == m_selected ? "selected" : "");
-			out.back().visible = row >= 0 && row < visible_rows();
+			                 row == m_list.selected() ? "selected" : "");
+			out.back().visible = m_list.row_in_view(row);
 		}
 	}
 #endif

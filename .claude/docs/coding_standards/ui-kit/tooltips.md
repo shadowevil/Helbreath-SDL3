@@ -1,0 +1,64 @@
+# tooltips: hint tooltip, dwell, tooltip_style
+
+_Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before showing any hover text, or building an item, spell or status tooltip._
+
+**What it is.** Two layers: the simple hover-hint tooltip near the cursor (`draw_hint_tooltip` + `hover_dwell`),
+and `tooltip_style`, the one look (chrome, inks, scales, faces) every cursor-anchored strip shares.
+
+## Use it when / don't
+
+- A plain text hint on a label or control: `hover_dwell` decides WHEN, `draw_hint_tooltip` draws; `draw_hint_marker`
+  flags a label that has a hint.
+- A rich tooltip (item, spell row, status icon): build the content yourself, but its box is
+  `tooltip_style::draw_box` and its inks are `ui_colors::tooltip_*`.
+- Don't draw your own dark box with a border (the audit found four tooltip boxes). Don't show a hint on first
+  hover: the dwell exists so hints do not strobe as the mouse crosses a page.
+
+## API
+
+- `content_box.h`: `draw_hint_tooltip(target, text_font, text, mouse_x, mouse_y, ui_width, ui_height)` (clamped
+  inside the view under any scale scope); `cursor_overlay_bounds`; `hint_marker_width(icon_font)`;
+  `draw_hint_marker(target, icon_font, label_end_x, y, ink)`.
+- `settings_controls.h`: `hover_dwell` (`set_candidate(hint)` each pass, `update(step)`, `ready()`),
+  `hint_dwell_seconds` = 0.45. Shared so no surface pauses differently.
+- `tooltip_style.h`: `draw_box(target, box, band_height = 0)` (backing, optional header band with a rule, thin
+  rounded border at the tooltip radius); `readability_scale`, paddings and caps (`pad_x`, `pad_y`, `section_gap`,
+  `max_content_width`, ...); `bind_fonts(ctx, ui_scale, face, name_scale, stat_scale, desc_scale)` and
+  `bind_item_fonts`; `scaled_width` / `scaled_height` (shared so measure and draw round alike);
+  `template_width` / `draw_template` (a lang.json row read as markup; server content never comes through it).
+
+## Example
+
+A hover hint with dwell (adapted from the settings surfaces):
+
+```cpp
+// each pass, while testing what is under the cursor
+m_hover.set_candidate(row_hovered ? lang::get(row.hint_id) : std::string_view{});
+m_hover.update(step_seconds);
+
+// render, last, so nothing covers it
+if (m_hover.ready())
+{
+	draw_hint_tooltip(target, ctx.dialog_font_label, m_hover.candidate(), mouse_x, mouse_y, ui_width, ui_height);
+}
+```
+
+A rich strip: measure the rows once when the shown thing changes, then per frame
+`tooltip_style::draw_box(target, rect{box_x, box_y, layout.width, layout.height}, layout.band_height);` and draw
+the rows (`inventory_panel.cpp`, `spell_book_dialog.cpp`).
+
+## Properties and variants
+
+The spell tooltip's scales differ from the item's on purpose (calligraphic name has no bold, hierarchy is size);
+that is a font/scale property of the call, not a second box. Another tooltip kind adds its metrics beside the
+existing ones in `tooltip_style`, and reuses `draw_box`.
+
+## Gotchas
+
+- The whole content box is enlarged by `readability_scale` (1.25) together: text, paddings, gaps, columns. Don't
+  scale one metric alone. `cursor_offset` and `held_item_clearance` are deliberately not enlarged.
+- Text faces are baked at the density they draw at (`bind_fonts`): bind in two passes so one lookup does not
+  evict a reference already handed out (`font_cache.h`).
+- Measure the layout once per shown item and cache it while its key holds (`inventory_panel.h`), do not rebuild per
+  frame.
+- Mouse coordinates are UI-logical.

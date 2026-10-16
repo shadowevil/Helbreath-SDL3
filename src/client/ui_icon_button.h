@@ -11,6 +11,7 @@ namespace hb::client
 
 	class font;
 	class font_cache;
+	class sound_manager;
 
 	// the glyph's em, logical px: sets the face icon_button_font returns
 	inline constexpr float icon_button_em = 14.0f;
@@ -37,12 +38,14 @@ namespace hb::client
 			}
 		}
 		[[nodiscard]] bool enabled() const { return m_enabled; }
+		// lets go of an armed press without firing (a modal took the pointer)
+		void cancel_press() { m_pointer.disarm(); }
 
 		// `icon_face` is icon_button_font() at the density this draws at.
 		void render(renderer& target, font& icon_face) const;
-		// Hover and press tracking (a move is never consumed). A left press on it arms it and a release on it fires:
-		// returns consumed, and `activated` is set on the release.
-		bool handle_event(const event& incoming, bool& activated);
+		// The kit's pointer convention (press_state::handle, the same as kit_button): returns consumed, and on the
+		// firing release `activated` is set and the click has played.
+		bool handle_event(const event& incoming, sound_manager& audio, bool& activated);
 
 	private:
 		int m_icon = 0;

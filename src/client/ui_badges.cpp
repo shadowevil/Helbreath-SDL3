@@ -2,6 +2,7 @@
 
 #include "content_box.h"
 #include "font.h"
+#include "ui_math.h" // scaled_length, with_alpha
 
 #include <algorithm>
 #include <cmath>
@@ -31,9 +32,8 @@ namespace hb::client
 
 	chip_metrics scaled_chip_metrics(float factor)
 	{
-		return chip_metrics{chip_face_height * factor,
-		                    static_cast<int>(std::lround(static_cast<float>(chip_pad_x) * factor)), chip_border,
-		                    static_cast<int>(std::lround(static_cast<float>(chip_height) * factor))};
+		return chip_metrics{chip_face_height * factor, scaled_length(chip_pad_x, factor), chip_border,
+		                    scaled_length(chip_height, factor)};
 	}
 
 	chip_metrics fitted_chip_metrics(int height)
@@ -84,16 +84,28 @@ namespace hb::client
 	bool toggle_chip::handle_event(const event& incoming, bool& changed)
 	{
 		changed = false;
+		const bool inside = m_box.contains(incoming.x, incoming.y);
 		if (incoming.type == event_type::mouse_move)
 		{
-			m_pointer.track(m_box.contains(incoming.x, incoming.y));
+			m_pointer.track(inside);
 			return false; // the page's other hover hints need the same stream
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_box.contains(incoming.x, incoming.y))
+		if (incoming.button != mouse_button::left)
 		{
-			m_on = !m_on;
-			changed = true;
+			return false;
+		}
+		if (incoming.type == event_type::mouse_button_down)
+		{
+			return m_pointer.press(inside);
+		}
+		bool fired = false;
+		if (incoming.type == event_type::mouse_button_up && m_pointer.release(inside, fired))
+		{
+			if (fired)
+			{
+				m_on = !m_on;
+				changed = true;
+			}
 			return true;
 		}
 		return false;
@@ -128,8 +140,8 @@ namespace hb::client
 		{
 			return size;
 		}
-		// the wide radius clamps to half the shorter side, so a badge is a disc and a long count a pill
-		fill_rounded_rect(target, rect{x, y, size.width, size.height}, ui_corner_radius_wide,
+		// fully round: a badge is a disc and a long count a pill
+		fill_rounded_rect(target, rect{x, y, size.width, size.height}, ui_corner_radius_round,
 		                  ui_colors::unread_badge_fill);
 		face.draw_text(target, text, x + (size.width - face.measure_text(text)) / 2, y, ui_colors::unread_badge_ink);
 		return size;
@@ -143,11 +155,11 @@ namespace hb::client
 		               presence_dot_size};
 		if (online)
 		{
-			fill_rounded_rect(target, dot, ui_corner_radius_wide, ui_colors::presence_online);
+			fill_rounded_rect(target, dot, ui_corner_radius_round, ui_colors::presence_online);
 		}
 		else
 		{
-			stroke_rounded_rect_crisp(target, dot, ui_corner_radius_wide, ui_colors::presence_offline);
+			stroke_rounded_rect_crisp(target, dot, ui_corner_radius_round, ui_colors::presence_offline);
 		}
 	}
 

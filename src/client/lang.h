@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,5 +40,12 @@ namespace hb::client::lang
 
 	// Replaces every occurrence of the placeholder `key` ("{n}") in `text` with `value`.
 	void inject(std::string& text, std::string_view key, std::string_view value);
+
+	// HB-0618: the one way to fill a template with arguments. "{}" takes the next argument, "{N}" argument N, and
+	// "{{" / "}}" are literal braces; both styles live in lang.json. Arguments go in verbatim (never re-scanned), and
+	// a placeholder with no argument stays as written so a missing one is visible.
+	[[nodiscard]] std::string fill(std::string_view pattern, std::span<const std::string_view> arguments);
+	// fill() on the lang.json text for `id`
+	[[nodiscard]] std::string format(std::string_view id, std::initializer_list<std::string_view> arguments);
 
 } // namespace hb::client::lang

@@ -10,7 +10,7 @@
 #include "ui_badges.h"      // chip_height and the channel chip
 #include "ui_chat_log.h"    // the log's row draw, shared with the chat dialog
 #include "ui_command_palette.h" // the '/' palette, hint strip and grey completion (HB-0612)
-#include "ui_dropdown.h"        // the dropdowns' direction and measures
+#include "ui_list_popup.h"        // the list popups' direction and measures
 #include "ui_emoji_picker.h"    // the ':' shortcode list
 #include "ui_resize_grip.h" // the log's grip and its drag
 #include "ui_return_pill.h"  // the "N new messages" pill
@@ -34,6 +34,7 @@
 #include <string>
 #include <string_view>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace hb::client
@@ -182,7 +183,7 @@ namespace hb::client
 		}
 		// Rebuilds `palette` for the live input's typed line when anything it depends on moved; a no-op otherwise.
 		void refresh_palette(command_palette& palette, const command_palette::faces& face_set,
-		                     const dropdown_metrics& metrics, float scale, int width);
+		                     const list_popup_metrics& metrics, float scale, int width);
 
 		// --- whispers (HB-0562) ---
 
@@ -273,6 +274,8 @@ namespace hb::client
 		// Returns true when the event was CONSUMED. An open input line consumes every key and text event,
 		// so the world's single-letter hotkeys cannot fire while someone is typing.
 		bool handle_event(const event& incoming);
+		// a modal took the pointer: a grip drag ends where it is, and the pill, scrubber and drag-select let go
+		void cancel_press();
 		void update(double step_seconds);
 		void render(renderer& target);
 		// The player is winding up a spell: the scrim stands down so the casting view stays clear (HB-0494).
@@ -356,7 +359,6 @@ namespace hb::client
 		// clear space between the chip's right edge and where the typed text and caret start
 		static constexpr int chat_chip_text_gap = 4;
 		static constexpr int chat_input_underline_height = 1;        // the gold hairline
-		static constexpr std::uint8_t chat_input_cooling_alpha = 90; // the hairline while the cooldown runs
 
 		// The channel chip is the kit's (ui_badges.h): chip_height sits 1 px clear of the stock input row top and
 		// bottom, which keeps it off the gold hairline; a taller row centres it.
@@ -450,10 +452,10 @@ namespace hb::client
 		// the emoji picker
 		//========================================================================
 
-		// A bare ':' opens it under the input line (the kit's emoji_picker, measured by dropdown_metrics).
+		// A bare ':' opens it under the input line (the kit's emoji_picker, measured by list_popup_metrics).
 		// a row at the stock chat face; like the input row it floors here (the emoji face is fixed) and grows with the
 		// live pitch (m_picker_row_height, HB-0610)
-		static constexpr int chat_picker_stock_row_height = dropdown_metrics{}.row_height;
+		static constexpr int chat_picker_stock_row_height = list_popup_metrics::stock_row_height;
 		static constexpr int chat_picker_pitch_extra = chat_picker_stock_row_height - chat_line_height;
 
 		//========================================================================
@@ -619,7 +621,7 @@ namespace hb::client
 		// the ok line of a reply: its own cached text when it names a key, else the generic notice
 		[[nodiscard]] std::string command_ok_text(const std::vector<std::string>& args) const;
 		// a command text's {0}..{3} filled from `values` (extra placeholders stay empty)
-		[[nodiscard]] static std::string fill_command_slots(const std::string& pattern, const std::vector<std::string>& values);
+		[[nodiscard]] static std::string fill_command_slots(std::string_view pattern, std::span<const std::string> values);
 		// a local system line (a notice that is not a chat_reject)
 		void append_system_line(std::string text);
 		// a command reply's line: an ok to m_on_status when wired, anything else to the log
@@ -633,8 +635,8 @@ namespace hb::client
 		// puts a picked row's line in the live field (a command word, or a value in place) and re-measures the palette
 		void apply_command_pick(std::string line);
 		void draw_command_panel(renderer& target, const chat_faces& face_set);
-		// where the input line's dropdowns hang: under its gold hairline, the log's width
-		[[nodiscard]] dropdown_anchor own_dropdown_anchor() const;
+		// where the input line's list popups hang: under its gold hairline, the log's width
+		[[nodiscard]] list_popup_anchor own_list_popup_anchor() const;
 		// the keystroke after a leading backslash, which decides what it meant
 		bool resolve_escape(char typed);
 		bool arm_escape(char typed);
@@ -780,13 +782,13 @@ namespace hb::client
 		void recall_history(int step);
 		// puts a line in the field (caret at its end), in its channel or command mode
 		void apply_line(const sent_line& line);
-		// the command dropdown is listing matches, so the arrows are its
-		[[nodiscard]] bool command_dropdown_open() const;
+		// the command list is listing matches, so the arrows are its
+		[[nodiscard]] bool command_list_open() const;
 		bool handle_input_event(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_key(const event& incoming);
 		bool handle_input_text(const event& incoming);
 		// a pointer event over the live palette (hover, click) or the live picker / palette (press, wheel)
-		bool handle_dropdown_pointer(const event& incoming, int pointer_x, int pointer_y);
+		bool handle_list_popup_pointer(const event& incoming, int pointer_x, int pointer_y);
 		bool handle_input_press(int pointer_x, int pointer_y);
 		bool handle_log_pointer(const event& incoming, int pointer_x, int pointer_y);
 		bool press_log(int pointer_x, int pointer_y);
@@ -825,7 +827,6 @@ namespace hb::client
 		void draw_input(renderer& target, const chat_faces& faces);
 		void draw_channel_chip(renderer& target, font& chip_face, const channel_chip& chip);
 		void draw_picker(renderer& target, const chat_faces& faces);
-		[[nodiscard]] static int scrubber_height(int track_height, int visible_rows, int total_rows);
 
 		//========================================================================
 		// text helpers
@@ -835,10 +836,6 @@ namespace hb::client
 		[[nodiscard]] static std::string_view reject_word(hb::shared::net::chat_reject reason);
 		// the bracket tag for a speaker's side; empty for anything that is not one of the two towns
 		[[nodiscard]] static std::string_view side_word(hb::shared::game::faction side);
-		// One lang.json line with one substitution; a malformed pattern falls back to the raw pattern.
-		[[nodiscard]] static std::string format_one(std::string_view id, std::string_view value);
-		[[nodiscard]] static std::uint8_t scaled_alpha(std::uint8_t base, double strength);
-		[[nodiscard]] static color with_alpha(const color& base, std::uint8_t alpha);
 
 		//========================================================================
 		// state
@@ -891,7 +888,7 @@ namespace hb::client
 		// the invoker as typed on the last command we sent: the server's unknown_command reply carries no arguments
 		std::string m_last_command_invoker;
 		std::deque<sent_line> m_history;  // oldest first
-		int m_history_cursor = -1;        // the recalled entry; -1 = not cycling (arrows go to the dropdown)
+		int m_history_cursor = -1;        // the recalled entry; -1 = not cycling (arrows go to the command list)
 		sent_line m_history_draft;        // what was being typed when cycling began
 		// LATCHED, not derived from the text: the invoker never reaches the field. Reset to say on open.
 		hb::shared::net::chat_channel m_channel = hb::shared::net::chat_channel::say;
@@ -947,10 +944,10 @@ namespace hb::client
 		std::function<std::string(std::uint16_t code, const std::vector<std::string>& args)> m_notice_format;
 		bool m_viewer_gm = false;        // HB-0479: set_viewer_gm
 
-		// --- the input line's own dropdowns (HB-0612: the kit's), and the attached dialog input ---
+		// --- the input line's own list popups (HB-0612: the kit's), and the attached dialog input ---
 		emoji_picker m_picker;
 		command_palette m_palette;
-		dropdown_metrics m_dropdown{};   // the overlay's measures: scrollbar parts pixel-floored, rows on the live pitch
+		list_popup_metrics m_list_popup_metrics{}; // the overlay's measures: scrollbar parts pixel-floored, rows on the live pitch
 		input_surface m_own_surface;     // the input line's own pieces
 		input_surface m_attached;        // the chat dialog's (empty = none attached)
 		// the attached line was only blurred (a click elsewhere), not put away: focusing it again keeps its mode and

@@ -225,7 +225,7 @@
     <ClCompile Include="ui_badges.cpp" />
     <ClCompile Include="ui_icons.cpp" />
     <ClCompile Include="ui_return_pill.cpp" />
-    <ClCompile Include="ui_dropdown.cpp" />
+    <ClCompile Include="ui_list_popup.cpp" />
     <ClCompile Include="ui_emoji_picker.cpp" />
     <ClCompile Include="ui_command_palette.cpp" />
     <ClCompile Include="ui_chat_log.cpp" />
@@ -351,6 +351,7 @@
     <ClInclude Include="stat_allocate_dialog.h" />
     <ClInclude Include="settings_screen.h" />
     <ClInclude Include="ui_colors.h" />
+    <ClInclude Include="ui_math.h" />
     <ClInclude Include="ui_controls.h" />
     <ClInclude Include="ui_resize_grip.h" />
     <ClInclude Include="ui_message_input.h" />
@@ -359,11 +360,12 @@
     <ClInclude Include="ui_badges.h" />
     <ClInclude Include="ui_icons.h" />
     <ClInclude Include="ui_return_pill.h" />
-    <ClInclude Include="ui_dropdown.h" />
+    <ClInclude Include="ui_list_popup.h" />
     <ClInclude Include="ui_emoji_picker.h" />
     <ClInclude Include="ui_command_palette.h" />
     <ClInclude Include="ui_chat_log.h" />
     <ClInclude Include="ui_press_state.h" />
+    <ClInclude Include="scoped_flag.h" />
     <ClInclude Include="ui_layout.h" />
     <ClInclude Include="ui_effects.h" />
     <ClInclude Include="client_session.h" />

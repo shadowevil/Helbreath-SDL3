@@ -10,6 +10,8 @@
 #include "lang.h"
 #include "sound_manager.h" // play_ui_click - the interface-feedback id every widget activation plays
 #include "ui_colors.h"
+#include "ui_controls.h" // scroll_thumb_rect - the log scrubber
+#include "ui_math.h"     // scaled_alpha, with_alpha
 
 #include "shared/util/log.h"
 
@@ -70,33 +72,6 @@ namespace hb::client
 		default:
 			return {};
 		}
-	}
-
-	[[nodiscard]] std::string chat_overlay::format_one(std::string_view id, std::string_view value)
-	{
-		const std::string pattern(lang::get(id));
-		try
-		{
-			const std::string_view argument = value;
-			return std::vformat(pattern, std::make_format_args(argument));
-		}
-		catch (const std::format_error& failure)
-		{
-			hb::log::warning("chat: lang id '{}' is not a valid format string ({})", id, failure.what());
-			return pattern;
-		}
-	}
-
-	// alpha, scaled by a 0..1 strength
-	[[nodiscard]] std::uint8_t chat_overlay::scaled_alpha(std::uint8_t base, double strength)
-	{
-		return static_cast<std::uint8_t>(
-			std::lround(std::clamp(strength, 0.0, 1.0) * static_cast<double>(base)));
-	}
-
-	[[nodiscard]] color chat_overlay::with_alpha(const color& base, std::uint8_t alpha)
-	{
-		return color{base.r, base.g, base.b, alpha};
 	}
 
 	std::string_view chat_overlay::channel_name(chat_channel channel)
@@ -206,7 +181,7 @@ namespace hb::client
 		// the typed line and the picker ride the same pitch, floored at their stock size (the chip and emoji are fixed)
 		m_input_height = std::max(chat_input_stock_height, m_line_pitch + chat_input_pitch_extra);
 		m_picker_row_height = picker_row_height_for(wanted);
-		m_dropdown.row_height = m_picker_row_height; // the command rows re-measure too: their stamp holds the face
+		m_list_popup_metrics.row_height = m_picker_row_height; // the command rows re-measure too: their stamp holds the face
 		const chat_faces face_set = faces();
 		for (chat_line& line : m_lines)
 		{
@@ -359,13 +334,13 @@ namespace hb::client
 		switch (notice.reason)
 		{
 		case whisper_undelivered_reason::not_online:
-			return format_one(id_whisper_not_online, notice.target_name);
+			return lang::format(id_whisper_not_online, {notice.target_name});
 		case whisper_undelivered_reason::no_such_character:
-			return format_one(id_whisper_no_such_character, notice.target_name);
+			return lang::format(id_whisper_no_such_character, {notice.target_name});
 		case whisper_undelivered_reason::to_self:
 			return std::string(lang::get(id_whisper_to_self));
 		}
-		return format_one(id_whisper_undelivered, notice.target_name);
+		return lang::format(id_whisper_undelivered, {notice.target_name});
 	}
 
 	void chat_overlay::receive_undelivered(const hb::shared::net::whisper_undelivered& notice)
@@ -504,7 +479,7 @@ namespace hb::client
 	void chat_overlay::set_whisper_target(std::string target)
 	{
 		m_whisper_target = std::move(target);
-		m_whisper_chip = format_one(id_chip_whisper, m_whisper_target);
+		m_whisper_chip = lang::format(id_chip_whisper, {m_whisper_target});
 	}
 
 	void chat_overlay::enter_whisper(const std::string& target)
@@ -549,7 +524,7 @@ namespace hb::client
 		std::string composed(reject_word(reason));
 		if (repeats >= chat_notice_first_repeat)
 		{
-			composed += format_one(id_reject_repeat, std::format("{}", repeats));
+			composed += lang::format(id_reject_repeat, {std::format("{}", repeats)});
 		}
 		return composed;
 	}
@@ -950,10 +925,10 @@ namespace hb::client
 		m_layout.scrubber_width = pixel_floor(chat_scroll_scrubber_width);
 		const int track_width = scroll_track_width();
 		const int gutter = track_width + (chat_scroll_gutter - chat_scroll_track_width);
-		// the dropdowns' scrollbars share the log's whole-pixel parts
-		m_dropdown.scroll_clear = m_layout.scroll_clear;
-		m_dropdown.scrubber_width = m_layout.scrubber_width;
-		m_dropdown.track_width = track_width;
+		// the list popups' scrollbars share the log's whole-pixel parts
+		m_list_popup_metrics.scroll_clear = m_layout.scroll_clear;
+		m_list_popup_metrics.scrubber_width = m_layout.scrubber_width;
+		m_list_popup_metrics.track_width = track_width;
 
 		m_layout.log = rect{chat_anchor_x, chat_anchor_y, width, height};
 		m_layout.text = rect{m_layout.log.x, m_layout.log.y, width - gutter, height};
@@ -1125,7 +1100,7 @@ namespace hb::client
 		{
 			return handle_input_keyboard(incoming);
 		}
-		return handle_dropdown_pointer(incoming, incoming.x, incoming.y);
+		return handle_list_popup_pointer(incoming, incoming.x, incoming.y);
 	}
 
 	void chat_overlay::attached_field_pressed()
@@ -1149,7 +1124,7 @@ namespace hb::client
 	}
 
 	void chat_overlay::refresh_palette(command_palette& palette, const command_palette::faces& face_set,
-	                                   const dropdown_metrics& metrics, float scale, int width)
+	                                   const list_popup_metrics& metrics, float scale, int width)
 	{
 		const chat_command_defs* held = m_commands ? m_commands() : nullptr;
 		const command_palette::stamp state{held, held != nullptr ? held->size() : 0, m_palette_revision, scale, width,
@@ -1535,10 +1510,10 @@ namespace hb::client
 		}
 	}
 
-	bool chat_overlay::command_dropdown_open() const
+	bool chat_overlay::command_list_open() const
 	{
 		// a resolved panel still lists value candidates (HB-0570): the arrows move that selection too
-		return m_command_mode && live_palette().dropdown_open();
+		return m_command_mode && live_palette().list_open();
 	}
 
 	void chat_overlay::apply_line(const sent_line& line)
@@ -1621,27 +1596,20 @@ namespace hb::client
 		if (!args.empty() && args[0].starts_with(command_key_prefix) && m_resolve_text)
 		{
 			// HB-0477: the rest of the arguments fill {0}.. of that text (counts, refused group names)
-			return fill_command_slots(m_resolve_text(args[0]), std::vector<std::string>(args.begin() + 1, args.end()));
+			return fill_command_slots(m_resolve_text(args[0]), std::span<const std::string>(args).subspan(1));
 		}
 		return format_command_notice(command_code_ok, args);
 	}
 
-	std::string chat_overlay::fill_command_slots(const std::string& pattern, const std::vector<std::string>& values)
+	std::string chat_overlay::fill_command_slots(std::string_view pattern, std::span<const std::string> values)
 	{
-		std::array<std::string, command_notice_max_args> slot{};
+		// a command text's {0}..{3} the server sent no value for read as nothing, never as the placeholder
+		std::array<std::string_view, command_notice_max_args> slot{};
 		for (std::size_t i = 0; i < slot.size() && i < values.size(); ++i)
 		{
 			slot[i] = values[i];
 		}
-		try
-		{
-			return std::vformat(pattern, std::make_format_args(slot[0], slot[1], slot[2], slot[3]));
-		}
-		catch (const std::format_error& failure)
-		{
-			hb::log::warning("chat: command text '{}' is not a valid format string ({})", pattern, failure.what());
-			return pattern;
-		}
+		return lang::fill(pattern, slot);
 	}
 
 	std::string chat_overlay::format_command_notice(std::uint16_t code, const std::vector<std::string>& args) const
@@ -1652,12 +1620,10 @@ namespace hb::client
 			// HB-0593: the reason's own arguments follow it and fill its {0}.., as an ok's do
 			const std::string reason_pattern =
 				args[0].starts_with(command_key_prefix) && m_resolve_text ? m_resolve_text(args[0]) : args[0];
-			const std::string reason =
-				fill_command_slots(reason_pattern, std::vector<std::string>(args.begin() + 1, args.end()));
-			return fill_command_slots(std::string(lang::get(id_command_failed_reason)), {reason});
+			const std::string reason = fill_command_slots(reason_pattern, std::span<const std::string>(args).subspan(1));
+			return fill_command_slots(lang::get(id_command_failed_reason), std::span<const std::string>(&reason, 1));
 		}
 		const std::string id = std::format("{}{}", id_command_notice_prefix, code);
-		const std::string pattern(lang::get(id));
 		std::array<std::string, command_notice_max_args> slot{};
 		for (std::size_t i = 0; i < slot.size() && i < args.size(); ++i)
 		{
@@ -1673,15 +1639,7 @@ namespace hb::client
 		{
 			slot[0] = m_resolve_text(slot[0]);
 		}
-		try
-		{
-			return std::vformat(pattern, std::make_format_args(slot[0], slot[1], slot[2], slot[3]));
-		}
-		catch (const std::format_error& failure)
-		{
-			hb::log::warning("chat: lang id '{}' is not a valid format string ({})", id, failure.what());
-			return pattern;
-		}
+		return fill_command_slots(lang::get(id), slot);
 	}
 
 	void chat_overlay::deliver_command_line(std::uint16_t code, std::string text)
@@ -1711,7 +1669,7 @@ namespace hb::client
 
 	void chat_overlay::refresh_command_panel(const chat_faces& face_set)
 	{
-		refresh_palette(m_palette, palette_faces(face_set), m_dropdown, m_font_scale, m_layout.log.width);
+		refresh_palette(m_palette, palette_faces(face_set), m_list_popup_metrics, m_font_scale, m_layout.log.width);
 	}
 
 	bool chat_overlay::handle_command_key(key_code key)
@@ -1743,18 +1701,18 @@ namespace hb::client
 		}
 	}
 
-	dropdown_anchor chat_overlay::own_dropdown_anchor() const
+	list_popup_anchor chat_overlay::own_list_popup_anchor() const
 	{
 		// it hangs from the input line with no gap, under the gold hairline, the log's width
 		const int edge_y = m_layout.input.y + m_input_height + chat_input_underline_height;
 		if (m_layout_ui_height <= 0)
 		{
-			return dropdown_anchor{m_layout.log.x, m_layout.log.width, edge_y, dropdown_direction::down, std::nullopt};
+			return list_popup_anchor{m_layout.log.x, m_layout.log.width, edge_y, list_popup_direction::down, std::nullopt};
 		}
 		// the room runs to the window bottom, in the block's own units (it draws scaled about its anchor)
 		const float scale = std::max(m_scale, chat_min_scale);
 		const int bottom = chat_anchor_y + static_cast<int>(static_cast<float>(m_layout_ui_height - chat_anchor_y) / scale);
-		return dropdown_anchor{m_layout.log.x, m_layout.log.width, edge_y, dropdown_direction::down,
+		return list_popup_anchor{m_layout.log.x, m_layout.log.width, edge_y, list_popup_direction::down,
 		                       std::max(0, bottom - edge_y)};
 	}
 
@@ -1812,13 +1770,13 @@ namespace hb::client
 
 	void chat_overlay::draw_command_panel(renderer& target, const chat_faces& face_set)
 	{
-		// the emoji list owns the dropdown while it is up
+		// the emoji list owns the list popup while it is up
 		if (!own_input_open() || !m_command_mode || m_picker.is_open())
 		{
 			m_palette.hide();
 			return;
 		}
-		m_palette.render(target, palette_faces(face_set), own_dropdown_anchor(), m_dropdown, command_strip_text(),
+		m_palette.render(target, palette_faces(face_set), own_list_popup_anchor(), m_list_popup_metrics, command_strip_text(),
 		                 m_command_pending_id != 0);
 	}
 
@@ -1904,7 +1862,7 @@ namespace hb::client
 		{
 			return handle_input_keyboard(incoming);
 		}
-		if (handle_dropdown_pointer(incoming, pointer_x, pointer_y))
+		if (handle_list_popup_pointer(incoming, pointer_x, pointer_y))
 		{
 			return true;
 		}
@@ -1924,7 +1882,7 @@ namespace hb::client
 		return false;
 	}
 
-	bool chat_overlay::handle_dropdown_pointer(const event& incoming, int pointer_x, int pointer_y)
+	bool chat_overlay::handle_list_popup_pointer(const event& incoming, int pointer_x, int pointer_y)
 	{
 		command_palette& palette = live_palette();
 		emoji_picker& picker = live_picker();
@@ -1956,7 +1914,7 @@ namespace hb::client
 		if (incoming.type == event_type::mouse_wheel)
 		{
 			// a notch moves the same number of emoji rows on either input
-			return picker.wheel(incoming.wheel, pointer_x, pointer_y, m_dropdown) ||
+			return picker.wheel(incoming.wheel, pointer_x, pointer_y, m_list_popup_metrics) ||
 			       palette.wheel(incoming.wheel, pointer_x, pointer_y);
 		}
 		return false;
@@ -1992,10 +1950,10 @@ namespace hb::client
 			picked_emoji(inserted);
 			return true;
 		}
-		// HB-0495: Up/Down recall sent lines unless the dropdown is listing matches; once cycling has begun the
+		// HB-0495: Up/Down recall sent lines unless the command list is listing matches; once cycling has begun the
 		// arrows stay with it (a recalled command re-opens its hint) until a character is typed
 		const bool arrow = incoming.key == key_code::up || incoming.key == key_code::down;
-		if (arrow && (m_history_cursor >= 0 || !command_dropdown_open()))
+		if (arrow && (m_history_cursor >= 0 || !command_list_open()))
 		{
 			recall_history(incoming.key == key_code::up ? -1 : 1);
 			return true;
@@ -2176,6 +2134,17 @@ namespace hb::client
 			return true;
 		}
 		return false;
+	}
+
+	void chat_overlay::cancel_press()
+	{
+		if (m_resize.active())
+		{
+			end_resize();
+		}
+		m_pill.cancel_press();
+		m_dragging_scrubber = false;
+		m_field.cancel_press();
 	}
 
 	void chat_overlay::end_resize()
@@ -2374,11 +2343,6 @@ namespace hb::client
 		return false;
 	}
 
-	int chat_overlay::scrubber_height(int track_height, int visible_rows, int total_rows)
-	{
-		return scrubber_length(track_height, visible_rows, total_rows, chat_scroll_min_scrubber);
-	}
-
 	void chat_overlay::draw_scrim(renderer& target, const rect& area, double strength) const
 	{
 		if (area.width <= 0 || area.height <= 0 || strength <= 0.0)
@@ -2389,7 +2353,7 @@ namespace hb::client
 		const int hold = static_cast<int>(
 			std::lround(static_cast<double>(area.width) * static_cast<double>(chat_scrim_hold_fraction)));
 		target.fill_rect(rect{area.x, area.y, hold, area.height},
-		                 with_alpha(ui_colors::chat_scrim, scaled_alpha(ui_colors::chat_scrim.a, strength)));
+		                 with_alpha(ui_colors::chat_scrim, strength));
 
 		const int ramp = area.width - hold;
 		if (ramp <= 0)
@@ -2407,7 +2371,7 @@ namespace hb::client
 			const double falloff = 1.0 - static_cast<double>(step) / static_cast<double>(chat_scrim_steps);
 			target.fill_rect(rect{left, area.y, right - left, area.height},
 			                 with_alpha(ui_colors::chat_scrim,
-			                            scaled_alpha(ui_colors::chat_scrim.a, strength * falloff)));
+			                            strength * falloff));
 		}
 	}
 
@@ -2435,11 +2399,11 @@ namespace hb::client
 				continue;
 			}
 			const auto ink_alpha = scaled_alpha(untinted_color.a, alpha);
-			const color ink = with_alpha(
+			const color ink = with_alpha_value(
 				ui_colors::chat_line_ink(line.notice, line.own, line.channel == line_channel::faction,
 			                         line.channel == line_channel::whisper),
 				ink_alpha);
-			const color shade = with_alpha(ui_colors::text_shadow, ink_alpha);
+			const color shade = with_alpha_value(ui_colors::text_shadow, ink_alpha);
 			// only a message's FIRST row may touch the left edge (the hanging-indent security rule)
 			int row_x = m_layout.text.x + (row.row == 0 ? 0 : chat_hanging_indent);
 			const int row_y = m_layout.log.y + m_layout.log.height - (last - index) * m_line_pitch;
@@ -2468,17 +2432,12 @@ namespace hb::client
 		// A scrubber on nothing: a painted track put a permanent dark stripe down a window whose premise
 		// is being transparent until you look for it.
 		const int total = static_cast<int>(m_rows.size());
-		const int scrubber_h = scrubber_height(m_layout.track.height, m_layout.visible_rows, total);
-		const int travel = std::max(0, m_layout.track.height - scrubber_h);
 		const int from_top = scrollable - m_scroll; // 0 = the oldest row is at the top of the view
-		const int scrubber_y = m_layout.track.y
-		                       + static_cast<int>(std::lround(static_cast<double>(travel)
-		                                                      * static_cast<double>(from_top)
-		                                                      / static_cast<double>(scrollable)));
-		target.fill_rect(rect{m_layout.track.x + m_layout.scroll_clear, scrubber_y,
-		                      m_layout.scrubber_width, scrubber_h},
+		const rect thumb =
+			scroll_thumb_rect(m_layout.track, m_layout.visible_rows, total, from_top, chat_scroll_min_scrubber);
+		target.fill_rect(rect{m_layout.track.x + m_layout.scroll_clear, thumb.y, m_layout.scrubber_width, thumb.height},
 		                 with_alpha(ui_colors::chat_scroll_scrubber,
-		                            scaled_alpha(ui_colors::chat_scroll_scrubber.a, bar_alpha)));
+		                            bar_alpha));
 	}
 
 	void chat_overlay::draw_grip(renderer& target)
@@ -2490,7 +2449,7 @@ namespace hb::client
 		}
 		// gold while held, the scrollbar's stone tone otherwise - no new shade and no baked art
 		const color base = m_resize.active() ? ui_colors::resize_grip_held : ui_colors::resize_grip_ink;
-		draw_resize_grip(target, m_layout.grip, with_alpha(base, scaled_alpha(base.a, grip_alpha)),
+		draw_resize_grip(target, m_layout.grip, with_alpha(base, grip_alpha),
 		                 pixel_floor(resize_grip_notch_thickness));
 	}
 
@@ -2587,16 +2546,9 @@ namespace hb::client
 
 	color chat_overlay::input_ink() const
 	{
-		switch (m_channel)
-		{
-		case chat_channel::faction:
-			return ui_colors::chat_faction_own;
-		case chat_channel::whisper:
-			return ui_colors::chat_whisper;
-		case chat_channel::say:
-			return ui_colors::chat_say;
-		}
-		return ui_colors::chat_say;
+		// the typed line is our own line on its channel, in the ink it will be logged in
+		return ui_colors::chat_line_ink(false, true, m_channel == chat_channel::faction,
+		                                m_channel == chat_channel::whisper);
 	}
 
 	void chat_overlay::draw_input_marks(renderer& target, font& body, const text_box& field, const rect& hairline,
@@ -2621,8 +2573,8 @@ namespace hb::client
 			target.pop_clip();
 		}
 		// the gold hairline, dimmed while the local send cooldown runs
-		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? chat_input_cooling_alpha : ui_colors::gold_label.a;
-		target.fill_rect(hairline, with_alpha(ui_colors::gold_label, line_alpha));
+		const std::uint8_t line_alpha = m_cooldown_seconds > 0.0 ? ui_colors::chat_input_cooling_alpha : ui_colors::gold_label.a;
+		target.fill_rect(hairline, with_alpha_value(ui_colors::gold_label, line_alpha));
 	}
 
 	void chat_overlay::draw_picker(renderer& target, const chat_faces& face_set)
@@ -2632,7 +2584,7 @@ namespace hb::client
 			m_picker.close("input_closed");
 			return;
 		}
-		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, own_dropdown_anchor(), m_dropdown);
+		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, own_list_popup_anchor(), m_list_popup_metrics);
 	}
 
 	void chat_overlay::measure_channel_chip(const chat_faces& face_set)
@@ -2717,7 +2669,7 @@ namespace hb::client
 		draw_pill(target, face_set);
 		draw_input(target, face_set);
 		draw_picker(target, face_set); // under the input line, and over everything else in the block
-		draw_command_panel(target, face_set); // HB-0479: the same dropdown, for commands
+		draw_command_panel(target, face_set); // HB-0479: the same list popup, for commands
 
 		if (scaled)
 		{

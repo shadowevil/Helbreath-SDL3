@@ -921,7 +921,7 @@ namespace hb::client
 		// (see .claude/design/decisions/spell-book-and-shop-windows.md)
 		if (item_drag_active() && cursor_over_panel(ctx))
 		{
-			target.fill_rect(area, drag_veil);
+			target.fill_rect(area, ui_colors::drop_veil);
 			// the cue draws doubled INSIDE the dialog's scale scope, so its atlas is taken at both factors combined;
 			// the logical height stays the pinned face's, so the measurements below are still logical units
 			const std::string_view text = lang::get("shop.sell_overlay");

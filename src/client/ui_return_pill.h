@@ -70,6 +70,8 @@ namespace hb::client
 	class return_pill
 	{
 	public:
+		// lets go of an armed press without firing (a modal took the pointer)
+		void cancel_press() { m_pointer.disarm(); }
 		void set_style(const return_pill_style& style) { m_style = &style; }
 		// The label as three runs: prefix and suffix in the label ink, `accent` in gold (a count; may be empty).
 		void set_text(std::string prefix, std::string accent, std::string suffix);

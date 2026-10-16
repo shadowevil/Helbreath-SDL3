@@ -59,6 +59,24 @@ namespace hb::client
 		// the chat font row: -4..+4 whole px, each step's read-out naming the face it gives (HB-0610)
 		static void apply_chat_font_range(slider& control);
 
+	public:
+		// lets every bound toggle go of an armed press and every slider of its drag (a modal took the pointer)
+		void cancel_press()
+		{
+			for (slot& bound : m_slots)
+			{
+				if (bound.tog)
+				{
+					bound.tog->cancel_press();
+				}
+				if (bound.sld)
+				{
+					bound.sld->cancel_press();
+				}
+			}
+		}
+
+	private:
 		struct slot
 		{
 			const settings_catalog::entry* def = nullptr;

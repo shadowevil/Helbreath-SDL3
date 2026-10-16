@@ -8,7 +8,7 @@
 #include "rich_text.h"
 #include "ui_badges.h"
 #include "ui_command_palette.h"
-#include "ui_dropdown.h"
+#include "ui_list_popup.h"
 #include "ui_emoji_picker.h"
 #include "ui_message_input.h"
 #include "ui_return_pill.h"
@@ -59,13 +59,14 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		// the chat font size is picked up here, before the base reads the footer band it sizes
 		void before_page_bands(screen_context& ctx) override;
 		[[nodiscard]] int page_header_height(int page) const override;
 		[[nodiscard]] int page_header_rise(int page) const override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		// an open emoji list or command palette takes the pointer before the log and the bands (never the HUD bar's)
-		[[nodiscard]] bool page_has_open_dropdown(int page) const override;
+		[[nodiscard]] bool page_has_open_list_popup(int page) const override;
 		// the Social tab's privacy choice list, while open
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		void render_page_header(renderer& target, int page, const rect& header, screen_context& ctx) override;
@@ -199,13 +200,13 @@ namespace hb::client
 		// --- the attached input (HB-0612) ---
 		// the field's focus and the overlay's open line agree: a click focuses or blurs the field, the overlay follows
 		void sync_focus();
-		// the dropdowns' measures in the dialog's units, from the live chat face
-		void measure_dropdowns();
+		// the list popups' measures in the dialog's units, from the live chat face
+		void measure_list_popups();
 		// rebuilds the palette for the typed line when anything moved (the faces must be fetched already)
 		void refresh_palette();
 		// where both lists hang: over the input row, the footer's width, clamped to the log's top
-		[[nodiscard]] dropdown_anchor dropdown_anchor_now() const;
-		void render_dropdowns(renderer& target, const dialog_faces& face_set);
+		[[nodiscard]] list_popup_anchor list_popup_anchor_now() const;
+		void render_list_popups(renderer& target, const dialog_faces& face_set);
 		// seats (or hides) the floating "Recent Conversations" button over the log's bottom edge
 		void place_recent_pill(const rect& area, screen_context& ctx);
 		[[nodiscard]] chat_overlay::channel_chip input_chip() const;
@@ -230,7 +231,7 @@ namespace hb::client
 		std::unique_ptr<message_input> m_input; // built at open: the field needs a face
 		emoji_picker m_picker;                  // the input's own ':' list, opening upward
 		command_palette m_palette;              // the input's own '/' palette and hint strip, opening upward
-		dropdown_metrics m_dropdown{};          // the overlay's measures in the dialog's units (measure_dropdowns)
+		list_popup_metrics m_list_popup_metrics{}; // the overlay's measures in the dialog's units (measure_list_popups)
 		int m_palette_width = 0;                // the column the palette was last laid out to
 		float m_palette_scale = 0.0f;           // and the UI scale
 		std::string m_chip_word;                // the channel chip's word the width was measured for

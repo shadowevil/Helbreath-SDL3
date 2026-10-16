@@ -136,6 +136,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 
 		// The fixed, non-scrolling footer band: the circle strip on the book page, the dev buttons on the
 		// dev pages.
@@ -195,7 +196,6 @@ namespace hb::client
 		// the stat values the book weaves into every description: mana, INT, SPI, element
 		static constexpr std::size_t woven_stat_count = 4;
 
-		static constexpr int unwrapped_width = 1 << 20; // a one-line run of text that never wraps
 		static constexpr std::string_view unmet_open = "[unmet]"; // an unmet requirement figure, as markup
 		static constexpr std::string_view unmet_close = "[/]";
 

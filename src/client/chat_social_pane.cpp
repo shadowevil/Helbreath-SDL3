@@ -27,18 +27,6 @@ namespace hb::client
 
 	namespace
 	{
-		// the field's text without the spaces a name never has at either end
-		std::string trimmed(std::string_view text)
-		{
-			const auto first = text.find_first_not_of(' ');
-			if (first == std::string_view::npos)
-			{
-				return {};
-			}
-			const auto last = text.find_last_not_of(' ');
-			return std::string(text.substr(first, last - first + 1));
-		}
-
 		font& icon_face(screen_context& ctx)
 		{
 			return ctx.fonts.pin(font_face::icons, icon_button_em, font_density::dialog);
@@ -49,7 +37,7 @@ namespace hb::client
 		: m_book(book)
 	{
 		two_pane_style style{};
-		style.gutter = pane_gutter;
+		style.gutter = compact_pane_gutter;
 		m_panes.set_style(style);
 		m_panes.set_scrollable(pane_side::left, true);
 		m_panes.set_scrollable(pane_side::right, true);
@@ -66,20 +54,6 @@ namespace hb::client
 		}
 	}
 
-	std::string chat_social_pane::format_one(std::string_view id, std::string_view value)
-	{
-		std::string text = lang::localized(id);
-		lang::inject(text, "{0}", value);
-		return text;
-	}
-
-	std::string chat_social_pane::format_two(std::string_view id, std::string_view first, std::string_view second)
-	{
-		std::string text = format_one(id, first);
-		lang::inject(text, "{1}", second);
-		return text;
-	}
-
 	std::string chat_social_pane::map_text(screen_context& ctx, const std::string& raw)
 	{
 		if (raw.empty())
@@ -93,12 +67,11 @@ namespace hb::client
 
 	void chat_social_pane::open(screen_context& ctx)
 	{
-		m_input = std::make_unique<message_input>(ctx.dialog_font_regular, hb::shared::net::character_name_size);
+		m_input.open(ctx.dialog_font_regular, hb::shared::net::character_name_size, [this]() { submit(); });
 		m_built_revision = never_built;
 		m_answer_serial = m_book.last_answer().serial; // an answer from before the window opened is old news
 		m_answer_left = 0.0;
 		m_privacy_width = no_width;
-		m_strip_width = no_width; // the band's line wraps afresh against the live face
 		sync_placeholder();
 	}
 
@@ -140,16 +113,17 @@ namespace hb::client
 
 	void chat_social_pane::sync_placeholder()
 	{
-		if (!m_input)
+		message_input* typed = m_input.input();
+		if (typed == nullptr)
 		{
 			return;
 		}
-		m_input->set_placeholder(std::string(
+		typed->set_placeholder(std::string(
 			lang::get(m_selected == section::ignored ? id_ignored_placeholder : id_friends_placeholder)));
-		m_input->set_send_icon(m_selected == section::ignored ? ui_icons::block : ui_icons::person_add);
+		typed->set_send_icon(m_selected == section::ignored ? ui_icons::block : ui_icons::person_add);
 		if (!shows_input())
 		{
-			m_input->set_active(false);
+			m_input.blur();
 		}
 	}
 
@@ -178,9 +152,9 @@ namespace hb::client
 					static_cast<int>(m_book.choice(static_cast<social_visibility_field>(field))));
 			}
 		}
-		if (!shows_input() && m_input)
+		if (!shows_input())
 		{
-			m_input->set_active(false);
+			m_input.blur();
 		}
 	}
 
@@ -205,13 +179,13 @@ namespace hb::client
 			std::string count;
 			if (which == section::friends && !m_built_traveler)
 			{
-				count = format_two(id_count, std::to_string(m_book.count(social_kind::friends)),
-				                   std::to_string(hb::shared::net::max_social_friends));
+				count = lang::format(id_count, {std::to_string(m_book.count(social_kind::friends)),
+				                                std::to_string(hb::shared::net::max_social_friends)});
 			}
 			else if (which == section::ignored)
 			{
-				count = format_two(id_count, std::to_string(m_book.count(social_kind::ignores)),
-				                   std::to_string(hb::shared::net::max_social_ignores));
+				count = lang::format(id_count, {std::to_string(m_book.count(social_kind::ignores)),
+				                                std::to_string(hb::shared::net::max_social_ignores)});
 			}
 			m_section_name_widths.push_back(
 				name_face.measure_text(lang::get(id_sections[static_cast<std::size_t>(which)])));
@@ -230,7 +204,7 @@ namespace hb::client
 		if (m_selected == section::friends && !m_built_traveler)
 		{
 			m_rows.set_item_height(friend_row_height(ctx));
-			m_level_column = small_face.measure_text(format_one(id_level, widest_level_sample));
+			m_level_column = small_face.measure_text(lang::format(id_level, {widest_level_sample}));
 			for (const friend_presence_entry& listed : m_book.friends())
 			{
 				row_controls row;
@@ -242,8 +216,8 @@ namespace hb::client
 				{
 					// a withheld field reads as the dash, never a blank or a 0
 					const bool level_shown = listed.level != hb::shared::net::social_hidden_level;
-					row.level = format_one(id_level, level_shown ? std::to_string(listed.level)
-					                                             : std::string(lang::get(id_withheld)));
+					row.level = lang::format(id_level, {level_shown ? std::to_string(listed.level)
+					                                                : std::string(lang::get(id_withheld))});
 					row.map = map_text(ctx, listed.map_name);
 				}
 				else
@@ -279,19 +253,19 @@ namespace hb::client
 		sync(ctx);
 
 		two_pane_style style{};
-		style.gutter = pane_gutter;
-		style.left_width = std::clamp(area.width * list_percent / two_pane::percent_whole, list_min_width, list_max_width);
+		style.gutter = compact_pane_gutter;
+		style.left_width = two_pane::column_width(area.width, list_percent, list_min_width, list_max_width);
 		m_panes.set_style(style);
 		m_panes.layout(area);
 		// the add band grows with its wrapped line; the footer's width never depends on its height
 		int footer_height = 0;
 		if (shows_input())
 		{
-			layout_strip(std::max(1, m_panes.footer_rect(pane_side::right).width - 2 * input_pad), ctx);
-			footer_height = m_strip_laid.height + strip_gap + input_height + 2 * input_pad;
+			layout_strip(std::max(1, m_panes.footer_rect(pane_side::right).width - 2 * pane_input::band_pad), ctx);
+			footer_height = m_strip.laid().height + strip_gap + pane_input::band_height;
 			// a long answer or translation never squeezes the list past one friend row (the line is clipped instead),
 			// and the band always keeps the field whole, so the field never lies over the list
-			const int field_band = input_height + 2 * input_pad;
+			const int field_band = pane_input::band_height;
 			const int room = area.height - 2 * style.viewport_inset - friend_row_height(ctx);
 			footer_height = std::max(field_band, std::min(footer_height, room));
 		}
@@ -328,12 +302,10 @@ namespace hb::client
 			layout_rows(ctx);
 		}
 
-		if (m_input && shows_input())
+		if (shows_input())
 		{
-			const rect footer = m_panes.footer_rect(pane_side::right);
 			// the field sits at the band's foot, so a clamped band cuts the line above it, never the field
-			m_input->set_bounds(rect{footer.x + input_pad, footer.y + footer.height - input_pad - input_height,
-			                         std::max(1, footer.width - 2 * input_pad), input_height});
+			m_input.place(m_panes.footer_rect(pane_side::right));
 		}
 	}
 
@@ -355,15 +327,9 @@ namespace hb::client
 			line = said.text;
 			m_strip_ink = said.refused ? ui_colors::dialog_bad : ui_colors::dialog_good;
 		}
-		if (width == m_strip_width && line == m_strip_text)
-		{
-			return; // wrapped already: only a new line or a new width wraps it again
-		}
+		// the answer carries a player's name, so it is plain text, never markup; wrapped only when it or the width moves
 		m_strip_width = width;
-		m_strip_text = std::string(line);
-		// the answer carries a player's name, so it is plain text, never markup
-		m_strip_laid = rich_text::layout(rich_text::parse(m_strip_text, {}, rich_text::no_syntax),
-		                                 rich_text::faces{ctx.dialog_font_label}, width);
+		m_strip.layout(line, {}, rich_text::no_syntax, rich_text::faces{ctx.dialog_font_label}, width);
 	}
 
 	void chat_social_pane::layout_rows(screen_context& ctx)
@@ -612,35 +578,26 @@ namespace hb::client
 
 	void chat_social_pane::render_add_band(renderer& target, screen_context& ctx)
 	{
-		if (!m_input)
+		message_input* typed = m_input.input();
+		if (typed == nullptr)
 		{
 			return;
 		}
 		// the band's line, wrapped by layout_strip to the band's width
 		const rect footer = m_panes.footer_rect(pane_side::right);
-		const int line_bottom = m_input->bounds().y - strip_gap;
+		const int line_bottom = typed->bounds().y - strip_gap;
 		target.push_clip(rect{footer.x, footer.y, footer.width, std::max(0, line_bottom - footer.y)});
-		rich_text::draw(target, m_strip_laid, rich_text::faces{ctx.dialog_font_label}, footer.x + input_pad, m_strip_width,
-		                static_cast<float>(footer.y + input_pad), rich_text::align::left, m_strip_ink, rich_text::no_shadow,
-		                1.0);
+		rich_text::draw(target, m_strip.laid(), rich_text::faces{ctx.dialog_font_label}, footer.x + pane_input::band_pad,
+		                m_strip_width, static_cast<float>(footer.y + pane_input::band_pad), rich_text::align::left,
+		                m_strip_ink, rich_text::no_shadow, 1.0);
 		target.pop_clip();
-		m_input->render(target, ctx.dialog_font_label, icon_face(ctx));
+		typed->render(target, ctx.dialog_font_label, icon_face(ctx));
 	}
 
 	void chat_social_pane::render_centred_hint(renderer& target, screen_context& ctx, std::string_view id)
 	{
-		const rect box = m_panes.content_rect(pane_side::right);
-		const int width = std::max(1, box.width - 2 * view_pad);
-		const rich_text::faces hint_faces{ctx.dialog_font_regular};
-		if (width != m_hint_width || id != m_hint_id)
-		{
-			m_hint_width = width;
-			m_hint_id = id;
-			m_hint_laid = rich_text::make(lang::get(id), {}, hint_faces, width);
-		}
-		const int top = box.y + (box.height - m_hint_laid.height) / 2;
-		rich_text::draw(target, m_hint_laid, hint_faces, box.x + view_pad, width, static_cast<float>(top),
-		                rich_text::align::centre, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
+		rich_text::draw_centred_in(target, m_hint, lang::get(id), rich_text::all_syntax, ctx.dialog_font_regular,
+		                           m_panes.content_rect(pane_side::right), view_pad, ui_colors::input_placeholder);
 	}
 
 	//========================================================================
@@ -679,13 +636,13 @@ namespace hb::client
 		switch (m_tip)
 		{
 		case tip_kind::message:
-			return format_one(id_tip_message, name);
+			return lang::format(id_tip_message, {name});
 		case tip_kind::remove_friend:
-			return format_one(id_tip_remove_friend, name);
+			return lang::format(id_tip_remove_friend, {name});
 		case tip_kind::remove_ignored:
-			return format_one(id_tip_remove_ignored, name);
+			return lang::format(id_tip_remove_ignored, {name});
 		case tip_kind::ignored_friend:
-			return format_one(id_tip_ignored_friend, name);
+			return lang::format(id_tip_ignored_friend, {name});
 		case tip_kind::none:
 			break;
 		}
@@ -744,38 +701,18 @@ namespace hb::client
 
 	void chat_social_pane::submit()
 	{
-		if (!m_input || !shows_input())
+		message_input* typed = m_input.input();
+		if (typed == nullptr || !shows_input())
 		{
 			return;
 		}
-		const std::string name = trimmed(m_input->take_value());
+		const std::string name = trimmed(typed->take_value());
 		if (name.empty())
 		{
 			return;
 		}
 		// the server judges the name; its answer shows in the band over the field
 		m_book.request_add(current_kind(), name);
-	}
-
-	bool chat_social_pane::input_active() const
-	{
-		return m_input && m_input->is_active();
-	}
-
-	void chat_social_pane::blur_input()
-	{
-		if (m_input)
-		{
-			m_input->set_active(false);
-		}
-	}
-
-	void chat_social_pane::blur_unless_on_input(int local_x, int local_y)
-	{
-		if (input_active() && !m_input->bounds().contains(local_x, local_y))
-		{
-			m_input->set_active(false);
-		}
 	}
 
 	bool chat_social_pane::has_open_popup() const
@@ -827,10 +764,9 @@ namespace hb::client
 			bool activated = false;
 			if (m_selected == section::friends)
 			{
-				const bool consumed = row.message.handle_event(incoming, activated);
+				const bool consumed = row.message.handle_event(incoming, ctx.audio, activated);
 				if (activated && m_on_message)
 				{
-					ctx.audio.play_ui_click();
 					const std::string name = row.name; // the callback switches tabs; keep the name
 					m_on_message(name);
 					return true;
@@ -840,10 +776,9 @@ namespace hb::client
 					return true;
 				}
 			}
-			const bool consumed = row.remove.handle_event(incoming, activated);
+			const bool consumed = row.remove.handle_event(incoming, ctx.audio, activated);
 			if (activated)
 			{
-				ctx.audio.play_ui_click();
 				m_book.request_remove(current_kind(), row.name);
 				return true; // the list rebuilds when the server's fresh list arrives
 			}
@@ -858,41 +793,19 @@ namespace hb::client
 	bool chat_social_pane::handle_event(const event& incoming, screen_context& ctx)
 	{
 		const bool keyboard = incoming.type == event_type::key_down || incoming.type == event_type::text_input;
-		if (keyboard)
-		{
-			if (input_active())
-			{
-				bool submitted = false;
-				m_input->handle_event(incoming, submitted);
-				if (submitted)
-				{
-					submit();
-				}
-				return true; // a focused input takes every key, so the world's hotkeys cannot fire mid-name
-			}
-			if (incoming.type == event_type::key_down && incoming.key == key_code::enter && shows_input() && m_input)
-			{
-				m_input->set_active(true); // Enter focuses the field, as it opens the chat line
-				return true;
-			}
-			return false;
-		}
-		if (m_selected == section::privacy && handle_privacy(incoming, ctx))
+		// the privacy choices' open lists answer a pointer ahead of everything (a list can overhang the add band)
+		if (!keyboard && m_selected == section::privacy && handle_privacy(incoming, ctx))
 		{
 			return true;
 		}
-		if (shows_input() && m_input)
+		// the add band: a focused input takes every key, Enter focuses it, a press on it is its own
+		if (m_input.handle_event(incoming, shows_input(), ctx.audio))
 		{
-			bool submitted = false;
-			const bool consumed = m_input->handle_event(incoming, submitted);
-			if (submitted)
-			{
-				submit();
-			}
-			if (consumed)
-			{
-				return true;
-			}
+			return true;
+		}
+		if (keyboard)
+		{
+			return false;
 		}
 		if (m_panes.handle_event(incoming))
 		{
@@ -926,10 +839,7 @@ namespace hb::client
 	void chat_social_pane::update(double step_seconds, bool shown)
 	{
 		m_panes.update(step_seconds);
-		if (m_input)
-		{
-			m_input->update(step_seconds);
-		}
+		m_input.update(step_seconds, shown); // another tab shows: the hidden input lets go of the keyboard
 		if (m_book.last_answer().serial != m_answer_serial)
 		{
 			m_answer_serial = m_book.last_answer().serial;
@@ -942,7 +852,6 @@ namespace hb::client
 		}
 		if (!shown)
 		{
-			blur_input(); // another tab shows: the hidden input lets go of the keyboard
 			for (privacy_row& row : m_privacy)
 			{
 				row.choice.close();
@@ -1019,11 +928,11 @@ namespace hb::client
 			           row.remove.bounds());
 			out.back().visible = visible;
 		}
-		if (m_input)
+		if (const message_input* typed = m_input.input())
 		{
-			add_widget_value(out, "social.input", widget_kind::text_field, list_word, m_input->field_bounds(),
-			                 m_input->field().get_value());
-			add_widget(out, "social.add", widget_kind::button, {}, m_input->send_bounds(), !m_input->empty());
+			add_widget_value(out, "social.input", widget_kind::text_field, list_word, typed->field_bounds(),
+			                 typed->field().get_value());
+			add_widget(out, "social.add", widget_kind::button, {}, typed->send_bounds(), !typed->empty());
 			const social_book::answer& said = m_book.last_answer();
 			if (m_answer_left > 0.0 && said.list == current_kind())
 			{
@@ -1033,5 +942,16 @@ namespace hb::client
 		}
 	}
 #endif
+
+	void chat_social_pane::cancel_press()
+	{
+		m_input.cancel_press();
+		m_panes.cancel_press();
+		for (row_controls& row : m_row_controls)
+		{
+			row.message.cancel_press();
+			row.remove.cancel_press();
+		}
+	}
 
 } // namespace hb::client

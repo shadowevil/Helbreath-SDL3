@@ -398,6 +398,8 @@ namespace hb::client
 
 	std::unique_ptr<dialog> in_game_screen::make_mailbox_dialog()
 	{
+		// the sender icons load with the window, not only with the HUD icon (which shows only while mail waits)
+		m_mail_icons.load(m_context.target, m_context.archives, m_context.resampler);
 		return std::make_unique<mailbox_dialog>(m_mail, m_mail_icons, [this]() { send_object_dialog_close_request(); });
 	}
 

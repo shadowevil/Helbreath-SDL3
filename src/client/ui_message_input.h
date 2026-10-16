@@ -6,6 +6,8 @@
 #include "ui_icon_button.h"
 
 #include <cstddef>
+#include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -51,7 +53,13 @@ namespace hb::client
 		void render(renderer& target, font& placeholder_face, font& icon_face);
 		// Routes a pointer or key event. A press on the field focuses it and one elsewhere unfocuses it (not
 		// consumed); `submitted` is set by Enter on a non-empty field or a release on the send button. Returns consumed.
-		bool handle_event(const event& incoming, bool& submitted);
+		bool handle_event(const event& incoming, sound_manager& audio, bool& submitted);
+		// lets go of the send button's armed press (a modal took the pointer)
+		void cancel_press()
+		{
+			m_send.cancel_press();
+			m_field.cancel_press();
+		}
 
 	private:
 		static constexpr int send_gap = 4; // between the field and its send button
@@ -61,6 +69,47 @@ namespace hb::client
 		rect m_bounds{};
 		text_box m_field;
 		icon_button m_send;
+	};
+
+	// HB-0618: a pane's input band - a message_input seated at the foot of a pane's footer, with the shared focus
+	// rules: a focused input takes every key (so world hotkeys never fire mid-word), Enter focuses it when the band is
+	// live, a press elsewhere blurs it, and a hidden pane lets go of it. Enter or the button calls the owner's submit.
+	class pane_input
+	{
+	public:
+		static constexpr int field_height = 20; // the field and its button
+		static constexpr int band_pad = 3;      // the band's air above and below the field
+		static constexpr int band_height = field_height + 2 * band_pad;
+
+		// the field needs a face, so the input is made when the owning dialog opens
+		void open(font& field_font, std::size_t max_length, std::function<void()> on_submit);
+		// nullptr until open
+		[[nodiscard]] message_input* input() { return m_input.get(); }
+		[[nodiscard]] const message_input* input() const { return m_input.get(); }
+
+		// the field at the foot of `footer`, inset by the band's pad, so a clamped band cuts what is above it first
+		void place(const rect& footer);
+		[[nodiscard]] bool active() const { return m_input && m_input->is_active(); }
+		void focus();
+		void blur();
+		// a press at (x, y) off the input lets go of the keyboard
+		void blur_unless_on(int x, int y);
+		// Keys while focused (always consumed), Enter to focus when `live`, and pointer events when `live`. true =
+		// consumed; a submit has already been called.
+		bool handle_event(const event& incoming, bool live, sound_manager& audio);
+		void cancel_press()
+		{
+			if (m_input)
+			{
+				m_input->cancel_press();
+			}
+		}
+		// the caret's blink; a hidden pane (`shown` false) lets go of the keyboard
+		void update(double step_seconds, bool shown);
+
+	private:
+		std::unique_ptr<message_input> m_input;
+		std::function<void()> m_on_submit;
 	};
 
 } // namespace hb::client

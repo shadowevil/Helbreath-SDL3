@@ -3,6 +3,7 @@
 #include "content_box.h"
 #include "font.h"
 #include "font_cache.h"
+#include "sound_manager.h"
 #include "ui_colors.h"
 
 namespace hb::client
@@ -35,29 +36,15 @@ namespace hb::client
 		                    m_box.y + (m_box.height - icon_face.get_line_height()) / 2, ink);
 	}
 
-	bool icon_button::handle_event(const event& incoming, bool& activated)
+	bool icon_button::handle_event(const event& incoming, sound_manager& audio, bool& activated)
 	{
-		activated = false;
-		if (incoming.type == event_type::mouse_move)
+		const bool inside = m_box.width > 0 && m_box.contains(incoming.x, incoming.y);
+		const bool consumed = m_pointer.handle(incoming, inside, m_enabled, activated);
+		if (activated)
 		{
-			m_pointer.track(m_enabled && m_box.contains(incoming.x, incoming.y));
-			return false; // the page's other hover hints need the same stream
+			audio.play_ui_click();
 		}
-		if (!m_enabled || incoming.button != mouse_button::left)
-		{
-			return false;
-		}
-		const bool inside = m_box.contains(incoming.x, incoming.y);
-		if (incoming.type == event_type::mouse_button_down)
-		{
-			return m_pointer.press(inside); // a press anywhere else disarms
-		}
-		if (incoming.type == event_type::mouse_button_up)
-		{
-			m_pointer.release(inside, activated);
-			return activated; // a release dragged off the button cancels, the way a button does
-		}
-		return false;
+		return consumed;
 	}
 
 } // namespace hb::client

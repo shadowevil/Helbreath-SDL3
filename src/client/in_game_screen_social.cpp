@@ -131,8 +131,7 @@ namespace hb::client
 			return;
 		}
 		const std::string_view id = social_result_id(result);
-		std::string text = lang::localized(id);
-		lang::inject(text, "{0}", result.name);
+		std::string text = lang::format(id, {result.name});
 		m_social.set_answer(result.kind, std::move(text), refused);
 		// the Social tab shows the answer over its add field; with the window shut it goes to the status feed
 		if (!m_dialogs.is_open(dialog_id::chat))

@@ -1,6 +1,7 @@
 #include "ui_text_area.h"
 
 #include "clipboard.h"
+#include "content_box.h" // kit_border_px
 #include "font.h"
 #include "lang.h"
 #include "panel.h" // draw_outline
@@ -22,11 +23,6 @@ namespace hb::client
 	//========================================================================
 	// options and the value
 	//========================================================================
-
-	void text_area::set_font(font& text_face)
-	{
-		m_font = &text_face;
-	}
 
 	void text_area::set_emoji_face(font* emoji_face)
 	{
@@ -152,22 +148,6 @@ namespace hb::client
 		m_picker.close("set_value");
 	}
 
-	void text_area::clear()
-	{
-		m_value.clear();
-		m_caret = 0;
-		m_anchor = 0;
-		m_goal_x.reset();
-		m_picker.close("cleared");
-		edited();
-	}
-
-	std::size_t text_area::visible_length() const
-	{
-		static_cast<void>(counter_text()); // refreshes the cached count with the text
-		return m_visible_cached;
-	}
-
 	const std::string& text_area::counter_text() const
 	{
 		if (!m_counter_value || *m_counter_value != m_value)
@@ -226,8 +206,8 @@ namespace hb::client
 
 	rect text_area::text_viewport() const
 	{
-		return rect{m_field.x + border_width, m_field.y + border_width, std::max(0, m_field.width - 2 * border_width),
-		            std::max(0, m_field.height - 2 * border_width)};
+		return rect{m_field.x + kit_border_px, m_field.y + kit_border_px, std::max(0, m_field.width - 2 * kit_border_px),
+		            std::max(0, m_field.height - 2 * kit_border_px)};
 	}
 
 	int text_area::wrap_width() const
@@ -981,7 +961,7 @@ namespace hb::client
 			return m_scroll.handle_event(incoming) || was_dragging;
 		}
 		case event_type::mouse_wheel:
-			if (m_picker.is_open() && m_picker.wheel(incoming.wheel, incoming.x, incoming.y, dropdown_metrics{}))
+			if (m_picker.is_open() && m_picker.wheel(incoming.wheel, incoming.x, incoming.y, list_popup_metrics{}))
 			{
 				return true;
 			}
@@ -1102,7 +1082,7 @@ namespace hb::client
 		render_counter(target);
 	}
 
-	void text_area::render_overlay(renderer& target, const dropdown_metrics& metrics)
+	void text_area::render_overlay(renderer& target, const list_popup_metrics& metrics)
 	{
 		if (m_emoji_face == nullptr || !m_active)
 		{
@@ -1114,8 +1094,8 @@ namespace hb::client
 		const int row_top = viewport.y + text_pad_y - m_scroll.scroll_offset() + here.row * line_height();
 		const int row_bottom = row_top + line_height();
 		const bool room_below = viewport.y + viewport.height - row_bottom >= picker_room_rows * metrics.row_height;
-		dropdown_anchor anchor{m_field.x, m_field.width, room_below ? row_bottom : row_top,
-		                       room_below ? dropdown_direction::down : dropdown_direction::up, std::nullopt};
+		list_popup_anchor anchor{m_field.x, m_field.width, room_below ? row_bottom : row_top,
+		                       room_below ? list_popup_direction::down : list_popup_direction::up, std::nullopt};
 		m_picker.render(target, emoji_picker::faces{*m_font, *m_emoji_face}, anchor, metrics);
 	}
 

@@ -1,7 +1,9 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <vector>
@@ -37,6 +39,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
@@ -53,7 +56,7 @@ namespace hb::client
 
 		// the button's label for the current phase (Cancel while waiting, the way back once failed)
 		[[nodiscard]] std::string_view button_label() const;
-		void leave(screen_context& ctx);
+		void leave();
 
 		std::function<void()> m_on_leave;
 		std::string m_message;
@@ -61,15 +64,11 @@ namespace hb::client
 		bool m_failed = false;
 		bool m_left = false;      // one way back only: the screen is already on its way out
 		double m_elapsed = 0.0;   // since the popup opened, against the shared waiting delay
-		// the kit frames' own sizes (Cancel = l, the longer Character Select = xl), measured once in on_open
-		int m_cancel_w = 0;
-		int m_cancel_h = 0;
-		int m_back_w = 0;
-		int m_back_h = 0;
-		int m_row_h = 0; // the taller of the two, so the panel never resizes between phases
-		rect m_cancel_rect{};
-		rect m_back_rect{};
-		bool m_button_hover = false;
+		// the one button: a wait's Cancel (kit_btn_l, regular), then a failure's longer way back (kit_btn_xl, bold)
+		static constexpr std::size_t cancel_frame = ui_widgets::kit_btn_l_normal;
+		static constexpr std::size_t back_frame = ui_widgets::kit_btn_xl_normal;
+		kit_button m_button{cancel_frame};
+		int m_row_h = 0; // the taller of the two frames, measured once in on_open, so the panel never resizes
 	};
 
 } // namespace hb::client

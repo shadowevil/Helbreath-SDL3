@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 #include "ui_controls.h" // checkbox_label_gap
 
@@ -45,20 +46,19 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
 
 	private:
 		// one answer, by button or Escape: the callback, then close (don't-ask-again rides a confirmed answer only)
-		void answer(bool confirmed, screen_context& ctx);
+		void answer(bool confirmed);
 		[[nodiscard]] bool has_dont_ask() const { return !m_spec.dont_ask_id.empty(); }
-		void draw_dont_ask(renderer& target, screen_context& ctx);
 
-		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart
-		static constexpr int btn_w = 74; // kit_btn_l
-		static constexpr int btn_h = 17;
-		static constexpr int btn_gap = 12;
+		// panel geometry, shared by on_open (fitting) and layout_page (placing) so the two never drift apart; the
+		// buttons are kit_btn_l, sized from their frame
+		static constexpr std::size_t button_frame = ui_widgets::kit_btn_l_normal;
 		static constexpr int checkbox_h = 18;
 		static constexpr int message_lines = 2;         // sized for the worst case: the message is set after open
 		static constexpr int content_top_pad = 6;
@@ -77,13 +77,9 @@ namespace hb::client
 		rich_text::paragraph m_body;
 		std::function<void(bool, bool)> m_on_result;
 		int m_content_h = placeholder_content_h; // fitted in on_open (message + optional checkbox + buttons); drives page_content_height + size
-		rect m_yes_rect{};
-		rect m_no_rect{};
-		rect m_checkbox_rect{};
-		bool m_yes_hover = false;
-		bool m_no_hover = false;
-		bool m_checkbox_hover = false; // the cursor is on the checkbox row: the box brightens
-		bool m_dont_ask = false; // the "Don't ask again" checkbox (applied only on a confirm)
+		kit_button m_yes{button_frame, kit_button_role::primary};
+		kit_button m_no{button_frame, kit_button_role::secondary};
+		toggle m_dont_ask; // the "Don't ask again" checkbox (applied only on a confirm)
 	};
 
 } // namespace hb::client

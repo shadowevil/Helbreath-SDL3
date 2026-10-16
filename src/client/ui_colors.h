@@ -120,8 +120,8 @@ namespace hb::client::ui_colors
 	inline constexpr color chat_scroll_scrubber{244, 238, 222, 158}; // rgba(244,238,222,.62)
 
 	// REMAKE: the emoji picker's own scrollbar - opaque panel, so its track stays always visible with a gold scrubber.
-	inline constexpr color chat_picker_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
-	inline constexpr color chat_picker_scroll_scrubber{232, 196, 122, 204}; // rgba(232,196,122,.80)
+	inline constexpr color list_popup_scroll_track{244, 238, 222, 31};    // rgba(244,238,222,.12)
+	inline constexpr color list_popup_scroll_scrubber{232, 196, 122, 204}; // rgba(232,196,122,.80)
 
 	// REMAKE: the scroll_view edge scrim's ink - black fading to clear where a list has more to show (the scroll
 	// view owns its height and maximum alpha; the alpha here is replaced per row).
@@ -153,10 +153,11 @@ namespace hb::client::ui_colors
 	inline constexpr color return_pill_ink = gold_title;
 	inline constexpr color return_pill_ink_hover{255, 244, 214, 255};
 
-	// REMAKE: the emoji picker's own panel fill/border - a transient panel that must read over the world on
-	// its own, unlike the pill above which must never compete with the log under it.
-	inline constexpr color chat_picker_fill{9, 7, 5, 230};    // rgba(9,7,5,.90)
-	inline constexpr color chat_picker_border{206, 174, 116, 102}; // rgba(206,174,116,.40)
+	// REMAKE: the kit list popup's own panel fill/border (emoji picker, command palette, settings dropdown) - a
+	// transient panel that must read over the world on its own, unlike the pill above which must never compete with
+	// the log under it.
+	inline constexpr color list_popup_fill{9, 7, 5, 230};    // rgba(9,7,5,.90)
+	inline constexpr color list_popup_border{206, 174, 116, 102}; // rgba(206,174,116,.40)
 
 	// REMAKE: the muted chip for a viewer who may not speak (a traveler on faction, a dead player on either).
 	inline constexpr color chat_chip_blocked{132, 124, 114, 255};
@@ -183,9 +184,11 @@ namespace hb::client::ui_colors
 		return chat_say;
 	}
 
-	// REMAKE: the emoji picker's highlighted row - warm and low-contrast so it never competes with the gold
+	// REMAKE: the list popup's highlighted row - warm and low-contrast so it never competes with the gold
 	// the matched prefix is drawn in.
-	inline constexpr color chat_picker_selection{86, 70, 44, 190};
+	inline constexpr color list_popup_selection{86, 70, 44, 190};
+	// the grey completion after a typed command (Tab takes it): the say ink, faded so it reads as not yet typed
+	inline constexpr color ghost_text{chat_say.r, chat_say.g, chat_say.b, 110};
 
 	// REMAKE: the five spell elements (.claude/design/plans/spells.md 4.27, renamed/completed by 4.73b),
 	// shared by the spell book row and the floating damage number.
@@ -313,11 +316,46 @@ namespace hb::client::ui_colors
 	inline constexpr color text_field_ink{230, 230, 230, 255};
 	inline constexpr color text_field_selection{84, 112, 168, 170};
 	inline constexpr color text_field_caret{230, 196, 120, 255};
-	// The mailbox (HB-0605): an attachment slot's well and rim, gold while a dragged item would land in it; the HUD
-	// mail icon's arrival flash.
-	inline constexpr color mail_slot_fill = dropdown_field_fill;
-	inline constexpr color mail_slot_border = form_field_border;
-	inline constexpr color mail_slot_border_hot = gold_title;
+	// The one tooltip look (tooltip_style, spells.md 4.28, HB-0618): its backing, border and the rule between the stats
+	// and the description; the name, stat, use-effect and description inks (a restriction the player VIOLATES draws
+	// requirement_unmet instead); the item tooltip's layout B (HB-0493): the header band, its accent, a piece or step
+	// not reached yet and the faint italic closing line; and the hover hint's text. A value woven into description
+	// prose is lifted out of the grey by the "value" named colour in data/text_colors.json (spells.md 4.29, HB-0481).
+	inline constexpr color tooltip_fill{18, 16, 15, 230};
+	inline constexpr color tooltip_border{150, 138, 116, 245};
+	inline constexpr color tooltip_divider{96, 90, 78, 255};
+	inline constexpr color tooltip_name{245, 245, 245, 255};
+	inline constexpr color tooltip_stat{200, 200, 205, 255};
+	inline constexpr color tooltip_effect{150, 210, 150, 255};
+	inline constexpr color tooltip_desc{162, 162, 165, 255};
+	inline constexpr color tooltip_band{35, 31, 24, 240};
+	inline constexpr color tooltip_accent{201, 164, 106, 255};
+	inline constexpr color tooltip_dim{110, 106, 98, 255};
+	inline constexpr color tooltip_faint{125, 119, 104, 255};
+	inline constexpr color tooltip_hint_text{206, 202, 196, 255};
+
+	// The settings dropdown's closed field: its down caret, and the muted parchment of a disabled field's text
+	inline constexpr color dropdown_caret{182, 160, 120, 255};
+	inline constexpr color field_text_disabled{108, 99, 84, 255};
+	// the chat input's gold hairline alpha while the send cooldown runs
+	inline constexpr std::uint8_t chat_input_cooling_alpha = 90;
+	// The Alt-revealed ground-item labels (HB-0497): the name ink, its dark translucent plate, the plate under the cursor
+	inline constexpr color ground_label_ink{232, 226, 208, 255};
+	inline constexpr color ground_label_plate{8, 8, 10, 175};
+	inline constexpr color ground_label_plate_hover{44, 42, 38, 200};
+
+	// The kit item well (draw_item_slot, HB-0618): its fill and rim, the accent rim of a slot that stands out (the
+	// character sheet's hands), gold while hot (a dragged item would land in it), and a locked slot's flat fill.
+	inline constexpr color item_slot_fill{24, 22, 20, 235};
+	inline constexpr color item_slot_border{116, 106, 88, 255};
+	inline constexpr color item_slot_border_accent{150, 120, 84, 255};
+	inline constexpr color item_slot_border_hot = gold_title;
+	inline constexpr color item_slot_locked_fill = pane_fill;
+	// the veil over a window's content while a dragged item is over it (the shop's Sell list)
+	inline constexpr color drop_veil{6, 6, 8, 165};
+	// the mailbox's inbox veil is a touch lighter, so the letter list under it still reads
+	inline constexpr color drop_veil_inbox{drop_veil.r, drop_veil.g, drop_veil.b, 150};
+	// the HUD mail icon's arrival flash (HB-0605)
 	inline constexpr color mail_flash_glow{255, 232, 168, 255};
 
 	// Blend `from` toward `to` by `amount` (0 = from, 1 = to), keeping `from`'s alpha.

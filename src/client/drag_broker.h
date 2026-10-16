@@ -25,6 +25,8 @@ namespace hb::client
 		explicit drag_broker(dialog_manager& owner) : m_manager(owner) {}
 
 		[[nodiscard]] bool active() const { return m_active; }
+		// a drop is being delivered (its targets may open a modal from inside it)
+		[[nodiscard]] bool resolving() const { return m_resolving; }
 		[[nodiscard]] const drag_payload& payload() const { return m_payload; }
 
 		// Called by a source dialog via dialog::begin_item_drag. grab_offset = the cursor's NATIVE-pixel offset
@@ -49,7 +51,10 @@ namespace hb::client
 
 	private:
 		dialog_manager& m_manager; // non-owning; delivers the drop + looks up the source for cancel
+		[[nodiscard]] drop_result deliver(const drag_payload& payload, screen_context& ctx);
+
 		bool m_active = false;
+		bool m_resolving = false;
 		drag_payload m_payload{};
 		int m_grab_dx = 0; // native-pixel cursor offset within the icon (for the floating draw)
 		int m_grab_dy = 0;

@@ -424,13 +424,10 @@ namespace hb::client
 		static constexpr std::size_t max_pending_purchases = 8;
 		// an on_cooldown refusal this soon after an item use names that item
 		static constexpr double item_use_report_window_seconds = 2.0;
-		// Alt-revealed ground-item name labels: how far above the tile centre the label sits, and its colour.
+		// Alt-revealed ground-item name labels: how far above the tile centre the label sits (inks: ui_colors::ground_label_*).
 		static constexpr int ground_label_gap_pixels = 24;
-		static constexpr color ground_label_color{232, 226, 208, 255};
 		// HB-0497, Diablo 2 style: each name sits on a dark translucent plate (no border, the tight corner), in a face
 		// this much smaller than the regular one, and labels that would collide are nudged apart vertically
-		static constexpr color ground_label_plate_color{8, 8, 10, 175};
-		static constexpr color ground_label_plate_hover_color{44, 42, 38, 200}; // the plate under the cursor
 		static constexpr float ground_label_font_reduction = 3.0f; // logical px under font_regular's height
 		static constexpr int ground_label_pad_x = 3;   // plate past the text, each side (world-scaled)
 		static constexpr int ground_label_pad_y = 1;
@@ -2897,6 +2894,23 @@ namespace hb::client
 		bool handle_hud_press(const event& incoming);
 		// A button release ends that button's held state before any window can consume it (HB-0362).
 		void release_held_button(const event& incoming);
+		// HB-0618: a release belongs to whoever took its press. Which layer took each button's last press (the
+		// world when nothing in front did), and the release routed back to that layer alone.
+		enum class press_owner : std::uint8_t
+		{
+			world,
+			hud,
+			dialogs,
+			chat,
+			npc_bar,
+		};
+		static constexpr std::size_t press_owner_buttons = 3; // left, right, middle
+		std::array<press_owner, press_owner_buttons> m_press_owner{};
+		void take_press(const event& incoming, press_owner owner);
+		// true when the release went to a layer in front of the world (and so must go no further)
+		bool route_owned_release(const event& incoming);
+		// a modal opened: the layers outside the dialog manager let go of their presses, so no release fires them
+		void cancel_layer_presses();
 		// HB-0576: a popup opening ends every held move (the window may eat the mouse-up): flags and queued path.
 		void end_held_move();
 

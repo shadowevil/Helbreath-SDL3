@@ -2,6 +2,7 @@
 
 #include "content_box.h"
 #include "font.h"
+#include "ui_math.h" // scaled_length, with_alpha
 #include "ui_colors.h"
 
 #include <utility>
@@ -40,9 +41,7 @@ namespace hb::client
 	{
 		const auto faded = [alpha](const color& base)
 		{
-			color out = base;
-			out.a = static_cast<std::uint8_t>(std::lround(static_cast<double>(base.a) * alpha));
-			return out;
+			return with_alpha(base, alpha);
 		};
 		if (!shown())
 		{

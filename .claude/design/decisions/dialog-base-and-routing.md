@@ -73,7 +73,7 @@ The action bar and its floor are in `in-game-screen.md` (hit-test order follows 
 ## the kit's drawing primitives (`content_box`; filed 2026-09-30, wave 3 batch w3c3)
 
 _The kit composes chrome from PRE-BAKED slice frames and derives every measurement from their own sizes; slicing is
-never done client-side (`.claude/docs/coding_standards/ui-kit.md` sect. 14). What follows is why the compositing is
+never done client-side (`.claude/docs/coding_standards/ui-kit/art-on-the-asset.md`, sect. 14). What follows is why the compositing is
 shaped as it is._
 
 - **Tiled bands are drawn UNDER what covers them, and tiled at native scale, never stretched.** The middle of a 3-slice

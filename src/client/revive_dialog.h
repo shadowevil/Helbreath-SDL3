@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 
 #include <functional>
@@ -26,6 +27,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
@@ -37,15 +39,12 @@ namespace hb::client
 		static constexpr int content_region_height = panel_height - viewport_headroom;
 		static constexpr int line_gap = 2;       // extra px between wrapped message lines
 		static constexpr int message_top_pad = 8;
-		static constexpr int revive_btn_w = 74;  // kit_btn_l
-		static constexpr int revive_btn_h = 17;
 
 		rich_text::paragraph m_body; // the death message, laid out once
 		static constexpr int btn_bottom_pad = 8;
 
 		std::function<void()> m_on_revive;
-		rect m_revive_rect{};
-		bool m_revive_hover = false;
+		kit_button m_revive{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
 	};
 
 } // namespace hb::client

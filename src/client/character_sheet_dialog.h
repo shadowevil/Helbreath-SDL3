@@ -111,6 +111,7 @@ namespace hb::client
 		[[nodiscard]] int page_content_height(int page) const override;
 		// a fixed footer band carrying the Level-Up button (opens the allocate dialog); always present so it
 		// reads as a permanent action, not a points notification (the badge is deliberately omitted).
+		void on_open(screen_context& ctx) override; // measures the Level-Up frame for the footer band
 		[[nodiscard]] int page_footer_height(int page) const override;
 		void render_page_footer(renderer& target, int page, const rect& footer, screen_context& ctx) override;
 		bool handle_page_footer_event(const event& incoming, int page, const rect& footer,
@@ -122,6 +123,7 @@ namespace hb::client
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 		[[nodiscard]] bool page_is_capturing() const override { return m_drag_guid != 0; } // keep events mid-drag
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		void update(double step_seconds) override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
@@ -217,9 +219,7 @@ namespace hb::client
 		static constexpr color box_fill{18, 17, 15, 90};
 		static constexpr color status_shadow{16, 16, 18, 255};
 		static constexpr int stat_row_h = 15;
-		static constexpr int level_up_btn_w = 73; // kit_btn_l baked size (was a stale 74x17; the current bake is 73x19)
-		static constexpr int level_up_btn_h = 19;
-		static constexpr int footer_pad = 3; // tightened band around the Level-Up button
+		static constexpr int footer_pad = 3; // tightened band around the Level-Up button (kit_btn_l, its frame's size)
 		static constexpr color footer_separator{90, 78, 60, 180};
 
 		// --- the equip slots: left / right columns, then the two weapon slots below ---
@@ -229,9 +229,6 @@ namespace hb::client
 		static constexpr int equip_slot_count = equip_left_col_count + equip_right_col_count + weapon_slot_count;
 		static constexpr int weapon_row_gap = 3;  // between the doll's feet (or the accessory column) and the weapons
 		static constexpr int weapon_slot_gap = 8; // between the two weapon slots
-		static constexpr color slot_fill{24, 22, 20, 235};
-		static constexpr color slot_border{116, 106, 88, 255};
-		static constexpr color weapon_slot_border{150, 120, 84, 255};
 		static constexpr color slot_hover_overlay{255, 240, 210, 55}; // a faint warm wash over the hovered slot
 		static constexpr color slot_blocked_overlay{0, 0, 0, 150};    // a slot a worn body suit replaces
 		// an oversized icon is scaled toward a touch over the slot size (only a thin margin trimmed), never below half
@@ -293,8 +290,8 @@ namespace hb::client
 		// a small one-line tooltip at the cursor (an empty slot's label), flipped to the cursor's other side near
 		// the right/bottom edges
 		static void draw_label_tooltip(renderer& target, screen_context& ctx, std::string_view text);
-		// the Level-Up button rect, anchored bottom-right of the footer band
-		[[nodiscard]] static rect level_up_button_rect(const rect& footer);
+		// seats the Level-Up button bottom-right of the footer band
+		void place_level_up(const rect& footer, sprite& buttons);
 
 		void ensure_doll(screen_context& ctx);
 		// item drag SOURCE: a worn item grabbed off a slot or the doll starts a brokered drag (dropped on the bag it
@@ -333,7 +330,8 @@ namespace hb::client
 		std::function<void(std::uint64_t)> m_on_unequip;
 		std::function<void(std::uint64_t, std::uint8_t)> m_on_equip; // a bag item dropped on the window equips it
 		std::function<void()> m_on_level_up;           // opens the allocate dialog (owner-wired)
-		bool m_level_up_hover = false;
+		kit_button m_level_up{ui_widgets::kit_btn_l_normal};
+		int m_level_up_h = 0; // the button frame's height, measured once in on_open (the footer band fits it)
 		// a slow brightness breathe for the Level-Up button while points are unspent: m_points_pulse rides 0..1 off
 		// the accumulating phase, driven in update() and read by render_page_footer.
 		double m_pulse_phase = 0.0;

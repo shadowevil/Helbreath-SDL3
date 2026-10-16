@@ -4,7 +4,7 @@
 #include "events.h"
 #include "renderer.h"
 #include "rich_text.h"
-#include "ui_dropdown.h"
+#include "ui_list_popup.h"
 
 #ifdef DEF_CLAUDE_TESTING
 #include "agent_widget.h"
@@ -83,23 +83,23 @@ namespace hb::client
 		[[nodiscard]] bool stale(const stamp& state, std::string_view typed) const;
 		// Rebuilds and measures the rows for `typed` (the line without its '/'); `metrics` sizes rows and the wrap.
 		void rebuild(const stamp& state, std::string_view typed, const source& from, const faces& face_set,
-		             const dropdown_metrics& metrics);
+		             const list_popup_metrics& metrics);
 		void invalidate() { m_built = false; }
 
 		// --- state ---
 
 		// listing matches or value candidates, so the arrows are the palette's
-		[[nodiscard]] bool dropdown_open() const;
+		[[nodiscard]] bool list_open() const;
 		// the grey completion of the word under the caret: the highlighted value's rest, else the typed line's
 		[[nodiscard]] std::string_view ghost(std::string_view typed, bool caret_at_end) const;
 		// the shared parser's live verdict on the line (a bad value or a surplus argument); empty = none
 		[[nodiscard]] const std::string& live_error() const { return m_live_error; }
-		[[nodiscard]] const rect& panel() const { return m_panel; }
+		[[nodiscard]] const rect& panel() const { return m_list.panel(); }
 		[[nodiscard]] const rect& strip() const { return m_strip; }
 		// a point on the drawn panel or strip (a press there is the palette's, whatever it lands on)
 		[[nodiscard]] bool contains(int pointer_x, int pointer_y) const
 		{
-			return (m_panel.width > 0 && m_panel.contains(pointer_x, pointer_y)) ||
+			return m_list.contains(pointer_x, pointer_y) ||
 			       (m_strip.width > 0 && m_strip.contains(pointer_x, pointer_y));
 		}
 
@@ -119,8 +119,8 @@ namespace hb::client
 		// --- drawing ---
 
 		// The strip (when `strip_text` says something) against the input's edge, then the panel past it.
-		void render(renderer& target, const faces& face_set, const dropdown_anchor& anchor,
-		            const dropdown_metrics& metrics, std::string_view strip_text, bool strip_pending);
+		void render(renderer& target, const faces& face_set, const list_popup_anchor& anchor,
+		            const list_popup_metrics& metrics, std::string_view strip_text, bool strip_pending);
 		// forgets the drawn rects (nothing is shown)
 		void hide();
 		// the completion drawn grey at (x, y), right after the typed text (Tab takes it)
@@ -135,12 +135,6 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr std::uint8_t ghost_alpha = 110; // the grey completion after the typed text
-		static constexpr int underline_px = 1;          // the current argument's underline in the syntax line
-		static constexpr int strip_never_wrapped = -1;  // m_strip_width before the first wrap: no width equals it
-
-		// wraps the hint strip's line to `width` when the text, the width or the face moved
-		void wrap_strip(const faces& face_set, std::string_view text, int width);
 
 		// one piece of the resolved command's syntax line; the one under the caret is underlined (HB-0529)
 		struct syntax_piece
@@ -152,6 +146,8 @@ namespace hb::client
 		{
 			std::string syntax;               // "/gm [on|off]" or a parameter's "<name>" / "[name]"
 			std::vector<syntax_piece> pieces; // the resolved header row only: the syntax split per argument
+			rich_text::block syntax_laid;     // the syntax line (the current argument underlined), laid out ONCE
+			int invoker_x = 0;                // a value row's internal name, this far right of the syntax start
 			bool header = false;              // a category header: drawn, never picked
 			rich_text::block description;     // from the loc cache, laid out to the panel ONCE
 			std::string invoker;              // a match row's invoker (Tab completes it); empty on a parameter row
@@ -173,9 +169,11 @@ namespace hb::client
 		// where the word under the caret starts (just past the last space), and that word
 		[[nodiscard]] static std::size_t word_start(std::string_view typed);
 		[[nodiscard]] static std::string_view last_word(std::string_view typed);
-		void draw_empty(renderer& target, const faces& face_set, const dropdown_anchor& anchor,
-		                const dropdown_metrics& metrics, int strip_height);
-		void draw_row(renderer& target, const faces& face_set, const dropdown_metrics& metrics, std::size_t index,
+		// the syntax line as spans: the current argument underlined, its leading space not
+		[[nodiscard]] static std::vector<rich_text::span> syntax_spans(const row& listed);
+		void draw_empty(renderer& target, const faces& face_set, const list_popup_anchor& anchor,
+		                const list_popup_metrics& metrics, int strip_height);
+		void draw_row(renderer& target, const faces& face_set, const list_popup_metrics& metrics, std::size_t index,
 		              int row_y, int syntax_x) const;
 
 		bool m_built = false;
@@ -185,25 +183,19 @@ namespace hb::client
 		bool m_resolved = false;            // rows are the resolved command's header + parameters
 		bool m_values = false;              // HB-0570: the resolved panel lists value candidates
 		bool m_optional_fresh = false;      // HB-0593: the caret starts a fresh word on an optional parameter
-		int m_selected = 0;                 // the highlighted match or value (never a resolved parameter row)
-		int m_content_height = 0;           // every row stacked
-		int m_view_height = 0;              // the rows shown at once (the emoji list's height, or the room left)
-		int m_scroll = 0;                   // px from the content top to the view top
+		// the highlighted match or value (never a resolved parameter row), the scroll (px), wheel and press-to-row;
+		// its view height starts as the ceiling the rows were built with and render cuts it to the room
+		list_popup_rows m_list;
 		int m_wheel_pixels = 0;             // one notch, from the metrics the rows were built with
-		int m_pad_y = 0;                    // the panel's pad above the first row, likewise
 		std::string m_ghost;                // the typed line's completion, built with the rows
 		std::string m_empty_query;          // no command matches this query (empty = the list has rows)
+		rich_text::block m_empty_laid;      // "No commands match" and the query in gold, laid out with the rows
 		bool m_none_available = false;      // command mode with no commands held: the panel says so
 		bool m_clipped = false;             // the last render had no room for a single row: not open to keys
 		std::string m_live_error;
-		rect m_panel{};                     // measured in render, hit-tested on the next event
 		rect m_strip{};
 		// the hint strip's line, wrapped to the strip's width once per text, width and face
-		rich_text::block m_strip_laid;
-		std::string m_strip_text;
-		int m_strip_width = strip_never_wrapped;
-		const font* m_strip_face = nullptr;
-		int m_strip_line = 0;
+		rich_text::paragraph m_strip_line;
 	};
 
 } // namespace hb::client

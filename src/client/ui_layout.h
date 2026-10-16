@@ -5,8 +5,10 @@
 #include "ui_colors.h" // the mastery bar palette
 #include "ui_controls.h" // scroll_view, which each two_pane pane owns
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -181,6 +183,21 @@ namespace hb::client
 		right = 1
 	};
 
+	// HB-0618: the kit item well - a slot an item icon sits in (the character sheet, the mailbox's attachments).
+	enum class item_slot_state : std::uint8_t
+	{
+		empty,
+		filled,
+		hot,    // a dragged item would land here, or the pointer is on a takeable item
+		locked, // not open to an item (a mail slot the gold already takes)
+	};
+	// The well's fill and 1px rim for `state`; `accent` gives the rim the slot-that-stands-out shade. The owner draws
+	// the icon and any count inside.
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent = false);
+
+	// the chat dialog's panes (Messages, Social): the gutter between their two boxes
+	inline constexpr int compact_pane_gutter = 6;
+
 	struct two_pane_style
 	{
 		int split_percent = 50; // the left pane's share of the width left after the gutter
@@ -198,6 +215,11 @@ namespace hb::client
 		static constexpr int percent_whole = 100;
 
 		void set_style(const two_pane_style& style) { m_style = style; }
+		// HB-0618: a left column that takes `percent` of `width`, held between a floor and a ceiling (a list column)
+		[[nodiscard]] static int column_width(int width, int percent, int min_width, int max_width)
+		{
+			return std::clamp(width * percent / percent_whole, min_width, max_width);
+		}
 		void set_scrollable(pane_side side, bool scrollable);
 		void layout(const rect& area);
 
@@ -220,6 +242,14 @@ namespace hb::client
 
 		bool handle_event(const event& incoming); // either pane's scroll; true when consumed
 		void update(double step_seconds);
+		// both panes' scrolls let go of a thumb drag without a release (a modal opened over the owner)
+		void cancel_press()
+		{
+			for (pane& each : m_panes)
+			{
+				each.scroll.cancel_press();
+			}
+		}
 
 	private:
 		struct pane

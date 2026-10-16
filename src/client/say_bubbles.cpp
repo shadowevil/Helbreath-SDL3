@@ -2,6 +2,7 @@
 
 #include "content_box.h"        // fill_rounded_rect / stroke_rounded_rect_open_bottom - the kit's chrome
 #include "font.h"
+#include "ui_math.h" // scaled_length, with_alpha
 #include "font_cache.h"        // font_face - the face a world-scaled atlas is resolved from
 #include "game_settings.h"     // chat_font_offset (HB-0610)
 #include "graphics_settings.h" // min_world_text_scale - the world-text rule's own floor
@@ -66,13 +67,9 @@ namespace hb::client
 		{
 			return;
 		}
-		const auto scaled_metric = [scale](int base)
-		{
-			return std::max(1, static_cast<int>(std::lround(static_cast<float>(base) * scale)));
-		};
-		const int radius = scaled_metric(ui_corner_radius_tooltip);
-		const int tail_half = scaled_metric(say_bubble_tail_half_width);
-		const int tail_height = scaled_metric(say_bubble_tail_height);
+		const int radius = scaled_length(ui_corner_radius_tooltip, scale);
+		const int tail_half = scaled_length(say_bubble_tail_half_width, scale);
+		const int tail_height = scaled_length(say_bubble_tail_height, scale);
 		// the tail tracks the speaker, not the plate's centre, clamped to the straight part of the bottom edge
 		const int mouth_low = plate.x + radius + tail_half;
 		const int mouth_high = plate.x + plate.width - 1 - radius - tail_half;
@@ -81,19 +78,19 @@ namespace hb::client
 		if (!has_tail)
 		{
 			// a plate too narrow to carry a pointer keeps its outline whole
-			fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
-			stroke_rounded_rect(target, plate, radius, tooltip_style::border_color);
+			fill_rounded_rect(target, plate, radius, ui_colors::tooltip_fill);
+			stroke_rounded_rect(target, plate, radius, ui_colors::tooltip_border);
 			return;
 		}
 		const int tail_x =
 			std::clamp(static_cast<int>(std::lround(speaker_center_x)), mouth_low, mouth_high);
 		// plate and pointer as one outline and one fill (HB-0493); the stepped pieces below are the fallback
-		if (draw_callout(target, plate, radius, tail_x, tail_half, tail_height, tooltip_style::fill_color,
-		                 tooltip_style::border_color))
+		if (draw_callout(target, plate, radius, tail_x, tail_half, tail_height, ui_colors::tooltip_fill,
+		                 ui_colors::tooltip_border))
 		{
 			return;
 		}
-		fill_rounded_rect(target, plate, radius, tooltip_style::fill_color);
+		fill_rounded_rect(target, plate, radius, ui_colors::tooltip_fill);
 		// the tail as runs below the plate, never overlapping it, so the translucent fill blends only once
 		const int tail_top = plate.y + plate.height;
 		for (int row = 0; row < tail_height; ++row)
@@ -103,16 +100,16 @@ namespace hb::client
 			const int y = tail_top + row;
 			if (half <= 0)
 			{
-				target.fill_rect(rect{tail_x, y, 1, 1}, tooltip_style::border_color); // the apex
+				target.fill_rect(rect{tail_x, y, 1, 1}, ui_colors::tooltip_border); // the apex
 				continue;
 			}
-			target.fill_rect(rect{tail_x - half + 1, y, half * 2 - 1, 1}, tooltip_style::fill_color);
-			target.fill_rect(rect{tail_x - half, y, 1, 1}, tooltip_style::border_color);
-			target.fill_rect(rect{tail_x + half, y, 1, 1}, tooltip_style::border_color);
+			target.fill_rect(rect{tail_x - half + 1, y, half * 2 - 1, 1}, ui_colors::tooltip_fill);
+			target.fill_rect(rect{tail_x - half, y, 1, 1}, ui_colors::tooltip_border);
+			target.fill_rect(rect{tail_x + half, y, 1, 1}, ui_colors::tooltip_border);
 		}
 		// the outline last, opened at the mouth, so tail and plate read as one shape
 		stroke_rounded_rect_open_bottom(target, plate, radius, tail_x - tail_half, tail_x + tail_half,
-		                                tooltip_style::border_color);
+		                                ui_colors::tooltip_border);
 	}
 
 	say_bubbles::say_bubbles(screen_context& context)

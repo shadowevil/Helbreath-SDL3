@@ -157,6 +157,8 @@ namespace hb::client
 		m_npc_bar.m_on_choice = [this](std::uint32_t guid, std::uint32_t id)
 		{ send_npc_choice_request(guid, id); };
 		m_npc_bar.m_on_leave = [this](std::uint32_t guid) { send_npc_leave_request(guid); };
+		// HB-0618: a modal opening takes the pointer from the layers outside the manager too
+		m_dialogs.set_on_modal_opened([this]() { cancel_layer_presses(); });
 		// the chat input line goes straight to the wire; nothing is echoed locally, so a sent line only
 		// appears once the server broadcasts it back (.claude/design/plans/completed/chat_system.md)
 		m_chat.m_on_send = [this](hb::shared::net::chat_channel channel, const std::string& text)
@@ -239,6 +241,8 @@ namespace hb::client
 
 	in_game_screen::~in_game_screen()
 	{
+		// the hook captures this; windows closing below must never call back into a half-destroyed screen
+		m_dialogs.set_on_modal_opened(nullptr);
 		// a burning ground field's crackle is a LOOP the mixer holds by handle, and the spell layer is what
 		// stops it - so clear that first, or the fire would play on under the menu
 		m_spells.clear();

@@ -28,25 +28,11 @@ namespace hb::client
 		: m_chat(chat)
 	{
 		two_pane_style style{};
-		style.gutter = pane_gutter;
+		style.gutter = compact_pane_gutter;
 		m_panes.set_style(style);
 		m_panes.set_scrollable(pane_side::left, true);
 		m_panes.set_scrollable(pane_side::right, true);
-		m_panes.set_footer_height(pane_side::right, input_height + 2 * input_pad);
-	}
-
-	std::string chat_messages_pane::format_name(std::string_view id, std::string_view name)
-	{
-		const std::string pattern(lang::get(id));
-		try
-		{
-			return std::vformat(pattern, std::make_format_args(name));
-		}
-		catch (const std::format_error& failure)
-		{
-			hb::log::warning("chat: lang id '{}' is not a valid format string ({})", id, failure.what());
-			return pattern;
-		}
+		m_panes.set_footer_height(pane_side::right, pane_input::band_height);
 	}
 
 	const chat_messages_pane::pane_faces& chat_messages_pane::faces(screen_context& ctx)
@@ -76,9 +62,9 @@ namespace hb::client
 
 	void chat_messages_pane::open(screen_context& ctx)
 	{
-		m_input = std::make_unique<message_input>(ctx.dialog_font_label, hb::shared::net::chat_wire_text_size);
-		m_input->field().set_syntax(rich_text::typed_syntax);
-		m_input->field().set_visible_limit(hb::shared::net::chat_text_size);
+		m_input.open(ctx.dialog_font_label, hb::shared::net::chat_wire_text_size, [this]() { submit(); });
+		m_input.input()->field().set_syntax(rich_text::typed_syntax);
+		m_input.input()->field().set_visible_limit(hb::shared::net::chat_text_size);
 		m_rows_revision = never_built; // build against the live book on the first layout
 		m_view_name.clear();
 		m_view_follow = true;
@@ -103,9 +89,9 @@ namespace hb::client
 		}
 		m_selected = talks[index].name;
 		m_rows.set_selected(static_cast<int>(index));
-		if (m_input)
+		if (message_input* typed = m_input.input())
 		{
-			m_input->set_placeholder(format_name(id_placeholder, m_selected));
+			typed->set_placeholder(lang::format(id_placeholder, {m_selected}));
 		}
 	}
 
@@ -189,8 +175,8 @@ namespace hb::client
 		sync_view();
 
 		two_pane_style style{};
-		style.gutter = pane_gutter;
-		style.left_width = std::clamp(area.width * list_percent / two_pane::percent_whole, list_min_width, list_max_width);
+		style.gutter = compact_pane_gutter;
+		style.left_width = two_pane::column_width(area.width, list_percent, list_min_width, list_max_width);
 		m_panes.set_style(style);
 		m_panes.layout(area);
 
@@ -219,13 +205,11 @@ namespace hb::client
 		}
 		m_view_follow = false;
 
-		if (m_input)
+		if (message_input* typed = m_input.input())
 		{
-			const rect footer = m_panes.footer_rect(pane_side::right);
-			m_input->set_bounds(rect{footer.x + input_pad, footer.y + input_pad, std::max(1, footer.width - 2 * input_pad),
-			                         input_height});
-			m_input->set_font(*faces(ctx).body);
-			m_input->field().set_emoji_face(faces(ctx).emoji);
+			m_input.place(m_panes.footer_rect(pane_side::right));
+			typed->set_font(*faces(ctx).body);
+			typed->field().set_emoji_face(faces(ctx).emoji);
 		}
 	}
 
@@ -311,27 +295,18 @@ namespace hb::client
 		m_panes.begin(target, pane_side::right);
 		m_view.render(target, face_set, area, m_view.top_in(area, view_scroll.scroll_offset()));
 		m_panes.end(target, pane_side::right, ctx.ui_widgets[ui_widgets::content_box]);
-		if (m_input)
+		if (message_input* typed = m_input.input())
 		{
-			m_input->render(target, ctx.dialog_font_label, *faces(ctx).icons);
+			typed->render(target, ctx.dialog_font_label, *faces(ctx).icons);
 		}
 	}
 
 	void chat_messages_pane::render_empty(renderer& target, screen_context& ctx)
 	{
 		// no conversation yet: a line saying how one starts, centred in the right pane
-		const rect box = m_panes.content_rect(pane_side::right);
-		const int width = std::max(1, box.width - 2 * view_pad);
-		const rich_text::faces hint_faces{ctx.dialog_font_regular};
-		if (width != m_empty_width)
-		{
-			m_empty_width = width;
-			m_empty_laid = rich_text::layout(rich_text::parse(lang::get(id_empty), {}, rich_text::no_syntax), hint_faces,
-			                                 width);
-		}
-		const int top = box.y + (box.height - m_empty_laid.height) / 2;
-		rich_text::draw(target, m_empty_laid, hint_faces, box.x + view_pad, width, static_cast<float>(top),
-		                rich_text::align::centre, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
+		rich_text::draw_centred_in(target, m_empty_hint, lang::get(id_empty), rich_text::no_syntax,
+		                           ctx.dialog_font_regular, m_panes.content_rect(pane_side::right), view_pad,
+		                           ui_colors::input_placeholder);
 	}
 
 	//========================================================================
@@ -340,14 +315,15 @@ namespace hb::client
 
 	void chat_messages_pane::submit()
 	{
-		if (!m_input || m_selected.empty())
+		message_input* typed = m_input.input();
+		if (typed == nullptr || m_selected.empty())
 		{
 			return;
 		}
 		// the text stays in the field when a gate refuses it (the cooldown says why on the status feed)
-		if (m_chat.send_whisper(m_selected, m_input->field().get_value()))
+		if (m_chat.send_whisper(m_selected, typed->field().get_value()))
 		{
-			m_input->field().clear();
+			typed->field().clear();
 			m_view_follow = true; // our echo lands at the bottom and the view goes with it
 		}
 	}
@@ -356,68 +332,19 @@ namespace hb::client
 	{
 		select(m_chat.whispers().ensure(name)); // the row, the placeholder and the selection by name
 		m_view_follow = true;
-		if (m_input)
-		{
-			m_input->set_active(true); // the first line can be typed at once
-		}
-	}
-
-	bool chat_messages_pane::input_active() const
-	{
-		return m_input && m_input->is_active();
-	}
-
-	void chat_messages_pane::blur_input()
-	{
-		if (m_input)
-		{
-			m_input->set_active(false);
-		}
-	}
-
-	void chat_messages_pane::blur_unless_on_input(int local_x, int local_y)
-	{
-		if (input_active() && !m_input->bounds().contains(local_x, local_y))
-		{
-			m_input->set_active(false);
-		}
+		m_input.focus(); // the first line can be typed at once
 	}
 
 	bool chat_messages_pane::handle_event(const event& incoming, screen_context& ctx)
 	{
-		const bool has_talk = !m_chat.whispers().conversations().empty();
-		const bool keyboard = incoming.type == event_type::key_down || incoming.type == event_type::text_input;
-		if (keyboard)
+		// the input band: a focused input takes every key, Enter focuses it, a press on it is its own
+		if (m_input.handle_event(incoming, !m_chat.whispers().conversations().empty(), ctx.audio))
 		{
-			if (input_active())
-			{
-				bool submitted = false;
-				m_input->handle_event(incoming, submitted);
-				if (submitted)
-				{
-					submit();
-				}
-				return true; // a focused input takes every key, so the world's hotkeys cannot fire mid-sentence
-			}
-			if (incoming.type == event_type::key_down && incoming.key == key_code::enter && has_talk && m_input)
-			{
-				m_input->set_active(true); // Enter focuses the input, as it opens the chat line
-				return true;
-			}
-			return false;
+			return true;
 		}
-		if (has_talk && m_input)
+		if (incoming.type == event_type::key_down || incoming.type == event_type::text_input)
 		{
-			bool submitted = false;
-			const bool consumed = m_input->handle_event(incoming, submitted);
-			if (submitted)
-			{
-				submit();
-			}
-			if (consumed)
-			{
-				return true;
-			}
+			return false;
 		}
 		if (m_panes.handle_event(incoming))
 		{
@@ -444,13 +371,9 @@ namespace hb::client
 	void chat_messages_pane::update(double step_seconds, bool shown)
 	{
 		m_panes.update(step_seconds);
-		if (m_input)
-		{
-			m_input->update(step_seconds);
-		}
+		m_input.update(step_seconds, shown); // another tab shows: the hidden input lets go of the keyboard
 		if (!shown)
 		{
-			blur_input(); // another tab shows: the hidden input lets go of the keyboard
 			m_was_shown = false;
 			return;
 		}
@@ -492,16 +415,23 @@ namespace hb::client
 			                             talk.last_clock, m_rows.selected() == item ? " selected" : ""));
 			out.back().visible = m_rows.item_visible(item);
 		}
-		if (!m_input || talks.empty())
+		const message_input* typed = m_input.input();
+		if (typed == nullptr || talks.empty())
 		{
 			return;
 		}
-		add_widget_value(out, "messages.input", widget_kind::text_field, m_selected, m_input->field_bounds(),
-		                 m_input->field().get_value());
-		add_widget(out, "messages.send", widget_kind::button, {}, m_input->send_bounds(), !m_input->empty());
+		add_widget_value(out, "messages.input", widget_kind::text_field, m_selected, typed->field_bounds(),
+		                 typed->field().get_value());
+		add_widget(out, "messages.send", widget_kind::button, {}, typed->send_bounds(), !typed->empty());
 		add_widget_value(out, "messages.conversation", widget_kind::list_item, m_selected,
 		                 m_panes.box(pane_side::right), std::format("{}", m_view.line_count()));
 	}
 #endif
+
+	void chat_messages_pane::cancel_press()
+	{
+		m_input.cancel_press();
+		m_panes.cancel_press();
+	}
 
 } // namespace hb::client

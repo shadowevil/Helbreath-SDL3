@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 #include "inventory_panel.h" // panel_item (the item shown in the confirm)
 #include "ui_controls.h"     // checkbox_label_gap
@@ -40,13 +41,14 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
 
 	private:
 		// one answer, by button or Escape (= No): the callback, then close
-		void answer(bool confirmed, screen_context& ctx);
+		void answer(bool confirmed);
 
 		// Whether the subject is an item with art (the item box draws) or an item-less subject (a spell).
 		[[nodiscard]] bool has_item_box() const;
@@ -55,9 +57,6 @@ namespace hb::client
 		static constexpr int gap = 6;
 		static constexpr int price_pad = 4;
 		static constexpr int checkbox_h = 18;
-		static constexpr int btn_w = 74; // kit_btn_l baked width
-		static constexpr int btn_h = 17;
-		static constexpr int btn_gap = 12;
 		static constexpr int content_w = 210;
 		static constexpr int item_box = 34;             // the square the item sprite is fitted into
 		static constexpr int placeholder_content_h = 150; // the height minted with, before on_open fits it
@@ -72,13 +71,9 @@ namespace hb::client
 		int m_content_h = placeholder_content_h; // fitted in on_open; drives page_content_height + the panel size
 
 		rect m_item_box{};
-		rect m_checkbox_rect{};
-		rect m_yes_rect{};
-		rect m_no_rect{};
-		bool m_yes_hover = false;
-		bool m_no_hover = false;
-		bool m_checkbox_hover = false; // the cursor is on the skip row: the box brightens
-		bool m_skip = false; // the "skip this dialog" checkbox (applied only on a confirmed Yes)
+		kit_button m_yes{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_no{ui_widgets::kit_btn_l_normal};
+		toggle m_skip; // the "skip this dialog" checkbox (applied only on a confirmed Yes)
 	};
 
 } // namespace hb::client

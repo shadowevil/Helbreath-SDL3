@@ -5,6 +5,7 @@
 #include "font.h"
 #include "rich_text.h" // the hover hint is rich text, laid out once per hint
 #include "font_cache.h" // the glyph-atlas size cache: a shrunk header title takes its atlas from here
+#include "sound_manager.h" // the kit button's click
 #include "sprite.h"
 #include "tooltip_style.h" // the hint tooltip shares the item tooltip's chrome
 #include "ui_colors.h"
@@ -848,6 +849,75 @@ namespace hb::client
 		draw_kit_button(target, buttons, label_font, area, label, base_frame, hovered, pressed);
 	}
 
+	// ------------------------------------------------------------------ kit_button
+
+	void kit_button::set_enabled(bool enabled)
+	{
+		m_enabled = enabled;
+		if (!enabled)
+		{
+			m_press.disarm();
+		}
+	}
+
+	rect kit_button::frame_size(sprite& buttons, std::size_t base_frame)
+	{
+		const auto frame = buttons.get_frame(base_frame);
+		return rect{0, 0, frame.logical_width(), frame.logical_height()};
+	}
+
+	void kit_button::place(sprite& buttons, int x, int y)
+	{
+		const rect size = frame_size(buttons);
+		m_bounds = rect{x, y, size.width, size.height};
+	}
+
+	void kit_button::unplace()
+	{
+		m_bounds = rect{};
+		m_press.clear();
+	}
+
+	void kit_button::place_centred_pair(sprite& buttons, kit_button& first, kit_button& second, const rect& area, int y,
+	                                    int gap)
+	{
+		const int x = area.x + (area.width - pair_width(buttons, first, second, gap)) / 2;
+		first.place(buttons, x, y);
+		second.place(buttons, x + first.bounds().width + gap, y);
+	}
+
+	int kit_button::pair_width(sprite& buttons, const kit_button& first, const kit_button& second, int gap)
+	{
+		return first.frame_size(buttons).width + gap + second.frame_size(buttons).width;
+	}
+
+	bool kit_button::handle_event(const event& incoming, sound_manager& audio, bool& activated)
+	{
+		const bool inside = m_bounds.width > 0 && m_bounds.contains(incoming.x, incoming.y);
+		const bool consumed = m_press.handle(incoming, inside, m_enabled, activated);
+		if (activated)
+		{
+			audio.play_ui_click();
+		}
+		return consumed;
+	}
+
+	void kit_button::render(renderer& target, sprite& buttons, const kit_button_faces& faces,
+	                        std::string_view label) const
+	{
+		render(target, buttons, m_role == kit_button_role::primary ? faces.bold : faces.regular, label);
+	}
+
+	void kit_button::render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const
+	{
+		if (!m_enabled)
+		{
+			draw_kit_button_disabled(target, buttons, label_font, m_bounds, label, m_base_frame);
+			return;
+		}
+		draw_kit_button(target, buttons, label_font, m_bounds, label, m_base_frame, m_press.hot(), m_press.pressed());
+	}
+
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
 	                        std::size_t right, const rect& dest)
 	{
@@ -1281,7 +1351,6 @@ namespace hb::client
 		constexpr int hint_pad_x = 8;
 		constexpr int hint_pad_y = 6;
 		constexpr int hint_wrap_width = 210; // wrap column: wide enough for a sentence, narrow enough to scan
-		constexpr color hint_text_color{206, 202, 196, 255};
 
 		if (text.empty())
 		{
@@ -1321,10 +1390,9 @@ namespace hb::client
 		box_y = std::clamp(box_y, y_range.low, y_range.high);
 
 		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::fill_color);
-		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, tooltip_style::border_color);
+		tooltip_style::draw_box(target, box);
 		rich_text::draw(target, laid, face_set, box_x + hint_pad_x, widest, static_cast<float>(box_y + hint_pad_y),
-		                rich_text::align::left, hint_text_color, rich_text::no_shadow, 1.0);
+		                rich_text::align::left, ui_colors::tooltip_hint_text, rich_text::no_shadow, 1.0);
 	}
 
 } // namespace hb::client

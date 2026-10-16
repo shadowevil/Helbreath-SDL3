@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 
 #include "renderer.h"
@@ -30,6 +31,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
 #endif
@@ -44,15 +46,13 @@ namespace hb::client
 		static constexpr int bottom_gap = 4;
 		static constexpr int line_gap = 2; // extra px between wrapped message lines
 
-		void acknowledge(screen_context& ctx);
+		void acknowledge();
 
 		std::function<void()> m_on_acknowledge;
 		rich_text::paragraph m_body;      // the message, laid out once in on_open
 		int m_block_height = 0;           // the wrapped message's height, centred in the message band
-		int m_button_w = 0; // the kit frame's own size, measured once in on_open
-		int m_button_h = 0;
-		rect m_ok_rect{};
-		bool m_ok_hover = false;
+		int m_button_h = 0; // the kit frame's own height, measured once in on_open
+		kit_button m_ok{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
 		bool m_acknowledged = false; // one acknowledgement only: the screen is already on its way out
 	};
 

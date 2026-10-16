@@ -4,7 +4,7 @@
 #include "renderer.h"
 #include "rich_text.h"
 #include "ui_controls.h"      // scroll_view - the area's own viewport and scrollbar
-#include "ui_dropdown.h"      // dropdown_metrics - the emoji list's measures
+#include "ui_list_popup.h"      // list_popup_metrics - the emoji list's measures
 #include "ui_editable_text.h"
 #include "ui_emoji_picker.h"
 
@@ -36,7 +36,6 @@ namespace hb::client
 		text_area(font& text_face, std::size_t max_bytes);
 
 		// --- options, set where the area is made ---
-		void set_font(font& text_face);
 		// opts in to emoji glyphs and the picker; nullptr (the default) leaves a shortcode as its letters
 		void set_emoji_face(font* emoji_face);
 		void set_syntax(rich_text::allowed_syntax allowed);
@@ -51,7 +50,6 @@ namespace hb::client
 
 		// The whole control: the field, then the counter row under it when there is one.
 		void set_bounds(const rect& whole);
-		[[nodiscard]] const rect& bounds() const { return m_bounds; }
 		[[nodiscard]] const rect& field_bounds() const { return m_field; }
 
 		// --- the value ---
@@ -60,11 +58,7 @@ namespace hb::client
 		bool replace_range(std::size_t begin, std::size_t end, std::string_view text) override;
 		// filtered to what may be typed and cut to the caps; the caret goes to the end
 		void set_value(std::string_view value);
-		void clear();
 		[[nodiscard]] bool empty() const { return m_value.empty(); }
-		// the visible characters the counter shows (the server counts the same)
-		[[nodiscard]] std::size_t visible_length() const;
-		[[nodiscard]] std::size_t visible_limit() const { return m_max_visible; }
 		[[nodiscard]] const std::string& counter_text() const;
 
 		// --- focus ---
@@ -78,10 +72,16 @@ namespace hb::client
 		// `kit` draws the scrollbar, `placeholder_face` the greyed hint while the value is empty
 		void render(renderer& target, sprite& kit, font& placeholder_face);
 		// the emoji list, unclipped over everything else in the window: call it last
-		void render_overlay(renderer& target, const dropdown_metrics& metrics);
+		void render_overlay(renderer& target, const list_popup_metrics& metrics);
 		// A pointer event in the owner's space, or a key while focused. A press on the field focuses it and places the
 		// caret; one elsewhere unfocuses it (not consumed). A focused area takes every key but Tab and Escape.
 		bool handle_event(const event& incoming);
+		// ends a drag selection and a scrollbar drag without a release (a modal opened over the owner)
+		void cancel_press()
+		{
+			m_dragging = false;
+			m_scroll.cancel_press();
+		}
 
 #ifdef DEF_CLAUDE_TESTING
 		// the emoji list's rows while it is up, as `<prefix>row<N>`
@@ -89,7 +89,6 @@ namespace hb::client
 #endif
 
 	private:
-		static constexpr int border_width = 1;
 		static constexpr int text_pad_x = 4;   // the text's inset inside the border
 		static constexpr int text_pad_y = 3;
 		static constexpr int caret_width = 1;
@@ -201,7 +200,7 @@ namespace hb::client
 		void render_text(renderer& target, const layout_view& shown, int text_x, int text_y) const;
 		void render_counter(renderer& target) const;
 
-		font* m_font = nullptr;       // never null after construction; a pointer so set_font can re-seat it
+		font* m_font = nullptr;       // never null after construction
 		font* m_emoji_face = nullptr; // non-null = emoji glyphs and the picker
 		font* m_counter_face = nullptr;
 		std::string m_counter_template;

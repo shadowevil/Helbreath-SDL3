@@ -1,6 +1,7 @@
 #pragma once
 
 #include "attribute_labels.h" // attribute_count + the attribute lang ids
+#include "content_box.h"      // kit_button
 #include "dialog.h"
 
 #include <array>
@@ -38,6 +39,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		// keep the event stream while a middle-button auto-repeat is live, so the release is delivered even if the
 		// cursor drifts off the stud
 		[[nodiscard]] bool page_is_capturing() const override { return m_middle_plus >= 0 || m_middle_minus >= 0; }
@@ -64,9 +66,7 @@ namespace hb::client
 		static constexpr int row_h = 18;         // one stat row
 		static constexpr int stepper_size = 14;  // +/- stud, scaled from the shared 30px art (like character creation)
 		static constexpr int stepper_gap = 6;    // between the + and - studs
-		static constexpr int btn_w = 74;         // kit_btn_l
-		static constexpr int btn_h = 17;
-		static constexpr int btn_gap = 8;
+		static constexpr int btn_gap = 8; // Apply / Reset sit closer than a modal's answer pair
 		static constexpr int btn_bottom_pad = 8;
 		static constexpr int default_cap = 200; // the per-stat cap before the first authoritative set_state
 		static constexpr int default_total_max = default_cap * static_cast<int>(attribute_count); // no extra bound
@@ -90,12 +90,10 @@ namespace hb::client
 		// hit rects computed in layout_page (shared by render + event). One +/- per row, then Apply / Reset.
 		std::array<rect, attribute_count> m_plus_rects{};
 		std::array<rect, attribute_count> m_minus_rects{};
-		rect m_apply_rect{};
-		rect m_reset_rect{};
+		kit_button m_apply{ui_widgets::kit_btn_l_normal};
+		kit_button m_reset{ui_widgets::kit_btn_l_normal};
 		int m_hover_plus = -1;
 		int m_hover_minus = -1;
-		bool m_apply_hover = false;
-		bool m_reset_hover = false;
 
 		// middle-button auto-repeat: the stud index being held (-1 = none) and the time accrued toward the next
 		// +1 step. Only one of plus/minus is ever active at a time.

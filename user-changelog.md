@@ -6,6 +6,8 @@
 - The Dark Mage Magic Wand now adds 10% spell damage with 20% mana saving, and the Dark Mage Master Wand 20% with 30%.
 - Repeated server notices fold into one line again even when people are talking nearby.
 - Pressing Enter too soon after a message, while dead, or on a channel you cannot use now tells you why instead of doing nothing.
+- Pressing on a window and letting go over the world no longer makes your character walk.
+- The set-piece mark in item tooltips shows again, and the mailbox shows its letter icons even when nothing is unread.
 
 **Added**
 - The action bar's Chat History button opens a chat window with Chat, Messages and Social tabs.
@@ -36,5 +38,7 @@
 - The Settings window lists its categories down the left side (System, Graphics, Interface, Gameplay, Sound) and keeps one size on every page.
 - The new Interface page gathers scaling, HUD and chat options, and UI scale now applies as soon as you pick it.
 - The Game page is now Gameplay and holds the run toggle and tap marker, and the run toggle is remembered between sessions.
+- Buttons, checkboxes and close buttons act when you let go of the mouse, show a pressed look while held, and do nothing if you drag off first.
+- A popup that appears while you are dragging an item puts the item back instead of dropping it.
 
 Summary: A new chat window gathers your conversations in one place, adds private whispers between players, friends and ignore lists, mail, keeps a history that survives logging out, the Settings window is regrouped with a chat text size option, and trees sway in the wind. (2026-10-16)

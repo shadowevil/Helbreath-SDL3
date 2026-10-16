@@ -32,9 +32,10 @@ namespace hb::client
 	void resurrect_offer_dialog::fit(screen_context& ctx)
 	{
 		const int line = ctx.dialog_font_regular.get_line_height();
-		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad + button_h +
-		              content_pad;
-		set_content_size(button_w * 2 + button_gap, m_content_h, ctx);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		m_content_h = content_pad + message_lines * line + countdown_gap + line + content_pad +
+		              m_yes.frame_size(buttons).height + content_pad;
+		set_content_size(kit_button::pair_width(buttons, m_yes, m_no), m_content_h, ctx);
 	}
 
 	void resurrect_offer_dialog::on_open(screen_context& ctx)
@@ -50,8 +51,8 @@ namespace hb::client
 		m_caster_id = caster_id;
 		m_remaining = static_cast<double>(expires_ms) / hb::shared::units::milliseconds_per_second;
 		m_answered = false; // a fresh prompt: without this, a still-open reply to a prior offer would arrive dead
-		m_yes_hover = false;
-		m_no_hover = false;
+		m_yes.clear_hover();
+		m_no.clear_hover();
 		fit(ctx); // the new name may wrap differently, and the panel is sized to its content
 	}
 
@@ -76,13 +77,11 @@ namespace hb::client
 		return m_content_h; // fitted in fit(); never scrolls
 	}
 
-	void resurrect_offer_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/,
-	                                         screen_context& /*ctx*/)
+	void resurrect_offer_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
-		const int by = area.y + area.height - button_h - content_pad;
-		const int bx = area.x + (area.width - (button_w * 2 + button_gap)) / 2;
-		m_yes_rect = rect{bx, by, button_w, button_h};
-		m_no_rect = rect{bx + button_w + button_gap, by, button_w, button_h};
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const int by = area.y + area.height - m_yes.frame_size(buttons).height - content_pad;
+		kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
 	}
 
 	void resurrect_offer_dialog::render_contents(renderer& target, int /*page*/, const rect& area,
@@ -103,20 +102,17 @@ namespace hb::client
 
 		// Yes is the action the offer asks for (bold); No declines
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_yes_rect, lang::get("world.resurrect_offer_yes"),
-		                ui_widgets::kit_btn_l_normal, m_yes_hover, false, kit_button_role::primary);
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_no_rect, lang::get("world.resurrect_offer_no"),
-		                ui_widgets::kit_btn_l_normal, m_no_hover, false, kit_button_role::secondary);
+		m_yes.render(target, buttons, ctx.dialog_button_faces(), lang::get("world.resurrect_offer_yes"));
+		m_no.render(target, buttons, ctx.dialog_button_faces(), lang::get("world.resurrect_offer_no"));
 	}
 
-	void resurrect_offer_dialog::answer(bool accept, screen_context& ctx)
+	void resurrect_offer_dialog::answer(bool accept)
 	{
 		if (m_answered)
 		{
 			return; // one answer per offer; a double click must not put two on the wire
 		}
 		m_answered = true;
-		ctx.audio.play_ui_click();
 		if (m_on_answer)
 		{
 			m_on_answer(accept);
@@ -126,28 +122,30 @@ namespace hb::client
 
 	bool resurrect_offer_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (m_yes.handle_event(incoming, ctx.audio, activated))
 		{
-			m_yes_hover = m_yes_rect.contains(incoming.x, incoming.y);
-			m_no_hover = m_no_rect.contains(incoming.x, incoming.y);
-			return false;
+			if (activated)
+			{
+				answer(true);
+			}
+			return true;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		if (m_no.handle_event(incoming, ctx.audio, activated))
 		{
-			if (m_yes_rect.contains(incoming.x, incoming.y))
+			if (activated)
 			{
-				answer(true, ctx);
-				return true;
+				answer(false);
 			}
-			if (m_no_rect.contains(incoming.x, incoming.y))
-			{
-				answer(false, ctx);
-				return true;
-			}
+			return true;
 		}
 		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 		{
-			answer(false, ctx); // Escape is No
+			if (!m_answered)
+			{
+				ctx.audio.play_ui_click();
+			}
+			answer(false); // Escape is No
 			return true;
 		}
 		return false;
@@ -157,9 +155,15 @@ namespace hb::client
 	void resurrect_offer_dialog::agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx)
 	{
 		static_cast<void>(ctx);
-		add_widget(out, "yes", widget_kind::button, lang::get("world.resurrect_offer_yes"), m_yes_rect);
-		add_widget(out, "no", widget_kind::button, lang::get("world.resurrect_offer_no"), m_no_rect);
+		add_widget(out, "yes", widget_kind::button, lang::get("world.resurrect_offer_yes"), m_yes.bounds());
+		add_widget(out, "no", widget_kind::button, lang::get("world.resurrect_offer_no"), m_no.bounds());
 	}
 #endif
+
+	void resurrect_offer_dialog::cancel_page_press()
+	{
+		m_yes.cancel_press();
+		m_no.cancel_press();
+	}
 
 } // namespace hb::client

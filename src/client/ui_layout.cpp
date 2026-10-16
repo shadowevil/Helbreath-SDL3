@@ -13,6 +13,16 @@
 
 namespace hb::client
 {
+
+	void draw_item_slot(renderer& target, const rect& box, item_slot_state state, bool accent)
+	{
+		target.fill_rect(box, state == item_slot_state::locked ? ui_colors::item_slot_locked_fill
+		                                                       : ui_colors::item_slot_fill);
+		const color rim = state == item_slot_state::hot ? ui_colors::item_slot_border_hot
+		                  : accent                     ? ui_colors::item_slot_border_accent
+		                                               : ui_colors::item_slot_border;
+		draw_outline(target, box, rim);
+	}
 	// ---------------------------------------------------------------- section headings
 
 	void draw_section_header(renderer& target, font& face, std::string_view text, int x, int y, int width,

@@ -9,6 +9,17 @@
 
 namespace hb::client
 {
+
+	std::string trimmed(std::string_view text)
+	{
+		const auto first = text.find_first_not_of(' ');
+		if (first == std::string_view::npos)
+		{
+			return {};
+		}
+		const auto last = text.find_last_not_of(' ');
+		return std::string(text.substr(first, last - first + 1));
+	}
 	text_box::text_box(rect bounds, font& text_font, bool masked, std::size_t max_length)
 		: m_bounds(bounds), m_font(&text_font), m_masked(masked), m_max_length(max_length)
 	{
@@ -662,8 +673,8 @@ namespace hb::client
 			draw_outline(target, m_bounds, m_active ? border_active : border_inactive);
 		}
 
-		const rect inner{m_bounds.x + border_width, m_bounds.y + border_width, m_bounds.width - border_width * 2,
-		                 m_bounds.height - border_width * 2};
+		const rect inner{m_bounds.x + kit_border_px, m_bounds.y + kit_border_px, m_bounds.width - kit_border_px * 2,
+		                 m_bounds.height - kit_border_px * 2};
 		target.push_clip(inner);
 
 		const std::string shown = display_string();

@@ -44,7 +44,7 @@ namespace hb::client
 			m_chips[channel].set_metrics(m_filter_metrics);
 		}
 		sync_chips_from_filter();
-		measure_dropdowns();
+		measure_list_popups();
 		set_size(default_content_width, default_content_height); // on_open fits it to the chrome
 		center_in(dialog_classic_view_width, dialog_view_height);
 	}
@@ -59,14 +59,6 @@ namespace hb::client
 		}
 	}
 
-	namespace
-	{
-		bool same_rect(const rect& a, const rect& b)
-		{
-			return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
-		}
-	} // namespace
-
 	void chat_dialog::sync_chips_from_filter()
 	{
 		for (std::size_t channel = 0; channel < m_chips.size(); ++channel)
@@ -77,18 +69,10 @@ namespace hb::client
 
 	color chat_dialog::filter_ink(std::size_t channel)
 	{
-		switch (static_cast<line_channel>(channel))
-		{
-		case line_channel::say:
-			return ui_colors::chat_say;
-		case line_channel::faction:
-			return ui_colors::chat_faction;
-		case line_channel::system:
-			return ui_colors::chat_notice;
-		case line_channel::whisper:
-			return ui_colors::chat_whisper;
-		}
-		return ui_colors::chat_say;
+		// a filter chip wears the ink its channel's lines are drawn in (someone else's line, for faction)
+		const auto which = static_cast<line_channel>(channel);
+		return ui_colors::chat_line_ink(which == line_channel::system, false, which == line_channel::faction,
+		                                which == line_channel::whisper);
 	}
 
 	const chat_dialog::dialog_faces& chat_dialog::faces(screen_context& ctx) const
@@ -158,14 +142,14 @@ namespace hb::client
 
 	void chat_dialog::dismiss()
 	{
-		if (m_messages.input_active())
+		if (m_messages.input().active())
 		{
-			m_messages.blur_input();
+			m_messages.input().blur();
 			return;
 		}
-		if (m_social.input_active())
+		if (m_social.input().active())
 		{
-			m_social.blur_input();
+			m_social.input().blur();
 			return;
 		}
 		closable_dialog::dismiss();
@@ -205,8 +189,8 @@ namespace hb::client
 		int local_x = 0;
 		int local_y = 0;
 		screen_point_local(ctx, press.x, press.y, local_x, local_y);
-		m_messages.blur_unless_on_input(local_x, local_y);
-		m_social.blur_unless_on_input(local_x, local_y);
+		m_messages.input().blur_unless_on(local_x, local_y);
+		m_social.input().blur_unless_on(local_x, local_y);
 		if (!m_input || !m_input->is_active())
 		{
 			return;
@@ -221,11 +205,11 @@ namespace hb::client
 		sync_focus();
 	}
 
-	void chat_dialog::measure_dropdowns()
+	void chat_dialog::measure_list_popups()
 	{
-		dropdown_metrics base{};
+		list_popup_metrics base{};
 		base.row_height = chat_overlay::picker_row_height_for(m_face_offset);
-		m_dropdown = scaled_dropdown_metrics(base, chat_to_dialog_units);
+		m_list_popup_metrics = scaled_list_popup_metrics(base, chat_to_dialog_units);
 		m_palette.invalidate();
 	}
 
@@ -236,18 +220,18 @@ namespace hb::client
 			return; // not laid out yet: the first render builds it
 		}
 		m_chat.refresh_palette(m_palette, command_palette::faces{m_faces->body, m_faces->palette_small, m_faces->emoji},
-		                       m_dropdown, m_palette_scale, m_palette_width);
+		                       m_list_popup_metrics, m_palette_scale, m_palette_width);
 	}
 
-	dropdown_anchor chat_dialog::dropdown_anchor_now() const
+	list_popup_anchor chat_dialog::list_popup_anchor_now() const
 	{
 		// over the input row, the footer's width; never above the log's top, so both lists stay inside the window
 		const int edge_y = m_input ? m_input->bounds().y : m_placed_footer.y;
-		return dropdown_anchor{m_placed_footer.x + footer_pad_x, m_palette_width, edge_y, dropdown_direction::up,
+		return list_popup_anchor{m_placed_footer.x + footer_pad_x, m_palette_width, edge_y, list_popup_direction::up,
 		                       std::max(0, edge_y - m_log_area.y)};
 	}
 
-	void chat_dialog::render_dropdowns(renderer& target, const dialog_faces& face_set)
+	void chat_dialog::render_list_popups(renderer& target, const dialog_faces& face_set)
 	{
 		if (!m_input || !m_chat.attached_input_open())
 		{
@@ -255,21 +239,21 @@ namespace hb::client
 			return; // a put-away line shows neither list (the picker closed with it)
 		}
 		// (the palette was refreshed before the footer drew, this frame)
-		const dropdown_anchor anchor = dropdown_anchor_now();
+		const list_popup_anchor anchor = list_popup_anchor_now();
 		// the emoji list owns the space while it is up, as on the input line
 		if (m_chat.command_mode() && !m_picker.is_open())
 		{
 			m_palette.render(target, command_palette::faces{face_set.body, face_set.palette_small, face_set.emoji}, anchor,
-			                 m_dropdown, m_chat.command_strip_text(), m_chat.command_waiting());
+			                 m_list_popup_metrics, m_chat.command_strip_text(), m_chat.command_waiting());
 		}
 		else
 		{
 			m_palette.hide();
 		}
-		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, anchor, m_dropdown);
+		m_picker.render(target, emoji_picker::faces{face_set.body, face_set.emoji}, anchor, m_list_popup_metrics);
 	}
 
-	bool chat_dialog::page_has_open_dropdown(int page) const
+	bool chat_dialog::page_has_open_list_popup(int page) const
 	{
 		return page == chat_page && (m_palette.panel().width > 0 || m_picker.panel().width > 0);
 	}
@@ -437,7 +421,7 @@ namespace hb::client
 		m_footer_input_height = std::max(footer_input_stock_height, m_row_pitch + footer_input_pitch_extra);
 		m_placed_footer = rect{};
 		m_placed_footer_scale = 0.0f;
-		measure_dropdowns(); // the lists' rows ride the chat pitch too
+		measure_list_popups(); // the lists' rows ride the chat pitch too
 	}
 
 	void chat_dialog::before_page_bands(screen_context& ctx)
@@ -561,7 +545,7 @@ namespace hb::client
 		{
 			m_recent_pill.render(target, face_set.pill, &face_set.icons);
 		}
-		render_dropdowns(target, face_set); // over the log and the pill, opening up from the input
+		render_list_popups(target, face_set); // over the log and the pill, opening up from the input
 	}
 
 	void chat_dialog::render_contents(renderer& target, int page, const rect& area, screen_context& ctx)
@@ -626,7 +610,7 @@ namespace hb::client
 	void chat_dialog::place_header(const rect& header, screen_context& ctx)
 	{
 		const float scale = effective_ui_scale(ctx.graphics.ui_scale);
-		if (scale == m_chips_scale && same_rect(header, m_placed_header))
+		if (scale == m_chips_scale && header == m_placed_header)
 		{
 			return; // seated already: re-seated only when the band moves or the scale does
 		}
@@ -709,7 +693,7 @@ namespace hb::client
 		const dialog_faces& face_set = faces(ctx);
 		const chat_overlay::channel_chip chip = input_chip();
 		const float scale = effective_ui_scale(ctx.graphics.ui_scale);
-		if (m_chip_word == chip.word && scale == m_placed_footer_scale && same_rect(footer, m_placed_footer))
+		if (m_chip_word == chip.word && scale == m_placed_footer_scale && footer == m_placed_footer)
 		{
 			return; // seated already: re-seated when the band, the scale or the channel word moves
 		}
@@ -769,7 +753,7 @@ namespace hb::client
 		}
 		place_footer(footer, ctx);
 		bool submitted = false;
-		const bool consumed = m_input->handle_event(incoming, submitted);
+		const bool consumed = m_input->handle_event(incoming, ctx.audio, submitted);
 		const bool field_press = incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
 		                         m_input->field_bounds().contains(incoming.x, incoming.y);
 		sync_focus();
@@ -888,5 +872,20 @@ namespace hb::client
 		}
 	}
 #endif
+
+	void chat_dialog::cancel_page_press()
+	{
+		for (toggle_chip& chip : m_chips)
+		{
+			chip.cancel_press();
+		}
+		m_recent_pill.cancel_press();
+		if (m_input)
+		{
+			m_input->cancel_press();
+		}
+		m_messages.cancel_press();
+		m_social.cancel_press();
+	}
 
 } // namespace hb::client

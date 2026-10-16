@@ -19,7 +19,7 @@ dialog's snap and the big map's camera both lean on the same engine bullets._
   continuous zoom and converts them to a tile rect; the engine only picks a level and blits it, clipped to the dest and
   letterboxed when the view exceeds a small map. The marker, if given, is drawn rotated at the player tile. The scale of
   the LOD textures is a live transform, the same as the corner widget's blit, and never a per-zoom re-bake (the resize
-  rule and its scaled-in-game exception are `coding_standards/ui-kit.md` sect. 14).
+  rule and its scaled-in-game exception are `coding_standards/ui-kit/art-on-the-asset.md`, sect. 14).
 - **The big map's maximum zoom is the finest level's own px/tile** (`minimap::finest_px_per_tile`, 0 when empty), so the
   view never upsamples the LOD it draws from.
 - **Level 0 (the full view) is the BIG MAP's level and is decoded on its first draw.** The corner widget's zoom modes

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_border_px
 #include "events.h"
 #include "font.h"
 #include "renderer.h"
@@ -16,6 +17,9 @@
 
 namespace hb::client
 {
+
+	// a field's text without the spaces at either end (a typed name never has them)
+	[[nodiscard]] std::string trimmed(std::string_view text);
 
 	// A single-line text box: editing, caret, selection, clipboard and optional password masking, clipped
 	// and scrolled to keep the caret visible. text_box_group keeps at most ONE box active per screen.
@@ -136,6 +140,8 @@ namespace hb::client
 
 		// places the caret from a mouse click and starts a drag selection
 		void begin_mouse_selection(int x);
+		// ends a drag selection without a release (a modal opened over the owner); the selection stays
+		void cancel_press() { m_dragging = false; }
 		// HB-0612: where the caret draws, in the box's own space - the text origin, less the horizontal scroll, plus the
 		// caret's offset in the shown text (something drawn after the caret lines up with it)
 		[[nodiscard]] int caret_x() const
@@ -148,7 +154,6 @@ namespace hb::client
 
 	private:
 		static constexpr std::size_t default_max_length = 64;
-		static constexpr int border_width = 1;
 		static constexpr int selection_inset = 1; // inside the border
 		static constexpr int caret_inset = 2;     // inside the border
 		static constexpr int caret_width = 1;

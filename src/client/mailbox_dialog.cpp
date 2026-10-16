@@ -19,6 +19,7 @@
 
 #include "shared/game/item.h"   // item_bind - a soulbound item never travels
 #include "shared/util/ascii.h"  // iequals - a "Re:" already there is not doubled
+#include "shared/util/unix_time.h" // now_unix_seconds - the clock the times shown are read against
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,7 @@ namespace hb::client
 	namespace
 	{
 		namespace net = hb::shared::net;
+		namespace util = hb::shared::util;
 
 		// lang.json ids
 		constexpr std::string_view id_title = "world.mailbox.title";
@@ -94,53 +96,6 @@ namespace hb::client
 		constexpr std::string_view id_full = "mail.write.full";
 		constexpr std::string_view id_gold_attached = "mail.write.gold_attached";
 
-		// the kit button frames the window uses (their own sizes are read once in on_open)
-		constexpr std::size_t letter_button_frame = ui_widgets::kit_btn_m_normal;
-		constexpr std::size_t write_button_frame = ui_widgets::kit_btn_l_normal;
-
-		// a drop's veil over the inbox, and its cue text, while an item is dragged across the window
-		constexpr color drop_veil{6, 6, 8, 150};
-
-		// whether a typed name has no characters but spaces
-		[[nodiscard]] std::string trimmed(std::string_view text)
-		{
-			const auto first = text.find_first_not_of(' ');
-			if (first == std::string_view::npos)
-			{
-				return {};
-			}
-			const auto last = text.find_last_not_of(' ');
-			return std::string(text.substr(first, last - first + 1));
-		}
-
-		[[nodiscard]] rect button_rect(screen_context& ctx, std::size_t frame, int x, int y)
-		{
-			const auto art = ctx.ui_widgets[ui_widgets::buttons].get_frame(frame);
-			return rect{x, y, art.logical_width(), art.logical_height()};
-		}
-
-		[[nodiscard]] int button_width(screen_context& ctx, std::size_t frame)
-		{
-			return ctx.ui_widgets[ui_widgets::buttons].get_frame(frame).logical_width();
-		}
-
-		[[nodiscard]] int button_height(screen_context& ctx, std::size_t frame)
-		{
-			return ctx.ui_widgets[ui_widgets::buttons].get_frame(frame).logical_height();
-		}
-
-		void draw_button(renderer& target, screen_context& ctx, const rect& box, std::string_view label,
-		                 std::size_t frame, bool hovered, bool enabled, kit_button_role role)
-		{
-			sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-			if (!enabled)
-			{
-				draw_kit_button_disabled(target, buttons, ctx.dialog_font_label, box, label, frame);
-				return;
-			}
-			draw_kit_button(target, buttons, ctx.dialog_button_faces(), box, label, frame, hovered, false, role);
-		}
-
 		[[nodiscard]] bool left_press(const event& incoming)
 		{
 			return incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left;
@@ -194,7 +149,7 @@ namespace hb::client
 		m_body->set_emoji_face(&emoji_face(ctx));
 		m_body->set_placeholder(std::string(lang::get(id_body_placeholder)));
 		m_body->set_counter(&ctx.dialog_font_label, lang::localized(id_counter));
-		m_picker_metrics = dropdown_metrics{};
+		m_picker_metrics = list_popup_metrics{};
 		m_picker_metrics.row_height = std::max(m_picker_metrics.row_height, face.get_line_height() + 2 * small_gap);
 		m_built = true;
 	}
@@ -266,14 +221,6 @@ namespace hb::client
 	// text
 	//========================================================================
 
-	std::string mailbox_dialog::format(std::string_view id, std::string_view first, std::string_view second)
-	{
-		std::string text = lang::localized(id);
-		lang::inject(text, "{0}", first);
-		lang::inject(text, "{1}", second);
-		return text;
-	}
-
 	std::string mailbox_dialog::sender_name(const mail_inbox_entry& letter)
 	{
 		if (letter.sender_kind == mail_sender_kind::system || letter.sender_name.empty())
@@ -298,25 +245,19 @@ namespace hb::client
 		{
 			if (days >= 1)
 			{
-				return format(id_left_days, std::to_string(days));
+				return lang::format(id_left_days, {std::to_string(days)});
 			}
-			return hours >= 1 ? format(id_left_hours, std::to_string(hours)) : std::string(lang::get(id_left_soon));
+			return hours >= 1 ? lang::format(id_left_hours, {std::to_string(hours)}) : std::string(lang::get(id_left_soon));
 		}
 		if (days >= 1)
 		{
-			return days == 1 ? std::string(lang::get(id_day)) : format(id_days, std::to_string(days));
+			return days == 1 ? std::string(lang::get(id_day)) : lang::format(id_days, {std::to_string(days)});
 		}
 		if (hours >= 1)
 		{
-			return hours == 1 ? std::string(lang::get(id_hour)) : format(id_hours, std::to_string(hours));
+			return hours == 1 ? std::string(lang::get(id_hour)) : lang::format(id_hours, {std::to_string(hours)});
 		}
-		return minutes <= 1 ? std::string(lang::get(id_minute)) : format(id_minutes, std::to_string(minutes));
-	}
-
-	std::int64_t mailbox_dialog::now_seconds()
-	{
-		return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
-		    .count();
+		return minutes <= 1 ? std::string(lang::get(id_minute)) : lang::format(id_minutes, {std::to_string(minutes)});
 	}
 
 	void mailbox_dialog::show_note(std::string text, bool refused)
@@ -350,7 +291,7 @@ namespace hb::client
 		font& regular = ctx.dialog_font_regular;
 		font& bold = ctx.dialog_font_bold;
 		font& small = ctx.dialog_font_label;
-		const std::int64_t now = now_seconds();
+		const std::int64_t now = util::to_db(util::now_unix_seconds());
 		m_row_text.clear();
 		// newest first: the wire sends the oldest first
 		const std::vector<mail_inbox_entry>& letters = m_book.letters();
@@ -388,11 +329,11 @@ namespace hb::client
 		const auto shown = static_cast<int>(letters.size());
 		if (m_book.total_count() > shown)
 		{
-			m_list_count = format(id_count_partial, std::to_string(shown), std::to_string(m_book.total_count()));
+			m_list_count = lang::format(id_count_partial, {std::to_string(shown), std::to_string(m_book.total_count())});
 		}
 		else
 		{
-			m_list_count = shown == 1 ? std::string(lang::get(id_count_one)) : format(id_count, std::to_string(shown));
+			m_list_count = shown == 1 ? std::string(lang::get(id_count_one)) : lang::format(id_count, {std::to_string(shown)});
 		}
 		// the chosen letter keeps its row; one that left the inbox is no longer chosen
 		int selected = no_item;
@@ -449,12 +390,12 @@ namespace hb::client
 		m_letter_sender = sender_name(*listed);
 		if (listed->sender_kind == mail_sender_kind::gm)
 		{
-			m_letter_sender = format(id_from_gm, m_letter_sender);
+			m_letter_sender = lang::format(id_from_gm, {m_letter_sender});
 		}
-		const std::int64_t now = now_seconds();
+		const std::int64_t now = util::to_db(util::now_unix_seconds());
 		const std::int64_t age = std::max<std::int64_t>(0, now - listed->sent_at);
 		m_letter_sent = age < seconds_per_minute ? std::string(lang::get(id_sent_now))
-		                                         : format(id_sent, span_text(age, false, span_rounding::down));
+		                                         : lang::format(id_sent, {span_text(age, false, span_rounding::down)});
 		m_letter_expiry.clear();
 		if ((listed->flags & net::mail_flag_returned) != 0)
 		{
@@ -462,8 +403,8 @@ namespace hb::client
 		}
 		else if (listed->expires_at > 0)
 		{
-			m_letter_expiry = format(id_expires, span_text(std::max<std::int64_t>(0, listed->expires_at - now), false,
-			                                               span_rounding::up));
+			m_letter_expiry = lang::format(id_expires, {span_text(std::max<std::int64_t>(0, listed->expires_at - now), false,
+			                                               span_rounding::up)});
 		}
 		const std::string_view subject = listed->subject.empty() ? lang::get(id_no_subject)
 		                                                         : std::string_view(listed->subject);
@@ -557,12 +498,12 @@ namespace hb::client
 		sync_letter(ctx, m_letter_box.width);
 
 		// from the foot up: the buttons, the answer line, the attachments; the body takes what is left
-		const int button_h = button_height(ctx, letter_button_frame);
-		const int button_w = button_width(ctx, letter_button_frame);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const rect letter_button = m_delete.frame_size(buttons);
 		const int bottom = m_letter_box.y + m_letter_box.height;
-		const int buttons_y = bottom - button_h;
-		m_delete = rect{m_letter_box.x + m_letter_box.width - button_w, buttons_y, button_w, button_h};
-		m_reply = rect{m_delete.x - small_gap - button_w, buttons_y, button_w, button_h};
+		const int buttons_y = bottom - letter_button.height;
+		m_delete.place(buttons, m_letter_box.x + m_letter_box.width - letter_button.width, buttons_y);
+		m_reply.place(buttons, m_delete.bounds().x - small_gap - letter_button.width, buttons_y);
 		const int label_line = ctx.dialog_font_label.get_line_height();
 		m_inbox_answer = rect{m_letter_box.x, buttons_y - small_gap - label_line, m_letter_box.width, label_line};
 		int body_bottom = m_inbox_answer.y - small_gap;
@@ -575,15 +516,14 @@ namespace hb::client
 				slot.box = rect{x, slots_y, slot_size, slot_size};
 				x += slot_size + slot_gap;
 			}
-			const int take_w = button_width(ctx, write_button_frame);
-			const int take_h = button_height(ctx, write_button_frame);
-			m_take_all = rect{m_letter_box.x + m_letter_box.width - take_w, slots_y + (slot_size - take_h) / 2, take_w,
-			                  take_h};
+			const rect take = m_take_all.frame_size(buttons);
+			m_take_all.place(buttons, m_letter_box.x + m_letter_box.width - take.width,
+			                 slots_y + (slot_size - take.height) / 2);
 			body_bottom = slots_y - pad;
 		}
 		else
 		{
-			m_take_all = rect{};
+			m_take_all.unplace();
 		}
 
 		// the header: the icon, the sender over the sent line, then the subject and the expiry line
@@ -650,12 +590,14 @@ namespace hb::client
 		m_gold_label = rect{gold_field.x - label_gap - gold_label_w, y + label_dy, gold_label_w, label.get_line_height()};
 
 		// from the foot up: the buttons (Clear, Send) with the postage on their left, the answer line over them
-		const int button_h = button_height(ctx, write_button_frame);
-		const int button_w = button_width(ctx, write_button_frame);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const rect write_button = m_send.frame_size(buttons);
+		const int button_h = write_button.height;
 		const int buttons_y = area.y + area.height - pad - button_h;
-		m_send = rect{right - button_w, buttons_y, button_w, button_h};
-		m_clear = rect{m_send.x - small_gap - button_w, buttons_y, button_w, button_h};
-		m_postage_line = rect{left, buttons_y + (button_h - label.get_line_height()) / 2, std::max(1, m_clear.x - left),
+		m_send.place(buttons, right - write_button.width, buttons_y);
+		m_clear.place(buttons, m_send.bounds().x - small_gap - write_button.width, buttons_y);
+		m_postage_line = rect{left, buttons_y + (button_h - label.get_line_height()) / 2,
+		                      std::max(1, m_clear.bounds().x - left),
 		                      label.get_line_height()};
 		m_write_answer = rect{left, buttons_y - small_gap - label.get_line_height(), std::max(1, right - left),
 		                      label.get_line_height()};
@@ -691,7 +633,8 @@ namespace hb::client
 			const rect list = m_panes.content_rect(pane_side::left);
 			const std::string_view hint = m_book.inbox_received() ? lang::get(id_empty) : lang::get(id_loading);
 			const rich_text::faces faces{ctx.dialog_font_regular};
-			const rich_text::block laid = rich_text::make(hint, {}, faces, std::max(1, list.width - 2 * pad));
+			const rich_text::block& laid =
+				m_pane_hint.layout(hint, {}, rich_text::all_syntax, faces, std::max(1, list.width - 2 * pad));
 			rich_text::draw(target, laid, faces, list.x + pad, std::max(1, list.width - 2 * pad),
 			                static_cast<float>(list.y + pad), rich_text::align::centre, ui_colors::input_placeholder,
 			                rich_text::no_shadow, 1.0);
@@ -777,10 +720,8 @@ namespace hb::client
 		{
 			if (!m_row_text.empty())
 			{
-				const rich_text::block laid = rich_text::make(lang::get(id_choose), {}, hint_faces, m_letter_box.width);
-				rich_text::draw(target, laid, hint_faces, m_letter_box.x, m_letter_box.width,
-				                static_cast<float>(m_letter_box.y + (m_letter_box.height - laid.height) / 2),
-				                rich_text::align::centre, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
+				rich_text::draw_centred_in(target, m_pane_hint, lang::get(id_choose), rich_text::all_syntax,
+				                           ctx.dialog_font_regular, m_letter_box, 0, ui_colors::input_placeholder);
 			}
 			render_answer(target, ctx, m_inbox_answer);
 			return;
@@ -814,7 +755,8 @@ namespace hb::client
 		const mail_book::letter_view* letter = m_book.letter(m_selected_letter);
 		if (letter == nullptr)
 		{
-			const rich_text::block laid = rich_text::make(lang::get(id_opening), {}, hint_faces, m_body_view.width);
+			const rich_text::block& laid =
+				m_pane_hint.layout(lang::get(id_opening), {}, rich_text::all_syntax, hint_faces, m_body_view.width);
 			rich_text::draw(target, laid, hint_faces, m_body_view.x, m_body_view.width, static_cast<float>(m_body_view.y),
 			                rich_text::align::left, ui_colors::input_placeholder, rich_text::no_shadow, 1.0);
 		}
@@ -841,26 +783,25 @@ namespace hb::client
 				const bool hot = m_hover == hover_kind::letter_slot && m_hover_slot == static_cast<int>(index);
 				render_slot(target, ctx, m_letter_slots[index], hot);
 			}
+			sync_buttons();
 			if (!m_letter_slots.empty())
 			{
-				draw_button(target, ctx, m_take_all, lang::get(id_take_all), write_button_frame, m_take_all_hover,
-				            m_take_queue.empty(), kit_button_role::primary);
+				m_take_all.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
+				                  lang::get(id_take_all));
 			}
 		}
 		render_answer(target, ctx, m_inbox_answer);
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		if (has_reply_address(*listed))
 		{
-			draw_button(target, ctx, m_reply, lang::get(id_reply), letter_button_frame, m_reply_hover,
-			            can_reply(*listed), kit_button_role::secondary);
+			m_reply.render(target, buttons, ctx.dialog_button_faces(), lang::get(id_reply));
 		}
-		draw_button(target, ctx, m_delete, lang::get(id_delete), letter_button_frame, m_delete_hover, true,
-		            kit_button_role::secondary);
+		m_delete.render(target, buttons, ctx.dialog_button_faces(), lang::get(id_delete));
 	}
 
 	void mailbox_dialog::render_slot(renderer& target, screen_context& ctx, const slot_view& slot, bool hot) const
 	{
-		target.fill_rect(slot.box, ui_colors::mail_slot_fill);
-		draw_outline(target, slot.box, hot ? ui_colors::mail_slot_border_hot : ui_colors::mail_slot_border);
+		draw_item_slot(target, slot.box, hot ? item_slot_state::hot : item_slot_state::filled);
 		const rect inner{slot.box.x + slot_icon_inset, slot.box.y + slot_icon_inset, slot.box.width - 2 * slot_icon_inset,
 		                 slot.box.height - 2 * slot_icon_inset};
 		draw_shop_item_icon(target, ctx, inner, slot.item, m_book.wearer_sex());
@@ -883,14 +824,14 @@ namespace hb::client
 		{
 			m_heading_used = used;
 			m_attach_heading = used == 0 ? std::string(lang::get(id_attach_empty))
-			                             : format(id_attach_count, std::to_string(used),
-			                                      std::to_string(net::max_mail_attachments));
+			                             : lang::format(id_attach_count, {std::to_string(used),
+			                                      std::to_string(net::max_mail_attachments)});
 		}
 		const std::int64_t held = m_book.viewer_gold();
 		if (held != m_have_gold)
 		{
 			m_have_gold = held;
-			m_have_text = format(id_have, item_text::grouped_number(held));
+			m_have_text = lang::format(id_have, {item_text::grouped_number(held)});
 			m_have_width = ctx.dialog_font_label.measure_text(m_have_text);
 		}
 		if (m_to->get_value() != m_recipient_seen)
@@ -938,8 +879,9 @@ namespace hb::client
 			}
 			const rect& box = m_write_slot_boxes[index];
 			const bool open = index < item_room;
-			target.fill_rect(box, open ? ui_colors::mail_slot_fill : ui_colors::pane_fill);
-			draw_outline(target, box, open && m_drag_over ? ui_colors::mail_slot_border_hot : ui_colors::mail_slot_border);
+			draw_item_slot(target, box, !open ? item_slot_state::locked
+			                            : m_drag_over ? item_slot_state::hot
+			                                          : item_slot_state::empty);
 			if (!open)
 			{
 				// the slot the gold uses
@@ -984,14 +926,11 @@ namespace hb::client
 		}
 
 		render_answer(target, ctx, m_write_answer);
-		const bool sending = m_book.sending();
-		const bool can_send = !sending && m_recipient_ready && viewer_may_send();
-		const bool can_clear = !sending && (!m_to->get_value().empty() || !m_subject->get_value().empty() || !m_body->empty() ||
-		                                    !m_gold->get_value().empty() || !m_write_slots.empty());
-		draw_button(target, ctx, m_clear, lang::get(id_clear), write_button_frame, m_clear_hover, can_clear,
-		            kit_button_role::secondary);
-		draw_button(target, ctx, m_send, sending ? lang::get(id_sending) : lang::get(id_send), write_button_frame,
-		            m_send_hover, can_send, kit_button_role::primary);
+		sync_buttons();
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		m_clear.render(target, buttons, ctx.dialog_button_faces(), lang::get(id_clear));
+		m_send.render(target, buttons, ctx.dialog_button_faces(),
+		              m_book.sending() ? lang::get(id_sending) : lang::get(id_send));
 	}
 
 	void mailbox_dialog::render_answer(renderer& target, screen_context& ctx, const rect& line)
@@ -1000,16 +939,12 @@ namespace hb::client
 		{
 			return;
 		}
-		// the answer carries a player's name, so it is plain text; one line, clipped
-		if (m_answer_laid_text != m_answer_text || m_answer_width != line.width)
-		{
-			m_answer_laid_text = m_answer_text;
-			m_answer_width = line.width;
-			m_answer_laid = rich_text::layout(rich_text::parse(m_answer_text, {}, rich_text::no_syntax),
-			                                  rich_text::faces{ctx.dialog_font_label}, std::numeric_limits<int>::max() / 2);
-		}
+		// the answer carries a player's name, so it is plain text; one line, clipped, laid out once per text
+		const rich_text::faces answer_faces{ctx.dialog_font_label};
+		const rich_text::block& laid =
+			m_answer_line.layout(m_answer_text, {}, rich_text::no_syntax, answer_faces, rich_text::unwrapped_width);
 		target.push_clip(line);
-		rich_text::draw(target, m_answer_laid, rich_text::faces{ctx.dialog_font_label}, line.x, line.width,
+		rich_text::draw(target, laid, answer_faces, line.x, line.width,
 		                static_cast<float>(line.y), rich_text::align::left,
 		                m_answer_refused ? ui_colors::dialog_bad : ui_colors::dialog_good, rich_text::no_shadow, 1.0);
 		target.pop_clip();
@@ -1023,12 +958,9 @@ namespace hb::client
 			return; // on Write the open slots light instead
 		}
 		// over the inbox: a veil and one line saying where the item will go
-		target.fill_rect(area, drop_veil);
-		const rich_text::faces faces{ctx.dialog_font_bold};
-		const rich_text::block laid = rich_text::make(lang::get(id_drop_cue), {}, faces, area.width - 2 * pad);
-		rich_text::draw(target, laid, faces, area.x + pad, area.width - 2 * pad,
-		                static_cast<float>(area.y + (area.height - laid.height) / 2), rich_text::align::centre,
-		                ui_colors::gold_title, ui_colors::text_shadow, 1.0);
+		target.fill_rect(area, ui_colors::drop_veil_inbox);
+		rich_text::draw_centred_in(target, m_drop_cue, lang::get(id_drop_cue), rich_text::all_syntax, ctx.dialog_font_bold,
+		                           area, pad, ui_colors::gold_title, ui_colors::text_shadow);
 	}
 
 	void mailbox_dialog::render_page_overlay(renderer& target, int page, screen_context& /*ctx*/)
@@ -1039,7 +971,7 @@ namespace hb::client
 		}
 	}
 
-	bool mailbox_dialog::page_has_open_dropdown(int page) const
+	bool mailbox_dialog::page_has_open_list_popup(int page) const
 	{
 		return page == page_write && m_body && m_body->picker_open();
 	}
@@ -1125,7 +1057,7 @@ namespace hb::client
 		store_draft();
 	}
 
-	void mailbox_dialog::delete_selected(screen_context& /*ctx*/)
+	void mailbox_dialog::delete_selected()
 	{
 		const mail_inbox_entry* listed = m_book.find(m_selected_letter);
 		if (listed == nullptr)
@@ -1201,10 +1133,9 @@ namespace hb::client
 			return true;
 		}
 		bool activated = false;
-		const bool refresh_consumed = m_refresh.handle_event(incoming, activated);
+		const bool refresh_consumed = m_refresh.handle_event(incoming, ctx.audio, activated);
 		if (activated)
 		{
-			ctx.audio.play_ui_click();
 			m_book.request_inbox();
 			return true;
 		}
@@ -1212,20 +1143,25 @@ namespace hb::client
 		{
 			return true;
 		}
+		sync_buttons();
+		const mail_inbox_entry* listed = m_book.find(m_selected_letter);
+		if (listed != nullptr)
+		{
+			if (handle_letter_buttons(incoming, *listed, ctx))
+			{
+				return true;
+			}
+		}
 		if (incoming.type == event_type::mouse_move)
 		{
 			m_rows.track_hover(incoming);
-			m_take_all_hover = m_take_all.contains(incoming.x, incoming.y);
-			m_reply_hover = m_reply.contains(incoming.x, incoming.y);
-			m_delete_hover = m_delete.contains(incoming.x, incoming.y);
 			m_hover = hover_kind::none;
 			m_hover_slot = no_item;
 			if (m_refresh.bounds().contains(incoming.x, incoming.y))
 			{
 				m_hover = hover_kind::refresh;
 			}
-			const mail_inbox_entry* shown = m_book.find(m_selected_letter);
-			if (m_reply_hover && shown != nullptr && has_reply_address(*shown) && !can_reply(*shown))
+			if (m_reply.hot() && listed != nullptr && has_reply_address(*listed) && !can_reply(*listed))
 			{
 				m_hover = hover_kind::reply_blocked;
 			}
@@ -1251,7 +1187,6 @@ namespace hb::client
 			select_letter(m_row_text[static_cast<std::size_t>(pressed)].letter_id);
 			return true;
 		}
-		const mail_inbox_entry* listed = m_book.find(m_selected_letter);
 		if (listed == nullptr)
 		{
 			return false;
@@ -1268,33 +1203,63 @@ namespace hb::client
 				return true;
 			}
 		}
-		if (!m_letter_slots.empty() && m_take_all.contains(incoming.x, incoming.y) && m_take_queue.empty())
+		return false;
+	}
+
+	bool mailbox_dialog::handle_letter_buttons(const event& incoming, const mail_inbox_entry& listed,
+	                                           screen_context& ctx)
+	{
+		bool activated = false;
+		if (!m_letter_slots.empty() && m_take_all.handle_event(incoming, ctx.audio, activated))
 		{
-			ctx.audio.play_ui_click();
-			std::vector<std::uint64_t> all;
-			for (const slot_view& slot : m_letter_slots)
+			if (activated)
 			{
-				all.push_back(slot.gold ? net::mail_take_gold : slot.item.guid);
+				std::vector<std::uint64_t> all;
+				for (const slot_view& slot : m_letter_slots)
+				{
+					all.push_back(slot.gold ? net::mail_take_gold : slot.item.guid);
+				}
+				take(std::move(all));
 			}
-			take(std::move(all));
 			return true;
 		}
-		if (m_reply.contains(incoming.x, incoming.y) && has_reply_address(*listed))
+		if (has_reply_address(listed) && m_reply.handle_event(incoming, ctx.audio, activated))
 		{
-			if (can_reply(*listed))
+			if (activated)
 			{
-				ctx.audio.play_ui_click();
 				reply();
 			}
 			return true;
 		}
-		if (m_delete.contains(incoming.x, incoming.y))
+		if (m_delete.handle_event(incoming, ctx.audio, activated))
 		{
-			ctx.audio.play_ui_click();
-			delete_selected(ctx);
+			if (activated)
+			{
+				delete_selected();
+			}
 			return true;
 		}
 		return false;
+	}
+
+	void mailbox_dialog::sync_buttons()
+	{
+		m_take_all.set_enabled(m_take_queue.empty());
+		const mail_inbox_entry* listed = m_book.find(m_selected_letter);
+		m_reply.set_enabled(listed != nullptr && can_reply(*listed));
+		m_send.set_enabled(can_send_now());
+		m_clear.set_enabled(can_clear_now());
+	}
+
+	bool mailbox_dialog::can_send_now() const
+	{
+		return !m_book.sending() && m_recipient_ready && viewer_may_send();
+	}
+
+	bool mailbox_dialog::can_clear_now() const
+	{
+		return !m_book.sending() && (!m_to->get_value().empty() || !m_subject->get_value().empty() ||
+		                             !m_body->empty() || !m_gold->get_value().empty() || !m_write_slots.empty());
 	}
 
 	//========================================================================
@@ -1349,18 +1314,18 @@ namespace hb::client
 		set_focus(order[static_cast<std::size_t>(index)]);
 	}
 
-	void mailbox_dialog::send(screen_context& ctx)
+	bool mailbox_dialog::send()
 	{
 		const std::string recipient = trimmed(m_to->get_value());
 		if (m_book.sending() || recipient.empty() || !viewer_may_send())
 		{
-			return;
+			return false;
 		}
-		ctx.audio.play_ui_click();
 		m_to->set_value(recipient);
 		store_draft();
 		set_focus(focus::none); // the letter is locked until the answer: the server replies once it is stored
 		m_book.request_send();
+		return true;
 	}
 
 	void mailbox_dialog::clear_draft()
@@ -1391,9 +1356,9 @@ namespace hb::client
 		if (incoming.type == event_type::key_down && incoming.key == key_code::enter)
 		{
 			// Enter moves on: To -> Subject -> the body; in the gold field it sends
-			if (m_focus == focus::gold)
+			if (m_focus == focus::gold && send())
 			{
-				send(ctx);
+				ctx.audio.play_ui_click();
 			}
 			else
 			{
@@ -1429,7 +1394,7 @@ namespace hb::client
 		                                         { return slot.box.contains(incoming.x, incoming.y); });
 		return on_slot || m_to->contains(incoming.x, incoming.y) || m_subject->contains(incoming.x, incoming.y) ||
 		       m_gold->contains(incoming.x, incoming.y) || m_body->field_bounds().contains(incoming.x, incoming.y) ||
-		       m_as_gm.bounds().contains(incoming.x, incoming.y) || m_clear.contains(incoming.x, incoming.y);
+		       m_as_gm.bounds().contains(incoming.x, incoming.y) || m_clear.bounds().contains(incoming.x, incoming.y);
 	}
 
 	bool mailbox_dialog::handle_write(const event& incoming, screen_context& ctx)
@@ -1464,11 +1429,27 @@ namespace hb::client
 				return true;
 			}
 		}
+		sync_buttons();
+		bool activated = false;
+		if (m_send.handle_event(incoming, ctx.audio, activated))
+		{
+			if (activated)
+			{
+				send();
+			}
+			return true;
+		}
+		if (m_clear.handle_event(incoming, ctx.audio, activated))
+		{
+			if (activated)
+			{
+				clear_draft();
+			}
+			return true;
+		}
 		if (incoming.type == event_type::mouse_move)
 		{
-			m_send_hover = m_send.contains(incoming.x, incoming.y);
-			m_clear_hover = m_clear.contains(incoming.x, incoming.y);
-			m_hover = m_send_hover && !viewer_may_send() ? hover_kind::send_blocked : hover_kind::none;
+			m_hover = m_send.hot() && !viewer_may_send() ? hover_kind::send_blocked : hover_kind::none;
 			m_hover_slot = no_item;
 			for (std::size_t index = 0; index < m_write_slots.size(); ++index)
 			{
@@ -1522,17 +1503,6 @@ namespace hb::client
 				field->begin_mouse_selection(incoming.x);
 				return true;
 			}
-		}
-		if (m_send.contains(incoming.x, incoming.y))
-		{
-			send(ctx);
-			return true;
-		}
-		if (m_clear.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			clear_draft();
-			return true;
 		}
 		set_focus(focus::none); // a press on nothing lets go of the keyboard
 		return false;
@@ -1632,7 +1602,7 @@ namespace hb::client
 				set_focus(focus::none);
 			}
 		}
-		const std::int64_t minute = now_seconds() / seconds_per_minute;
+		const std::int64_t minute = util::to_db(util::now_unix_seconds()) / seconds_per_minute;
 		if (minute != m_clock_minute)
 		{
 			m_clock_minute = minute;
@@ -1682,11 +1652,11 @@ namespace hb::client
 		m_rows.clear_hover();
 		m_hover = hover_kind::none;
 		m_hover_slot = no_item;
-		m_take_all_hover = false;
-		m_reply_hover = false;
-		m_delete_hover = false;
-		m_send_hover = false;
-		m_clear_hover = false;
+		m_take_all.clear_hover();
+		m_reply.clear_hover();
+		m_delete.clear_hover();
+		m_send.clear_hover();
+		m_clear.clear_hover();
 	}
 
 	//========================================================================
@@ -1737,8 +1707,8 @@ namespace hb::client
 			add_widget_value(out, "write.postage", widget_kind::list_item, lang::get(id_postage), m_postage_line,
 			                 std::format("postage={} gold={} total={} held={}", postage(), typed_gold(),
 			                             postage() + typed_gold(), m_book.viewer_gold()));
-			add_widget(out, "write.clear", widget_kind::button, lang::get(id_clear), m_clear);
-			add_widget(out, "write.send", widget_kind::button, lang::get(id_send), m_send,
+			add_widget(out, "write.clear", widget_kind::button, lang::get(id_clear), m_clear.bounds());
+			add_widget(out, "write.send", widget_kind::button, lang::get(id_send), m_send.bounds(),
 			           !m_book.sending() && !trimmed(m_to->get_value()).empty() && viewer_may_send());
 			m_body->agent_picker_widgets(out, "write.body.emoji.");
 		}
@@ -1772,14 +1742,15 @@ namespace hb::client
 				}
 				if (!m_letter_slots.empty())
 				{
-					add_widget(out, "letter.take_all", widget_kind::button, lang::get(id_take_all), m_take_all,
+					add_widget(out, "letter.take_all", widget_kind::button, lang::get(id_take_all), m_take_all.bounds(),
 					           m_take_queue.empty());
 				}
 				if (has_reply_address(*listed))
 				{
-					add_widget(out, "letter.reply", widget_kind::button, lang::get(id_reply), m_reply, can_reply(*listed));
+					add_widget(out, "letter.reply", widget_kind::button, lang::get(id_reply), m_reply.bounds(),
+					           can_reply(*listed));
 				}
-				add_widget(out, "letter.delete", widget_kind::button, lang::get(id_delete), m_delete);
+				add_widget(out, "letter.delete", widget_kind::button, lang::get(id_delete), m_delete.bounds());
 			}
 		}
 		if (m_answer_left > 0.0 && !m_answer_text.empty())
@@ -1790,5 +1761,29 @@ namespace hb::client
 		}
 	}
 #endif
+
+	void mailbox_dialog::cancel_page_press()
+	{
+		m_refresh.cancel_press();
+		m_take_all.cancel_press();
+		m_reply.cancel_press();
+		m_delete.cancel_press();
+		m_as_gm.cancel_press();
+		m_send.cancel_press();
+		m_clear.cancel_press();
+		m_panes.cancel_press();
+		m_body_scroll.cancel_press();
+		for (text_box* field : {m_to.get(), m_subject.get(), m_gold.get()})
+		{
+			if (field)
+			{
+				field->cancel_press();
+			}
+		}
+		if (m_body)
+		{
+			m_body->cancel_press();
+		}
+	}
 
 } // namespace hb::client

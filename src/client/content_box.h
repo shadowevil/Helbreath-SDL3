@@ -1,6 +1,9 @@
 #pragma once
 
+#include "asset_ids.h" // the kit button frames
+#include "events.h"
 #include "renderer.h"
+#include "ui_press_state.h"
 
 #include <array>
 #include <cstddef>
@@ -12,6 +15,7 @@ namespace hb::client
 
 	class font;
 	class font_cache;
+	class sound_manager;
 	class sprite;
 
 	// content_box_style::header values
@@ -133,6 +137,63 @@ namespace hb::client
 	                     std::string_view label, std::size_t base_frame, bool hovered, bool pressed,
 	                     kit_button_role role);
 
+	// HB-0618: the kit's text button - one control for every kit text button, its differences properties (the frame
+	// width, the role, enabled). Its rect is always its frame's own size (place() reads it from the buttons sheet, so
+	// a re-bake never strands a literal), its pointer state is press_state, and it fires on the kit's one activation
+	// rule: a left RELEASE inside a press that began inside (ui-kit.md sect. 14). It plays the click itself and shows
+	// the pressed frame while held.
+	class kit_button
+	{
+	public:
+		explicit kit_button(std::size_t base_frame, kit_button_role role = kit_button_role::secondary)
+			: m_base_frame(base_frame), m_role(role)
+		{
+		}
+
+		void set_frame(std::size_t base_frame) { m_base_frame = base_frame; }
+		void set_role(kit_button_role role) { m_role = role; }
+		// a disabled button draws greyed and never fires; a press on it is still the button's
+		void set_enabled(bool enabled);
+		[[nodiscard]] bool enabled() const { return m_enabled; }
+
+		// the frame's own size (draw_kit_button blits it at native size), from the buttons sheet
+		[[nodiscard]] static rect frame_size(sprite& buttons, std::size_t base_frame);
+		[[nodiscard]] rect frame_size(sprite& buttons) const { return frame_size(buttons, m_base_frame); }
+		// seats the button with its top-left at (x, y), at its frame's size
+		void place(sprite& buttons, int x, int y);
+		// takes a hidden button off the screen: it neither draws a rect nor takes a press
+		void unplace();
+		// the gap between a pair's two buttons
+		static constexpr int pair_gap = 12;
+		// a modal's answer row: `first` then `second`, centred as a pair in `area` with their tops at `y`
+		static void place_centred_pair(sprite& buttons, kit_button& first, kit_button& second, const rect& area, int y,
+		                               int gap = pair_gap);
+		// the pair's width (the answer row is a modal's widest fixed element, so it sizes the panel)
+		[[nodiscard]] static int pair_width(sprite& buttons, const kit_button& first, const kit_button& second,
+		                                    int gap = pair_gap);
+		[[nodiscard]] const rect& bounds() const { return m_bounds; }
+		[[nodiscard]] bool hot() const { return m_press.hot(); }
+
+		// Hover, the press that arms it and the release that fires it. true = consumed (a press inside, or the release
+		// of its own press); `activated` is set on the firing release (the click has played).
+		bool handle_event(const event& incoming, sound_manager& audio, bool& activated);
+		void clear_hover() { m_press.clear(); }
+		// lets go of an armed press without firing (a modal took the pointer)
+		void cancel_press() { m_press.disarm(); }
+
+		// a popup button: the role picks the regular or bold face
+		void render(renderer& target, sprite& buttons, const kit_button_faces& faces, std::string_view label) const;
+		// a button with one label face
+		void render(renderer& target, sprite& buttons, font& label_font, std::string_view label) const;
+
+	private:
+		std::size_t m_base_frame = ui_widgets::kit_btn_l_normal;
+		kit_button_role m_role = kit_button_role::secondary;
+		bool m_enabled = true;
+		rect m_bounds{};
+		press_state m_press;
+	};
+
 	// a horizontal 3-slice from pre-baked frames: caps at native size, the middle tiled (never stretched);
 	// dest.height should match the cap height
 	void draw_three_slice_h(renderer& target, sprite& kit, std::size_t left, std::size_t mid,
@@ -156,6 +217,9 @@ namespace hb::client
 	inline constexpr int ui_corner_radius_tooltip = 4; // tooltips, popups and say bubbles
 	inline constexpr int ui_corner_radius_tight = ui_corner_radius_tooltip / 2; // small elements: chips, pills, bars
 	inline constexpr int ui_corner_radius_wide = ui_corner_radius_tooltip * 2; // reserved for large panels
+	// not a fourth size but a shape: as round as the box allows (the clamp makes it a disc or a pill), for the unread
+	// badge and the presence dot
+	inline constexpr int ui_corner_radius_round = 1 << 16;
 
 	// A filled rectangle with `radius`-px rounded corners (alpha-blended, like fill_rect). Every rounded shape below is
 	// rasterised anti-aliased at the real output pixels, never drawn logical-size and scaled up (HB-0493).

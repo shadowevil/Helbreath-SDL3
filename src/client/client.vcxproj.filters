@@ -605,7 +605,7 @@
     <ClCompile Include="ui_return_pill.cpp">
       <Filter>engine\ui\widgets</Filter>
     </ClCompile>
-    <ClCompile Include="ui_dropdown.cpp">
+    <ClCompile Include="ui_list_popup.cpp">
       <Filter>engine\ui\widgets\popups</Filter>
     </ClCompile>
     <ClCompile Include="ui_emoji_picker.cpp">
@@ -784,6 +784,9 @@
     <ClInclude Include="drag_broker.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
+    <ClInclude Include="scoped_flag.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
     <ClInclude Include="drag_payload.h">
       <Filter>helbreath\dialogs\drag_drop</Filter>
     </ClInclude>
@@ -955,13 +958,16 @@
     <ClInclude Include="settings_screen.h">
       <Filter>helbreath\screens</Filter>
     </ClInclude>
+    <ClInclude Include="ui_math.h">
+      <Filter>engine\ui</Filter>
+    </ClInclude>
     <ClInclude Include="ui_colors.h">
       <Filter>engine\ui</Filter>
     </ClInclude>
     <ClInclude Include="ui_return_pill.h">
       <Filter>engine\ui\widgets</Filter>
     </ClInclude>
-    <ClInclude Include="ui_dropdown.h">
+    <ClInclude Include="ui_list_popup.h">
       <Filter>engine\ui\widgets\popups</Filter>
     </ClInclude>
     <ClInclude Include="ui_emoji_picker.h">

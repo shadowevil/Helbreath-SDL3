@@ -244,7 +244,6 @@ namespace hb::client
 		static constexpr color qty_box_fill{22, 20, 18, 235};
 		static constexpr color qty_box_border{110, 100, 84, 255};
 		static constexpr color qty_text_color{232, 224, 206, 255};
-		static constexpr color drag_veil{6, 6, 8, 165};             // darken the Sell content while an item is dragged over
 		static constexpr color drag_text_color{212, 200, 180, 205}; // dim "Sell Item" overlay
 		// the drop cue reads as a banner over the darkened list, so it is drawn at twice the body-bold size
 		static constexpr float sell_overlay_text_scale = 2.0f;

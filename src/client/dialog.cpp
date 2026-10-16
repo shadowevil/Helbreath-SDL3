@@ -8,6 +8,7 @@
 #include "graphics_settings.h"
 #include "item_drop_target.h"
 #include "lang.h"
+#include "scoped_flag.h"
 #include "screen.h"
 #include "sprite.h"
 #include "ui_colors.h"
@@ -320,6 +321,16 @@ namespace hb::client
 		         content_h + top_h + header_to_content_gap + housing + bottom + content_bottom_gap);
 	}
 
+	int dialog::content_width_for(int panel_w, screen_context& ctx) const
+	{
+		if (!draws_content_box_chrome())
+		{
+			return panel_w;
+		}
+		const int side = ctx.ui_widgets[ui_widgets::content_box].get_frame(ui_widgets::cb_thick_l).logical_width();
+		return std::max(0, panel_w - (2 * side + content_side_pad + content_right_pad));
+	}
+
 	int dialog::title_content_width(screen_context& ctx) const
 	{
 		if (m_title.empty() || header_kind() != header_bar || !draws_content_box_chrome())
@@ -351,7 +362,7 @@ namespace hb::client
 		style.bottom_ornament = false;
 		style.close_button = shows_close_button();
 		style.close_disabled = !can_close();
-		style.close_state = can_close() ? m_close_state : close_state_normal;
+		style.close_state = close_look();
 		style.defer_close_draw = true; // the close button is drawn later (after the contents) by render()
 		draw_content_box(target, kit, m_panel, style);
 		if (!m_title.empty())
@@ -451,7 +462,7 @@ namespace hb::client
 			close_style.show_label = header_kind() == header_bar;
 			close_style.close_button = true;
 			close_style.close_disabled = !can_close();
-			close_style.close_state = can_close() ? m_close_state : close_state_normal;
+			close_style.close_state = close_look();
 			draw_content_box_close_button(target, kit, m_panel, close_style);
 		}
 
@@ -461,6 +472,12 @@ namespace hb::client
 
 	// (see .claude/design/decisions/dialog-base-and-routing.md)
 	bool dialog::handle_event(const event& incoming_raw, screen_context& ctx)
+	{
+		const scoped_flag handling(m_handling);
+		return route_event(incoming_raw, ctx);
+	}
+
+	bool dialog::route_event(const event& incoming_raw, screen_context& ctx)
 	{
 		ensure_pages();
 
@@ -514,7 +531,7 @@ namespace hb::client
 
 		// an open popup gets first refusal: the header's controls (a filter dropdown), then the body's; an in-window
 		// dropdown list (HB-0612) gets the same first refusal without capturing the mouse
-		if (page_has_open_popup(page) || page_has_open_dropdown(page))
+		if (page_has_open_popup(page) || page_has_open_list_popup(page))
 		{
 			if (bands.header_area.height > 0 && handle_page_header_event(incoming, page, bands.header_area, ctx))
 			{
@@ -565,8 +582,7 @@ namespace hb::client
 		if (can_close())
 		{
 			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-			const bool over_close = content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y);
-			m_close_state = over_close ? close_state_hover : close_state_normal;
+			m_close.track(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y));
 		}
 		m_tabs.handle_event(incoming);
 		const bool over_footer = bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y);
@@ -600,9 +616,9 @@ namespace hb::client
 		{
 			// the title band hangs above the panel and counts as the window, as it does for the drag start
 			const bool over_title_band = m_title_band.contains(incoming.x, incoming.y);
-			if (!over_title_band && !m_panel.contains(incoming.x, incoming.y) && !over_ornament(incoming.x, incoming.y))
+			if (!hit(incoming.x, incoming.y))
 			{
-				return false; // outside the panel AND the title band: not ours, fall through to the world
+				return false; // outside the window's frame: not ours, fall through to the world
 			}
 			// the page gets first refusal over its VISIBLE content only (the inventory closes + cancels its drag
 			// there); anywhere else on the window, a right-press closes a dismissable window like its close button
@@ -626,11 +642,10 @@ namespace hb::client
 			return false;
 		}
 		sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
-		if (can_close() && content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y))
+		if (can_close() && m_close.press(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y)))
 		{
-			ctx.audio.play_ui_click();
-			dismiss();
-			return true;
+			m_close.track(true);
+			return true; // closes on the release inside (route_release)
 		}
 		if (m_grip.width > 0 && m_grip.contains(incoming.x, incoming.y)) // the grip overlaps the content's corner
 		{
@@ -660,10 +675,9 @@ namespace hb::client
 		{
 			return true;
 		}
-		if (m_title_band.contains(incoming.x, incoming.y) || m_panel.contains(incoming.x, incoming.y) ||
-		    over_ornament(incoming.x, incoming.y))
+		if (hit(incoming.x, incoming.y))
 		{
-			// only whitespace reaches here: the whole window is a drag handle. The grab offset is in RAW space so
+			// only whitespace reaches here (the tab band beside the tabs too): the whole window is a drag handle. The grab offset is in RAW space so
 			// the drag tracks the cursor 1:1 (see the mid-drag block in handle_event)
 			m_dragging = true;
 			m_drag_dx = incoming_raw.x - m_panel.x;
@@ -673,24 +687,83 @@ namespace hb::client
 		return false;
 	}
 
+	int dialog::close_look() const
+	{
+		if (!can_close())
+		{
+			return content_box_close_normal;
+		}
+		if (m_close.pressed())
+		{
+			return content_box_close_pressed;
+		}
+		return m_close.hot() ? content_box_close_hover : content_box_close_normal;
+	}
+
+	event dialog::released_nowhere(const event& incoming)
+	{
+		event outside = incoming;
+		outside.x = nowhere_coordinate;
+		outside.y = nowhere_coordinate;
+		return outside;
+	}
+
+	void dialog::cancel_press()
+	{
+		m_close.disarm();
+		// a move or resize cut short ends as a release would: where the panel is now, snapped and saved
+		if (m_dragging)
+		{
+			m_dragging = false;
+			on_window_drag_end(); // e.g. the minimap snaps to the nearest corner
+			m_geometry_dirty = true;
+		}
+		if (m_resize.active())
+		{
+			m_resize.end();
+			m_geometry_dirty = true;
+		}
+		for (scroll_view& scroll : m_page_scroll)
+		{
+			scroll.cancel_press();
+		}
+		cancel_page_press();
+	}
+
 	bool dialog::route_release(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
 	{
-		if (bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y))
+		if (incoming.button == mouse_button::left && m_close.armed())
 		{
-			handle_page_header_event(incoming, page, bands.header_area, ctx);
-			return true;
+			sprite& kit = ctx.ui_widgets[ui_widgets::content_box];
+			bool fired = false;
+			m_close.release(content_box_close_rect(kit, m_panel).contains(incoming.x, incoming.y), fired);
+			if (fired && can_close())
+			{
+				ctx.audio.play_ui_click();
+				dismiss();
+			}
+			return true; // the release of the X's own press
 		}
-		if (bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y))
+		// Every release reaches the header's, the footer's and the body's controls wherever it lands: only the control
+		// that took the press fires or consumes it, and every other one lets go of a stale press (no control stays armed
+		// across bands). The bands stay opaque: a release over one never falls through to what is behind the window.
+		bool consumed = false;
+		if (bands.header_area.height > 0)
 		{
-			// the band's own controls get the release (the circle strip commits on it), then it goes no further
-			handle_page_footer_event(incoming, page, bands.footer_area, ctx);
-			return true; // the band is opaque: the release never reaches what is behind it
+			consumed = handle_page_header_event(incoming, page, bands.header_area, ctx);
 		}
-		if (bands.scroll->handle_event(incoming) || handle_page_event(incoming, page, ctx))
+		if (bands.footer_area.height > 0)
 		{
-			return true;
+			consumed = handle_page_footer_event(incoming, page, bands.footer_area, ctx) || consumed;
 		}
-		return false;
+		const bool in_header = bands.header_area.height > 0 && bands.header_area.contains(incoming.x, incoming.y);
+		const bool in_footer = bands.footer_area.height > 0 && bands.footer_area.contains(incoming.x, incoming.y);
+		// over a band the body hears a release OUTSIDE its controls: a body button scrolled under the band only lets
+		// go, never fires through it
+		const event body_release = in_header || in_footer ? released_nowhere(incoming) : incoming;
+		consumed = bands.scroll->handle_event(body_release) || consumed;
+		consumed = handle_page_event(body_release, page, ctx) || consumed;
+		return consumed || in_header || in_footer;
 	}
 
 	bool dialog::route_key(const event& incoming, int page, const page_bands& bands, screen_context& ctx)
@@ -998,7 +1071,40 @@ namespace hb::client
 			prime(*window, *m_ctx); // size + place BEFORE the first render; if m_ctx is not set yet (a dialog
 			                        // opened in a screen's ctor), the first render pass primes it instead.
 		}
+		if (window->tier() == dialog_tier::modal)
+		{
+			cancel_presses_beneath();
+			if (m_on_modal_opened)
+			{
+				m_on_modal_opened();
+			}
+		}
 		m_dialogs.push_back(std::move(window));
+	}
+
+	void dialog_manager::cancel_presses_beneath()
+	{
+		// a modal opened from inside a drop being delivered is that drop's own answer: leave everything as it is
+		if (m_broker.resolving())
+		{
+			return;
+		}
+		m_broker.cancel(); // a live item drag snaps home, dropping nothing
+		// a copy: a window's cancel must not invalidate the walk; the window whose handler opens the modal keeps its
+		// press (it is being released into this modal right now)
+		std::vector<dialog*> windows;
+		windows.reserve(m_dialogs.size());
+		for (const std::unique_ptr<dialog>& open : m_dialogs)
+		{
+			windows.push_back(open.get());
+		}
+		for (dialog* window : windows)
+		{
+			if (!window->handling())
+			{
+				window->cancel_press();
+			}
+		}
 	}
 
 	void dialog_manager::prime(dialog& window, screen_context& ctx)
@@ -1513,8 +1619,37 @@ namespace hb::client
 		return modal;
 	}
 
+	bool dialog_manager::route_release_to_all(const event& incoming, screen_context& ctx, bool modal)
+	{
+		// a release reaches every window (top first), so a control armed in one window lets go even when the release
+		// lands over another; whichever window's control owned the press consumes it
+		// the stack is snapshotted, since a release's action may open or close windows; one closed meanwhile is skipped
+		std::vector<dialog*> windows;
+		windows.reserve(m_dialogs.size());
+		for (std::size_t k = m_dialogs.size(); k-- > 0;)
+		{
+			windows.push_back(m_dialogs[k].get());
+		}
+		bool consumed = false;
+		for (dialog* window : windows)
+		{
+			const bool still_open = std::ranges::any_of(m_dialogs, [window](const std::unique_ptr<dialog>& open)
+			                                            { return open.get() == window; });
+			if (!still_open || (modal && window->tier() != dialog_tier::modal))
+			{
+				continue;
+			}
+			consumed = window->handle_event(incoming, ctx) || consumed;
+		}
+		return consumed || modal; // a modal swallows clicks even outside its panel
+	}
+
 	bool dialog_manager::route_button(const event& incoming, screen_context& ctx, bool modal)
 	{
+		if (incoming.type == event_type::mouse_button_up)
+		{
+			return route_release_to_all(incoming, ctx, modal);
+		}
 		const std::size_t size_before = m_dialogs.size();
 		dialog* top_before = m_dialogs.back().get();
 		for (std::size_t k = m_dialogs.size(); k-- > 0;)
@@ -1536,7 +1671,24 @@ namespace hb::client
 				return true;
 			}
 		}
-		return modal; // a modal swallows clicks even outside its panel
+		// HB-0618: a press on a window's frame is the window layer's even when nothing in it took the press, so the
+		// world never sees the press, its hold (hold-to-walk) or its release
+		return modal || press_on_any_frame(incoming, ctx);
+	}
+
+	bool dialog_manager::press_on_any_frame(const event& press, const screen_context& ctx) const
+	{
+		for (const std::unique_ptr<dialog>& window : m_dialogs)
+		{
+			int local_x = 0;
+			int local_y = 0;
+			window->screen_point_local(ctx, press.x, press.y, local_x, local_y);
+			if (window->hit(local_x, local_y))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void dialog_manager::update(double step_seconds, screen_context& ctx)
@@ -1798,17 +1950,30 @@ namespace hb::client
 		}
 	}
 
-	int confirm_dialog::page_content_height(int /*page*/) const
+	void confirm_dialog::on_open(screen_context& ctx)
 	{
-		return content_height;
+		const int content_w = content_width_for(panel_width, ctx);
+		font& body = ctx.dialog_font_regular;
+		// the same faces render_contents lays the message out with, so the measure is the drawn block
+		const rich_text::block& laid =
+			m_body.layout(m_message, {}, rich_text::all_syntax,
+			              rich_text::faces{body, nullptr, nullptr, nullptr, 1.0f, line_row_gap}, content_w);
+		const int button_h = m_keep.frame_size(ctx.ui_widgets[ui_widgets::buttons]).height;
+		m_content_h = content_top_margin + laid.height + countdown_top_gap + body.get_line_height() +
+		              countdown_to_button_gap + button_h + btn_bottom_margin;
+		set_content_size(content_w, m_content_h, ctx);
 	}
 
-	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	int confirm_dialog::page_content_height(int /*page*/) const
 	{
-		const int by = area.y + area.height - btn_h - btn_bottom_margin;
-		const int bx = area.x + (area.width - (btn_w * 2 + btn_gap)) / 2;
-		m_keep_rect = rect{bx, by, btn_w, btn_h};
-		m_revert_rect = rect{bx + btn_w + btn_gap, by, btn_w, btn_h};
+		return m_content_h;
+	}
+
+	void confirm_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+	{
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const int by = area.y + area.height - m_keep.frame_size(buttons).height - btn_bottom_margin;
+		kit_button::place_centred_pair(buttons, m_keep, m_revert, area, by);
 	}
 
 	void confirm_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -1825,44 +1990,46 @@ namespace hb::client
 
 		// Keep is the action the popup asks for (bold); Revert backs out
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_keep_rect, lang::get("settings.confirm_keep"),
-		                ui_widgets::kit_btn_l_normal, m_keep_hover, false, kit_button_role::primary);
-		draw_kit_button(target, buttons, ctx.dialog_button_faces(), m_revert_rect, lang::get("settings.confirm_revert"),
-		                ui_widgets::kit_btn_l_normal, m_revert_hover, false, kit_button_role::secondary);
+		m_keep.render(target, buttons, ctx.dialog_button_faces(), lang::get("settings.confirm_keep"));
+		m_revert.render(target, buttons, ctx.dialog_button_faces(), lang::get("settings.confirm_revert"));
 	}
 
 	bool confirm_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (m_keep.handle_event(incoming, ctx.audio, activated))
 		{
-			m_keep_hover = m_keep_rect.contains(incoming.x, incoming.y);
-			m_revert_hover = m_revert_rect.contains(incoming.x, incoming.y);
-			return false;
+			if (activated)
+			{
+				answer(true);
+			}
+			return true;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
+		if (m_revert.handle_event(incoming, ctx.audio, activated))
 		{
-			if (m_keep_rect.contains(incoming.x, incoming.y))
+			if (activated)
 			{
-				answer(true, ctx);
-				return true;
+				answer(false);
 			}
-			if (m_revert_rect.contains(incoming.x, incoming.y))
-			{
-				answer(false, ctx);
-				return true;
-			}
+			return true;
 		}
 		if (incoming.type == event_type::key_down && incoming.key == key_code::escape)
 		{
-			answer(false, ctx); // Escape is Revert, the safe way out of a risky change
+			ctx.audio.play_ui_click();
+			answer(false); // Escape is Revert, the safe way out of a risky change
 			return true;
 		}
 		return false;
 	}
 
-	void confirm_dialog::answer(bool keep, screen_context& ctx)
+	void confirm_dialog::cancel_page_press()
 	{
-		ctx.audio.play_ui_click();
+		m_keep.cancel_press();
+		m_revert.cancel_press();
+	}
+
+	void confirm_dialog::answer(bool keep)
+	{
 		const std::function<void()>& action = keep ? m_on_keep : m_on_revert;
 		if (action)
 		{
@@ -1877,8 +2044,8 @@ namespace hb::client
 	{
 		static_cast<void>(ctx);
 		// the same lang ids render_contents draws, so the reported label is localized exactly as it appears
-		add_widget(out, "keep", widget_kind::button, lang::get("settings.confirm_keep"), m_keep_rect);
-		add_widget(out, "revert", widget_kind::button, lang::get("settings.confirm_revert"), m_revert_rect);
+		add_widget(out, "keep", widget_kind::button, lang::get("settings.confirm_keep"), m_keep.bounds());
+		add_widget(out, "revert", widget_kind::button, lang::get("settings.confirm_revert"), m_revert.bounds());
 	}
 #endif
 

@@ -6,6 +6,7 @@
 #include "sprite.h"
 #include "ui_badges.h"
 #include "ui_colors.h"
+#include "ui_list_popup.h" // the dropdown's popup chrome
 
 #include <algorithm>
 #include <array>
@@ -71,6 +72,20 @@ namespace hb::client
 		            m_viewport.height};
 	}
 
+	rect scroll_thumb_rect(const rect& track, int visible, int total, double offset, int min_length)
+	{
+		const int length = std::clamp(static_cast<int>(std::lround(static_cast<double>(track.height) *
+		                                                            static_cast<double>(visible) /
+		                                                            static_cast<double>(std::max(1, total)))),
+		                              std::min(min_length, track.height), std::max(0, track.height));
+		const int travel = std::max(0, track.height - length);
+		const int scrollable = std::max(0, total - visible);
+		const int along = scrollable > 0 ? static_cast<int>(std::lround(static_cast<double>(travel) * offset /
+		                                                                static_cast<double>(scrollable)))
+		                                 : 0;
+		return rect{track.x, track.y + std::clamp(along, 0, travel), track.width, length};
+	}
+
 	rect scroll_view::thumb_rect() const
 	{
 		constexpr int scrollbar_min_thumb = 18;
@@ -80,15 +95,7 @@ namespace hb::client
 		{
 			return rail;
 		}
-		const double visible_fraction = static_cast<double>(m_viewport.height) / static_cast<double>(m_content_height);
-		int thumb_h = static_cast<int>(visible_fraction * rail.height + 0.5);
-		thumb_h = std::clamp(thumb_h, scrollbar_min_thumb, rail.height);
-		const int travel = rail.height - thumb_h;
-		const int limit = max_scroll();
-		const int thumb_y =
-			rail.y +
-			(limit > 0 ? static_cast<int>(static_cast<double>(m_scroll_display) / limit * travel + 0.5) : 0);
-		return rect{rail.x, thumb_y, rail.width, thumb_h};
+		return scroll_thumb_rect(rail, m_viewport.height, m_content_height, m_scroll_display, scrollbar_min_thumb);
 	}
 
 	void scroll_view::update(double step_seconds)
@@ -581,7 +588,7 @@ namespace hb::client
 			{
 				break;
 			}
-			target.fill_rect(rect{cx + row, cy + row, row_w, 1}, caret_color);
+			target.fill_rect(rect{cx + row, cy + row, row_w, 1}, ui_colors::dropdown_caret);
 		}
 	}
 
@@ -603,7 +610,22 @@ namespace hb::client
 		{
 			m_selected = 0;
 		}
-		m_scroll = 0;
+		m_list.scroll_to_top();
+		sync_list();
+	}
+
+	void dropdown::set_bounds(const rect& box)
+	{
+		m_box = box;
+		sync_list();
+	}
+
+	void dropdown::sync_list()
+	{
+		const rect pr = popup_rect();
+		m_list.set_uniform(static_cast<int>(m_options.size()), option_height);
+		m_list.set_view_height(pr.height);
+		m_list.place(pr, pr);
 	}
 
 	void dropdown::set_selected(int index)
@@ -632,11 +654,6 @@ namespace hb::client
 		return std::min({rows, by_space, m_max_visible});
 	}
 
-	int dropdown::max_scroll() const
-	{
-		return std::max(0, static_cast<int>(m_options.size()) - visible_rows());
-	}
-
 	rect dropdown::popup_rect() const
 	{
 		const int h = visible_rows() * option_height;
@@ -649,8 +666,7 @@ namespace hb::client
 	rect dropdown::option_rect(std::size_t index) const
 	{
 		const rect pr = popup_rect();
-		const int row = static_cast<int>(index) - m_scroll; // shifted up by the scroll offset
-		return rect{pr.x, pr.y + row * option_height, pr.width, option_height};
+		return rect{pr.x, m_list.row_y(static_cast<int>(index)), pr.width, option_height};
 	}
 
 	void dropdown::set_enabled(bool on)
@@ -665,19 +681,18 @@ namespace hb::client
 	void dropdown::set_visible_count(int rows)
 	{
 		m_max_visible = std::max(1, rows);
+		sync_list();
 	}
 
 	void dropdown::render_closed(renderer& target, sprite& kit, font& label_font) const
 	{
-		constexpr color field_text_disabled{108, 99, 84, 255}; // muted parchment for a grayed-out (disabled) field
-
 		static_cast<void>(kit);
 		const int text_y = m_box.y + (m_box.height - label_font.get_line_height()) / 2;
 		if (!m_enabled)
 		{
 			// grayed-out: muted text and no caret, so it reads as "not applicable here"
 			draw_field_box(target, m_box, false, ui_colors::dropdown_field_fill);
-			label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, field_text_disabled);
+			label_font.draw_text(target, selected_text(), m_box.x + field_text_pad, text_y, ui_colors::field_text_disabled);
 			return;
 		}
 		draw_field_box(target, m_box, m_open, ui_colors::dropdown_field_fill);
@@ -692,33 +707,32 @@ namespace hb::client
 		{
 			return;
 		}
+		// HB-0618: the kit list popup's chrome (the emoji picker's and the command palette's): square where it meets the
+		// box, rounded beyond, the hovered row washed, the scrollbar on the right when the list is longer than the window
 		const rect pr = popup_rect();
-		draw_field_box(target, pr, true, ui_colors::dropdown_popup_fill);
+		const list_popup_direction direction = pr.y >= m_box.y + m_box.height ? list_popup_direction::down
+		                                                                      : list_popup_direction::up;
+		draw_list_popup_panel(target, pr, direction, ui_colors::dropdown_popup_fill);
+		const list_popup_metrics metrics{};
 		const int rows = static_cast<int>(m_options.size());
 		const int visible = visible_rows();
 		// only the visible window of options - each lands inside pr by construction, so no clip is needed
-		for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
+		const int first = first_visible();
+		for (int i = first; i < first + visible && i < rows; ++i)
 		{
 			const rect row = option_rect(static_cast<std::size_t>(i));
 			if (i == m_hover)
 			{
-				target.fill_rect(rect{row.x + option_hover_inset, row.y, row.width - 2 * option_hover_inset,
-				                      row.height},
-				                 ui_colors::form_option_hover);
+				draw_list_popup_selection(target, metrics, pr, row.y, row.height);
 			}
 			const int text_y = row.y + (row.height - label_font.get_line_height()) / 2;
 			const color ink = (i == m_selected) ? ui_colors::gold_title : ui_colors::panel_body;
 			label_font.draw_text(target, m_options[static_cast<std::size_t>(i)], row.x + field_text_pad, text_y, ink);
 		}
-		// a thin scroll thumb on the right edge when the list is taller than the visible window
 		if (rows > visible)
 		{
-			constexpr int track_w = 2;
-			const int track_x = pr.x + pr.width - track_w - 1;
-			const int thumb_h = std::max(popup_min_thumb_h, pr.height * visible / rows);
-			const int thumb_y = pr.y + (max_scroll() > 0 ? (pr.height - thumb_h) * m_scroll / max_scroll() : 0);
-			target.fill_rect(rect{track_x, pr.y, track_w, pr.height}, ui_colors::form_field_border);
-			target.fill_rect(rect{track_x, thumb_y, track_w, thumb_h}, caret_color);
+			const rect track = list_popup_track(metrics, pr, pr.height - 2 * metrics.pad_y);
+			draw_list_popup_scrollbar(target, metrics, track, visible, rows, first);
 		}
 	}
 
@@ -732,42 +746,25 @@ namespace hb::client
 		}
 		if (m_open)
 		{
-			const int rows = static_cast<int>(m_options.size());
-			const int visible = visible_rows();
+			sync_list(); // the owner may have moved the box since the list was placed
 			if (incoming.type == event_type::mouse_wheel)
 			{
-				m_scroll = std::clamp(m_scroll - incoming.wheel, 0, max_scroll());
+				m_list.scroll_by(-incoming.wheel * option_height); // a notch is one option, wherever the pointer is
 				return true;
 			}
 			if (incoming.type == event_type::mouse_move)
 			{
-				m_hover = -1;
-				for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
-				{
-					if (option_rect(static_cast<std::size_t>(i)).contains(incoming.x, incoming.y))
-					{
-						m_hover = i;
-						break;
-					}
-				}
+				m_hover = m_list.row_at(incoming.x, incoming.y);
 				return true;
 			}
 			if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
 			{
-				for (int i = m_scroll; i < m_scroll + visible && i < rows; ++i)
+				if (const int picked = m_list.row_at(incoming.x, incoming.y); picked >= 0 && picked != m_selected)
 				{
-					if (option_rect(static_cast<std::size_t>(i)).contains(incoming.x, incoming.y))
-					{
-						if (i != m_selected)
-						{
-							m_selected = i;
-							changed = true;
-						}
-						m_open = false;
-						return true;
-					}
+					m_selected = picked;
+					changed = true;
 				}
-				m_open = false; // a click anywhere else closes the list
+				m_open = false; // a pick, or a click anywhere else, closes the list
 				return true;
 			}
 			return incoming.type == event_type::mouse_button_up; // swallow the release that follows a pick
@@ -777,7 +774,8 @@ namespace hb::client
 		{
 			m_open = true;
 			m_hover = m_selected;
-			m_scroll = std::clamp(m_selected - visible_rows() / 2, 0, max_scroll()); // open near the selection
+			sync_list();
+			m_list.scroll_to((m_selected - visible_rows() / 2) * option_height); // open near the selection
 			return true;
 		}
 		return false;
@@ -935,7 +933,7 @@ namespace hb::client
 		{
 			look = checkbox_look::disabled;
 		}
-		else if (m_hot)
+		else if (m_pointer.hot())
 		{
 			look = checkbox_look::hover;
 		}
@@ -947,18 +945,30 @@ namespace hb::client
 	bool toggle::handle_event(const event& incoming, bool& changed)
 	{
 		changed = false;
+		const bool inside = m_row.contains(incoming.x, incoming.y);
 		if (incoming.type == event_type::mouse_move)
 		{
 			// track the hover for the lit-box cue but never consume the move: the page's hover hints and every
 			// later control in the routing order need the same stream.
-			m_hot = m_row.contains(incoming.x, incoming.y);
+			m_pointer.track(inside);
 			return false;
 		}
-		if (m_enabled && incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_row.contains(incoming.x, incoming.y))
+		if (incoming.button != mouse_button::left)
 		{
-			m_value = !m_value;
-			changed = true;
+			return false;
+		}
+		if (incoming.type == event_type::mouse_button_down)
+		{
+			return m_pointer.press(inside && m_enabled);
+		}
+		bool fired = false;
+		if (incoming.type == event_type::mouse_button_up && m_pointer.release(inside, fired))
+		{
+			if (fired && m_enabled)
+			{
+				m_value = !m_value;
+				changed = true;
+			}
 			return true;
 		}
 		return false;

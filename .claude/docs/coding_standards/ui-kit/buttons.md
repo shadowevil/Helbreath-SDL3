@@ -1,0 +1,109 @@
+# buttons: kit_button, icon_button, press_state
+
+_Entry of the UI kit index (`../ui-kit.md`, sect. 14). Read before placing, drawing or handling any button or other press-and-release control._
+
+**What it is.** The kit's pressables: `kit_button` (text button on the baked kit art), `icon_button` (one Material
+glyph in a small well), and `press_state`, the pointer core both share.
+
+## Use it when / don't
+
+- Use `kit_button` for every text button: screens, dialogs, popups. It sizes itself from its frame, picks the
+  frame by state, centres the label, plays the click and fires on release-inside.
+- Use `icon_button` for an icon-only square (send, message, remove, refresh).
+- Use `press_state` directly for any new pressable that is neither (a chip, a pill, a close X): it is the one
+  hover / armed / fire convention. Never hand-write hover booleans.
+- Don't use a button for a choice: a tab, a segmented option or a list row picks on the PRESS, not the release
+  (see `toggles-sliders-and-choices.md` and `layout-pieces.md`). Don't use `draw_kit_button` straight from a
+  screen for a new control: wrap it in a `kit_button` so the activation rule comes with it.
+
+## API (`content_box.h`, `ui_icon_button.h`, `ui_press_state.h`)
+
+- `kit_button(base_frame, role = kit_button_role::secondary)`; `set_frame`, `set_role`, `set_enabled`.
+- `kit_button::frame_size(sprite& buttons, base_frame)` and `place(buttons, x, y)`: the rect is the frame's own
+  size, read from the sheet. `unplace()` takes a hidden button off screen.
+- `kit_button::place_centred_pair(buttons, first, second, area, y, gap = pair_gap)` and `pair_width(...)`: a
+  modal's answer row, centred, and its width (the row sizes the panel).
+- `handle_event(event, sound_manager&, bool& activated)`: true = consumed; `activated` is set on the firing
+  release, and the click has already played. `cancel_press()` lets go of an armed press. `clear_hover()`.
+- `render(target, buttons, kit_button_faces, label)`: a popup button, the role picks the regular or bold face.
+  `render(target, buttons, font&, label)`: one face.
+- `kit_button_role`: `secondary` (regular label: Cancel, No, Close) and `primary` (bold: OK, Yes, Buy).
+  `kit_button_faces{regular, bold}` come from `screen_context::general_button_faces()` /
+  `dialog_button_faces()`.
+- Underneath: `draw_kit_button(target, buttons, font, area, label, base_frame, hovered, pressed)` (+ a faces/role
+  overload and `draw_kit_button_disabled`). Frames are consecutive per width: `base_frame` + 0 normal, +1 hover,
+  +2 pressed.
+- `icon_button`: `set_icon(codepoint)` (a `ui_icons.h` constant), `set_bounds`, `set_enabled`, `cancel_press`,
+  `render(target, icon_face)`, `handle_event(event, audio, activated)`; `icon_button_font(fonts, draw_scale)`,
+  `icon_button_size` (18), `icon_button_em`.
+- `press_state`: `hot()`, `armed()`, `pressed()` (the held look), `handle(event, inside, enabled, fired)`,
+  `disarm()`, `clear()`; `track` / `press` / `release` are the pieces `handle` is built from.
+
+## Example
+
+Adapted from `yes_no_dialog.cpp` (place in layout, render, route events, cancel on modal):
+
+```cpp
+// header: kit_button m_yes{button_frame, kit_button_role::primary};
+//         kit_button m_no{button_frame, kit_button_role::secondary};
+
+void my_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
+{
+	sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+	const rect button = m_yes.frame_size(buttons);
+	const int by = area.y + area.height - button.height - btn_bottom_pad;
+	kit_button::place_centred_pair(buttons, m_yes, m_no, area, by);
+}
+
+void my_dialog::render_contents(renderer& target, int /*page*/, const rect& /*area*/, screen_context& ctx)
+{
+	sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+	m_yes.render(target, buttons, ctx.dialog_button_faces(), lang::get(m_yes_id));
+	m_no.render(target, buttons, ctx.dialog_button_faces(), lang::get(m_no_id));
+}
+
+bool my_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
+{
+	bool activated = false;
+	if (m_yes.handle_event(incoming, ctx.audio, activated))
+	{
+		if (activated)
+		{
+			answer(true);
+		}
+		return true;
+	}
+	return false;
+}
+
+void my_dialog::cancel_page_press()
+{
+	m_yes.cancel_press();
+	m_no.cancel_press();
+}
+```
+
+Other references: `main_menu_screen::button_rect`, `login_screen::button_rect` (a row of buttons sized from the
+frame); `ui_message_input.cpp` (an `icon_button` send seated in a field); `chat_social_pane.cpp` (icon buttons in
+list rows).
+
+## Properties and variants (extend, don't fork)
+
+Differences between kit buttons are PROPERTIES of `kit_button`: the frame width (`base_frame`), the `role`, and
+`enabled`. A new look (a danger button, a round one) is a new property with its own render path inside
+`kit_button`, never a `button_round` or `button_yellow` sibling (user, 2026-10-16). Same for `icon_button`: another
+glyph is `set_icon`, another look is a property.
+
+## Gotchas
+
+- **The rect must equal the frame's own size.** `draw_kit_button` blits the frame at its NATIVE size, no
+  stretching, and only centres the label on the rect you pass. Query the frame
+  (`buttons.get_frame(ui_widgets::kit_btn_*_normal).logical_width()/logical_height()`, or `kit_button::place`) and
+  never trust the size comments in `asset_ids.h`: they go stale when art is re-baked.
+- **Activation is release-inside** (index, "Before writing UI"): fires on a left release inside a press that began
+  inside; dragging off cancels. A disabled button still takes (and swallows) the press so it never reaches what is
+  behind it.
+- **A held press needs a `cancel_press()`** and its owner's call (a dialog forwards in `cancel_page_press()`).
+- **Every popup has a button** and the primary label is bold: `popups.md`.
+- Colours: `ui_colors::button_label`, `button_label_shadow`, `button_label_disabled`, `button_disabled_tint`; icon
+  button inks `ui_colors::icon_button_*`. Never a literal.

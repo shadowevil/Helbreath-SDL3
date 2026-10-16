@@ -1,7 +1,7 @@
 #include "skills_dialog.h"
 
 #include "asset_ids.h"
-#include "content_box.h" // stroke_rounded_rect, ui_corner_radius_tight
+#include "content_box.h"
 #include "content_cache.h"
 #include "font.h"
 #include "font_cache.h"
@@ -13,6 +13,7 @@
 #include "sound_manager.h"
 #include "spell_text.h" // element_name - the element-resist "raised by" line
 #include "sprite.h"
+#include "ui_badges.h" // draw_chip - the PLACEHOLDER stamp
 #include "ui_colors.h"
 #include "ui_controls.h" // draw_field_box - the empty icon slots
 #include "ui_icons.h"
@@ -539,16 +540,17 @@ namespace hb::client
 	void skills_dialog::draw_placeholder_stamp(renderer& target, const rect& area, int text_bottom,
 	                                           screen_context& ctx) const
 	{
-		font& face = ctx.dialog_font_label_bold;
-		const rect mark{area.x + area.width - stamp_margin - m_stamp_width - 2 * stamp_pad_x,
-		                area.y + area.height - stamp_margin - m_stamp_line - 2 * stamp_pad_y,
-		                m_stamp_width + 2 * stamp_pad_x, m_stamp_line + 2 * stamp_pad_y};
+		// the kit's outline chip, in the unmet-requirement red, sized to the bold label face
+		const chip_metrics metrics{.pad_x = stamp_pad_x, .height = m_stamp_line + 2 * stamp_pad_y};
+		const int width = m_stamp_width + 2 * (metrics.pad_x + metrics.border);
+		const rect mark{area.x + area.width - stamp_margin - width, area.y + area.height - stamp_margin - metrics.height,
+		                width, metrics.height};
 		if (mark.y < text_bottom + stamp_margin)
 		{
 			return;
 		}
-		stroke_rounded_rect(target, mark, ui_corner_radius_tight, ui_colors::requirement_unmet);
-		face.draw_text(target, m_stamp_text, mark.x + stamp_pad_x, mark.y + stamp_pad_y, ui_colors::requirement_unmet);
+		draw_chip(target, ctx.dialog_font_label_bold, mark, m_stamp_text, ui_colors::requirement_unmet,
+		          chip_look::outline, false, metrics);
 	}
 
 	bool skills_dialog::handle_page_event(const event& incoming, int page, screen_context& ctx)

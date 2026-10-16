@@ -319,9 +319,11 @@ namespace hb::client
 
 	int settings_dialog::footer_need_width(screen_context& ctx) const
 	{
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
 		const int apply = ctx.dialog_font_regular.measure_text(lang::get("settings.apply_prompt")) + apply_prompt_gap +
-		                  apply_w;
-		const int session = switch_btn_w + session_btn_gap + logout_btn_w;
+		                  m_apply.frame_size(buttons).width;
+		const int session =
+			m_switch.frame_size(buttons).width + session_btn_gap + m_logout.frame_size(buttons).width;
 		return std::max(apply, session);
 	}
 
@@ -341,11 +343,14 @@ namespace hb::client
 	{
 		const bool has_footer =
 			which == settings_catalog::category::graphics || which == settings_catalog::category::system;
-		return page_height(which) + 2 * pane_inset + (has_footer ? footer_band_h : 0);
+		return page_height(which) + 2 * pane_inset + (has_footer ? m_footer_band_h : 0);
 	}
 
 	void settings_dialog::measure(screen_context& ctx)
 	{
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		m_footer_band_h = std::max({m_apply.frame_size(buttons).height, m_switch.frame_size(buttons).height,
+		                            m_logout.frame_size(buttons).height}) + 2 * footer_pad;
 		m_control_w = measure_control_width(ctx);
 		// the release categories set the page size, so a test build's Debug page never widens or heightens it (only
 		// the list's own Debug entry counts, below, since the list never scrolls)
@@ -395,12 +400,12 @@ namespace hb::client
 		// the Graphics footer only takes space (and shows the Apply button) while a change is pending
 		if (which == settings_catalog::category::graphics && resolution_pending())
 		{
-			return footer_band_h;
+			return m_footer_band_h;
 		}
 		// the System footer carries the in-game Switch Character / Logout buttons (only when those actions are wired)
 		if (which == settings_catalog::category::system && has_session_actions())
 		{
-			return footer_band_h;
+			return m_footer_band_h;
 		}
 		return 0;
 	}
@@ -417,19 +422,17 @@ namespace hb::client
 		return false;
 	}
 
-	rect settings_dialog::apply_button_rect(const rect& footer) const
+	void settings_dialog::place_footer_buttons(const rect& footer, sprite& buttons)
 	{
-		return rect{footer.x + footer.width - footer_pad - apply_w, footer.y + (footer.height - apply_h) / 2,
-		            apply_w, apply_h};
-	}
-
-	void settings_dialog::system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const
-	{
+		const rect apply = m_apply.frame_size(buttons);
+		m_apply.place(buttons, footer.x + footer.width - footer_pad - apply.width,
+		              footer.y + (footer.height - apply.height) / 2);
 		// Switch Character then Logout, anchored bottom-left; each vertically centred on its own height
+		const rect switch_size = m_switch.frame_size(buttons);
 		const int sx = footer.x + footer_pad;
-		switch_rect = rect{sx, footer.y + (footer.height - switch_btn_h) / 2, switch_btn_w, switch_btn_h};
-		logout_rect = rect{sx + switch_btn_w + session_btn_gap, footer.y + (footer.height - logout_btn_h) / 2,
-		                   logout_btn_w, logout_btn_h};
+		m_switch.place(buttons, sx, footer.y + (footer.height - switch_size.height) / 2);
+		m_logout.place(buttons, sx + switch_size.width + session_btn_gap,
+		               footer.y + (footer.height - m_logout.frame_size(buttons).height) / 2);
 	}
 
 	const std::vector<bound_setting>& settings_dialog::active_rows() const
@@ -745,24 +748,20 @@ namespace hb::client
 		const rect footer = m_panes.footer_rect(pane_side::right);
 		// a subtle rule over the fixed footer, then its buttons
 		target.fill_rect(rect{footer.x, footer.y, footer.width, section_rule_thickness}, ui_colors::section_rule);
+		place_footer_buttons(footer, ctx.ui_widgets[ui_widgets::buttons]);
 		if (active_category() == settings_catalog::category::system)
 		{
-			render_system_footer(target, footer, ctx);
+			render_system_footer(target, ctx);
 			return;
 		}
 		render_apply_footer(target, footer, ctx);
 	}
 
-	void settings_dialog::render_system_footer(renderer& target, const rect& footer, screen_context& ctx)
+	void settings_dialog::render_system_footer(renderer& target, screen_context& ctx)
 	{
-		rect switch_rect{};
-		rect logout_rect{};
-		system_footer_buttons(footer, switch_rect, logout_rect);
 		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
-		draw_kit_button(target, buttons, ctx.dialog_font_label, switch_rect, lang::get("world.switch_character"),
-		                ui_widgets::kit_btn_xl_normal, m_switch_hover, false);
-		draw_kit_button(target, buttons, ctx.dialog_font_label, logout_rect, lang::get("world.logout"),
-		                ui_widgets::kit_btn_l_normal, m_logout_hover, false);
+		m_switch.render(target, buttons, ctx.dialog_font_label, lang::get("world.switch_character"));
+		m_logout.render(target, buttons, ctx.dialog_font_label, lang::get("world.logout"));
 	}
 
 	void settings_dialog::render_apply_footer(renderer& target, const rect& footer, screen_context& ctx)
@@ -770,8 +769,7 @@ namespace hb::client
 		font& body = ctx.dialog_font_regular;
 		const int hint_y = footer.y + (footer.height - body.get_line_height()) / 2;
 		body.draw_text(target, lang::get("settings.apply_prompt"), footer.x + footer_pad, hint_y, ui_colors::gold_label);
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, apply_button_rect(footer),
-		                lang::get("settings.apply"), ui_widgets::kit_btn_m_normal, m_apply_hover, false);
+		m_apply.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_font_label, lang::get("settings.apply"));
 	}
 
 	void settings_dialog::update(double step_seconds)
@@ -989,60 +987,49 @@ namespace hb::client
 		{
 			return false;
 		}
-		const rect footer = m_panes.footer_rect(pane_side::right);
+		place_footer_buttons(m_panes.footer_rect(pane_side::right), ctx.ui_widgets[ui_widgets::buttons]);
 		if (active_category() == settings_catalog::category::system)
 		{
-			return handle_system_footer_event(incoming, footer, ctx);
+			return handle_system_footer_event(incoming, ctx);
 		}
-		return handle_apply_event(incoming, footer, ctx);
+		return handle_apply_event(incoming, ctx);
 	}
 
-	bool settings_dialog::handle_system_footer_event(const event& incoming, const rect& footer, screen_context& ctx)
+	bool settings_dialog::handle_system_footer_event(const event& incoming, screen_context& ctx)
 	{
-		rect switch_rect{};
-		rect logout_rect{};
-		system_footer_buttons(footer, switch_rect, logout_rect);
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (m_switch.handle_event(incoming, ctx.audio, activated))
 		{
-			m_switch_hover = switch_rect.contains(incoming.x, incoming.y);
-			m_logout_hover = logout_rect.contains(incoming.x, incoming.y);
-			return false;
-		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left)
-		{
-			if (switch_rect.contains(incoming.x, incoming.y) && m_on_switch_character)
+			if (activated && m_on_switch_character)
 			{
-				ctx.audio.play_ui_click();
 				m_on_switch_character();
-				return true;
 			}
-			if (logout_rect.contains(incoming.x, incoming.y) && m_on_logout)
+			return true;
+		}
+		if (m_logout.handle_event(incoming, ctx.audio, activated))
+		{
+			if (activated && m_on_logout)
 			{
-				ctx.audio.play_ui_click();
 				m_on_logout();
-				return true;
 			}
-		}
-		return false;
-	}
-
-	bool settings_dialog::handle_apply_event(const event& incoming, const rect& footer, screen_context& ctx)
-	{
-		const rect apply = apply_button_rect(footer);
-		if (incoming.type == event_type::mouse_move)
-		{
-			m_apply_hover = apply.contains(incoming.x, incoming.y);
-			return false;
-		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    apply.contains(incoming.x, incoming.y))
-		{
-			ctx.audio.play_ui_click();
-			commit_resolution(ctx);
-			m_apply_hover = false;
 			return true;
 		}
 		return false;
+	}
+
+	bool settings_dialog::handle_apply_event(const event& incoming, screen_context& ctx)
+	{
+		bool activated = false;
+		if (!m_apply.handle_event(incoming, ctx.audio, activated))
+		{
+			return false;
+		}
+		if (activated)
+		{
+			commit_resolution(ctx);
+			m_apply.clear_hover();
+		}
+		return true;
 	}
 
 	//========================================================================
@@ -1228,19 +1215,15 @@ namespace hb::client
 		{
 			return;
 		}
-		const rect footer = m_panes.footer_rect(pane_side::right);
 		if (active_category() == settings_catalog::category::system)
 		{
-			rect switch_rect{};
-			rect logout_rect{};
-			system_footer_buttons(footer, switch_rect, logout_rect);
 			add_widget(out, "switch_character", widget_kind::button, lang::get("world.switch_character"),
-			           switch_rect);
-			add_widget(out, "logout", widget_kind::button, lang::get("world.logout"), logout_rect);
+			           m_switch.bounds());
+			add_widget(out, "logout", widget_kind::button, lang::get("world.logout"), m_logout.bounds());
 			return;
 		}
 		// Apply exists only while a display change is staged, so its presence answers "is my change pending?"
-		add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), apply_button_rect(footer));
+		add_widget(out, "apply", widget_kind::button, lang::get("settings.apply"), m_apply.bounds());
 	}
 
 	// (see .claude/design/decisions/settings-window.md)
@@ -1261,5 +1244,24 @@ namespace hb::client
 		report_footer(out);
 	}
 #endif
+
+	void settings_dialog::cancel_page_press()
+	{
+		m_apply.cancel_press();
+		m_switch.cancel_press();
+		m_logout.cancel_press();
+		m_master_enabled.cancel_press();
+		m_master_volume.cancel_press();
+		for (toggle& channel : m_channel_enabled)
+		{
+			channel.cancel_press();
+		}
+		for (slider& channel : m_channel_volume)
+		{
+			channel.cancel_press();
+		}
+		m_controls.cancel_press();
+		m_panes.cancel_press();
+	}
 
 } // namespace hb::client

@@ -407,16 +407,14 @@ namespace hb::client
 		// the row sits near the view's bottom, so the box prefers to go up from the pointer
 		const int box_y = std::clamp(m_context.mouse_y - box_h - ts::cursor_offset, y_range.low, y_range.high);
 
-		const rect box{box_x, box_y, box_w, box_h};
-		fill_rounded_rect(target, box, ui_corner_radius_tooltip, ts::fill_color);
-		stroke_rounded_rect(target, box, ui_corner_radius_tooltip, ts::border_color);
+		tooltip_style::draw_box(target, rect{box_x, box_y, box_w, box_h});
 
 		const int text_x = box_x + ts::pad_x;
 		int y = box_y + ts::pad_y;
 		if (has_name)
 		{
 			name_font.draw_text_scaled(target, display_name, static_cast<float>(text_x), static_cast<float>(y),
-			                           ts::item_name_scale, ts::name_color);
+			                           ts::item_name_scale, ui_colors::tooltip_name);
 			y += name_h;
 		}
 		if (has_stats)
@@ -428,7 +426,7 @@ namespace hb::client
 				{
 					return;
 				}
-				ts::draw_template(target, stat_font, text, text_x, y, ts::item_stat_scale, ts::stat_color);
+				ts::draw_template(target, stat_font, text, text_x, y, ts::item_stat_scale, ui_colors::tooltip_stat);
 				y += stat_h;
 			};
 			stat_row(remaining_str);
@@ -437,10 +435,10 @@ namespace hb::client
 		if (has_desc)
 		{
 			y += ts::section_gap;
-			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, ts::divider_thickness}, ts::divider_color);
+			target.fill_rect(rect{text_x, y, box_w - 2 * ts::pad_x, ts::divider_thickness}, ui_colors::tooltip_divider);
 			y += ts::divider_thickness + ts::section_gap;
 			rich_text::draw(target, desc, desc_faces, text_x, desc.wrap_width, static_cast<float>(y),
-			                rich_text::align::left, ts::desc_color, rich_text::no_shadow, 1.0);
+			                rich_text::align::left, ui_colors::tooltip_desc, rich_text::no_shadow, 1.0);
 		}
 	}
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 #include "item_drop_target.h" // the window takes a bag item dropped on it (-> an attachment of the letter being written)
 #include "mail_book.h"
@@ -8,7 +9,7 @@
 #include "rich_text.h"
 #include "text_box.h"
 #include "ui_controls.h"     // toggle - the "Send as GM" checkbox
-#include "ui_dropdown.h"     // dropdown_metrics - the body's emoji list
+#include "ui_list_popup.h"     // list_popup_metrics - the body's emoji list
 #include "ui_icon_button.h"
 #include "ui_layout.h"       // two_pane + row_list - the inbox
 #include "ui_text_area.h"
@@ -60,8 +61,9 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
-		[[nodiscard]] bool page_has_open_dropdown(int page) const override;
+		[[nodiscard]] bool page_has_open_list_popup(int page) const override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		void render_cursor_overlay(renderer& target, screen_context& ctx) override; // item tooltip and hints
 		[[nodiscard]] item_drop_target* as_drop_target() override { return this; }
 #ifdef DEF_CLAUDE_TESTING
@@ -160,8 +162,6 @@ namespace hb::client
 		void sync_write_slots();
 
 		// --- text ---
-		[[nodiscard]] static std::string format(std::string_view id, std::string_view first = {},
-		                                        std::string_view second = {});
 		[[nodiscard]] static std::string sender_name(const mail_inbox_entry& letter);
 		// How a span of time reads: an age rounds DOWN ("Sent 3 days ago" until the 4th day is whole), time left rounds
 		// UP (6.99 days left reads 7 days), so a letter never reads as nearer its return than it is.
@@ -171,7 +171,6 @@ namespace hb::client
 			up,
 		};
 		[[nodiscard]] static std::string span_text(std::int64_t seconds, bool short_form, span_rounding rounding);
-		[[nodiscard]] static std::int64_t now_seconds();
 		void show_note(std::string text, bool refused); // a local line (a refused drop, a delete that must wait)
 
 		// --- the inbox ---
@@ -182,7 +181,7 @@ namespace hb::client
 		void render_slot(renderer& target, screen_context& ctx, const slot_view& slot, bool hot) const;
 		bool handle_inbox(const event& incoming, screen_context& ctx);
 		void reply();
-		void delete_selected(screen_context& ctx);
+		void delete_selected();
 		void take(std::vector<std::uint64_t> guids);
 		void advance_takes(const mail_book::answer& said);
 
@@ -200,9 +199,16 @@ namespace hb::client
 		// Reply shows for a letter with a player or GM sender; it works only for a reader who may write
 		[[nodiscard]] static bool has_reply_address(const mail_inbox_entry& letter);
 		[[nodiscard]] bool can_reply(const mail_inbox_entry& letter) const;
+		// the shown letter's Take all, Reply and Delete: hover, the press and the release that fires one
+		bool handle_letter_buttons(const event& incoming, const mail_inbox_entry& listed, screen_context& ctx);
 		// a traveler sends only as a GM in GM mode, with Send as GM ticked
 		[[nodiscard]] bool viewer_may_send() const;
-		void send(screen_context& ctx);
+		// sends the draft when it may go; true when it went out
+		bool send();
+		// what the buttons may do right now: render and events read the same answer
+		void sync_buttons();
+		[[nodiscard]] bool can_send_now() const;
+		[[nodiscard]] bool can_clear_now() const;
 		void clear_draft();
 		// the Write tab's derived lines: compared each frame, rebuilt (and measured) only when what they show changes
 		void sync_write_text(screen_context& ctx);
@@ -249,13 +255,11 @@ namespace hb::client
 		rect m_letter_header{};
 		rect m_body_view{};
 		std::vector<slot_view> m_letter_slots;
-		rect m_take_all{};
-		rect m_reply{};
-		rect m_delete{};
+		// the letter's buttons: Take all (kit_btn_l, beside the attachments), Reply and Delete (kit_btn_m, at the foot)
+		kit_button m_take_all{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_reply{ui_widgets::kit_btn_m_normal};
+		kit_button m_delete{ui_widgets::kit_btn_m_normal};
 		rect m_inbox_answer{};
-		bool m_take_all_hover = false;
-		bool m_reply_hover = false;
-		bool m_delete_hover = false;
 		// Take all goes one attachment at a time: each ok answer sends the next, a refusal stops the rest
 		std::uint64_t m_take_letter = 0;
 		std::vector<std::uint64_t> m_take_queue;
@@ -276,10 +280,8 @@ namespace hb::client
 		rect m_attach_label{};
 		rect m_postage_line{};
 		rect m_write_answer{};
-		rect m_send{};
-		rect m_clear{};
-		bool m_send_hover = false;
-		bool m_clear_hover = false;
+		kit_button m_send{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_clear{ui_widgets::kit_btn_l_normal};
 		// the Write tab's derived lines (sync_write_text)
 		std::size_t m_heading_used = ~std::size_t{0};
 		std::string m_attach_heading;
@@ -288,16 +290,17 @@ namespace hb::client
 		int m_have_width = 0;
 		std::string m_recipient_seen;
 		bool m_recipient_ready = false; // To holds more than spaces
-		dropdown_metrics m_picker_metrics{};
+		list_popup_metrics m_picker_metrics{};
 
 		// --- the inline answer line ---
 		std::uint64_t m_answer_serial = 0;
 		std::string m_answer_text;
 		bool m_answer_refused = false;
 		double m_answer_left = 0.0;
-		rich_text::block m_answer_laid;
-		int m_answer_width = 0;
-		std::string m_answer_laid_text;
+		rich_text::paragraph m_answer_line; // the answer, laid out once per text
+		// the pane hint shown (empty list, choose a letter, opening: one at a time) and the drop cue, laid out once
+		rich_text::paragraph m_pane_hint;
+		rich_text::paragraph m_drop_cue;
 
 		// --- hover ---
 		hover_kind m_hover = hover_kind::none;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button (the footer buttons)
 #include "dialog.h"
 #include "rich_text.h"         // the category list's wrapped labels, laid out once
 #include "settings_catalog.h"  // the shared declaration of what settings exist, in what order
@@ -43,6 +44,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		void render_page_overlay(renderer& target, int page, screen_context& ctx) override;
 		[[nodiscard]] bool page_has_open_popup(int page) const override;
 #ifdef DEF_CLAUDE_TESTING
@@ -80,8 +82,8 @@ namespace hb::client
 		bool handle_sound_event(const event& incoming, screen_context& ctx); // live-applies and persists
 		bool handle_rows_event(const event& incoming, screen_context& ctx);
 		bool handle_footer_event(const event& incoming, screen_context& ctx);
-		bool handle_system_footer_event(const event& incoming, const rect& footer, screen_context& ctx);
-		bool handle_apply_event(const event& incoming, const rect& footer, screen_context& ctx);
+		bool handle_system_footer_event(const event& incoming, screen_context& ctx);
+		bool handle_apply_event(const event& incoming, screen_context& ctx);
 		// Feeds an event to whichever control a row carries. Returns consumed; sets `changed` when the value moved.
 		[[nodiscard]] static bool handle_row_event(const bound_setting& row, const event& incoming, bool& changed);
 
@@ -128,17 +130,17 @@ namespace hb::client
 		// the footer band the active page shows now: Apply while a display change is pending, the session buttons
 		[[nodiscard]] int footer_height() const;
 		void render_footer(renderer& target, screen_context& ctx);
-		void render_system_footer(renderer& target, const rect& footer, screen_context& ctx);
+		void render_system_footer(renderer& target, screen_context& ctx);
 		void render_apply_footer(renderer& target, const rect& footer, screen_context& ctx);
 		void commit_resolution(screen_context& ctx);   // apply the staged resolution / mode + open confirm-revert
 		void reset_display_controls(screen_context& ctx); // re-sync the resolution/mode dropdowns to ctx.graphics
 		// true when a staged display dropdown differs from the committed value (Apply is pending)
 		[[nodiscard]] bool resolution_pending() const;
-		[[nodiscard]] rect apply_button_rect(const rect& footer) const;
 		// true when the System session actions are wired (in-game): drives the System footer's visibility
 		[[nodiscard]] bool has_session_actions() const { return m_on_switch_character && m_on_logout; }
-		// the bottom-left Switch Character / Logout rects in the System footer (render + events agree)
-		void system_footer_buttons(const rect& footer, rect& switch_rect, rect& logout_rect) const;
+		// seats the footer's kit buttons (Apply bottom-right; Switch Character then Logout bottom-left), each centred
+		// on its own frame height, so render, events and widget discovery agree
+		void place_footer_buttons(const rect& footer, sprite& buttons);
 
 		// --- row layout metrics: compact, so a page carries no slack (HB-0610) ---------------------------
 		static constexpr int row_h = 24;
@@ -160,17 +162,11 @@ namespace hb::client
 		static constexpr section_metrics list_note_metrics{.heading_h = 16, .gap_above = 10, .rule_gap = 2, .indent = 0};
 
 		// --- footer metrics (inside the page pane) -----------------------------------------------------------
-		static constexpr int apply_w = 53;      // kit_btn_m width
-		static constexpr int apply_h = 18;
+		// the buttons are sized from their kit frames (kit_button): Apply kit_btn_m, Switch Character kit_btn_xl (it
+		// fits the long label), Logout kit_btn_l
 		static constexpr int footer_pad = 6;    // padding around the footer's buttons
-		// the System session buttons, anchored bottom-LEFT of the footer
-		static constexpr int switch_btn_w = 118; // kit_btn_xl width: fits the long label
-		static constexpr int switch_btn_h = 18;
-		static constexpr int logout_btn_w = 74;  // kit_btn_l width
-		static constexpr int logout_btn_h = 17;
 		static constexpr int session_btn_gap = 8; // gap between the two System buttons
 		static constexpr int apply_prompt_gap = 12; // the prompt to the Apply button
-		static constexpr int footer_band_h = std::max(apply_h, switch_btn_h) + 2 * footer_pad;
 
 		// the split; measure() replaces the percentage with the list's exact width in px
 		static constexpr two_pane_style pane_style{.split_percent = list_percent, .left_width = 0, .gutter = pane_gutter,
@@ -228,12 +224,13 @@ namespace hb::client
 		settings_control_bank m_controls;
 		// the values behind the refresh-rate row's options, in the same order (entry 0 = 0 = "Unlimited")
 		std::vector<int> m_refresh_rates;
-		bool m_apply_hover = false;
+		kit_button m_apply{ui_widgets::kit_btn_m_normal};
+		int m_footer_band_h = 0; // the taller footer button plus its pad, from the frames (measure)
 		// System session actions (in-game only), wired via set_session_actions
 		std::function<void()> m_on_switch_character;
 		std::function<void()> m_on_logout;
-		bool m_switch_hover = false;
-		bool m_logout_hover = false;
+		kit_button m_switch{ui_widgets::kit_btn_xl_normal};
+		kit_button m_logout{ui_widgets::kit_btn_l_normal};
 		// the staged rows' picks currently IN FORCE, in staged_display_ids order (Apply pending = one differs)
 		std::array<int, staged_display_ids.size()> m_committed{};
 		// the display's detected resolutions (width,height) backing the resolution row, built once at open

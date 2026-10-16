@@ -268,4 +268,11 @@ namespace hb::client
 		clamp_camera(open_area);
 	}
 
+	void bigmap_dialog::cancel_page_press()
+	{
+		m_panning = false;
+		m_close_held = false;
+		m_close_state = close_state::normal;
+	}
+
 } // namespace hb::client

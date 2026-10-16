@@ -216,14 +216,15 @@ Format, per-environment rules, the generator and the `schema_migrations` history
   - buttons and titles come from the shared `content_box` helpers, colors from `ui_colors.h`, fonts from
     `screen_context`, and static layout is measured once, not per frame;
   - check the kit catalogue in `coding_standards/ui-kit.md` before writing a draw;
-  - a second copy of any UI routine is lifted into the kit, and every new kit piece gets a catalogue row;
+  - a second copy of any UI routine is lifted into the kit, and every new kit piece gets a catalogue row and an entry
+    file (`coding_standards/ui-kit/adding-an-entry.md`);
   - reviews check this (2026-10-16 audit).
 - **Resize art ON THE ASSET, not in code** - never add render-time draw-scaling to resize a
   sprite/panel/widget unless explicitly asked (binding user rule). There is currently **no supported
   way to re-bake art at a new size** (the baker is retired and the Workbench cannot resize), so if a
   task needs one, ask the user rather than falling back to code scaling. **Exception** (user, 2026-09-07):
   art whose draw size scales with a bar, a panel or the window resolution keeps a high-resolution source
-  (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit.md` sect. 14.
+  (e.g. 75% of the original) and is scaled in-game - `coding_standards/ui-kit/art-on-the-asset.md` (sect. 14).
 - **Any art scaling is nearest neighbour or a high-sharpness resample, never plain linear** (user rule,
   2026-10-03: "no art scaling without using nearest neighbor or a high sharpness upscale/reduction to
   ensure quality"). Applies to offline bakes and in-client draws alike (e.g. Lanczos for reductions);

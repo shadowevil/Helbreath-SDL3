@@ -48,6 +48,8 @@ namespace hb::client
 
 		// true when consumed; the world stays visible but not clickable behind an open conversation
 		bool handle_event(const event& incoming);
+		// a modal took the pointer: no button stays pressed for a later release
+		void cancel_press() { m_pressed_button = -1; }
 		void update(double step_seconds);
 		// anchor_bottom is the bar's BOTTOM edge: the owner passes just above the HUD action bar
 		void render(renderer& target, int anchor_bottom);

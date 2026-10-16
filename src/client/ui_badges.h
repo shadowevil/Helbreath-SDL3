@@ -64,6 +64,8 @@ namespace hb::client
 	class toggle_chip
 	{
 	public:
+		// lets go of an armed press without flipping (a modal took the pointer)
+		void cancel_press() { m_pointer.disarm(); }
 		void set_label(std::string label);
 		void set_ink(const color& ink) { m_ink = ink; }
 		// the chip's measures; set before measure()
@@ -93,7 +95,7 @@ namespace hb::client
 		color m_ink = ui_colors::chat_say;
 		chip_metrics m_metrics{};
 		bool m_on = false;
-		press_state m_pointer; // only the hover is used: a chip flips on the press
+		press_state m_pointer; // hover, and the press that flips the chip on its release inside
 		int m_width = 0;
 		rect m_box{};
 	};

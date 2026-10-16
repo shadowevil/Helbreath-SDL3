@@ -1,5 +1,6 @@
 #pragma once
 
+#include "content_box.h" // kit_button
 #include "dialog.h"
 #include "text_box.h"
 
@@ -34,6 +35,7 @@ namespace hb::client
 		void layout_page(int page, const rect& area, int top_y, screen_context& ctx) override;
 		void render_contents(renderer& target, int page, const rect& area, screen_context& ctx) override;
 		bool handle_page_event(const event& incoming, int page, screen_context& ctx) override;
+		void cancel_page_press() override;
 		[[nodiscard]] bool page_is_capturing() const override { return true; } // keep the stream while typing
 #ifdef DEF_CLAUDE_TESTING
 		void agent_page_widgets(std::vector<agent_widget>& out, screen_context& ctx) override;
@@ -42,7 +44,7 @@ namespace hb::client
 	private:
 		[[nodiscard]] int current_value() const; // the field parsed + clamped to [1, m_max]
 		void set_value(int value);                // clamp to [1, m_max] + write it back into the field
-		bool handle_mouse_down(const event& incoming, screen_context& ctx);
+		bool handle_mouse_down(const event& incoming);
 		bool handle_key_down(const event& incoming);
 		void finish(bool confirmed, int quantity); // deliver the outcome and close
 
@@ -52,9 +54,6 @@ namespace hb::client
 		static constexpr int field_h = 20;
 		static constexpr int stepper_size = 16; // the -/+ button footprint (drawn from the ui_kit stepper frames)
 		static constexpr int stepper_gap = 8;   // gap between a stepper and the field
-		static constexpr int btn_w = 74;        // kit_btn_l
-		static constexpr int btn_h = 17;
-		static constexpr int btn_gap = 12;
 		// vertical rhythm - the rows stack top to bottom with these gaps; the sum is the content height
 		static constexpr int pad_y = 6;
 		static constexpr int gap_prompt_field = 6;
@@ -79,10 +78,8 @@ namespace hb::client
 		rect m_field_rect{};
 		rect m_minus_rect{};
 		rect m_plus_rect{};
-		rect m_confirm_rect{};
-		rect m_cancel_rect{};
-		bool m_confirm_hover = false;
-		bool m_cancel_hover = false;
+		kit_button m_confirm{ui_widgets::kit_btn_l_normal, kit_button_role::primary};
+		kit_button m_cancel{ui_widgets::kit_btn_l_normal};
 		bool m_minus_hover = false;
 		bool m_plus_hover = false;
 	};

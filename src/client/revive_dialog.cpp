@@ -28,11 +28,12 @@ namespace hb::client
 		return content_region_height; // under the viewport so it never overflows -> no scrollbar
 	}
 
-	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& /*ctx*/)
+	void revive_dialog::layout_page(int /*page*/, const rect& area, int /*top_y*/, screen_context& ctx)
 	{
-		const int bx = area.x + (area.width - revive_btn_w) / 2;
-		const int by = area.y + area.height - revive_btn_h - btn_bottom_pad;
-		m_revive_rect = rect{bx, by, revive_btn_w, revive_btn_h};
+		sprite& buttons = ctx.ui_widgets[ui_widgets::buttons];
+		const rect size = m_revive.frame_size(buttons);
+		m_revive.place(buttons, area.x + (area.width - size.width) / 2,
+		               area.y + area.height - size.height - btn_bottom_pad);
 	}
 
 	void revive_dialog::render_contents(renderer& target, int /*page*/, const rect& area, screen_context& ctx)
@@ -41,29 +42,22 @@ namespace hb::client
 		rich_text::draw_centred(target, m_body, lang::get("world.death_message"), {}, rich_text::all_syntax, body,
 		                        line_gap, area.x, area.width, area.y + message_top_pad, ui_colors::panel_body);
 		// Revive is the action the window asks for (bold)
-		draw_kit_button(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(), m_revive_rect,
-		                lang::get("world.revive"), ui_widgets::kit_btn_l_normal, m_revive_hover, false,
-		                kit_button_role::primary);
+		m_revive.render(target, ctx.ui_widgets[ui_widgets::buttons], ctx.dialog_button_faces(),
+		                lang::get("world.revive"));
 	}
 
 	bool revive_dialog::handle_page_event(const event& incoming, int /*page*/, screen_context& ctx)
 	{
-		if (incoming.type == event_type::mouse_move)
+		bool activated = false;
+		if (!m_revive.handle_event(incoming, ctx.audio, activated))
 		{
-			m_revive_hover = m_revive_rect.contains(incoming.x, incoming.y);
 			return false;
 		}
-		if (incoming.type == event_type::mouse_button_down && incoming.button == mouse_button::left &&
-		    m_revive_rect.contains(incoming.x, incoming.y))
+		if (activated && m_on_revive)
 		{
-			ctx.audio.play_ui_click();
-			if (m_on_revive)
-			{
-				m_on_revive();
-			}
-			return true;
+			m_on_revive();
 		}
-		return false;
+		return true;
 	}
 
 #ifdef DEF_CLAUDE_TESTING
@@ -71,8 +65,13 @@ namespace hb::client
 	{
 		static_cast<void>(ctx);
 		// with no close button and Escape ignored, Revive is a death test's only way out short of leaving the world
-		add_widget(out, "revive", widget_kind::button, lang::get("world.revive"), m_revive_rect);
+		add_widget(out, "revive", widget_kind::button, lang::get("world.revive"), m_revive.bounds());
 	}
 #endif
+
+	void revive_dialog::cancel_page_press()
+	{
+		m_revive.cancel_press();
+	}
 
 } // namespace hb::client
