@@ -1,0 +1,18 @@
+{
+  "id": "HB-0633",
+  "summary": "Hotkeys + keybinding settings page",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-18T15:58:29Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Settings menu gains a hotkeys page: rebind, reset to defaults. Bindings are exact combinations (Ctrl+R != Ctrl); one combination maps to one action, a duplicate is refused. While chat has focus every key goes to the input.\nDefaults: combat/peace Tab; safe mode Home; toggle run Ctrl+R; run (hold) Shift; attack neutral/friendly (hold) Ctrl; critical strike Alt; health/mana/stamina potion Q/W/E; spell slots 1-3 (Ctrl+1..3 saves the last used spell to the slot); 4 recast last spell; inventory I; character C; spellbook S; mini map Ctrl+M; big map M; friends F; settings/menu F12. Mail stays a mailbox object.\nSettings persist in client.json (settings only).\n\n## Trigger kind (user 2026-10-18)\nEvery action is either on-release or on-hold. That settles clashes such as Ctrl (hold: attack friendly) and Ctrl+R (release: toggle run). Hold actions: run (Shift), attack neutral/friendly (Ctrl), critical strike (Alt). Everything else fires on release.\n"
+}

@@ -1,0 +1,18 @@
+{
+  "id": "HB-0632",
+  "summary": "Support spell audit: INT and SPI requirements, find the optimum split",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "sql",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-18T15:52:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Audit every support spell and add a SPI requirement next to INT. Model where a player's best INT/SPI split lies (mage favours damage, support favours survivability). The user approves the numbers before anything is seeded.\n"
+}

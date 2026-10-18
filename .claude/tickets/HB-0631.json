@@ -1,0 +1,18 @@
+{
+  "id": "HB-0631",
+  "summary": "Add staff_2 art to the item catalog (no item yet)",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "client",
+  "target_patch": "next",
+  "tags": [],
+  "author": "user",
+  "created": "2026-10-18T15:52:58Z",
+  "updated": "2026-10-18T15:58:30Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Art in working/new_items/staff_2 (ground, inventory, male, female). Name, stats and behaviour still to come from the user.\n\nUser 2026-10-18: catalog entry only (art into the .hba / display catalog). No item creation yet.\n"
+}
