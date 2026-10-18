@@ -603,3 +603,16 @@ statement. Our side: the facade needs the matching form once it ships; until the
 `schemata::where::in(column, values)` (`external/schemata/include/schemata/query/rows.h`; read in the header, not yet
 run). So the IN-list half of R48 needs only a facade form on our side, not a Schemata release, and R48 should not be
 sent for it. The joined-select half stays open and is optional once the IN list is used.
+
+## Added 2026-10-18, from HB-0624 (adopting rc.23)
+
+**R49 - a name-based, schema-targeted join (low-medium, blocks adopting SCH-0049). Filed as SCH-0051 (2026-10-18).**
+rc.23's `JoinQuery<A,B>` (`include/schemata/query/join.h`, `src/query/join.cpp`, read by the sql agent) resolves its
+tables through `model.find<A>()` and builds ON/WHERE from member pointers; our models are built at run time
+(`table_builder` -> `model.add_table`) with no entity types, so `find<A>()` throws. It also has no schema target
+(`append_from` quotes the bare table), and our sessions stay on `information_schema`. Ask: a join in the rows API by
+table and column name (`JoinSpec` with a schema/target per side, inner or left, ON column pairs, a `RowFilter` naming
+`table.column`). Acceptance: `hb_player.character_friends JOIN hb_player.characters` filtered on `character_id` returns
+a 50-row list with names in one statement from a session defaulted to `information_schema`, the statement cache keeps
+its entries, and a left join keeps unmatched left rows. Our side meanwhile: the names are read with one `where::in`
+read (shipped since rc.20), not a workaround.

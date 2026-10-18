@@ -73,7 +73,11 @@ The PM alone:
   verbatim errors, the version, whether source had to be read) in `plans/mysql_transition/schemata_reports/`,
   handed to the user as a copiable block to send. Since 2026-09-30 a requirement goes instead as a ticket to the
   `Schemata C++` session, which has adopted the ticket system (`tickets.md` sect. 5a). It replies with its ticket id
-  and path, which are recorded beside the R-number. Gaps are never filled on our side (`sql.md`). **A Schemata
+  and path, which are recorded beside the R-number. Gaps are never filled on our side (`sql.md`). **Every request states how we
+  use Schemata** (user, 2026-10-18: "code first databases are built at runtime - however that should have been in
+  the requirements when we sent it to Schemata"): runtime models via `table_builder` -> `model.add_table` with no
+  entity types, the name-based rows API, sessions on `information_schema` with every table schema-qualified, several
+  schemas on one connection - and the acceptance names our real tables and session setup. **A Schemata
   limitation is measured against raw MySQL** (user rule, 2026-09-29: "If we come across a limitation like that of
   Schemata, we need to clearly identify the issue if we can do it faster with raw MySql libraries. We want to make
   sure we help optimize Schemata allowing us to write less code"): the report carries the same work done with
